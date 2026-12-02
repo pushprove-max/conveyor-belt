@@ -5,7 +5,10 @@
 //   stdb_rpc [-m <module>] <sock> <folder> [<arg>...]  asks the daemon on the Unix socket <sock> (its module <module>,
 //                                     else state), with no fork: it sends <module> (with -m alone), <folder>, each
 //                                     <arg> and this shell's stdin, writes what the daemon sends to stdout and stderr,
-//                                     and returns the daemon's exit code.
+//                                     and returns the daemon's exit code. Where no daemon listens on <sock> (no file,
+//                                     or a socket file left by one killed) it sends nothing, reads no stdin, says
+//                                     nothing and returns 69, so the caller can run the module itself (stdbrpc() in
+//                                     lib/records.sh).
 //   jq [<options>] <filter> [<file>...]  runs jq in-process, through the libjq.so.1 that the system jq uses, opened with
 //                                     dlopen (no -dev headers). See "jq" below for what it runs itself and what it
 //                                     gives to the jq on PATH.
@@ -59,6 +62,7 @@ struct builtin {
 #define EX_OK 0
 #define EX_FAIL 1
 #define EX_USAGE 2
+#define EX_NODAEMON 69
 
 // Set by bash's own signal handlers: a SIGINT or a terminating signal that comes while stdb_rpc waits ends the call.
 // Weak, so the builtin still loads in a bash that does not export them.
@@ -182,7 +186,9 @@ static int take(struct inframe *f, const unsigned char *p, size_t n) {
 }
 
 // A connected socket to <path> (non-blocking with <nonblock>), or -1 after it has said why on stderr after <who>.
-static int rpc_connect(const char *who, const char *path, int nonblock) {
+// With <gone>, a path where no one listens (no file, or a socket file left by a daemon killed) gives -2, with nothing
+// on stderr.
+static int rpc_connect(const char *who, const char *path, int nonblock, int gone) {
   struct sockaddr_un a;
   memset(&a, 0, sizeof a);
   a.sun_family = AF_UNIX;
@@ -196,9 +202,10 @@ static int rpc_connect(const char *who, const char *path, int nonblock) {
   if (s < 0) { fprintf(stderr, "%s: socket: %s\n", who, strerror(errno)); return -1; }
   while (connect(s, (struct sockaddr *)&a, sizeof a) != 0) {
     if (errno == EINTR && !interrupted()) continue;
-    fprintf(stderr, "%s: could not connect to %s: %s\n", who, path, strerror(errno));
+    int nobody = gone && (errno == ENOENT || errno == ECONNREFUSED);
+    if (!nobody) fprintf(stderr, "%s: could not connect to %s: %s\n", who, path, strerror(errno));
     close(s);
-    return -1;
+    return nobody ? -2 : -1;
   }
   if (nonblock && fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK) < 0) {
     fprintf(stderr, "%s: fcntl: %s\n", who, strerror(errno));
@@ -275,10 +282,10 @@ static int stdb_rpc_builtin(WORD_LIST *list) {
   if (outq_frame(&q, 'D', NULL, 0) < 0) goto nomem;
   // bash's own buffered output goes first, as it would before a child started.
   fflush(stdout); fflush(stderr);
-  int s = rpc_connect("stdb_rpc", sock, 1);
+  int s = rpc_connect("stdb_rpc", sock, 1, 1);
   if (s >= 0) { rc = rpc_exchange(s, &q); close(s); }
   free(q.buf);
-  return rc < 0 ? EX_FAIL : rc;
+  return s == -2 ? EX_NODAEMON : rc < 0 ? EX_FAIL : rc;
 nomem:
   free(q.buf);
   fprintf(stderr, "stdb_rpc: out of memory\n");
@@ -287,7 +294,7 @@ nomem:
 
 static char *const stdb_rpc_doc[] = {
   "Ask the daemon on the Unix socket SOCK (its module MODULE, with -m), sending MODULE (with -m), FOLDER, each ARG and",
-  "stdin, and return its exit code.",
+  "stdin, and return its exit code; 69, with nothing sent, where no daemon listens on SOCK.",
   (char *)NULL
 };
 
@@ -988,7 +995,7 @@ static int zygote_call_builtin(WORD_LIST *list) {
   }
   // bash's own buffered output goes first, as it would before a child started.
   fflush(stdout); fflush(stderr);
-  int s = rpc_connect("zygote_call", sock, 0);
+  int s = rpc_connect("zygote_call", sock, 0, 0);
   if (s < 0) { free(title); return EX_FAIL; }
   union { char buf[CMSG_SPACE(sizeof(int) * ZY_MAXFD)]; struct cmsghdr align; } cm;
   struct iovec io[2] = { { &h, sizeof h }, { nums, sizeof(int32_t) * (size_t)n } };

@@ -3,7 +3,9 @@
 
 The history files of the state folder (cards.jsonl, retried.jsonl, declined.jsonl, samples.jsonl, limit.jsonl) are
 tables of one SQLite database there: one row per line, in the file's order, with the fields the engine asks by as
-columns (card, issue, step, time; indexed) and the whole line kept as it is in the file.
+columns (card, issue, step, time; indexed) and the whole line kept as it is in the file. The table cardlast holds the
+latest row of each card in cards (its n, columns and line), written by triggers on cards in the same transaction as
+the cards rows.
 
 For the transition (a later card ends it, once no reader reads the files): every append goes to the file too, and the
 files stay the truth. Each call first brings the tables it touches up to date with their files: the lines past what
@@ -22,6 +24,9 @@ import sys
 
 TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "declined.jsonl",
           "samples": "samples.jsonl", "limit": "limit.jsonl"}
+# The end of an insert into cardlast: a card's row is replaced only by a later row (a higher n) of that card.
+LATER = ("ON CONFLICT (card) DO UPDATE SET n = excluded.n, issue = excluded.issue, step = excluded.step, "
+         "time = excluded.time, line = excluded.line WHERE excluded.n > cardlast.n")
 # The databases in memory (CONVEYOR_STDB_MEM=1): state folder -> [database or None, lock or None, requests using it],
 # the folder used least lately first. MEMLOCK guards it and NEWLOCK makes each folder's lock: Free in a call of its
 # own, which runs in one thread; threading.Lock in the daemon (pylib/daemon.py, its state module's setup).
@@ -79,6 +84,27 @@ def connect(folder):
                 db.execute(f'CREATE INDEX IF NOT EXISTS "{t}_{c}" ON "{t}" ({c})')
         db.execute("PRAGMA user_version=1")
         db.commit()
+    if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+        db.execute("BEGIN IMMEDIATE")
+        # Another call can have made it between the read above and this lock: the version is read again under it.
+        if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+            db.execute("CREATE TABLE IF NOT EXISTS cardlast (card TEXT PRIMARY KEY, n INTEGER NOT NULL, issue INTEGER, "
+                       "step TEXT, time TEXT, line TEXT NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS cardlast_n ON cardlast (n)")
+            db.execute("INSERT INTO cardlast (card, n, issue, step, time, line) SELECT card, n, issue, step, time, line "
+                       "FROM cards WHERE card IS NOT NULL ORDER BY n " + LATER)
+            # Triggers, not the code of this file: they live in state.db, so a step still on an engine from before
+            # cardlast keeps it right when it adds cards rows or deletes them for a rebuild.
+            db.execute("CREATE TRIGGER IF NOT EXISTS cards_last AFTER INSERT ON cards WHEN new.card IS NOT NULL BEGIN "
+                       "INSERT INTO cardlast (card, n, issue, step, time, line) VALUES (new.card, new.n, new.issue, "
+                       f"new.step, new.time, new.line) {LATER}; END")
+            # A deleted latest row gives its card the latest row left, or none.
+            db.execute("CREATE TRIGGER IF NOT EXISTS cards_unlast AFTER DELETE ON cards WHEN old.card IS NOT NULL BEGIN "
+                       "DELETE FROM cardlast WHERE card = old.card AND n = old.n; "
+                       "INSERT OR IGNORE INTO cardlast (card, n, issue, step, time, line) SELECT card, n, issue, step, "
+                       "time, line FROM cards WHERE card = old.card ORDER BY n DESC LIMIT 1; END")
+            db.execute("PRAGMA user_version=2")
+        db.commit()
     return db
 
 
@@ -98,7 +124,8 @@ def row(line):
 
 
 def insert(db, t, data):
-    """The whole lines of data (bytes ending at a newline) as rows of t."""
+    """The whole lines of data (bytes ending at a newline) as rows of t; of cards, each card's latest in cardlast too
+    (by its triggers)."""
     if data:
         db.executemany(f'INSERT INTO "{t}" (card, issue, step, time, line) VALUES (?, ?, ?, ?, ?)',
                        (row(l) for l in data.decode("utf-8", "replace").split("\n")[:-1]))
@@ -129,7 +156,8 @@ def tablefile(folder, t):
 
 def sync(db, folder, t):
     """Brings table t up to date with its file, in the open transaction: the whole lines past the part the table holds
-    are added; a file shorter than that part, or whose marked bytes (mark) changed, was rewritten and is read anew."""
+    are added; a file shorter than that part, or whose marked bytes (mark) changed, was rewritten and is read anew.
+    cardlast is made anew with cards then (by its triggers): a card the rewrite took out keeps no latest line."""
     with tablefile(folder, t) as f:
         kept = db.execute("SELECT size, sum FROM files WHERE name = ?", (t,)).fetchone()
         start = kept[0] if kept and f.seek(0, 2) >= kept[0] and mark(f, kept[0]) == kept[1] else 0

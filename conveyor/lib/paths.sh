@@ -373,6 +373,8 @@ CLI_TTL=600
 MISSING='def bare: if .agent == "opencode" then .model | ltrimstr("opencode:") else .model end;
   def missing($h): . as $s | if $s.agent == null then null elif ($h | has($s.agent) | not) then "\($s.agent | if . == "antigravity" then "antigravity (agy)" else . end) is not installed on this host (not on PATH)" else null end;'
 SAMPLES=${STATE%/*}/samples.jsonl # the loop's and the host's samples, one a minute (README.md)
+# shellcheck disable=SC2034 # read by lib/turns.sh and lib/archive.sh
+TURNLOG=${STATE%/*}/turns.jsonl   # the seconds of each part of each loop turn (lib/turns.sh), kept ARCHIVE_DAYS days
 PUSHED=${STATE%/*}/pushed         # the last push that worked: "<commit> <remote> <branch>"
 # Any push's record (Push now's and Push landed's too), from its start to its end, with its stage and its log too:
 # push() and pushing(), lib/push.sh.

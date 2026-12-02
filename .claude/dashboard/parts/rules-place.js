@@ -23,14 +23,14 @@
   // handlers read the snapshot it was drawn from, and the parts beside it in its copy, so a kept one would act on an
   // old snapshot or change a copy off the page. The focus and the caret go to the new copy (swap); the field the user
   // is in, drawn the same, stays and acts as its new copy (keep). A box of rows (NEST:
-  // a section, a list, a table, a group, a row) holds controls in its rows, and is put in place a level down; so a
+  // a section, a list, a table, a group, a row, the Split large issues limits' grid) holds controls in its rows, and is put in place a level down; so a
   // rule's row keeps its label's node, and its controls (.rules-ctl) come anew. A fold (the other models) is a box of
   // rows too, as are the Lanes rule's controls and its lanes: a refresh keeps the fold, its rows and each lane, with
   // their new text. A handler on a kept box reads the page (S, e.currentTarget), never a node of its own draw. A panel
   // names its own boxes of rows (how.nest: the Tests page's folds).
   const CONTROLS = 'a[href], button, input, textarea, select, label, summary';
   const NEST = ['section, nav, ul, ol, li, table, thead, tbody, tr, details, .rules-top, .rules-indexed, .rules-pick, .rules-sets',
-    '.rules-row, .rules-stats, .rules-price-seats, [data-price-group], .pre-two, .pre-listbox, .pre-tools, .pre-tscroll',
+    '.rules-row, .rules-split-grid, .rules-stats, .rules-price-seats, [data-price-group], .pre-two, .pre-listbox, .pre-tools, .pre-tscroll',
     '.rules-row[data-rule="lanes"] > .rules-ctl, .lanes, .lanes-grid, .lanes-lane'].join(', ');
   const whole = (n) => !n.matches(how.nest) && (n.matches(CONTROLS) || !!n.querySelector(CONTROLS));
   // A panel may name the controls it keeps (how.stay: those whose handlers read only the page and the panel's state,

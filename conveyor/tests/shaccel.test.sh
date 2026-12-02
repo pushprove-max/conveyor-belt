@@ -161,11 +161,14 @@ EOF
 # Bugs caught: stdb_rpc loses or changes bytes of stdin, stdout or stderr (NUL bytes, a last newline, a stdin larger
 # than one read or one frame), sends stdin in frames of a type other than 'I' (the stand-in refuses them), mixes stderr into stdout, returns another exit code than the daemon's, or passes the folder and args out of
 # order or split at spaces; it waits for the end of a stdin that never ends when the daemon has already answered; it
-# returns 0, or hangs, when the daemon is not there or ends with no exit code or sends a frame it does not know.
+# returns 0, or hangs, when the daemon ends with no exit code or sends a frame it does not know; it returns other than
+# 69, says why, or reads stdin when no daemon listens (no socket file, or one a killed daemon left).
 t_shaccelrpc() {
   shaccel_host || return 0
   local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh pid out hold; mkdir -p "$d" || fail "the fixture could not be made"
   shaccel_daemon "$d/daemon.py" && mkfifo "$d/ready" "$d/never" || fail "the fixture could not be made"
+  # A socket file bound and never listened on: what a daemon killed leaves.
+  python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$d/stale" || fail "the fixture could not be made"
   python3 -I "$d/daemon.py" "$d/sock" "$d/ready" & pid=$!
   read -r out < "$d/ready"; [ "$out" = ready ] || { kill "$pid"; fail "the stand-in daemon did not start"; }
   # Stdin of 300 000 bytes, each byte value from 0 (NUL) to 255 in turn: over one 64 KiB read and many frames each way.
@@ -182,7 +185,8 @@ t_shaccelrpc() {
     exec {hold}<> "$2/never"; stdb_rpc "$2/sock" "$2/f" early <&"$hold"; echo "early=$?"
     stdb_rpc "$2/sock" "$2/f" noexit < /dev/null; echo "noexit=$?"
     stdb_rpc "$2/sock" "$2/f" badtype < /dev/null; echo "badtype=$?"
-    stdb_rpc "$2/none" "$2/f" 0 < /dev/null; echo "nosock=$?"' _ "$L" "$d" > "$d/res" 2>&1
+    printf "left\n" | { stdb_rpc "$2/none" "$2/f" 0; echo "nosock=$?"; read -r x; echo "nosock stdin=$x"; }
+    stdb_rpc "$2/stale" "$2/f" 0 < /dev/null; echo "stale=$?"' _ "$L" "$d" > "$d/res" 2>&1
   hold=$?; kill "$pid"; wait "$pid" 2> /dev/null
   [ "$hold" = 0 ] || fail "the shell that ran stdb_rpc exited $hold: $(cat "$d/res")"
   grep -qx 'big=7' "$d/res" && cmp -s "$d/want" "$d/out" && cmp -s "$d/want.err" "$d/err" \
@@ -192,7 +196,10 @@ t_shaccelrpc() {
   grep -qx 'early' "$d/res" && grep -qx 'early=3' "$d/res" || fail "stdb_rpc with arg early and a stdin that never ends did not return the daemon's 3: $(cat "$d/res")"
   grep -q 'closed the connection before its exit code' "$d/res" && grep -qx 'noexit=1' "$d/res" || fail "stdb_rpc with a daemon that ends with no exit code did not fail with 1: $(cat "$d/res")"
   grep -q 'unknown type 0x5a' "$d/res" && grep -qx 'badtype=1' "$d/res" || fail "stdb_rpc with a daemon frame of type Z did not fail with 1: $(cat "$d/res")"
-  grep -q "could not connect to $d/none" "$d/res" && grep -qx 'nosock=1' "$d/res" || fail "stdb_rpc with no socket at $d/none did not fail with 1: $(cat "$d/res")"
+  # 69 and no stdin read where no daemon listens: the caller (stdbrpc(), lib/records.sh) then runs the module itself.
+  ! grep -q 'could not connect' "$d/res" && grep -qx 'nosock=69' "$d/res" && grep -qx 'nosock stdin=left' "$d/res" \
+    || fail "stdb_rpc with no socket at $d/none did not return 69 with no message and its stdin unread: $(cat "$d/res")"
+  grep -qx 'stale=69' "$d/res" || fail "stdb_rpc on the socket file $d/stale that no daemon listens on (one killed) did not return 69: $(cat "$d/res")"
 }
 
 # The calls of t_shacceljq that the builtin runs itself, one a line: the words after `jq`, as bash reads them.

@@ -848,7 +848,7 @@ export const SAYS = {
     'Held (not built)', 'Split the PROD stack', 'Held by you', 'Queue (builds next)', 'Next up', 'Next in the queue', 'Follow-up', 'Later', '#2 in the queue', 'Retried', 'Infra thing', 'Skipped by a rule: area:infra'],
   empty: 'Nothing to steer here', failed: 'The Board could not read the Board panel' },
   rules: { title: 'Rules', count: '', data: ['The Board saves a rule when you change it.','Rules', 'Choose a group or search for a rule to edit it in place.',
-    'Models', 'Limits', 'Which issues to build', 'Landing and push', 'Done without asking', 'Build issues', 'which issues Conveyor may pick', 'P0', 'P1', 'P2', 'P3', 'Follow-ups',
+    'Queue & intake', 'Models & AI', 'Belt & lanes', 'Testing & checks', 'Landing & push', 'Spend & limits', 'Automation & Foreman', 'Issue filtering', 'Build issues', 'which issues Conveyor may pick', 'P0', 'P1', 'P2', 'P3', 'Follow-ups',
     'Turning P2 off would skip 2 of the 3 queued issues. Turning Follow-ups off would skip 1 of the 3 queued issues.',
     'Never build', 'labels Conveyor skips', 'area:infra', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count', 'the default', 'Pause at the weekly Claude limit', 'Conveyor starts no new card when your weekly Claude use reaches this percent.', 'Off', '90%', '95%', '98%', '44% used',
     'Builder', 'Builds the card and fixes findings.', 'Reviewer', 'Reviews each round of changes.',

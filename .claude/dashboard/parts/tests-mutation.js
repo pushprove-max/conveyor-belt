@@ -102,7 +102,7 @@
       say(ok ? said(text) : typeof told === 'string' ? told : `Not done: ${S.ctx.refusal(text)}`);
     });
   }
-  // The Rules tab's Cards with no GitHub issue: Tests page actions (#1330, the control record's rules.testissues): with
+  // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with
   // it On (rules.testissues off), an action that makes a card
   // (Optimize, Fix failures, Split it and the other fix actions) starts that card at once, with no GitHub issue: its
   // draft d is sent as it is (test-issue: `conveyor.sh testissue`, which starts the card when the rule is off), in place
@@ -165,7 +165,8 @@
       S.started.set(k, { id: ID.test(id) ? id : '', action: how, file, start: now(), state: 'running' });
     }, (reason) => S.started.set(k, { id: '', action: how, file, state: 'refused', reason }));
   }
-  const stop = (a) => send('testaction', ['stop', a.id], (t) => `Stop sent: ${ACTS[a.action] || a.action}, ${a.file}. ${t}`, () => S.stopping.add(a.id));
+  // A suite plan's stop is the admin-only suite-plan action: the engine's testaction stop refuses a plan.
+  const stop = (a) => send(a.action === 'suite-plan' ? 'suite-plan' : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}, ${a.file}. ${t}`, () => S.stopping.add(a.id));
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.

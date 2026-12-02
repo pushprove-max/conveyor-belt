@@ -38,9 +38,9 @@ test('Rules: Push when a card lands, on by default, is turned off and on from it
   assert.deepEqual(['push-on', 'push-off'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['false', 'true']);
   // Bug (UX38): the words under the name described the Off state while Off was set, so name and words said opposite
   // things. They describe the switch by its name whatever is set; what Off means shows beside it, only while Off.
-  // #1621: the words also name the exception, as Push after a combined test run holds the cards for one push.
+  // #1621: the words also name the exception, as Batch pushes after combined tests holds the cards for one push.
   assert.equal(row(w, 'push').querySelector('.rules-what').textContent,
-    'Conveyor pushes each card when it lands, or the cards together after their combined test run when Push after a combined test run is On');
+    'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On');
   assert.equal(row(w, 'push').querySelector('.rules-off').textContent, 'off: land only: cards land on main, and Push landed on the Overview tab pushes them');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'push-on').click()), [{ action: 'rules', args: ['push=on'], repo: 'sample' }]);
   // A record with no rules.push is an engine that does not know the rule: neither choice is sent.
@@ -259,10 +259,24 @@ test('Needs you: a push that failed its check names the check, shows its failing
   assert.match(item.querySelector('.why-block .why-full').textContent, /^push blocked: typecheck-web failed after #15; a retry fails the same way/);
   assert.deepEqual(Array.from(item.querySelectorAll('.output-fails li'), (x) => x.textContent), [
     "exit 1 (124 is the 600s timeout): web/pay.ts(3,7): error TS2322: Type 'string' is not assignable to type 'number'.", 'push-checks: FAILED typecheck-web', "error: failed to push some refs to 'origin'"]);
-  // Review finding E13: with Push on landing off the loop does not push after the fix (owed(), conveyor/lib/push.sh),
+  // Review finding E13: with Auto-push landed cards off the loop does not push after the fix (owed(), conveyor/lib/push.sh),
   // and the row does not read the rule, so the hint names both cases, not an automatic push alone.
-  assert.equal(item.querySelector('.hint').textContent, 'Land a fix for typecheck-web on main. It does not retry until main moves. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.');
+  assert.equal(item.querySelector('.hint').textContent, 'Land a fix for typecheck-web on main. It does not retry until main moves. Then Conveyor pushes again by itself if Auto-push landed cards is on. If it is off, use Push now.');
   assert.equal(item.querySelector('button[data-act="retry"]'), null, 'its card has landed: nothing to retry');
+});
+
+// Bug this guards: with the push's fix card landed (fix.state landed: the engine lists it while Auto-push landed cards
+// is off or Conveyor is stopped), Needs you still told the owner to land a fix that is on main, beside a Last push row
+// that says the fix landed.
+test('Needs you: a push that failed its check, with its fix card landed, sends the owner to Push now, not to land a fix', () => {
+  const w = boot();
+  const d = full();
+  d.panels.needs.data.cards.blocked.push({ repo: 'sample', card: 'c9-15', issue: 15, title: 'Pay page', since: '2026-11-14T08:00:00Z', push: true, check: 'typecheck-web',
+    fix: { card: 'c9-0', state: 'landed', needsYou: true },
+    reason: 'push blocked: typecheck-web failed after #15. Its fix card c9-0 landed, and the rule Push when a card lands is off: push main with Push now. Not pushed: #15' });
+  deliver(w, d);
+  const hint = panel(w, 'needs').querySelector('li[data-key="blocked:c9-15"] .hint').textContent;
+  assert.equal(hint, 'The fix for typecheck-web is on main: fix card c9-0 landed. Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.');
 });
 
 // Health with the Board checkout 3 commits ahead of origin/main, on one machine: its own project (the steered record,
@@ -358,7 +372,7 @@ test('Health: the Last push row of each project has Push landed and Push now, ar
   Object.assign(recs[0], { unpushed: [{ card: 'c1-7', issue: 7, since: '2026-11-14T07:00:00Z' }], fullTest: { command: true, why: null, running: null, last: null } });
   deliver(w, d);
   const last = (repo) => panel(w, 'health').querySelector(`dt[data-check="Last push (${repo})"]`).nextElementSibling;
-  assert.match(last('sample').querySelector('.check-next').textContent, /If Push on landing is off, click Push landed or Push now, then click again\.$/);
+  assert.match(last('sample').querySelector('.check-next').textContent, /If Auto-push landed cards is off, click Push landed or Push now, then click again\.$/);
   assert.deepEqual(await sent(w, () => act(last('sample'), 'push-landed').click()), [], 'the first click only asks');
   assert.equal(act(last('sample'), 'push-landed').textContent, 'Click again to run the full suite, then push');
   assert.deepEqual([act(last('belt'), 'push-landed'), act(codeRow(w), 'push-landed')].map((b) => b.textContent), ['Push landed', 'Push landed'], 'no other row is armed');
@@ -393,8 +407,8 @@ test('Health: a Last push Push now armed for one project is not kept when Show t
 // Bug this guards: the Last push row's Next step said to click Push landed or Push now while the buttons it named
 // were greyed: a full run under way greys both, and with no full suite set up only Push now works.
 for (const [kind, fullTest, said] of [
-  ['a full run under way', { command: true, why: null, running: { sha: 'c'.repeat(40) }, last: null }, /If Push on landing is off, use Push landed or Push now when the row no longer says why they cannot work\.$/],
-  ['no full suite set up', { command: false, why: 'test.full', running: null, last: null }, /If Push on landing is off, click Push now, then click again\.$/],
+  ['a full run under way', { command: true, why: null, running: { sha: 'c'.repeat(40) }, last: null }, /If Auto-push landed cards is off, use Push landed or Push now when the row no longer says why they cannot work\.$/],
+  ['no full suite set up', { command: false, why: 'test.full', running: null, last: null }, /If Auto-push landed cards is off, click Push now, then click again\.$/],
 ]) {
   test(`Health: with ${kind}, the Last push Next step names only the push buttons that can work`, () => {
     const w = boot();
@@ -404,7 +418,7 @@ for (const [kind, fullTest, said] of [
 }
 
 // Bug this guards: a failing push whose fix card is not on main yet said "If it is off, use Push now." with no Push now
-// in the row; and once the fix card landed with Push on landing off (conveyor/tests/pushblockfix.test.sh), the row
+// in the row; and once the fix card landed with Auto-push landed cards off (conveyor/tests/pushblockfix.test.sh), the row
 // dropped both buttons and said Conveyor pushes it next, though with the rule off it waits for Push now.
 for (const state of ['build', 'landed']) {
   test(`Health: a failing push whose fix card is at ${state} has the push buttons in its row`, async () => {
@@ -418,9 +432,9 @@ for (const state of ['build', 'landed']) {
   });
 }
 
-// Bug this guards: with Push on landing off, the engine marks the landed fix card needsYou true (pushError.fix in
+// Bug this guards: with Auto-push landed cards off, the engine marks the landed fix card needsYou true (pushError.fix in
 // conveyor/lib/views.sh), and the row told the owner the push waits until a fix lands, though it is on main already.
-test('Health: a failing push whose fix card landed with Push on landing off says it landed, not that a fix must land', () => {
+test('Health: a failing push whose fix card landed with Auto-push landed cards off says it landed, not that a fix must land', () => {
   const w = boot();
   const d = shown('sample');
   Object.assign(d.panels.health.data.records[0], { pushFailingSince: '2026-11-14T07:50:00Z', pushError: { reason: 'exit 1', kind: 'check', check: 'typecheck-web', fix: { card: 'c9-0', state: 'landed', needsYou: true } } });
@@ -432,7 +446,7 @@ test('Health: a failing push whose fix card landed with Push on landing off says
 
 // Bug this guards (review finding E1): with Conveyor stopped (loop false), the engine marks the landed fix needsYou
 // true and no loop pushes it (owed() runs only in the loop, conveyor/lib/push.sh), yet the row said Conveyor pushes it
-// next if Push on landing is on.
+// next if Auto-push landed cards is on.
 test('Health: a failing push whose fix card landed while Conveyor is stopped sends the owner to the push buttons', () => {
   const w = boot();
   const d = shown('sample');

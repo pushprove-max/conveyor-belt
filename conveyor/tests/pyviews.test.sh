@@ -111,7 +111,7 @@ t_pyviewsdaemon() {
   # shellcheck disable=SC2016 # the script is run by bash -c, with its own args
   shaccel_env XDG_CACHE_HOME="$T/shaccel-cache" CONVEYOR_STDB_SOCK="$d/sock" CONVEYOR_PY_VERIFY=1 TZ=EST5 bash -c '. "$1"; [ "$(type -t stdb_rpc)" = builtin ] || exit 99
     HERE=$2 STATE=$3/st/cards.jsonl D=$3
-    eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^SPENTSTEPS=/,/^  | ., /p; /^pyview() {/,/^}/p; /^viewjq() {/,/^}/p" "$2/lib/records.sh")"
+    eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^SPENTSTEPS=/,/^  | ., /p; /^pyview() {/,/^}/p; /^viewjq() {/,/^}/p" "$2/lib/records.sh")"
     python3() { echo "python3 ${*:4}" >> "$D/calls"; command python3 "$@"; } # the args after -S -c "$PYMOD"
     for v in steps "issue r" "day r 1793534400"; do
       # shellcheck disable=SC2086 # the view and its args, one word each

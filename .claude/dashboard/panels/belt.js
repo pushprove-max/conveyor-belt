@@ -154,7 +154,7 @@
     projects: true,  // filtered to one project, cap is that project's own (the part's byRepo)
     rows: 5,  // a card is four lines: five of them fill the panel's default length
     // Its help lines (app.js, panel()): the steps, the count and the judge, each under the part it explains.
-    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. A project with Skip the Test step on has no Test. ▶ marks the step in work.'],
+    help: [['.panel-head', 'afterend', 'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.'],
       ['.panel-head', 'afterend', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
       ['.judged', 'afterend', 'The judge decides which review findings the builder must fix.']],
     // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)

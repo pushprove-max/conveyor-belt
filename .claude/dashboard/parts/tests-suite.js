@@ -13,7 +13,7 @@
 // --cards <n>,..., --edit <n> <title> <text>...]: an edit only for a card whose title or text was changed). A box
 // ticked or a text typed sends nothing: only those two buttons change a setting or file a card. Once each filed card
 // landed (the plan's landed), it shows the newest timed full-suite run at the plan's start (the plan's before)
-// against the newest one since; until that run, it says it waits for one.
+// against the newest one of a commit that holds the cards (the plan's after); until that run, it says it waits for one.
 (function () {
   'use strict';
   let S, num, list, obj, one, tests, button, say, send, progress, copy, mmss, used, limitOf, actions, live, tmodel,
@@ -198,10 +198,11 @@
     }
     send('suite-plan-file', args, (t) => `Filed: ${t.replace(/\n/g, ' ')}`);
   }
-  // Once the filed cards landed: the newest timed full-suite run at the plan's start against the newest one since.
+  // Once the filed cards landed: the newest timed full-suite run at the plan's start against the newest one of a
+  // commit that holds the cards (p.after, spsnap()): a run that ended after they landed may have tested an older commit.
   function afterLine(p) {
     if (typeof p.landed !== 'string') return null;
-    const h = S.ctx.h, s = suite(), b = obj(p.before);
+    const h = S.ctx.h, s = obj(p.after), b = obj(p.before);
     if (!b) return h('p', 'tests-fact tests-speed-after', 'Its filed cards landed. No full-suite run was timed before the plan, so there are no times to compare.');
     if (!s || typeof s.time !== 'string' || !(s.time > p.landed)) return h('p', 'tests-fact tests-speed-after', 'Its filed cards landed. The times after show once a full-suite run has run since.');
     return h('p', 'tests-fact tests-speed-after', `Full suite, before → after its cards: wall ${clockTook(b.wall)} → ${clockTook(s.wall)} · CPU ${one(b.cpu)} → ${one(s.cpu)} CPU s.`);

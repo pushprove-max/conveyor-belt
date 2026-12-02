@@ -55,7 +55,7 @@ def preset_json(x):
 
 def preset_ok(v):
     """`preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo | putback [<rule>...]
-    | save <name> [--id <id>] [--what <text>] [--from <id>] [--set <set>] | export [<id>] | import <the file's text>
+    | save <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set>] | export [<id>] | import <the file's text>
     | delete <id>`, as conveyor.sh preset takes it."""
     n, pid, rule = len(v), globals()['PRESET_ID'], globals()['PRESET_RULE']  # the base part's
     if v in (['list'], ['undo'], ['export']):
@@ -78,9 +78,10 @@ def preset_ok(v):
         return preset_json(v[1])
     if n >= 2 and v[0] == 'save' and n % 2 == 0:
         ok = {'--id': lambda x: pid.fullmatch(x) is not None, '--from': lambda x: x == '' or pid.fullmatch(x) is not None,
-              '--what': lambda x: preset_text(x, 400), '--set': preset_json}
+              '--what': lambda x: preset_text(x, 400), '--set': preset_json,
+              '--version': lambda x: globals()['re'].fullmatch(r'[1-9][0-9]{0,8}', x) is not None}  # the version the editor opened
         o = v[2::2]
-        return 1 <= len(v[1]) and preset_text(v[1], 80) and len(set(o)) == len(o) and all(k in ok and ok[k](x) for k, x in zip(o, v[3::2]))
+        return 1 <= len(v[1]) and preset_text(v[1], 80) and len(set(o)) == len(o) and ('--version' not in o or '--id' in o) and all(k in ok and ok[k](x) for k, x in zip(o, v[3::2]))
     return False
 
 

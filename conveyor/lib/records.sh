@@ -31,7 +31,8 @@ locked() { ( flock 9 && LOCKHELD=1 && "$@" ) 9>>"$STATE"; }
 # writes wait on it, and one jq that did not end there stopped the whole belt, with no word, until it was stopped by hand.
 LOCKLIMIT=120
 # How long a finished card stays in the live records, in days from its last line, and the most finished cards one
-# archive run moves out. Their lines go to the archive (ARCHIVE, below).
+# archive run moves out. Their lines go to the archive (ARCHIVE, below); so do the loop's turn lines over ARCHIVE_DAYS
+# old (archturns()).
 # shellcheck disable=SC2034 # read by the archive run (lib/archive.sh)
 ARCHIVE_DAYS=2
 # shellcheck disable=SC2034 # read by the archive run (lib/archive.sh)
@@ -84,6 +85,21 @@ clockstamp() { # <clock> <jq program> <line>
 PYMOD='import sys
 if sys.path[:1] == [""]: del sys.path[0]
 import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
+# The daemon's answer (stdb_rpc -m <module> <sock> <folder> [args], pylib/daemon.py) for stdb(), pyview(), ctlrun()
+# (lib/control.sh) and claimpy() (lib/claim.sh). Where no daemon listens on <sock> (it was killed and left its socket,
+# or the file is gone), stdb_rpc returns 69 having sent nothing and read no stdin, and the module runs in a python3 of
+# its own, as with no socket named: the call does not fail until a person unsets CONVEYOR_STDB_SOCK.
+stdbrpc() { # <module> <sock> <folder> [args]
+  local rc
+  stdb_rpc -m "$1" "$2" "${@:3}"; rc=$?
+  [ "$rc" = 69 ] || return "$rc"
+  case $1 in
+    state) python3 -S -c "$PYMOD" pylib.state "${@:3}" ;;
+    views) python3 -S -c "$PYMOD" pylib.views "${@:4}" ;; # pylib.views run on its own takes no folder
+    control | claim) python3 -S -c "$PYMOD" "pylib.$1.__main__" "${@:3}" ;;
+    *) return "$rc" ;;
+  esac
+}
 # The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
 # lines, the declined list, the samples and the limit readings). Every line is appended, and every rewrite written,
 # through it, to its table and its file both; every reader asks it, but check() (views.sh), which checks the card
@@ -91,6 +107,7 @@ import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=T
 # -S: it imports the standard library alone, and the site start-up was a fifth of each call's time.
 # With CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, a call asks the daemon on that socket (`state.py --daemon`,
 # through the stdb_rpc builtin of tools/sh-accel/) in place of a python3 of its own: the same answer, no process start.
+# Where no daemon listens there, the call runs in a python3 of its own (stdbrpc() above).
 #
 # The answer to one question (`ask <question> <arg>...`, no -o) is kept in the shell that asked (ASKED_V, by the
 # question) while the files of the tables it reads are unchanged since (ASKED_K: p_filekey of each, or that it is not
@@ -103,7 +120,7 @@ declare -A ASKED_K=() ASKED_V=()
 stdb() {
   local q k='' t v rc run=(python3 -S -c "$PYMOD" pylib.state)
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
-  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc "$CONVEYOR_STDB_SOCK")
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
     case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit|declined) t=$2 ;; *) t=cards ;; esac
     for t in $t; do
@@ -392,11 +409,14 @@ TAIL='split("\n") | .[-60:] | join("\n")'
 # and these are kept first, in try order: the line's unread can be that try's (BOTHTRIES, APIFOLD).
 UNPRICED='(.usage | type) != "object" or (.unread | type) == "string"'
 # The output of a try with no price to read, before the next try writes over it: <worktree>.out.first for the first,
-# then <worktree>.out.first-2 and so on, as outkeep() reads them.
+# then <worktree>.out.first-2 and so on, as outkeep() reads them. A Codex try's stderr too (session1()'s
+# <worktree>.out.codex), as <worktree>.outerr.first (-2 and on alike): Codex can say the API's refusal there alone, and
+# the next try writes over it (perf_streamread(), lib/perf.sh, reads it).
 outfirst() { # <worktree>
   local f=$1.out.first n=1
   while [ -e "$f" ]; do n=$((n + 1)); f=$1.out.first-$n; done
   cp "$1.out" "$f" 2>/dev/null || :
+  [ ! -e "$1.out.codex" ] || cp "$1.err" "$1.outerr${f#"$1.out"}" 2>/dev/null || :
 }
 # A failed review's first attempt's events and err that its kept folder does not hold, set aside before reviewed()
 # (lib/review.sh) runs it again. Bug: with a kept folder that could not be written, the first attempt's events were
@@ -427,7 +447,7 @@ unpricedleft() { # <worktree>: an earlier try with no price left its output (out
   return 1
 }
 outkeep() { # <card> <step> <the line>
-  local d=$ST/kept/$1 f n=1 o i=1 u='' j
+  local d=$ST/kept/$1 f n=1 o oe i=1 u='' j
   case $2 in build | fix | rebase) ;; *) return 0 ;; esac
   # Each <card>.out.first* is a try with no price to read, kept whatever the line says: a line stopped() writes in a
   # later try's wait reads that later try alone when it wrote output, or else the tries' fold ($wt.spent), either of
@@ -435,12 +455,21 @@ outkeep() { # <card> <step> <the line>
   ! jq -e "$UNPRICED" <<<"$3" >/dev/null 2>&1 || u=1
   o=$CARDS/$1.out.first
   while :; do
-    if [ -s "$o" ] && { [ -n "$u" ] || [ "$o" != "$CARDS/$1.out" ]; }; then
+    # oe: the Codex try's stderr that outfirst() kept beside it, kept with it as <card>.<step>.outerr (-2 and on alike);
+    # with one, an empty output (the API refused it before its stream began) is kept too.
+    oe=$CARDS/$1.outerr${o#"$CARDS/$1.out"}
+    if { [ -s "$o" ] || { [ -e "$o" ] && [ -s "$oe" ]; }; } && { [ -n "$u" ] || [ "$o" != "$CARDS/$1.out" ]; }; then
       f=$d/$1.$2.out; while [ -e "$f" ]; do n=$((n + 1)); f=$d/$1.$2-$n.out; done
       # An earlier try's output is removed only once it is kept: one that could not be (a full disk) is the only copy,
       # renamed beside the card to <card>.<step>.unkept.out (-2 and on), a name that neither clean() (lib/push.sh) nor a
       # later session() (lib/session.sh) removes, as each removes <card>.out.first*. A rename takes no disk space.
-      if mkdir -p "$d" 2>/dev/null && cp "$o" "$f" 2>/dev/null; then [ "$o" = "$CARDS/$1.out" ] || rm -f "$o"
+      # -p: the copy keeps the try's time, as perf_streams() (lib/perf.sh) puts the tries of a card in order by it; a copy
+      # made once a later try is done would be read after that try.
+      if mkdir -p "$d" 2>/dev/null && cp -p "$o" "$f" 2>/dev/null; then
+        if [ -e "$oe" ] && ! cp "$oe" "${f%.out}.outerr" 2>/dev/null; then
+          rm -f "${f%.out}.outerr"; echo "conveyor: card $1: the stderr of an earlier try of its $2 could not be kept in $d" >&2
+        fi
+        [ "$o" = "$CARDS/$1.out" ] || rm -f "$o" "$oe"
       else
         if [ "$o" != "$CARDS/$1.out" ]; then
           f=$CARDS/$1.$2.unkept.out j=1; while [ -e "$f" ]; do j=$((j + 1)); f=$CARDS/$1.$2.unkept-$j.out; done
@@ -448,7 +477,7 @@ outkeep() { # <card> <step> <the line>
         fi
         echo "conveyor: card $1: its $2 line has no price to read, and its output could not be kept in $d$([ "$o" = "$CARDS/$1.out" ] || echo "; it is left at $o")" >&2
       fi
-    elif [ "$o" != "$CARDS/$1.out" ]; then rm -f "$o"
+    elif [ "$o" != "$CARDS/$1.out" ]; then rm -f "$o" "$oe"
     fi
     [ "$o" != "$CARDS/$1.out" ] || break
     i=$((i + 1)); o=$CARDS/$1.out.first-$i; [ -e "$o" ] || o=$CARDS/$1.out
@@ -504,7 +533,7 @@ SPENTSTEPS='[.[] | objects | .time as $t
 pyview() { # <view> [<arg>...]
   local in py sh rc run=(python3 -S -c "$PYMOD" pylib.views)
   [ -d "${CODE:-}" ] || CODE=$HERE
-  [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc -m views "$CONVEYOR_STDB_SOCK" "${STATE%/*}")
+  [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc views "$CONVEYOR_STDB_SOCK" "${STATE%/*}")
   [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] || { PYTHONPATH="$CODE" "${run[@]}" "$@"; return; }
   in=$(cat; echo .); in=${in%.}
   py=$(printf '%s' "$in" | PYTHONPATH="$CODE" "${run[@]}" "$@" && echo .); rc=$?
@@ -596,6 +625,7 @@ usdstop() { # <worktree>
 # Fails when the lines or the prices could not be read. DAYSPENT, when set, is the file of the loop's turn (turnopen(),
 # lib/run.sh, empties it as each turn starts): the first call of the turn reads the spend and writes its reading there,
 # "-" for one that failed, and each later call prints that reading and reads nothing, so a turn prices the day once.
+# A pick's commit has a file of its own (pick(), lib/pickplan.sh): it prices the day again under the records' lock.
 dayspent() {
   local l w=-
   if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi

@@ -6,7 +6,7 @@
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/preset.sh" || exit 1
 shift
-presetusage() { echo "usage: conveyor.sh preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] | save <name> [--id <id>] [--what <text>] [--from <id>] [--set <set json>] | export [<id>] | import <file> [--save] | delete <id>" >&2; exit 2; }
+presetusage() { echo "usage: conveyor.sh preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] | save <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set json>] | export [<id>] | import <file> [--save] | delete <id>" >&2; exit 2; }
 a=${1:-}; [ $# = 0 ] || shift
 case $a in
   list) [ $# = 0 ] || presetusage; presetlist ;;

@@ -48,3 +48,24 @@ t_snapfeedwriter() {
   cmp -s "$T/$CASE/before.json" "$ST/snapshot.json" \
     || fail "the writer put a snapshot in place after its feed $g was removed: $(jq -c '{belt: [.belt[].card], ghReached: .health.ghReached}' "$ST/snapshot.json")"
 }
+
+# Bug (#2214 follow-up): watch.py removes its feed with shutil.rmtree, which removes the files first and the folder
+# last. A build that read the feed once ghreach was gone (ghReached false) still found the folder when it ended, and
+# the writer put that build in place. Here the held build's feed loses its files and keeps its folder, the point inside
+# that removal: the build is not put in place, and the kept snapshot stays as it was.
+t_snapfeedfiles() {
+  local g=$T/$CASE/github
+  snapkept_setup; mkdir -p "$g" && loop github "$g" || fail "the feed folder could not be filled"
+  snapkept_quiet 20; snapkept_line c8 3 picked ok 05 '{"title": "eight"}' >> "$ST/cards.jsonl"
+  cp "$ST/snapshot.json" "$T/$CASE/before.json" || fail "the kept snapshot could not be copied"
+  snapkept_py "echo build >> '$T/$CASE/builds'; $(snapkept_hold build)"
+  # The real command: the writer is the background process a reader starts, and the feed's files go while it runs.
+  snapkept_pipe writers
+  CONVEYOR_GITHUB=$g PATH=$T/$CASE/bin:$PATH loop snapshot > /dev/null 7> "$T/$CASE/writers.pipe" || fail "the reader exited non-zero"
+  ev_wait build_held || fail "the writer's first build did not begin"
+  rm -f "$g"/* && [ -d "$g" ] || fail "the feed's files could not be removed with the folder left"
+  ev_signal build_go; snapkept_ended writers
+  [ "$(wc -l < "$T/$CASE/builds")" = 1 ] || fail "the writer built $(wc -l < "$T/$CASE/builds") times, not once, after its feed $g lost its files"
+  cmp -s "$T/$CASE/before.json" "$ST/snapshot.json" \
+    || fail "the writer put a snapshot in place after its feed $g lost its files (the folder left): $(jq -c '{belt: [.belt[].card], ghReached: .health.ghReached}' "$ST/snapshot.json")"
+}

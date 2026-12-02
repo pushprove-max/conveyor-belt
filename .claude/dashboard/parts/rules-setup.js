@@ -4,19 +4,19 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let BUILDS, SETS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
+  let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
     lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES;
 
   // ---- the setup of a repository not yet onboarded ----
   // It asks every row the Rules tab draws (rules()) but those NOT_ASKED names. Its steps are the Rules groups (SETS of
-  // panels/rules.js), in the order STEP_SETS gives by their key, each with the rows of its group by their rule (a group
-  // of rows, NOISSUE, gives its rows); a row no group has (a rule added to the Rules tab later) is asked in a last
-  // step, Other rules. At most 6 steps.
-  const STEP_SETS = ['picking', 'landing', 'models', 'capacity', 'standing'];
+  // panels/rules.js), in the order STEP_SETS gives by their key, each with the rows of its parts by their rule, under
+  // the part's heading (partOf); a row no group has (a rule added to the Rules tab later) is asked in a last step,
+  // Other rules. At most 8 steps.
+  const STEP_SETS = ['queue', 'models', 'belt', 'testing', 'landing', 'spend', 'automation'];
   const OTHER_STEP = 'Other rules';
   // The steps as [name, its rules], from SETS, in STEP_SETS's order.
   const onbGroups = () => STEP_SETS.map((key) => SETS.find(([k]) => k === key)).filter(Boolean)
-    .map(([, name, , rows]) => [name, rows.flatMap((x) => (Array.isArray(x) ? x.slice(2) : [x]))]);
+    .map(([, name, , parts]) => [name, parts.flatMap((x) => x.slice(2))]);
   // Each key of control-defaults.json that no Rules tab row sets (a row's data-keys: ROWKEYS, rules-moves.js), with why it is not asked;
   // and the row not asked: cores. The pack's own setup
   // answers stay with /conveyor-belt:setup.
@@ -30,12 +30,12 @@
     forced: 'state: the issues let past their open dependencies',
     onboarded: 'the setup\'s own record',
     preset: 'state: the Rules preset in force, set by the preset bar; the rules it sets are asked by their own rows',
-    pickBack: 'state: why Settings by card group was turned back',
-    picks: 'state: the trial and promotion decisions of Settings by card group',
+    pickBack: 'state: why Auto-pick models by card group was turned back',
+    picks: 'state: the trial and promotion decisions of Auto-pick models by card group',
     released: 'state: when each issue was last released',
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',
-    startSeen: 'state: the issues Your issues start in and Collaborators\' issues start in have had their say on',
+    startSeen: 'state: the issues Your new issues start in and Collaborators\' issues start in have had their say on',
     'start-outside': 'a row that sets nothing: an outside issue always starts held',
     testsFrom: 'state: the start of the test history, set on the Tests page',
     tests: 'the Tests seat, set on the Tests page',
@@ -264,7 +264,7 @@
   // rules) at p's value, and the row's other keys at their default (onbDefault), read in force (onbInForce: a Pack's
   // setting, null, is the pack's value; Test before a push, Send landed cards to and Merge PR at null stay null, sent as
   // their default, so the record follows the pack). null (the rule keeps its default) when p holds no key of the row: a preset
-  // holds no lanes, no Done without asking kind and no Split limit (the snapshot's), and no machine's account. A seat
+  // holds no lanes, no Foreman acts without asking kind and no Split limit (the snapshot's), and no machine's account. A seat
   // whose CLI the build machine has not installed (its models' settings) is not held: the host keeps it, as the
   // Presets panel's diff says, and refuses it.
   function onbPresetCopy(k, p, c, d) {
@@ -348,7 +348,7 @@
     });
     return [null, out[1].concat(steps), out[2], Object.assign({}, d, { packPick: Object.assign({}, d.packPick, { lists }) })];
   }
-  // onbCopy of a rule of the snapshot, not the record: a Done without asking kind (the part's standing), a limit of
+  // onbCopy of a rule of the snapshot, not the record: a Foreman acts without asking kind (the part's standing), a limit of
   // Split large issues (its packSplit); undefined for another rule. The change is to what this project shows (S.d).
   function onbCopySnap(k, p, c, d) {
     const kind = /^standing-(.+)$/.exec(k), lim = /^split-(.+)$/.exec(k);
@@ -560,7 +560,7 @@
     const a = OB.act, set = (k) => OB.set.has(k), n = onbHead(dlg, c, steps, set);
     // A rule not yet set (nor out) shows its default selected, or the value copied from a project, not the value in
     // force (but for a record whose setup names no rule confirmed: onbOwn): the rows are drawn from the record with each such rule at that value, and from the snapshot with a copied
-    // rule of the snapshot (Done without asking, the Split limits) at its value.
+    // rule of the snapshot (Foreman acts without asking, the Split limits) at its value.
     onbCopyDraw(dlg);
     const keep = S.ctl, keepD = S.d;
     let shown = S.d;
@@ -585,6 +585,7 @@
     if (keys.includes('lanes')) { if (real) rows.set('lanes', real); else rows.delete('lanes'); }
     const label = (k) => rows.get(k).querySelector('.board-label').textContent, from = onbFrom();
     const farLine = onbFar(keys, rows, label, from);
+    let part = null;  // the heading of the part drawn last: a row of another part starts under its own heading
     dlg.querySelector('.onboard-body').replaceChildren(h('h3', 'board-head', steps[OB.step][0]), ...farLine, ...keys.filter((k) => rows.has(k)).map((k) => {
       const row = rows.get(k), [text] = onbDefault(k, c), name = label(k);
       row.dataset.set = String(set(k));
@@ -594,8 +595,9 @@
         set(k) ? S.ctx.chip('Set', 'ok') : h('span', 'board-from', onbCopy(k, c) ? `As in ${onbFromName()}: click a choice to change it` : 'Click a choice to set it'));
       // The Judge's setup rule sets its always-accepted kinds too (onbDefault): their row, drawn apart on the Rules
       // tab, comes with it, as part of that one rule.
-      const always = k === 'judge' && rows.get('judge-always');
-      return always ? [row, always] : [row];
+      const always = k === 'judge' && rows.get('judge-always'), head = partOf(k), sub = head && head !== part ? [h('h5', 'rules-group-name', head)] : [];
+      part = head;
+      return sub.concat(always ? [row, always] : [row]);
     }).flat());
     lock(dlg.querySelector('.onboard-body'));
     onbFoot(dlg, n, steps.length, a);
@@ -686,7 +688,7 @@
     onbDraw();
   }
   window.DASH_APP.part('rules-setup', function (shared) {
-    ({ BUILDS, SETS, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
+    ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
     return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };

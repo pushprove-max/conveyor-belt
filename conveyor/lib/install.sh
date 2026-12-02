@@ -121,6 +121,7 @@ samecode() {
 cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) would be said again at the next turn
   local h; if [ -n "$FOLLOW" ] && h=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$RAN" ] && stale; then echo "$h"; else echo "$RAN"; fi
 }
+copyon() { [ -n "$OWN" ] || [ -z "$RAN" ] || ! noengine "${HERE%/*}" "$RAN" || echo 1; } # At a loop start (run(), lib/run.sh, which keeps it in RANCOPY): 1 when a card the loop starts on RAN loads a copy of RAN too (turnpick(): CARDNEW, cardload()), as from a checkout (a `run` or a `serve`) whose engine files are RAN's: a landing can move the checkout during a step, or switchcode() (lib/card.sh) keep the card on its old code, and the card must not then read the next commit's files. Read once, as the loop's files load, not at each pick, which a landing's write to the checkout can come before. None from an install (its folder never moves), or from a checkout whose engine files differ from RAN (noengine() of RAN and its files): the copy would hold RAN's files, not the ones the loop runs
 # <commit>, in the card's own process before card() runs (cardrun(), lib/run.sh): the checkout's engine files, which
 # hold that commit, loaded as switchcode() (lib/card.sh) loads new code between two steps (codediff() of the shared
 # copies of RAN and that commit, codecache(), the new code run from the checkout), so the card runs one commit's code from its start, and its records name that commit (RAN and
@@ -169,8 +170,7 @@ codesweep() {
   done
   local cc=("$ST"/codecache/*/); [ ! -d "${cc[0]}" ] || ls -dt "${cc[@]}" | tail -n +21 | while IFS= read -r d; do rm -rf "${d%/}"; done
 }
-# <the plugin's folder> <commit> <commit>: true when no engine file differs between the two commits; false when one
-# does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
+# <the plugin's folder> <commit> [<commit>, the folder's files by default]: true when no engine file differs between the two; false when one does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
 # folder it runs from: every file under conveyor/ but its tests and state folders, its *.test.sh files, its README.md
 # and the test pack's card rules (lib/test-*.md, which only tests copy), with the card rules (conveyor/rules/*.md,
 # cardrules()) and the Foreman's owner-rules.md; shim.sh; the guard hooks a card's settings run (.claude/hooks/,
@@ -180,7 +180,7 @@ codesweep() {
 # loads, noprice()). A loop on an install that goes on past a commit runs its new cards from the install it started
 # on, so a file left out here would keep its old copy there. The rest of .claude/scripts/ is the Board's. A pathspec's * matches /.
 noengine() {
-  git -C "$1" diff --quiet "$2" "$3" -- conveyor shim.sh bin .claude/hooks .claude/scripts/decision.sh .claude/scripts/approval.sh '.claude/scripts/dashboard_limit*.py' \
+  git -C "$1" diff --quiet "$2" ${3:+"$3"} -- conveyor shim.sh bin .claude/hooks .claude/scripts/decision.sh .claude/scripts/approval.sh '.claude/scripts/dashboard_limit*.py' \
     ':(exclude)conveyor/tests' ':(exclude)conveyor/state' ':(exclude)*.test.sh' ':(exclude)conveyor/README.md' \
     ':(exclude)conveyor/lib/test-*.md' ':(exclude).claude/hooks/__tests__' 2>/dev/null
 }
@@ -507,7 +507,7 @@ installservice() {
   # The commit of a machine's loop running older Conveyor than the pin: it is started again on the pin.
   [ -z "$pin" ] || { re=$(machinecommit) && olderthan "$re" "$pin"; } || re=''
   # Per system: the services of before (olds), and how one is stopped (oldstop: 1 when it could not be; one not
-  # running is passed by: oldon) and started again (oldstart), and how the machine's is written and started (machinestart).
+  # running is passed by: oldon) and started again (oldstart), and how the machine's is written and started (machinego).
   if [ "$(uname -s)" = Darwin ]; then
     uid=$(id -u); f=$HOME/Library/LaunchAgents/$name.plist
     for o in "$HOME"/Library/LaunchAgents/conveyor.*.plist; do
@@ -520,7 +520,7 @@ installservice() {
     oldstop() { local l=${1##*/}; l=${l%.plist}; launchctl bootout "gui/$uid/$l" && return
       echo "conveyor: left the per-project agent $l: it could not be stopped; stop it with launchctl bootout gui/$uid/$l, then run install-service again" >&2; return 1; }
     oldstart() { launchctl bootstrap "gui/$uid" "$1"; }
-    machinestart() {
+    machinego() {
       mkdir -p "$(dirname "$f")" "$HOME/Library/Logs" || return 1
       xml() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<<"$1"; }
       cat > "$f" <<PLIST || return 1
@@ -545,9 +545,7 @@ installservice() {
 </dict>
 </plist>
 PLIST
-      if [ -n "$re" ]; then
-        # bootout returns before the old loop has ended; bootstrap is refused until it has.
-        launchctl bootout "gui/$uid/$name" 2>/dev/null; i=0
+      if [ -n "$re" ]; then launchctl bootout "gui/$uid/$name" 2>/dev/null; i=0 # bootstrap is refused until the old loop ends
         until launchctl bootstrap "gui/$uid" "$f" 2>/dev/null; do [ $((i++)) -lt 20 ] || return 1; sleep 0.5; done
       else launchctl print "gui/$uid/$name" >/dev/null 2>&1 || launchctl bootstrap "gui/$uid" "$f"; fi
     }
@@ -564,7 +562,7 @@ PLIST
     oldstop() { systemctl --user disable --now "${1##*/}" && return
       echo "conveyor: left the per-project unit ${1##*/}: it could not be stopped; stop it with systemctl --user disable --now ${1##*/}, then run install-service again" >&2; return 1; }
     oldstart() { systemctl --user enable --now "${1##*/}"; }
-    machinestart() {
+    machinego() {
       mkdir -p "$(dirname "$f")" || return 1
       # systemd expands % in every line and $ in ExecStart: each is doubled to stand for itself. Inside double quotes it
       # reads \ and \" as escapes: qt escapes both.
@@ -590,6 +588,8 @@ UNIT
       systemctl --user daemon-reload && systemctl --user enable --now "$name.service" && { [ -z "$re" ] || systemctl --user restart "$name.service"; }
     }
   fi
+  # A restart on the pin writes the file only under the lock, past servicego() (lib/machine.sh): a refusal changes nothing.
+  machinestart() { if [ -n "$re" ]; then mlocked servicego machinego; else machinego; fi; }
   [ ${#left[@]} = 0 ] || { echo "conveyor: the machine's Conveyor is not started while a per-project loop is left running beside it (${left[*]}): the two would pass the machine cap; no per-project service was stopped" >&2; return 1; }
   # Each removed only once it is stopped and the machine's service runs: a file gone under a running service leaves a
   # second loop, and one gone before the machine's runs leaves its project with none.
@@ -598,7 +598,8 @@ UNIT
     if oldstop "$o"; then stopped+=("$o"); else left+=("${o##*/}"); break; fi
   done
   if [ ${#left[@]} != 0 ]; then why="the machine's Conveyor is not started while a per-project loop is left running beside it (${left[*]}): the two would pass the machine cap"
-  elif ! machinestart; then why="the machine's Conveyor $f could not be started"; else why=''; fi
+  elif machinestart; then why='' # 2: a release run holds the restart (servicego(), lib/machine.sh, said so)
+  else [ $? = 2 ] && why="the machine's Conveyor was not started again on $pin: it still runs Conveyor commit $re" || why="the machine's Conveyor $f could not be started"; fi
   if [ -n "$why" ]; then
     echo "conveyor: $why" >&2
     for o in "${stopped[@]}"; do
@@ -721,16 +722,16 @@ servicecheck() { # <commit>
 # cards folder: this one's CARDS; another record's (projects(), lib/machine.sh) as its own commands find it, by the
 # name its state folder keeps); fails when none is. The machine's service and the Board serve every record, so a
 # restart of either ends the run of any project, not only of this one. A record whose cards folder has no name kept
-# made no folder, so no lock.
+# made no folder, so no lock. Fails with 2 when the records do not read (projects() says why): a run may be on.
 relanywhere() {
-  local r m me st k
+  local r m me st k recs
   relunder && { echo "$REPO"; return 0; }
-  me=$(cd "$MAIN" 2>/dev/null && pwd -P) || me=$MAIN
+  recs=$(projects) || return 2; me=$(cd "$MAIN" 2>/dev/null && pwd -P) || me=$MAIN
   while IFS=$'\t' read -r r m _; do
-    [ "$(cd "$m" 2>/dev/null && pwd -P)" != "$me" ] || continue
+    [ -n "$r" ] && [ "$(cd "$m" 2>/dev/null && pwd -P)" != "$me" ] || continue
     st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) && k=$(keptcards "$st/cards-folder") || continue
     CARDS=$(dirname "$m")/$k relunder && { echo "$r"; return 0; }
-  done < <(projects 2>/dev/null)
+  done <<<"$recs"
   return 1
 }
 # Whether the machine's Conveyor serves this project: a record of the host file names its main checkout.
@@ -781,7 +782,7 @@ boardold() {
 # A Board that runs older Conveyor than the project's (boardold), with its feed, started again on the project's
 # install: board() rewrites its service and restarts it, and an old loop still running after that (one no service
 # runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is old. Not while
-# a release run of any project of the machine is under way (relanywhere()): a run started from the Board ends with
+# a release run of any project of the machine is under way, or may be (relanywhere()): a run started from the Board ends with
 # its service; it says what to run once the run ends.
 boardrenew() {
   local old pid c p r
@@ -790,7 +791,7 @@ boardrenew() {
   if r=$(relanywhere); then
     echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a release run of $r is under way and a restart would end it: once it ends, run conveyor.sh board in $MAIN to start it on $p" >&2
     return 0
-  fi
+  elif [ $? = 2 ]; then echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a restart could end a release run of a project of $HOST, whose records do not read: correct them, then run conveyor.sh board in $MAIN to start it on $p" >&2; return 0; fi
   echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
   CALLED=$MAIN board </dev/null || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
   while IFS=$'\t' read -r pid c _; do

@@ -396,6 +396,7 @@ class Plan(Shape):
 class Replaced(Shape):
     files: Strs
     n: float
+    open: Literal[True] = ABSENT
 
 class SliceFiles(Shape):
     files: Annotated[Strs, nonempty]

@@ -94,6 +94,16 @@ case $2 in
         parent: ([$s[] | select(.[1] == $n) | {number: .[0], repository: {nameWithOwner: "o/r"}}] | first),
         subIssues: {nodes: [$s[] | select(.[0] == $n) | {number: .[1], state: (if .[1] | IN($open[]) then "OPEN" else "CLOSED" end), repository: {nameWithOwner: "o/r"}}]}}),
         pageInfo: {hasNextPage: false, endCursor: null}}}}}' ;;
+      # Whether blocked cards' issues are closed (lib/partwait.sh closedissues()), each `i<n>: issue(number: <n>) { closed }`
+      # the question names: closed when $STUB/closed-issues.json lists it, as gh issue view <n> --json closed above. Each
+      # question is a line of its numbers in $STUB/closed-batch. With $STUB/closed-fail, gh fails with no answer; an issue
+      # named in $STUB/deleted is null, with GitHub's NOT_FOUND error and gh's exit 1, the others still answered.
+      *'{ closed }'*) n=$(printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$' | jq -cs .)
+        jq -r 'join(" ")' <<<"$n" >> "$STUB/closed-batch"; [ ! -e "$STUB/closed-fail" ] || exit 1
+        jq -c --argjson ns "$n" --slurpfile c <(cat "$STUB/closed-issues.json" 2>/dev/null || echo '[]') --rawfile d <(cat "$STUB/deleted" 2>/dev/null) \
+          '($d | split("\n")) as $d | [$ns[] | {key: "i\(.)", value: (if tostring | IN($d[]) then null else {closed: (. as $n | any($c[0][]; .number == $n))} end)}]
+          | {data: {repository: from_entries}} + (if any(.value == null) then {errors: [{type: "NOT_FOUND"}]} else {} end)' <<<null
+        ! grep -qxF -f <(jq -r '.[]' <<<"$n") "$STUB/deleted" 2>/dev/null || exit 1 ;;
       # The bodies of review follow-ups' parents (lib/partwait.sh parentbodies()), each `i<n>: issue(number: <n>) { body }`
       # the question names, as gh issue view <n> --json body gives it above; an issue with $STUB/body-fail.<n> is null,
       # with GitHub's NOT_FOUND error and gh's exit 1, the others still answered.

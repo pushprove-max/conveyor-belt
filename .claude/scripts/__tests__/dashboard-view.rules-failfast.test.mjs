@@ -18,14 +18,14 @@ const row = (w) => ruled(w).querySelector('[data-rule="failfast"]');
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 
 // Bug this guards (#1616): the Board had no switch for the rule, so the owner could not let a card's test step run
-// every case; the row was outside the Capacity group beside the test rules; a choice sent the wrong word, or Undo
+// every case; the row was outside the Testing & checks group beside the test rules; a choice sent the wrong word, or Undo
 // did not put the earlier setting back.
-test('Rules: Stop a card\'s tests at the first failure is in Capacity, On by default, and a choice sends it', async () => {
+test('Rules: Stop a card\'s tests at the first failure is in Testing & checks, On by default, and a choice sends it', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.failfast;
   assert.equal(dflt, true, 'the rule starts on');
   const w = boot({ tab: 'rules' });
   deliver(w, data(dflt));
-  assert.ok(ruled(w).querySelector('[data-set="capacity"] [data-rule="failfast"]'), 'the rule has a row in the Capacity group');
+  assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="failfast"]'), 'the rule has a row in the Testing & checks group');
   assert.match(row(w).textContent, /Stop a card's tests at the first failure/);
   assert.equal(act(rulesP(w), 'failfast-on').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'failfast-off').click()), [{ action: 'rules', args: ['failfast=off'], repo: 'sample' }]);

@@ -1,0 +1,416 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's copy of the card records and what it reads beside them (snapcopy(), lib/snapshot.sh), the check of
+that copy and the set-aside of a bad line (check(), quarantine(), putback(), lib/views.sh), and the hold of new
+issues before the copy (adopt(), adopted(), lib/control.sh).
+
+The copy is the state database's answer to one call (pylib.state, in this process): the card lines, the retried
+lines, the pushes, the cards waiting for the owner's yes, the samples and the declined list, read in one transaction
+under the lock on <state>/cards.jsonl.checked.lock, as snapcopy() reads them. The main-red record's push entries are
+read with it, under that record's lock (redheld(), lib/views.sh). It is kept in memory: no copy file, row summary or
+line summary is written (the shell's $STATE.copy, .rows and the others stay its own), so the files of the state
+folder are the shell's, with the names it gives them."""
+import contextlib
+import fcntl
+import json
+import os
+import time
+
+from .. import locks, state, tables
+from ..control import core
+from .facts import readjson, readtext
+from .jqv import loads as jload
+from .jqv import todate, unique
+
+
+def _schema():
+    from .. import schema
+    return schema
+
+
+@contextlib.contextmanager
+def waited(path, limit, shared=False):
+    """The lock on path, waited for at most limit seconds (TimeoutError past it), as the engine's readers do."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o666)
+    try:
+        end = time.monotonic() + limit
+        while True:
+            try:
+                fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise TimeoutError(path) from None
+                time.sleep(0.05)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def ask(folder, qs):
+    """The state database's answers to the questions qs ([(question, args)]) in one transaction, each a list of
+    lines, as `stdb ask` gives them."""
+    need = set()
+    for q, a in qs:
+        need |= ({a[0]} if q in ("lines", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
+                                                          "limit": {"limit"}, "declined": {"declined"}}.get(q, {"cards"}))
+    db = tables.opened(folder, sorted(t for t in need if t in tables.TABLES))
+    try:
+        return [state.answer(db, q, a) for q, a in qs]
+    finally:
+        db.commit()
+        if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+            db.close()
+
+
+def append(folder, t, line):
+    """stdb append <t>: the line added to the table's file, and the table brought up to date with it."""
+    db = tables.opened(folder, [t])
+    try:
+        with open(os.path.join(folder, tables.TABLES[t]), "ab") as fh:
+            fh.write((line + "\n").encode("utf-8"))
+        tables.sync(db, folder, t)
+    finally:
+        db.commit()
+        if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+            db.close()
+
+
+def keep(folder, t, over, n):
+    """stdb keep <t> <over> <n>."""
+    return state.keep(folder, t, over, n)
+
+
+def loads(lines):
+    """Each line that reads as a JSON object, in order."""
+    out = []
+    for l in lines:
+        try:
+            o = jload(l)
+        except ValueError:
+            continue
+        if isinstance(o, dict):
+            out.append(o)
+    return out
+
+
+def redpush(f):
+    """The main-red record's push entries [{check, card}], under its lock held shared (redheld())."""
+    p = f.path("MAINRED")
+    try:
+        with waited(p + ".lock", f.locklimit, shared=True):
+            v = readjson(p)
+    except TimeoutError:
+        v = readjson(p)
+    try:
+        return [{"check": r["push"].get("check"), "card": r.get("card")} for r in (v or {}).get("reds") or []
+                if isinstance(r, dict) and r.get("push") is not None]
+    except (AttributeError, TypeError):
+        return []
+
+
+def checked(lines):
+    """schema.check() of the lines: (bad line numbers, unknown line numbers), from 1."""
+    out = _schema().check(lines)
+    return {n for n, _, k in out if k == "bad"}, [(n, w) for n, w, k in out if k == "unknown"]
+
+
+def quarantine(f, err):
+    """Under the records' lock (the caller's): each bad line of the card records moved to QUARANTINE, the records
+    rewritten without them; False when it could not be done."""
+    try:
+        (lines,) = ask(f.st, [("lines", ["cards"])])
+    except Exception:  # noqa: BLE001 - the database could not be read: nothing is set aside
+        print("conveyor: cannot read the card records to set a bad line aside; nothing changed", file=err)
+        return False
+    out = _schema().check(lines)
+    bad = {n: w for n, w, k in out if k == "bad"}
+    if not bad:
+        return True
+    at = todate(time.time())
+    try:
+        with open(f.path("QUARANTINE"), "a", encoding="utf-8") as q:
+            q.writelines(json.dumps({"line": n, "field": bad[n], "time": at, "record": lines[n - 1]}, ensure_ascii=False,
+                                    separators=(",", ":")) + "\n" for n in sorted(bad))
+    except OSError:
+        print(f"conveyor: cannot write {f.path('QUARANTINE')}; the card records are unchanged", file=err)
+        return False
+    rest = "".join(l + "\n" for i, l in enumerate(lines, 1) if i not in bad).encode("utf-8")
+    with locks.held(f.state + ".checked.lock"):
+        if state.rewrite(f.st, "cards", rest) not in (0, None):
+            print("conveyor: the card records were not rewritten whole", file=err)
+            return False
+    for n in sorted(bad):
+        print(f"conveyor: {f.state} line {n} is not a whole record of a known step (the check refused {bad[n]}); "
+              f"it is set aside in {f.path('QUARANTINE')}", file=err)
+    return True
+
+
+def qsplit(f):
+    """QUARANTINE's entries, each (back, keep or moved, the entry), as qsplit() reads them."""
+    es = []
+    for l in (readtext(f.path("QUARANTINE")) or "").split("\n"):
+        if l.strip():
+            es.append(json.loads(l))
+    bad = {n for n, _, _ in _schema().check([e.get("record") for e in es])}
+    (ret,) = ask(f.st, [("lines", ["retried"])])
+    gone = set()
+    for l in ret + (readtext(os.path.join(f.st, "archive", "ended.jsonl")) or "").split("\n"):
+        try:
+            c = json.loads(l).get("card")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(c, str):
+            gone.add(c)
+    out = []
+    for i, e in enumerate(es, 1):
+        c = json.loads(e["record"]).get("card") if i not in bad else None
+        out.append(("keep" if i in bad else "moved" if c in gone else "back", e))
+    return out
+
+
+def qsay(f, s, err):
+    for what, e in s:
+        if what == "keep":
+            continue
+        c = json.loads(e["record"]).get("card")
+        if what == "back":
+            print(f"conveyor: a set-aside record of card {c} passes the record check now; it is back in {f.state}", file=err)
+        else:
+            print(f"conveyor: a set-aside record of card {c} passes the record check now, but the card's lines have left "
+                  f"{f.state} (retry or the archive run moved them); it stays in {f.path('QUARANTINE')}", file=err)
+
+
+def timeplace(lines, back):
+    """The lines with each record of back put before the first line whose time is later than its own."""
+    def t(l):
+        try:
+            v = json.loads(l).get("time")
+            return v if isinstance(v, str) else None
+        except (ValueError, AttributeError):
+            return None
+    p = sorted(({"r": r, "t": t(r)} for r in back), key=lambda x: (x["t"] is not None, x["t"] or ""))
+    out = []
+    for l in lines:
+        lt = t(l)
+        if lt is not None:
+            out += [x["r"] for x in p if x["t"] is None or x["t"] < lt]
+            p = [x for x in p if x["t"] is not None and x["t"] >= lt]
+        out.append(l)
+    return out + [x["r"] for x in p]
+
+
+def putback(f, err):
+    """putback(): each set-aside record the check accepts now goes back into the records at its time's place."""
+    try:
+        s = qsplit(f)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        print(f"conveyor: cannot read {f.path('QUARANTINE')}, the retried file or the ended list to test the set-aside "
+              "records again; nothing put back", file=err)
+        return True
+    if not any(w == "back" for w, _ in s):
+        qsay(f, s, err)
+        return True
+    with waited(f.state, f.locklimit), locks.held(f.state + ".checked.lock"):
+        s = qsplit(f)
+        if any(w == "back" for w, _ in s):
+            (lines,) = ask(f.st, [("lines", ["cards"])])
+            rest = timeplace(lines, [e["record"] for w, e in s if w == "back"])
+            if state.rewrite(f.st, "cards", "".join(l + "\n" for l in rest).encode("utf-8")) not in (0, None):
+                print("conveyor: the set-aside records could not be put back", file=err)
+                return False
+            keep = [e for w, e in s if w != "back"]
+            if keep:
+                with open(f.path("QUARANTINE"), "w", encoding="utf-8") as q:
+                    q.write("".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in keep))
+            else:
+                os.unlink(f.path("QUARANTINE"))
+    qsay(f, s, err)
+    return True
+
+
+def openedby(i, owners):
+    """openedby($owners) (OPENEDBY, lib/paths.sh): who opened the issue i: {login, role, pastContributor}."""
+    a = i.get("authorAssociation")
+    au = i.get("author")
+    login = au.get("login") if isinstance(au, dict) and isinstance(au.get("login"), str) else None
+    if a == "OWNER" or (isinstance(a, str) and login is not None and login in owners):
+        r = "you"
+    elif a in ("COLLABORATOR", "MEMBER"):
+        r = "collaborator"
+    else:
+        r = "outside"
+    return {"login": login, "role": r, "pastContributor": r == "outside" and a in ("CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR")}
+
+
+def adopted(c, issues, fu, owners, landed, tc):
+    """adopted(): the control record c with adopt's holds added (landed: the landed issues, None when they cannot be
+    read; tc: the names of TACARDS' entries while now lists a card id, else None)."""
+    def heldnew(i):
+        r = openedby(i, owners)["role"]
+        return r == "outside" or (r == "collaborator" and c.get("startCollaborator") != "queue")
+
+    def ownstart(i):
+        return not isinstance(i.get("authorAssociation"), str) or openedby(i, owners)["role"] != "collaborator"
+
+    seen = c.get("startSeen") or []
+    n = []
+    for i in issues:
+        num = i.get("number")
+        if num in seen:
+            continue
+        fuh = any(isinstance(lb, dict) and lb.get("name") == fu for lb in i.get("labels") or [])
+        span = any(num > s.get("from") and (s.get("to") is None or num <= s.get("to")) for s in c.get("startHeld") or [])
+        if ((not fuh and ownstart(i) and span) or (c.get("filing") is not None and num > c["filing"])
+                or (isinstance(i.get("authorAssociation"), str) and heldnew(i))):
+            n.append(num)
+    c = dict(c)
+    opn = [i.get("number") for i in issues]
+    top = max(opn) if opn else 0
+    if n:
+        c["held"] = unique((c.get("held") or []) + n)
+        c["startSeen"] = unique((c.get("startSeen") or []) + n)
+    if landed is not None:
+        c["forced"] = [x for x in c.get("forced") or [] if x in opn and x not in landed]
+        c["order"] = [x for x in c.get("order") or [] if isinstance(x, str) or ((x in opn or x > top) and x not in landed)]
+    if tc is not None:
+        c["now"] = [x for x in c.get("now") or [] if not isinstance(x, str) or x in tc]
+    return c
+
+
+def landedissues(f, cards):
+    """The landed issues (landedissues()): those of the landed lines of the records, then of the landed list."""
+    out = [o.get("issue") for o in loads(cards) if o.get("step") == "landed"]
+    for l in (readtext(os.path.join(f.st, "landed.tsv")) or "").split("\n"):
+        p = l.split("\t")
+        if len(p) > 1 and p[1].isdigit():
+            out.append(int(p[1]))
+    return out
+
+
+def adoptnow(f, c, issues, err):
+    """adopted() of the control record c, with what it reads of the records and of TACARDS."""
+    landed = None
+    if c.get("forced") != [] or c.get("order") != []:
+        try:
+            (cards,) = ask(f.st, [("lines", ["cards"])])
+            landed = landedissues(f, cards)
+        except Exception:  # noqa: BLE001 - the records do not read: forced and order keep every issue
+            print("conveyor: the landed issues cannot be read from the card records; forced and order keep every issue they list until they can", file=err)
+    else:
+        landed = []
+    tc = None
+    if any(isinstance(x, str) for x in c.get("now") or []):
+        p = os.path.join(f.st, "testactions", "cards.json")
+        if os.path.exists(p):
+            v = readjson(p)
+            tc = None if v is None else [x for e in v.get("cards") or [] if isinstance(e, dict)
+                                         for x in [e.get("id"), e.get("card"), *(e.get("was") or [])] if isinstance(x, str)]
+        else:
+            tc = []
+    return adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc)
+
+
+def adopt(f, issues, err):
+    """The snapshot's adopt: new issues held in the control record before the copy (under the records' lock); False
+    when the hold could not be saved."""
+    d = core.defaults(os.path.join(f.code, "lib", "control-defaults.json"))
+    facts = {"lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
+    ctl = f.path("CONTROL")
+
+    def make(c):
+        return adoptnow(f, c, issues, err)
+
+    try:
+        c, _ = core.read(ctl, d, facts)
+    except core.Refused:
+        return False
+    if core.dump(make(c)) == core.dump(c):
+        return True
+    try:
+        with waited(f.state, f.locklimit):
+            c, held = core.read(ctl, d, facts)
+            new = make(c)
+            core.write(ctl, core.dump(c), new, held, (os.path.join(f.st, "holds-dropped.jsonl"), "adopt", core.clock(f.now)), err)
+        return True
+    except (TimeoutError, core.Refused):
+        return False
+
+
+class Copy:
+    """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), pushes,
+    yes ([(card, kept folder)]), samples, declined (the lines), redpush, ended (the ended list's text), archat (the
+    archive files, each (path, size)) and control (the control record's text, None for none)."""
+
+    def __init__(self):
+        self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
+        self.redpush, self.ended, self.control = None, None, None
+        self.archat = []
+
+
+def copy(f, issues, err):
+    """snapcopy(): the copy, after adopt's holds of the issues (when they are given); (copy, rc): rc 3 when the
+    copy was taken and the hold could not be saved."""
+    rc = 0
+    if issues:
+        try:
+            ok = adopt(f, issues, err)
+        except core.Refused:
+            ok = False
+        rc = 0 if ok else 3
+    k = Copy()
+    k.control = readtext(f.path("CONTROL"))
+    _, yes, _ = f.names()
+    with locks.held(f.state + ".checked.lock"):
+        k.redpush = redpush(f)
+        k.cards, k.retried, pushes, ys, samples, k.declined = ask(
+            f.st, [("lines", ["cards"]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
+                   ("lines", ["declined"])])
+        arch = os.path.join(f.st, "archive")
+        k.archat = []
+        try:
+            names = sorted(n for n in os.listdir(arch) if len(n) == len("cards-0000-00.jsonl.gz") and n.startswith("cards-")
+                           and n.endswith(".jsonl.gz") and n[6:10].isdigit() and n[11:13].isdigit() and n[10] == "-")
+        except OSError:
+            names = []
+        for n in names:
+            p = os.path.join(arch, n)
+            k.archat.append((p, os.path.getsize(p)))
+        k.ended = readtext(os.path.join(arch, "ended.jsonl"))
+    k.pushes = loads(pushes)
+    k.yes = [tuple(l.split("\t", 1)) for l in ys if "\t" in l]
+    k.samples = loads(samples)
+    if f.o.get("counts"):
+        n = {}
+        for l in k.cards:
+            if l.startswith('{"card":"'):
+                c = l[9:].split('"', 1)[0]
+                n[c] = n.get(c, 0) + 1
+        try:
+            with open(f.o["counts"], "w", encoding="utf-8") as o:
+                o.write("".join(f"{v}\t{c}\n" for c, v in sorted(n.items())))
+        except OSError:
+            pass
+    return k, rc
+
+
+def check(f, k, err):
+    """check() of the copy: each bad line set aside from the records (quarantine()) and dropped from the copy, then
+    each line refused only for a name this engine does not know dropped from it too. Sets k.unknown: {count, newest}
+    of those (None for none). False when a bad line is still there after three tries."""
+    for _ in range(3):
+        bad, unk = checked(k.cards)
+        if not bad:
+            drop = {n for n, _ in unk}
+            times = [json.loads(k.cards[n - 1]).get("time") for n in drop]
+            k.unknown = {"count": len(drop), "newest": max((t for t in times if isinstance(t, str)), default=None)} if drop else None
+            k.cards = [l for i, l in enumerate(k.cards, 1) if i not in drop]
+            return True
+        try:
+            with waited(f.state, f.locklimit):
+                if not quarantine(f, err):
+                    return False
+        except TimeoutError:
+            return False
+        k.cards = [l for i, l in enumerate(k.cards, 1) if i not in bad]
+    print(f"conveyor: {f.state} still holds a line that is not a whole record of a known step after it was set aside; stopping", file=err)
+    return False

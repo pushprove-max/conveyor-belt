@@ -1,0 +1,492 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Release panel's parts and the other parts read beside the records (lib/snapshot.sh): the whole-suite runs
+(suites(), suiteprog(), fulldead(), lib/fulltest.sh), main as the release sees it (releasemain(), kept in
+STATE.release, with reldrafts()), the drift watch (driftof(), bench/drift.sh, kept in STATE.drift), the pack's check
+run (checkrun(), CHECKRUN_OK, CHECKRUN_SHOW), the main-red entries queued (redqueued(), lib/cardlanes.sh) and the
+release bodies (relbodies())."""
+import contextlib
+import fcntl
+import glob
+import math
+import os
+import re
+import subprocess
+import time
+
+from ..views import enc
+from .facts import PackError, readjson, readtext, writeatomic
+from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
+from .livefiles import redtitle
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+def git(f, *args, timeout=60):
+    try:
+        r = subprocess.run(["git", *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout, cwd=f.main, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+
+
+def branch(f):
+    try:
+        return f.o.get("branch") or f.get("defaultBranch") or ""
+    except PackError:
+        return f.o.get("branch") or ""
+
+
+def freelock(path, shared=False):
+    """Whether the lock at path is free (flock -n)."""
+    try:
+        with open(path, "a") as lk:
+            fcntl.flock(lk, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+            return True
+    except BlockingIOError:
+        return False
+    except OSError:
+        return False
+
+
+def _files(d):
+    try:
+        return [os.path.join(d, x) for x in os.listdir(d) if os.path.isfile(os.path.join(d, x))]
+    except OSError:
+        return []
+
+
+def suiteprog(wt):
+    """suiteprog(): the progress of a suite run in the worktree wt, from its logs and its case marks."""
+    logs = _files(wt + ".testlog") or [wt + ".test"]
+    n = fn = None
+    ls = []
+    for p in logs:
+        for y in ANSI.sub("", readtext(p) or "").split("\n"):
+            m = re.match(r"^TESTRUN cases=([0-9]+)", y)
+            if m:
+                n = (n or 0) + int(m[1])
+            m = re.match(r"^TESTRUN files=([0-9]+)", y)
+            if m:
+                fn = (fn or 0) + int(m[1])
+            if y.startswith("-- ok "):
+                ls.append(("ok", re.sub(r" \(cached\)$", "", y[6:], count=1)))
+            elif y.startswith("-- FAIL "):
+                ls.append(("failed", y[8:]))
+    d = wt + ".testlog/cases"
+    ms = [(k, os.path.basename(p)) for k in ("ok", "failed", "timedout") for p in _files(os.path.join(d, k))]
+    late = [c for k, c in ms if k == "timedout"]
+    ms = [x for x in ms if x[0] != "timedout"]
+    fl = sorted(c for k, c in ms if k == "failed")
+    return {"done": len(ms), "of": n, "failed": len(fl), "cases": fl, "timedout": sorted(c for c in fl if c in late),
+            "files": {"done": len({c for _, c in ls}), "of": fn, "failed": sorted({c for k, c in ls if k == "failed"})}}
+
+
+def logmoved(wt):
+    ts = []
+    for p in [wt + ".test", *glob.glob(glob.escape(wt + ".testlog") + "/**", recursive=True), wt + ".testlog"]:
+        with contextlib.suppress(OSError):
+            ts.append(int(os.stat(p).st_mtime))
+    return max(ts) if ts else None
+
+
+def fulldead(f):
+    p = f.path("FULLTEST") + ".running"
+    try:
+        t = int(os.stat(p).st_mtime)
+    except OSError:
+        return None
+    m = readjson(p)
+    if not isinstance(m, dict):
+        if (readtext(p) or "x").strip():
+            return None
+        m = {}
+    pid = f" ({enc(m['pid'])})" if m.get("pid") else ""
+    since = f"its running marker of {m['since']}" if m.get("since") else "an empty running marker"
+    return {"time": todate(t), "kind": "run", "push": m.get("how") in ("push", "anyway"), "sha": m.get("sha"), "state": "error",
+            "reason": f"the run ended without a result: its process{pid} is gone, and it left {since}", "exit": None, "cases": [],
+            "pushed": None}
+
+
+def release(f):
+    """The release's run (CARDS/release/run.json) as the panel shows it; None with none."""
+    rd = os.path.join(f.cards, "release")
+    r = readjson(os.path.join(rd, "run.json"))
+    if not isinstance(r, dict) or r.get("kind") != "release":
+        return None
+    r = {k: v for k, v in r.items() if k != "pid"}
+    if r.get("ended") is None:
+        if freelock(os.path.join(rd, "lock")):
+            try:
+                t = int(os.stat(os.path.join(rd, "run.json")).st_mtime)
+            except OSError:
+                return r
+            r = {**{k: v for k, v in {**r, **(r.get("counts") or {})}.items() if k not in ("counts", "coverage")}, "state": "stopped",
+                 "ended": todate(t)}
+        elif r.get("state") == "running" and r.get("sha") is not None:
+            r = running(f, r, rd)
+    elif (r.get("coverage") is None and r.get("endState") is not None) or (r.get("coverage") == "running" and freelock(os.path.join(rd, "lock"))):
+        r = {**{k: v for k, v in r.items() if k not in ("coverage", "endState")}, "state": r.get("endState") or r.get("state")}
+    return r
+
+
+def running(f, r, rd):
+    p = suiteprog(os.path.join(rd, "wt"))
+    lv = readjson(os.path.join(rd, "wt.live"))
+    at = lv.get("progress") if isinstance(lv, dict) and lv.get("progress") else ""
+    lg = logmoved(os.path.join(rd, "wt"))
+    again = readjson(os.path.join(rd, "run.json"))
+    h = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+    if r.get("counts") is not None and isinstance(r.get("rerun"), dict) and isinstance(again, dict) and again.get("rerun") == r["rerun"]:
+        ts = [x for x in (r["rerun"].get("since"), at, todate(lg) if lg is not None else None) if isinstance(x, str) and x]
+        r = {**r, "rerun": {**r["rerun"], "done": p["done"], "failed": p["failed"], "files": p["files"], "at": max(ts) if ts else None}}
+    cn = r.get("counts")
+    r = {k: v for k, v in {**r, **(cn if isinstance(cn, dict) else p)}.items() if k != "counts"}
+    if r.get("main") is not None and h and r["main"] != h:
+        r["moved"] = True
+    return r
+
+
+def suites(f):
+    """suites(): the release's run and the full test's, each in the panel's shape."""
+    r = release(f)
+    p = f.path("FULLTEST")
+    m = readtext(p + ".running")
+    free = freelock(p + ".lock", shared=True)
+    fr = readjson(p + ".running") if not free else None
+    if not free and isinstance(fr, dict):
+        pr = suiteprog(os.path.join(f.cards, "fulltest", "wt"))
+        fr = {"kind": "full test", "version": None, "step": fr.get("how"), "sha": fr.get("sha"), "since": fr.get("since"), "ended": None,
+              "state": "running", "moved": False, "reasons": [], **(fr.get("counts") if fr.get("counts") is not None else pr)}
+    else:
+        dead = fulldead(f) if free and m and readtext(p + ".running") == m else None
+        if dead is None:
+            t = (readtext(p) or "").rstrip("\n").split("\n")[-1]
+            with contextlib.suppress(ValueError):
+                dead = loads(t) if t else None
+            dead = dead if isinstance(dead, dict) and dead.get("kind") == "run" else None
+        fr = None if dead is None else {
+            "kind": "full test", "version": None, "step": "push" if dead.get("push") else "run", "sha": dead.get("sha"), "since": None,
+            "ended": dead.get("time"), "state": dead.get("state"), "done": None, "failed": len(dead.get("cases") or []),
+            "cases": [c.get("case") for c in dead.get("cases") or []], "moved": False, "reasons": [dead["reason"]] if dead.get("reason") else []}
+    return [{k: v for k, v in x.items() if k != "main"} for x in (r, fr) if isinstance(x, dict)]
+
+
+def vkey(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def releasemain(f):
+    """releasemain(): main since the last release tag, kept in STATE.release while main, the tag and docs/releases
+    stay; with drafts (reldrafts())."""
+    h = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+    if not h:
+        return None
+    tag = to = ""
+    for y in (git(f, "tag", "-l", "--sort=-version:refname", "--format=%(refname) %(objectname)", "v*") or "").split("\n"):
+        t, _, o = y.partition(" ")
+        t = t.removeprefix("refs/tags/")
+        if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", t):
+            tag, to = t, o
+            break
+    k = f"{h} {tag} {to} {(git(f, 'rev-parse', '-q', '--verify', f'{h}:docs/releases') or '').strip()}"
+    kept = (readtext(f.state + ".release") or "").split("\n")
+    if len(kept) >= 2 and kept[0] == k and kept[1].startswith("{") and kept[1].endswith("}"):
+        with contextlib.suppress(ValueError):
+            return drafts(f, loads(kept[1]))
+    c = made(f, h, tag)
+    if c is None:
+        return None
+    with contextlib.suppress(OSError):
+        writeatomic(f.state + ".release", f"{k}\n{enc(c)}\n")
+    return drafts(f, c)
+
+
+def made(f, h, tag):
+    base = tag[1:] if tag else "0.0.0"
+    ls = (git(f, "ls-tree", "--name-only", h, "docs/releases/") or "").split("\n")
+    rel = any(ls[:-1] if ls and ls[-1] == "" else ls)
+    w = sorted((t.removeprefix("docs/releases/")[:-3] for t in ls if t.endswith(".md") and SEMVER.fullmatch(t.removeprefix("docs/releases/")[:-3])), key=vkey)
+    v = w[-1] if w else ""
+    if v and v != base and vkey(v) > vkey(base):
+        nxt = v
+    else:
+        a, b, _ = base.split(".")
+        nxt = f"{a}.{int(b) + 1}.0"
+    rng = f"{tag}..{h}" if tag else h
+    lg = git(f, "log", "-n", "50", "--format=%H%x09%s", rng)
+    n = git(f, "rev-list", "--count", rng)
+    if lg is None:
+        return None
+    cs = [{"sha": y.split("\t")[0], "subject": "\t".join(y.split("\t")[1:])} for y in lg.split("\n") if y != ""]
+    return {"tag": tag or None, "count": int(n) if n and n.strip().isdigit() else None, "commits": cs, "next": nxt, "notes": nxt in w,
+            "written": w, "head": h, "releases": rel}
+
+
+def drafts(f, c):
+    d = os.path.join(f.st, "release")
+    ds = []
+    for p in sorted(glob.glob(os.path.join(glob.escape(d), "*.md"))):
+        v = os.path.basename(p)[:-3]
+        if SEMVER.fullmatch(v) and re.search(r"\S", readtext(p) or ""):
+            ds.append(v)
+    return {**c, "drafts": ds}
+
+
+def _crctable():
+    t = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else c << 1
+        t.append(c & 0xFFFFFFFF)
+    return t
+
+
+CRCT = _crctable()
+
+
+def cksum(b):
+    """What POSIX cksum prints of the bytes b, less its newline: `<crc> <count>`."""
+    c = 0
+    for x in b:
+        c = ((c << 8) & 0xFFFFFFFF) ^ CRCT[(c >> 24) ^ x]
+    n = len(b)
+    while n:
+        c = ((c << 8) & 0xFFFFFFFF) ^ CRCT[(c >> 24) ^ (n & 0xFF)]
+        n >>= 8
+    return f"{~c & 0xFFFFFFFF} {len(b)}"
+
+
+DRIFTSTEP = re.compile(r'"step":"(worktree|landed|closed|blocked)"')
+
+
+def driftkey(cards, retried):
+    """driftof()'s key: the cksum of its card lines as DRIFTLINE gives them (jq -cR: each line a JSON string; the
+    shell's $(<) leaves one newline after the last) and the retried lines whole, so the shell and the port share
+    STATE.drift."""
+    a = "\n".join(enc(y) for y in cards if DRIFTSTEP.search(y)) + "\n"
+    return cksum((a + "".join(y + "\n" for y in retried if DRIFTSTEP.search(y))).encode("utf-8"))
+
+
+def driftin(o):
+    """DRIFTIN of one card line (an object with a string card): {card, step, time, tokens}, with engine on a worktree
+    line and waitSec on a closing line."""
+    r = {q: o.get(q) for q in ("card", "step", "time", "tokens")}
+    if o.get("step") == "worktree":
+        r["engine"] = o.get("engine")
+    elif o.get("step") in ("landed", "closed", "blocked"):
+        r["waitSec"] = o.get("waitSec")
+    return r
+
+
+def driftof(f, cards, retried):
+    """driftof(): the drift watch of the records, kept in STATE.drift while the lines it reads stay."""
+    k = driftkey(cards, retried)
+    kept = (readtext(f.state + ".drift") or "").split("\n")
+    if len(kept) >= 2 and kept[0] == k and (kept[1] == "null" or kept[1].startswith("{")):
+        with contextlib.suppress(ValueError):
+            return loads(kept[1])
+    rs = []
+    for y in cards:
+        o = _obj(y)
+        if isinstance(o, dict) and isinstance(o.get("card"), str):
+            rs.append(driftin(o))
+    rs += [o for o in (_obj(y) for y in retried) if isinstance(o, dict)]
+    v = drift(rs)
+    with contextlib.suppress(OSError):
+        writeatomic(f.state + ".drift", f"{k}\n{enc(v)}\n")
+    return v
+
+
+def _obj(y):
+    try:
+        return loads(y) if y else None
+    except ValueError:
+        return None
+
+
+def _mean(xs):
+    xs = [x for x in xs if isnum(x)]
+    return None if not xs else jround(sum(xs) / len(xs) * 10) / 10
+
+
+def _sd(xs):
+    xs = [x for x in xs if isnum(x)]
+    if len(xs) < 2:
+        return None
+    m = sum(xs) / len(xs)
+    return jround(math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1)) * 10) / 10
+
+
+def drift(rs):
+    """bench/drift.sh --json: the cards of the latest engine commit against those of the commit before it."""
+    by = {}
+    for o in rs:
+        if isinstance(o.get("card"), str):
+            by.setdefault(o["card"], []).append(o)
+    al = []
+    for c in sorted(by):
+        ls = sort_by(by[c], lambda o: o.get("time"))
+        w = next((o for o in ls if o.get("step") == "worktree" and isinstance(o.get("engine"), str)), None)
+        e = next((o for o in ls if o.get("step") in ("landed", "closed", "blocked")), None)
+        if w is None:
+            continue
+        x: dict = {"engine": w["engine"], "at": w.get("time"), "ended": e is not None}
+        if e is not None:
+            ws = e.get("waitSec")
+            x.update(landed=e["step"] == "landed", blocked=e["step"] == "blocked",
+                     tokens=sum(((o.get("tokens") or {}).get("claude") or 0) + ((o.get("tokens") or {}).get("codex") or 0) for o in ls),
+                     minutes=(fromdate_or(e.get("time")) - fromdate_or(ls[0].get("time"))) / 60,
+                     reviews=sum(o.get("step") == "review" for o in ls), fixes=sum(o.get("step") == "fix" for o in ls),
+                     wait=ws / 60 if isnum(ws) else None)
+        al.append(x)
+    order = sort_by(sorted({x["engine"] for x in al}), lambda e: jmin([x["at"] for x in al if x["engine"] == e]))
+    i = len(order) - 1
+    if i < 1:
+        return None
+    cs = [x for x in al if x["ended"]]
+
+    def group(e):
+        g = [x for x in cs if x["engine"] == e]
+        ld = [x for x in g if x["landed"]]
+        t = _mean([x["tokens"] for x in g])
+        return {"engine": e, "cards": len(g), "landed": len(ld), "blocked": sum(x["blocked"] for x in g),
+                "tokens": None if t is None else jround(t), "minutes": _mean([x["minutes"] for x in g]),
+                "reviews": _mean([x["reviews"] for x in ld]), "fixes": _mean([x["fixes"] for x in g]), "waits": _mean([x["wait"] for x in g]),
+                "spread": {"tokens": _sd([x["tokens"] for x in g]), "minutes": _sd([x["minutes"] for x in g]),
+                           "reviews": _sd([x["reviews"] for x in ld]), "fixes": _sd([x["fixes"] for x in g]), "waits": _sd([x["wait"] for x in g])}}
+    o = {"before": group(order[i - 1]), "after": group(order[i])}
+    return {**o, "small": [k for k in ("before", "after") if o[k]["cards"] < 5]}
+
+
+def stamp(s):
+    return fromdate_or(re.sub(r"\.[0-9]+Z$", "Z", s, count=1)) if isinstance(s, str) else None
+
+
+def checkok(out):
+    """CHECKRUN_OK: the progress command's answer as a check run, else why it is not one."""
+    try:
+        from .issues import docs
+        vs = docs(out)
+    except ValueError as e:
+        return {"error": str(e)[:200]}
+
+    def at(x):
+        return stamp(x) is not None
+
+    def lane(x):
+        return isinstance(x, dict) and "started" in x and "sec" in x and isinstance(x.get("name"), str) \
+            and x.get("state") in ("queued", "running", "passed", "failed", "reused") \
+            and (x["started"] is None or at(x["started"])) and (x["sec"] is None or isnum(x["sec"]))
+    v = vs[0] if len(vs) == 1 else None
+    if isinstance(v, dict) and "ended" in v and "result" in v and isinstance(v.get("name"), str) and isinstance(v.get("sha"), str) \
+            and at(v.get("started")) and (v["ended"] is None or at(v["ended"])) and v["result"] in (None, "pass", "fail") \
+            and isinstance(v.get("lanes"), list) and all(lane(x) for x in v["lanes"]):
+        return {"run": v}
+    return {"error": "it printed JSON that does not match the check-run shape"}
+
+
+def took(s):
+    s = int(max(s, 0) // 1)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m"
+    return f"{s // 3600}h {s % 3600 // 60:02d}m"
+
+
+def checkshow(v, now):
+    """CHECKRUN_SHOW: the check run as the Board shows it."""
+    if not isinstance(v, dict):
+        return {"checkRun": {"error": "check run: progress unreadable: its last answer cannot be read"}}
+    if v.get("error"):
+        return {"checkRun": {"error": f"check run: progress unreadable: {v['error']}"}}
+    r = v.get("run")
+    if r is None or (r.get("ended") is not None and now - stamp(r["ended"]) >= 3600):
+        return {"checkRun": None}
+    s = [x.get("state") for x in r["lanes"]]
+
+    def n(k):
+        return s.count(k)
+    done, al = n("passed") + n("failed") + n("reused"), len(s)
+    secs = [x["sec"] for x in r["lanes"] if x.get("state") in ("passed", "failed", "reused") and isnum(x.get("sec"))]
+    left = jround(sum(secs) / len(secs) * (al - done) / max(n("running"), 1)) if r.get("ended") is None and done < al and done * 4 >= al and secs else None
+    end = stamp(r["ended"]) if isinstance(r.get("ended"), str) else now
+    head = f"CHECK RUN {r['name']} {r['sha'][:7]} · {done}/{al} lanes · {took(end - stamp(r['started']))}"
+    head += f" · ~{took(left)} left" if left is not None else f" · {r.get('result') or 'ended'}" if r.get("ended") is not None else ""
+    lines = [head, f"✓ {n('passed')} ✗ {n('failed')} ▶ {n('running')} … {n('queued')}"]
+    lines += [f"  ✗ {x['name']}" for x in r["lanes"] if x.get("state") == "failed"][:3]
+    lines += [f"  ▶ {x['name']}" + (f" {took(now - stamp(x['started']))}" if x.get("started") is not None else "")
+              for x in r["lanes"] if x.get("state") == "running"][:3]
+    return {"checkRun": {**r, "counts": {k: n(k) for k in ("passed", "failed", "running", "queued", "reused")}, "done": done, "all": al,
+                         "leftSec": left, "lines": lines}}
+
+
+def checkrun(f):
+    """checkrun(): the pack's check run's progress, {} when the pack names no progress command."""
+    try:
+        c = f.get("checks")
+    except PackError:
+        c = None
+    cmd = c.get("progress") if isinstance(c, dict) and c.get("progress") else ""
+    if not cmd:
+        return {}
+    p = os.path.join(f.st, "checkrun.json")
+    with open(p + ".lock", "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            fresh = os.path.getsize(p) > 0 and time.time() - os.stat(p).st_mtime <= 10
+        except OSError:
+            fresh = False
+        if not fresh:
+            with contextlib.suppress(OSError):
+                writeatomic(p, enc(progress(f, cmd)) + "\n")
+    v = readjson(p)
+    return checkshow(v, time.time()) if isinstance(v, dict) else checkshow(None, 0)
+
+
+def progress(f, cmd):
+    try:
+        r = subprocess.run(["bash", "-c", cmd], cwd=f.main, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=5, check=False)
+    except subprocess.TimeoutExpired:
+        return {"error": "it took over 5 s"}
+    except OSError as e:
+        return {"error": str(e)[:200]}
+    if r.returncode != 0:
+        e = next((y for y in r.stderr.split("\n") if y), "")[:200]
+        return {"error": e or f"exit {r.returncode}"}
+    if not r.stdout.strip():
+        return {"run": None}
+    return checkok(r.stdout)
+
+
+def relbodies(f, c):
+    out = {}
+    rel = c.get("released") if isinstance(c, dict) and isinstance(c.get("released"), dict) else {}
+    for n, v in rel.items():
+        if isinstance(v, dict) and v.get("changed") is not None:
+            t = readtext(os.path.join(f.st, "released-bodies", f"{n}.md"))
+            if t is not None:
+                out[n] = t
+    return out
+
+
+def redqueued(f, cards, ended, nt):
+    """redqueued(): the main-red entries no card on the belt fixes: {title, sha}. cards: the card lines; ended: the
+    ended list's text; nt: the commits the remote has (pushed(), refs/remotes/REMOTE/BRANCH)."""
+    v = readjson(f.path("MAINRED"))
+    if not isinstance(v, dict):
+        return []
+    on = {o.get("card") for o in (_obj(y) for y in cards) if isinstance(o, dict)}
+    try:
+        r = [{"title": redtitle(e), "sha": e.get("sha"), "card": e.get("card"), "pushonly": (e.get("cases") or []) == []}
+             for e in v.get("reds") or [] if isinstance(e, dict) and ((e.get("cases") or []) != [] or e.get("push") is not None)
+             and (e.get("card") is None or e["card"] not in on)]
+    except (AttributeError, TypeError):
+        return []
+    at = [x["sha"] for x in r if x["pushonly"] and isinstance(x["sha"], str) and x["sha"]
+          and any(git(f, "merge-base", "--is-ancestor", x["sha"], a) is not None for a in nt)]
+    es = set(re.findall(r'^\{"card":"([^"]+)",', ended or "", re.MULTILINE))
+    return [{"title": x["title"], "sha": x["sha"]} for x in r
+            if (x["card"] is None or x["card"] not in es) and not (x["pushonly"] and x["sha"] in at)]

@@ -16,7 +16,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # shellcheck disable=SC2016 # the script is run by bash -c, with its own args
 STDBD_CALLS='. "$1"; [ "$(type -t stdb_rpc)" = builtin ] || exit 99
   HERE=$2 STATE=$3/cards.jsonl
-  eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p" "$2/lib/records.sh"; sed -n "/^p_filekey() {/p" "$2/lib/portable.sh")"
+  eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p" "$2/lib/records.sh"; sed -n "/^p_filekey() {/p" "$2/lib/portable.sh")"
   python3() { echo "python3 $*" >> "${STATE%/*}.calls"; command python3 "$@"; }
   c() { printf "{\"card\":\"%s\",\"issue\":%d,\"step\":\"%s\",\"time\":\"2026-03-01T00:0%d:00Z\"}\n" "$@"; }
   c c3 3 picked 3 | stdb append cards; echo "append=$?"
@@ -102,7 +102,7 @@ sys.stdout.write(repr(b))' "$d/sock" > "$d/order.out" 2>&1
 # shellcheck disable=SC2016 # the script is run by bash -c, with its own args
 STDBD_CONTROL='. "$1"; [ "$(type -t stdb_rpc)" = builtin ] || exit 99
   HERE=$2 CODE=$2 STATE=$3/cards.jsonl CONTROL=$3/control.json HOLDLOG=$3/holds-dropped.jsonl
-  eval "$(sed -n "/^PYMOD=/,/^import runpy/p" "$2/lib/records.sh")"; eval "$(grep "^CAP0=" "$2/lib/paths.sh")"
+  eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p" "$2/lib/records.sh")"; eval "$(grep "^CAP0=" "$2/lib/paths.sh")"
   . "$2/lib/control.sh" || exit 98
   names() { :; }; openissues() { echo "[]"; }; endedrecs() { :; }; turncards() { :; }; movedlocked() { :; }; blockclear() { :; }
   wakeloop() { :; }; signinback() { :; }; splitunnote() { :; }; stdb() { :; }
@@ -123,6 +123,31 @@ t_stdbdaemonctl() {
   kill "$pid"; wait "$pid" 2> /dev/null
   [ "$out" = $'daemon=0 guard=40 started=0\ndirect=0 guard=41 started=1' ] \
     || fail "control guard 40 with CONVEYOR_STDB_SOCK set to a live daemon, then control guard 41 with CONVEYOR_STDB_DIRECT=1: not 40 written by the daemon with no python3 started, then 41 by one python3: $out; $(cat "$d/s.calls" 2> /dev/null | head -c 300); $(head -c 300 "$d/daemon.err")"
+}
+
+# Bugs caught: with CONVEYOR_STDB_SOCK naming a socket file no daemon listens on (a daemon killed leaves it), control
+# guard (ctlrun()), stdb() and pyview() fail as stdb_rpc cannot connect, in place of running their module in a python3
+# of their own (stdbrpc(), lib/records.sh); or that run loses the caller's stdin (an append's lines, a view's card
+# lines) or gives pylib.views the folder it takes only from the daemon. claimpy() takes control's way (pylib.<module>.__main__).
+t_stdbdaemongone() {
+  shaccel_host || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out rc line
+  line='{"card":"c1","issue":5,"step":"build","time":"2026-11-01T06:00:00Z","repo":"r","model":"m","usage":{"output":1.50}}'
+  mkdir -p "$d/s" "$d/st" "$d/v" && printf '%s\n' "$line" > "$d/lines" || fail "the fixture could not be made"
+  python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$d/sock" || fail "the stale socket could not be made"
+  out=$(shaccel_env XDG_CACHE_HOME="$T/shaccel-cache" CONVEYOR_STDB_SOCK="$d/sock" bash -c "$STDBD_CONTROL" _ "$L" "$SRC" "$d/s" 2>&1)
+  [ "$out" = $'daemon=0 guard=40 started=1\ndirect=0 guard=41 started=2' ] \
+    || fail "control guard 40 with CONVEYOR_STDB_SOCK set to $d/sock, a socket file no daemon listens on: not 40 written by a python3 of its own, then 41 with CONVEYOR_STDB_DIRECT=1: $out"
+  shaccel_env XDG_CACHE_HOME="$T/shaccel-cache" CONVEYOR_STDB_SOCK="$d/sock" bash -c "$STDBD_CALLS" _ "$L" "$SRC" "$d/st" > "$d/st.out" 2> "$d/st.err"; rc=$?
+  [ "$rc" = 0 ] && grep -qx 'append=0' "$d/st.out" && grep -qx 'ask one=0' "$d/st.out" && grep -q '"card":"c3"' "$d/st.out" \
+    && grep -qx 'stdin left=c9' "$d/st.out" && [ -s "$d/st.calls" ] && ! grep -q 'could not connect' "$d/st.err" \
+    || fail "stdb() with CONVEYOR_STDB_SOCK set to $d/sock, a socket file no daemon listens on: the append of c3 and the questions did not run in a state.py of its own (exit $rc): $(head -c 400 "$d/st.out"); $(head -c 300 "$d/st.err")"
+  # shellcheck disable=SC2016 # the script is run by bash -c, with its own args
+  out=$(shaccel_env XDG_CACHE_HOME="$T/shaccel-cache" CONVEYOR_STDB_SOCK="$d/sock" bash -c '. "$1"; HERE=$2 STATE=$3/v/cards.jsonl
+    eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^pyview() {/,/^}/p" "$2/lib/records.sh")"
+    pyview steps < "$3/lines"; echo "rc=$?"' _ "$L" "$SRC" "$d" 2>&1)
+  [ "$out" = "$(PYTHONPATH="$SRC" python3 -S -m pylib.views steps < "$d/lines")"$'\nrc=0' ] \
+    || fail "pyview steps with CONVEYOR_STDB_SOCK set to $d/sock, a socket file no daemon listens on: not the view pylib.views gives on its own, with exit 0: $out"
 }
 
 # Bugs caught: the daemon's databases in memory grow past 32 state folders (a long run serves a new folder for each

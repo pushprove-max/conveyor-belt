@@ -79,6 +79,8 @@ answer "{\"type\":\"result\",\"is_error\":false,\"result\":\"## Done when\\nD1 m
 # not end the wait), and the loop's pick turn at the cap (turnpick(), with run()'s variables as t_locklimit sets
 # them; cardrun() only says) starts the fix card of 2222. The wait is the real mainwait(), run in the background until
 # its live record is written: a hand-written record would not show that mainwait() marks the wait that redfix() reads.
+# It also catches a pick's plan beyond the cap (REDONLY set, REDFILES empty) that asked for no commit, so redpick(),
+# which only the commit runs, never started the fix card.
 t_redfixwaiting() {
   setup "[$(issue 7 2026-01-01)]"
   local s; s=$(git -C "$R" rev-parse HEAD)

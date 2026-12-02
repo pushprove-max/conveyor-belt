@@ -224,7 +224,8 @@ t_presetdiff() {
 
 # Bug it catches: save did not make an id from the name, a second save of yours was no new version, a save could edit
 # or delete a built-in, delete left the preset listed, or a broken presets.json was written over or listed as empty
-# with no word; or a rule a newer Conveyor wrote in the file was dropped with no word.
+# with no word; or a rule a newer Conveyor wrote in the file was dropped with no word; or a save --version <n> of a
+# preset saved since at a newer version was stored as the next version from the stale draft.
 t_presetsave() {
   local out
   setup '[]'
@@ -234,6 +235,14 @@ t_presetsave() {
     || fail "preset save of the project's rules is not night-shift version 1 with its rules: $out"
   out=$(loop preset save 'Night shift' --id night-shift --set '{"cap": 4}') && [ "$(jq -c '[.id, .version, .what, .from, .set]' <<<"$out")" = '["night-shift",2,"At night.","overnight",{"cap":4}]' ] \
     || fail "a save of night-shift was not version 2 that keeps its what and from: $out"
+  # A second Board tab still on version 1 saves after the first tab's version 2: its save names the version it opened,
+  # and is refused, not stored as version 3 from the stale draft. A save that names version 2 is version 3.
+  out=$(loop preset save 'Night shift' --id night-shift --version 1 --set '{"cap": 9}' 2>&1); [ $? = 2 ] && [[ $out == *"at version 2 now"* ]] \
+    && [ "$(jq -c '.presets[] | select(.id == "night-shift") | [.version, .set]' "$(mine)")" = '[2,{"cap":4}]' ] \
+    || fail "a save of night-shift --version 1 while it is at version 2 was not refused, or changed the preset: $out"
+  out=$(loop preset save 'Night shift' --version 1 2>&1); [ $? = 2 ] || fail "a save with --version and no --id was taken: $out"
+  out=$(loop preset save 'Night shift' --id night-shift --version 2 --set '{"cap": 4}') && [ "$(jq -c .version <<<"$out")" = 3 ] \
+    || fail "a save of night-shift --version 2 at version 2 was not version 3: $out"
   [ "$(loop preset save 'Night shift' | jq -r .id)" = night-shift-2 ] || fail "a new preset of a name taken did not get its own id"
   out=$(loop preset save Solo --id solo 2>&1); [ $? = 2 ] || fail "a save over the built-in Solo was taken: $out"
   out=$(loop preset delete solo 2>&1); [ $? = 2 ] || fail "a delete of the built-in Solo was taken: $out"

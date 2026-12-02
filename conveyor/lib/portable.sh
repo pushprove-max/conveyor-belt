@@ -208,7 +208,8 @@ p_hoststate() { # <folder>
 # taking off the last part. After 40 links a link is kept as written. Never empty.
 p_realpath() { # <path>
   local r p part out='' t n=0
-  r=$(realpath -m -- "$1" 2>/dev/null) && [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }
+  # The `x` keeps a path's own trailing newlines, which $() would strip; only realpath's one newline goes.
+  r=$(realpath -m -- "$1" 2>/dev/null && printf x) && r=${r%x} && r=${r%$'\n'} && [ -n "$r" ] && { printf '%s\n' "$r"; return 0; }
   p=$1
   [ "${p#/}" != "$p" ] || p=$PWD/$p
   while [ -n "$p" ]; do

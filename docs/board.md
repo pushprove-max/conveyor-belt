@@ -431,7 +431,7 @@ is.
   A landing conflict ("rebase onto main conflicts") has no Fix button. **Retry** already brings the kept patch onto
   main. If the issue's section of what customers or staff will see changed since the review, and the kept patch no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
-  reviews it again. A push that fails a check needs a fix on main first. A card that waits for your yes to a visible change has
+  reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
   **Approve** and **Decline**.
 - **The next step.** The line above the buttons tells you the step to take for that kind of block:
   - A review asked for changes again, the changed tests failed again, or the card's process ended without a result:
@@ -495,7 +495,7 @@ is.
   of a test runner shows under the runner and under the file that holds the case. Click **Fix failures** on a file
   line to open that file on the Tests page with its Fix failures preview, as its own **Fix failures** button does.
   The button shows only on a file that failed in a card's test step: a file that failed only in the pre-push hook, in
-  the nightly run or by a Board user's mark has no failure to fix there. With **Cards with no GitHub issue: Tests page
+  the nightly run or by a Board user's mark has no failure to fix there. With **Skip GitHub issues for: Tests page
   actions** On, the click only opens the file's row: click **Fix failures** there to start the card. Both the button
   and the link below pick the project of the line. Each case shows its name, a count ("3 times") and the issue filed
   for it, as a link, when there is one. Click **Keep this case off** on a case to keep it off card test steps, as **Keep a case off** on
@@ -626,20 +626,23 @@ Until you set up a repository, the **Rules** tab shows its setup above the panel
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
 Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
 project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step. Each step is a group of
-the Rules tab, with the same name and the rules of that group:
+the Rules tab, with the same name, the rules of that group and the same part headings:
 
-1. **Which issues to build**: Build issues, Follow-up depth, Never build, Your issues start in, Collaborators' issues start in, Wait
-   for the issues it depends on, Split large issues and its limits, Settings by card group, Self-heals expiry,
-   Automatic docs sweeps and the dollar limits.
-2. **Landing and push**: Push on landing, Send landed cards to, Merge PR, Test before a push, Push after a combined
-   test run, Lint check and Approve visible changes.
-3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
-4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release
-   suite runs on, Stop a card's tests at the first failure, Only the Test step runs tests, Run the Test step (the rule
-   Skip the Test step), Test step and Mutation checks.
-5. **Done without asking**: the rules of Done without asking, the switches of Cards with no GitHub issue and
-   Flaky-test issues start held.
-6. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
+1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Follow-up depth, Your new issues start
+   in, Collaborators' issues start in, Outside issues, Flaky-test issues start held, and Split large issues and its
+   limits.
+2. **Models & AI**: Builder, Reviewer, Judge, Findings the Judge always accepts, Auto-pick models by card group, Card
+   account, Review account and Serena.
+3. **Belt & lanes**: Cards at once and Lanes.
+4. **Testing & checks**: Lint check, Run the Test step, Skip Test step at 1 card at once, Run tests in the Test
+   step only, Stop a card's tests at the first failure, Mutation checks, Release suite mode, Test files at once and
+   Release suite runs on.
+5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
+   and Batch pushes after combined tests.
+6. **Spend & limits**: Pause at the weekly Claude limit and the dollar limits.
+7. **Automation & Foreman**: the rules of Foreman acts without asking, the switches of Skip GitHub issues for,
+   Self-heals expiry, Auto-file docs sweeps and Auto-file harm batches.
+8. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
 Rules tab. The default is already selected. There is one exception: when the project's control record marks no rule
@@ -651,17 +654,17 @@ selected choice or the **default: <value>** button. A rule with no default in th
 this machine and each preset of the **Presets** panel. With no other project and no preset, it lists **None: the
 defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. Each other rule shows the
 same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
-preset holds only one of **Test step** and **Only the Test step runs tests**, and the other has a value now that the
-engine does not accept with it, the other shows the value that it accepts: **Test step** On, or **Only the Test step
-runs tests** Off. Pick a project, and each step shows
-that project's values in place of the defaults. When that project's **Test step** is Off with 1 card and **Only the
-Test step runs tests** is already On in this project, and the setup does not ask that rule, **Test step** shows this
+preset holds only one of **Skip Test step at 1 card at once** and **Run tests in the Test step only**, and the other has a value now that the
+engine does not accept with it, the other shows the value that it accepts: **Skip Test step at 1 card at once** Off, or **Run tests in the Test
+step only** Off. Pick a project, and each step shows
+that project's values in place of the defaults. When that project's **Skip Test step at 1 card at once** is On and **Run tests in
+the Test step only** is already On in this project, and the setup does not ask that rule, **Skip Test step at 1 card at once** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
 with it. A rule that the other project does not have shows the same value as with **None: the defaults**. A rule that has the same value in both
-projects is set with no change. Never build labels are copied with the area prefix of this project. **Settings by card group**
+projects is set with no change. Never build labels are copied with the area prefix of this project. **Auto-pick models by card group**
 is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
-off for a suite machine shown from the project until it is saved. Account, Review
+off for a suite machine shown from the project until it is saved. Card account, Review
 account and Release suite runs on are copied only from a project on the same build machine. When the project is on
 another build machine, a line in the step says that these rules keep their defaults.
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
@@ -671,7 +674,7 @@ of the step that is not set yet to the value shown: the value of the preset or t
 a preset or a project**, else its value now in the exception above, else its default, else its value now. A click
 on the selected choice keeps the same value. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
-The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
+The same occurs for **Test before a push**, **Send landed cards to** and **Merge pull request** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
 The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
 row shows a chip that says so and one lane that runs every kind.
@@ -689,7 +692,7 @@ The build machine makes the same check on the lanes it holds, so a lane given ki
 is not removed either: **Next**, or the change on Lanes that sets the copied Cards at once, says that it was not done
 and names the lane.
 When a rule shows a change that is not saved yet, such as an SSH box for **Release suite runs on** or models added in
-**Settings by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
+**Auto-pick models by card group**, **Keep this value** and **Next** do not set it. The setup tells you to save or cancel that change
 first.
 
 Each choice is saved when you click it. A model is saved when you pick it, with no **Save**. If you leave before the
@@ -722,111 +725,145 @@ Until you set up the project, the setup is part of the Rules tab, above its pane
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**.
 
-On the left are a search box and an index of five groups. Click a group to show its rules on the right. You change
-each rule there, in its row. Type in the search box to find a rule in all the groups. The search reads the group
-name, the rule name and the rule key. Only the rules that match show, and a group with no match hides. When no rule
-matches, a line says so. The group you chose and the search text stay only while the page is open.
+On the left are a search box and an index of seven groups. Click a group to show its rules on the right. In a group,
+each part of its rules has a heading of its own. You change each rule there, in its row. Type in the search box to
+find a rule in all the groups. The search reads the group name, the part heading, the rule name, the words under it,
+the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
+`flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click
+**Modified from preset** beside the search box to show only the rules that differ from the preset in force, in all
+the groups. The button shows how many there are. Click it again to turn the filter off: the search, or the group you chose,
+shows again. The group you chose, the
+search text and this filter stay only while the page is open.
+
+Some rules have an effect only through the rule above them. Such a rule shows indented under that rule. While that
+rule is off, the rule under it is dimmed, and a line says why. You can still change it. These are the four limits of
+**Split large issues** (in a grid), **Findings the Judge always accepts** under **Judge**, **Merge pull request** under
+**Send landed cards to**, **Test files at once** under **Release suite mode**, **Skip Test step at 1 card at once**
+under **Run the Test step**, and when and which tests of **Batch pushes after combined tests**.
 
 Each row shows the rule name, one short line on what it does, and its control. A choice of two or more values is
 one control, and the value in force is the selected part.
 
-1. **Models**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a model,
-   then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity (`agy`).
-   For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models. The Judge is also On or Off. **May decline as a rare case**
-   has one switch for each level, P0 to P3. Turn a level on to let the Judge decline a finding at that level as a rare
-   case. **Findings the Judge always accepts** lists the
-   finding kinds the Judge accepts every time. **Account** and **Review account** pick the accounts
-   ([Accounts](#accounts)). A seat is saved only when you press its **Save**. While a seat has a change that is not
-   saved, the row shows the model in force. **Serena (code search in card sessions)** has one checkbox for each kind
-   of card session: Build, Fix, Test fix, Review and Judge. A checked session starts with Serena
-   ([The rule Serena](configuration.md#the-rule-serena)). Under the boxes, a line says what the build machine
-   has: `Installed: <version> at <path>`, or `Not installed on the build machine: setup can install it`. When Serena
-   is not installed, you cannot check a box, and a rule that is on says `Serena rule on, but serena is not
-   installed`. You can still clear a box that is checked.
-2. **Limits**: **Cards at once**. It counts every card on the belt, in any step, a card that
-   waits too. A card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit
-   tests. The **Cards building** tile of the head line gives the same count. Under it, **Lanes** shows one lane for each card at once, up to
-   100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes fill a row and go on to a new row
-   when they do not fit. A change on Lanes, and its Undo, changes only the lanes it changes on the screen. Each other
-   lane keeps the kinds the project holds for it: a lane past those shown, if the project holds more lanes than Cards
-   at once (`conveyor.sh control lanes`), and a lane given kinds after the Board last read the project. A starting
-   shape sets each lane shown, so a lane that had kinds before the Board read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
-   **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude use reaches this percent. The use now is beside it. **Test files at once**
-   is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
-   it. A **Run full test suite** or **Push landed** run holds at most this many test slots, its test files and their
-   test cases together. If the number is above the machine's test slots, the row says the suite runs at the slots
-   ([Releases](releases.md#a-release-from-the-board)). On a devbox or a Linux box, the row says the suite machine's
-   slots cap it. **Release suite mode** is how a release runs its test files when its press asks no other: **One by
-   one** (the default) or **In parallel**. **Release suite runs on** is the machine a release's full suite runs on: **This machine** (the
-   default), **Namespace Devbox** or **Linux box over ssh**. Card test steps stay on the build machine. A click on
-   a choice saves it, and Undo puts the last one back. Only an admin changes it, because the release commit goes to
-   that machine. On a devbox the row shows the Namespace login, the box to use, the size with its CPUs, what happens after a run, the
-   box (its tag, or the devbox you named, and when a run last set it up, or "set-up time not kept" until a run has) and its tools.
-   **Use** lists the devboxes of your account, which the check reads, and **A new box for Conveyor**. Pick a box you
-   already have when your account is at its devbox limit, and the suite runs on that box. Pick **A new box for Conveyor**
-   to run on a box that Conveyor leases by its tag, as before. The Board reads the login with a check when it shows the devbox. When you are not logged in, the
-   row shows the command `devbox login` to run in a terminal on the build machine, and **Check the box** stays off.
-   The Board reads the login again with each refresh, so the button comes on after you log in. For a Linux box, type
-   the **ssh target** and the **Folder there**, then press **Use this box**. **Check the box** stays off while you
-   edit the target and has not saved it. **Check the
-   box** shows each line of `suite-machine check` with "ok" or "missing". When the host does not run the check, the row
-   shows its reply one line a row, with **Copy the reply**. For a devbox with a box named, the check reads
-   the account's list and does not ask for a box. With no box named, an admin's check also asks the account for a box
-   under the tag, which can create one; a member's check does not. A missing tool shows **Set up now**, which
-   is off until Conveyor can run `.conveyor/test-machine.sh` from the Board
-   ([Where the suite runs](releases.md#where-the-suite-runs)). **Stop a card's tests at the first failure** is On
-   by default. On, a card's test step ends at its first failed case, and the step names the test files that did not
-   run. Off, the step runs every case that it selects. A release runs every case with either setting. A main-red fix card does not stop
-   at its first failure, but it keeps off flaky cases and files that passed before with the same inputs
-   ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). **Only the Test step runs tests** is Off
-   by default. On, the rules that a card's sessions get do not tell them to run tests. The rules say that the Test
-   step runs the tests, and that a session reads the result of the last Test step. A session cannot run a test
-   command. Off, the sessions get the usual
-   rules and run the tests of their change. The next row, **Run the Test step**, sets the rule Skip the Test step
-   ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). Its help says "Off: a card lands after its review; only its
-   sessions' own tests run". It is On by default, and On is the rule Skip the Test step off: a card's Test step runs the
-   tests of the change. Off is the rule on: a card's Test step runs no test, and the run of its tests before its first
-   review does not run either. The card lands after its review, and its test line says that no test ran. The track of
-   each card of the project shows five steps, with no Test step, unless its Test step failed or is in work. On the
-   belt, a card whose Test step ran no test (this rule, or **Test step** at **Off with 1 card**) shows the Test step as
-   skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and
-   fix sessions still run their own tests. Conveyor refuses Skip the Test step on while Only the Test step runs tests is
-   on. So while **Only the Test step runs tests** is On, the **Off** button of **Run the Test step** is off, and while
-   **Run the Test step** is Off, the **On** button of **Only the Test step runs tests** is off. Hold the pointer on such a
-   button to see the reason. A project whose Conveyor does not have the rule shows the row with no choice selected and
-   both buttons off, with "needs a newer Conveyor".
-   **Mutation checks** sets the rule Mutation checks
-   ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer** or
-   **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
-   **Off**, the row also shows the minimum score: **50%**, **60%**, **70%**, **80%** or **90%**, and the project's own
-   minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
-   `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does not
-   have the rule shows no row.
-   **Reserved cores**
-   shows the cores that card work does not use. You set them in the host file
-   ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
-   limits.
-3. **Which issues to build**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5,
-   3 at first: the card of a follow-up at this depth files no new follow-up; `conveyor.sh control rules
-   followupdepth=<1-5>`; a project whose Conveyor does not have the rule shows 3 and the note "needs a newer
-   Conveyor", and its buttons do not work), **Never build** (area labels), **Your issues
-   start in** (Queue or Held), **Collaborators' issues start in** (Queue or Held: `conveyor.sh control start
-   collaborator queue|held`), **Outside issues** (always Held: its one choice does nothing), **Wait for the issues it depends on**, **Split large issues**, **Settings by card group**, **Self-heals expiry** (the days an
-   entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or
-   Off: `conveyor.sh control rules docsweeps=on|off`), **Harm batches** (On or Off: `conveyor.sh control rules
-   harmbatch=on|off`; On, the loop files a harm batch card of up to 10 parked harm entries for each area of the
-   Self-heals list with no open harm batch card), **Card dollar limit**, **Issue
-   dollar limit** and **Project daily dollar limit** ([Dollar limits](configuration.md#dollar-limits)). The card and
-   issue limits are Off, $5, $10, $20, $50 or $100. The daily limit is Off, $50, $100, $200, $500 or $1000: near it,
-   no new card starts until the next day, or until you raise the limit or set it to Off. A different limit in force shows as one more choice. To set a different
-   limit, click **Other**, type a whole number of dollars from 1 to 100000 and click **Set**. The row does not send a
-   different value, and shows the range. A click on Off or on an amount closes the field. On a phone, the field and **Set** show under the choices. A main-red fix card is built
-   whatever the P0 to P3 switches say, by design: held, every card that meets the red main would wait for good.
-4. **Landing and push**: **Push on landing**, **Send landed cards to**, **Merge PR**, **Test before a push**, **Push after a
-   combined test run**, **Lint check** and **Approve visible changes**.
-5. **Done without asking**: **Requested fix**, **Review follow-up**, **Release check**, **Fixed block** and
-   **Review retry**, each On or Off. Under them, the group **Cards with no GitHub issue** has **Tests page actions**
-   and the other switches for cards with no issue, then **Flaky-test issues start held**, each On or Off.
+1. **Queue & intake**
+   - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Follow-up depth** (1 to 5, 3 at
+     first: the card of a follow-up at this depth files no new follow-up; `conveyor.sh control rules
+     followupdepth=<1-5>`; a project whose Conveyor does not have the rule shows 3 and the note "needs a newer
+     Conveyor", and its buttons do not work), **Never build** (area labels) and **Wait for the issues it depends on**.
+     A main-red fix card is built whatever the P0 to P3 switches say, by design: held, every card that meets the red
+     main would wait for good.
+   - **Where new issues start**: **Your new issues start in** (Queue or Held), **Collaborators' issues start in** (Queue
+     or Held: `conveyor.sh control start collaborator queue|held`), **Outside issues** (always Held: its one choice
+     does nothing) and **Flaky-test issues start held** (On or Off).
+   - **Large issue splitting**: **Split large issues** and its limits.
+2. **Models & AI**
+   - **Card seats**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a
+     model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
+     (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models. The
+     Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
+     to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
+     finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
+     change that is not saved, the row shows the model in force.
+   - **Automatic model routing**: **Auto-pick models by card group**.
+   - **Accounts & code search**: **Card account** and **Review account** pick the accounts ([Accounts](#accounts)).
+     **Serena (code search in card sessions)** has one checkbox for each kind of card session: Build, Fix, Test fix,
+     Review and Judge. A checked session starts with Serena ([The rule Serena](configuration.md#the-rule-serena)).
+     Under the boxes, a line says what the build machine has: `Installed: <version> at <path>`, or `Not installed on
+     the build machine: setup can install it`. When Serena is not installed, you cannot check a box, and a rule that
+     is on says `Serena rule on, but serena is not installed`. You can still clear a box that is checked.
+3. **Belt & lanes**
+   - **Belt concurrency**: **Cards at once**. It counts every card on the belt, in any step, a card that waits too. A
+     card that lands or pushes, or has landed or pushed, does not count. The machine's test slots limit tests. The
+     **Cards building** tile of the head line gives the same count. Under it, **Lanes** shows one lane for each card
+     at once, up to 100, with the kinds of card that each lane can start ([Lanes](configuration.md#lanes)). The lanes
+     fill a row and go on to a new row when they do not fit. A change on Lanes, and its Undo, changes only the lanes
+     it changes on the screen. Each other lane keeps the kinds the project holds for it: a lane past those shown, if
+     the project holds more lanes than Cards at once (`conveyor.sh control lanes`), and a lane given kinds after the
+     Board last read the project. A starting shape sets each lane shown, so a lane that had kinds before the Board
+     read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each
+     kind shows its full name and its ↑ ↓ × buttons.
+   - **Host resources**: **Reserved cores** shows the cores that card work does not use. You set them in the host file
+     ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the
+     test limits.
+4. **Testing & checks**
+   - **Card checks**: **Lint check** runs lint before each review and at landing. **Stop a card's tests at the first
+     failure** is On by default. On, a card's test step ends at its first failed case, and the step names the test
+     files that did not run. Off, the step runs every case that it selects. A release runs every case with either
+     setting. A main-red fix card does not stop at its first failure, but it keeps off flaky cases and files that
+     passed before with the same inputs ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). **Run tests
+     in the Test step only** is Off by default. On, the rules that a card's sessions get do not tell them to run
+     tests. The rules say that the Test step runs the tests, and that a session reads the result of the last Test
+     step. A session cannot run a test command. Off, the sessions get the usual rules and run the tests of their
+     change. The row **Run the Test step** sets the rule `testskip` ([Which tests a card
+     runs](configuration.md#which-tests-a-card-runs)). Its help says that with Off, a card lands after its review, and
+     only the tests of its own sessions run. It is On by default, and On is `testskip=off`: a card's Test step runs
+     the tests of the change. Off is `testskip=on`: a card's Test step runs no test, and the run of its tests before its
+     first review does not run either. The card lands after its review, and its test line says that no test ran. The
+     track of each card of the project shows five steps, with no Test step, unless its Test step failed or is in work.
+     **Skip Test step at 1 card at once** is Off by default. On (`teststep=solo`), a card has no Test step while Cards
+     at once lets only one card run. When it lets more cards run, the Test step runs again, and the row says why.
+     On the belt, a card whose Test step ran no test (either of these rules) shows the
+     Test step as skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and fix
+     sessions still run their own tests. Conveyor refuses **Run the Test step** Off while Run tests in the Test step only is
+     on, and it refuses **Skip Test step at 1 card at once** On while Run tests in the Test step only is on. So
+     while **Run tests in the Test step only** is On, the **Off** button of **Run the Test step** and the **On**
+     button of **Skip Test step at 1 card at once** are off. While **Run the Test step** is Off, or **Skip Test step
+     at 1 card at once** is On, the **On** button of **Run tests in the Test step only** is off. The row of such a
+     button says which rule stops it, and the pointer on the button shows Conveyor's reason. A project whose Conveyor does not have the rule shows the row with no
+     choice selected and both buttons off, with "needs a newer Conveyor". **Mutation checks** sets the rule Mutation
+     checks ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer**
+     or **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
+     **Off**, the row also shows the minimum score: **50%**, **60%**, **70%**, **80%** or **90%**, and the project's
+     own minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
+     `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does
+     not have the rule shows no row.
+   - **Release test suite**: **Test files at once** is the most test files a parallel release suite runs together. The
+     default is 2, and the next parallel run reads it. A **Run full test suite** or **Push landed** run holds at most
+     this many test slots, its test files and their test cases together. If the number is above the machine's test
+     slots, the row says the suite runs at the slots ([Releases](releases.md#a-release-from-the-board)). On a devbox
+     or a Linux box, the row says the suite machine's slots cap it. **Release suite mode** is how a release runs its
+     test files when its press asks no other: **One by one** (the default) or **In parallel**. **Release suite runs
+     on** is the machine a release's full suite runs on: **This machine** (the default), **Namespace Devbox** or
+     **Linux box over ssh**. Card test steps stay on the build machine. A click on a choice saves it, and Undo puts
+     the last one back. Only an admin changes it, because the release commit goes to that machine. On a devbox the row
+     shows the Namespace login, the box to use, the size with its CPUs, what happens after a run, the box (its tag, or
+     the devbox you named, and when a run last set it up, or "set-up time not kept" until a run has) and its tools.
+     **Use** lists the devboxes of your account, which the check reads, and **A new box for Conveyor**. Pick a box you
+     already have when your account is at its devbox limit, and the suite runs on that box. Pick **A new box for
+     Conveyor** to run on a box that Conveyor leases by its tag, as before. The Board reads the login with a check
+     when it shows the devbox. When you are not logged in, the row shows the command `devbox login` to run in a
+     terminal on the build machine, and **Check the box** stays off. The Board reads the login again with each
+     refresh, so the button comes on after you log in. For a Linux box, type the **ssh target** and the **Folder
+     there**, then press **Use this box**. **Check the box** stays off while you edit the target and has not saved it.
+     **Check the box** shows each line of `suite-machine check` with "ok" or "missing". When the host does not run the
+     check, the row shows its reply one line a row, with **Copy the reply**. For a devbox with a box named, the check
+     reads the account's list and does not ask for a box. With no box named, an admin's check also asks the account
+     for a box under the tag, which can create one; a member's check does not. A missing tool shows **Set up now**,
+     which is off until Conveyor can run `.conveyor/test-machine.sh` from the Board ([Where the suite
+     runs](releases.md#where-the-suite-runs)).
+5. **Landing & push**
+   - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
+     **Merge pull request**.
+   - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
+6. **Spend & limits**
+   - **Usage guardrails**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
+     use reaches this percent. The use now is beside it.
+   - **Dollar budgets**: **Card dollar limit**, **Issue dollar limit** and **Project daily dollar limit** ([Dollar
+     limits](configuration.md#dollar-limits)). The card and issue limits are Off, $5, $10, $20, $50 or $100. The daily
+     limit is Off, $50, $100, $200, $500 or $1000: near it, no new card starts until the next day, or until you raise
+     the limit or set it to Off. A different limit in force shows as one more choice. To set a different limit, click
+     **Other**, type a whole number of dollars from 1 to 100000 and click **Set**. The row does not send a different
+     value, and shows the range. A click on Off or on an amount closes the field. On a phone, the field and **Set**
+     show under the choices.
+7. **Automation & Foreman**
+   - **Foreman acts without asking**: **Requested fix**, **Review follow-up**, **Release check**, **Fixed block** and
+     **Auto-retry review findings**, each On or Off.
+   - **Skip GitHub issues for**: **Tests page actions** and the other switches for cards with no GitHub issue, each On
+     or Off.
+   - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
+     unseen before it leaves the list), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
+     docsweeps=on|off`) and **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
+     files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm
+     batch card).
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID, after the pinned issues, with **Move up**, **Move down** and **Unpin**.
@@ -922,20 +959,20 @@ landed cards to the default branch. Pull request pushes them to the branch `conv
 from there collects them until you merge it. The tab then says "one pull request from conveyor/landing collects the
 cards; merge it to close their issues" ([Land as](configuration.md#land-as)).
 
-**Merge PR** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
+**Merge pull request** is **Button**, **Release** or **Idle**. Until you set it, it shows the pack's `push.prMerge`. Button
 leaves the merge to you, with **Merge the pull request** in Push and tests on the Overview tab. Release merges the pull request when you make a release.
-Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Push after a
-combined test run** is on, the test files
+Idle merges it when no card is on the belt and no issue can be picked. When **Test before a push** or **Batch pushes
+after combined tests** is on, the test files
 linked to its cards must pass first, when the pack can run one test file at a time ([Merge PR](configuration.md#merge-pr)).
 
 **Test before a push** is a switch per project. On, before each push Conveyor runs the test files linked to the
 landings since the last push, and a file that fails holds the push. Off, a push runs no test first, and the tab says
-"off: a push runs no test first". While **Push after a combined test run** is on, its tests still run before each
-push, and the tab says "off: Push after a combined test run is On, so its tests still run before each push". The switch shows the pack's `push.check` (on in a new project) until you change it
+"off: a push runs no test first". While **Batch pushes after combined tests** is on, its tests still run before each
+push, and the tab says "off: Batch pushes after combined tests is On, so its tests still run before each push". The switch shows the pack's `push.check` (on in a new project) until you change it
 here. Your change goes in the control record and wins over the pack
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
 
-**Push after a combined test run** is a switch per project, Off by default. Off, Conveyor pushes each card when it
+**Batch pushes after combined tests** is a switch per project, Off by default. Off, Conveyor pushes each card when it
 lands. On, the cards that land wait until the combined run is due. Then Conveyor runs the tests on main, also when
 **Test before a push** is off, and pushes the cards together when the tests pass. A file that fails holds every card,
 and the push line names the landing that broke it. If the file failed before those landings too, the push line says
@@ -958,12 +995,12 @@ the issue's grown change that you opened is still open or when it cannot read th
 
 Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
 named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an
-issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect. Each row shows the limit in force as the pressed choice, and says "set in the project files (.conveyor)" or "default". A limit that
+issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect, and they show dimmed. Each row shows the limit in force as the pressed choice, and says "set in the project files (.conveyor)" or "default". A limit that
 you set with the command, and that the row does not list, shows as one more choice. Click a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.
 
-**Settings by card group** has three settings per project: Off, Shadow and On. Off is the default. Shadow and On record the
+**Auto-pick models by card group** has three settings per project: Off, Shadow and On. Off is the default. Shadow and On record the
 group of each card, the builder that the rule chooses for it, and the Judge's choice of seats. With Shadow, the card
 builds on its builder as before, and the tab says "shadow: the pick is recorded, and the card builds on its builder
 as before". With On, the card builds and is reviewed on the Judge's seats, and a card of an eligible group can build
@@ -991,12 +1028,12 @@ findings the replay judge ruled on as your judge did, each finding where the rul
 costs. Choose a model and an effort, then click **Estimate the cost**. The panel shows the estimate, and **Run the
 replay**. Click it two times to start the replay. Only an admin can start a replay. The result shows in the panel when the replay ends ([Judge replay](configuration.md#judge-replay)).
 
-The **Done without asking** rules turn each standing kind of yes on or off ([Standing yes](foreman.md#standing-yes)).
-All are Off until you turn them on. **Review retry** On: the Foreman's watcher tries again, once for each
+The **Foreman acts without asking** rules turn each standing kind of yes on or off ([Standing yes](foreman.md#standing-yes)).
+All are Off until you turn them on. **Auto-retry review findings** On: the Foreman's watcher tries again, once for each
 issue, a card that its review blocked because a fix did not hold, and the Foreman gets no wake for it. A retry that fails still wakes the Foreman, with the
 reason.
 
-The group **Cards with no GitHub issue**, under **Done without asking**, has five switches, one per kind of card and
+The part **Skip GitHub issues for**, under **Automation & Foreman**, has five switches, one per kind of card and
 per project: **Tests page actions**, **Foreman orders**, **Review follow-ups**, **Release fix cards** and **Split
 parts**. Each is Off by default. Off, that kind of card files a GitHub issue. On, it starts its card at once, with no
 GitHub issue ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). The first switch is described here: Off, an action on the Tests page that makes a card files a GitHub issue, and the belt
@@ -1004,7 +1041,7 @@ builds that issue as a card. The tab then says "off: an action on the Tests page
 builds that issue as a card". On, the action files no issue: it starts its card at once. The switch covers each such
 action: Optimize, Rewrite as a direct check, Split it, Fix failures, Fix the waiting, Fix hollow cases, Make it run,
 Make it run alone and Delete it. From a shell, `conveyor.sh control rules testissues=off` turns the switch On, and
-`testissues=on` turns it Off. A project that set this switch when it was under **Which issues to build** keeps its choice.
+`testissues=on` turns it Off. A project that set this switch before it moved keeps its choice.
 
 **Foreman orders** On: a change that you order the Foreman to make (`foreman.sh ask <project> card <title> <body>`)
 starts a held card with no GitHub issue. Off, the command files an issue and holds it. **Review follow-ups** On: each
@@ -1062,7 +1099,7 @@ the projects that use the preset.
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies all of that preset to that project, as **Apply** does, with its own **Undo**.
 
-In the editor, each rule has its own control and an **In preset** box. A line under the name shows the preset that it is
+In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
@@ -1104,7 +1141,7 @@ these cards wait.
 
 **Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of four reasons: **Held by you**, **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.
-With the rule **Push on landing** off, an open issue whose card landed is not work to build. All open issues shows it
+With the rule **Auto-push landed cards** off, an open issue whose card landed is not work to build. All open issues shows it
 as **Landed, not pushed**, and the count of open issues names it apart. "Holds keep N issues back" does not count
 it, and the row of its parent issue shows it as landed. The push closes it.
 After **Queue** in All open issues, the row says "Queued: this shows in about a minute." until the next snapshot has it. A row
@@ -1171,13 +1208,13 @@ beyond **Cards at once**, its row in On the belt shows "beyond the cap: control 
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of
 the project shown in On the belt and in Needs you, under its row. You can change a blocked card's settings before you
-retry it. Some cards that the rule Settings by card group picked show the same list, with no buttons: a card that landed (in
+retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
 project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example
 "claude-opus-5-5 · high"), and who chose the seat:
 
 - **this card**: you set the seat for the card. Your setting always wins.
-- **Judge's pick**: the rule Settings by card group is On and the Judge chose the seat.
+- **Judge's pick**: the rule Auto-pick models by card group is On and the Judge chose the seat.
 - **trial**: the card is a trial, and builds on the group's challenger.
 - **promoted**: the seat is a challenger or a seat that you promoted.
 - **project's**: the project's seat. When the Judge's pick failed, or the weekly limit guard stopped it, a box under
@@ -1200,9 +1237,9 @@ tells more.
 
 ## Push landed and Run full test suite
 
-The Rules tab's **Push on landing** rule is Off by default. Conveyor lands each card on main and pushes when you
+The Rules tab's **Auto-push landed cards** rule is Off by default. Conveyor lands each card on main and pushes when you
 press **Push landed** or **Push now**. Turn the rule On, and Conveyor pushes each card on its own after it lands.
-With **Push after a combined test run** On too, it pushes the cards together after their combined test run passes.
+With **Batch pushes after combined tests** On too, it pushes the cards together after their combined test run passes.
 
 With the rule Off, a card that landed leaves the belt. It is not in On the belt, Belt 3D or `/units` ON THE BELT. Landed
 today shows it as "Landed, waiting for Push landed", and Push and tests counts it in "N landed, not pushed". Its Push
@@ -1236,9 +1273,9 @@ file, reused 2 passed files from <commit>". A change to the `test` settings of t
 commands name, runs the whole suite ([Releases](releases.md)).
 
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
-It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Push after a
-combined test run** is On, the test files linked to the landings since the last push run first, as before each push.
-When Push after a combined test run is On and has `pushbatchtests` set to `all`, every test file of the commit runs in
+It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Batch pushes
+after combined tests** is On, the test files linked to the landings since the last push run first, as before each push.
+When Batch pushes after combined tests is On and has `pushbatchtests` set to `all`, every test file of the commit runs in
 place of the linked ones, except the runners of the whole suite.
 Then the push goes through the project's pre-push hook. If a test file or the hook fails, nothing is pushed and the
 card shows in Needs you with the failed check. It is greyed while a full test run is under way, or when nothing waits
@@ -1254,7 +1291,7 @@ stale, with the path of its log. After the push: passed, or failed with the fail
 "started no push" and why; and "Main is still N commits ahead of the remote" when it is. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 
-**Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge PR says. Beside it are the
+**Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge pull request says. Beside it are the
 pull request's number, as a link to it on GitHub, and how many cards it holds. Click it, then click again: Conveyor
 merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
 it, or it was merged already, the pull request and its button go from Push and tests at once, and the line under them
@@ -1544,13 +1581,14 @@ in groups by wave. Each card has a checkbox, the CPU seconds that it saves, and 
 text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). A
 card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
 only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
-wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one after the cards. The
-times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
+wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one that tested a commit
+with all the cards in it. A run that started before the last card landed does not count, even when it ended after it.
+The times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the
-card Test steps), the whole-suite run, the Fix failures and Fix the waiting drafts, the test rules, and the facts that
+card Test steps), the whole-suite run, the runs in the Suite speed box and its drawer, the Fix failures and Fix the waiting drafts, the test rules, and the facts that
 Judge gives the Tests model. It deletes nothing. Older runs stay on record,
 and an empty value counts every run again. A change is saved in the control record
 (`conveyor.sh test-settings history-start`). Use it after a change of machine or of test command, when the old runs no
@@ -1734,15 +1772,15 @@ issue without it. Edit it, then click "File this issue". Cancel files nothing. M
 Mutation check, Split it, Keep a case off, Close its issue as done and Mark as slow on purpose
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
-An issue that you file from the Tests page goes to the queue. When the Rules tab's Your issues start in is Held, the
+An issue that you file from the Tests page goes to the queue. When the Rules tab's Your new issues start in is Held, the
 issue is held. `conveyor.sh testissue <test file> <title> <body>` files the same issue from a shell. When a Foreman
 session runs it, the issue is held too, and the command says so.
 
-When the Rules tab's **Tests page actions** (under **Cards with no GitHub issue**) is On, these buttons show no preview
+When the Rules tab's **Tests page actions** (under **Skip GitHub issues for**) is On, these buttons show no preview
 and file no issue. A click starts the card at once, with the title and text that the preview would show, and the row
 says "Card queued with no GitHub issue". Optimize on the selected files does the same for each file. The loop picks
 such a card before the queue. On the belt the card shows as "Tests page: <file>", with its title. `conveyor.sh
-testissue` does the same when the switch is On, also while Your issues start in is Held: you asked for the card. For a
+testissue` does the same when the switch is On, also while Your new issues start in is Held: you asked for the card. For a
 Foreman session it files no issue either, but the card starts held, and the command says so. The card waits for your
 yes: `conveyor.sh control release <card id>` releases it.
 
@@ -2131,8 +2169,8 @@ With no entry, the tab says what the list is for.
   hides keep their checks.
 - **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
-  area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Automatic docs sweeps**, in
-  the group Which issues to build, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
+  area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Auto-file docs sweeps**, in
+  the group Automation & Foreman, is Off by default. When it is On, the loop also files a docs sweep card for each area of the
   Docs list with an open entry, at most one card in a day for each area. While a docs sweep card of an area is still
   open, the loop files no other card for that area. Off, the loop files none.
 

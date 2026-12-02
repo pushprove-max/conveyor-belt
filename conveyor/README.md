@@ -283,7 +283,19 @@ goes turn after turn. Each turn calls these functions in this order:
   loop after the turn read its list of issues. With no wake, the turn fills every free slot, however old that list is. The next turn then starts at once
   and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
 
-A pick holds the card records' lock, and while it holds the lock, no card can write its records. A pick can hold the
+A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, and it asks
+GitHub what the queue needs. Then it takes the lock and chooses again from the records, the control record and the
+release run as they are then, with the answers GitHub gave to the plan. It does not ask GitHub again. While a pick
+holds the lock, no card can write its records, but no card waits for a GitHub read. So the pick does not take an issue
+or a card that was held, shut or picked by another process during the plan, and it obeys a cap, a rule, a pause or a
+release run that changed during the plan. If the second choice needs a GitHub answer that the plan did not get, the
+pick takes nothing and makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends.
+The picks of one turn share the plan of the first pick: a further pick makes a new plan only when its second choice
+needs a GitHub answer that the plan did not get. A pick of the `control now` list, and each pick of a turn that starts
+while a release run is under way, makes its own plan.
+The pick counts a card with no GitHub issue that is due to be tried again as given back, so it can take that card at
+once. The card's old records move to the retried file after the pick. A pick while the loop is paused, and a pick for
+the slot past the cap, make a plan in the same way. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The turn counts the pick as failed, and the next turn picks again. The loop's log shows
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
@@ -312,7 +324,8 @@ month of the card's last line. A landed card also gets one line in `landed.tsv` 
 issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
 `archive/ended.jsonl`, with its test runs. The pick reads these two files, so it does not pick a landed or shut issue
 again. The main-red fix cards and `conveyor.sh land-branch` read the ended list too, and the Tests page keeps the
-card's test runs.
+card's test runs. The same run moves each line of `turns.jsonl` that is more than 2 days old to
+`archive/turns-YYYY-MM.jsonl.gz`, for the month of the line.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
@@ -898,7 +911,10 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   range. `sessions` is how many outputs it read. `ttftSec` is the median time from a request to the first event of
   its answer, as the session output gives the times. The first request of a session is the one it starts with.
   `retries` counts the requests that the model API refused with status 429 or 529 and that were sent again, by the
-  CLI or by Conveyor. A refusal at the end of a session counts only when another try of the card followed it.
+  CLI or by Conveyor. A refusal at the end of a session counts only when another try of the card followed it. Codex
+  gives no time for a request it sends again. One counts when the model's last answer before it, as the session file
+  times it, is in the range, or with no answer before it, when the session file starts in the range. A session
+  without that file counts none.
   `peakContextTokens` is the median, over the sessions, of the most context tokens that one request sent.
   `autoCompactions` counts the times the CLI compacted its context without a request. Codex gives these times,
   context tokens and compactions only in its own session file. Conveyor removes that file when the session ends,
@@ -914,7 +930,7 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   `wallSec` adds up the seconds of the card steps in the range: `aiWait` (time with the model), `hooksTools` (the
   rest of a Claude session: its tools and hooks), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
   worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the test runs' wait
-  for a slot, and the waits that a step line names, less the judge's).
+  for a slot, and the other waits that a step line names, less the judge's).
 - `trend` rolls up the samples of `perf.jsonl` in the range. `stepSec` is the length of a step: 1 minute for `5m`
   and `1h`, 15 minutes for `24h` and 1 hour for `7d`. `points` has one entry for each step with samples, the oldest
   first: `t` (the start of the step), `n` (its samples), and the mean of each reading of the samples. `thr` is true
@@ -2463,15 +2479,17 @@ Each action keeps two files in `testactions/` of the state folder, which stay af
   `[{case, kind, at, reason}]`, `at` the file and line; a line that cannot be read is left out), `pid` while it runs,
   and `reason` for a failed one.
 
-`conveyor.sh testaction stop <id>` stops that one running action, and no other; its record says stopped. One time
+`conveyor.sh testaction stop <id>` stops that one running action, and no other; its record says stopped. It does not
+stop a suite plan (exit 2): `conveyor.sh testaction suite-plan stop <id>` stops a suite plan, and no other action.
+On the Board, only an admin can stop a suite plan. One time
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
 
 `conveyor.sh testaction suite-plan [--target <minutes>]` asks the Tests seat for a plan that makes the whole test
 suite run in the target time (the default of `suiteaudit.py`, below, when you give none). The target is a whole
 number of minutes from 1 to 1440. Any other value is refused (exit 2), and so is a Tests seat that is not set. It
-runs as a judge does: the same tools, copy of main, queue, time limit, text file and `testaction stop`. When it
-starts, `conveyor/tools/suiteaudit.py` writes the facts of the suite to `<id>.facts` in `testactions/`. The session
+runs as a judge does: the same tools, copy of main, queue, time limit and text file. `testaction suite-plan stop
+<id>` stops it. When it starts, `conveyor/tools/suiteaudit.py` writes the facts of the suite to `<id>.facts` in `testactions/`. The session
 gets the facts, the 5 slowest files, the cheapest file of one case and the worker pool to use (`poolAdvice`). When
 the session gives no toggle of `test.poolCommand`, the plan keeps the toggle of `poolAdvice`, so you can switch on
 the built-in worker. The session names each setting to change on
@@ -2496,13 +2514,15 @@ goes in `skipped`, with its line in the text and the reason. A `TOGGLE` line who
 is not kept as a card. A card whose text has no `## Done when` section with a `- <item>` line is not kept. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
 not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null. It
 also holds `filed` (the cards filed of it, below), `before` (`{time, wall, cpu}`: the newest full-suite run that ran
-every file at or before its start, or null with none) and `landed` (the time the last of its filed cards landed, once
+every file at or before its start, or null with none), `landed` (the time the last of its filed cards landed, once
 each has a landed line; a card retried after it was filed lands as the new card that picked its entry again; null
-until then, and with none filed). `tests.suiteNow` is what the Suite speed box shows now: `run` (the newest whole-suite
-run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took from start to end, `files` how many
-files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the
+until then, and with none filed) and `after` (`{time, wall, cpu}`: the newest full-suite run that ran every file on a
+commit that holds the landed commit of each filed card, or null). `tests.suiteNow` is what the Suite speed box shows
+now: `run` (the newest whole-suite run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took
+from start to end, `files` how many files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the
 CPU budget of a target) and `accelerators` (`testTmpfs`, `test.poolCommand` and `test.cache`, each `{value, on}`; null
-where it cannot be read).
+where it cannot be read). `before`, `after` and `run` count only the runs on or after the test history's start
+(`test-settings history-start`).
 
 `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of the plan `<id>`: all of them, or the
 card numbers you give. It files them in wave order, so a card is filed after each card that it needs, and the body of
@@ -3006,6 +3026,13 @@ step's cache writes are of that one cache time. A cause with no tokens costs 0. 
 when the step wrote at both cache times, when its model has no price or when more than one model ran the step. A sum
 for a cause is null when one of its costs is null.
 
+Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked}`. `time` is the
+start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `parts`
+gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `ask`, `restart`, `picks`, `overlap`
+(the same-file check, not in `picks`) and `wait`. A part that the turn did not get to is 0.
+`conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
+With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
+
 ## Belt 3D
 
 The Board's 3D View tab (after Overview; `?tab=belt3d` opens it) shows a factory floor: one belt lane for each card
@@ -3083,7 +3110,9 @@ PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module> <argument>...
 folder where the command runs. A `pylib` folder in your checkout is never run in place of the engine's own.
 
 When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` ask that daemon,
-as the state database's calls do, and start no Python of their own.
+as the state database's calls do, and start no Python of their own. When no daemon listens on that socket (the daemon
+was stopped and left its socket file, or the file is gone), these calls run in a Python of their own, as with no
+socket named.
 
 The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold

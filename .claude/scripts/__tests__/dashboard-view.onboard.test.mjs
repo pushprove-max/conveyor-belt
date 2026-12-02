@@ -39,7 +39,8 @@ function snap(onboarded = null, over = {}, part = {}) {
   return d;
 }
 // In the steps' order, as Finish sends them.
-const ALL = ['build', 'never', 'start', 'dep-guard', 'push', 'land-as', 'push-check', 'visible', 'builder', 'reviewer', 'judge', 'account', 'review-account', 'cap', 'lanes', 'guard'];
+const ALL = ['build', 'never', 'dep-guard', 'start', 'builder', 'reviewer', 'judge', 'account', 'review-account', 'cap', 'lanes', 'visible', 'push', 'land-as', 'push-check', 'guard'];
+const STEPS = ['1. Queue & intake', '2. Models & AI', '3. Belt & lanes', '4. Landing & push', '5. Spend & limits'];
 
 // What a page keeps for the next visit: localStorage, sessionStorage and cookies.
 const kept = (w) => JSON.stringify([w.localStorage, w.sessionStorage].map((st) => Array.from({ length: st.length }, (_, i) => [st.key(i), st.getItem(st.key(i))]).sort())
@@ -57,9 +58,11 @@ test('Setup: a project with no onboarded shows the setup; Later closes it for th
   deliver(w, snap(null, {}, none(full())));
   assert.ok(shown(w), 'the setup shows on the Rules tab');
   assert.equal(box(w).querySelector('.onboard-title').textContent, 'Set up Conveyor for example/sample-project');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits']);
-  assert.equal(step(w), '1. Which issues to build');
-  assert.deepEqual(asked(w), ['build', 'never', 'start', 'dep-guard']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), STEPS);
+  assert.equal(step(w), '1. Queue & intake');
+  assert.deepEqual(asked(w), ['build', 'never', 'dep-guard', 'start']);
+  // Bug (#2535): the setup's steps had no part headings, unlike the Rules tab's groups: each part asked has its own.
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-body > h5.rules-group-name'), (x) => x.textContent), ['Issue filtering', 'Where new issues start']);
   assert.equal(count(w), '0 of 16 rules set');
   leavesNothing(w, () => act(box(w), 'onboard-later').click(), 'Later');
   assert.ok(!shown(w), 'Later closes it');
@@ -110,8 +113,10 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-dep-guard').click()), [{ action: 'dep-guard', args: ['on'], repo: 'sample' }]);
   assert.equal(nextB(w).disabled, false);
   nextB(w).click();
-  assert.equal(step(w), '2. Landing and push');
-  assert.deepEqual(asked(w), ['push', 'land-as', 'push-check', 'visible']);
+  assert.equal(step(w), '2. Models & AI');
+  // Next on Models & AI and Belt & lanes sets their 7 rules to their defaults.
+  for (const at of ['3. Belt & lanes', '4. Landing & push']) { await sent(w, () => nextB(w).click()); assert.equal(step(w), at); }
+  assert.deepEqual(asked(w), ['visible', 'push', 'land-as', 'push-check']);
   // Bug: Land as and Test before a push, rules added after the setup was first built, went unasked. Their default is
   // the pack's value (here one pull request), and the preselected choice sends it: `land-as default`, so the record
   // follows the pack's push.landAs.
@@ -131,7 +136,7 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['push=off'], repo: 'sample', setup: true }]);
   assert.equal(w.document.activeElement.dataset.act, 'push-off', 'the focus comes back to the control');
-  assert.equal(count(w), '7 of 16 rules set');
+  assert.equal(count(w), '14 of 16 rules set');
 });
 
 // Bug (issue 402): Next stayed disabled until every rule of the step was set, so a user who took the defaults of Build
@@ -148,7 +153,7 @@ test('Setup: Next with Build and Never build unset writes both defaults and show
     { action: 'dep-guard', args: ['on'], repo: 'sample' },
     { action: 'start', args: ['queue'], repo: 'sample' }],
     'the defaults of each, as their default: buttons send them, Your issues start in last as it starts work');
-  assert.equal(step(w), '2. Landing and push');
+  assert.equal(step(w), '2. Models & AI');
   assert.equal(count(w), '4 of 16 rules set');
 });
 
@@ -184,7 +189,7 @@ test('Setup: the Rules tab sends P0_OFF for P0 on the setup\'s snapshot', async 
 test('Setup: Finish writes onboarded and the setup stops opening', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, snap(null, { guard: 98, judgeAlways: ['security'] }, { cap: null }));
-  for (let i = 0; i < 4; i += 1) {
+  for (let i = 0; i < STEPS.length; i += 1) {
     for (const k of asked(w)) {
       if (k === 'judge-always') continue;  // part of the Judge's rule, set with it (the case after this one)
       if (k === 'builder') {
@@ -221,9 +226,9 @@ test('Setup: Finish writes onboarded and the setup stops opening', async () => {
           'the Judge default is on, on its default model, accepting no kind always');
       }
     }
-    if (i < 3) { assert.equal(nextB(w).textContent, 'Next'); nextB(w).click(); }
+    if (i < STEPS.length - 1) { assert.equal(nextB(w).textContent, 'Next'); nextB(w).click(); }
   }
-  assert.equal(step(w), '4. Limits');
+  assert.equal(step(w), STEPS.at(-1));
   assert.equal(count(w), '16 of 16 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
   const on = { at: '2026-11-09T17:00:00.000Z', rules: ALL };
@@ -289,7 +294,7 @@ test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, 
   review(w);
   assert.ok(shown(w));
   assert.match(box(w).querySelector('.onboard-title').textContent, /^New rules for /);
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Landing and push']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Landing & push']);
   assert.deepEqual(asked(w), ['visible']);
   assert.equal(count(w), '0 of 1 rules set');
   assert.equal(nextB(w).textContent, 'Finish');
@@ -299,7 +304,7 @@ test('Setup: a record whose onboarded.rules lacks one rule shows a Review line, 
 });
 
 // Bug guarded (#1790): the setup box never asked Flaky-test issues start held, so a project's setup left it unset;
-// or its default sent the rule on. A record with rules.flakyheld, all else confirmed, asks it in Done without asking,
+// or its default sent the rule on. A record with rules.flakyheld, all else confirmed, asks it in Queue & intake,
 // at Off.
 test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, its default Off', async () => {
   const w = boot({ tab: 'rules' });
@@ -308,14 +313,14 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
   deliver(w, d);
   review(w);
   assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Done without asking']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Queue & intake']);
   assert.deepEqual(asked(w), ['flakyheld']);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
 });
 
 // Bug: rules.docsweeps was in NOT_ASKED, so neither a new project's setup nor a project set up before it asked it. A
-// record with rules.docsweeps, onboarded with every other rule, is asked it in Which issues to build, at Off.
-test('Setup: a record with rules.docsweeps not in onboarded.rules asks Automatic docs sweeps in Which issues to build, its default Off', async () => {
+// record with rules.docsweeps, onboarded with every other rule, is asked it in Automation & Foreman, at Off.
+test('Setup: a record with rules.docsweeps not in onboarded.rules asks Automatic docs sweeps in Automation & Foreman, its default Off', async () => {
   const w = boot({ tab: 'rules' });
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ALL });
   d.panels.rules.data.control.rules.docsweeps = false;
@@ -323,7 +328,7 @@ test('Setup: a record with rules.docsweeps not in onboarded.rules asks Automatic
   assert.match(line(w).textContent, /1 new rule to review\./, 'the line counts docsweeps as a new rule');
   review(w);
   assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Which issues to build']);
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Automation & Foreman']);
   assert.deepEqual(asked(w), ['docsweeps']);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-docsweeps').click()), [{ action: 'rules', args: ['docsweeps=off'], repo: 'sample' }]);
 });

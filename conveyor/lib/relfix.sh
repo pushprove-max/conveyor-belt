@@ -185,23 +185,25 @@ relrev() { # <issue> <the text file> [later]
 # an empty line when the history has more than 100 versions; no file when it could not be read. Fails only when the
 # file cannot be written. relrevput() then keeps it, or, with no file, removes the kept place: it was the place of the
 # text kept before.
-relrevnew() { # <issue> <the text file> [later]
-  local p r f=$RELBODIES/$1.rev.new
+relrevnew() { # <issue> <the text file> [later] [the file to write, in place of RELBODIES/<issue>.rev.new]
+  local p r f=${4:-$RELBODIES/$1.rev.new}
   rm -f "$f" || return 1
   p=$(relrev "$1" "$2" "${3:-}"); r=$?
   case $r in 0 | 2) printf '%s\n' "$p" > "$f" ;; 1) return 0 ;; *) return 1 ;; esac
 }
-relrevput() { # <issue>
-  local f=$RELBODIES/$1.rev
-  if [ -e "$f.new" ]; then mv -f "$f.new" "$f"; else rm -f "$f"; fi
+relrevput() { # <issue> [the file relrevnew() wrote, in place of RELBODIES/<issue>.rev.new]
+  local f=$RELBODIES/$1.rev n=${2:-$RELBODIES/$1.rev.new}
+  if [ -e "$n" ]; then mv -f "$n" "$f"; else rm -f "$f"; fi
 }
 # The pick's read again (rehold(), lib/pick.sh) of the place of each kept text (RELBODIES) that has none, as its read at
 # the release (relsums(), lib/control.sh) or at the same-file check's Depends on line (relkeep(), lib/pick.sh) failed:
 # read for each open issue whose kept text has the sum of its released entry in <the control record>, which does not
 # hold it or mark it changed, also when the body now is another text (relrev() later), so one failed read of GitHub,
 # or a release kept before places were, does not lose the owner's yes added since. A failed read is said on stderr
-# and the next pick reads again. An empty place (more than 100 versions) is not read again. Under the records' lock.
-relrevs() { # <open issues json> <the control record>
+# and the next pick reads again. An empty place (more than 100 versions) is not read again. Under the records' lock,
+# but for the read of GitHub: the pick's plan (pickholds(), lib/pickplan.sh) asks with read outside the lock, which
+# writes each place as RELBODIES/<issue>.rev.pick, then with put under it, which keeps each such place and reads none.
+relrevs() { # <open issues json> <the control record> [read | put]
   local n f s
   [[ $2 == *'"sum":"'* ]] || return 0 # no release keeps a sum: no jq for it, as in edited()
   for n in $(jq -r --argjson c "$2" '.[] | (.number | tostring) as $k | select(($c.released[$k] | objects | .sum | type) == "string"
@@ -209,7 +211,11 @@ relrevs() { # <open issues json> <the control record>
     f=$RELBODIES/$n
     [ -e "$f.md" ] && [ ! -e "$f.rev" ] || continue
     s=$(p_sha256 < "$f.md") && [ -n "$s" ] && [ "$s" = "$(jq -r --arg k "$n" '.released[$k].sum' <<<"$2")" ] || continue
-    relrevnew "$n" "$f.md" later && relrevput "$n" || echo "conveyor: #$n: the place of the text you said yes to could not be kept in $RELBODIES; the next pick reads it again" >&2
+    case ${3:-} in
+      read) relrevnew "$n" "$f.md" later "$f.rev.pick" ;;
+      put) [ ! -e "$f.rev.pick" ] || relrevput "$n" "$f.rev.pick" ;;
+      *) relrevnew "$n" "$f.md" later && relrevput "$n" ;;
+    esac || echo "conveyor: #$n: the place of the text you said yes to could not be kept in $RELBODIES; the next pick reads it again" >&2
   done
 }
 # After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
@@ -266,6 +272,8 @@ pausepick() { # <control record> <the reading's percent> <retried or "">
   [ -z "${3:-}" ] && [ -z "${BEYOND:-}" ] && k=$(pausenotes) && [ -n "$k" ] || return 0
   [ "$(state "$(jq -c 'del(.mode)' <<<"$1")" "${2:-}")" = running ] || return 0
   r=$(jq -cn --arg k "$k" '{issues: [], cards: [$k]}') || return 1
+  # The pick's plan (PICKPASS plan, lib/pickplan.sh) reads the cards outside the records' lock, so that its commit has GitHub's answers.
+  [ "${PICKPASS:-}" != plan ] || { PAUSEONLY=1 RELONLY=$r TCKEEP=1 testpick '[]' > /dev/null; echo plan; return 0; }
   if [ -n "${LANESHELD:-}" ]; then
     k=$(PAUSEONLY=1 RELONLY=$r TCPROBE=1 testpick '[]') && l=$(lanejq "$1" "$LANESHELD" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")") \
       && of=$(jq -c .of <<<"$l") && k=$(jq -r .narrow <<<"$l") || return 1

@@ -21,7 +21,7 @@ held, and the decision opens again with no recommended option. Auto mode does no
 
 ## Cards with no GitHub issue
 
-The Rules tab has five switches in **Done without asking**, group **Cards with no GitHub issue**. Each is Off by
+The Rules tab has five switches in **Automation & Foreman**, part **Skip GitHub issues for**. Each is Off by
 default. Off, that kind of card files a GitHub issue, and the belt builds the issue. On, the kind starts its card at
 once with no GitHub issue. Its record is only in Conveyor. The five kinds:
 
@@ -105,7 +105,7 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   line, goes in as one `<token>` mark. If the host file names a terms file that cannot be read, the check cannot be
   made, and the card is blocked. **Landed today** keeps the
   record of the card, and its **File on GitHub** files an issue from it
-  ([Board: Done without asking](board.md#rules)).
+  ([Board: Foreman acts without asking](board.md#rules)).
 
 ## Build
 
@@ -916,7 +916,7 @@ judge sorted as another kind than `harm` goes to its list instead (Harm or self-
 body says how deep it is, as the line `Follow-up depth: N`: 1 for a follow-up of a first card, 2 for a follow-up of
 a follow-up, and so on. Follow-ups go as deep as the rule Follow-up depth, 3 at first (1 to 5:
 `conveyor.sh control rules followupdepth=<1-5>`, or the row **Follow-up depth** on the Board's Rules page, in
-**Which issues to build**). When you lower the rule, a chain that is already deeper stays: an issue that depends on its
+**Queue & intake**). When you lower the rule, a chain that is already deeper stays: an issue that depends on its
 first issue still waits for each follow-up in the chain that is open and has not landed. A card whose issue is a follow-up (depth 1 or more) files a follow-up only
 for a `harm` P0 or P1. Its `harm` P2 and P3 findings go on the self-heals list, under the area of its issue, and the
 reason says that its issue is a follow-up. Below the cap, a P2 or P3 that names one of the pack's `pipelineFiles` also

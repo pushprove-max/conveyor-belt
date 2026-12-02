@@ -1008,13 +1008,24 @@ strong.text-pill { font-weight: 700; }
 .rules-pick { display: grid; gap: var(--sp-2); position: sticky; top: var(--sp-2); }
 .rules-index { display: grid; gap: var(--sp-1); }
 .rules-index-item { justify-content: flex-start; text-align: left; }
-.rules-index-item[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); border-left-width: 4px; font-weight: 700; }
+.rules-index-item[aria-pressed="true"], .rules-modified[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); border-left-width: 4px; font-weight: 700; }
 .rules-set + .rules-set { margin-top: var(--sp-4); }
 .rules-set-name { margin: 0; font-size: var(--fs-md); font-weight: 700; }
 .rules-set-what { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .rules-group-name { margin: var(--sp-3) 0 0; font-size: var(--fs-sm); font-weight: 700; }
 .rules-row { display: grid; grid-template-columns: minmax(16ch, 26ch) minmax(0, 1fr); align-items: center; gap: var(--sp-3); padding: var(--sp-3) 0; border-top: 1px solid var(--surface-2); }
 .rules-key { display: grid; }
+/* A rule that acts only through the rule above it sits indented under it (data-parent). While that rule is off, the
+   rule is dimmed (data-dim) with a note that says why; its controls stay on. The Split large issues limits are one
+   grid, as many to a line as fit. */
+.rules-row[data-parent], .rules-split-grid { margin-left: var(--sp-4); padding-left: var(--sp-3); border-left: 2px solid var(--border); }
+.rules-split-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 32ch), 1fr)); column-gap: var(--sp-4); border-top: 1px solid var(--surface-2); }
+.rules-split-grid > .rules-row[data-parent] { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); margin-left: 0; padding-left: 0; border-left: 0; }
+.rules-split-grid > .rules-dep-note { grid-column: 1 / -1; padding-top: var(--sp-2); }
+.rules-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); flex-basis: 100%; padding-left: var(--sp-3); border-left: 2px solid var(--border); }
+.rules-row[data-dim] > .rules-key, .rules-row[data-dim] > .rules-ctl > :not(.rules-dep-note), .rules-split-grid[data-dim] > .rules-row,
+.rules-sub[data-dim] > :not(.rules-dep-note) { opacity: .6; }
+.rules-dep-note { flex-basis: 100%; margin: 0; font-size: var(--fs-xs); color: var(--muted); }
 /* A narrow Rules panel (by its own width, not the window's): the groups above the group, then each rule's label and
    help above its control, so the two first columns no longer leave the rule's text a word a line. */
 .panel[data-panel="rules"] > .panel-body { container: rules-panel / inline-size; }

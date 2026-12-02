@@ -42,7 +42,12 @@ test('Presets: the preset picked lists the changes, a cleared box is skipped, an
   const det = () => pp(w).querySelector('.pre-detail');
   assert.equal(det().querySelector('.pre-title').textContent, 'Solo');
   const rows = Array.from(det().querySelectorAll('tbody tr[data-rule]'), (tr) => [tr.dataset.rule, tr.querySelector('.pre-now').textContent, tr.querySelector('.pre-after').textContent]);
-  assert.deepEqual(rows, [['cap', '2', '1'], ['teststep', 'On', 'Off with 1 card'], ['pushCheck', "Pack's setting", 'On'], ['pushbatch', 'On', 'Off']]);
+  // Bug (#2536): Skip Test step at 1 card at once showed On for teststep=on, the step that is not skipped.
+  assert.deepEqual(rows, [['cap', '2', '1'], ['teststep', 'Off', 'On'], ['pushCheck', "Pack's setting", 'On'], ['pushbatch', 'On', 'Off']]);
+  // Bug (#2535): Presets named its groups apart from the Rules tab's (Capacity and tests, Picking): each change is under
+  // the Rules tab's group and the heading of its part.
+  assert.deepEqual(Array.from(det().querySelectorAll('tbody tr.pre-group'), (tr) => [tr.textContent, tr.classList.contains('pre-part')]),
+    [['Belt & lanes', false], ['Belt concurrency', true], ['Testing & checks', false], ['Card checks', true], ['Landing & push', false], ['Pre-push verification', true]]);
   assert.match(det().textContent, new RegExp(`1 rule of the preset already has its value\\. ${41 - 5} rules not in the preset stay as they are\\.`), 'same, and not in it');
   const would = () => det().querySelector('.rules-would').textContent;
   assert.match(would(), /the fix card of a red main keeps its own.*linked test files run on main before a push/);
@@ -166,6 +171,22 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
   deliver(w, data());
   act(pp(w), 'preset-new').click();
   const ed = () => pp(w).querySelector('.pre-detail');
+  // Bug (#2535): the editor's groups were its own five, with no part headings: each is a group of the Rules tab, in its
+  // order, each rule under the heading of its part (the Tests seat, with no Rules row, under its group's first part).
+  assert.deepEqual(Array.from(ed().querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, g.querySelector('h5').textContent, Array.from(g.querySelectorAll('h6'), (x) => x.textContent)]), [
+    ['queue', 'Queue & intake', ['Issue filtering', 'Where new issues start', 'Large issue splitting']],
+    ['models', 'Models & AI', ['Card seats', 'Automatic model routing']], ['belt', 'Belt & lanes', ['Belt concurrency']],
+    ['testing', 'Testing & checks', ['Card checks', 'Release test suite']], ['landing', 'Landing & push', ['Approvals & publishing', 'Pre-push verification']],
+    ['spend', 'Spend & limits', ['Usage guardrails', 'Dollar budgets']], ['automation', 'Automation & Foreman', ['Skip GitHub issues for', 'Self-heals & maintenance']]]);
+  // Bug (#2536 follow-up): each row showed its rule key (`pick` under Auto-pick models by card group) in place of what
+  // the rule does; a row from the Rules tab's ROWCOPY and a row with its own words both show the description, no key.
+  const key = (k) => ed().querySelector(`.rules-row[data-rule="${k}"] .rules-key`);
+  for (const [k, title, what] of [['pick', 'Auto-pick models by card group', /Let the Judge choose Builder, Reviewer and Judge models/],
+    ['cap', 'Cards at once', /The most cards on the belt at one time/]]) {
+    assert.equal(key(k).querySelector('.board-label').textContent, title, `the ${k} row's title`);
+    assert.match(key(k).querySelector('.rules-what').textContent, what, `the ${k} row says what it does: ${key(k).textContent}`);
+    assert.equal(key(k).querySelector('code'), null, `the ${k} row shows no rule key: ${key(k).innerHTML.slice(0, 200)}`);
+  }
   act(ed(), 'Cards at once-up').click();
   act(ed(), 'Cards at once-down').click();
   act(ed(), 'Cards at once-down').click();
@@ -206,12 +227,16 @@ test('Presets: the editor offers the seat the CLIs, models and efforts of the bu
   assert.deepEqual(JSON.parse(out[0].args[out[0].args.indexOf('--set') + 1]).reviewer, { cli: 'codex', model: 'gpt-6-astra', effort: 'high' });
 });
 
-// Bug this guards: the rule Test step had no row, or its choice sent a word the engine does not take.
-test('Rules: Test step is in Capacity, and Off with 1 card sends teststep=solo', async () => {
+// Bug this guards: the rule teststep had no row, or its choice sent a word the engine does not take. Also (#2536): the
+// row's name says Skip, so teststep=on, the step that runs, must show Off, and On must be the choice that skips it.
+test('Rules: Skip Test step at 1 card at once is in Testing & checks, Off for teststep=on, and On sends teststep=solo', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
   deliver(w, data());
-  assert.ok(ruled(w).querySelector('[data-set="capacity"] [data-rule="teststep"]'));
+  const row = ruled(w).querySelector('[data-set="testing"] [data-rule="teststep"]');
+  assert.equal(row.querySelector('.board-label').textContent, 'Skip Test step at 1 card at once');
   assert.equal(act(ruled(w), 'teststep-on').getAttribute('aria-pressed'), 'true');
+  assert.equal(act(ruled(w), 'teststep-on').textContent, 'Off', 'teststep=on shows Off');
+  assert.equal(act(ruled(w), 'teststep-solo').textContent, 'On', 'teststep=solo shows On');
   assert.deepEqual(await sent(w, () => act(ruled(w), 'teststep-solo').click()), [{ action: 'rules', args: ['teststep=solo'], repo: 'sample' }]);
 });
 
@@ -226,7 +251,16 @@ test('Presets: Duplicate to edit opens the editor, and Save sends the rules in t
   assert.equal(ed.querySelector('.pre-title').textContent, 'New preset: Solo');
   const cb = act(ed, 'preset-in-cap');
   cb.checked = false; cb.dispatchEvent(new w.Event('change'));
+  // Bug (#2536 review): relabeling the Test step choices moved the data-act words to other values. Each data-act keeps the
+  // value it chose before (teststep-On: on, teststep-Off with 1 card: solo, testskip-On: true, testskip-Off: false), under
+  // the new words (Skip Test step at 1 card at once: On is solo; Run the Test step: Off is testskip true).
+  const words = (a) => [act(ed, a).textContent, act(ed, a).getAttribute('aria-pressed')];
+  assert.deepEqual(words('preset-set-teststep-Off with 1 card'), ['On', 'true'], 'Solo keeps teststep=solo, under the data-act it had');
+  assert.deepEqual(words('preset-set-teststep-On'), ['Off', 'false']);
+  assert.deepEqual(['preset-set-testskip-On', 'preset-set-testskip-Off'].map((a) => act(ed, a).textContent), ['Off', 'On']);
   act(ed, 'preset-set-teststep-On').click();
+  assert.equal(act(ed, 'preset-set-testskip-On').getAttribute('aria-label'), 'Run the Test step: Off');
+  act(ed, 'preset-set-testskip-On').click();
   // F2 of the #1883 follow-up: "The file" was a raw JSON block (pre). Now the JSON is reachable only through Copy, and it
   // is the file at the press: a name typed since the last draw is in it.
   assert.equal(pp(w).querySelector('pre'), null, 'no raw JSON block in the Presets panel');
@@ -237,14 +271,14 @@ test('Presets: Duplicate to edit opens the editor, and Save sends the rules in t
   Array.from(ed.querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file').click();
   await settle();
   assert.deepEqual(copied.map((t) => JSON.parse(t)), [{ conveyorPreset: 1, id: '(made from the name)', name: 'Solo copy', from: 'solo', version: 1,
-    set: { pushCheck: true, rules: { teststep: 'on', teststeponly: false, pushbatch: false } } }], `Copy the file gives the preset file: ${copied.join(' | ')}`);
+    set: { pushCheck: true, rules: { teststep: 'on', teststeponly: false, testskip: true, pushbatch: false } } }], `Copy the file gives the preset file: ${copied.join(' | ')}`);
   name.value = 'Solo'; name.dispatchEvent(new w.Event('input'));
   const out = await sent(w, () => act(ed, 'preset-save').click());
   assert.equal(out.length, 1);
   const a = out[0].args;
   assert.deepEqual([out[0].action, out[0].repo, ...a.slice(0, 7)], ['preset', 'sample', 'save', 'Solo', '--what', 'One card at a time.', '--from', 'solo', '--set'], 'a new preset (no --id), from Solo');
   assert.equal(a.length, 8);
-  assert.deepEqual(JSON.parse(a[7]), { pushCheck: true, rules: { teststep: 'on', teststeponly: false, pushbatch: false } }, 'the set has no cap and the Test step On');
+  assert.deepEqual(JSON.parse(a[7]), { pushCheck: true, rules: { teststep: 'on', teststeponly: false, testskip: true, pushbatch: false } }, 'the set has no cap, teststep on and testskip true');
 });
 
 // Bug this guards (E1 of the #1883 follow-up): on another tab the setup overlay gives the Rules parts its ctx, which they
@@ -288,7 +322,9 @@ test('Presets: Edit preset counts the rules changed, saves version 4 of version 
   assert.equal(count(), '2 rules changed', 'and Your issues start in taken out of the preset');
   assert.equal(act(ed(), 'preset-save').textContent, 'Save as version 4');
   assert.deepEqual(await sent(w, () => act(ed(), 'preset-save').click()), [{ action: 'preset', repo: 'sample',
-    args: ['save', 'Night shift', '--what', 'At night.', '--from', 'solo', '--set', '{"cap":5}', '--id', 'night-shift'] }], 'a new version of night-shift, not a new preset');
+    args: ['save', 'Night shift', '--what', 'At night.', '--from', 'solo', '--set', '{"cap":5}', '--id', 'night-shift', '--version', '3'] }],
+    // Bug --version 3 catches: with --id alone, a second tab still on version 3 saved after version 4 was stored as version 5.
+    'a new version of night-shift, not a new preset, of the version 3 opened');
   edit();
   act(ed(), 'Cards at once-up').click();
   assert.deepEqual(await sent(w, () => act(ed(), 'preset-discard').click()), [], 'Discard changes sends nothing');

@@ -159,8 +159,11 @@ perf_trend() { # <file> <since> <now> <step>
 # stderr (<x>.err beside <x>.out or <x>.events, <x>.err.first beside <x>.events.first). <since> and <mtime> are seconds
 # since 1970: the range's start and when the output was last written. Of the events from <since> on only: an event with
 # no time of its own (Claude's timestamp, or written_at) has that of the last one before it that has one, and a Codex
-# stream's events, which have none, the time its session file starts at (else <mtime>), so a session that began before
-# <since> gives no Codex retries. {cli, card (the output's name up to its first dot), kind (review for an events file,
+# stream's events have none, and its session file does not hold a retry. A Codex retry counts only when the time it
+# cannot be before is <since> or later: the session file's time of the model's item that the stream completed last before
+# the retry (the n-th of the file's when n were completed: the file holds each item that the stream completes, and may
+# hold more, so its n-th is never later), else the session file's start. A session with no session file to date it by
+# (codexreview() removes a passed review's) gives no Codex retries. {cli, card (the output's name up to its first dot), kind (review for an events file,
 # else out), at (<mtime>: the time perf_series puts the session in), ttft, retries, refused, peak, compactions}:
 # - ttft: the seconds from each request to the first event of its answer, as the session's own file times them.
 #   Claude: from the session's start (its init's written_at: the request on stdin) or the last tool result (a user
@@ -200,23 +203,39 @@ PERF_STREAM='def n: numbers // 0;
        compactions: [$in[] | select(.type == "system" and .subtype == "compact_boundary" and .compact_metadata.trigger? == "auto")] | length}
     else [$roll | split("\n")[] | fromjson? | objects | ((.timestamp | ts) // null) as $t | select($t != null) | . + {_at: $t}] as $rall
     | [$rall[] | select(._at >= $since)] as $r
+    | def said: (.type == "message" and .role == "assistant") or .type == "reasoning" or (.type | tostring | endswith("_call"));
+    [$rall[] | select(.type == "response_item" and (.payload | type) == "object" and (.payload | said)) | ._at] as $said
     | {ttft: [$r[] | (if .type == "event_msg" and .payload.type? == "task_started" then "q"
-           elif .type == "response_item" and (.payload | type) == "object" then .payload
-             | if (.type == "message" and .role == "assistant") or .type == "reasoning" or (.type | tostring | endswith("_call")) then "a" else "q" end
+           elif .type == "response_item" and (.payload | type) == "object" then (if .payload | said then "a" else "q" end)
            else empty end) as $k | {k: $k, t: ._at}] | ttfts,
-       retries: [if ($rall[0]._at // $mt) < $since then empty else range(0; $all | length) as $i | $all[$i]
+       retries: [if ($rall[0]._at // null) == null then empty else range(0; $all | length) as $i | $all[$i]
          | select((.type == "error" or .type == "turn.failed") and tried($i))
+         | ([$all[:$i][] | select(.type == "item.completed")] | length) as $c
+         | select((if $c == 0 then null else $said[$c - 1] end // $rall[0]._at) >= $since)
          | (.message // .error.message?) | strings | apistatus(true) end] | codes,
        peak: [$r[] | select(.type == "event_msg" and .payload.type? == "token_count") | .payload.info?.last_token_usage?.input_tokens? | numbers] | max,
        compactions: (if $found then [$r[] | select(.type == "compacted")] | length else null end)}
     end'
+# The stderr file of a session output <file>, or /dev/null with none: <x>.err beside <x>.out or <x>.events, <x>.err.first
+# beside <x>.events.first, and the copy that outfirst() (lib/records.sh) makes of a Codex try's stderr, <x>.outerr.first
+# beside <x>.out.first (-2 and on alike), which outkeep() keeps as <x>.<step>.outerr beside <x>.<step>.out.
+perf_streamerr() { # <file>
+  local e
+  case ${1##*/} in *.events.first*) e=${1%.events.first*}.err.first${1##*.events.first} ;; *.events) e=${1%.events}.err ;;
+    *.out.first*) e=${1%.out.first*}.outerr.first${1##*.out.first} ;; *.out) e=${1%.out}.outerr; [ -f "$e" ] || e=${1%.out}.err ;; *) e='' ;; esac
+  [ -f "$e" ] && printf '%s\n' "$e" || echo /dev/null
+}
 perf_streamread() { # <file> <since> <mtime>
   local cli r='' found=false e b=${1##*/} kind=out cx=false end
-  cli=$(head -n 1 -- "$1" 2>/dev/null | jq -r 'if .type == "system" and .subtype == "init" then "claude" elif .type == "thread.started" then "codex" else empty end' 2>/dev/null) \
-    && [ -n "$cli" ] || return 0
-  case $b in *.events.first*) kind=review e=${1%.events.first*}.err.first${1##*.events.first} ;; *.events) kind=review e=${1%.events}.err ;;
-    *.out) e=${1%.out}.err ;; *) e='' ;; esac
-  [ -f "$e" ] || e=/dev/null
+  e=$(perf_streamerr "$1"); case $b in *.events.first* | *.events) kind=review ;; esac
+  # An empty output is a Codex try that the API refused before its stream began, which said so on stderr alone: read
+  # only when it is known to be Codex's (<file>.codex beside it: session1()'s <worktree>.out.codex, reviewkeep()'s for a
+  # Codex review, lib/review.sh; or the copy of its stderr that outfirst() makes for Codex alone) and has that stderr.
+  if [ ! -s "$1" ]; then { [ -e "$1.codex" ] || [[ ${e##*/} == *.outerr* ]]; } && [ "$e" != /dev/null ] && cli=codex || return 0
+  else
+    cli=$(head -n 1 -- "$1" 2>/dev/null | jq -r 'if .type == "system" and .subtype == "init" then "claude" elif .type == "thread.started" then "codex" else empty end' 2>/dev/null) \
+      && [ -n "$cli" ] || return 0
+  fi
   if [ "$cli" = codex ]; then
     cx=true r=${1%.events}.session; { [ "$kind" = review ] && [ "$r" != "$1" ] && [ -f "$r" ]; } || r=$(rollout "$1"); [ -z "$r" ] || found=true
   fi
@@ -230,16 +249,20 @@ perf_streamread() { # <file> <since> <mtime>
 # perf_streamread's line of each session output last written at <since> (seconds since 1970) or later, oldest first:
 # in the cards folder (<card>.out and <card>.events, and the tries before them that a step run again keeps beside them,
 # <card>.out.first* and <card>.events.first*) and in the kept folder of each card ($ST/kept/<card>: the outputs that
-# block() and outkeep() keep, lib/records.sh, the reviews that reviewkeep() keeps and the first tries that leftkeep()
-# moves there). A copy of an output read already (outkeep() copies <card>.out) is read once.
+# block() and outkeep() keep, lib/records.sh, with the earlier tries block() moves there, <card>.out.first*, the reviews
+# that reviewkeep() keeps and the first tries that leftkeep() moves there). An output that is a copy of another (outkeep()
+# copies <card>.out, reviewkeep() a failed review's events) is read once, as the kept copy, which has the session file
+# and the stderr kept with it, whichever of the two was written last. Empty outputs are never taken for copies: two refused tries can be alike.
 perf_streams() { # <since>
   local m f k seen=' '
-  # A pattern that names no file is given to stat as it is, and stat fails on it: the files there are still listed.
-  { p_mtimes "$CARDS"/c*.out "$CARDS"/c*.out.first* "$CARDS"/c*.events "$CARDS"/c*.events.first* \
-    "$ST"/kept/c*/c*.out "$ST"/kept/c*/c*.events "$ST"/kept/c*/c*.events.first* || :; } | sort -n -s -k 1,1 | while read -r m f; do
-    [ "$m" -ge "$1" ] && k=$(cksum < "$f") && k=${k// /:} && [[ $seen != *" $k "* ]] || continue
-    seen+="$k "; perf_streamread "$f" "$1" "$m"
-  done
+  # The kept folder is listed first, so its copy is the one read; a pattern that names no file is given to stat as it
+  # is, and stat fails on it: the files there are still listed.
+  { p_mtimes "$ST"/kept/c*/c*.out "$ST"/kept/c*/c*.out.first* "$ST"/kept/c*/c*.events "$ST"/kept/c*/c*.events.first* \
+    "$CARDS"/c*.out "$CARDS"/c*.out.first* "$CARDS"/c*.events "$CARDS"/c*.events.first* || :; } | while read -r m f; do
+    [ "$m" -ge "$1" ] || continue
+    if [ -s "$f" ]; then k=$(cksum < "$f") && k=${k// /:} && [[ $seen != *" $k "* ]] || continue; seen+="$k "; fi
+    printf '%s %s\n' "$m" "$f"
+  done | sort -n -s -k 1,1 | while read -r m f; do perf_streamread "$f" "$1" "$m"; done
 }
 
 # The CLI of a session step's line of the card records (one with usage and tokens; every line names both CLIs'
@@ -317,7 +340,8 @@ perf_hookms() { # <since> <now>
 # test lines' seconds less their wait for a slot), gitWorktree (the worktree and deps lines, each from the card's line
 # before it, and the pushes' seconds: a push that carried several cards wrote the same head on each one's pushed line,
 # and counts once, as jq/metrics.jq counts it) and slotLockWait (the test lines' wait for a slot and the waits of the
-# step lines, less the judge's, which is a session). A reading with nothing to read from is left out.
+# step lines, less the judge's, which is a session, and the slot's, which line() of lib/records.sh writes from a test
+# line's own wait, counted already). A reading with nothing to read from is left out.
 perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
   jq -cRn --arg since "$1" --argjson smp "$2" --argjson slots "$3" --argjson hook "$4" "$PERF_DEFS$HISTFROM"'
     def n: numbers // 0;
@@ -341,7 +365,7 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
          hooksTools: ([$ss[] | select(.c == "claude" and .api != null) | [.sec - .api, 0] | max] | sum),
          tests: ([$tests[] | [(.sec | n) - (slotwait // 0), 0] | max] | sum),
          gitWorktree: ($gaps + ([$in[] | select(.step == "pushed")] | group_by(.head // .time) | map(.[0].sec | n)) | sum),
-         slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name != "judge") | .sec | n), ($tests[] | slotwait)] | sum)}}
+         slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name | IN("judge", "slot") | not) | .sec | n), ($tests[] | slotwait)] | sum)}}
     | kept // {}'
 }
 

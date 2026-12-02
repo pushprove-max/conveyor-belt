@@ -101,12 +101,15 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
 # <card>.review.events, .err and .session (<card>.review-2.events and so on for a later review). Prints "; its events are
 # kept in <name>" with the events file's name in that folder, or nothing when its events could not be kept (a reason
 # that names the events file may point at the err file beside it: nostartsaid()). Fails when any of the three could not be
-# copied: the caller then leaves the session file where Codex wrote it, as the only copy.
-reviewkeep() { # <worktree> <session file, or "">
+# copied: the caller then leaves the session file where Codex wrote it, as the only copy. A Codex review's (codex given)
+# gets <name>.events.codex beside them too: its events can be empty, the API's refusal said on its err alone, and
+# perf_streamread() (lib/perf.sh) reads such events as Codex's only with that file.
+reviewkeep() { # <worktree> <session file, or ""> [codex]
   local c=${1##*/} d n=1 b rc=0
   d=$ST/kept/$c; b=$c.review; while [ -e "$d/$b.events" ]; do n=$((n + 1)); b=$c.review-$n; done
   mkdir -p "$d" 2>/dev/null && cp "$1.events" "$d/$b.events" 2>/dev/null \
     || { echo "conveyor: card $c: a failed review's events could not be kept in $d" >&2; return 1; }
+  [ "${3:-}" != codex ] || : > "$d/$b.events.codex" 2>/dev/null || :
   # Bug: the err copy was in the events copy's chain, so an err that could not be copied (a full disk) dropped the note
   # of an events file already kept, and nostartsaid() said the words could not be kept. A part copy is removed: no err in
   # the kept folder tells nostartsaid() that the err was not kept.
@@ -170,12 +173,12 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   if [ $rc = 0 ] && [ -s "$1.review.new" ] && mv -f "$1.review.new" "$1.review"; then
     if [ -n "$f" ] && jq -e '.stats.turns > 0' <<<"$f" >/dev/null; then rm -f "$roll"; routed "$f" codex && return 0; fi
     # One that reported no token usage keeps its files as a failed one does (below), so why can be read.
-    if kn=$(reviewkeep "$1" "$roll"); then rm -f "$roll"; fi; s="review reported no token usage$kn"
+    if kn=$(reviewkeep "$1" "$roll" codex); then rm -f "$roll"; fi; s="review reported no token usage$kn"
     [ "$(verdict "$1.review")" != none ] || no=2
   else
     # Its events, err and session file are kept, and the reason names the events file only: Codex's own words (which can
     # hold a credential in a URL) are never copied into a reason, as a reason goes to a GitHub comment.
-    if kn=$(reviewkeep "$1" "$roll"); then rm -f "$roll"; fi; s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"
+    if kn=$(reviewkeep "$1" "$roll" codex); then rm -f "$roll"; fi; s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"
     [ "$(verdict "$1.review.new" 2>/dev/null)" != none ] || no=2; fi
   # A review that failed still spent its tokens and seconds: block() records them. One whose usage cannot be read
   # is recorded all the same, with its model, effort, seconds and stats and unread (why), so it is priced as an

@@ -44,14 +44,14 @@ test('Rules: Split large issues, unset, is not sent to an engine that does not k
 // Bug this guards: the setup (#250) asks every project rule, and it left Split large issues unasked. Its default is
 // On; a record that names no rule confirmed but holds Off shows Off until the rule is set (#1968: the setup keeps a
 // value the record holds), and a click on On sends it, from the setup (setup: true). It is asked on the first step,
-// Which issues to build, with the other rows of that Rules group the record holds.
+// Queue & intake, with the other rows of that Rules group the record holds.
 test('Setup: a project not yet onboarded is asked Split large issues, with On as its default', async () => {
   const w = boot({ tab: 'rules' });
   const d = rules('off');
   d.panels.rules.data.control.onboarded = null;
   deliver(w, d);
   const box = w.document.getElementById('onboard');
-  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule), ['build', 'never', 'start', 'dep-guard', 'split']);
+  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule), ['build', 'never', 'dep-guard', 'start', 'split']);
   assert.equal(act(box, 'onboard-default-split').textContent, 'default: On');
   assert.equal(act(box, 'split-off').getAttribute('aria-pressed'), 'true', 'the row shows the Off the record holds');
   assert.deepEqual(await sent(w, () => act(box, 'split-on').click()), [{ action: 'rules', args: ['split=on'], repo: 'sample', setup: true }]);

@@ -496,7 +496,7 @@ Two settings in the control record change the run:
 The rule needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form that gives the
 test command one file. If the pack cannot, Conveyor does not push, and the push line says why. The rule Push on
 landing must also be on. A `conveyor.sh run` that ends while the rule holds a push exits 1 and says so. The Rules
-tab's row in Landing and push sets the rule and both settings, as do `conveyor.sh control rules pushbatch=on` and
+tab's row in Landing & push sets the rule and both settings, as do `conveyor.sh control rules pushbatch=on` and
 `pushbatch=off`.
 
 The check of a bug card on main's code runs at most `test.cardFiles` test files (in `.conveyor/project.json`). If
@@ -1643,8 +1643,10 @@ commands work in a shell:
   keeps, does not count as a rule changed since,
 - `conveyor.sh preset putback [<rule>...]`: the rules named, or every rule, back to the values of the preset in
   force,
-- `conveyor.sh preset save <name> [--id <id>] [--what <text>] [--from <id>] [--set <set>]`: with no `--set`, the
-  project's rules now; with `--id`, a new version of your preset. `presets.json` keeps the 20 newest versions of each
+- `conveyor.sh preset save <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set>]`: with no
+  `--set`, the project's rules now; with `--id`, a new version of your preset. With `--version`, the save is refused
+  when the preset is no longer at the version that you edited. The preset editor sends it, so a save from another
+  Board tab or a shell since you opened the editor is not lost to a stale draft. `presets.json` keeps the 20 newest versions of each
   of your presets, and a save after the 20th removes the oldest,
 - `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
   "set"}`, with no account, path or issue number in it; with no id, the project's rules now,

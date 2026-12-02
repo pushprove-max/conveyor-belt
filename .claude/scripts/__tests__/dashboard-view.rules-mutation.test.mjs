@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's Mutation checks row (Limits): the control record's rules.mutwhen, sent as `control rules
+// The Rules tab's Mutation checks row (Testing & checks): the control record's rules.mutwhen, sent as `control rules
 // mutwhen=<off|test|build|both>`, and its minimum score rules.mutmin, sent as `control rules mutmin=<1-100>`.
 // Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
@@ -22,11 +22,11 @@ const MINS = ['mutmin-50', 'mutmin-60', 'mutmin-70', 'mutmin-80', 'mutmin-90'];
 const mins = (w) => Array.from(row(w).querySelectorAll('[data-act^="mutmin-"]'), (b) => b.dataset.act);
 
 // Bug this guards: the Board had no row for the rule Mutation checks, so only a shell command could turn it on; or the
-// row was outside Limits, offered the minimum while the rule was off, or did not say what a choice adds.
-test('Rules: Mutation checks is in Limits with Off / Test step / Builder and fixer / Both, the minimum only when not Off', () => {
+// row was outside Testing & checks, offered the minimum while the rule was off, or did not say what a choice adds.
+test('Rules: Mutation checks is in Testing & checks with Off / Test step / Builder and fixer / Both, the minimum only when not Off', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data('off', 70));
-  assert.ok(ruled(w).querySelector('[data-set="capacity"] [data-rule="mutation"]'), 'the rule has a row in the Limits group');
+  assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="mutation"]'), 'the rule has a row in the Testing & checks group');
   assert.deepEqual(Array.from(row(w).querySelectorAll('[data-act^="mutwhen-"]'), (b) => b.textContent),
     ['Off', 'Test step', 'Builder and fixer', 'Both']);
   assert.match(row(w).textContent, /each choice adds mutation runs .* to those steps/);
@@ -67,6 +67,6 @@ for (const [why, when, min] of [['no fields', undefined, undefined], ['no mutmin
     const w = boot({ tab: 'rules' });
     deliver(w, data(when, min));
     assert.equal(row(w), null);
-    assert.ok(ruled(w).querySelector('[data-rule="teststep"]'), 'the other Limits rows still draw');
+    assert.ok(ruled(w).querySelector('[data-rule="teststep"]'), 'the other Testing & checks rows still draw');
   });
 }

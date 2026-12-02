@@ -54,17 +54,42 @@ ENDTEST='select(.step | IN("test", "bugproof", "review"))'
 # Each line of a records file as `<month>\t<line>` when its card moves ($m: the selection's cards), else `-\t<line>`.
 # shellcheck disable=SC2016 # jq's own variables
 ARCHTAG='. as $l | ((fromjson? | objects | .card | strings) as $c | $m[0][$c]) // "-" | "\(.)\t\($l)"'
-# The tagged lines of <file> into <folder>/<tag>: one file a month moved, and `-` for those kept.
-archsplit() { # <file> <map> <folder>
-  mkdir -p "$3" && : > "$3/-" && jq -rR --slurpfile m "$2" "$ARCHTAG" "$1" | LC_ALL=C awk -F'\t' -v d="$3" '{ t = $1; sub(/^[^\t]*\t/, ""); print > (d "/" t) }'
+# The tagged lines of <file> into <folder>/<tag>: one file a month moved, and `-` for those kept. <tag filter>: the
+# jq filter that tags a line, $m its map (ARCHTAG when not given).
+archsplit() { # <file> <map> <folder> [<tag filter>]
+  mkdir -p "$3" && : > "$3/-" && jq -rR --slurpfile m "$2" "${4:-$ARCHTAG}" "$1" | LC_ALL=C awk -F'\t' -v d="$3" '{ t = $1; sub(/^[^\t]*\t/, ""); print > (d "/" t) }'
 }
 # The whole lines of <file> (none when it is missing) into <to>.
 archwhole() { # <file> <to>
   if [ -e "$1" ]; then head -n "$(wc -l < "$1")" "$1" > "$2"; else : > "$2"; fi
 }
+# The loop's turn lines (TURNLOG, lib/turns.sh) whose time is over ARCHIVE_DAYS days old go, at each archive run, to
+# turns-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. Only the loop writes TURNLOG, in
+# this same shell between turns, so no line is added during the move. A line with no time stays live; with none to
+# move, no file changes. The archive is written first: a run stopped before the rewrite leaves lines in both, never in
+# neither.
+# shellcheck disable=SC2016 # jq's own variables
+TURNTAG='. as $l | ((fromjson? | objects | .time | strings | select(. < $m[0]) | .[:7]) // "-") | "\(.)\t\($l)"'
+archturns() {
+  [ -s "$TURNLOG" ] || return 0
+  local d f moved=''
+  d=$(mktemp -d) || return 0
+  if ! { mkdir -p "$ARCHIVE" && jq -n --argjson d "$ARCHIVE_DAYS" 'now - $d * 86400 | todate' > "$d/cut" && archsplit "$TURNLOG" "$d/cut" "$d/t" "$TURNTAG"; }; then
+    echo "conveyor: the archive run could not read $TURNLOG; no turn line moved" >&2
+  else
+    for f in "$d"/t/[0-9]*; do
+      [ -e "$f" ] || break
+      gzip -c < "$f" >> "$ARCHIVE/turns-${f##*/}.jsonl.gz" || { echo "conveyor: the archive run could not write $ARCHIVE/turns-${f##*/}.jsonl.gz; $TURNLOG is kept whole" >&2; rm -rf "$d"; return 0; }
+      moved=1
+    done
+    [ -z "$moved" ] || { cp "$d/t/-" "$TURNLOG.new" && mv -f "$TURNLOG.new" "$TURNLOG"; } || echo "conveyor: the archive run could not rewrite $TURNLOG" >&2
+  fi
+  rm -rf "$d"; return 0
+}
 archiverun() {
   [ ! -e "$ARCHLAST" ] || ! p_newer "$ARCHLAST" "$ARCHEVERY" || [ "$(cat "$ARCHLAST" 2>/dev/null)" != 0 ] || return 0
   local d k size ino off sum left b=''
+  archturns
   mkdir -p "$ARCHIVE" && d=$(mktemp -d) || return 0
   # The records' whole lines as they are now, read outside the lock: what the run moves is chosen from them. The landed
   # commits origin's default branch does not hold, as the last fetch of it (prfetch(), lib/push.sh) has it; every

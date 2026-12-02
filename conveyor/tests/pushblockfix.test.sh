@@ -124,8 +124,8 @@ t_pushblockneeds() {
   # does not answer (owed(), lib/push.sh): the run lock is let go, and the item must still say Push now.
   exec {lk}>&-
   s=$(loop snapshot --fresh 2>/dev/null)
-  [ "$(jq -c '[.needsYou.blocked[] | select(.push) | [.fix.card, .fix.state, (.reason | contains("Its fix card \($c) landed") and contains("Push now") and (contains("start the loop") | not))]]' --arg c "$c" <<<"$s")" = "[[\"$c\",\"landed\",true]]" ] \
-    || fail "with fix card $c landed, push=off and no loop running, Needs you does not list the push block naming it with Push now: $(jq -c .needsYou.blocked <<<"$s")"
+  [ "$(jq -c '[.needsYou.blocked[] | select(.push) | [.fix.card, .fix.state, (.reason | contains("Its fix card \($c) landed") and contains("Push now") and (contains("start the loop") | not) and (contains("waits until a fix lands") | not))]]' --arg c "$c" <<<"$s")" = "[[\"$c\",\"landed\",true]]" ] \
+    || fail "with fix card $c landed, push=off and no loop running, Needs you does not list the push block naming it with Push now, or still says the push waits for a fix that is on main: $(jq -c .needsYou.blocked <<<"$s")"
 }
 
 # Issue 2061. What must stay true: the main-red record's push entries and the card records health reads are of one

@@ -114,14 +114,14 @@ test('Setup asks: a Review on the live record\'s list sends none of the three an
 });
 
 // Bug it catches: the live record was taken for the Finish of a box opened on every rule (the path of the next test).
-// Such a box's Finish writes the rules in the Rules tab's order, Follow-up depth before Never, which the live record
+// Such a box's Finish writes the rules in the Rules tab's order, Push on landing before Send landed cards to, which the live record
 // does not have: the box that wrote it asked only the two new rules.
 test('Setup asks: a box opened on every rule writes onboarded in another order than the live record', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
   deliver(w, snap({ at: AT, rules: [] }));
   assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
   const ob = inLive((await finish(w)).find((b) => b.action === 'onboarded').args);
-  assert.ok(ob.indexOf('followupdepth') < ob.indexOf('never'), `the box on every rule writes the Rules tab's order: ${JSON.stringify(ob)}`);
+  assert.ok(ob.indexOf('push') < ob.indexOf('land-as'), `the box on every rule writes the Rules tab's order: ${JSON.stringify(ob)}`);
   assert.notDeepEqual(ob, LIVE, 'the box on every rule does not write the live record\'s list');
 });
 
@@ -153,8 +153,10 @@ test('Setup asks: Next then Later on a box opened on every rule, then a Review, 
   deliver(w, snap({ at: AT, rules: [] }));
   assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
   from(w, 'preset:other');
-  const sent = (a) => w.posts.some((p) => p.body.action === a);
-  for (let i = 0; i < 10 && !(sent('land-as') && sent('start')); i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  const at = () => box(w).querySelector('[aria-current="step"]').textContent;
+  for (let i = 0; i < 10 && !at().includes('Automation & Foreman'); i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  // Harm batches, the other new rule, is in the last step, whose Next is Finish: its default button saves it alone.
+  act(box(w), 'onboard-default-harmbatch').click(); await settle(); await settle();
   const early = w.posts.splice(0).map((p) => p.body);
   const two = early.filter((b) => b.action === 'land-as' || (b.action === 'start' && b.args[0] !== 'collaborator'));
   assert.deepEqual(two.map((b) => [b.action, b.args[0], b.setup]).sort(), [['land-as', 'main', true], ['start', 'held', true]], `Next on the box from the preset Other sent: ${JSON.stringify(early)}`);

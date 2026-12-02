@@ -66,6 +66,32 @@ partfree() { # <the record's cards json> <the card lines read, one a line> [look
   [ ${#b[@]} != 0 ] && f=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${b[@]}" <<<"$2") || f=$2
   printf '%s' "$f"
 }
+# A jq def: cardends, the last end line (landed, closed, blocked or pushed) of each card of the card lines on jq's
+# input, by card (tcfirst(), below; tcback(), lib/pickplan.sh).
+CARDENDS='def cardends: [inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries; '
+# The cards testpick() gives back with no one asked (TCRETRY below, its reason), one a line: each card of an entry of
+# <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
+# shut sibling, depBlocks), not stopped for the owner's yes nor waiting on the owner (ASKSOWNER, NEEDSOWNER), nor on a
+# sibling (waitsOn); with <keep> a json list, only a card whose entry's id or card it names. Not one whose process is
+# still ending (cardsending(), below), which retry() refuses: the pick's commit reads each card named as given back.
+tcfirst() { # <the record's cards json> <the card lines read, one a line> <keep: a json list, or null>
+  local f e c
+  f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --argjson keep "$3" "$CARDENDS"'input | fromjson as $r | cardends as $end
+    | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need)) | not)) | .card') || return 1
+  [ -n "$f" ] || return 0
+  # shellcheck disable=SC2086 # f: card ids, one a line, with no space
+  e=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]))' $f <<<"$2" | cardsending | cut -f1) || return 1
+  for c in $f; do [[ $'\n'$e$'\n' == *$'\n'"$c"$'\n'* ]] || printf '%s\n' "$c"; done
+}
+# The cards of the card lines on its input whose process still runs, as "<card>\t<pid>" lines: a card's process is the
+# pid, with its start time, of its last worktree line (p_alive(), lib/portable.sh). A blocked card's process can still
+# be ending, keeping its work from its worktree: retry() (lib/issues.sh) refuses such a card (#585), tcfirst() names none.
+cardsending() {
+  jq -Rrn '[inputs | fromjson? | objects] | group_by(.card)[] | map(select(.step == "worktree" and (.pid | type) == "number")) | last | select(.)
+    | "\(.card)\t\(.pid)\t\(.started // "")"' | while IFS=$'\t' read -r c p t; do ! p_alive "$p" "$t" || printf '%s\t%s\n' "$c" "$p"; done
+}
+TCRETRY='retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner'
+tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo "conveyor: card $1: $TCRETRY" >&2; } # <card>: a card of tcfirst() given back, under the records' lock and the record's
 # The `Depends on:` lines of the parent issue of each review follow-up testpick() may pick (an entry not held, with a
 # parent and the label "Review follow-up of ...", whose card has not landed: one given back is picked again): a follow-up has no issue body of
 # its own to carry the line, so it waits on each open issue its parent's lines name, as the parent would. They are read
@@ -82,6 +108,26 @@ tcparents() { # <the record's cards json> <the open issues json> <the card lines
           (if ($s[$k] | type) == "string" then .pdeps = $s[$k] else .punread = true end) else . end)
     | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
 }
+# One GraphQL question of this repository's issues, `i<n>: issue(number: <n>) { <fields> }` each: GitHub's answer as
+# gh prints it, {"data": {"repository": {"i<n>": {...}}}}, an issue it cannot give null with an error beside; nothing
+# when the question failed. Its callers batch 100 issues a question.
+issuesask() { # <the issue fields of one question>
+  timeout 30 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$1 } }" 2>/dev/null
+}
+# The issues of the blocked cards that GitHub says are closed (turnask(), lib/run.sh), one a line. An issue in the open
+# list read this turn is open and is not asked again; the others are asked in one GraphQL question for each 100 of
+# them, not one `gh issue view` each, as parentbodies() below. Only an answer of closed: true counts: an issue the
+# answer lacks (deleted, a pull request) or a question that failed is no answer, so it is not printed.
+closedissues() { # <the issue numbers, one a line> <the open issues read this turn, a json list, or '' when none was read>
+  local n i=0 q; local -a asks=()
+  for n in $(jq -Rrn --slurpfile o <(printf '%s' "${2:-[]}") '($o[0] // [] | map(.number)) as $o | inputs | tonumber? | select(. >= 1 and (IN($o[]) | not))' <<<"$1"); do
+    asks[i / 100]+=" i$n: issue(number: $n) { closed }"; i=$((i + 1))
+  done
+  for q in "${asks[@]}"; do
+    issuesask "$q" | jq -r '.data.repository | objects | to_entries[] | select((.key | test("^i[1-9][0-9]*$")) and (.value | objects | .closed) == true) | .key[1:]' 2>/dev/null
+  done
+  return 0
+}
 # The parent lines tcparents() reads, as {"<parent>": "<its Depends on: lines>"}, for the parent of each review follow-up
 # not held whose card has not landed; null for a parent whose body cannot be read, or that has a `Depends on:` line
 # that is not a list of #N (baddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said on stderr naming
@@ -91,7 +137,7 @@ tcparents() { # <the record's cards json> <the open issues json> <the card lines
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
 parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of one question>
   local a
-  a=$(timeout 30 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$2 } }" 2>/dev/null)
+  a=$(issuesask "$2")
   jq -c --argjson s "$1" '$s + ((.data.repository // {}) | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))' <<<"${a:-null}" 2>/dev/null || printf '%s\n' "$1"
 }
 parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>

@@ -16,7 +16,7 @@ t_stuckturn() {
   # CALLS, not a file under $s: stuckcard has a local s of its own.
   local s=$T/$CASE/st HERE=$SRC CODE=$SRC STATE CARDS=$T/$CASE/cards CALLS=$T/$CASE/calls out
   STATE=$s/cards.jsonl; mkdir -p "$s" "$CARDS"
-  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
   eval "$(sed -n '/^stuckcard() {/,/^}/p' "$SRC/lib/run.sh")"
   python3() { echo x >> "$CALLS"; command python3 "$@"; } # each state store call, counted
   # Card c1 at its worktree line, its process (pid 1, with a start time it never had) gone.
@@ -33,7 +33,7 @@ t_stdbkept() {
   # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
   local s=$T/$CASE/st HERE=$SRC CODE=$SRC STATE n
   STATE=$s/cards.jsonl; mkdir -p "$s"
-  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
   python3() { echo x >> "$s/calls"; command python3 "$@"; } # each state store call, counted
   printf '%s\n' '{"card":"c1","issue":1,"step":"picked"}' > "$STATE"; printf '{"card":"c2","issue":2,"step":"pic' >> "$STATE"
   stdb ask lines cards > /dev/null # kept in this shell
@@ -60,7 +60,7 @@ t_stdbpipe() {
   # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
   local s=$T/$CASE/st HERE=$SRC CODE=$SRC STATE i first
   STATE=$s/cards.jsonl; mkdir -p "$s"
-  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
   # More than a pipe's buffer (64 KiB), so the writer is still writing when the reader stops.
   for i in $(seq 1500); do printf '{"card":"c%s","issue":%s,"step":"picked","reason":"%0100d"}\n' "$i" "$i" 0; done > "$STATE"
   first=$(head -n 1 "$STATE")

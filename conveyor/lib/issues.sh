@@ -62,9 +62,8 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its
   # change as a patch from its worktree. Its lines moved out and its worktree taken before that, its change was lost
-  # (#585). The card's process is the pid (with its start time) of its last worktree line.
-  ends=$(jq -rs 'group_by(.card)[] | map(select(.step == "worktree" and (.pid | type) == "number")) | last | select(.)
-      | "\(.pid)\t\(.started // "")"' <<<"$l" | while IFS=$'\t' read -r p t; do ! p_alive "$p" "$t" || printf ' %s' "$p"; done) || return 1
+  # (#585). The card's process is the pid (with its start time) of its last worktree line (cardsending(), lib/partwait.sh).
+  ends=$(cardsending <<<"$l" | while IFS=$'\t' read -r _ p; do printf ' %s' "$p"; done) || return 1
   [ -z "$ends" ] || { echo "conveyor: $what has a blocked card whose process is still ending (pid$ends); nothing changed: retry once it has ended" >&2; return 1; }
   [ -z "${2:-}" ] || d=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$n
   # A shut self-heals batch card or docs sweep card takes its entries back, or is refused if another card has one (healstake()).

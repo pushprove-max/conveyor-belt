@@ -55,7 +55,7 @@ test('Rules lanes: at 1 card at once, the one open lane and its line, and no kin
   assert.equal(row(w).querySelector('.rules-key .rules-what').textContent, 'What each card on the belt may run', 'the heading at 1 card at once');
   // The note's own chip, checked whole: a match on the start of the controls' text also took `Cards at once set to 10`.
   assert.deepEqual(Array.from(row(w).querySelectorAll('.rules-ctl .chip'), (c) => c.textContent), ['Cards at once set to 1'], 'the note at 1 card at once');
-  assert.equal(row(w).closest('[data-set]').dataset.set, 'capacity', 'the row is in the Capacity set');
+  assert.equal(row(w).closest('[data-set]').dataset.set, 'belt', 'the row is in the Belt & lanes set');
   assert.match(row(w).textContent, /Card 1.*Any kind: the only lane.*With one card at once there is one lane, and it runs every kind\. The tray and the lanes show from 2 cards at once\./, 'the line of the mockup');
   assert.equal(row(w).querySelector('[data-act^="lanes-kind-"]'), null, 'no tray of kinds');
 });

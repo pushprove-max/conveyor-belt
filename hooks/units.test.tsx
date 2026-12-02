@@ -2261,6 +2261,19 @@ test('a push that failed its check tells the owner to land a fix on main, not to
     .toContain('Land a fix for fast-checks on main. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.')
 })
 
+// Bug it catches: once the push's fix card has landed (needsYou.blocked fix.state landed: listed while Push on landing
+// is off or Conveyor is stopped), its line still told the owner to land a fix that is on main.
+test('a push that failed its check, with its fix card landed, sends the owner to Push now, not to land a fix', async ($, on) => {
+  const snap = JSON.parse(SPARED)
+  snap.needsYou.blocked[0] = { ...snap.needsYou.blocked[0], reason: 'push blocked: fast-checks failed after #3871. Its fix card c9-0 landed', check: 'fast-checks', fix: { card: 'c9-0', state: 'landed', needsYou: true } }
+  world(on, 'main', answer(JSON.stringify(snap)))
+  await start($, 'main')
+  await key($, '2')
+  const text = await drawWide($), said = 'the landed fix\'s line for the blocked row\n' + JSON.stringify(snap.needsYou.blocked[0])
+  expect(text, said).toContain('The fix for fast-checks is on main: fix card c9-0 landed. Conveyor does not push it by itself while Push on landing is off or Conveyor is stopped. Use Push now.')
+  expect(text, said).not.toContain('Land a fix for fast-checks')
+})
+
 // Bug it catches: an action that removes its row (Queue here; Hold and Close do the same) lost its done line and its
 // Undo as soon as the next snapshot no longer listed the row.
 test('Queue\'s done line and its Undo stay after the next snapshot drops the held change; u sends hold', async ($, on) => {

@@ -51,6 +51,7 @@ Test seams: CONVEYOR_WATCH_BEAT, CONVEYOR_WATCH_GITHUB (GITHUB_EVERY), CONVEYOR_
 CONVEYOR_WATCH_REFRESH (REFRESH).
 """
 import datetime
+import importlib
 import json
 import os
 import re
@@ -65,8 +66,8 @@ import time
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')  # the engine folder: pylib's parent
 SH = os.path.join(HERE, 'conveyor.sh')
 sys.path.insert(0, os.path.join(HERE, '..', '.claude', 'scripts'))
-try:
-    from dashboard_limit import card_costs  # the one price table: the snapshot prices with it too
+try:  # by name at run time: .claude/scripts is on the path only from the line above, not in ty's import root (ty.toml)
+    card_costs = importlib.import_module('dashboard_limit').card_costs  # the one price table: the snapshot prices with it too
 except Exception:  # noqa: BLE001 -- no table: the live dollars are unknown, never guessed
     card_costs = None
 
@@ -395,8 +396,9 @@ class Stream:
                     out[name] = f.read()
             except OSError:
                 out[name] = None
+        raw = out['issues']
         try:
-            issues = json.loads(out['issues']) if out['issues'] is not None else None
+            issues = json.loads(raw) if isinstance(raw, bytes) else None
         except ValueError:  # not JSON: compared as the bytes it is
             issues = None
         if isinstance(issues, list):

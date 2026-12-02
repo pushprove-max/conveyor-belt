@@ -9,7 +9,7 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, num, send, button, post, row, draw, choice, seg;
+  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg;
   const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
   const TARGET = /^[A-Za-z0-9._][A-Za-z0-9._@-]*$/;  // control suite-machine's ssh target
   const FOLDER = /^(~|~?\/[A-Za-z0-9._/@+-]*)$/;     // its --dir: ~, a folder under ~/ or a full path
@@ -166,8 +166,8 @@
     const one = choice('One by one', 'suite-mode-serial', 'Release suite: test files one by one', known && !par, to('serial'));
     const all = choice('In parallel', 'suite-mode-parallel', 'Release suite: test files in parallel', par, to('parallel'));
     one.disabled = all.disabled = !known;
-    el.append(row('suite-mode', 'Release suite mode', 'how a release runs its test files, when its press asks no other',
-      seg('Release suite mode', one, all), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
+    el.append(row('suite-mode', ...ROWCOPY['suite-mode'],
+      seg(ROWCOPY['suite-mode'][0], one, all), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
   }
   // Stop a card's tests at the first failure: the record's rules.failfast (`control rules failfast=on|off`). On (the
   // default), a card's test step ends at its first failed case and names the test files it did not run; Off runs every
@@ -181,50 +181,62 @@
     el.append(row('failfast', name, "a card's test step ends at its first failed case and names the test files it did not run; a release runs every case",
       seg(name, fOn, fOff), note));
   }
-  // The host's reason for refusing testskip=on with teststeponly=on (TESTSKIPBAD, conveyor/lib/control.sh).
+  // The host's reasons for refusing testskip=on with teststeponly=on (TESTSKIPBAD) and teststep=solo with
+  // teststeponly=on (SOLOBAD), conveyor/lib/control.sh.
   const TESTSKIPBAD = 'testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two off first';
-  // Only the Test step runs tests: the record's rules.teststeponly (`control rules teststeponly=on|off`). Off (the
+  const SOLOBAD = 'teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two back';
+  // A choice (word) that another rule (other, at state) makes the host refuse: off, with the host's reason (why) as its
+  // title, and a line in the row that says which rule stops it (the title shows only on hover).
+  function refusedBy(b, word, other, state, why) {
+    b.disabled = true; b.title = why;
+    return S.ctx.h('p', 'rules-would rules-conflict', `${word} is not available while ${other} is ${state}: with no Test step, the sessions must run the tests.`);
+  }
+  // Run tests in the Test step only: the record's rules.teststeponly (`control rules teststeponly=on|off`). Off (the
   // default), a session's card rules say how it runs its own tests; On, they say the Test step runs them and the session
-  // reads the last Test step's result. While Skip the Test step is on, the host refuses On (TESTSKIPBAD), so On is
-  // disabled with that reason as its title. A record without it is drawn disabled.
+  // reads the last Test step's result. While Run the Test step is Off (testskip on), or Skip Test step at 1 card at once
+  // is On (teststep solo), the host refuses On (TESTSKIPBAD, SOLOBAD), so On is disabled with that reason (refusedBy). A
+  // record without it is drawn disabled.
   function rulesTestStepOnly(el, r) {
-    const h = S.ctx.h, on = r.teststeponly === true, known = typeof r.teststeponly === 'boolean', name = 'Only the Test step runs tests';
+    const h = S.ctx.h, on = r.teststeponly === true, known = typeof r.teststeponly === 'boolean', name = ROWCOPY.teststeponly[0];
     const tOn = choice('On', 'teststeponly-on', `${name}: on`, on, () => { if (!on) send('rules', ['teststeponly=on'], null, ['rules', ['teststeponly=off']]); });
     const tOff = choice('Off', 'teststeponly-off', `${name}: off`, !on, () => { if (on) send('rules', ['teststeponly=off'], null, ['rules', ['teststeponly=on']]); });
     tOn.disabled = tOff.disabled = !known;
-    if (known && r.testskip === true) { tOn.disabled = true; tOn.title = TESTSKIPBAD; }
+    const skipBy = known && r.testskip === true ? refusedBy(tOn, 'On', 'Run the Test step', 'Off', TESTSKIPBAD) : null;
+    const soloBy = known && r.teststep === 'solo' ? refusedBy(tOn, 'On', ROWCOPY.teststep[0], 'On', SOLOBAD) : null;
+    if (skipBy && soloBy) tOn.title = `${TESTSKIPBAD}. ${SOLOBAD}`;
     const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : on ? h('span', 'board-from', "on: a session reads the last Test step's result") : null;
-    el.append(row('teststeponly', name, "a card's sessions do not run tests; the Test step runs them",
-      seg(name, tOn, tOff), note));
+    el.append(row('teststeponly', name, ROWCOPY.teststeponly[1],
+      seg(name, tOn, tOff), note, skipBy, soloBy));
   }
-  // Run the Test step: the rule Skip the Test step, the record's rules.testskip (`control rules testskip=on|off`), shown
-  // the other way round. Its name is not "Test step", the row of rules.teststep below, so the two rows' buttons have
+  // Run the Test step: the record's rules.testskip (`control rules testskip=on|off`), shown the other way round. Its
+  // name is not that of the row of rules.teststep below, so the two rows' buttons have
   // different accessible names. On (testskip off, the default), a card's Test step runs the tests of its change; Off (testskip on),
   // the step runs no test and the card lands after its review. A card's sessions keep their own test runs with either
-  // setting. While Only the Test step runs tests is on, the host refuses Off (TESTSKIPBAD), so Off is disabled with that
-  // reason as its title. A record without it is drawn disabled.
+  // setting. While Run tests in the Test step only is on, the host refuses Off (TESTSKIPBAD), so Off is disabled with that
+  // reason (refusedBy). A record without it is drawn disabled.
   function rulesTestSkip(el, r) {
     const h = S.ctx.h, skip = r.testskip === true, known = typeof r.testskip === 'boolean', name = 'Run the Test step';
     const tOn = choice('On', 'testskip-step-on', `${name}: on`, known && !skip, () => { if (skip) send('rules', ['testskip=off'], null, ['rules', ['testskip=on']]); });
     const tOff = choice('Off', 'testskip-step-off', `${name}: off`, skip, () => { if (!skip) send('rules', ['testskip=on'], null, ['rules', ['testskip=off']]); });
     tOn.disabled = tOff.disabled = !known;
-    if (known && r.teststeponly === true) { tOff.disabled = true; tOff.title = TESTSKIPBAD; }
+    const onlyBy = known && r.teststeponly === true ? refusedBy(tOff, 'Off', ROWCOPY.teststeponly[0], 'On', TESTSKIPBAD) : null;
     el.append(row('testskip', name, "Off: a card lands after its review; only its sessions' own tests run",
-      seg(name, tOn, tOff), known ? null : h('span', 'board-from', 'needs a newer Conveyor')));
+      seg(name, tOn, tOff), known ? null : h('span', 'board-from', 'needs a newer Conveyor'), onlyBy));
   }
-  // Test step: the record's rules.teststep (`control rules teststep=on|solo`). On (the default), as before; Off with 1
-  // card (solo), a card has no Test step while Cards at once (the record's cap) is 1. Above 1 the step runs again, and
-  // the row says why. With Only the Test step runs tests on, the host refuses solo, and the row shows the refusal. A
-  // record without it is drawn disabled.
+  // Skip Test step at 1 card at once: the record's rules.teststep (`control rules teststep=on|solo`), shown the other
+  // way round. Off (teststep on, the default), as before; On (solo), a card has no Test step while Cards at once (the
+  // record's cap) is 1. Above 1 the step runs again, and the row says why. With Run tests in the Test step only on, the
+  // host refuses solo (SOLOBAD), so On is disabled with that reason (refusedBy). A record without it is drawn disabled.
   const OVERLAP = 'Cards at once is above 1, so two cards can overlap. The Test step runs for each card until Cards at once is 1 again.';
   function rulesTestStep(el, c, r) {
-    const h = S.ctx.h, solo = r.teststep === 'solo', known = r.teststep === 'on' || solo, name = 'Test step';
-    const tOn = choice('On', 'teststep-on', `${name}: on`, known && !solo, () => { if (solo) send('rules', ['teststep=on'], null, ['rules', ['teststep=solo']]); });
-    const tSolo = choice('Off with 1 card', 'teststep-solo', `${name}: off with 1 card`, solo, () => { if (!solo) send('rules', ['teststep=solo'], null, ['rules', ['teststep=on']]); });
+    const h = S.ctx.h, solo = r.teststep === 'solo', known = r.teststep === 'on' || solo, name = ROWCOPY.teststep[0];
+    const tOn = choice('Off', 'teststep-on', `${name}: off`, known && !solo, () => { if (solo) send('rules', ['teststep=on'], null, ['rules', ['teststep=solo']]); });
+    const tSolo = choice('On', 'teststep-solo', `${name}: on`, solo, () => { if (!solo) send('rules', ['teststep=solo'], null, ['rules', ['teststep=on']]); });
     tOn.disabled = tSolo.disabled = !known;
+    const onlyBy = known && r.teststeponly === true ? refusedBy(tSolo, 'On', ROWCOPY.teststeponly[0], 'On', SOLOBAD) : null;
     const note = !known ? h('span', 'board-from', 'needs a newer Conveyor') : solo && c.cap !== 1 ? h('p', 'rules-would', OVERLAP) : null;
-    el.append(row('teststep', name, "the step that runs a card's test files before it lands",
-      seg(name, tOn, tSolo), note));
+    el.append(row('teststep', name, ROWCOPY.teststep[1],
+      seg(name, tSolo, tOn), note, onlyBy));
   }
   // Mutation checks: the record's rules.mutwhen (`control rules mutwhen=<off|test|build|both>`), the steps that add a
   // mutation check of a card's changed test files: the Test step, the builder's and fixer's sessions, or both. Not Off,
@@ -271,7 +283,7 @@
     const warn = known && !has && s && on.length ? h('span', 'warn-note', 'Serena rule on, but serena is not installed') : null;
     el.append(row('serena', 'Serena (code search in card sessions)', 'the card sessions that start with Serena, its web dashboard off', box, found, warn));
   }
-  // Push after a combined test run (Landing and push): the record's rules.pushbatch (`control rules pushbatch=on|off`).
+  // Batch pushes after combined tests (Landing & push): the record's rules.pushbatch (`control rules pushbatch=on|off`).
   // Off (the default), each card is pushed when it lands; On, the cards that land wait until the run is due, then the
   // tests run on main and they are pushed together once those pass. When it starts is rules.pushbatchwhen: a number
   // of landings (After N landings) or a UTC time of day (At, HH:MM); which tests is rules.pushbatchtests: the files
@@ -279,7 +291,7 @@
   const BATCH_N = [2, 3, 5, 10];
   const BATCH_AT = /^([01]\d|2[0-3]):[0-5]\d$/;
   function rulesPushBatch(el, r) {
-    const h = S.ctx.h, on = r.pushbatch === true, known = typeof r.pushbatch === 'boolean', name = 'Push after a combined test run';
+    const h = S.ctx.h, on = r.pushbatch === true, known = typeof r.pushbatch === 'boolean', name = 'Batch pushes after combined tests';
     const when = r.pushbatchwhen, tests = r.pushbatchtests;
     const whenKnown = Number.isInteger(when) || (typeof when === 'string' && BATCH_AT.test(when)), testsKnown = tests === 'linked' || tests === 'all';
     const bOn = choice('On', 'pushbatch-on', `${name}: on`, on, () => { if (!on) send('rules', ['pushbatch=on'], null, ['rules', ['pushbatch=off']]); });
@@ -307,8 +319,12 @@
     };
     const note = !known || !whenKnown || !testsKnown ? h('span', 'board-from', 'needs a newer Conveyor')
       : on ? h('span', 'board-from', 'on: the tests run even when Test before a push is Off, and a file that fails holds every card') : null;
+    // When the run starts and which tests it runs sit under the switch, dimmed while it is Off, and still on.
+    const sub = h('div', 'rules-sub');
+    sub.append(seg(`${name}: starts`, ...counts), atBox, seg(`${name}: tests`, testsBtn('linked', 'Linked files'), testsBtn('all', 'All files')));
+    if (known && !on) { sub.dataset.dim = 'true'; sub.prepend(h('p', 'rules-dep-note', `${name} is Off: these choices apply once it is On.`)); }
     el.append(row('pushbatch', name, 'cards that land are not pushed one by one: when the run is due, the tests run on main, and the cards are pushed together when they pass',
-      seg(name, bOn, bOff), seg(`${name}: starts`, ...counts), atBox, seg(`${name}: tests`, testsBtn('linked', 'Linked files'), testsBtn('all', 'All files')), note));
+      seg(name, bOn, bOff), sub, note));
   }
   // A radio of the choice, labelled with its name and what it means. group: the name of its radio group, one a draw of
   // the row (GROUPS), so the setup's row and the Rules panel's row, both in the page, are two groups.
@@ -366,7 +382,7 @@
     return box;
   }
   window.DASH_APP.part('rules-suite', function (shared) {
-    ({ S, num, send, button, post, row, draw, choice, seg } = shared);
+    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg } = shared);
     return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
   });
 })();

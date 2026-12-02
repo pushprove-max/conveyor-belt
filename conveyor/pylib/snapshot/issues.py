@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The open issues the snapshot reads (snapshot(), lib/snapshot.sh), as openissues() and labelled() (lib/issues.sh)
+read them: the copy `watch` keeps in the GitHub folder (GITHUB), else GitHub itself through gh, which runs only where
+the shell runs it. gh(), the one place this port starts gh, runs it in main's checkout."""
+import json
+import os
+import subprocess
+
+from . import benefit
+from .cards import needs
+from .facts import readjson, readtext
+from .jqv import loads, todate, unique
+
+FIELDS = "number,title,body,labels,milestone,createdAt,authorAssociation"
+OPENQ = """query($owner: String!, $repo: String!, $endCursor: String) {
+      repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation author { login } editor { login }
+        parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
+        pageInfo { hasNextPage endCursor } } } }"""
+LABELQ = """query($owner: String!, $repo: String!, $label: String!) {
+    repository(owner: $owner, name: $repo) { issues(labels: [$label], states: OPEN, first: 100) { nodes { number
+      timelineItems(itemTypes: [LABELED_EVENT], last: 100) { nodes { ... on LabeledEvent { createdAt label { name } } } } } } } }"""
+
+
+class GhFailed(Exception):
+    """gh failed, or its answer did not read."""
+
+
+def gh(f, args, timeout=None):
+    """gh's stdout (text), run in main's checkout; GhFailed when it fails. stderr is given with the failure."""
+    try:
+        r = subprocess.run(["gh", *args], cwd=f.main, capture_output=True, text=True, timeout=timeout, check=False,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise GhFailed(str(e)) from None
+    if r.returncode != 0:
+        raise GhFailed(r.stderr)
+    return r.stdout
+
+
+def docs(text):
+    """Each JSON document of text, in order (gh --paginate prints one a page)."""
+    out, d, i = [], json.JSONDecoder(), 0
+    while True:
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i >= len(text):
+            return out
+        v, i = d.raw_decode(text, i)
+        out.append(v)
+
+
+def snapissues(f):
+    """The snapshot's issues: the loop's own list (ISSUES) when it is newer than the feed's copy, else openissues();
+    None when they cannot be read."""
+    gi, own = os.path.join(f.github, "issues") if f.github else "", f.path("ISSUES")
+    try:
+        newer = bool(f.github) and os.path.getsize(gi) > 0 and os.path.getsize(own) > 0 and os.path.getmtime(own) > os.path.getmtime(gi)
+    except OSError:
+        newer = False
+    if newer:
+        return readjson(own)
+    try:
+        return openissues(f, FIELDS)
+    except GhFailed:
+        return None
+
+
+def kept(f):
+    """The open issues `watch` keeps in the GitHub folder; GhFailed when there are none or they do not read."""
+    t = readtext(os.path.join(f.github, "issues"))
+    if not t or not t.strip():
+        raise GhFailed("no issues kept")
+    try:
+        return loads(t)
+    except ValueError:
+        raise GhFailed("the issues kept do not read") from None
+
+
+def listed(f, fl):
+    """gh issue list of every open issue with the fields fl, its limit grown until the list is shorter."""
+    lim = 1000
+    while True:
+        try:
+            out = loads(gh(f, ["issue", "list", "--state", "open", "--limit", str(lim), "--json", ",".join(fl)]))
+        except ValueError:
+            raise GhFailed("gh issue list gave no JSON") from None
+        if len(out) < lim:
+            return out
+        lim *= 10
+
+
+def node(n, me):
+    """What OPENQ gives of one issue: who opened and edited it, its umbrella in this repository and its parts."""
+    par = n.get("parent")
+    return {"authorAssociation": n.get("authorAssociation"),
+            "author": None if n.get("author") is None else {"login": n["author"].get("login")},
+            "editor": (n.get("editor") or {}).get("login"),
+            "umbrella": par["number"] if par is not None and (par.get("repository") or {}).get("nameWithOwner") == me else None,
+            "parts": [{"ref": f"#{s['number']}" if s["repository"]["nameWithOwner"] == me else f"{s['repository']['nameWithOwner']}#{s['number']}",
+                       "number": s["number"] if s["repository"]["nameWithOwner"] == me else None, "open": s.get("state") == "OPEN"}
+                      for s in ((n.get("subIssues") or {}).get("nodes") or [])]}
+
+
+def authors(f, out):
+    """The issues out, each with who opened it (OPENQ through gh api graphql); GhFailed when that does not read."""
+    try:
+        got = {}
+        for pg in docs(gh(f, ["api", "graphql", "--paginate", "-F", "owner={owner}", "-F", "repo={repo}", "-f", f"query={OPENQ}"])):
+            rep = pg["data"]["repository"]
+            for n in rep["issues"]["nodes"]:
+                got[str(n["number"])] = node(n, rep["nameWithOwner"])
+    except (GhFailed, ValueError, KeyError, TypeError):
+        raise GhFailed("who opened the open issues could not be read (gh api graphql)") from None
+    res = []
+    for i in out:
+        x = got.get(str(i.get("number"))) or {}
+        i = {**i, "authorAssociation": x.get("authorAssociation"), "author": x.get("author")}
+        i.update({k: x[k] for k in ("editor", "umbrella") if x.get(k) is not None})
+        if x.get("parts"):
+            i["parts"] = x["parts"]
+        res.append(i)
+    return res
+
+
+def openissues(f, fields):
+    """openissues <fields>: every open issue with those fields (see lib/issues.sh); GhFailed when it cannot be read."""
+    if f.github:
+        return kept(f)
+    fl = [x for x in fields.split(",") if x != "authorAssociation"]
+    t = todate(f.clock())
+    out = listed(f, fl)
+    if len(fl) != len(fields.split(",")):
+        out = benefityes(f, authors(f, out))
+    out = farstates(f, out)
+    return [{**i, "readAt": t} for i in out]
+
+
+def benefityes(f, issues):
+    ns = benefit.wanted(issues)
+    if not ns:
+        return issues
+    try:
+        r = json.loads(gh(f, ["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-f", f"query={benefit.query(ns)}"]))
+    except (GhFailed, ValueError) as e:
+        r = None
+        if isinstance(e, GhFailed):
+            try:
+                r = json.loads(str(e)) if str(e).lstrip().startswith("{") else None
+            except ValueError:
+                r = None
+        if not isinstance(((r or {}).get("data") or {}).get("viewer", {}).get("login") if isinstance(r, dict) else None, str):
+            raise GhFailed("the benefit approvals of the open issues could not be read (gh api graphql)") from None
+    return benefit.benefityes(issues, r)
+
+
+def ownerof(f):
+    """This repository's owner, or "!" and why it could not be read."""
+    try:
+        owner = gh(f, ["repo", "view", "--json", "owner", "--jq", ".owner.login"], timeout=30).strip()
+        if not owner:
+            raise GhFailed("")
+    except GhFailed as e:
+        return "!this repository's owner could not be read (gh repo view): " + str(e).replace("\n", " ")
+    return owner
+
+
+def farstate(f, r, p):
+    """{open[, error]} of issue ref r in repository p (p "!<why>": its repository is not known)."""
+    st, err = None, ""
+    if not p.startswith("!"):
+        try:
+            st = json.loads(gh(f, ["issue", "view", r[r.rindex("#") + 1:], "--repo", p, "--json", "state"], timeout=30)).get("state")
+            st = st if isinstance(st, str) else None
+        except (GhFailed, ValueError, AttributeError) as e:
+            err = str(e).replace("\n", " ") if isinstance(e, GhFailed) else ""
+    else:
+        err = p[1:]
+    if st is not None:
+        return {"open": st not in ("CLOSED", "MERGED")}
+    e = err[:300]
+    return {"open": True, "error": "gh gave no answer" if not e.strip() else e.rstrip()}
+
+
+def farstates(f, issues):
+    """The issues, each whose `Depends on:` lines name an issue of another repository with far: {ref: {open[, error]}}."""
+    refs = unique([r for i in issues for r in needs(i.get("body"))[1]])
+    if not refs:
+        return issues
+    s, owner = {}, None
+    for r in refs:
+        p = r[:r.rindex("#")]
+        if p.endswith(" "):
+            owner = owner if owner is not None else ownerof(f)
+            p = owner if owner.startswith("!") else f"{owner}/{p.rstrip(' ')}"
+        s[r] = farstate(f, r, p)
+    out = []
+    for i in issues:
+        fr = {r: s.get(r) for r in needs(i.get("body"))[1]}
+        out.append({**i, "far": fr} if fr else i)
+    return out
+
+
+def labelled(f, built):
+    """When each open issue of the built label last got it: {"<number>": <time>}; {} when GitHub does not answer."""
+    if f.github:
+        v = readjson(os.path.join(f.github, "labelled"))
+        return v if v is not None else {}
+    try:
+        r = json.loads(gh(f, ["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-f", f"label={built}", "-f", f"query={LABELQ}"]))
+        out = {}
+        for n in r["data"]["repository"]["issues"]["nodes"]:
+            ts = [x.get("createdAt") for x in n["timelineItems"]["nodes"] if (x.get("label") or {}).get("name") == built]
+            v = max(ts, key=lambda x: (x is not None, x or "")) if ts else None
+            if v:
+                out[str(n["number"])] = v
+        return out
+    except (GhFailed, ValueError, KeyError, TypeError):
+        return {}

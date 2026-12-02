@@ -282,6 +282,10 @@ benefitlinecases() {
     # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
     121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
     122 held $'Rename the option.\n\nNo live case known. This change renames the option **not** because security checks run.'
+    # Bug (163, a review's proof input; 164 the same gap): `_` is a word character, so the denial's word edge was not
+    # found inside `__not__` or `__never__`, no denial carried into the reason part and the risk released the issue.
+    163 held $'Rename the option.\n\nNo live case known. This change renames the option __not__ because security checks run.'
+    164 held $'Rename the option.\n\nNo live case known. This change renames the option __never__ because security checks run.'
     # Bug (review proof inputs): a comma near `but because` decided whether it starts a new claim, so a new claim with
     # no comma in it kept the guarded risk denied (123, and 127 with no comma before `but`), and a denial with
     # `, as designed` after it (124) or a comma before `but` (126) named the denied risk. Only a main clause after the
@@ -300,6 +304,9 @@ benefitlinecases() {
     130 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss can occur. This fix adds the lock.'
     131 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security is being checked.'
     132 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss during concurrent writes is possible. This fix adds the lock.'
+    # Bug (165, a review's proof input): the phrase after the risk word was capped at five words, so a six-word
+    # phrase (`during a retry of a failed write`) failed the harm shape, the denial carried on and the issue was held.
+    165 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss during a retry of a failed write is possible. This fix adds the lock.'
     # Bug (review proof inputs 133, 134): a fence after a list marker opened no fence, so a fenced heading (133) or
     # bold label (134) was cut from the denial above it and its risk released the issue; 135 fails when a line
     # indented less than the item's text does not end that fence, so its denial reaches the label after it.
@@ -421,7 +428,8 @@ t_benefithold() {
 # nor a word cut to one letter and joined to the next (#47: `No NNTP` to `NNTP`, `no` cut to `n`), nor a whole word
 # taken out (#56: `No nonproduction` to `nonproduction`, which the joined-word `two` read as `no` kept and `on`
 # taken out of `nonproduction`; #57: `A measured` to `measured`, which the joined-word `one` read as one letter taken
-# out of `ameasured`), but a typo fix that joins a word to the next stays a fix (#58: `a ggain` to `again`, which a
+# out of `ameasured`), nor a whole word put in (#59: `measured` to `A measured`, which the joined-word `one` read
+# as one letter put in `measured`), but a typo fix that joins a word to the next stays a fix (#58: `a ggain` to `again`, which a
 # rule that read `a` as taken out and `ggain` as one letter from `again` made a new yes); a fix of two
 # doubled first letters gives no yes (#48: `aaowner` to `owner`, which a rule that every word keeps its first letter
 # made a new yes), nor a fix of two doubled letters in a short word (#49: `mmss` to `ms`, which a rule that a word
@@ -526,7 +534,7 @@ t_benefitowner() {
       body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
      {number: 49, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 2 mmss per run."), v("o"; "\($a)\n\nBenefit approved: Saves 2 ms per run.")],
       body: "\($a)\n\nBenefit approved: Saves 2 ms per run."},
-     (([47, false, "No NNTP traffic measured."], [56, false, "No nonproduction traffic measured."], [57, false, "A measured gain."], [58, true, "Measure a ggain.", "Measure again."])
+     (([47, false, "No NNTP traffic measured."], [56, false, "No nonproduction traffic measured."], [57, false, "A measured gain."], [58, true, "Measure a ggain.", "Measure again."], [59, false, "Measured gain.", "A measured gain."])
       as [$n, $h, $l, $f] | [$l, $f // ($l | sub("^[^ ]+ "; ""))] | map("\($a)\n\nBenefit approved: \(.)") | {number: $n, held: $h, author: "c", body: .[1], edits: [v("c"; .[0]), v("o"; .[1])]}),
      ([["2026-11-26", "owneer, 2026-11-27"], ["2026-11-27", "owneer, 2026-11-27", "2026-11-10"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10", "2026-11-27"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10"],
       ["2026-11-27", "owner, 2026-11-27"], ["2026-11-28", "owner, 2026-11-27"]] | map([$a, "", (.[] | "Benefit approved: \(.)")] | join("\n")) | (50, 51) as $n | map(if $n == 51 then sub("2026-11-10"; "2026-11-29") else . end) | {number: $n, held: true, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]}),
@@ -544,10 +552,13 @@ t_benefitowner() {
 # `ddrescue`, `dd` to `d` and `ddrescue` to `drescue` with doubled letters taken out; #2: the other way; #3: `d,
 # ddrescue` to `ddrescue`, one letter taken out). Each of these is held when the bug is back. A typo fix of two
 # words written as one, where the one word is a fix of either word alone with a letter of the other kept, gives no
-# yes (#4: `cache dd` to `cached`, which a rule that the one word is no fix of either word alone released).
+# yes (#4: `cache dd` to `cached`, which a rule that the one word is no fix of either word alone released; #5:
+# `cachee e` to `cache`, `cach` and the `e` of the second word, which that rule released because `cachee` alone also
+# shortens to `cache`).
 t_benefitjoined() {
   setup "$(jq -cn --argjson base "$(issue 0 2026-01-01)" '"Speed up the cache.\n\nNot measured." as $a
-    | [[1, false, "dd, ddrescue", "ddrescue"], [2, false, "ddrescue", "dd, ddrescue"], [3, false, "d, ddrescue", "ddrescue"], [4, true, "cache dd", "cached"]]
+    | [[1, false, "dd, ddrescue", "ddrescue"], [2, false, "ddrescue", "dd, ddrescue"], [3, false, "d, ddrescue", "ddrescue"], [4, true, "cache dd", "cached"],
+       [5, true, "cachee e", "cache"]]
     | map(.[0] as $n | .[1] as $h | (.[2:] | map("\($a)\n\nBenefit approved: \(.) timings measured.")) as [$c, $o]
       | $base + {number: $n, title: "title \($n)", body: $o, held: $h, author: "c", authorAssociation: "COLLABORATOR",
         edits: [{by: "c", text: $c, at: "2026-11-01T00:00:00Z"}, {by: "o", text: $o, at: "2026-11-02T00:00:00Z"}]})')"

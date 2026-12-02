@@ -302,11 +302,12 @@ window.DASH_APP.panel({
     // every step and its reviews. The row is kept through a redraw (ctx.list), so that <details> stays as the owner
     // left it; a row drawn anew for the same card (retried) opens it when the old one was open (opened). A push that keeps failing is not a card to retry (its card has landed): the loop pushes again by itself;
     // one that failed its check (c.check names it) is pushed again only once a fix lands on main, and by the loop only
-    // while Push on landing is on (owed(), conveyor/lib/push.sh): the hint says both, as the row does not read the rule. It, and a card
-    // already retried, has no buttons: what happens next is said under the failure.
+    // while Push on landing is on (owed(), conveyor/lib/push.sh): the hint says both, as the row does not read the rule. Once its
+    // fix card landed (c.fix.state; listed then only while the rule is off or no loop runs), it says Push now. It, and a card already retried, has no buttons: what happens next is said under the failure.
     const blockedRow = (c, li, head, meta, n, again) => {
-      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again;
-      const does = h('p', 'hint retry-does', c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.`
+      const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again, landed = c.push && c.check && c.fix && typeof c.fix === 'object' && c.fix.state === 'landed';
+      const does = h('p', 'hint retry-does', landed ? `The fix for ${c.check} is on main${typeof c.fix.card === 'string' && c.fix.card ? `: fix card ${c.fix.card} landed` : ''}. Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.`
+        : c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Auto-push landed cards is on. If it is off, use Push now.`
         : c.push ? 'Conveyor pushes again by itself when the cause has a fix. You do not need to retry.'
           : again ? `${n} is back in the queue. A new card builds it in its turn.` : `Retry puts ${n} back in the queue, and a new card builds it in its turn.`);
       // The Foreman's note and its age, above why the card failed: "Foreman: <note>", or "Waits for your answer: <note>".

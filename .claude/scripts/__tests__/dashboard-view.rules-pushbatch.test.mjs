@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Push after a combined test run" (Landing and push): the control record's rules.pushbatch,
+// The Rules tab's rule "Batch pushes after combined tests" (Landing and push): the control record's rules.pushbatch,
 // sent as `control rules pushbatch=<on|off>`, with when its run starts (rules.pushbatchwhen: a number of landings or
 // a UTC time HH:MM) and which tests it runs (rules.pushbatchtests: linked or all). Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
@@ -28,12 +28,12 @@ const undo = (w) => act(rulesP(w).querySelector('.rules-note'), 'undo').click();
 // Bug this guards: the Board had no switch for the rule, so the owner could not have landed cards pushed together
 // after one combined test run; the row was outside Landing and push; it showed On while the record (and the engine's
 // default) had it off; a choice sent the wrong word, or Undo did not put the earlier setting back.
-test('Rules: Push after a combined test run is in Landing and push after Test before a push, Off by default, and a choice sends it', async () => {
+test('Rules: Batch pushes after combined tests is in Landing and push after Test before a push, Off by default, and a choice sends it', async () => {
   assert.equal(DEFAULTS.pushbatch, false, 'the rule starts off');
   const w = boot({ tab: 'rules' });
   deliver(w, data());
-  assert.ok(ruled(w).querySelector('[data-set="landing"] [data-rule="push-check"] + [data-rule="pushbatch"]'), 'the row is in Landing and push, right after Test before a push');
-  assert.match(row(w).textContent, /Push after a combined test run/);
+  assert.ok(ruled(w).querySelector('[data-set="landing"] [data-rule="push-check"] + [data-rule="pushbatch"]'), 'the row is in Landing & push, right after Test before a push');
+  assert.match(row(w).textContent, /Batch pushes after combined tests/);
   assert.equal(act(rulesP(w), 'pushbatch-off').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'pushbatch-on').click()), [{ action: 'rules', args: ['pushbatch=on'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => undo(w)), [{ action: 'rules', args: ['pushbatch=off'], repo: 'sample' }], 'Undo puts Off back');
@@ -47,7 +47,7 @@ test('Rules: Push after a combined test run is in Landing and push after Test be
 // Bug this guards (E1 of the review): the owner could not set when the combined run starts or which tests it runs, so
 // the engine's fixed choice held. A count, a UTC time and the tests each send their setting, and Undo sends the
 // earlier one back; a time the record holds shows in the time field with no count pressed.
-test('Rules: Push after a combined test run sets when its run starts and which tests it runs', async () => {
+test('Rules: Batch pushes after combined tests sets when its run starts and which tests it runs', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data({ pushbatch: true, pushbatchwhen: 2, pushbatchtests: 'linked' }));
   assert.equal(act(rulesP(w), 'pushbatchwhen-2').getAttribute('aria-pressed'), 'true');
@@ -68,18 +68,18 @@ test('Rules: Push after a combined test run sets when its run starts and which t
 
 // Bug this guards (E4 of the review): with Test before a push Off and this rule On, the Test before a push row said a
 // push runs no test first, while this rule runs its tests before every push.
-test('Rules: Test before a push Off says the combined run still tests while Push after a combined test run is On', () => {
+test('Rules: Test before a push Off says the combined run still tests while Batch pushes after combined tests is On', () => {
   const pc = (w) => ruled(w).querySelector('[data-rule="push-check"]').textContent;
   const w = boot({ tab: 'rules' });
   deliver(w, data({ pushbatch: false }, false));
   assert.match(pc(w), /off: a push runs no test first/);
   next(w, data({ pushbatch: true }, false));
-  assert.match(pc(w), /off: Push after a combined test run is On, so its tests still run before each push/);
+  assert.match(pc(w), /off: Batch pushes after combined tests is On, so its tests still run before each push/);
   assert.doesNotMatch(pc(w), /runs no test first/);
 });
 
 // Bug this guards: a record from an engine before the rule, or before its settings, was sent a rule its engine refuses.
-test('Rules: Push after a combined test run, unknown to the record, is not sent', () => {
+test('Rules: Batch pushes after combined tests, unknown to the record, is not sent', () => {
   for (const given of [{ pushbatch: undefined }, { pushbatchwhen: undefined }, { pushbatchtests: undefined }]) {
     const w = boot({ tab: 'rules' });
     deliver(w, data(given));

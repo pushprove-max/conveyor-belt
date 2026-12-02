@@ -24,6 +24,7 @@
 . "$HERE/lib/card.sh" || exit 1
 . "$HERE/lib/lane.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1
+. "$HERE/lib/turns.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1

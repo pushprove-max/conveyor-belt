@@ -339,8 +339,8 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     if [ $rc = 0 ]; then
       echo "conveyor: full-test: reruns the files that failed or changed since the suite run on $(jq -r '.sha[0:12]' <<<"$l") ($(wc -l < "$wt.files") listed) and reuses its other passes"
       CONVEYOR_SUITE_FILES=$wt.files fullcached "$wt" "$sha"; rc=$?
-    # Only a run of every file is timed whole: the Suite speed box's full-suite wall time (suiterec()).
-    else l=''; t0=$EPOCHSECONDS; fullcached "$wt" "$sha"; rc=$?; wall=$((EPOCHSECONDS - t0)); fi
+    # Only a run of every file is timed whole (suiterec()): none that the test cache kept a file off (<worktree>.cached).
+    else l=''; t0=$EPOCHSECONDS; fullcached "$wt" "$sha"; rc=$?; [ -s "$wt.cached" ] || wall=$((EPOCHSECONDS - t0)); fi
     suiterec "$wt" full "$sha" "$wall" "$(fullyield "$wt.yield")" # its yieldSec so far, which the Tests page shows
     reused=$(suitekeep "$wt" "$sha" "$rc" "$([ "$how" = push ] && echo 'push landed' || echo 'full test')" "$l") && [ -n "$reused" ] || reused=null
     # A run of some files only whose results could not be kept proves nothing of the others: it is no pass.

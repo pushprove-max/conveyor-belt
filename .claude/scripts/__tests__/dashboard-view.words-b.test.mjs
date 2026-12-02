@@ -62,14 +62,37 @@ const OVERVIEW = [
   ['#panel-health dt', 'Age of the data on this page', 'Data'], ['#panel-health dt', 'Snapshot (state record of Conveyor)', 'Snapshot'],
   ['#panel-release .btn', 'Run the full test suite', 'Run suite'], ['#panel-board-push .btn', 'Merge the pull request', 'Merge'],
 ];
+// The rule names #2536 made plain, each [new, old]: the Rules tab and the setup both draw the new one and not the old.
+const RENAMED = [['Auto-pick models by card group', 'Settings by card group'], ['Card account', 'Account'],
+  ['Your new issues start in', 'Your issues start in'], ['Skip Test step at 1 card at once', 'Test step'],
+  ['Run tests in the Test step only', 'Only the Test step runs tests'], ['Auto-push landed cards', 'Push on landing'],
+  ['Batch pushes after combined tests', 'Push after a combined test run'], ['Merge pull request', 'Merge PR'],
+  ['Auto-retry review findings', 'Review retry'], ['Auto-file docs sweeps', 'Automatic docs sweeps'],
+  ['Auto-file harm batches', 'Harm batches']];
+// The descriptions #2536 rewrote, by the row's data-rule. Bug it catches: a row that cuts or drops a sentence of its
+// description (such as the pick row's "A seat set on a single card always wins.") on the Rules tab or in the setup.
+const REWORDED = {
+  account: 'Claude login for new cards. Running cards keep their current login.',
+  'review-account': 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.',
+  pick: 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.',
+  start: 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.',
+  teststep: 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.',
+  teststeponly: 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.',
+  'suite-mode': 'Default way a release runs its test files unless you pick another mode when starting the release.',
+  'standing-review-retry': 'Land cards and turn review findings into follow-ups instead of blocking. Retry older review-blocked cards once without waking the Foreman.',
+};
+// The description each row of <root> with a REWORDED key draws, by that key.
+const reworded = (root) => Object.fromEntries(Object.keys(REWORDED).map((k) => [k, root.querySelector(`[data-rule="${k}"] .rules-what`)])
+  .filter(([, el]) => el).map(([k, el]) => [k, el.textContent]));
 const RULES = [
-  ['#panel-rules .rules-index-item', 'Limits', 'Capacity'], ['#panel-rules .rules-set-name', 'Limits', 'Capacity'],
-  ['#panel-rules .rules-index-item', 'Which issues to build', 'Picking'], ['#panel-rules .rules-set-name', 'Which issues to build', 'Picking'],
+  ['#panel-rules .rules-index-item', 'Belt & lanes', 'Capacity'], ['#panel-rules .rules-set-name', 'Belt & lanes', 'Capacity'],
+  ['#panel-rules .rules-index-item', 'Queue & intake', 'Picking'], ['#panel-rules .rules-set-name', 'Queue & intake', 'Picking'],
   ['#panel-rules .rules-set-what', 'Three roles work on each card: Builder, Reviewer and Judge.', 'Three seats for each card.'],
-  ['#panel-rules .rules-set-what', 'How many cards and tests run at the same time.', 'Build slots and machine limits.'],
+  ['#panel-rules .rules-set-what', 'How many cards run at the same time, and on which cores.', 'Build slots and machine limits.'],
   ['#panel-rules .board-label', 'Pause at the weekly Claude limit', 'Weekly pause'],
   ['#panel-rules .rules-what', 'Conveyor starts no new card when your weekly Claude use reaches this percent.', 'pause when the weekly Claude limit reaches'],
-  ['#panel-rules .board-label', 'Findings the Judge always accepts', 'Always accept'], ['#panel-rules .board-label', 'Settings by card group', 'Pick settings'],
+  ['#panel-rules .board-label', 'Findings the Judge always accepts', 'Always accept'],
+  ...RENAMED.map(([now, was]) => ['#panel-rules .board-label', now, was]),
   ['#panel-rules .board-label', 'Wait for the issues it depends on', 'Dependency guard'], ['#panel-rules .board-label', 'Send landed cards to', 'Land as'],
   ['#panel-rules .board-from', 'set in the project files (.conveyor)', 'set in the pack'],
   ['#panel-rules .board-label', 'Split an issue at this many Done-when items', 'Split large issues: Done-when items'],
@@ -88,6 +111,7 @@ test('Rules: for one running project, each new label of the table is on the page
   const w = boot({ tab: 'rules' });
   deliver(w, one());
   words(w.document, RULES);
+  assert.deepEqual(reworded(w.document.getElementById('panel-rules')), REWORDED, 'each rewritten Rules row draws its whole description');
 });
 
 // Bug it catches: the setup kept "5. Your yes", "keep as shown" and "Later", or a rule of its steps kept its old name;
@@ -101,22 +125,28 @@ test('Setup: the step names, Keep this value, Set up later, the rule names of it
   deliver(w, d);
   const box = w.document.getElementById('onboard');
   assert.ok(box && !box.hidden, 'a project with no onboarded opens the setup');
-  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-step'), own), ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits']);
+  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-step'), own), ['1. Queue & intake', '2. Models & AI', '3. Belt & lanes', '4. Landing & push', '5. Spend & limits']);
   assert.equal(own(act(box, 'onboard-later')), 'Set up later');
-  const seen = { label: new Set(), what: new Set(), from: new Set(), keep: new Set() };
-  for (let i = 0; i < 4; i += 1) {
+  const seen = { label: new Set(), what: new Set(), from: new Set(), keep: new Set(), reworded: {} };
+  const steps = box.querySelectorAll('.onboard-step').length;
+  for (let i = 0; i < steps; i += 1) {
+    Object.assign(seen.reworded, reworded(box));
     owns(box, '.board-label').forEach((x) => seen.label.add(x));
     owns(box, '.rules-what').forEach((x) => seen.what.add(x));
     owns(box, '.board-from').forEach((x) => seen.from.add(x));
     owns(box, '.onboard-default').forEach((x) => seen.keep.add(x));
-    if (i < 3) { act(box, 'onboard-next').click(); await settle(); }
+    if (i < steps - 1) { act(box, 'onboard-next').click(); await settle(); }
   }
   for (const [now, was] of [['Pause at the weekly Claude limit', 'Weekly pause'], ['Findings the Judge always accepts', 'Always accept'],
-    ['Settings by card group', 'Pick settings'], ['Wait for the issues it depends on', 'Dependency guard'], ['Send landed cards to', 'Land as'],
-    ['Split an issue at this many Done-when items', 'Split large issues: Done-when items']]) {
+    ['Wait for the issues it depends on', 'Dependency guard'], ['Send landed cards to', 'Land as'],
+    ['Split an issue at this many Done-when items', 'Split large issues: Done-when items'],
+    // The renamed rows that this setup asks (it draws no Testing & checks, Merge or Automation row).
+    ...RENAMED.filter(([now]) => ['Auto-pick models by card group', 'Card account', 'Your new issues start in', 'Auto-push landed cards'].includes(now))]) {
     assert.ok(seen.label.has(now) && !seen.label.has(was), `#onboard .board-label says "${now}", not "${was}": ${[...seen.label].join(' | ')}`);
   }
   assert.ok(seen.what.has('Conveyor starts no new card when your weekly Claude use reaches this percent.'), [...seen.what].join(' | '));
+  // The rewritten rows this setup asks (as the labels above) draw their whole description, as on the Rules tab.
+  assert.deepEqual(seen.reworded, { account: REWORDED.account, 'review-account': REWORDED['review-account'], pick: REWORDED.pick, start: REWORDED.start }, 'the setup draws each rewritten description whole');
   assert.ok(seen.from.has('set in the project files (.conveyor)') && !seen.from.has('set in the pack'), [...seen.from].join(' | '));
   assert.ok(seen.keep.has('Keep this value') && !seen.keep.has('keep as shown'), [...seen.keep].join(' | '));
   // F1 of the #1883 follow-up: the setup's help line is counted in the whole box after each draw (a second copy past
@@ -137,7 +167,7 @@ test('Setup: the step names, Keep this value, Set up later, the rule names of it
 // Each help line of the second table: [the panel, the tab it is on, the text]. Where it sits is checked apart (AT).
 const HELP = [
   ['needs', 'overview', 'This list can be older than the belt. The Health panel shows the age of the data.'],
-  ['belt', 'overview', 'Each card goes through Build, Review, Test, Land and Push. A project with Skip the Test step on has no Test. ▶ marks the step in work.'],
+  ['belt', 'overview', 'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.'],
   ['belt', 'overview', 'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.'],
   ['belt', 'overview', 'The judge decides which review findings the builder must fix.'],
   ['board', 'overview', 'Rules that skip issues: Build issues and Never build, on the Rules page.'],
@@ -150,13 +180,13 @@ const HELP = [
   ['lanes', 'overview', 'A lane is a worktree of the project for work outside the belt.'],
   ['machine', 'rules', 'A Foreman is a Claude Code session that watches one project and brings you what needs you.'],
   ['release', 'overview', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests needs only the notes.'],
-  ['board-push', 'overview', 'With the rule Push on landing On (Rules page), Conveyor pushes each card by itself.'],
+  ['board-push', 'overview', 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.'],
   ['board-push', 'overview', 'Push landed tests main, then pushes the landed cards. A green run of the same commit is not run again. A failed case that is green each time it runs alone does not stop the push.'],
 ];
 // Where a line sits: the element just before it (or, for beforeend, its parent), as a selector the element matches.
 const AT = {
   'This list can be older than the belt. The Health panel shows the age of the data.': ['previous', '.behind'],
-  'Each card goes through Build, Review, Test, Land and Push. A project with Skip the Test step on has no Test. ▶ marks the step in work.': ['previous', '.panel-head'],
+  'Each card goes through Build, Review, Test, Land and Push. A project with Run the Test step Off has no Test. ▶ marks the step in work.': ['previous', '.panel-head'],
   'The count is cards building, of the Cards at once limit in Rules. Fix N is fix round N.': ['previous', '.help-line'],
   'The judge decides which review findings the builder must fix.': ['previous', '.judged'],
   'Rules that skip issues: Build issues and Never build, on the Rules page.': ['parent', 'details.board-meanings'],
@@ -165,7 +195,7 @@ const AT = {
   'lead: issue opened to landed. cycle: card picked to landed. — means no data.': ['previous', 'h3.group-title'],
   'A blocked card stopped before it landed. It waits in the panel Needs you.': ['previous', 'figcaption.group-title'],
   'A Foreman is a Claude Code session that watches one project and brings you what needs you.': ['previous', 'h3.group-title'],
-  'With the rule Push on landing On (Rules page), Conveyor pushes each card by itself.': ['previous', '.board-push-why'],
+  'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.': ['previous', '.board-push-why'],
 };
 const lines = (w, id) => Array.from(panel(w, id).querySelectorAll('p.board-from.help-line'), (p) => p.textContent);
 const time = (w, value) => { const r = $(w, `#customize input[name="choice-time"][value="${value}"]`); r.checked = true; r.dispatchEvent(new w.Event('change', { bubbles: true })); };

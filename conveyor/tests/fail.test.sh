@@ -160,6 +160,9 @@ t_reviewkeep() {
   # Bug: the session file was deleted without a copy in the kept folder.
   grep -qF token_count "$k/c11-11.review.session" && [ ! -e "$CODEX_HOME/sessions/d/rollout-1-th1.jsonl" ] \
     || fail "the failed review's session file was not moved to $k: $(ls "$k" 2>&1) $(ls "$CODEX_HOME/sessions/d")"
+  # Bug: nothing in the kept folder named the review Codex's, so the range readings (perf_streamread(), lib/perf.sh)
+  # could not read a Codex review's empty events, the API's refusal said on its err alone.
+  [ -e "$k/c11-11.review.events.codex" ] || fail "the failed Codex review kept no c11-11.review.events.codex in $k: $(ls "$k" 2>&1)"
   [[ $r == *'review failed (exit 1); its events are kept in c11-11.review.events'* ]] && [[ $r != *pw123* && $r != *example.com* ]] \
     || fail "the reason does not name the kept events file, or copies Codex's words: $r"
   [ ! -e "$k/c11-11.review-2.events" ] || fail "the review that answered GO kept its events: $(ls "$k")"

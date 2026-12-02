@@ -22,7 +22,7 @@ snapsum_engine() {
   HERE=$SRC CODE=$SRC
   mkdir -p "$ST" "$D/d" && : > "$D/rows" && : >> "$ST/cards.jsonl" && : >> "$ST/retried.jsonl" || fail "the case's folders could not be made"
   eval "$(sed -n '/^snaprows() {/,/^}/p; /^ROWKEY=/p; /^ROWLINE=/p' "$SRC/lib/snapshot.sh"; sed -n '/^rows() {/,/^}/p' "$SRC/lib/views.sh" | sed '1s/^rows()/snapsum_realrows()/'
-    sed -n '/^yesforms() {/,/^}/p; /^PYMOD=/,/^import runpy/p; /^pyview() {/,/^}/p' "$SRC/lib/records.sh"; grep -hE '^(MAX_REVIEWS|NODEPS|SHUT|OWNSHUT|ENGSHUT)=' "$SRC/lib/"{paths,push,issues}.sh)"
+    sed -n '/^yesforms() {/,/^}/p; /^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^pyview() {/,/^}/p' "$SRC/lib/records.sh"; grep -hE '^(MAX_REVIEWS|NODEPS|SHUT|OWNSHUT|ENGSHUT)=' "$SRC/lib/"{paths,push,issues}.sh)"
   declare -F yesforms > /dev/null && yesforms "the owner"
   # Bug (#1012): snaprows() reads LINTYES (#259); with it not set, the cases stopped on an unbound variable. The same
   # for ENGSHUT (paths.sh), which rows() and snaprows() read since a card the engine shut is counted apart.

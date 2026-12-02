@@ -180,7 +180,7 @@ test('Presets: Edit on a saved preset draws each of its rules with a control, an
   const out = await sent(w, () => act(det(), 'preset-save').click());
   assert.equal(out.length, 1);
   const a = out[0].args;
-  assert.deepEqual([out[0].action, ...a.slice(0, 2), ...a.slice(-2)], ['preset', 'save', 'Bug bash', '--id', 'saved-3'], 'a new version of Bug bash');
+  assert.deepEqual([out[0].action, ...a.slice(0, 2), ...a.slice(-4)], ['preset', 'save', 'Bug bash', '--id', 'saved-3', '--version', '1'], 'a new version of Bug bash, of the version 1 opened');
   assert.deepEqual(JSON.parse(a[a.indexOf('--set') + 1]), { cap: 3, guard: 90, rules: { push: true } }, 'Push on landing now On');
 });
 

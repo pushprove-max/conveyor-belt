@@ -1,0 +1,364 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the snapshot's port reads beside the state folder: the facts its caller gives (the daemon has not the caller's
+environment, as pylib.control's keys), the file names of the state folder (lib/paths.sh and the files that name each),
+and the project pack as packget reads it (lib/packread.sh, lib/pack.sh: checked against the schema, a field left out
+read as its default).
+
+The keys, each <key>=<value>, as the shell has them:
+  main, cards, repo, host     MAIN, CARDS, REPO and HOST (lib/paths.sh); each one needed
+  home                        HOME (the projects folder of the default login: researchwt())
+  github                      GITHUB: the folder `watch` keeps GitHub's reads in, empty for none
+  now                         CONVEYOR_NOW, empty for the clock
+  tz                          TZ the caller runs in (the days are local days), empty for the daemon's own
+  notes, counts               SNAPNOTES and SNAPCOUNTS (snapkeep, commands/snapshot.sh), empty for none
+  versions                    VERSIONS (lib/paths.sh)
+  remote, branch, owner       empty to read them from the pack (names(), lib/prompts.sh)
+  shut, ownshut, engshut, nobenefit, cap0, lanesmax, maxreviews, efforts, snapkeep, pushkeep, flakydays, locklimit,
+  tamax, tadebugmax, tadebuglimit, nodeps, lanekinds, nowmax, cardidre, models0, clinames, clibin, clittl, limitcmd
+                              the engine's constants of those names (SHUT, OWNSHUT, ENGSHUT, NOBENEFIT, CAP0, LANESMAX,
+                              MAX_REVIEWS, EFFORTS, SNAPKEEP, PUSHKEEP, FLAKY_DAYS, LOCKLIMIT, TAMAX, TADEBUGMAX,
+                              TADEBUGLIMIT, NODEPS, LANEKINDS, NOWMAX, CARDIDRE, MODELS0, CLINAMES, CLIBIN as a JSON
+                              object, CLI_TTL, LIMIT_CMD), read from their one source by the caller
+  claudesettings, codexhome   CLAUDE_SETTINGS and CODEX_HOME (empty: ~/.codex)
+  cache                       XDG_CACHE_HOME (empty: ~/.cache)
+  testpool                    CONVEYOR_TEST_POOL (slot_pool())"""
+import json
+import os
+import re
+import time
+
+from .jqv import JqError, enc, isnum, loads, rx
+
+CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobenefit", "cap0", "lanesmax", "maxreviews",
+          "efforts", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax", "tadebuglimit", "nodeps",
+          "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd")
+KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
+        "claudesettings", "codexhome", "cache", "testpool")
+NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
+           "tadebuglimit", "nowmax", "clittl")
+JSONS = ("efforts", "lanekinds", "clibin")
+# The state folder's files the snapshot reads or writes, by the shell's name (lib/paths.sh and the files beside it).
+FILES = {"STATE": "cards.jsonl", "RETRIED": "retried.jsonl", "QUARANTINE": "quarantined.jsonl", "ISSUES": "issues.json",
+         "MAINRED": "mainred.json", "REPLAYS": "replays.jsonl", "MAINTEST": "maintest.json", "FLAKY": "flaky.json",
+         "TESTRULES": "testrules.json", "NOPRICE": "noprice.json", "FULLTEST": "fulltest.jsonl", "DECLINED": "declined.jsonl",
+         "HISTORY": "history.json", "MOVED": "moved.json", "SAYS": "loop.json", "PUSHING": "pushing", "PUSHLAST": "pushlast",
+         "ROOMF": "room.json", "LANDPR": "landingpr.json", "CONTROL": "control.json", "ENDED": "ended.jsonl"}
+
+
+class Refused(ValueError):
+    """A call the snapshot cannot be made on: its message, exit 2."""
+
+
+class PackError(ValueError):
+    """The pack does not read, or fails its check (packget fails)."""
+
+
+def parse(args):
+    """The facts of <key>=<value> args: a dict; Refused for a key not known, a needed one missing or a value not of
+    its shape."""
+    o = {}
+    for a in args:
+        k, eq, v = a.partition("=")
+        if not eq or k not in KEYS:
+            raise Refused(f"pylib.snapshot: not a <key>=<value> of {', '.join(KEYS)}: {a}")
+        if k in NUMBERS:
+            if not re.fullmatch("[0-9]{1,9}", v):
+                raise Refused(f"pylib.snapshot: {k} is not a whole number: {v}")
+            v = int(v)
+        elif k in JSONS:
+            try:
+                v = json.loads(v)
+            except ValueError:
+                raise Refused(f"pylib.snapshot: {k} is not JSON: {v}") from None
+        o[k] = v
+    miss = [k for k in NEEDED if k not in o]
+    if miss:
+        raise Refused(f"pylib.snapshot: needed: {', '.join(miss)}")
+    return o
+
+
+class Facts:
+    """The facts of one snapshot: the state folder st, the keys (as attributes), the files of FILES (f.path("STATE"))
+    and the pack (get())."""
+
+    def __init__(self, st, o):
+        self.st = st
+        self.o = o
+        self.main, self.cards, self.repo, self.host = o["main"], o["cards"], o["repo"], o["host"]
+        self.home = o.get("home") or os.environ.get("HOME", "")
+        self.github = o.get("github", "")
+        self.now = o.get("now", "")
+        self.code = CODE
+        self.pack = os.path.join(self.main, ".conveyor", "project.json")
+        self.schemafile = os.path.join(CODE, "schema", "pack.schema.json")
+        self.engine = os.path.join(self.main, ".git", "conveyor-engine.json")
+        self._pack = None
+        for k in NEEDED[4:]:
+            setattr(self, k, o[k])
+
+    def path(self, name):
+        return os.path.join(self.st, FILES[name])
+
+    @property
+    def state(self):
+        return self.path("STATE")
+
+    def clock(self):
+        """Now in epoch seconds: CONVEYOR_NOW when it reads as a number, else the clock (jq's now)."""
+        try:
+            return float(self.now) if self.now != "" else time.time()
+        except ValueError:
+            return time.time()
+
+    def clockstr(self):
+        """clock(): now as an ISO time."""
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(self.clock() // 1)))
+
+    def get(self, field):
+        """packget <field>: the pack's value (a field left out: the schema's default, None with none); PackError when
+        the pack fails its check or the schema does not name the field."""
+        v, s = self.packread()
+        p = field.split(".")
+        fs = s
+        for k in p:
+            if fs is None:
+                break
+            props = fs.get("properties", {}) if isinstance(fs, dict) else {}
+            ap = fs.get("additionalProperties") if isinstance(fs, dict) else None
+            fs = props.get(k) or (ap if isinstance(ap, dict) else None)
+        if fs is None:
+            raise PackError(f"conveyor pack: {field}: not a field of the schema")
+        x = v
+        for k in p:
+            x = x.get(k) if isinstance(x, dict) else None
+        if x is None:
+            return fs.get("default")
+        return x
+
+    def text(self, field, default=""):
+        """packget as the shell's variable holds it: a string as it is, any other value as JSON; default when the
+        pack fails or the value is empty."""
+        try:
+            x = self.get(field)
+        except PackError:
+            return default
+        if x is None:
+            return default
+        return x if isinstance(x, str) else enc(x)
+
+    def packread(self):
+        """(the pack, the schema), checked once (packok())."""
+        if self._pack is None:
+            try:
+                with open(self.schemafile, encoding="utf-8") as f:
+                    s = json.load(f)
+                with open(self.pack, encoding="utf-8") as f:
+                    t = f.read()
+            except (OSError, ValueError) as e:
+                raise PackError(f"conveyor pack: {self.pack}: {e}") from None
+            try:
+                v = loads(t)
+            except ValueError:
+                raise PackError(f"conveyor pack: {self.pack}: not JSON") from None
+            bad = packcheck(v, s)
+            if bad:
+                raise PackError("\n".join(f"conveyor pack: {self.pack}: {b}" for b in bad))
+            self._pack = (v, s)
+        return self._pack
+
+    def tun(self, name):
+        """A tunable (tunables(), lib/prompts.sh): the pack's tunables.<name>, else the schema's default."""
+        try:
+            v, s = self.packread()
+        except PackError:
+            return None
+        t = v.get("tunables") if isinstance(v.get("tunables"), dict) else {}
+        if name in t:
+            return t[name]
+        return ((s.get("properties") or {}).get("tunables", {}).get("properties", {}).get(name) or {}).get("default")
+
+    def names(self):
+        """(OWNER, YES, LINTYES), as names() and yesforms() set them."""
+        owner = self.o.get("owner") or self.text("owner.name")
+        return owner, f"visible to customers or staff: needs {owner}'s yes: ", f"lint policy: needs {owner}'s yes: "
+
+
+KNOWN = {"$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
+         "additionalProperties", "items", "enum", "minimum", "minLength", "minItems", "maxItems", "pattern"}
+MOVED = {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control "
+         "judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"}
+
+
+def _is(v, t):
+    tp = {dict: "object", list: "array", str: "string", bool: "boolean", type(None): "null"}.get(type(v), "number")
+    return t == tp or (t == "integer" and tp == "number" and v == int(v))
+
+
+def _unknown(s, p, out):
+    k = sorted(set(s) - KNOWN)
+    if k:
+        out.append(f"{p}: the schema uses {', '.join(k)}, which pack.sh does not check")
+    for k2, x in (s.get("properties") or {}).items():
+        _unknown(x, f"{p}.{k2}", out)
+    if isinstance(s.get("items"), dict):
+        _unknown(s["items"], f"{p}[]", out)
+    if isinstance(s.get("additionalProperties"), dict):
+        _unknown(s["additionalProperties"], f"{p}.*", out)
+
+
+def _typed(v, s, p, out):
+    """Whether v is of the schema's type; when not, says so in out."""
+    types = s.get("type")
+    if types is None:
+        return True
+    types = types if isinstance(types, list) else [types]
+    if any(_is(v, t) for t in types):
+        return True
+    tp = {dict: "object", list: "array", str: "string", bool: "boolean", type(None): "null"}.get(type(v), "number")
+    out.append(f"{p}: {tp}, not {' or '.join(types)}")
+    return False
+
+
+def _pattern(v, s, p, out):
+    if s.get("pattern") is None or not isinstance(v, str):
+        return
+    try:
+        hit = rx(s["pattern"]).search(v)
+    except re.error as e:
+        raise PackError(f"conveyor pack: {p}: the pattern {s['pattern']} does not compile: {e}") from None
+    if not hit:
+        out.append(f"{p}: {enc(v)} does not match {s['pattern']}")
+
+
+def _fields(v, s, p, out):
+    out += [f"{p}.{k}: missing (required)" for k in s.get("required") or [] if k not in v]
+    props, ap = s.get("properties") or {}, s.get("additionalProperties")
+    for k, x in v.items():
+        if props.get(k) is not None:
+            _errs(x, props[k], f"{p}.{k}", out)
+        elif ap is False:
+            out.append(f"{p}.{k}: {MOVED.get(f'{p}.{k}', 'not a field of the schema')}")
+        elif isinstance(ap, dict):
+            _errs(x, ap, f"{p}.{k}", out)
+
+
+def _errs(v, s, p, out):
+    if not _typed(v, s, p, out):
+        return
+    if s.get("enum") is not None and v not in s["enum"]:
+        out.append(f"{p}: {enc(v)} is not one of {enc(s['enum'])}")
+    num = isnum(v)
+    if s.get("minimum") is not None and num and v < s["minimum"]:
+        out.append(f"{p}: {enc(v)} is below {enc(s['minimum'])}")
+    if s.get("minLength") is not None and isinstance(v, str) and len(v) < s["minLength"]:
+        out.append(f"{p}: shorter than {s['minLength']}")
+    _pattern(v, s, p, out)
+    if s.get("minItems") is not None and isinstance(v, list) and len(v) < s["minItems"]:
+        out.append(f"{p}: fewer than {s['minItems']} items")
+    if s.get("maxItems") is not None and isinstance(v, list) and len(v) > s["maxItems"]:
+        out.append(f"{p}: more than {s['maxItems']} items")
+    if isinstance(v, list) and s.get("items") is not None:
+        for i, x in enumerate(v):
+            _errs(x, s["items"], f"{p}[{i}]", out)
+    if isinstance(v, dict):
+        _fields(v, s, p, out)
+
+
+def _picks(v, s, out):
+    """Each seat's min effort after its max, in the schema's order of the efforts."""
+    pk = v.get("pick")
+    if not isinstance(pk, dict):
+        return
+    for k, seat in pk.items():
+        if not isinstance(seat, dict):
+            continue
+        o = (((s.get("properties", {}).get("pick", {}).get("properties", {}).get(k) or {}).get("additionalProperties") or {})
+             .get("properties", {}).get("min", {}).get("enum")) or []
+        for m, r in seat.items():
+            if isinstance(r, dict) and r.get("min") in o and r.get("max") in o and o.index(r["min"]) > o.index(r["max"]):
+                out.append(f".pick.{k}.{m}: min {r['min']} comes after max {r['max']} (the efforts in order: {', '.join(o)})")
+
+
+def packcheck(v, s):
+    """lib/pack.sh's CHECK of the pack v against the schema s: each mismatch, [] when it passes."""
+    out = []
+    _unknown(s, "", out)
+    if out:
+        return out
+    _errs(v, s, "", out)
+    if not isinstance(v, dict):
+        return out
+    pl = v.get("plugin")
+    if isinstance(pl, dict) and ("commit" in pl) == ("follow" in pl):
+        out.append(f".plugin: {'both commit and follow are set' if 'commit' in pl else 'neither commit nor follow is set'}: set one, "
+                   "commit (a full commit id: the project runs that commit) or follow: \"releases\" (the project runs the "
+                   "plugin's newest release) or \"main\" (the plugin's main as it moves)")
+    lint = v.get("lint")
+    if isinstance(lint, dict) and isinstance(lint.get("commands"), list):
+        for i, c in enumerate(lint["commands"]):
+            if isinstance(c, dict) and ("run" in c) == ("size" in c):
+                out.append(f".lint.commands[{i}]: {'both run and size are set' if 'run' in c else 'neither run nor size is set'}: set one")
+    _picks(v, s, out)
+    return out
+
+
+def readjson(path, default=None):
+    """The JSON of the file at path, default when it is missing or does not read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return loads(f.read())
+    except (OSError, ValueError):
+        return default
+
+
+def readtext(path, default=None):
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def lastline(path):
+    """tail -n 1 of the file, as JSON (None when it is missing, empty or its last line does not read)."""
+    t = readtext(path)
+    if not t:
+        return None
+    ls = t.rstrip("\n").split("\n")
+    try:
+        return loads(ls[-1])
+    except ValueError:
+        return None
+
+
+def jsonlines(path):
+    """Each line of the file that reads as JSON, in order ([] for none)."""
+    out = []
+    for l in (readtext(path) or "").split("\n"):
+        if l.strip():
+            try:
+                out.append(loads(l))
+            except ValueError:
+                continue
+    return out
+
+
+def writeatomic(path, text):
+    """text written beside path and renamed over it, so a reader never reads half of it; False when it cannot be."""
+    tmp = f"{path}.{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
+
+
+__all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "lastline", "parse", "readjson", "readtext",
+           "writeatomic"]

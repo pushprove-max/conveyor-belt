@@ -41,22 +41,22 @@ const click = async (w, a) => { act(box(w), a).click(); await settle(); await se
 // Bug it catches: the lane warning said to click Keep this value on Lanes, but with a preset (which holds no lanes)
 // that click led with the preset's cap 2, and the engine cut Card 3 with its Test fixes, with no Undo.
 test('Setup preset: Keep this value on Lanes, as the lane warning says, keeps the lanes past a preset\'s Cards at once', async () => {
-  const w = await setupAt({ cap: 3, lanes: [[], [], ['test']] }, [CAREFUL], 'careful', /Limits/);
+  const w = await setupAt({ cap: 3, lanes: [[], [], ['test']] }, [CAREFUL], 'careful', /Belt & lanes/);
   const input = 'cap 3, lanes [[],[],["test"]], Careful picked';
   const warned = await click(w, 'onboard-next');
-  assert.deepEqual(warned.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Next on Limits (${input}) sends no cap and no lanes: ${JSON.stringify(warned)}`);
-  assert.match(box(w).querySelector('.rules-note').textContent, /Click Keep this value on Lanes first\./, `Next on Limits (${input}) names Keep this value on Lanes`);
+  assert.deepEqual(warned.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Next on Belt & lanes (${input}) sends no cap and no lanes: ${JSON.stringify(warned)}`);
+  assert.match(box(w).querySelector('.rules-note').textContent, /Click Keep this value on Lanes first\./, `Next on Belt & lanes (${input}) names Keep this value on Lanes`);
   const kept = await click(w, 'onboard-keep-lanes');
   assert.deepEqual(kept.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Keep this value on Lanes (${input}) sends no cap and no lanes: ${JSON.stringify(kept)}`);
   const after = await click(w, 'onboard-next');
-  assert.deepEqual(after.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Next on Limits after Keep this value on Lanes (${input}) sends no cap and no lanes: ${JSON.stringify(after)}`);
-  assert.doesNotMatch(box(w).querySelector('[aria-current="step"]').textContent, /Limits/, `Next on Limits after Keep this value on Lanes (${input}) moves on`);
+  assert.deepEqual(after.filter((p) => p.action === 'cap' || p.action === 'lanes'), [], `Next on Belt & lanes after Keep this value on Lanes (${input}) sends no cap and no lanes: ${JSON.stringify(after)}`);
+  assert.doesNotMatch(box(w).querySelector('[aria-current="step"]').textContent, /Belt & lanes/, `Next on Belt & lanes after Keep this value on Lanes (${input}) moves on`);
 });
 
 // Bug it catches: with a preset (which holds no lanes) the Lanes row was drawn for the preset's cap 2, so a drop on
 // Card 1 sent two lanes while Cards at once stayed at 3, and the engine dropped Card 3's Test fixes, with no Undo.
 test('Setup preset: a drop on Lanes sends every lane of the Cards at once in force, not of a preset\'s', async () => {
-  const w = await setupAt({ cap: 3, lanes: [[], [], ['test']] }, [CAREFUL], 'careful', /Limits/);
+  const w = await setupAt({ cap: 3, lanes: [[], [], ['test']] }, [CAREFUL], 'careful', /Belt & lanes/);
   const input = 'cap 3, lanes [[],[],["test"]], Careful picked, GitHub issues dropped on Card 1';
   assert.ok(act(box(w), 'lane-3'), `Lanes (${input}) shows Card 3`);
   act(box(w), 'lanes-kind-issue').click();

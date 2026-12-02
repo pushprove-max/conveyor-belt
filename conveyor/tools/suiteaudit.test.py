@@ -415,6 +415,12 @@ class PoolAdvice(unittest.TestCase):
                  (PY, {'svc/pytest.ini': ''}, {'fileCommand': 'cd svc && pytest'}, None),
                  (NODE, {'package.json': json.dumps({'scripts': {'test': 'node --test'}})},
                   {'fileCommand': 'NODE_OPTIONS="${NODE_OPTIONS:-} --test-reporter=spec" npm test'}, 'node'),
+                 # The exact command setup writes (t_progressnode): its quotes inside $(...) once cut the prefix short.
+                 (NODE, {'package.json': json.dumps({'scripts': {'test': 'node --test'}})},
+                  {'fileCommand': 'NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] '
+                                  '|| echo " --test-reporter=spec --test-reporter-destination=stdout") '
+                                  '--test-reporter=\\"$PWD/.conveyor/reporters/node-test.mjs\\" '
+                                  '--test-reporter-destination=stdout" npm test'}, 'node'),
                  (PY, {}, {'fileCommand': 'PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p conveyor_pytest" '
                                           'PYTHONPATH="$PWD/.conveyor/reporters${PYTHONPATH:+:$PYTHONPATH}" pytest -q'},
                   'python'),

@@ -130,4 +130,15 @@ W=$T/cards/c2
 PATH=$p engine 'lintcheck "$W" '"$base"
 [ "$(result)" = "skipped ty" ] && ok "with ty absent, the command is skipped as missing ty" || no "no ty: $(cat "$T/out")"
 
+# This checkout: the pack's ty command checks every pylib module on any pylib change, so one module's diagnostic
+# (watch.py's import of dashboard_limit, its json.loads of a dict value) failed each card's lint. Bug it catches: a
+# pylib module on main with a ty diagnostic.
+if command -v ty > /dev/null; then
+  cmd=$(jq -r '.lint.commands[] | select(.run // "" | test("ty check")) | .run' "$ROOT/.conveyor/project.json")
+  if out=$(cd "$ROOT" && bash -c "$cmd" 2>&1); then ok "the pack's ty command passes on this checkout's pylib"
+  else no "the pack's ty command on this checkout's pylib ($cmd): $out"; fi
+else
+  n=$((n + 1)); echo "ok $n - # SKIP the pack's ty command passes on this checkout: ty is not on PATH"
+fi
+
 echo "1..$n"; exit $bad

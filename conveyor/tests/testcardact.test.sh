@@ -411,6 +411,28 @@ t_tcdecidepart() {
   [[ $out != *"Findings section"* ]] || fail "the brief of split part card $c2 scopes the decision by a Findings section it has not: $out"
 }
 
+# D1 and D2 of #2547. Bug it catches: a split part blocked with its options in its block reason (no decision line), and
+# `decide <card> 2` fell back to carddecide(), which kept "> 2" as the owner's decision. A bare number with no asked
+# decision is refused with exit 2 and the body is unchanged; a decision in words that starts with that number is kept.
+t_tcdecidenumber() {
+  local b=$'Follow-up of #7: slice 1 of 2.\n\n## Done when\n- one done' p out was
+  tcsetup
+  fx_in 'tcadd "" "A part" "$b" "" "Split part of #7" "$(jq -cn --arg f "$FOLLOWUP" "[\$f]")" 7'
+  p=$(cat "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $p =~ -0$ ]] || fail "the split part card was not filed: $p"
+  fx_in 'locked pick "" "" "[]"'; [ "$RC" = 0 ] && [ "$(cut -d' ' -f1 "$T/$CASE/run.out")" = "$p" ] || fail "the pick did not take the split part $p: $(cat "$T/$CASE/run.out")"
+  jq -cn --arg c "$p" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: the session changed nothing and waits for the owner'"'"'s decision: (a) one (b) two"}' >> "$ST/cards.jsonl"
+  was=$(jq -c . "$ST/testactions/cards.json")
+  out=$(loop decide "$p" 2 2>&1); local rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"card $p waits on no decision its build session asked"*"give the decision in words; nothing changed" ]] \
+    || fail "decide $p 2, on a blocked split part with no decision line, did not exit 2 naming no asked decision: exit $rc: $out"
+  [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] && [[ $was != *"Owner decisions"* ]] \
+    || fail "decide $p 2, on a blocked split part with no decision line, changed the card record: $(jq -c . "$ST/testactions/cards.json")"
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$p" '2: the runner records the manifests.' 2>&1) \
+    && [[ $out == *"card $p keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] || fail "decide $p '2: the runner records the manifests.' was not kept: $out"
+  [[ $(jq -r --arg c "$p" '.cards[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[])) | .body' "$ST/testactions/cards.json") == *"## Owner decisions"*"> 2: the runner records the manifests." ]] \
+    || fail "decide $p '2: the runner records the manifests.' did not keep the text in the part's body: $(jq -c . "$ST/testactions/cards.json")"
+}
+
 # D1 of #2146. Bug it catches: decide refused a release notes card (kind issue, label "Release notes", no GitHub
 # issue), so the owner's answer to the question its session blocked on reached no retry, and the retried card asked
 # the same question and blocked again. The decision is kept on the notes card's body below its draft, with a scope line

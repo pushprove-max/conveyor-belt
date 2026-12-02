@@ -173,8 +173,10 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     // A landed card whose push failed: Conveyor pushes it again by itself, and as on the Board it has no button (a
     // Close would close its issue before it is pushed). One that failed its check (n.check) is not pushed again until
     // a fix lands on main, and by the loop only while Push on landing is on: the tail says so, as the Board's hint does.
+    // Once its fix card has landed (n.fixLanded), the fix is on main: the tail sends the owner to Push now.
     if (n.push) return { addr: `need:${k}`, lead: `${t} push failed: ${n.text || 'no reason recorded'}`, acts: [],
-      tail: n.check ? `Land a fix for ${n.check} on main. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.` : 'Conveyor pushes again by itself' }
+      tail: n.check && n.fixLanded !== undefined ? `The fix for ${n.check} is on main${n.fixLanded ? `: fix card ${n.fixLanded} landed` : ''}. Conveyor does not push it by itself while Push on landing is off or Conveyor is stopped. Use Push now.`
+        : n.check ? `Land a fix for ${n.check} on main. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.` : 'Conveyor pushes again by itself' }
     const fix = n.issue > 0 ? fixes.find(([re]) => re.test(n.text)) : undefined
     // One short line, as the mockup's `#2006 blocked failed at Test (step 4 of 6) after 12m`: the step it failed at
     // when its track gives it, else the first sentence of its reason; the whole reason is the Board's.

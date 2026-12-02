@@ -1,0 +1,538 @@
+# SPDX-License-Identifier: Apache-2.0
+"""A card's track (jq/track.jq, the comments there say what each part means): reviews, the review rounds of its log,
+and track(of, perr), its six steps, the 17 steps of its detail and every line it recorded."""
+from .jqv import alt, each, fromdate, g, isnum, jcmp, jin, jlen, test
+from .jqv import tostring as tstr
+
+NAMES = ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2",
+         "review 3", "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"]
+SIX = ["Build", "Review", "Fix", "Test", "Land", "Push"]
+FAILS = ("pushfail", "pushheld", "issuefail")
+AFTER = {"push": "pushing", "pushfail": "push failed; it is tried again", "pushheld": "push failed its check; tried again once main moves",
+         "issue": "waiting for GitHub to close the issue", "issuefail": "GitHub did not close the issue"}
+KINDAT = {"build": "build", "review": "review", "fix": "fix", "tests": "test", "landing": "land"}
+
+
+def took(ln):
+    return alt(ln.get("took"), 0)
+
+
+def reviews(c):
+    """reviews: each review of the card's log, its round, verdict, counts, seconds, judge, survived, loopEnd and fixed."""
+    log = each(g(c, "x", "log"))
+    rv = [(k, v) for k, v in enumerate(log) if g(v, "step") == "review"]
+    out = []
+    for i, (k, e) in enumerate(rv):
+        to = rv[i + 1][0] if i + 1 < len(rv) else len(log)
+        out.append({"round": i + 1, "verdict": e.get("result"), "counts": alt(e.get("counts"), None), "sec": alt(e.get("took"), None),
+                    "judge": alt(e.get("judge"), None), "survived": alt(e.get("survived"), []), "loopEnd": alt(e.get("loopEnd"), None),
+                    "fixed": any(y.get("step") == "fix" or (y.get("step") == "start" and y.get("of") == "fix") for y in log[k + 1:to])})
+    return out
+
+
+# The step of a line to the method of Seventeen that reads it (the steps of one place, put done, aside).
+SEVENTEEN = {s: s for s in ("picked", "review", "fix", "test", "start", "rebase", "filed", "landed", "closed", "issue", "blocked")}
+
+
+class Seventeen:
+    """The 17 steps' reduce: each step's state and seconds, the phase, the reviews and fixes so far and the step now."""
+
+    def __init__(self):
+        self.s = [{"state": "todo", "sec": None} for _ in range(17)]
+        self.phase, self.nrev, self.nfix, self.cur = "main", 0, 0, None
+
+    def place(self, kind):
+        if kind == "file":
+            return 16
+        if kind == "rebase":
+            return 12
+        if kind == "land" or self.phase == "rebuild":
+            return 13
+        if kind in ("build", "proof"):
+            return 5
+        if self.phase in ("tfix", "pretest") or kind == "test":
+            return 11
+        if kind == "review":
+            return [6, 8, 10][min(self.nrev, 2)]
+        return [7, 9][min(self.nfix, 1)]
+
+    def put(self, i, ln, st):
+        self.s[i]["sec"] = alt(self.s[i]["sec"], 0) + took(ln)
+        self.s[i]["state"] = alt(st, self.s[i]["state"])
+        self.cur = i
+
+    def line(self, ln, c):
+        st = ln.get("step")
+        if self.phase == "pretest" and (st == "review" or (st == "start" and ln.get("of") == "review")):
+            self.phase = "main"
+        main = "done" if self.phase == "main" else None
+        if st in ("worktree", "deps", "brief", "build", "pushed"):
+            self.put({"worktree": 2, "deps": 3, "brief": 4, "build": 5, "pushed": 14}[st], ln, "done")
+        elif isinstance(st, str) and st in SEVENTEEN:
+            getattr(self, SEVENTEEN[st])(ln, c, main)
+
+    def picked(self, ln, c, main):
+        self.s[1]["state"] = "done"
+        try:
+            sec = fromdate(ln.get("time")) - fromdate(ln.get("created"))
+        except ValueError:
+            sec = None
+        self.s[0] = {"state": "done", "sec": sec}
+
+    def review(self, ln, c, main):
+        self.put(self.place("review"), ln, main)
+        self.nrev += 1
+
+    def fix(self, ln, c, main):
+        self.put(self.place("fix"), ln, main)
+        self.nfix += 1 if self.phase == "main" else 0
+
+    def rebase(self, ln, c, main):
+        self.phase = "rebuild"
+        self.put(12, ln, "done")
+
+    def filed(self, ln, c, main):
+        self.s[16] = {"state": "done", "sec": alt(ln.get("took"), None), "n": alt(ln.get("n"), 0)}
+
+    def landed(self, ln, c, main):
+        self.put(13, ln, "done")
+        for i in (16, 12):
+            if self.s[i]["state"] == "todo":
+                self.s[i]["state"] = "skipped"
+        if c.get("issue") == 0:
+            self.s[15]["state"] = "skipped"
+
+    def closed(self, ln, c, main):
+        self.s[14]["state"], self.s[15]["state"], self.s[16]["state"] = "skipped", "done", "skipped"
+
+    def issue(self, ln, c, main):
+        self.s[15] = {"state": "done" if ln.get("result") == "ok" else "failed", "sec": alt(ln.get("took"), None)}
+
+    def test(self, ln, c=None, main=None):
+        r = ln.get("result")
+        if ln.get("before") == "review":
+            self.put(11, ln, None)
+            if r == "fail" and self.phase == "main":
+                self.phase = "pretest"
+            elif r == "pass" and self.phase == "pretest":
+                self.phase = "main"
+            return
+        i = self.place("test")
+        self.put(i, ln, "failed" if r == "fail" else "done" if r == "pass" and i == 11 else None)
+        if r == "fail" and self.phase == "main":
+            self.phase = "tfix"
+
+    def start(self, ln, c=None, main=None):
+        if ln.get("of") == "rebase":
+            self.put(13, ln, None)
+            self.phase, self.cur = "rebuild", 12
+        elif ln.get("of") != "split":
+            self.cur = self.place(ln.get("of"))
+
+    def blocked(self, ln, c=None, main=None):
+        i = alt({"worktree": 2, "deps": 3, "brief": 4}.get(alt(ln.get("stop"), "")), self.cur)
+        if not (ln.get("stop") == "yes" or i is None):
+            self.s[i]["sec"] = alt(self.s[i]["sec"], 0) + took(ln)
+            self.s[i]["state"] = "failed"
+        if ln.get("stop") == "deps" and self.s[2]["state"] == "todo":
+            self.s[2]["state"] = "done"
+
+
+class Six:
+    """The six steps' reduce (the comment above it in jq/track.jq)."""
+
+    def __init__(self):
+        self.s: list[dict] = [{"state": "todo", "sec": None} for _ in range(6)]
+        self.cur, self.rev, self.fix, self.pushed, self.issue, self.closed, self.filed = None, 0, 0, False, None, False, None
+        self.last, self.prev, self.rc, self.lg, self.lk, self.runs, self.ag = 0, None, False, None, None, None, None
+
+    def add(self, i, ln):
+        self.s[i]["sec"] = alt(self.s[i]["sec"], 0) + took(ln)
+        self.cur = i
+
+    def line(self, ln):
+        st, pv = ln.get("step"), self.prev or {}
+        fixstart = st == "start" and ln.get("of") == "fix"
+        self.rc = fixstart and pv.get("checkFailed") is True
+        self.lg = alt(pv.get("gate"), None) if fixstart and pv.get("step") == "lint" and pv.get("result") == "findings" else None
+        self.lk = alt(self.lg, self.lk)
+        if st in ("worktree", "deps", "brief"):
+            self.add(0, ln)
+        elif st in ("build", "review"):
+            i = 0 if st == "build" else 1
+            self.add(i, ln)
+            self.s[i]["state"] = "done"
+            self.last, self.rev = (0, self.rev) if st == "build" else (self.last, self.rev + 1)
+        elif st == "fix":
+            self.fixline(ln)
+        elif st == "test":
+            self.test(ln)
+        elif st == "start":
+            self.start(ln)
+        elif st in ("rebase", "filed", "landed", "pushed", "issue"):
+            self.ending(st, ln)
+        elif st == "closed":
+            self.closed = True
+        elif st == "blocked":
+            self.blocked(ln)
+        self.prev = ln
+        if st == "fix":
+            self.lk = None
+
+    def fixline(self, ln):
+        """A fix: of the lint gate's review or a failed Done-when check, at the step it fixed; else a review's fix."""
+        rp = isinstance(ln.get("reason"), str) and ln["reason"].startswith("the Done-when check failed")
+        if self.lk == "review" or rp:
+            self.add(self.last, ln)
+            if self.last == 0:
+                self.s[0]["lintFix" if self.lk == "review" else "replyFix"] = "done"
+            return
+        self.add(2, ln)
+        self.s[2]["state"], self.last = "done", 2
+        self.fix += 1
+
+    def start(self, ln):
+        if ln.get("of") == "split":
+            return
+        if ln.get("of") == "rebase":
+            self.add(4, ln)
+        self.cur = self.last if self.rc or self.lg == "review" else alt({"build": 0, "review": 1, "fix": 2, "test": 3}.get(ln.get("of")), 4)
+
+    def ending(self, st, ln):
+        """rebase, filed and landed (the land step); pushed and issue (the step after it)."""
+        self.add(4 if st in ("rebase", "filed", "landed") else 5, ln)
+        if st == "rebase":
+            self.last = 4
+        elif st == "filed":
+            self.filed = alt(ln.get("n"), 0)
+        elif st == "landed":
+            self.s[4]["state"] = "done"
+        elif st == "pushed":
+            self.pushed = True
+        else:
+            self.issue = ln.get("result")
+
+    def blocked(self, ln):
+        i = alt(alt({"worktree": 0, "deps": 0, "brief": 0}.get(alt(ln.get("stop"), "")), self.cur), 0)
+        if ln.get("stop") != "yes":
+            self.s[i]["sec"] = alt(self.s[i]["sec"], 0) + took(ln)
+            self.s[i]["state"] = "failed"
+
+    def test(self, ln):
+        self.add(3, ln)
+        s, ok = self.s[3], ln.get("result") == "pass"
+        self.runs = alt(self.runs, 0) + (2 if ln.get("rerun") is not None else 1)
+        s["state"] = "done" if ok and ln.get("before") != "review" else "todo"
+        if ok and ln.get("reused") is True:
+            s["rerun"] = s.get("rerun") is True
+        elif ln.get("ranFiles") is not None:
+            s["rerun"] = any(again(a, ln) for a in each(alt(self.ag, [])))
+        else:
+            s["rerun"] = ok and ln.get("rerun") is not None
+        if ln.get("before") == "review":
+            self.ag = alt(ln.get("again"), [])
+        if isnum(ln.get("wait")) and isnum(ln.get("run")):
+            s["wait"] = alt(s.get("wait"), 0) + ln["wait"]
+            s["run"] = alt(s.get("run"), 0) + ln["run"]
+
+
+def again(a, ln):
+    if not jin(a.get("file"), ln["ranFiles"]):
+        return True
+    rc = alt(ln.get("ranCases"), {}).get(a.get("file"))
+    return rc is not None and not jin(a.get("file"), alt(ln.get("ranWhole"), [])) and \
+        (a.get("cases") == [] or any(not jin(x, rc) for x in each(a.get("cases"))))
+
+
+def kindof(c, last):
+    if c.get("result") != "":
+        return None
+    if g(last, "step") == "start" and g(last, "of") != "split":
+        return last.get("of")
+    if alt(c.get("proof"), False):
+        return "proof"
+    return KINDAT.get(g(c, "x", "at"))
+
+
+def atof(c, t, kind, after, dec, last):
+    if after == "wait":
+        return None
+    if alt(after, False):
+        return 15 if after in ("issue", "issuefail") else 14
+    if c.get("result") != "":
+        return None
+    if dec:
+        return alt(t.cur, 4)
+    if alt(kind, False):
+        return t.place(kind)
+    ls = g(last, "step")
+    if ls == "picked" or (ls == "start" and g(last, "of") == "split"):
+        return 2
+    return 3 if ls == "worktree" else 4
+
+
+def labelof(t, kind, after, dec, at, of):
+    if after == "wait":
+        return "Landed, waiting for Push landed"
+    if at is None:
+        return ""
+    if alt(after, False):
+        return AFTER[after]
+    if dec:
+        return "waiting for your decision"
+    if kind is None:
+        return ["making the worktree", "linking dependencies", "writing the brief"][at - 2]
+    fixed = {"file": "filing follow-ups", "rebase": "rebuilding after a conflict", "land": "landing", "build": "building", "proof": "proof run"}
+    return fixed[kind] if kind in fixed else roundof(t, kind, of)
+
+
+def roundof(t, kind, of):
+    """The label of a review, fix or test step, by the phase it is in."""
+    r = t.nrev + 1
+    if kind == "fix" and t.phase != "main":
+        return "fix after failed tests"
+    if t.phase == "rebuild":
+        return f"review {r} after the rebuild" if kind == "review" else "tests after the rebuild"
+    if t.phase == "tfix":
+        return f"review {r} after the test fix" if kind == "review" else "tests again"
+    if kind == "review":
+        return f"review {r}" + (f" of {of}" if jcmp(r, of) <= 0 else "")
+    return f"fix after review {t.nrev}" if kind == "fix" else "tests"
+
+
+def detailof(t, at, kind, label, after, dec, pre):
+    done = [k for k, s in enumerate(t.s) if s["state"] != "todo" and k != 16]
+    reached = min(max(alt(None if kind == "file" else at, -1), max(done) if done else -1), 14)
+    out = []
+    for i, s in enumerate(t.s):
+        if i == at:
+            st = "todo" if dec else "failed" if label == "fix after failed tests" or after in FAILS else "now"
+        elif s["state"] == "todo" and i < reached and (i != 12 or reached > 13) and not (pre and 6 <= i <= 10):
+            st = "skipped"
+        else:
+            st = s["state"]
+        d = {"name": NAMES[i], "state": st, "sec": s.get("sec")}
+        if i == 16 and s.get("n") is not None:
+            d["n"] = s["n"]
+        out.append(d)
+    return out
+
+
+def sixof(c, u, kind, after, dec):
+    if after == "wait":
+        return None
+    if alt(after, False):
+        return 5
+    if c.get("result") != "":
+        return None
+    if dec:
+        return alt(u.cur, 0)
+    if kind is None:
+        return 0
+    if kind == "fix" and (u.rc or u.lg == "review"):
+        return u.cur
+    return alt({"build": 0, "proof": 0, "review": 1, "fix": 2, "test": 3}.get(kind), 4)
+
+
+def whyof(u6, log, after, perr):
+    if after in ("pushfail", "pushheld"):
+        return alt(perr, "the push of main failed")
+    if u6[5]["state"] != "failed":
+        return None
+    il = [y for y in log if y.get("step") == "issue"]
+    if not il:
+        return "GitHub did not close the issue: no close of it was recorded"
+    r = alt(il[-1].get("reason"), "")
+    return "GitHub did not close the issue" + ("" if r == "" else f": {r}")
+
+
+def states6(c, u, six, dec, after):
+    """$s6: the six steps' states, Push's from its lines and the step now's."""
+    s6 = [dict(s) for s in u.s]
+    s6[5]["state"] = "done" if u.closed or (u.pushed and (u.issue == "ok" or c.get("issue") == 0 or g(c, "x", "shut") is True)) \
+        else "failed" if u.issue is not None and u.issue != "ok" else "todo"
+    if six is not None:
+        s6[six]["state"] = "todo" if dec else "failed" if after in FAILS else "now"
+    return s6
+
+
+def steps6(c, u, s6, six, kind, top, pre, of):
+    out = []
+    for i, s in enumerate(s6):
+        st = "skipped" if s["state"] == "todo" and i < top and (i != 4 or u.closed) and not (pre and i in (1, 2)) else s["state"]
+        d = {"name": SIX[i], "state": st, "sec": s.get("sec")}
+        if i == 0 and six == 0 and u.rc:
+            d["replyFix"] = "now"
+        elif i == 0 and s.get("replyFix") is not None:
+            d["replyFix"] = s["replyFix"]
+        if i == 0 and six == 0 and kind == "fix" and u.lg == "review":
+            d["lintFix"] = "now"
+        elif i == 0 and s.get("lintFix") is not None:
+            d["lintFix"] = s["lintFix"]
+        if i in (2, 4) and six == i and kind == "fix" and u.lg is not None:
+            d["lintFix"] = "now"
+        d.update(stepmore(c, u, s, i, six, kind, of))
+        out.append(d)
+    return out
+
+
+def stepmore(c, u, s, i, six, kind, of):
+    if i == 1:
+        return {"n": u.rev + (1 if six == 1 else 0), "of": of}
+    if i == 2:
+        return {"n": u.fix + (1 if six == 2 and not u.rc and u.lg != "review" else 0)}
+    if i == 5:
+        return {"followups": u.filed} if u.filed is not None else {}
+    if i != 3:
+        return {}
+    d = {"wait": s.get("wait"), "run": s.get("run")} if s.get("wait") is not None else {}
+    if s.get("rerun") is True and s["state"] == "done":
+        d["rerun"] = True
+    if six == 3:
+        b = g(c, "live", "before")
+        b = b if kind == "test" and isnum(b) else None
+        d["n"] = alt(u.runs, 0) + 1 + (0 if b is None else 1)
+        if b is not None:
+            d["sec"] = alt(s.get("sec"), 0) + b
+    return d
+
+
+def track(c, of, perr):
+    """track($of; $perr): the card's track."""
+    log = each(g(c, "x", "log"))
+    t = Seventeen()
+    for ln in log:
+        t.line(ln, c)
+    last = log[-1] if log else None
+    pre = t.phase == "pretest" or (g(last, "step") == "start" and g(last, "of") == "test" and g(last, "before") == "review")
+    kind = kindof(c, last)
+    after = alt(g(c, "x", "after"), None)
+    dec = c.get("result") == "" and after is None and g(last, "step") == "decision"
+    at = atof(c, t, kind, after, dec, last)
+    label = labelof(t, kind, after, dec, at, of)
+    detail = detailof(t, at, kind, label, after, dec, pre)
+    u = Six()
+    for ln in log:
+        u.line(ln)
+    six = sixof(c, u, kind, after, dec)
+    s6 = states6(c, u, six, dec, after)
+    lit = [k for k, s in enumerate(s6) if s["state"] != "todo"]
+    top = max(alt(six, -1), max(lit) if lit else -1)
+    steps = steps6(c, u, s6, six, kind, top, pre, of)
+    why = whyof(s6, log, after, perr)
+    if g(c, "x", "shut") is True and detail[15]["state"] == "failed":
+        detail[15]["state"] = "done"
+    src = c.get("proof") if kind == "proof" else alt(c.get("live"), {}) if kind == "test" else None
+    gl = [y.get("grown") for y in log if y.get("step") == "grown" and g(y, "grown", "after") is not None]
+    kept = [alt(y.get("reason"), "") for y in log if y.get("step") == "worktree" and alt(y.get("reason"), "") != ""]
+    since = None if at is None else alt(g(c, "proof", "at") if isinstance(g(c, "proof", "at"), str) else None, g(last, "time")) if kind == "proof" \
+        else alt(g(c, "live", "at") if isinstance(g(c, "live", "at"), str) else None, g(last, "time"))
+    return {"steps": steps, "at": six, "label": label, "since": since, "reason": why, "kept": kept[0] if kept else None,
+            "grown": None if not gl else {"before": g(gl[-1], "files"), "after": gl[-1].get("after")},
+            "files": None if src is None else (alt(src.get("files"), None) if kind == "test" else src.get("files")),
+            "tests": None if src is None else (alt(src.get("tests"), None) if kind == "test" else src.get("tests")),
+            "list": None if src is None else (alt(src.get("list"), None) if kind == "test" else src.get("list")),
+            "detail": detail, "detailAt": at, "records": records(log, label, after, dec, last, why)}
+
+
+def grownname(ln, r):
+    gr = ln.get("grown") or {}
+    if gr.get("after") is not None:
+        return f"split for its size: {tstr(gr.get('files'))} files, {tstr(gr.get('after'))} after"
+    if r == "split" and gr.get("mode") == "on" and gr.get("filed") is None:
+        return f"kept whole: {tstr(gr.get('files'))} files"
+    return f"would split for its size: {tstr(gr.get('files'))} files" if r == "split" else f"kept at its size: {tstr(gr.get('files'))} files"
+
+
+def lname(ln, nth):
+    st, r = ln.get("step"), ln.get("result")
+    fixed = {"picked": "picked", "worktree": "worktree ready", "deps": "dependencies linked", "brief": "brief written", "build": "building",
+             "start": "landing (met a conflict)", "rebase": "rebuild", "landed": "landing", "closed": "landing (issue closed)",
+             "filed": "follow-ups filed", "blocked": "stopped"}
+    if st in fixed:
+        return fixed[st]
+    if st == "review":
+        return f"review {nth}" + ("" if alt(r, "") == "" else f" ({tstr(r)})")
+    if st == "fix":
+        return f"fix {nth}"
+    if st == "test":
+        return "tests " + {"pass": "passed", "held": "held: the machine", "skipped": "skipped"}.get(r, "failed")
+    if st == "pushed":
+        fl = ln.get("flaky")
+        return "pushed" + (f" (flaky: passed alone: {', '.join(fl.get('files'))})" if isinstance(fl, dict) else "")
+    if st in ("push", "issue"):
+        ok = {"push": ("push", "push failed"), "issue": ("issue closed", "issue not closed")}[st]
+        return ok[0] if r == "ok" else ok[1]
+    return grownname(ln, r) if st == "grown" else st
+
+
+def lstate(ln):
+    st, r = ln.get("step"), ln.get("result")
+    if (st == "test" and r == "fail") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
+            or (st == "judge" and r == "failed") or (st == "blocked" and ln.get("stop") != "yes"):
+        return "failed"
+    return "skipped" if st == "test" and r == "skipped" else "done"
+
+
+def lextra(ln):
+    st, r = ln.get("step"), ln.get("result")
+    if st == "filed":
+        return {"n": alt(ln.get("n"), 0), **({"outside": ln["outside"]} if alt(ln.get("outside"), False) else {})}
+    if st == "review":
+        return {"counts": alt(ln.get("counts"), None), "judge": alt(ln.get("judge"), None)}
+    if st != "test":
+        return {}
+    d = {"rerun": True} if r == "pass" and ln.get("rerun") is not None else {}
+    if isnum(ln.get("caseTotal")) and ln["caseTotal"] > 0:
+        d["cases"] = ln["caseTotal"]
+    return d
+
+
+def lwhy(ln):
+    st, r = ln.get("step"), ln.get("result")
+    if st == "blocked" or (st == "test" and r != "pass") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
+            or (st == "judge" and r == "failed") or st in ("worktree", "lint"):
+        return ln.get("reason")
+    if st == "test" and ln.get("list") is not None:
+        return g(ln, "list", "why")
+    gr = ln.get("grown") or {}
+    if st == "grown" and r == "split" and g(gr, "mode") == "on" and g(gr, "filed") is None:
+        return gr.get("why")
+    return None
+
+
+def lmore(ln):
+    st, r = ln.get("step"), ln.get("result")
+    out = st == "blocked" or (st == "test" and r != "pass") or (st == "review" and r == "NO-GO")
+    lc = ln.get("lintCommands")
+    d = {"why": lwhy(ln),
+         "output": ln.get("tail") if out or (st == "review" and test(alt(ln.get("tail"), ""), "(^|\n)(OUTSIDE|SELFHEALS): ")) else None,
+         "failures": ln.get("failures") if st == "test" and r != "pass" else None, "coverage": ln.get("coverage") if st == "test" else None,
+         "reason": ln.get("reason") if st == "fix" else None, "checkFailed": ln.get("checkFailed"), "gate": ln.get("gate") if st == "lint" else None,
+         "lint": lc if st == "lint" and jlen(lc) > 0 else None}
+    return {k: v for k, v in d.items() if v is not None and v != ""}
+
+
+def records(log, label, after, dec, last, why):
+    p = log[0] if log else {}
+    try:
+        sec = fromdate(g(p, "time")) - fromdate(g(p, "created"))
+    except ValueError:
+        sec = None
+    out = [{"name": "queued", "state": "done", "sec": sec, "at": alt(g(p, "time"), None) if log else None}]
+    seen = {}
+    for ln in log:
+        st = ln.get("step")
+        nth = seen.get(st, 0) + 1
+        seen[st] = nth
+        if st == "start" and ln.get("of") != "rebase":
+            continue
+        sec = None if st == "picked" else alt(ln.get("sec"), None) if st == "judge" else alt(ln.get("took"), None)
+        out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": ln.get("time"), **lextra(ln), **lmore(ln)})
+    if label != "" and after != "wait":
+        if after in FAILS:
+            x = {k: v for k, v in {"state": "failed", "at": g(last, "time"), "why": why}.items() if v is not None and v != ""}
+        else:
+            x = {"state": "todo" if dec else "now"}
+        out.append({"name": label, "sec": None, **x})
+    return out

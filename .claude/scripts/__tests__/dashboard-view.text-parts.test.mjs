@@ -24,10 +24,10 @@ test("Health: a long 'Next:' text draws one list item a sentence, with its Next:
   const w = boot({ list: ['health'] });
   deliver(w, data);
   const next = dd(w, 'Last push').querySelector('.check-next');
-  const said = "Next: Conveyor's fix card c20261115T115900-sample-0 is at build. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Push on landing is on. If it is off, use Push now.";
+  const said = "Next: Conveyor's fix card c20261115T115900-sample-0 is at build. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Auto-push landed cards is on. If it is off, use Push now.";
   assert.equal(next.querySelector(':scope > .board-label').textContent, 'Next:', `the label of ${said}`);
   assert.deepEqual(items(next), ["Conveyor's fix card c20261115T115900-sample-0 is at build. ", 'The push waits until a fix lands on main. ',
-    'When that card lands, Conveyor pushes if Push on landing is on. ', 'If it is off, use Push now.'], `one item a sentence of ${said}`);
+    'When that card lands, Conveyor pushes if Auto-push landed cards is on. ', 'If it is off, use Push now.'], `one item a sentence of ${said}`);
   assert.equal(next.textContent, said, 'the words are kept as written');
   const one = dd(w, 'Records set aside').querySelector('.check-next');
   assert.ok(one.textContent.length >= 150 && !one.querySelector('ul'), `one sentence stays a line: ${one.textContent}`);
@@ -276,8 +276,8 @@ test("Rules and Setup: a rule's words of three sentences are one list item a sen
     'A card starts on such a lane before an open lane, and on an open lane before a lane that lends itself.'];
   const what = (root) => root.querySelector('[data-rule="lanes"] .lanes-queue .rules-what');
   assert.deepEqual(items(what(ruled(w))), want, 'the Rules tab');
-  // The setup's Limits step (the fourth) holds Lanes.
-  const box = w.document.getElementById('onboard');
-  for (let i = 0; i < 3; i += 1) { act(box, 'onboard-next').click(); await settle(); await settle(); }
+  // The setup's Belt & lanes step holds Lanes.
+  const box = w.document.getElementById('onboard'), at = () => box.querySelector('[aria-current="step"]').textContent;
+  for (let i = 0; i < 6 && !at().includes('Belt & lanes'); i += 1) { act(box, 'onboard-next').click(); await settle(); await settle(); }
   assert.deepEqual(items(what(box.querySelector('.onboard-body'))), want, 'the setup');
 });

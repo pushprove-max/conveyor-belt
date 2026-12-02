@@ -118,9 +118,11 @@
   // The AI and pipeline readings over time, each {ai, pipeline} with its time t (seconds since 1970): on Live, the
   // readings this tab got; on another range, read once, the reading's series (one for each step of the range).
   const got = (d) => (S.range === '5m' ? S.got.map((x) => ({ ...x, t: Date.parse(x.time) / 1000 })) : d.series.points);
-  // The six tiles: [key, label, the figure, the lines under it, the sparkline's values].
+  // The six tiles: [key, label, the figure, the lines under it, the sparkline's values]. A reading got (G) with none of
+  // a tile's metric is left out of its sparkline: the series sends a step for any reading, so a step with only hook
+  // timings would break the AI line, and readings in alternating steps would draw no line.
   function tiles(d) {
-    const pts = d.trend.points, P = (fn) => pts.map(fn), G = (fn) => got(d).map(fn);
+    const pts = d.trend.points, P = (fn) => pts.map(fn), G = (fn) => got(d).map(fn).filter(num);
     const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, pipe = d.pipeline;
     const tmp = obj(d.tmpfsGB), slots = obj(pipe.testSlots) ? pipe.testSlots : null;
     const ai = (fn) => CLIS.filter(([k]) => obj(d.ai[k])).map(([k, name]) => `${name}: ${fn(d.ai[k])}`);

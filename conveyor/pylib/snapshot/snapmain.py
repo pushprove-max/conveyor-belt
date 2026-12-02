@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The record the snapshot's last jq prints (lib/snapshot.sh snapshot(), "> $d/out"), from its inputs: Snap's (i, the
+jq's named arguments). The comments in lib/snapshot.sh say what each part means."""
+from . import cards
+from .health import withnames
+from .jqv import alt, each, g, group_by, isnum, loads, max_by, sort_by, truth
+from .metrics import landed, splitroot
+from .snapbelt import belt, queue
+from .snapcost import cost, metrics, week
+from .snapdefs import Snap, day
+from .snapneeds import needsyou, pickgroups
+from .snapopen import cols, openpart
+
+
+def landedpart(s):
+    xs = [c for c in s.c if (landed(c) or (splitroot(c) and g(c, "x", "blockedAt") is None)) and day(g(c, "x", "endAt")) == s.i["day"]]
+    return [s.landedrow(c) for c in sort_by(xs, lambda c: c["x"]["endAt"])[::-1]]
+
+
+def branches(s):
+    xs = [c for c in s.c if g(c, "x", "branch") is not None and landed(c)]
+    out = []
+    for grp in group_by(xs, lambda c: [c.get("issue"), c.get("title")]):
+        c = max_by(grp, lambda c: c["x"].get("endAt"))
+        out.append({"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": c.get("step"), "time": c["x"].get("endAt")})
+    return out
+
+
+def pushedcards(s):
+    op = s.h.get("landingPr") if isinstance(s.h.get("landingPr"), dict) else None
+    out = []
+    for c in s.c:
+        ps = [y for y in each(g(c, "x", "log")) if y.get("step") == "pushed"]
+        if not ps:
+            continue
+        p = ps[-1]
+        inpr = op is not None and (p.get("pr") == op.get("number") or c.get("card") in each(op.get("carried"), True))
+        if not (inpr or day(p.get("time")) >= s.i["since"]):
+            continue
+        r = {"card": c.get("card"), "issue": c.get("issue"), "sha": c.get("sha"), "time": p.get("time"), "day": day(p.get("time"))}
+        if isnum(p.get("pr")):
+            r["pr"] = p["pr"]
+        if inpr:
+            r["landed"] = s.landedrow(c)
+        out.append(r)
+    return out
+
+
+def packpick(pef, efforts):
+    try:
+        return {"lists": loads(pef), "efforts": efforts}
+    except (TypeError, ValueError):
+        return None
+
+
+def out(i):
+    """The record ($d/out): what the snapshot shows, with cols (each open issue's column, for moved.json) and checkRun."""
+    s = Snap(i)
+    h, ctl = s.h, s.ctl
+    pg = pickgroups(s)
+    tsk = g(g(ctl, "rules"), "testskip")
+    built = i["built"]
+    r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s, pg), "mainTest": i["mt"],
+         "priceNotes": i["pn"].get("notes"), "priceFiled": i["pn"].get("filed"), "fullTest": i["ft"], "suites": i["su"], "release": i["rl"],
+         "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": queue(s), "open": openpart(s), "control": ctl, "modelSettings": i["settings"],
+         "accounts": i["accts"], "limits": i["ga"],
+         "inFlight": cards.inflight(s.c),
+         "areaPrefix": i["area"], "packLandAs": None if i["pla"] == "" else i["pla"], "presets": i["pst"],
+         "packPrMerge": None if i["ppm"] == "" else i["ppm"], "packPick": packpick(i["pef"], i["efforts"]), "packSplit": i["psp"],
+         "waitWake": i["ww"], "forecast": s.forecast(), "awaitingDeploy": None if built is None else [{**e, **s.byof(e)} for e in built],
+         "landed": landedpart(s), "landedCount": sum(1 for c in week(s) if day(c["x"]["endAt"]) == i["day"]), "branches": branches(s),
+         "pushedCards": pushedcards(s), "health": h, "testSlots": i["ts"], "testSkip": tsk if isinstance(tsk, bool) else None,
+         "cost": cost(s, pg), "metrics": metrics(s), "cols": cols(s)}
+    r.update(alt(i["cr"], {}))
+    nm = {c.get("card"): c["name"] for c in s.all0 if truth(c.get("name"))}
+    return withnames(r, nm)

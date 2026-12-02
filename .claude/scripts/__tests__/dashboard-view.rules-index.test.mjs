@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules panel as indexed settings (#861): a search box and five groups on the left, the group's rules on the right,
+// The Rules panel as indexed settings (#861): a search box and seven groups on the left, the group's rules on the right,
 // each rule's choices one segmented control. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, STORE, expand } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, STORE, expand, iso, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
@@ -19,15 +19,17 @@ const spansAll = (w, cols, layout) => {
   assert.deepEqual(Array.from(w.document.getElementById('size-rules').options, (o) => o.value), ['full'], `${layout}: no narrower width is offered`);
 };
 
-// Bugs: the index did not list the five groups, or a group showed another group's rules, or the search missed a rule
+// Bugs: the index did not list the seven groups, or a group showed another group's rules, or the search missed a rule
 // by its name or showed the groups with no match, so a rule could not be found or the pane stayed a long flat list.
+// Bug (#2535): one group held 19 unrelated rows with no heading between them; each group's rows now sit under the
+// headings of its parts, so a group that loses a heading or puts a row under another part fails here.
 // Redesign B: the group Issue order is gone (the order is set in Held and queued issues, on Overview); this fails while
 // the index still lists it.
 // Bug: docs/board.md put "Last change here" at the top of the Rules panel and the save line under it, while the panel
 // draws the save line first, so a user read the two lines in the wrong order. The page's Rules section must name its
 // two top lines in the order they are drawn.
 // The 1440 px default layout of #1038 (below) and the docs check read this same first draw, so they share its page.
-test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists five groups and no Issue order; Which issues to build shows only its twelve rules; "push" shows only the matching rules of Landing and push', () => {
+test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists seven groups and no Issue order; Queue & intake shows only its rules, under its three part headings; "push" shows only the matching rules', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   spansAll(w, 3, 'the default layout at 1440 px');
@@ -41,17 +43,26 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
   assert.ok(dSaves >= 0 && dLast >= 0, top);
   assert.equal(dSaves < dLast, saves < last, `the page: ${top}`);
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('.rules-index button'), (b) => [b.textContent, b.getAttribute('aria-pressed')]),
-    [['Models', 'true'], ['Limits', 'false'], ['Which issues to build', 'false'], ['Landing and push', 'false'], ['Done without asking', 'false']]);
+    [['Queue & intake', 'false'], ['Models & AI', 'true'], ['Belt & lanes', 'false'], ['Testing & checks', 'false'], ['Landing & push', 'false'],
+      ['Spend & limits', 'false'], ['Automation & Foreman', 'false']]);
   assert.equal(rulesP(w).querySelector('[data-rule="held"], [data-rule="order"]'), null, 'no row Held issues or Pinned issues');
   assert.deepEqual(shownSets(w), ['models'], 'no search text: the group picked alone');
-  act(rulesP(w), 'rules-set-picking').click();
-  assert.equal(act(rulesP(w), 'rules-set-picking').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(shownRules(w), ['build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'docsweeps', 'harmbatch']);
+  // #2537: with no preset in force no rule differs from one, so Modified from preset has nothing to show.
+  assert.deepEqual([act(rulesP(w), 'rules-modified').textContent, act(rulesP(w), 'rules-modified').disabled], ['Modified from preset (0)', true]);
+  act(rulesP(w), 'rules-set-queue').click();
+  assert.equal(act(rulesP(w), 'rules-set-queue').getAttribute('aria-pressed'), 'true');
+  // Each part of the group: its heading and its rows, in the order drawn.
+  assert.deepEqual(Array.from(rulesP(w).querySelectorAll('[data-set="queue"] .rules-group'), (g) => [g.querySelector('.rules-group-name').textContent,
+    Array.from(g.querySelectorAll('.rules-row'), (r) => r.dataset.rule)]), [['Issue filtering', ['build', 'never', 'dep-guard', 'followupdepth']],
+    ['Where new issues start', ['start', 'start-collaborator', 'start-outside', 'flakyheld']], ['Large issue splitting', ['split']]]);
+  assert.deepEqual(shownRules(w), ['build', 'never', 'dep-guard', 'followupdepth', 'start', 'start-collaborator', 'start-outside', 'flakyheld', 'split']);
   typeFind(w, 'push');
-  assert.deepEqual(shownSets(w), ['landing'], 'a group with no match hides');
+  // #2537: the search reads a rule's help too, and the help of Cards at once (Belt & lanes) says "pushes".
+  assert.deepEqual(shownSets(w), ['belt', 'landing'], 'a group with no match hides');
+  assert.deepEqual(shownRules(w).filter((k) => !['push', 'push-check', 'pushbatch', 'land-as', 'pr-merge', 'visible'].includes(k)), ['cap'], shownRules(w).join());
   assert.ok(['push', 'push-check'].every((k) => shownRules(w).includes(k)), shownRules(w).join());
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('[data-rule="push"] .board-label, [data-rule="push-check"] .board-label'), (x) => x.textContent),
-    ['Push on landing', 'Test before a push']);
+    ['Auto-push landed cards', 'Test before a push']);
   assert.equal(rulesP(w).querySelector('.rules-none').hidden, true);
   typeFind(w, 'Weekly');
   assert.deepEqual(shownRules(w), ['guard'], 'by its label, in any case');
@@ -59,6 +70,56 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
   assert.deepEqual(shownSets(w), []);
   assert.equal(rulesP(w).querySelector('.rules-none').textContent, 'No rule matches "nothing-like-this".');
   assert.equal(shown(rulesP(w).querySelector('.rules-none')), true);
+});
+
+// Bug (#2537): the search read only a rule's group, part heading, name and key, so a rule could not be found by the
+// words under its name, by a choice it offers, or by a word such as budget or PR; and no filter showed only the rules
+// that differ from the preset in force. Fails while the search misses any of these, or the filter shows another row.
+test('Rules: a search finds a rule by its help, a choice or a keyword, across groups; Modified from preset shows only the rules changed since the preset', () => {
+  const w = boot({ tab: 'rules' });
+  const d = full(), r = d.panels.rules.data, SOLO = { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card at a time.', builtin: true, set: { cap: 1, rules: { teststep: 'solo' } } };
+  r.control = { ...r.control, cap: 3, landAs: 'pr', rules: { ...r.control.rules, teststep: 'on', cardusd: 20, issueusd: 50, dayusd: 100 },
+    preset: { id: 'solo', version: 1, at: iso(T0), set: SOLO.set, was: null } };
+  r.presets = { file: 'presets.json', unread: null, presets: [SOLO], skipped: [], here: null };
+  deliver(w, d);
+  typeFind(w, "a release's full suite");
+  assert.deepEqual(shownRules(w), ['suite'], 'by the words under its name');
+  typeFind(w, 'in parallel');
+  assert.deepEqual(shownRules(w), ['suite-mode'], 'by the name of a choice');
+  typeFind(w, 'budget');
+  assert.deepEqual(shownRules(w), ['guard', 'cardusd', 'issueusd', 'dayusd'], 'by its search words: guard says no budget in its name or help');
+  // `PR` is in these rows' keys and in Approvals & publishing too, so it cannot show their search words work; `github`
+  // is in their search words alone (data-find), and in the issue rows of Automation & Foreman by their own words.
+  typeFind(w, 'github');
+  assert.ok(['push', 'land-as', 'pr-merge', 'pushbatch'].every((k) => shownRules(w).includes(k)) && shownSets(w).length > 1, `github, across groups: ${shownRules(w)} in ${shownSets(w)}`);
+  // Bug (review): a suggestion list's choice is its value, with no text, so the search missed it: with no kind picked,
+  // Findings the Judge always accepts offers security only in its suggestion list.
+  typeFind(w, 'security');
+  assert.ok(shownRules(w).includes('judge-always'), `security: ${shownRules(w)}`);
+  typeFind(w, '');
+  const mod = act(rulesP(w), 'rules-modified');
+  assert.deepEqual([mod.textContent, mod.disabled, mod.getAttribute('aria-pressed')], ['Modified from preset (2)', false, 'false']);
+  mod.click();
+  assert.deepEqual(shownRules(w), ['cap', 'teststep'], 'only the rows changed since Solo, in every group');
+  assert.deepEqual([act(rulesP(w), 'rules-modified').getAttribute('aria-pressed'), rulesP(w).querySelectorAll('.rules-index [aria-pressed="true"]').length], ['true', 0]);
+  typeFind(w, 'lands or pushes');
+  assert.deepEqual(shownRules(w), ['cap'], 'with a search: the changed rows that match it');
+  typeFind(w, 'lint');
+  assert.equal(rulesP(w).querySelector('.rules-none').textContent, 'No rule that differs from the preset in force matches "lint".');
+  act(rulesP(w), 'rules-set-landing').click();
+  assert.deepEqual(shownSets(w), ['landing'], 'a group picked turns the filter off');
+  assert.equal(act(rulesP(w), 'rules-modified').getAttribute('aria-pressed'), 'false');
+  // Bug (review): with the filter on and no rule left that differs (as after Put back), turning it off left the button
+  // on at zero, so it could open an empty filter again.
+  act(rulesP(w), 'rules-modified').click();
+  const same = full();
+  same.panels.rules.data.control = { ...r.control, cap: 1, rules: { ...r.control.rules, teststep: 'solo' } };
+  same.panels.rules.data.presets = r.presets;
+  next(w, same);
+  const zero = act(rulesP(w), 'rules-modified');
+  assert.deepEqual([zero.textContent, zero.disabled, zero.getAttribute('aria-pressed')], ['Modified from preset (0)', false, 'true'], 'on, so it can be turned off');
+  zero.click();
+  assert.deepEqual([act(rulesP(w), 'rules-modified').disabled, act(rulesP(w), 'rules-modified').getAttribute('aria-pressed')], [true, 'false'], 'off at zero');
 });
 
 // Bug: the redraw dropped a rule, moved one out of every group, showed another value than the record's, or changed
@@ -86,22 +147,25 @@ test('Rules: every rule of the old pane is in a group, with the same value and t
     () => { pick('judge-kind', 'security')(); click('judge-kind-add')(); }, [{ action: 'judge', args: ['always', 'security'] }]);
   await check('account', 'models', act(rulesP(w), 'account').value, '', pick('account', 'first'), [{ action: 'account', args: ['first'] }]);
   await check('review-account', 'models', act(rulesP(w), 'review-account').value, '', pick('review-account', 'first'), [{ action: 'review-account', args: ['first'] }]);
-  await check('cap', 'capacity', row('cap').querySelector('.board-value').textContent, '3', click('cards at once-up'), [{ action: 'cap', args: ['4'] }]);
-  await check('guard', 'capacity', pressed('guard'), ['guard-90'], click('guard-95'), [{ action: 'guard', args: ['95'] }]);
-  await check('cores', 'capacity', row('cores').querySelector('.rules-cores').textContent, 'None · 16 test slots', () => {}, []);
-  await check('build', 'picking', pressed('build'), ['rule-P0', 'rule-P1', 'rule-P2', 'rule-P3', 'rule-followups'], click('rule-P0'), [{ action: 'rules', args: ['P0=off'] }]);
-  await check('never', 'picking', row('never').querySelector('.chip').textContent, 'area:infra', click('area-on'), [{ action: 'rules', args: ['area:infra=on'] }]);
-  await check('start', 'picking', pressed('start'), ['start-queue'], click('start-held'), [{ action: 'start', args: ['held'] }]);
-  await check('dep-guard', 'picking', pressed('dep-guard'), ['dep-guard-on'], click('dep-guard-off'), [{ action: 'dep-guard', args: ['off'] }]);
-  await check('split', 'picking', pressed('split'), ['split-shadow'], click('split-on'), [{ action: 'rules', args: ['split=on'] }]);
-  await check('pick', 'picking', pressed('pick'), ['pick-off'], click('pick-shadow'), [{ action: 'rules', args: ['pick=shadow'] }]);
+  await check('cap', 'belt', row('cap').querySelector('.board-value').textContent, '3', click('cards at once-up'), [{ action: 'cap', args: ['4'] }]);
+  await check('guard', 'spend', pressed('guard'), ['guard-90'], click('guard-95'), [{ action: 'guard', args: ['95'] }]);
+  await check('cores', 'belt', row('cores').querySelector('.rules-cores').textContent, 'None · 16 test slots', () => {}, []);
+  await check('build', 'queue', pressed('build'), ['rule-P0', 'rule-P1', 'rule-P2', 'rule-P3', 'rule-followups'], click('rule-P0'), [{ action: 'rules', args: ['P0=off'] }]);
+  await check('never', 'queue', row('never').querySelector('.chip').textContent, 'area:infra', click('area-on'), [{ action: 'rules', args: ['area:infra=on'] }]);
+  await check('start', 'queue', pressed('start'), ['start-queue'], click('start-held'), [{ action: 'start', args: ['held'] }]);
+  await check('dep-guard', 'queue', pressed('dep-guard'), ['dep-guard-on'], click('dep-guard-off'), [{ action: 'dep-guard', args: ['off'] }]);
+  await check('split', 'queue', pressed('split'), ['split-shadow'], click('split-on'), [{ action: 'rules', args: ['split=on'] }]);
+  await check('pick', 'models', pressed('pick'), ['pick-off'], click('pick-shadow'), [{ action: 'rules', args: ['pick=shadow'] }]);
   await check('push', 'landing', pressed('push'), ['push-off'], click('push-on'), [{ action: 'rules', args: ['push=on'] }]);
   await check('land-as', 'landing', pressed('land-as'), ['land-as-main'], click('land-as-pr'), [{ action: 'land-as', args: ['pr'] }]);
   await check('pr-merge', 'landing', pressed('pr-merge'), ['pr-merge-button'], click('pr-merge-idle'), [{ action: 'pr-merge', args: ['idle'] }]);
   await check('push-check', 'landing', pressed('push-check'), ['push-check-on'], click('push-check-off'), [{ action: 'push-check', args: ['off'] }]);
   await check('visible', 'landing', pressed('visible'), ['visible-off'], click('visible-on'), [{ action: 'rules', args: ['visible=on'] }]);
+  // Bug (#2535): a row that no part of the seven groups names stays outside every group, under no heading.
+  assert.deepEqual(Array.from(rulesP(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule).filter((k) => !row(k) || !row(k).closest('.rules-group')), [],
+    'each row drawn is in a part of a group');
   for (const k of ['asked-fix', 'review-followup', 'release-check', 'fixed-block', 'review-retry']) {
-    await check(`standing-${k}`, 'standing', pressed(`standing-${k}`), [`standing-${k}-off`], click(`standing-${k}-on`), [{ action: 'standing', args: [k, 'on'] }]);
+    await check(`standing-${k}`, 'automation', pressed(`standing-${k}`), [`standing-${k}-off`], click(`standing-${k}-on`), [{ action: 'standing', args: [k, 'on'] }]);
   }
 });
 

@@ -422,7 +422,9 @@ which files the commit changes, or when you change `plugin.commit` and the loop 
 ([Configuration](configuration.md#the-pack)). After a commit that changes no engine code, the loop goes on with no
 restart. A card in flight goes on with the new engine
 from its next step. The step in progress ends on the old engine, and the card keeps its worktree, its files and the
-steps it passed. No passed step runs again, and the card is not stopped or retried. The card's log says when it
+steps it passed. No passed step runs again, and the card is not stopped or retried. A loop that runs from a checkout
+with no uncommitted engine changes gives each card it starts a copy of the engine files of its commit. A commit that
+lands in the checkout during a step does not change the files that the step reads. The card's log says when it
 changed: "Conveyor took commit <sha>; the card goes on with the new code from its <step> step, and no passed step runs
 again". From that step, the card's sessions use the new engine's hooks and rules. When the new commit changes no
 engine code, the card does not load the engine again, and its log says: "Conveyor took commit <sha>, which changes no
@@ -490,8 +492,8 @@ why and where the service's log is, and it exits with an error. Setup and `conve
 the project to a newer commit than the service's. Setup does this before it writes a new field in the pack. An older
 Conveyor does not know a new field, and it does not run a project whose pack has one. When the service runs a
 command such as `take` itself, the command does not stop the service. It prints the `install-service` command to run.
-While a release run of any project of the service is in progress, setup and `take` do not start the service again,
-because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
+While a release run of any project of the service is in progress, `install-service`, setup and `take` do not start
+the service again, because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
 error. Setup then writes no new field in the pack.
 
 To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project starts a new
@@ -519,7 +521,9 @@ commit, use `install-service`, as above. To move it and stop no card:
 5. Move the project to the new commit. When its pack follows `main` or the releases, run `conveyor.sh take wait` in
    its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run
    `conveyor.sh install <commit>` for the new commit, then set the pack's `plugin` to it. If `take wait` or `install`
-   fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout.
+   fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout. A paused
+   machine still starts the release run of a failed release whose fixes have landed. If `install-service` says that a
+   release run is in progress, it did not change or restart the service: go to step 6 and try again when the run ends.
 6. Run `conveyor.sh machine resume`.
 
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the

@@ -64,6 +64,7 @@
 - Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
   the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
   free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
+  After the turn starts a card with no GitHub issue, the check runs again only when the next card to start is an issue.
   If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. The issue then waits on
   #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
@@ -134,7 +135,9 @@
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
   The command refuses a card that is in flight or landed, a card that its review closed as already done, and a card
   that is not a review follow-up, a split part or a release notes card, and says which of these it is. It refuses a card with a GitHub issue
-  too, and prints only its usage line: edit the text of that issue instead. When it refuses, it changes nothing and exits 2.
+  too, and prints only its usage line: edit the text of that issue instead. It refuses a decision that is only a number
+  when the card does not wait on a question that its build session asked: give the decision in words. When it refuses,
+  it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
 - `conveyor.sh decide <card id> <option number> [--asked <time>]` answers a card that waits for your decision: its
   build session asked a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
@@ -165,7 +168,7 @@
   and says which landed. This is the same with the rule **Push on landing** on or off.
   `conveyor.sh parts <parent> <issue>...` attaches the issues as sub-issues of the parent. You can also attach them on
   GitHub. `conveyor.sh parts <parent> --new <title> <body> <title> <body>...` files each part as a held GitHub issue,
-  in the order given, also when the rule **Cards with no GitHub issue** is on for Foreman orders. Each part after the
+  in the order given, also when the rule **Skip GitHub issues for** is on for Foreman orders. Each part after the
   first gets a line `Depends on: #<the part before it>`, and all of them are attached to the parent. Each body needs a
   `## Cause` section, as a Foreman order's does, and a body with a `## What to build` section needs a `## Design`
   section. Each body also needs one `## Done when` section with a `- <item>` bullet. The command checks every body
@@ -241,7 +244,7 @@ Cards:
 - `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
-  actions On (Cards with no GitHub issue) has no issue too. It shows as "Tests page: <file>". For these cards, use
+  actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use
   `retry <card id>` and `shut <card id>`. `retry 0` lists the blocked ones by card id. `control release <card id>`
   releases such a card that started held.
 - `land-branch <branch>` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
@@ -331,6 +334,7 @@ Tests:
   cause of one case, each in a copy of main that it can change.
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
+  `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
@@ -509,7 +513,8 @@ Reading the belt:
   price of the model that ran the step, at the 5-minute or the 1-hour cache write price when all of the step's cache
   writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
   wrote at both cache times, when its model has no price or when more than one model ran the step, and the sum for
-  that cause is `null` too.
+  that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
+  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder.
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir` prints the state folder.
 - `product <commit>` exits 0 when that commit changed product code.

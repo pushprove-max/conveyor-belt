@@ -17,6 +17,8 @@ or one of those, changed since the last call; the rest are taken from <kept>. <k
 rest>`, then `<the issue's key>\t<card>\t<waits>\t<waits>` a card; any other summary is not used. When two issues
 share a card name, every card is one issue (the program reads the cards by name across issues then).
 """
+from __future__ import annotations
+
 import bisect
 import calendar
 import hashlib
@@ -26,8 +28,12 @@ import re
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING
 
-ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+if TYPE_CHECKING:
+    from typing import TypeIs
+
+ISO =re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 
 
 def epoch(s):
@@ -40,7 +46,8 @@ def epoch(s):
     return None
 
 
-def isnum(v):
+def isnum(v) -> TypeIs[int | float]:
+    """Whether v is a JSON number (jq's numbers): an int or a float, never a bool."""
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 

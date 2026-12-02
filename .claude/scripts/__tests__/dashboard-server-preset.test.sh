@@ -39,13 +39,17 @@ for args in (['list'], ['undo'], ['export'], ['export', 'solo'], ['show', 'night
              ['putback'], ['putback', 'cap', 'teststep'], ['import', '{"conveyorPreset": 1}'],
              ['save', 'Night shift'], ['save', 'Night shift', '--id', 'night-shift', '--what', 'At night.', '--from', 'overnight', '--set', '{"cap": 4}'],
              # undo --at: the Board's Undo of one apply, refused by the host when another apply came since
-             ['save', 'Copy', '--from', ''], ['undo', '--at', '2026-11-28T19:19:01Z']):
+             ['save', 'Copy', '--from', ''], ['undo', '--at', '2026-11-28T19:19:01Z'],
+             # save --version: the editor's version opened, so the host refuses a stale draft (bug: refused here, so no save went)
+             ['save', 'Night shift', '--set', '{"cap": 4}', '--id', 'night-shift', '--version', '3']):
     check('takes %s' % args, ok(args), args)
 for args in ([], ['list', 'x'], ['show'], ['show', 'Solo'], ['show', '-rf'], ['apply', 'solo', '--skip'], ['apply', 'solo', '--keep', 'cap'],
              ['apply', 'solo', '--skip', 'cap;id'], ['apply', 'solo', '--version', '0'], ['apply', 'solo', '--version'],
              ['apply', 'solo', '--skip', 'cap', '--version', '2'], ['putback', '--all'],['import', 'not json'], ['import', '[1]'], ['save'], ['save', ''], ['save', 'a\nb'],
              ['save', 'x', '--set', '[]'], ['save', 'x', '--id', 'A'], ['save', 'x', '--what'], ['save', 'x', '--id', 'a', '--id', 'b'], ['rename', 'solo'],
-             ['undo', '--at', '2026-11-28 19:19:01'], ['undo', '--at'], ['undo', '--at', '2026-11-28T19:19:01Z;id']):
+             ['undo', '--at', '2026-11-28 19:19:01'], ['undo', '--at'], ['undo', '--at', '2026-11-28T19:19:01Z;id'],
+             ['save', 'x', '--version', '3'], ['save', 'x', '--id', 'a', '--version', '0'], ['save', 'x', '--id', 'a', '--version', '3;id'],
+             ['save', 'x', '--id', 'a', '--version', '']):
     check('refuses %s' % args, not ok(args), args)
 check('takes teststep=solo', ok(['teststep=solo'], 'rules'))
 # The rule Follow-up depth: bug it catches, the Rules row's followupdepth=<1-5> refused as no rule, or a value the

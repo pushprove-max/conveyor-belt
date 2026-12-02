@@ -18,6 +18,8 @@ Usage: state.py <state folder> <command> ...
                             file's lock. Exit 1 when the file could not be written whole. With sync, the file and its
                             folder are on disk before it returns, and exit 3 when that sync failed.
   keep <table> <over> <n>   when the table holds more than <over> lines, the file and the table keep the last <n>
+  last                      each card's latest line in the card records (the cardlast table), one a line, in the
+                            records' order
   vacuum                    the database file made anew at its size now (after the archive run's rewrite)
   sync <file>               the file, a regular file, and its folder are on disk (ondisk()); exit 3 when that sync
                             failed, 1 when the file is not a regular file or cannot be opened. The control record's
@@ -120,6 +122,8 @@ def unfit(data):
 
 def check(folder, t):
     """state.py check: schema.check() of the table's lines, printed as check.jq prints them."""
+    if t not in ("cards", "retried"):
+        fail(f"check reads the card lines (cards, retried) alone: {t}")
     db = opened(folder, [t])
     lines = answer(db, "lines", [t])
     db.commit()
@@ -330,6 +334,16 @@ def answer(db, q, a):
                 and isinstance(o.get("time"), str) and (o.get("account") or "") == a[0]]
 
 
+def say(text):
+    """text on stdout. A reader that stopped reading (`| head -1`) is no error: the rest is dropped, with no traceback,
+    and stdout is pointed at /dev/null so Python's flush at exit does not raise it again."""
+    try:
+        sys.stdout.write(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def ask(folder, argv):
     asks, cur = [], []
     for x in argv + ["--"]:
@@ -359,16 +373,20 @@ def ask(folder, argv):
     db.commit()
     for out, text in texts:
         if out is None:
-            # A reader that stopped reading (`| head -1`) is no error: the rest is dropped, with no traceback, and
-            # stdout is pointed at /dev/null so Python's flush at exit does not raise it again.
-            try:
-                sys.stdout.write(text)
-                sys.stdout.flush()
-            except BrokenPipeError:
-                os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            say(text)
         else:
             with open(out, "w", encoding="utf-8") as f:
                 f.write(text)
+    return 0
+
+
+def lastlines(folder):
+    """Each card's latest line in the card records, from the cardlast table, in the order of the record's n."""
+    db = opened(folder, ["cards"])
+    text = "".join(r[0] + "\n" for r in db.execute("SELECT line FROM cardlast ORDER BY n"))
+    # The lock is let go before the lines are written, as in ask.
+    db.commit()
+    say(text)
     return 0
 
 
@@ -383,11 +401,11 @@ def main(argv):
     if cmd == "keep" and len(argv) == 6 and argv[3] in TABLES and argv[4].isdigit() and argv[5].isdigit():
         return keep(folder, argv[3], int(argv[4]), int(argv[5]))
     if cmd == "check" and len(argv) == 4:
-        if argv[3] not in ("cards", "retried"):
-            fail(f"check reads the card lines (cards, retried) alone: {argv[3]}")
         return check(folder, argv[3])
     if cmd == "sync" and len(argv) == 4:
         return syncfile(mine(argv[3]))
+    if cmd == "last" and len(argv) == 3:
+        return lastlines(folder)
     if cmd == "vacuum" and len(argv) == 3:
         connect(folder).execute("VACUUM")
         return 0

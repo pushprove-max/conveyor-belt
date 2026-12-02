@@ -1,0 +1,399 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's smaller parts (snapshot(), lib/snapshot.sh), each as its shell and jq there make it: the prices
+(dashboard_limit.py cardlines), the files and screenshots of each card waiting for the owner's yes, the cards whose
+branch is on main (branchon()) and the landed commits main lacks (offmain(), lib/lane.sh), the three days, the whole
+test's failure, the engine's refused commit, the flaky cases, the test rules' burst, the models with no price and their
+notes (foremandir()), the full test suite, the Rules presets (presetlist()) and the split settings; and the kept parts
+of the Tests page (snappart(), snapkeys())."""
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+
+from ..control import presets as presetmod
+from ..views import enc
+from . import healthin, testfiles
+from .facts import PackError, readjson, readtext, writeatomic
+from .jqv import fromdate_or, jcmp, loads, sort_by
+
+PARTS = "snapparts"
+
+
+def git(f, *args, data=None, timeout=60):
+    try:
+        r = subprocess.run(["git", *args], capture_output=True, input=data, timeout=timeout, cwd=f.main, check=False,
+                           stdin=None if data is not None else subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.decode("utf-8", "surrogateescape") if r.returncode == 0 else None
+
+
+def pk(f, k, d=None):
+    try:
+        v = f.get(k)
+    except PackError:
+        return d
+    return d if v is None or v == "" else v
+
+
+def researchwt(f):
+    """researchwt(): the research lane's worktree of this project, "" with none."""
+    h = readjson(f.host)
+    for r in (h.get("records") if isinstance(h, dict) and isinstance(h.get("records"), list) else []):
+        if not isinstance(r, dict):
+            continue
+        m, w = r.get("main"), ((r.get("lanes") or {}).get("research") or {}).get("worktree") if isinstance(r.get("lanes"), dict) else None
+        if not (isinstance(m, str) and m and isinstance(w, str) and w and "\0" not in m + w):
+            continue
+        if m == f.main or (m.startswith("/") and os.path.exists(m) and os.path.samefile(m, f.main)):
+            return f.home + "/" + w[2:] if w.startswith("~/") else w
+    return ""
+
+
+def priced(f, rows):
+    """(the cards priced, the prices part, whether they were priced): dashboard_limit.py cardlines of the rows."""
+    pp = pk(f, "prices", {})
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(f.clock() - 30 * 86400)))
+    part = {"prices": pp, "since": since}
+    rw = researchwt(f)
+    if rw:
+        part["research"] = {"worktree": rw, "projects": os.path.join(f.home, ".claude", "projects")}
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            a, o = os.path.join(d, "all"), os.path.join(d, "priced")
+            with open(a, "w", encoding="utf-8") as fh:
+                fh.write("".join(enc(r) + "\n" for r in rows))
+            out = healthin.dashboard(f).card_costs(json.loads(enc(part)), a, f.state + ".priced", o)
+            with open(o, encoding="utf-8") as fh:
+                cards = [loads(y) for y in fh.read().split("\n") if y]
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return [_unpriced(r) for r in rows], None, False
+    rm = pk(f, "lanes.research.model", "")
+    table = out.get("table") or {}
+    pr = {"builtIn": [{"model": k, "input": v[0], "output": v[1], "cacheRead": v[2],
+                       "cacheWrite": v[3] if len(v) > 3 and v[3] is not None else v[0] * 1.25} for k, v in table.items()],
+          "aliases": out.get("aliases"), "overrides": pp, "names": out.get("names"), "seen": out.get("seen"),
+          "research": rm or None}
+    return cards, pr, True
+
+
+def _unpriced(r):
+    r = {**r, "usd": None, "steps": [{**s, "usd": None} for s in r.get("steps") or []]}
+    if r.get("live"):
+        r["live"] = {**r["live"], "usd": None}
+    return r
+
+
+def yespaths(f, yes):
+    """paths: each card waiting for the owner's yes, with every file its kept patch changed (300 characters each)."""
+    out = {}
+    for c, k in yes:
+        p = os.path.join(k, f"{c}.patch")
+        if not os.access(p, os.R_OK):
+            continue
+        t = git(f, "apply", "--numstat", "-z", p)
+        if t is None:
+            continue
+        fs = ["\t".join(x.split("\t")[2:])[:300] for x in t.split("\0") if x != ""]
+        if fs:
+            out[c] = fs
+    return out
+
+
+def yesshots(f, yes):
+    """shots: each such card's kept screenshots and the hash of its kept patch now."""
+    out = {}
+    for c, k in yes:
+        s = readjson(os.path.join(k, "shots", "shots.json"))
+        if not isinstance(s, dict):
+            continue
+        h = (git(f, "hash-object", "--", os.path.join(k, f"{c}.patch")) or "").strip()
+        out[c] = {"patch": h or None, "shots": {"patch": s.get("patch"), "shots": s.get("shots")}}
+    return out
+
+
+def branch(f):
+    return f.o.get("branch") or pk(f, "defaultBranch", "")
+
+
+def onmain(f, rows):
+    """(onmain, the landed commits of the cards of issue 0 main lacks): the blocked land-branch cards whose branch's
+    change main holds, and soff (offmain())."""
+    mc = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+    mt = (git(f, "rev-parse", "-q", "--verify", f"{mc}^{{tree}}") or "").strip() if mc else ""
+    if not mt:
+        return [], []
+    on, landed0 = [], []
+    for r in rows:
+        if r.get("issue") != 0:
+            continue
+        x = r.get("x") or {}
+        if r.get("step") == "landed" and isinstance(r.get("sha"), str):
+            landed0.append(r["sha"])
+        elif r.get("step") == "blocked" and isinstance(x.get("branch"), str) and _on(f, r, mc, mt):
+            on.append(r["card"])
+    return on, offmain(f, mc, landed0) if landed0 else []
+
+
+def _on(f, r, mc, mt):
+    x, c = r.get("x") or {}, r.get("card")
+    tip = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{x['branch']}^{{commit}}") or "").strip()
+    if not tip:
+        return False
+    if git(f, "merge-base", "--is-ancestor", tip, mc) is not None:
+        base = x.get("base") if isinstance(x.get("base"), str) else ""
+        k = r.get("kept") if isinstance(r.get("kept"), str) else ""
+        if not base and k:
+            base = (readtext(os.path.join(f.st, k, f"{c}.base")) or "").rstrip("\n")
+        return tip == mc or (bool(base) and branchon(f, tip, base))
+    t = git(f, "merge-tree", "--write-tree", mc, tip)
+    return t is not None and t.split("\n", 1)[0] == mt
+
+
+def branchon(f, tip, base):
+    """branchon(): main still holds the change the branch at tip made on base."""
+    if not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", base):
+        return False
+    t = git(f, "merge-tree", "--write-tree", f"{base}^{{commit}}", tip)
+    land = t.split("\n", 1)[0] if t else ""
+    if not land:
+        return False
+    d = ["diff", "-U0", "-M", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"]
+    br, mn = git(f, *d, f"{base}^{{commit}}", land), git(f, *d, land, f"refs/heads/{branch(f)}")
+    if br is None or mn is None:
+        return False
+    from .onmain import held
+    return held(br, mn)
+
+
+def offmain(f, mc, shas):
+    ids = list(dict.fromkeys(s for s in shas if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", s)))
+    if not ids:
+        return []
+    t = git(f, "cat-file", "--batch-check=%(objectname) %(objecttype)", data="".join(i + "\n" for i in ids).encode())
+    if t is None:
+        return []
+    miss = [y.split()[0] for y in t.split("\n") if y and y.split()[-1] != "commit"]
+    rest = [i for i in ids if i not in miss]
+    off = git(f, "rev-list", "--stdin", f"^{mc}", data="".join(i + "\n" for i in rest).encode()) if rest else ""
+    if off is None:
+        return []
+    return [s for s in miss + off.split() if re.fullmatch("[0-9a-f]+", s)]
+
+
+def days(t):
+    """(day, since, prev, t0d, t0w, t0p): the local day of t, 6 and 13 days before, and their midnights."""
+    d = datetime.date.fromtimestamp(t)
+
+    def mid(x):
+        return int(time.mktime((x.year, x.month, x.day, 0, 0, 0, 0, 0, -1)))
+    w, p = d - datetime.timedelta(days=6), d - datetime.timedelta(days=13)
+    return d.isoformat(), w.isoformat(), p.isoformat(), mid(d), mid(w), mid(p)
+
+
+def maintest(f, issues):
+    if not pk(f, "test.main"):
+        return None
+    v = readjson(f.path("MAINTEST"))
+    fl = v.get("fail") if isinstance(v, dict) else None
+    if not isinstance(fl, dict):
+        return None
+    if fl.get("issue") is None or issues is None or any(x.get("number") == fl["issue"] for x in issues):
+        return fl
+    return None
+
+
+def engrefused(f):
+    if not pk(f, "plugin.follow"):
+        return None
+    v = readjson(f.engine)
+    r = v.get("refused") if isinstance(v, dict) else None
+    return {"commit": r.get("commit"), "reason": r.get("reason"), "since": r.get("since")} if isinstance(r, dict) else None
+
+
+def flaky(f, ht, issues, defs, refs):
+    """fl: each flaky case of the FLAKY_DAYS to the health time, its card count, issue and the files it counts for."""
+    v = readjson(os.path.join(f.st, "flaky.json"))
+    if not isinstance(v, dict):
+        return []
+    fd = [x for x in (v.get("filed") if isinstance(v.get("filed"), list) else []) if isinstance(x, dict)]
+    es = [x for x in (v.get("entries") if isinstance(v.get("entries"), list) else []) if isinstance(x, dict) and isinstance(x.get("case"), str)]
+    out = []
+    for c in sorted({x["case"] for x in es}):
+        grp = [x for x in es if x["case"] == c]
+        last = ([x for x in fd if x.get("case") == c] or [{}])[-1]
+        n, at = last.get("issue"), last.get("closedAt") if isinstance(last.get("closedAt"), str) else None
+        one = re.search(r"^.+?: .+$", c) is not None
+        q = [x for x in grp if x.get("card") is None or x.get("note") is None]
+        closed = isinstance(issues, list) and n is not None and not any(x.get("number") == n for x in issues)
+        w = [x for x in grp if (fromdate_or(x.get("time")) or 0) > ht - f.flakydays * 86400]
+        off = (one and q != []) if n is None else (one and at is not None and any(jcmp(x.get("time"), at) > 0 for x in q)) if closed else True
+        o = {"case": c, "count": len(w), "cards": sum(isinstance(x.get("card"), str) for x in w), "issue": n,
+             "files": testfiles.caseowners(defs, refs, c), "closed": closed, "off": off}
+        if o["count"] > 0 or o["off"]:
+            out.append(o)
+    return sort_by(out, lambda o: [-o["count"], o["case"]])
+
+
+def testrulesburst(f):
+    v = readjson(os.path.join(f.st, "testrules.json"))
+    if not isinstance(v, dict) or v.get("on") is not True or not isinstance(v.get("burst"), dict):
+        return None
+    return {"time": v.get("time"), "matched": v["burst"].get("matched"), "cap": v["burst"].get("cap")}
+
+
+NOPRICE = re.compile(r" · No built-in price for (?P<m>[^ :]+): ")
+FILED = re.compile(r"filed as #[1-9][0-9]*[ \t\r\n\f\v]*\.? · evidence: ", re.IGNORECASE)
+
+
+def noprice(f):
+    """(np, pnm): the models serve's last look found with no price, and the models of its notes."""
+    v = readjson(os.path.join(f.st, "noprice.json"))
+    if not isinstance(v, dict):
+        return None, []
+    m = [x for x in v.get("missing") if isinstance(x, str)] if isinstance(v.get("missing"), list) else []
+    ns = [x for x in v.get("notes") if isinstance(x, str) and x.startswith("- ")] if isinstance(v.get("notes"), list) else []
+    return ({"models": m} if m else None), [mm["m"] for mm in (NOPRICE.search(x) for x in ns) if mm]
+
+
+def foremandir(f):
+    h = readjson(f.host)
+    m = None
+    if isinstance(h, dict) and isinstance(h.get("records"), list) and isinstance((h.get("foreman") or {}).get("groups"), list):
+        rs, gs = [r for r in h["records"] if isinstance(r, dict)], h["foreman"]["groups"]
+        flat = [x for g in gs if isinstance(g, list) for x in g]
+        if all(isinstance(g, list) and all(isinstance(x, str) for x in g) for g in gs) and len(flat) == len(set(flat)):
+            g = next((g for g in gs if f.repo in g), None)
+            for n in g or []:
+                m = next((r.get("main") for r in rs if r.get("repo") == n and isinstance(r.get("main"), str)), None)
+                if m:
+                    break
+    if m and os.path.isdir(m) and not os.path.samefile(m, f.main):
+        env = {k: v for k, v in os.environ.items() if k != "CONVEYOR_CARDS"}
+        try:
+            r = subprocess.run(["bash", os.path.join(f.code, "conveyor.sh"), "state-dir"], capture_output=True, text=True,
+                               env={**env, "CONVEYOR_MAIN": m}, stdin=subprocess.DEVNULL, timeout=60, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        s = r.stdout.strip()
+        return os.path.join(s, "foreman") if r.returncode == 0 and s else None
+    return os.path.join(f.st, "foreman")
+
+
+def notes(f, pnm):
+    """(pn, the notes file): the plugin problem notes for the models with no price, and the models filed."""
+    pn, d = {"notes": [], "filed": []}, foremandir(f)
+    if not d:
+        return pn, ""
+    bugs, noted = readtext(os.path.join(d, "plugin-bugs.md")), readtext(os.path.join(d, "noprice-noted"))
+    if not bugs and not noted:
+        return pn, os.path.join(d, "plugin-bugs.md")
+    ls = [x for x in (bugs or "").split("\n") if x.startswith("- ")]
+
+    def mod(x):
+        m = NOPRICE.search(x)
+        return m["m"] if m else None
+    fl = [mod(x) for x in ls if FILED.search(x) and mod(x)]
+    op = [mod(x) for x in ls if not FILED.search(x) and mod(x)]
+    ns = [x for x in ls if not FILED.search(x) and mod(x) is not None and mod(x) in pnm and mod(x) not in fl]
+    kk = [x for x in (noted or "").rstrip("\n").split("\n") if re.fullmatch(r"(claude|gpt)-[A-Za-z0-9._\[\]-]+", x) and x not in op]
+    return {"notes": ns, "filed": sorted(set(fl + kk))}, os.path.join(d, "plugin-bugs.md")
+
+
+def fulltest(f):
+    ft = pk(f, "test.full", "")
+    p = f.path("FULLTEST")
+    fr = None
+    try:
+        with open(p + ".lock", "a") as lk:
+            try:
+                fcntl.flock(lk, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                v = readjson(p + ".running")
+                fr = v if isinstance(v, dict) else None
+    except OSError:
+        pass
+    t = (readtext(p) or "").rstrip("\n").split("\n")[-1]
+    try:
+        last = loads(t) if t else None
+    except ValueError:
+        last = None
+    return {"command": ft != "", "why": None if ft else "the pack names no full test suite (test.full)", "running": fr,
+            "last": last if isinstance(last, dict) else None}
+
+
+def presetlist(f):
+    """presetlist(): the Rules presets and this project's in force; None when they cannot be read."""
+    from .. import control as ctlpkg
+    if not f.o.get("presets0"):
+        return None
+    miss = " ".join(c for c in f.clinames.split() if not shutil.which(f.clibin.get(c, c)))
+    words = [f"{k}={f.o.get(k, '')}" for k in ("presets0", "presets", "presettop", "presetrules")] + [
+        f"nowmax={f.nowmax}", f"lanesmax={f.lanesmax}", f"lanekinds={enc(f.lanekinds)}", f"cardidre={f.cardidre}",
+        f"efforts={enc(f.efforts)}", f"clinames={f.clinames}", f"missing={miss}", f"clock={f.now}",
+        f"holdlog={os.path.join(f.st, 'holds-dropped.jsonl')}"]
+    # A refusal with code 3 asks for the top of the presets: read once more with the newest one.
+    for again in (False, True):
+        try:
+            o = ctlpkg.options(words, ctlpkg.PRESETNEEDED)
+            o.update(control=f.path("CONTROL"), defaults=ctlpkg.core.defaults(os.path.join(f.code, "lib", "control-defaults.json")))
+            return loads(presetmod.run(o, "list", [], None))
+        except ctlpkg.Refused as e:
+            if e.code != 3 or again:
+                return None
+        except (ctlpkg.Fails, ValueError, OSError):
+            return None
+        top = newest(f)
+        if top is None:
+            return None
+        words.append(f"top={top}")
+    return None
+
+
+def newest(f):
+    """presetnewestgh(): the newest issue's number (0 with none), None when it cannot be read."""
+    try:
+        r = subprocess.run(["gh", "issue", "list", "--state", "all", "--limit", "1", "--json", "number"], capture_output=True,
+                           text=True, stdin=subprocess.DEVNULL, timeout=60, cwd=f.main, check=False)
+        v = loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    n = (v[0].get("number") if v and isinstance(v[0], dict) else None) if isinstance(v, list) else None
+    return int(n or 0) if isinstance(n, (int, float)) or n is None and isinstance(v, list) else None
+
+
+def splitset(f):
+    """psp: each split setting, its value, whether the pack or the default set it, and the default."""
+    try:
+        v, s = f.packread()
+        vs = [f.get(f"split.{k}") for k in ("doneWhen", "files", "areas", "chars")]
+    except PackError:
+        return None
+    p = v.get("split") if isinstance(v.get("split"), dict) else {}
+    d = ((s.get("properties") or {}).get("split") or {}).get("properties") or {}
+    return {k: {"n": vs[i], "from": "pack" if k in p else "default", "default": (d.get(k) or {}).get("default")}
+            for i, k in enumerate(("doneWhen", "files", "areas", "chars"))}
+
+
+def keptpart(f, name, key, make):
+    """snappart(): the part kept under key in STATE's snapparts folder, else make() written there; None when make
+    gives none."""
+    p = os.path.join(f.st, PARTS, name)
+    t = readtext(p)
+    if key and t is not None:
+        h, _, rest = t.partition("\n")
+        if h == str(len(key)) and rest.startswith(key) and rest[len(key):]:
+            with contextlib.suppress(ValueError):
+                return loads(rest[len(key):])
+    v = make()
+    if key and v is not None:
+        with contextlib.suppress(OSError):
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            writeatomic(p, f"{len(key)}\n{key}{enc(v)}\n")
+    return v
