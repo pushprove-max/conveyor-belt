@@ -51,7 +51,7 @@ test('Presets: Find, through a refresh, keeps the focus and caret and finds a pr
   assert.equal(w.document.activeElement, find, 'Find has the focus after the refresh');
   assert.deepEqual([find.value, find.selectionStart, find.selectionEnd], ['quie', 1, 3], 'with the text typed and the caret where it was');
   type(w, find, 'quiet');
-  assert.deepEqual(Array.from(pp.querySelectorAll('tr.pre-prow'), (r) => r.dataset.preset), ['c'], 'Find "quiet" shows the preset the refresh added');
+  assert.deepEqual(Array.from(pp.querySelectorAll('.pre-card'), (r) => r.dataset.preset), ['c'], 'Find "quiet" shows the preset the refresh added');
   assert.equal(pp.querySelector('.pre-count').textContent, '1 of 3');
 });
 
@@ -90,7 +90,7 @@ test('Presets: a refresh leaves the panel\'s line where it is', () => {
   const e = clone(d);
   e.panels.rules.data.presets.presets[0].what = 'One card at a time, all day.';
   next(w, e);
-  assert.match(body.querySelector('.pre-prow .pre-sum').textContent, /all day/, 'the refresh is drawn');
+  assert.match(body.querySelector('.pre-card .pre-sum').textContent, /all day/, 'the refresh is drawn');
   const touched = moves.takeRecords().flatMap((m) => [...m.removedNodes, ...m.addedNodes]);
   assert.ok(!touched.includes(note), 'the line is neither taken out nor put back');
   assert.equal(body.querySelector('.rules-note'), note, 'the line is the node it was');

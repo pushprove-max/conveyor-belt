@@ -1168,11 +1168,15 @@ works. The buttons **Save its
 rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
 
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
-the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. A row shows the name,
-the kind, one line on what the preset does, its changes against the rules now (**Same as now** when it has none) and
-the projects on this machine that use it. Click a row to pick the preset. A long list scrolls in its place.
+the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. Each preset is a card.
+A card shows the name, a **Built-in** or **Saved** chip, an **Active** chip when this project uses the preset, all of
+the description, and up to 4 chips that sum up the rules of the preset, for example "2 cards", "Start: Held", "Target:
+PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
+and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
+place.
 
-The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
+The preset that you picked is on the right. In a wide window, it stays in view while you scroll the cards. A table
+shows each rule that the preset changes, under the same 7 groups as the Rules tab, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
 reason. For **Release suite runs on**, the Board asks the host if **Apply** changes it. Until the host answers, the row
 says so and **Apply** does not count it. When the preset has fewer lanes than this project, the **Lanes** row names each
@@ -1190,7 +1194,7 @@ the preset.
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies all of that preset to that project, as **Apply** does, with its own **Undo**.
 
-In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
+The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.

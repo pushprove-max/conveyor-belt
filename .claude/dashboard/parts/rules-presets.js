@@ -7,17 +7,17 @@
 // One panel, Presets, the first of the Rules tab (redesign B, #1885: presetsPanel), holds them all:
 // - The line Preset in use: the preset in force here, how many of its rules this project changed since, Put back the
 //   preset, and Save its rules as a preset, Export these rules, Import and New preset.
-// - The list, on the left: Find, All / Built-in / Saved, and a table of every preset (its kind, what it does, its
-//   changes against the rules now, the projects that use it). A press on a row picks it.
-// - The preset picked, on the right: each rule it would change, by group, its value now and with the preset, a box to
-//   skip it, Apply (Also apply to: each other project its own write and its own Undo), Edit or Duplicate to edit,
-//   Export and Copy the command, and Used by. A seat whose CLI the build machine lacks (fix and testFix too) and an
-//   account the host file does not list are kept: Apply leaves them as they are. The Lanes row names each lane with
-//   kinds that Apply drops.
+// - The list, on the left: Find, All / Built-in / Saved, and a card for each preset (its kind, Active when in use here,
+//   what it does in full, up to 4 summary chips of its rules, its changes against the rules now, the projects that use
+//   it). A press on a card picks it.
+// - The preset picked, on the right (it stays in view on a wide screen as the cards scroll: app.css): each rule it
+//   would change, by group, its value now and with the preset, a box to skip it, Apply (Also apply to: each other
+//   project its own write and its own Undo), Edit or Duplicate to edit, Export and Copy the command, and Used by. A
+//   seat whose CLI the build machine lacks (fix and testFix too) and an account the host file does not list are kept:
+//   Apply leaves them as they are. The Lanes row names each lane with kinds that Apply drops.
 // - The preset editor, on the right in place of the preset picked: name, what it is for, and each rule with the
 //   Board's own control and an In preset box; of yours, how many rules changed and Save as version <n+1>; else saves a
-//   new preset; Discard changes saves nothing. A built-in is never
-//   edited: Duplicate to edit makes your copy.
+//   new preset; Discard changes saves nothing. A built-in is never edited: Duplicate to edit makes your copy.
 // - Presets on this machine, under them: each project and the preset it uses (Custom rules with none), with Change preset.
 // - A rule row whose value differs from the preset in force says what the preset has, with Put back (presetMarks).
 // A change goes through the tab's run() (its line, above the list, says what was done, with Undo); a read (an export,
@@ -448,43 +448,43 @@
   }
   const kindOf = (p) => (p.builtin ? 'Built-in' : 'Saved');
   const countChip = (rec, p) => { const n = diff(rec, p).changes.length; return n ? S.ctx.chip(plural(n, 'change', 'changes'), 'info') : S.ctx.chip('Same as now', 'ok'); };
+  // A card's summary chips: what the preset sets of these rules, in this order, the first 4 that it sets. A value
+  // that says nothing at a glance (no card limit, a dollar limit Off, the pack's setting) gives no chip.
+  const HIGHLIGHT = [['cap', (v) => (typeof v === 'number' ? plural(v, 'card', 'cards') : null)], ['start', (v) => (v === 'held' || v === 'queue' ? `Start: ${fmt('start', v)}` : null)],
+    ['landAs', (v) => (v === 'pr' ? 'Target: PR' : v === 'main' ? 'Target: Main' : null)], ['cardusd', (v) => (typeof v === 'number' && v > 0 ? `$${v}/card` : null)], ['issueusd', (v) => (typeof v === 'number' && v > 0 ? `$${v}/issue` : null)],
+    ['push', (v) => (typeof v === 'boolean' ? `Auto-push ${v ? 'on' : 'off'}` : null)], ['testskip', (v) => (v === true ? 'No Test step' : null)], ['split', (v) => (v === 'on' || v === 'shadow' ? `Split: ${fmt('split', v)}` : null)]];
+  const highlights = (set) => HIGHLIGHT.map(([k, said]) => said(at(set, k))).filter(Boolean).slice(0, 4);
   function presetList(rec) {
     const h = S.ctx.h, all = ordered(), tools = h('div', 'pre-tools'), find = h('input', 'field pre-find'), count = h('span', 'board-from pre-count');
     find.type = 'search'; find.placeholder = 'Find a preset'; find.value = P.q; find.dataset.act = 'preset-find'; find.setAttribute('aria-label', 'Find a preset');
     tools.append(find, seg('Show the presets', ...SHOW.map(([k, w, of]) => choice(`${w} (${all.filter(of).length})`, `preset-show-${k}`, `Show ${w === 'All' ? 'all presets' : `the ${w} presets`}`, P.f === k, () => { P.f = k; draw(); }))), count);
-    const tbl = h('table', 'pre-table pre-list'), thead = h('thead'), head = h('tr'), body = h('tbody');
-    ['Preset', 'Kind', 'What it does', 'Against the rules now', 'Used by'].forEach((t) => head.append(h('th', null, t)));
-    thead.append(head); tbl.append(thead, body);
-    const empty = (text) => { const tr = h('tr'), c = h('td', 'board-from', text); c.colSpan = 5; tr.append(c); return tr; };
+    const cards = h('div', 'pre-cards'), f = inForce(rec), inUse = f ? f.field.id : null, empty = (text) => h('p', 'board-from pre-empty', text);
     // As Find is typed in, the panel is drawn again in place (parts/rules-place.js): the field keeps its focus and its
     // caret. Not this draw's list, which a later draw leaves off the page.
     const fill = () => {
       const q = P.q.trim().toLowerCase(), of = (SHOW.find(([k]) => k === P.f) || SHOW[0])[2];
       const shown = all.filter(of).filter((p) => !q || `${p.name} ${p.what || ''}`.toLowerCase().includes(q));
-      body.replaceChildren(...shown.map((p) => listRow(rec, p)));
-      if (!all.length) body.append(empty('No presets yet.'));
-      else if (!shown.length) body.append(empty('No preset has these words. Clear Find, or pick All.'));
+      cards.replaceChildren(...shown.map((p) => presetCard(rec, p, p.id === inUse)));
+      if (!all.length) cards.append(empty('No presets yet.'));
+      else if (!shown.length) cards.append(empty('No preset has these words. Clear Find, or pick All.'));
       count.textContent = `${shown.length} of ${all.length}`;
     };
-    find.addEventListener('input', () => { P.q = find.value; draw(ID); relength(); });
-    fill();
-    const scroll = h('div', 'pre-tscroll'); scroll.append(tbl);
-    return [tools, scroll];
+    find.addEventListener('input', () => { P.q = find.value; draw(ID); relength(); }); fill();
+    const scroll = h('div', 'pre-tscroll'); scroll.append(cards); return [tools, scroll];
   }
-  // One preset of the list: its name (the button that picks it, as does a press anywhere on the row), its kind, what
-  // it does on one line, its changes against the rules now, and the projects that have it applied.
-  function listRow(rec, p) {
-    const h = S.ctx.h, tr = h('tr', 'pre-prow'), on = P.id === p.id, u = usedBy(p.id), name = h('td'), what = h('td', 'pre-sum', p.what || ''), ch = h('td');
+  // One preset of the list, as a card: its name (the button that picks it, as does a press anywhere on the card), its
+  // kind, Active when in use here, what it does in full, summary chips, changes against now, and who uses it.
+  function presetCard(rec, p, active) {
+    const h = S.ctx.h, card = h('div', 'pre-card'), on = P.id === p.id, u = usedBy(p.id), head = h('div', 'pre-chead'), hl = h('div', 'pre-hl'), foot = h('div', 'pre-cfoot');
     const pick = () => { if (P.id !== p.id || P.edit) { P.id = p.id; P.skip.clear(); P.also = null; P.edit = null; P.skipped = null; draw(); } };
     const b = button(p.name, 'pre-pick', `preset-pick-${p.id}`, `Pick ${p.name}`, (e) => { e.stopPropagation(); pick(); });
-    b.setAttribute('aria-pressed', String(on));
-    tr.dataset.preset = p.id; tr.dataset.on = String(on);
-    tr.addEventListener('click', pick);
-    name.append(b); what.title = p.what || ''; ch.append(countChip(rec, p));
-    const used = h('td', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project');
-    used.title = `Used by ${u.length ? u.join(', ') : 'no project'}`;
-    tr.append(name, h('td', 'board-from', kindOf(p)), what, ch, used);
-    return tr;
+    b.setAttribute('aria-pressed', String(on)); card.dataset.preset = p.id; card.dataset.on = String(on); card.addEventListener('click', pick);
+    head.append(b, S.ctx.chip(kindOf(p), 'quiet'), ...(active ? [S.ctx.chip('Active', 'ok')] : []));
+    hl.append(...highlights(p.set).map((t) => S.ctx.chip(t, 'quiet')));
+    const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'); used.title = `Used by ${used.textContent}`;
+    foot.append(countChip(rec, p), h('span', 'board-label', 'Used by'), used);
+    card.append(head, h('p', 'pre-sum', p.what || ''), hl, foot);
+    return card;
   }
   // The right side: the editor while one is open, the preset picked, or what to do with none picked.
   function picked(rec) {

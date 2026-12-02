@@ -102,7 +102,7 @@ test('the Rules tab asks for the Rules part of each project the snapshot left ou
   assert.deepEqual(asks(w), ['part?repo=widgetshop&tab=rules'], 'one ask, for widgetshop\'s Rules part, though sample is shown');
   assert.equal(state(w, 'rules-presets'), 'loading');
   await settle(); await settle();
-  assert.equal(panel(w, 'rules-presets').querySelector('tr[data-preset="saved-0"] .pre-used').textContent, 'widgetshop');
+  assert.equal(panel(w, 'rules-presets').querySelector('.pre-card[data-preset="saved-0"] .pre-used').textContent, 'widgetshop');
 });
 
 // Bug it catches: an ask that failed left the panel loading for good, with no reason and no way to try again.
