@@ -335,7 +335,7 @@ append() { # <line>
 # A card that ended: its copy of the commit it ran (<worktree>.code, cardload(), lib/install.sh) goes, and a shell that
 # read its Python files from it reads them from this engine folder again (CODE, lib/paths.sh).
 codeoff() { # <card>
-  rm -rf "$CARDS/$1.code" "$CARDS/$1.code.pid"; [ "$CODE" != "$CARDS/$1.code/conveyor" ] || CODE=$HERE
+  rm -rf "$CARDS/$1.code" "$CARDS/$1.code.pid"; [[ $CODE != "$CARDS/$1.code/"* ]] || CODE=$HERE
 }
 # The pick a card's own lines hold (the newest), for a line written outside card(), which holds none: a card stopped
 # (stopped(), lib/session.sh) or blocked by the loop when its process was gone or stuck (block(), lib/push.sh). Sets

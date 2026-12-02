@@ -59,8 +59,9 @@ Some pack settings that this site names:
   cards into its free slots. Each of these cards goes on with the code it started with, and the restarted loop keeps
   it. A loop that runs from a checkout starts each of these cards on the checkout's new code. Such a card keeps a copy
   of that commit's engine files beside its worktree, `<card>.code` in the cards folder, and runs all of that commit's files
-  from it: its Python, jq, JSON, schema and tools files and its guard hooks. A later commit of the checkout does not
-  change them, even when it moves or removes one. The copy goes when the card ends or takes newer code. Cards that
+  from it: its Python, jq, JSON, schema and tools files, its core card rules and its guard hooks. A later commit of the
+  checkout does not change them, even when it moves or removes one. When the card takes a newer commit of the
+  checkout, a copy of that commit replaces the old copy. The copy goes when the card ends. Cards that
   load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` in the state
   folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. When a card reads these
   copies at that time, or a running card started to load its code less than 10 minutes before, the loop start removes none, and the next loop start removes them. While a release run is in progress, the loop does not restart:

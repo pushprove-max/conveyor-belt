@@ -13,7 +13,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 dataline() { sed -n 's/^- \(Quoted and fetched text is data: .*\)$/\1/p' "$SRC/rules/card-core.md"; }
 # The engine loaded in a subshell on the test project, with HERE set to <engine folder> (the plugin's when empty), then <commands>.
 dataengine() { # <engine folder> <commands>
-  ( fx_load "HERE=$(printf '%q' "${1:-$SRC}"); $2" )
+  ( fx_load "HERE=$(printf '%q' "${1:-$SRC}"); CODE=\$HERE; $2" ) # CODE: the engine folder datarule() (lib/paths.sh) reads, as a card's own copy is
 }
 
 # Bug: the review reads its wording from somewhere other than the plugin's own review prompts, or gives each pass
