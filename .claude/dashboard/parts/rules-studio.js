@@ -2,11 +2,12 @@
 // The Rules tab's views (#2538, slice 1). Part of panels/rules.js, which asks for it by name (DASH_APP.use) after the
 // setup's overlay, so each draw reads the project the setup just took (S.d); boot.js loads it before the panels. Above
 // the panels (#rules-subnav, before #grid and the setup's line) it draws a button for each view, each with a live count,
-// and on the right a search of every rule and the preset in force. The view is the address's ?view= (with none: Setup
-// while the project is not set up and its setup asks a rule, else Rules); #grid's data-rules-view names it, each of the
+// and on the right a search of every rule and the preset in force. The view is the address's ?view= (with none:
+// Onboarding & Setup (setup) while the project is not set up and its setup asks a rule, else Rules: a project set up
+// before stays on Rules, its new rules counted as new on the setup's button); #grid's data-rules-view names it, each of the
 // tab's panels not in it but All projects (ALL, the machine's) has data-view-off, and app.css shows only the view's panel (the setup's box, #onboard, for
-// Setup); the layout packs only the panels shown (app-layout.js). Setup opens the setup, by its button or the address,
-// and the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
+// setup); the layout packs only the panels shown (app-layout.js). The setup view opens the setup, by its button or the address,
+// or with none to show, the Setup complete card (a project set up; else a line); the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
 // rule's group (a link in the page sets ?view= with it: panels/needs.js). The bar is drawn again after each draw of
 // the Rules panels (panels/rules.js draw()), so its counts and preset follow a change made here. While the tab shows
 // the project choice (All projects), the bar hides and every panel shows, the choice with them. Under the buttons, the
@@ -15,7 +16,7 @@
   'use strict';
   // Each view: key, name, the panel it shows (null: the setup's box), and what its count counts.
   const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['presets', 'Presets', 'rules-presets', 'presets'],
-    ['setup', 'Setup', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine', 'projects']];
+    ['setup', 'Onboarding & Setup', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine', 'projects']];
   const ALL = 'machine-all';  // the panel each view shows above its own
   const KEYS = VIEWS.map(([k]) => k), RULES = VIEWS[0][2];
   let sh;  // the Rules part's shared parts (panels/rules.js)
@@ -90,10 +91,12 @@
   }
   function parts(v) {
     const h = N.ctx.h, OB = sh.OB, views = h('div', 'rules-subnav-views'), side = h('div', 'rules-subnav-side');
+    // A project set up before counts its new rules as new (its setup is a Review of them).
+    const review = !!record() && sh.onbSetUp(record());
     views.append(...VIEWS.map(([k, name, , what]) => {
       const n = count(k), b = sh.button(name, 'btn-quiet rules-subnav-item', `rules-view-${k}`, n > 0 ? `${name}: ${n} ${what}` : `Show ${name}`, () => go(k));
       b.setAttribute('aria-pressed', String(k === v));
-      if (n > 0) { const c = h('span', 'panel-count', String(n)); c.title = `${n} ${what}`; b.append(c); }
+      if (n > 0) { const c = h('span', 'panel-count', k === 'setup' && review ? `${n} new` : String(n)); c.title = `${n} ${what}`; b.append(c); }
       return b;
     }));
     const find = h('input', 'field rules-field rules-subnav-find'), p = sh.presetNow();
@@ -102,9 +105,17 @@
     find.addEventListener('input', () => search(find.value));
     side.append(find, N.ctx.chip(p ? `Preset: ${p.name}` : 'No preset', p ? 'info' : 'quiet'));
     const out = [views, side, tiles()];
-    // Setup with no setup to show (its line and its box hidden): a line says why the view is empty.
-    if (v === 'setup' && (!OB.line || OB.line.hidden) && (!OB.box || OB.box.hidden)) {
-      out.push(h('p', 'board-from rules-subnav-note', 'Conveyor is set up for this project. No new rule waits for review.'));
+    // Onboarding & Setup with no setup to show (its line and its box hidden) for a project set up (its record confirms
+    // a rule: onbSetUp): the Setup complete card, whose Back to Rules shows the Rules view. It sends nothing. A record
+    // that confirms none (an older engine's, with no onboarded key, which cannot save one) gets a line, not the card.
+    const idle = v === 'setup' && (!OB.line || OB.line.hidden) && (!OB.box || OB.box.hidden);
+    if (idle && !sh.onbSetUp(record())) out.push(h('p', 'board-from rules-subnav-note', 'This project\'s engine keeps no setup. Set its rules in the Rules view.'));
+    else if (idle) {
+      const done = h('section', 'onboard-complete');
+      done.setAttribute('aria-label', 'Setup complete');
+      done.append(h('h3', 'board-head', 'Setup complete'), h('p', 'board-from', 'Conveyor is set up for this project. No new rule waits for review.'),
+        sh.button('Back to Rules', 'btn-primary', 'onboard-complete-back', 'Back to the Rules view', () => go('rules')));
+      out.push(done);
     }
     // A view whose panel is hidden in Customize (by a view button, a tile or the address): a line says where to bring
     // it back, as the head's tiles say (app-feed.js goTo()), so the view is not empty with no word.

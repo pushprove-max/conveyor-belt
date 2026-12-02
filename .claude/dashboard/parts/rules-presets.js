@@ -795,6 +795,6 @@
       LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl } = shared); SH = shared;
     [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]);
-    return { presetMarks, presetsPanel, presetNow };
+    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights };  // the setup's Step 0 cards show the chips too
   });
 })();

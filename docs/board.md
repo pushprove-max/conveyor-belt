@@ -658,13 +658,15 @@ is.
 
 ## Set up a new repository
 
-Until you set up a repository, the **Rules** tab opens on its **Setup** view, which shows the setup, and the tab's mark
-shows 1. In the other views of the tab, the line above the panels says that the project is not set up: click **Set up**
-on it to go back to the setup. No other
+Until you set up a repository, the **Rules** tab opens on its **Onboarding & Setup** view, which shows the setup, and
+the tab's mark shows 1. In the other views of the tab, the line above the panels says that the project is not set up:
+click **Set up** on it to go back to the setup. No other
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
 Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
-project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step. Each step is a group of
-the Rules tab, with the same name, the rules of that group and the same part headings:
+project. Its title is **Set up Conveyor for <owner/repo>**. A checklist on the left names each step, with a circle
+that becomes a tick when the step is done, and a bar of the rules set. The step you are on shows on the right. On a
+narrow window, the checklist is above the step. The first step is **Step 0: Starting preset or project**. Each other
+step is a group of the Rules tab, with the same name, the rules of that group and the same part headings:
 
 1. **Queue & intake**: Build issues, Never build, Wait for the issues it depends on, Follow-up depth, Your new issues start
    in, Collaborators' issues start in, Outside issues, Flaky-test issues start held, and Split large issues and its
@@ -688,11 +690,14 @@ as set, a rule that has a value other than its default shows its value now, and 
 review of new rules, the default is selected also when the rule has another value now. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
-**Start from a preset or a project**, at the top of the setup, lists **None: the defaults**, the other projects on
-this machine and each preset of the **Presets** panel. With no other project and no preset, it lists **None: the
-defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. The setup does not copy
+**Step 0: Starting preset or project** shows a card for **Factory defaults**, a card for each preset of the
+**Presets** panel, with what it does and chips of its main rules, and a card for each other project on this machine.
+A project's card says if the project is on the same build machine or on another one. The setup opens on Step 0 when
+there is a preset or another project to pick and no rule is set yet. Otherwise it opens on the first group, or on the
+step it showed last, and **Back** from the first group shows Step 0. Click a card to pick it. The checklist names the card picked. Step 0 saves nothing: **Next** shows the
+first group. Pick a preset, and each rule that the preset holds shows the preset's value. The setup does not copy
 a preset's Lanes, Card account, Review account or Release suite runs on: they belong to this project and its build
-machine. Each other rule shows the same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
+machine. Each other rule shows the same value as with **Factory defaults**. When the
 preset holds only one of **Skip Test step at 1 card at once** and **Run tests in the Test step only**, and the other has a value now that the
 engine does not accept with it, the other shows the value that it accepts: **Skip Test step at 1 card at once** Off, or **Run tests in the Test
 step only** Off. Pick a project, and each step shows
@@ -700,7 +705,7 @@ that project's values in place of the defaults. When that project's **Skip Test 
 the Test step only** is already On in this project, and the setup does not ask that rule, **Skip Test step at 1 card at once** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
-with it. A rule that the other project does not have shows the same value as with **None: the defaults**. A rule that has the same value in both
+with it. A rule that the other project does not have shows the same value as with **Factory defaults**. A rule that has the same value in both
 projects is set with no change. Never build labels are copied with the area prefix of this project. **Auto-pick models by card group**
 is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
 off for a suite machine shown from the project until it is saved. Card account, Review
@@ -709,8 +714,7 @@ another build machine, a line in the step says that these rules keep their defau
 The Judge's **May decline as a rare case** switches are not part of its default: a click on a selected switch turns
 that level off.
 A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** sets each rule
-of the step that is not set yet to the value shown: the value of the preset or the project picked under **Start from
-a preset or a project**, else its value now in the exception above, else its default, else its value now. A click
+of the step that is not set yet to the value shown: the value of the preset or the project picked on Step 0, else its value now in the exception above, else its default, else its value now. A click
 on the selected choice keeps the same value. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge pull request** at a preset's Pack's setting.
@@ -742,13 +746,19 @@ this repository yet**. Its **Set up** button shows the setup again and moves the
 
 **Finish** records the setup in the project's control record. The setup then goes, and the focus moves to the heading
 of the first panel. When a newer Conveyor has a
-rule that you did not set, the setup does not show by itself. A line on the Rules tab says **<n> new rules to review**. Its
-**Review** button shows the setup, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
-The Setup box changes only the rules it asks. A rule that you set before keeps its value, also when you pick a preset
-or a project under **Start from a preset or a project**. When the control record marks a rule as set while the setup
+rule that you did not set, the setup does not show by itself, and the Rules tab stays on the **Rules** view. The
+**Onboarding & Setup** button shows **<n> new**. A line on the Rules tab says **<n> new rules to review**. Its
+**Review** button, or the **Onboarding & Setup** button, shows the setup, titled **New rules for <owner/repo>**, with
+only the steps that hold the new rules. It opens on the first of these steps. Click **Back** to show Step 0.
+The setup changes only the rules it asks. A rule that you set before keeps its value, also when you pick a preset
+or a project on Step 0. When the control record marks a rule as set while the setup
 is open, for example after a setup on another page or `conveyor.sh control onboarded`, the setup stops asking that
 rule and keeps the step that it shows. The build machine refuses a change from the setup to a rule that
 is already set, and the setup shows its reason, such as **land-as is already set; the setup does not change it**.
+
+When all the rules are set, the **Onboarding & Setup** view shows a **Setup complete** card. Its **Back to Rules**
+button shows the Rules view. The card changes no rule. When the project's engine keeps no setup, a line says so in place
+of the card.
 
 On a phone, each rule's controls are below its name and help, and the steps wrap.
 
@@ -758,14 +768,15 @@ command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules
 
-Until you set up the project, the Rules tab opens on its **Setup** view
+Until you set up the project, the Rules tab opens on its **Onboarding & Setup** view
 ([Set up a new repository](#set-up-a-new-repository)).
 
-A bar at the top of the Rules tab shows one view at a time: **Rules**, **Presets**, **Setup**, **Model prices** and
-**Projects**. Each button shows a count: the rules that differ from the preset in force, the presets, the rules to
-review in the setup, the models with no price, and the projects. The view you choose stays in the address (`?view=`),
+A bar at the top of the Rules tab shows one view at a time: **Rules**, **Presets**, **Onboarding & Setup**, **Model
+prices** and **Projects**. Each button shows a count: the rules that differ from the preset in force, the presets, the
+rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects. The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
-opens the Rules panel if it is closed. **Setup** opens the setup, also when the project has new rules to review.
+opens the Rules panel if it is closed. **Onboarding & Setup** opens the setup, also when the project has new rules to
+review.
 **Set up later** and **Finish** show the Rules view. **Projects** opens **Projects and Foremen**. On the right of the
 bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
 when **Modified from preset** was on. This box and the search box in the Rules panel show the same text. The chip

@@ -61,7 +61,8 @@ test('Rules views: each button shows its view in #grid[data-rules-view] and ?vie
     assert.deepEqual(Array.from(bar(w).querySelectorAll('[aria-pressed="true"]'), (b) => b.dataset.act), [`rules-view-${k}`]);
     // All projects, the machine's own settings, stays above each view: a view that hid it hid the all-projects limit.
     assert.deepEqual(shownPanels(w), ['panel-machine-all'].concat(id ? [`panel-${id}`] : []), `${k}: only its panel and All projects are left in`);
-    if (k === 'setup') assert.equal(bar(w).querySelector('.rules-subnav-note').textContent, 'Conveyor is set up for this project. No new rule waits for review.');
+    // full()'s record has no onboarded key (an older engine): a line, not the Setup complete card.
+    if (k === 'setup') assert.equal(bar(w).querySelector('.rules-subnav-note').textContent, 'This project\'s engine keeps no setup. Set its rules in the Rules view.');
     if (k === 'projects') assert.equal(panel(w, 'machine').dataset.collapsed, 'false', 'the Projects view opens it');
   }
   viewBtn(w, 'projects').click();
@@ -167,7 +168,7 @@ test('Rules views: ?view=setup opens the review of new rules, as the Setup butto
   deliver(w, d);
   assert.equal(view(w), 'setup');
   assert.equal(w.document.getElementById('onboard').hidden, false, 'the setup is open');
-  assert.equal(bar(w).querySelector('.rules-subnav-note'), null, 'no line says the view is empty');
+  assert.equal(bar(w).querySelector('.onboard-complete'), null, 'no Setup complete card over the review');
 });
 
 // Bug: the search sat in the Rules panel only, so from another view a rule could not be found; typing here must show

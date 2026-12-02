@@ -4,7 +4,7 @@
 // pairs of a preset: dashboard-view.setup-b.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, settle, full, act, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, settle, full, act, cases, startFrom } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const box = (w) => w.document.getElementById('onboard');
@@ -19,9 +19,7 @@ async function presetLimits(here, preset) {
   r.repoUrl = 'https://github.com/example/sample-project';
   r.presets = { file: 'presets.json', unread: null, presets: [preset], skipped: [], here: null };
   deliver(w, d);
-  const sel = act(box(w), 'onboard-copy');
-  sel.value = `preset:${preset.id}`;
-  sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  startFrom(w, `preset:${preset.id}`);
   await settle();
   for (let i = 0; i < 6 && !/Limits/.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
     act(box(w), 'onboard-next').click();

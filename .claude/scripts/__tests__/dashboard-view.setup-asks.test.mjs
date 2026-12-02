@@ -5,7 +5,7 @@
 // sends: dashboard-view.onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, next, full, settle, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, next, full, settle, act, rulesP, cases, startFrom } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -40,7 +40,7 @@ const ROWS = (() => {
 })();
 const SETUP = { at: AT, rules: ROWS.filter((k) => !NEW.includes(k)) };
 const open = (w) => act(line(w), 'onboard-open').click();
-const from = (w, v) => { const s = act(box(w), 'onboard-copy'); s.value = v; s.dispatchEvent(new w.Event('change', { bubbles: true })); };
+const from = startFrom;
 // Next on each step, Finish on the last, until the setup shuts: the bodies sent.
 async function finish(w) {
   for (let i = 0; i < 10 && !box(w).hidden; i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }

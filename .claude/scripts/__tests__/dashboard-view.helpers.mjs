@@ -906,6 +906,18 @@ export const bcard = (w, n) => board(w).querySelector(`.bcard[data-issue="${n}"]
 export const column = (w, k) => board(w).querySelector(`.board-col[data-col="${k}"]`);
 export const inCol = (w, k) => Array.from(column(w, k).querySelectorAll('.bcard'), (c) => Number(c.dataset.issue));
 export const act = (el, a) => el.querySelector(`[data-act="${a}"]`);
+// The setup's Step 0 (Starting preset or project, parts/rules-setup.js): Back from the step shown up to Step 0, the
+// starter card of `from` pressed ('' Factory defaults, 'preset:<id>' a preset, else a project's name), then Next to
+// the first step. Step 0 sends nothing.
+export function startFrom(w, from) {
+  const box = w.document.getElementById('onboard'), at = () => box.querySelector('.onboard-start-step[aria-current="step"]');
+  for (let i = 0; i < 9 && !at(); i += 1) act(box, 'onboard-back').click();
+  assert.ok(at(), 'Back reaches Step 0');
+  const card = act(box, from === '' ? 'onboard-start-default' : from.startsWith('preset:') ? `onboard-start-preset-${from.slice(7)}` : `onboard-start-project-${from}`);
+  assert.ok(card, `Step 0 has a card for ${from || 'Factory defaults'}`);
+  card.click();
+  act(box, 'onboard-next').click();
+}
 export const note = (w) => board(w).querySelector('.board-note').textContent;
 // The host's answer to a control action: the control record as it now stands, and when the page's host had it
 // (X-Answered-At, whole seconds; `at` null for an answer with no time).

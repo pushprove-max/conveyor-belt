@@ -5,7 +5,7 @@
 // what each sends: dashboard-view.onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, next, settle, full, act, record, tabBtn, css, cases, pickProject } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, next, settle, full, act, record, tabBtn, css, cases, pickProject, startFrom } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const box = (w) => w.document.getElementById('onboard');
@@ -425,9 +425,11 @@ function startSnap({ presets = PRESETS, other = true } = {}) {
   return d;
 }
 const START = { query: '?tab=rules&project=sample' };
-const choice = (w) => act(box(w), 'onboard-copy');
-const options = (w) => Array.from(choice(w).options, (o) => [o.value, o.textContent]);
-const pick = (w, v) => { choice(w).value = v; choice(w).dispatchEvent(new w.Event('change', { bubbles: true })); };
+// Step 0's starter cards, each [its data-act, its name]; what the rail's Step 0 names as picked; a card picked (then
+// the first step shows: startFrom).
+const cards = (w) => Array.from(box(w).querySelectorAll('.onboard-starter'), (b) => [b.dataset.act, b.querySelector('.onboard-starter-name').textContent]);
+const startName = (w) => box(w).querySelector('.onboard-start-step').textContent.replace('0. Starting preset or project: ', '');
+const pick = startFrom;
 const pressedIn = (w, a) => { const b = act(box(w), a); return b ? b.getAttribute('aria-pressed') : null; };
 const buildWords = (w) => box(w).querySelector('.onboard-body .rules-row[data-rule="build"] .rules-key .board-from');
 // Each step's Next up to the last step (Finish, not pressed), look() called on each step first; what they sent.
@@ -443,35 +445,36 @@ async function nextAll(w, look = () => {}) {
   }
   throw new Error('the setup never reached Finish');
 }
-// The choice of a setup with no other project and the presets given: drawn, and None alone in it.
+// Step 0 of a setup with no other project and the presets given: the setup opens on its first step (nothing to pick),
+// and Back shows Step 0 with Factory defaults alone.
 function noneOnly(presets) {
   const w = boot(START);
   deliver(w, startSnap({ presets, other: false }));
   assert.ok(shown(w), `the setup is drawn (presets ${JSON.stringify(presets)})`);
-  assert.equal(box(w).querySelector('.onboard-copy').hidden, false, `the choice shows (presets ${JSON.stringify(presets)})`);
-  assert.deepEqual(options(w), [['', 'None: the defaults']], `None alone (presets ${JSON.stringify(presets)})`);
+  assert.match(box(w).querySelector('[aria-current="step"]').textContent, /^1\. /, `it opens on the first step (presets ${JSON.stringify(presets)})`);
+  act(box(w), 'onboard-back').click();
+  assert.deepEqual(cards(w), [['onboard-start-default', 'Factory defaults']], `Factory defaults alone (presets ${JSON.stringify(presets)})`);
 }
 
-// Bug it catches: the choice was "Copy from a project" and listed only the other projects, no preset. It is titled
-// "Start from a preset or a project" and lists None, each other project and each preset of presets.presets[]; an
-// entry with no id or no set object is not listed, and a preset with no name shows its id.
-test('Setup B: Start from a preset or a project lists None, each other project and each preset', () => {
+// Bug it catches: Step 0 listed only the other projects, no preset. It lists Factory defaults, each preset of
+// presets.presets[] and each other project; an entry with no id or no set object is not listed, and a preset with no
+// name shows its id.
+test('Setup B: Step 0 has a card for Factory defaults, each preset and each other project', () => {
   const w = boot(START);
   const odd = [null, { id: 7, set: {} }, { id: 'arr', set: [] }, { id: 'noset' }, { id: 'unnamed', name: '', set: {} }];
   deliver(w, startSnap({ presets: [...PRESETS, ...odd] }));
   assert.ok(shown(w), 'the setup is drawn');
-  assert.equal(box(w).querySelector('.onboard-copy .board-from').textContent, 'Start from a preset or a project');
-  assert.equal(choice(w).getAttribute('aria-label'), 'Start from a preset or a project');
-  assert.deepEqual(options(w), [['', 'None: the defaults'], ['widgetshop', 'widgetshop'], ['preset:careful', 'Careful'], ['preset:quick', 'Quick'],
-    ['preset:unnamed', 'unnamed']], 'None, the other project, then each well-formed preset');
-  assert.equal(choice(w).value, '', 'None is picked at first');
+  assert.equal(box(w).querySelector('.onboard-starters').getAttribute('aria-label'), 'Starting preset or project');
+  assert.deepEqual(cards(w), [['onboard-start-default', 'Factory defaults'], ['onboard-start-preset-careful', 'Careful'], ['onboard-start-preset-quick', 'Quick'],
+    ['onboard-start-preset-unnamed', 'unnamed'], ['onboard-start-project-widgetshop', 'widgetshop']], 'Factory defaults, each well-formed preset, then the other project');
+  assert.equal(startName(w), 'Factory defaults', 'Factory defaults is picked at first');
 });
 
-// Bug it catches: with no other project the choice was hidden; with an empty preset list it lists None alone, and shows.
-test('Setup B: with no other project and an empty preset list, the choice has None: the defaults only', () => noneOnly([]));
+// Bug it catches: with no other project Step 0 was not drawn; with an empty preset list it has Factory defaults alone.
+test('Setup B: with no other project and an empty preset list, Step 0 has Factory defaults only', () => noneOnly([]));
 
-// Bug it catches: an older Conveyor's snapshot has no presets key: the choice must not break, and lists None alone.
-test('Setup B: with no other project and no presets key, the choice has None: the defaults only', () => noneOnly(null));
+// Bug it catches: an older Conveyor's snapshot has no presets key: Step 0 must not break, and has Factory defaults alone.
+test('Setup B: with no other project and no presets key, Step 0 has Factory defaults only', () => noneOnly(null));
 
 // Bug it catches: a preset could not fill the setup: each row had to be set again by hand. Picking Careful shows,
 // in every step, each row it holds at its value (P3 off, Push on landing on, Land as Pull request, the Judge off,
@@ -481,12 +484,13 @@ test('Setup B: choosing a preset sets each row that the preset holds to the pres
   const w = boot(START);
   deliver(w, startSnap());
   await settle();
+  pick(w, '');
   assert.equal(pressedIn(w, 'rule-P3'), 'true', 'before the pick, P3 shows its default: on');
   w.posts.splice(0);
   pick(w, 'preset:careful');
   await settle();
   assert.deepEqual(w.posts, [], 'picking a preset saves nothing: only Next or a click confirms');
-  assert.equal(choice(w).value, 'preset:careful');
+  assert.equal(startName(w), 'Careful');
   const WANT = ['rule-P3', 'rule-P2', 'push-on', 'land-as-pr', 'judge-off', 'lint-on'], seen = {};
   let cap = null, words = null;
   const sends = await nextAll(w, () => {
@@ -533,13 +537,14 @@ test('Setup B: a preset gone from the list falls back to None; a project picked 
   assert.equal(pressedIn(w, 'rule-P3'), 'false', 'Careful: P3 off');
   next(w, startSnap({ presets: [PRESETS[1]] }));
   await settle();
-  assert.equal(choice(w).value, '', 'the choice is back on None');
-  assert.deepEqual(options(w).map(([v]) => v), ['', 'widgetshop', 'preset:quick'], 'Careful is no longer listed');
+  assert.equal(startName(w), 'Factory defaults', 'Step 0 is back on Factory defaults');
   assert.equal(pressedIn(w, 'rule-P3'), 'true', 'P3 shows its default again');
+  act(box(w), 'onboard-back').click();
+  assert.deepEqual(cards(w).map(([a]) => a), ['onboard-start-default', 'onboard-start-preset-quick', 'onboard-start-project-widgetshop'], 'Careful is no longer listed');
   pick(w, 'preset:quick');
   pick(w, 'widgetshop');
   await settle();
-  assert.equal(choice(w).value, 'widgetshop', 'the project is picked');
+  assert.equal(startName(w), 'widgetshop', 'the project is picked');
   assert.equal(buildWords(w).textContent, 'As in widgetshop: click a choice to change it', 'the rows come from the project, not Quick');
 });
 
