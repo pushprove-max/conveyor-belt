@@ -265,6 +265,20 @@ test('Needs you: a push that failed its check names the check, shows its failing
   assert.equal(item.querySelector('button[data-act="retry"]'), null, 'its card has landed: nothing to retry');
 });
 
+// Bug this guards: with the push's fix card landed (fix.state landed: the engine lists it while Auto-push landed cards
+// is off or Conveyor is stopped), Needs you still told the owner to land a fix that is on main, beside a Last push row
+// that says the fix landed.
+test('Needs you: a push that failed its check, with its fix card landed, sends the owner to Push now, not to land a fix', () => {
+  const w = boot();
+  const d = full();
+  d.panels.needs.data.cards.blocked.push({ repo: 'sample', card: 'c9-15', issue: 15, title: 'Pay page', since: '2026-11-14T08:00:00Z', push: true, check: 'typecheck-web',
+    fix: { card: 'c9-0', state: 'landed', needsYou: true },
+    reason: 'push blocked: typecheck-web failed after #15. Its fix card c9-0 landed, and the rule Push when a card lands is off: push main with Push now. Not pushed: #15' });
+  deliver(w, d);
+  const hint = panel(w, 'needs').querySelector('li[data-key="blocked:c9-15"] .hint').textContent;
+  assert.equal(hint, 'The fix for typecheck-web is on main: fix card c9-0 landed. Conveyor does not push it by itself while Auto-push landed cards is off or Conveyor is stopped. Use Push now.');
+});
+
 // Health with the Board checkout 3 commits ahead of origin/main, on one machine: its own project (the steered record,
 // belt) has a card landing to push, and the Board shows another project (sample).
 function ahead({ unpushed = [{ card: 'c4-9', issue: 9, since: '2026-11-14T07:00:00Z' }] } = {}) {

@@ -431,7 +431,7 @@ is.
   A landing conflict ("rebase onto main conflicts") has no Fix button. **Retry** already brings the kept patch onto
   main. If the issue's section of what customers or staff will see changed since the review, and the kept patch no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
-  reviews it again. A push that fails a check needs a fix on main first. A card that waits for your yes to a visible change has
+  reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
   **Approve** and **Decline**.
 - **The next step.** The line above the buttons tells you the step to take for that kind of block:
   - A review asked for changes again, the changed tests failed again, or the card's process ended without a result:

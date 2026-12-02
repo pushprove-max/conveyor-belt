@@ -1682,7 +1682,9 @@ snapshot() (
            + [($h.pushError.kind == "check") as $chk | ($h.pushError.fix | objects // null) as $fx
               | select($h.pushFails >= 2 or $chk) | select($chk and $fx != null and $fx.needsYou != true | not)
               | $h.unpushed as $u | $c[] | select(.card == $u[-1].card)
-              | {card, issue, title, reason: ((if $chk then "push blocked: \($h.pushError.check) failed after \($h.pushError | if .issue == 0 then .card else "#\(.issue)" end). A retry will fail too, so the push waits until a fix lands on main"
+              | {card, issue, title, reason: ((if $chk then "push blocked: \($h.pushError.check) failed after \($h.pushError | if .issue == 0 then .card else "#\(.issue)" end)"
+                   # A landed fix is on main: the push no longer waits for one (only for Push now or a loop to push it).
+                   + (if $fx.state == "landed" then "" else ". A retry will fail too, so the push waits until a fix lands on main" end)
                    + (if $fx == null then "" else (if $fx.card == null then ". Its fix card is not picked yet" elif $fx.state == "landed" then ". Its fix card \($fx.card) landed" else ". Its fix card \($fx.card) is \($fx.state)" end)
                      + (if $fx.state == "landed" and (($control // {}) | .rules.push? == false) then ", and the rule Push when a card lands is off: push main with Push now" elif $h.loop != true then ", and no loop is running to pick it or push main: start the loop"
                        elif $fx.state == "queued" and $h.state != "running" then ", and the loop is \($h.state), so it picks no card: resume the loop" else "" end) end)

@@ -397,7 +397,8 @@ NEEDS YOU
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
   its reason), `[ Hold ]` and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
   When the push failed a check, the line says to land a fix for that check on main first. Conveyor then pushes again
-  if Push on landing is on. If it is off, use `[ Push now ]`.
+  if Push on landing is on. If it is off, use `[ Push now ]`. When the fix card for that check has landed, the line
+  says the fix is on main and tells you to use `[ Push now ]`.
   A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
   pipeline change has `[ Queue ]` and `[ Close ]`.
 
