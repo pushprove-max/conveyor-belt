@@ -349,8 +349,8 @@ cardopen() {
   [ -z "$issue" ] || ! jq -e --arg t "$TYPE" 'any(.labels[]?; .name == $t)' <<<"$issue" >/dev/null || sf=$(speedfile "$issue") || sf=$(speedfile "$issue" "$OPTIMIZE") || sf=$(speedfile "$issue" "$REWRITE") || sf=$(speedfile "$issue" "$SPLIT") || sf=''
   # The visible-change gate before the build: seen, nyes, sect, ybase, heldto, vmode and yfile (visplan()).
   visplan
-  # A follow-up whose parent (or one up its chain) has the owner's yes (inherit()); one with no GitHub issue too (its stand-in's body opens as an issue's). With the rule off, the yes goes to the build brief alone (ib), held to by no gate or review: a host project's own rules can ask the session for an approval line, and a follow-up's body names only its parent (issue 1855).
-  if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
+  # shellcheck disable=SC2034 # SLICEP and SLICEJ: read by sliceget() (lib/paths.sh). A follow-up whose parent (or one up its chain) has the owner's yes (inherit()); one with no GitHub issue too (its stand-in's body opens as an issue's). With the rule off, the yes goes to the build brief alone (ib), held to by no gate or review: a host project's own rules can ask the session for an approval line, and a follow-up's body names only its parent (issue 1855). A slice's parent is read once (slicepre(), lib/paths.sh), for inherit() and the brief.
+  local SLICEP SLICEJ; slicepre "$issue"; if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
   # The issue's approved mockup beside the worktree (lib/mockup.sh), copied once, before the resume: resumeplan() holds a kept patch that would land with no review to the review of this copy, and a mockup stored after it reaches only the next card.
   mline=$(cardmockup "$wt" "$n" "$issue") || { block "$c" "$n" "$wt" "brief: $mline"; return; }
   # The resume of a retried card: how it takes up the kept patch of its issue's blocked cards.

@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# The brief is generated: the fixed header, the issue, the card's record, and the rulings naming the issue's areas,
+# The brief is generated: the fixed header, the issue (with a split slice's parent issue), the card's record, and the rulings naming the issue's areas,
 # from the ruling log the pack names (rulings.log; ~/ is the user's home); a pack that names none gives no rulings.
-# The brief's issue part, up to its card record (card() puts a main-red fix card's grown entry in its place).
-issuepart() { # <issue json>
-  jq -r '"# Issue #\(.number): \(.title)\n\n\(.body)\n\n# Card record"' <<<"$1"
+# The brief's issue part, up to its card record, with <parent> (parentbrief(), lib/paths.sh) after the body when given (card() puts a main-red fix card's grown entry in its place).
+issuepart() { # <issue json> [<parent>]
+  jq -r --arg p "${2:-}" '"# Issue #\(.number): \(.title)\n\n\(.body)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
 }
 brief() { # <card> <issue json> <header>
   local log
   packget rulings.log log || return 1
   [[ $log != "~/"* ]] || log=$HOME/${log#"~/"}
   printf 'Conveyor card %s. %s\n\n' "$1" "$3"
-  issuepart "$2" || return 1
+  issuepart "$2" "$(parentbrief "$2")" || return 1 # parentbrief(): a split slice's parent issue, inside the request (lib/paths.sh)
   stdb ask card "$1" || return 1
   [ -n "$log" ] || return 0
   printf '\n# Decision records for this area\n'

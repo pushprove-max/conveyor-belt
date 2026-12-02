@@ -452,6 +452,47 @@ fromtext() { # <issue number>
     && [ -n "$l" ] && printf '%s' "${FROMLINE/\%s/$l}"
   return 0
 }
+# The parent issue N of a slice of a split (its body opens "Follow-up of #N: slice ", lib/slices.sh, lib/grow.sh),
+# filed as an issue or as a card with no issue; nothing for any other issue. cardmockup() (lib/mockup.sh) and
+# parentbrief() and inherit() (lib/prompts.sh) call it.
+sliceparent() { # <issue json>
+  jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up of #([1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p'
+}
+# Parent issue <n> of a slice, held to one fact: a part gets only text the owner approved, of an issue Conveyor split.
+# The opening line of a part is only a claim, so <n> is read only when the records (a retried card's too, and the ended
+# list, endedrecs() in lib/records.sh, where the archive moves a split line while its parts still wait) hold a split
+# or grown line of #<n> that split it (its own card's change split for its size, too): a card picked it, so the owner wrote or released it. It is then read as a card is built
+# from an issue: ghissue() (lib/ghlimit.sh), then relbody() (lib/pick.sh), so an edit after the owner's release that
+# the owner did not make never reaches the part. Fails when it is no such issue, cannot be read or is refused. A card
+# reads its slice's parent once (slicepre(), in cardopen(), lib/card.sh, which keeps SLICEP and SLICEJ local):
+# inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
+sliceget() { # <parent number>
+  if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
+  local v; { endedrecs; stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" 'any(inputs | fromjson? | objects; (.step == "split" or .step == "grown") and .issue == $n and .result == "split")' >/dev/null 2>&1 \
+    && v=$(ghissue "$1" 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && printf '%s\n' "$v"
+}
+slicepre() { # <issue json>
+  local p; SLICEP=''; SLICEJ=''; p=$(sliceparent "$1"); [ -n "$p" ] || return 0
+  SLICEJ=$(sliceget "$p") || SLICEJ=''; SLICEP=$p
+}
+# The parent issue of a slice of a split, for the slice's brief (brief(), lib/session.sh, puts it in the issue part,
+# before `# Card record`: the build session and the reviewer read it as part of the request): its title and body as
+# sliceget() reads them, the body cut at PARENTMAX characters. The owner's rulings and Design in the parent reach every
+# part, one added after the split too. A parent that cannot be read is named as such, and the brief is still made.
+# Nothing for an issue that is no slice.
+PARENTMAX=12000
+parentbrief() { # <issue json>
+  local p j t b
+  p=$(sliceparent "$1"); [ -n "$p" ] || return 0
+  printf '## The parent issue #%s (as it is now)\n' "$p"
+  if ! j=$(sliceget "$p") || ! t=$(jq -er '.title | strings' <<<"$j" 2>/dev/null) \
+    || ! b=$(jq -er '.body // "" | strings' <<<"$j" 2>/dev/null); then
+    printf 'The parent issue #%s could not be read.\n' "$p"; return 0
+  fi
+  printf 'Its rulings and Design apply to this part. Where they and this part'"'"'s text differ, the owner'"'"'s latest ruling wins.\n\n'
+  printf '### #%s: %s\n\n%s\n' "$p" "$t" "${b:0:$PARENTMAX}"
+  [ ${#b} -le "$PARENTMAX" ] || printf '(cut: the rest is in #%s)\n' "$p"
+}
 # The core of the rules every build, fix, rebase and test-fix session is given: its flags load no CLAUDE.md
 # and no .claude/rules/, so this text is how a card knows them (cardrules() adds the pack's). A missing or empty file
 # blocks the card. Read from CODE, as the engine's other files are: a card's own copy is of the commit it runs.

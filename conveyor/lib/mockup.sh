@@ -14,7 +14,7 @@ cardmockup() { # <worktree> <issue number> <issue json>
   local n=$2
   rm -f "$1.mockup.html"
   [ "$n" != 0 ] && [ -f "$MOCKUPS/$n.html" ] \
-    || n=$(jq -r '.body // "" | split("\n")[0]' <<<"$3" 2>/dev/null | sed -nE 's/^Follow-up of #([1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p')
+    || n=$(sliceparent "$3") # lib/paths.sh
   [ -n "$n" ] && [ -f "$MOCKUPS/$n.html" ] || return 0
   cp "$MOCKUPS/$n.html" "$1.mockup.html" 2>/dev/null || { rm -f "$1.mockup.html"; echo "the engine could not copy the approved mockup $MOCKUPS/$n.html to $1.mockup.html"; return 1; }
   printf 'Mockup (the approved spec): %s.mockup.html. Compare the page you change with it.\n' "$1"

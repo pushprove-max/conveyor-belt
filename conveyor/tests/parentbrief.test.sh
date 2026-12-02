@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Engine cases: the brief of a slice of a split holds its parent issue as it is now (parentbrief(), lib/paths.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The stand-in issue of slice 1 of a split of #<parent>, a card with no GitHub issue, as splitcards() (lib/slices.sh)
+# writes it, to $STUB/slice.<parent>.json, and the split line of card c1 that split #<parent>, unless <nosplit>.
+slice_parentbrief() { # <parent> [nosplit]
+  mkdir -p "$ST" && { [ -n "${2:-}" ] || jq -cn --argjson p "$1" '{card: "c1", issue: $p, step: "split", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: ""}' >> "$ST/cards.jsonl"; } \
+    || fail "the split line of #$1 could not be written"
+  jq -cn --argjson p "$1" '{number: 0, title: "part of \($p)", labels: [], milestone: null,
+    body: "Follow-up of #\($p): slice 1 of 2. Conveyor card c1 split #\($p) under the rule Split large issues.\n\n## Done when\n- the part of \($p) is built"}' \
+    > "$STUB/slice.$1.json" || fail "the stand-in issue of the slice of #$1 could not be written"
+}
+# The brief brief() (lib/session.sh) makes for card c2 of the issue in $STUB/<file>, as cardopen() makes it, to
+# $T/$CASE/<file>.brief.
+brief_parentbrief() { # <file>
+  fx_in 'brief c2 "$(<"$STUB/'"$1"'")" HDR > "$T/$CASE/'"$1"'.brief"'
+  [ "$RC" = 0 ] || fail "brief() of $1 failed (exit $RC), so its card would block: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: a split part's brief held only the slice's own text, not its parent issue's, so the owner's ruling in the parent
+# never reached the part's build session or its reviewer, and three parts blocked asking for what it had ruled.
+# A follow-up that is not a slice ("Follow-up to #N") gets no parent text.
+t_parentruling() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "## Design\n- one reader\n\nOwner ruling: keep X"'))"
+  slice_parentbrief 5
+  jq -cn '{number: 0, title: "fu", labels: [], milestone: null, body: "Follow-up to #5 (Conveyor card c0-5). Its last review said NO-GO."}' > "$STUB/fu.json"
+  brief_parentbrief slice.5.json; brief_parentbrief fu.json
+  local b; b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *$'## The parent issue #5 (as it is now)\nIts rulings and Design apply to this part. Where they and this part\'s text differ, the owner\'s latest ruling wins.\n\n### #5: title 5\n\n## Design\n- one reader\n\nOwner ruling: keep X\n\n# Card record\n'* ]] \
+    || fail "the brief of slice 1 of #5 does not hold #5's ruling under the parent heading, inside the request (before # Card record): $b"
+  [[ $b == *'- the part of 5 is built'*'## The parent issue #5'* ]] || fail "the parent's text does not come after the slice's own text: $b"
+  ! grep -q 'The parent issue' "$T/$CASE/fu.json.brief" || fail "a follow-up that is no slice got a parent heading: $(cat "$T/$CASE/fu.json.brief")"
+}
+
+# Bug it catches (review of #2605): the parent was read on the claim of the part's opening line alone, so a part naming
+# #8, an open issue Conveyor never split (never picked: held, never released), got #8's text as its parent's ruling.
+t_parentunsplit() {
+  setup "$(jq -cs . <(issue 8 2026-01-01 | jq -c '.body = "Owner ruling: keep X"'))"
+  slice_parentbrief 8 nosplit
+  brief_parentbrief slice.8.json
+  local b; b=$(<"$T/$CASE/slice.8.json.brief")
+  [[ $b == *'The parent issue #8 could not be read.'* && $b != *'keep X'* ]] || fail "a part naming #8, which no split line splits, got #8's text: $b"
+}
+
+# Bug it catches (review of #2605): the archive moved the split line of #5 to the ended list while its part still
+# waited, and the part read only the live and retried records, so its brief said #5 could not be read.
+t_parentarchived() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep X"'))"
+  slice_parentbrief 5
+  fx_in 'mkdir -p "$ARCHIVE" && jq -cR "fromjson? | objects | select($ENDSEL)" "$ST/cards.jsonl" > "$ENDED" && : > "$ST/cards.jsonl" && ! stdb ask issue retried 5 -- issue cards 5 | grep -qF "\"step\":\"split\""'
+  [ "$RC" = 0 ] && grep -qF '"step":"split"' "$ST/archive/ended.jsonl" || fail "the split line of #5 was not moved from the live records to the ended list: $(cat "$T/$CASE/run.out")"
+  brief_parentbrief slice.5.json
+  local b; b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *$'## The parent issue #5 (as it is now)\nIts rulings'*'Owner ruling: keep X'* ]] || fail "a part whose parent's split line is in the ended list did not get #5's text: $b"
+}
+
+# Bug it catches (review of #2605): the part read its parent live from GitHub, so an edit made after the owner released
+# #5, which relbody() keeps out of the card's own issue, reached the part as the owner's ruling. The part gets the
+# released text; with that text not kept, it gets none, and the brief says the parent could not be read.
+t_parentreleased() {
+  local was=$'## Design\n\nOwner ruling: keep X'
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "## Design\n\nOwner ruling: drop X"'))"
+  jq -c --arg s "$(printf '%s' "$was" | p_sha256)" '.released["5"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
+    "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the released entry of #5 could not be written"
+  mkdir -p "$ST/released-bodies" && printf '%s' "$was" > "$ST/released-bodies/5.md" || fail "the released body of #5 could not be kept"
+  slice_parentbrief 5
+  brief_parentbrief slice.5.json
+  local b; b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *'Owner ruling: keep X'* && $b != *'drop X'* ]] || fail "the slice of #5, released as 'keep X' and edited to 'drop X' after, did not get the released text alone: $b"
+  rm -f "$ST/released-bodies/5.md"
+  brief_parentbrief slice.5.json
+  b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *'The parent issue #5 could not be read.'* && $b != *'keep X'* && $b != *'drop X'* ]] || fail "with the released text of #5 not kept, the slice's brief gave #5's text or did not say it could not be read: $b"
+}
+
+# Bug it catches (review of #2605): a card read its slice's parent twice, for inherit() and for the brief, and the second
+# read could fail after the first gave the ruling. card() runs the slice's card up to its build (cardbuild() here only
+# keeps the prompt), with each GitHub read of #5 counted: one read, and both the inherited yes and the brief have #5.
+t_parentonce() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep X\nVisible change approved: the owner, 2026-01-02"'))"
+  slice_parentbrief 5
+  fx_in 'tcadd "" "part of 5" "$(jq -r .body "$STUB/slice.5.json")" "" "Split part of #5" "[]" 5 > /dev/null
+    jq ".cards[0].card = \"cX\"" "$TACARDS" > "$TACARDS.new" && mv "$TACARDS.new" "$TACARDS" || exit 3
+    rm -f "$ISSUES"; gh() { [ "$1 $2 $3" != "issue view 5" ] || echo read >> "$T/$CASE/reads"; command gh "$@"; }
+    cardbuild() { printf "%s" "$sprompt" > "$T/$CASE/prompt"; printf "%s" "$inh" > "$T/$CASE/inh"; go=end; return 0; }
+    card cX 0'
+  [ "$(cat "$T/$CASE/reads" 2>/dev/null | wc -l | tr -d ' ')" = 1 ] || fail "card cX read #5 from GitHub $(cat "$T/$CASE/reads" 2>/dev/null | wc -l) times, not once (exit $RC): $(tail -n 20 "$T/$CASE/run.out")"
+  [ "$(jq -r .from "$T/$CASE/inh" 2>/dev/null)" = 5 ] || fail "card cX did not inherit the yes of #5: $(cat "$T/$CASE/inh" 2>/dev/null); $(tail -n 20 "$T/$CASE/run.out")"
+  grep -qxF 'Owner ruling: keep X' "$T/$CASE/prompt" || fail "the prompt of card cX does not hold the ruling of #5: $(cat "$T/$CASE/prompt" 2>/dev/null)"
+}
+
+# Bug it catches: a parent body over the limit made the brief grow without end, or was cut with no word of the rest.
+# At exactly 12000 characters the body is whole, with no cut line; at 12001 its last character is left out, with one.
+t_parentcut() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = ("a" * 11999) + "Z"') <(issue 6 2026-01-01 | jq -c '.body = ("a" * 12000) + "Q"'))"
+  slice_parentbrief 5; slice_parentbrief 6
+  brief_parentbrief slice.5.json; brief_parentbrief slice.6.json
+  local whole cut a; a=$(printf '%11999s' '' | tr ' ' a)
+  whole=$(<"$T/$CASE/slice.5.json.brief"); cut=$(<"$T/$CASE/slice.6.json.brief")
+  [[ $whole == *$'\n'"${a}Z"$'\n'* && $whole != *'(cut:'* ]] || fail "a parent body of 12000 characters was not held whole with no cut line: $(tail -c 300 <<<"$whole")"
+  # The line before the body is blank, so the kept line is exactly 12000 characters, no fewer.
+  [[ $cut == *$'\n'"${a}a"$'\n(cut: the rest is in #6)\n'* && $cut != *Q* ]] \
+    || fail "a parent body of 12001 characters was not cut at 12000 with the line (cut: the rest is in #6): $(tail -c 300 <<<"$cut")"
+}
+
+# Bug it catches: a parent that GitHub does not give (gh prints nothing for #9) blocked the card's brief, or the brief
+# said nothing of it.
+t_parentunread() {
+  setup "[]"
+  slice_parentbrief 9
+  brief_parentbrief slice.9.json
+  local b; b=$(<"$T/$CASE/slice.9.json.brief")
+  [[ $b == *$'## The parent issue #9 (as it is now)\nThe parent issue #9 could not be read.'* ]] || fail "the brief does not say the parent #9 could not be read: $b"
+  [[ $b == *'- the part of 9 is built'* && $b != *'Its rulings and Design'* ]] || fail "the brief of the slice of #9 lost its own text, or gave the rulings line with no parent: $b"
+}
