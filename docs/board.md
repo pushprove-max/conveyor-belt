@@ -1186,6 +1186,11 @@ PR" or "$20/card". It also shows the changes of the preset against the rules now
 and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
 place.
 
+A card of your preset also has **Delete**, and so has your preset on the right. A built-in preset has no **Delete**.
+The first click asks again and says how many projects use the preset. The second click deletes the preset. A click on
+**Delete** does not pick the card. When the preset is open on the right, it closes. The line above the list then says
+"deleted the preset <name>". The editor of your preset has its own **Delete**, which does the same.
+
 The preset that you picked is on the right. In a wide window, it stays in view while you scroll the cards. A table
 shows each rule that the preset changes, under the same 7 groups as the Rules tab, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the

@@ -546,3 +546,39 @@ test('Presets: Export, Export these rules and Import send the same preset action
   assert.deepEqual(await sent(w, () => file.dispatchEvent(new w.Event('change'))), [{ action: 'preset', args: ['import', TEXT], repo: 'sample' }]);
   assert.equal(pp(w).querySelector('.pre-detail .pre-title').textContent, 'New preset: From a file', 'the import is in the editor');
 });
+
+// Bug this guards (#2606): a preset of yours could be deleted only from its editor, and a built-in, which the host
+// never deletes, must offer no Delete on its card or its side.
+test('Presets: a preset of yours shows Delete on its card and its side, a built-in on neither', () => {
+  const w = open();
+  deliver(w, data());
+  const dels = (el) => Array.from(el.querySelectorAll('[data-act^="preset-delete"]'), (b) => [b.dataset.act, b.textContent]);
+  assert.deepEqual(dels(card(w, 'saved-0')), [['preset-delete-card-saved-0', 'Delete']], 'Delete on the card of yours');
+  assert.deepEqual(dels(card(w, 'built-0')), [], 'no Delete on a built-in card');
+  act(pp(w), 'preset-pick-saved-0').click();
+  assert.deepEqual(dels(pp(w).querySelector('.pre-detail')), [['preset-delete-side-saved-0', 'Delete']], 'Delete on the side of yours');
+  act(pp(w), 'preset-pick-built-0').click();
+  assert.equal(pp(w).querySelector('.pre-detail').dataset.preset, 'built-0');
+  assert.deepEqual(dels(pp(w).querySelector('.pre-detail')), [], 'no Delete on the side of a built-in');
+});
+
+// Bug this guards (#2606): a press on the card's Delete bubbled to the card and picked it, one click deleted, the
+// question did not say how many projects lose their preset, or the side still showed the deleted preset.
+test('Presets: two clicks on a card\'s Delete send preset delete, pick nothing, name the projects that use it and close it', async () => {
+  const w = open();
+  deliver(w, data({ preset: { id: 'saved-0', version: 1, at: iso(T0), set: SET, was: null } }));
+  const del = (id) => act(card(w, id), `preset-delete-card-${id}`), side = () => pp(w).querySelector('.pre-detail');
+  act(pp(w), 'preset-pick-built-0').click();
+  assert.deepEqual(await sent(w, () => del('saved-1').click()), [], 'the first click only asks');
+  assert.equal(del('saved-1').textContent, 'Click again to delete Release week: no project uses it');
+  assert.equal(side().dataset.preset, 'built-0', 'the first click picks no card');
+  assert.deepEqual(await sent(w, () => del('saved-1').click()), [{ action: 'preset', args: ['delete', 'saved-1'], repo: 'sample' }]);
+  assert.equal(side().dataset.preset, 'built-0', 'the second click picks no card');
+  assert.match(pp(w).querySelector('.pre-listbox .rules-last-what').textContent, /^Last change here: deleted the preset Release week/);
+  // Used here and on other-app: the question counts both, and the preset open closes once it is deleted.
+  act(pp(w), 'preset-pick-saved-0').click();
+  del('saved-0').click();
+  assert.equal(del('saved-0').textContent, 'Click again to delete Night shift: 2 projects use it');
+  assert.deepEqual(await sent(w, () => del('saved-0').click()), [{ action: 'preset', args: ['delete', 'saved-0'], repo: 'sample' }]);
+  assert.equal(side().dataset.empty, 'true', 'the deleted preset is no longer open');
+});

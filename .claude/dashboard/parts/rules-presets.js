@@ -9,10 +9,10 @@
 //   preset, and Save its rules as a preset, Export these rules, Import and New preset.
 // - The list, on the left: Find, All / Built-in / Saved, and a card for each preset (its kind, Active when in use here,
 //   what it does in full, up to 4 summary chips of its rules, its changes against the rules now, the projects that use
-//   it). A press on a card picks it.
+//   it, Delete on yours). A press on a card picks it; a press on its Delete does not.
 // - The preset picked, on the right (it stays in view on a wide screen as the cards scroll: app.css): each rule it
 //   would change, by group, its value now and with the preset, a box to skip it, Apply (Also apply to: each other
-//   project its own write and its own Undo), Edit or Duplicate to edit, Export and Copy the command, and Used by. A
+//   project its own write and its own Undo), Edit and Delete or Duplicate to edit, Export, Copy the command, Used by. A
 //   seat whose CLI the build machine lacks (fix and testFix too) and an account the host file does not list are kept:
 //   Apply leaves them as they are. The Lanes row names each lane with kinds that Apply drops.
 // - The preset editor, on the right in place of the preset picked: name, what it is for, and each rule with the
@@ -276,6 +276,10 @@
   // The name of the preset in force: its id when it is no longer in the list.
   const named = (f) => (f.p ? f.p.name : typeof f.field.id === 'string' && f.field.id ? f.field.id : 'the preset');
   const usedBy = (id) => projects().filter(([, rec]) => rec && rec.preset && rec.preset.id === id).map(([r]) => r);
+  // Delete of a preset of yours, on its card, its side and in the editor (at): a second click, asked with how many projects use it, sends it; it closes the preset if open.
+  const deleteBtn = (p, at) => { const n = usedBy(p.id).length, b = guarded(`preset-delete:${at}:${p.id}`, 'final', 'Delete', `Click again to delete ${p.name}: ${n ? `${plural(n, 'project uses', 'projects use')} it` : 'no project uses it'}`,
+    at === 'edit' ? 'preset-delete' : `preset-delete-${at}-${p.id}`, `Delete ${p.name}`, () => run([['preset', ['delete', p.id]]], sent(`deleted the preset ${p.name}`), () => { if (P.id === p.id) P.id = null; if (P.edit && P.edit.id === p.id) P.edit = null; }, null));
+    if (at === 'card') b.addEventListener('click', (ev) => ev.stopPropagation()); return b; };  // on a card, a press on it does not pick the card
 
   // ---- the changes: each is one `preset` action of the tab's run(), with Undo ----
   // Apply <p> to <repo>: every change of its preview but those skipped (and the kept ones, which the host keeps too),
@@ -482,7 +486,7 @@
     head.append(b, S.ctx.chip(kindOf(p), 'quiet'), ...(active ? [S.ctx.chip('Active', 'ok')] : []));
     hl.append(...highlights(p.set).map((t) => S.ctx.chip(t, 'quiet')));
     const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'); used.title = `Used by ${used.textContent}`;
-    foot.append(countChip(rec, p), h('span', 'board-label', 'Used by'), used);
+    foot.append(countChip(rec, p), h('span', 'board-label', 'Used by'), used, ...(p.builtin ? [] : [deleteBtn(p, 'card')]));
     card.append(head, window.DASH_APP.text.fill(h('p', 'pre-sum'), p.what || '', null, new Set(), 'notes'), hl, foot);
     return card;
   }
@@ -559,8 +563,8 @@
       l.append(cb, h('span', null, `Also apply to ${others.join(', ')}`));
       acts.append(l);
     }
-    acts.append(p.builtin ? button('Duplicate to edit', '', `preset-duplicate-${p.id}`, `Duplicate ${p.name} to edit it`, () => openEdit(p, { copy: true, from: p.id }))
-      : button('Edit', '', `preset-edit-${p.id}`, `Edit ${p.name}`, () => openEdit(p)),
+    acts.append(...(p.builtin ? [button('Duplicate to edit', '', `preset-duplicate-${p.id}`, `Duplicate ${p.name} to edit it`, () => openEdit(p, { copy: true, from: p.id }))]
+      : [button('Edit', '', `preset-edit-${p.id}`, `Edit ${p.name}`, () => openEdit(p)), deleteBtn(p, 'side')]),
     button('Export', 'btn-quiet', `preset-export-${p.id}`, `Export ${p.name}`, () => exportIt(p.id, p.name)),
     button('Copy the command', 'btn-quiet', 'preset-copy', 'Copy the preset apply command', () => {
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(cmd).catch(() => {});
@@ -738,11 +742,7 @@
   // The editor, on the right side of Presets in place of the preset picked (P.edit set).
   function editor() {
     const h = S.ctx.h, e = P.edit, src = e.from ? byId(e.from) : null, used = e.id ? usedBy(e.id) : [], main = [], top = h('div', 'pre-dhead');
-    top.append(h('h3', 'pre-title', `${e.id ? 'Edit preset' : 'New preset'}: ${e.name || 'no name'}`));
-    if (e.id) {
-      top.append(guarded(`preset-delete:${e.id}`, 'final', 'Delete', `Click again to delete ${e.name}`, 'preset-delete', `Delete ${e.name}`,
-        () => run([['preset', ['delete', e.id]]], sent(`deleted the preset ${e.name}`), () => { if (P.id === e.id) P.id = null; P.edit = null; }, null)));
-    }
+    top.append(h('h3', 'pre-title', `${e.id ? 'Edit preset' : 'New preset'}: ${e.name || 'no name'}`), ...(e.id ? [deleteBtn({ id: e.id, name: e.name }, 'edit')] : []));
     main.push(top);
     const form = h('div', 'pre-form'), field = (label, v, act, fn) => { const l = h('label'), i = h('input', 'field'); i.value = v; i.dataset.act = act; i.setAttribute('aria-label', label);
       i.addEventListener('input', () => fn(i.value)); l.append(h('span', 'board-label', label), i); return l; };
