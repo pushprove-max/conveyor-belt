@@ -174,6 +174,25 @@ t_slicesgrowncopyplan() {
     || fail "splitcheck c9 7, #100104 a copy of #100103 beside c8's two-slice plan and #100103 edited to list src/s2.sh, did not hold all three and name them as handed (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
+# As in t_slicesgrownnoplanpart (below), c7 is killed after it files #100102 (src/s1.sh), its start line holding no
+# plan, but the owner renames the file heading of #100102 before c8 starts, so it lists no file of the held #100101
+# (files []). Bug caught (review): c8 held #100102, then wrote a start line with an empty handed list, the record of
+# it was refused and c8 was blocked. c8 holds #100102, hands nothing and goes on.
+t_slicesgrownnoplanrenamed() {
+  grownagain "$(jq -c '.slices = [.slices[0] + {files: ["src/s1.sh"]}, .slices[0] + {title: "two", files: ["src/s2.sh"]}]' <<<"$GROWN")" \
+    'locked control hold 100101 > /dev/null || exit 8; killatfile 2; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh","src/s2.sh"]'
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    || fail "c7 was not killed after it filed #100102 and before its second slice (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -c 'if .card == "c7" and .step == "start" and .replaces then del(.slices) else . end' "$ST/cards.jsonl" > "$STUB/cards.noplan" \
+    && cp "$STUB/cards.noplan" "$ST/cards.jsonl" || fail "c7's plan could not be taken off its start line"
+  openonly
+  editfiled 100102 'sub("## The files of that change this slice builds again"; "## Files")'
+  fx_in 'splitcheck c8 7'
+  [ "$RC" = 0 ] && [ "$(st 'select(.card == "c8" and .handed) | .handed | @json')" = '' ] && [ "$(st 'select(.card == "c8" and .step == "blocked") | .card')" = '' ] \
+    && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && grep -qF 'held #100102: the records cannot show' "$T/$CASE/run.out" \
+    || fail "splitcheck c8 7, c7's start line holding no plan and the file heading of #100102 renamed, did not hold #100102 and go on with nothing handed (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
 # As in t_slicesgrownhandedpart, the owner held #100101 (src/s1.sh and src/s2.sh), and c7 is killed after it files
 # #100102 (src/s1.sh) and before the slice for src/s2.sh; c7's start line is as an engine wrote it before the plan of
 # its slices was recorded (replaces with no slices). Bug caught (review): with no plan, c8 named each file c7 named,

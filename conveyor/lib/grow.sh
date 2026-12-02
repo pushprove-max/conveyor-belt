@@ -143,6 +143,8 @@ growresume() { # <card> <issue>
   # it when the owner renamed that one's file heading (files []). A file of the closed slice counts as handed only when
   # a slice now held lists it: a slice filed later for that file closes that held one and takes its hold (growprior()).
   # Bug: each file the card named was handed, so the slice filed later for a file the stopped card never filed had no hold.
+  # When no held slice lists one (the owner renamed its file heading), nothing is handed and no start line is printed.
+  # Bug: an empty handed list was printed, the record of it was refused, and each next card of the issue was blocked.
   l=$(growopen "$2") && x=$(growshut "$2" "$l" "$g") && l=$(jq -c --argjson g "$g" --argjson c "$x" '[$g[].n] as $k | (map(select(.own and .by != null)) | group_by(.by) | map({key: .[0].by, value: (map(.n) + ($c[.[0].by] // []) | unique)}) | from_entries) as $r
       | map(. as $o | (first($g[].cards[] | select(.card == $o.by) | .plan // empty) // null) as $p | ($r[$o.by // ""] // []) as $s
       | if .own and $p != null and ($s | length) <= ($p | length) then .files = $p[$s | index($o.n)].files
@@ -160,7 +162,7 @@ growresume() { # <card> <issue>
     x=$(growafter "$2" "$(jq -c --argjson o "$o" 'map(select(any(.cards[]; .card == $o.by and any(.files[]; IN($o.files[])))))' <<<"$g")" "$(jq -c '[{files}]' <<<"$o")" "$(jq -c '[.n]' <<<"$o")") || { echo "${x:-the slices could not be read}"; return 1; }
   done < <(jq -c '.[] | select(.guess | not)' <<<"$l")
   jq -c --argjson l "$l" '{of: "file", handed: map(.cards as $c | [$l[] | select(.by as $b | any($c[]; .card == $b))] as $m | {n, files: [.files[] | . as $f | select(any($m[]; .by as $b | any(.files[]; . == $f) and any($c[]; .card == $b and any(.files[]; . == $f))))]}
-    | .files as $h | . + {to: [$m[] | .by as $b | select(.guess or any(.files[]; . as $f | IN($h[]) and any($c[]; .card == $b and any(.files[]; . == $f)))) | .n]} | select(.files != []))}' <<<"$g"
+    | .files as $h | . + {to: [$m[] | .by as $b | select(.guess or any(.files[]; . as $f | IN($h[]) and any($c[]; .card == $b and any(.files[]; . == $f)))) | .n]} | select(.files != []))} | select(.handed != [])' <<<"$g"
 }
 # The open slices (growopen()) that a card of <issue> other than <card> filed for its grown change, when that card
 # stopped before its grown line named them as filed (it has a start line of the filing, replaces, and no grown line
