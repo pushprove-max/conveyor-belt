@@ -310,9 +310,9 @@ t_spapply() {
   grep -qxF 'Set suiteAtOnce to 6 in the control record' <<<"$out" || fail "suite-plan apply did not say what it set: $out"
 }
 
-# The snapshot's tests.suitePlan as the snapshot reads it (spsnap()): [filed, before, landed].
+# The snapshot's tests.suitePlan as the snapshot reads it (spsnap()): [filed, before, landed], else [<jq>]'s fields.
 spsnapped() {
-  fx_in '. "$HERE/lib/testaction.sh" && . "$HERE/lib/suiteplan.sh" && spsnap | jq -c "[.filed, .before, .landed]"'
+  fx_in '. "$HERE/lib/testaction.sh" && . "$HERE/lib/suiteplan.sh" && spsnap | jq -c "'"${1:-[.filed, .before, .landed]}"'"'
   cat "$T/$CASE/run.out"
 }
 # Bugs caught: the Suite speed box could not show a plan's times before and after its cards: tests.suitePlan had no
@@ -342,6 +342,20 @@ t_spsnap() {
   printf 'c-sp-4\tnull\t%s\t2026-11-07T00:00:00Z\n' "$(printf 'ab%.0s' {1..20})" >> "$ST/landed.tsv"
   out=$(spsnapped)
   [ "${out##*,}" = '"2026-11-07T00:00:00Z"]' ] || fail "with card 4 in the landed list, the plan's landed time is not the later of its two filed cards': $out"
+  # Bug (F1 of #2067's review): card 4 retried as c-sp-4b, which landed and went to the archive: its picked line, the
+  # only one that names the entry c-sp-4, is in the ended list alone, and the landed list names c-sp-4b. It never landed.
+  # Bug (E1 of its fix's review): the picked and landed lines went to jq as one argument; an ended list of 12000 other
+  # cards' picked lines (over 1 MiB, past one argument's limit) stopped jq, and the snapshot had no plan at all.
+  mkdir -p "$ST/archive" && { jq -cn 'range(12000) | {card: "c-old-\(.)", issue: 0, step: "picked", entry: "c-old-\(.)", time: "2026-10-01T00:00:00Z", sha: "0123456789abcdef0123456789abcdef01234567"}'
+    jq -cn '{card: "c-sp-4b", issue: 0, step: "picked", entry: "c-sp-4", time: "2026-11-06T00:00:00Z"}'
+    jq -cn '{card: "c-sp-4b", issue: 0, step: "landed", time: "2026-11-08T00:00:00Z"}'; } > "$ST/archive/ended.jsonl" \
+    && printf 'c-sp-4b\t0\t%s\t2026-11-08T00:00:00Z\n' "$(printf 'ab%.0s' {1..20})" > "$ST/landed.tsv" || fail "the archived retry"
+  out=$(spsnapped)
+  [ "${out##*,}" = '"2026-11-08T00:00:00Z"]' ] || fail "card 4 retried as c-sp-4b, landed and archived (its picked line in the ended list only), the plan's landed time is not its: $out"
+  # Bug (F3 of #2067's review): the before run was read from before the test history's start (a run of another machine).
+  loop test-settings history-start 2026-11-02T00:00:00Z > /dev/null || fail "the test history's start could not be set"
+  out=$(spsnapped)
+  [ "$out" = '[{"2":"#100","4":"c-sp-4"},null,"2026-11-08T00:00:00Z"]' ] || fail "with the test history from 2026-11-02, the full-suite run of 2026-11-01 is still the plan's before: $out"
   rm -f "$ST/suiteruns.jsonl"; spplan
   out=$(spsnapped)
   [ "$out" = '[{},null,null]' ] || fail "a plan with no card filed and no full-suite run does not have none of each: $out"
@@ -382,4 +396,27 @@ t_spnow() {
   jq -cn '{time: "2026-11-13T00:00:00Z", how: "full", sha: "d", wall: 9, yieldSec: 4, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 2}}}' >> "$ST/suiteruns.jsonl"
   out=$(spnowed)
   [ "$(jq -c '.[0]' <<<"$out")" = '{"time":"2026-11-13T00:00:00Z","wall":9,"yieldSec":4,"cpu":2,"files":1}' ] || fail "the newest full run's yieldSec 4 is not on the run the box shows: $out"
+  # Bug (F3 of #2067's review): after Test history starts at was set past the last run (a new test machine), the box
+  # still showed that run, which the Tests table leaves out.
+  loop test-settings history-start 2026-11-14T00:00:00Z > /dev/null || fail "the test history's start could not be set"
+  out=$(spnowed)
+  [ "$(jq -c '.[0]' <<<"$out")" = null ] || fail "with the test history from 2026-11-14, the box still shows a run before it: $out"
+}
+
+# Bug (F2 of #2067's review): a release run started on commit A before the last filed card landed (commit B) ends
+# after the landing, and its end time (suiterec()'s) was taken for a run after the cards. The plan's after is the newest
+# timed run whose commit holds each card's landed commit; a newer run of the older commit A again does not replace it.
+t_spafter() {
+  setup '[]'; local out a b
+  a=$(git -C "$R" rev-parse HEAD) && git -C "$R" commit -q --allow-empty -m 'card 2 lands' && b=$(git -C "$R" rev-parse HEAD) || fail "main's commits"
+  spplan '{"2": "#100"}'
+  jq -cn --arg b "$b" '{card: "c-sp-2", issue: 100, step: "landed", sha: $b, time: "2026-11-05T00:00:00Z"}' >> "$ST/cards.jsonl"
+  jq -cn --arg a "$a" '{time: "2026-11-06T00:00:00Z", how: "release", sha: $a, wall: 100, files: {"a.test.sh": {result: "ok", sec: 90, cpu: 90}}}' > "$ST/suiteruns.jsonl"
+  out=$(spsnapped '[.landed, .after]')
+  [ "$out" = '["2026-11-05T00:00:00Z",null]' ] || fail "a release run of $a (before card 2's commit $b) that ended after card 2 landed is the plan's after: $out"
+  { jq -cn --arg b "$b" '{time: "2026-11-07T00:00:00Z", how: "full", sha: $b, wall: 50, files: {"a.test.sh": {result: "ok", sec: 40, cpu: 40}}}'
+    jq -cn --arg a "$a" '{time: "2026-11-08T00:00:00Z", how: "release", sha: $a, wall: 60, files: {"a.test.sh": {result: "ok", sec: 50, cpu: 50}}}'; } >> "$ST/suiteruns.jsonl"
+  out=$(spsnapped '[.landed, .after]')
+  [ "$out" = '["2026-11-05T00:00:00Z",{"time":"2026-11-07T00:00:00Z","wall":50,"cpu":40}]' ] \
+    || fail "with a full run of card 2's commit $b and a newer one of the older $a, the plan's after is not the run of $b: $out"
 }

@@ -148,7 +148,11 @@ test('Suite speed: the drawer\'s toggles and wave cards send only on Apply and F
   assert.equal(drawer().querySelector('.tests-speed-after').textContent, 'Its filed cards landed. The times after show once a full-suite run has run since.');
   next(w, withSuite({}, { suite: { ...SUITE, time: '2026-11-26T00:00:00Z', wall: 400, cpu: 1200 }, plan: { ...done, before: null } }));
   assert.equal(drawer().querySelector('.tests-speed-after').textContent, 'Its filed cards landed. No full-suite run was timed before the plan, so there are no times to compare.');
-  next(w, withSuite({}, { suite: { ...SUITE, time: '2026-11-26T00:00:00Z', wall: 400, cpu: 1200 }, plan: done }));
+  // Bug (F2 of #2067's review): a release run started before the last card landed ends after it, on an older commit;
+  // its end time was taken for a run of the cards. Only the plan's after (a run of a commit that holds them) counts.
+  next(w, withSuite({}, { suite: { ...SUITE, time: '2026-11-26T00:00:00Z', wall: 400, cpu: 1200 }, plan: { ...done, after: null } }));
+  assert.equal(drawer().querySelector('.tests-speed-after').textContent, 'Its filed cards landed. The times after show once a full-suite run has run since.');
+  next(w, withSuite({}, { plan: { ...done, after: { time: '2026-11-26T00:00:00Z', wall: 400, cpu: 1200 } } }));
   assert.equal(drawer().querySelector('.tests-speed-after').textContent, 'Full suite, before → after its cards: wall 15 min 0 s → 6 min 40 s · CPU 3000.0 → 1200.0 CPU s.');
   assert.equal(act(drawer(), 'suite-file').disabled, true, 'with every card filed, File is disabled');
 });

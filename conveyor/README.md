@@ -2511,13 +2511,15 @@ goes in `skipped`, with its line in the text and the reason. A `TOGGLE` line who
 is not kept as a card. A card whose text has no `## Done when` section with a `- <item>` line is not kept. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
 not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null. It
 also holds `filed` (the cards filed of it, below), `before` (`{time, wall, cpu}`: the newest full-suite run that ran
-every file at or before its start, or null with none) and `landed` (the time the last of its filed cards landed, once
+every file at or before its start, or null with none), `landed` (the time the last of its filed cards landed, once
 each has a landed line; a card retried after it was filed lands as the new card that picked its entry again; null
-until then, and with none filed). `tests.suiteNow` is what the Suite speed box shows now: `run` (the newest whole-suite
-run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took from start to end, `files` how many
-files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the
+until then, and with none filed) and `after` (`{time, wall, cpu}`: the newest full-suite run that ran every file on a
+commit that holds the landed commit of each filed card, or null). `tests.suiteNow` is what the Suite speed box shows
+now: `run` (the newest whole-suite run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took
+from start to end, `files` how many files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the
 CPU budget of a target) and `accelerators` (`testTmpfs`, `test.poolCommand` and `test.cache`, each `{value, on}`; null
-where it cannot be read).
+where it cannot be read). `before`, `after` and `run` count only the runs on or after the test history's start
+(`test-settings history-start`).
 
 `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of the plan `<id>`: all of them, or the
 card numbers you give. It files them in wave order, so a card is filed after each card that it needs, and the body of

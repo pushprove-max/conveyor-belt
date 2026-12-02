@@ -1568,13 +1568,14 @@ in groups by wave. Each card has a checkbox, the CPU seconds that it saves, and 
 text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). A
 card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
 only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
-wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one after the cards. The
-times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
+wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one that tested a commit
+with all the cards in it. A run that started before the last card landed does not count, even when it ended after it.
+The times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the
-card Test steps), the whole-suite run, the Fix failures and Fix the waiting drafts, the test rules, and the facts that
+card Test steps), the whole-suite run, the runs in the Suite speed box and its drawer, the Fix failures and Fix the waiting drafts, the test rules, and the facts that
 Judge gives the Tests model. It deletes nothing. Older runs stay on record,
 and an empty value counts every run again. A change is saved in the control record
 (`conveyor.sh test-settings history-start`). Use it after a change of machine or of test command, when the old runs no
