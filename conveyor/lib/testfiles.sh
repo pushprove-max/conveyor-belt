@@ -718,31 +718,31 @@ except SyntaxError as x: print(f"{sys.argv[1]}: line {x.lineno}: {x.msg}"); sys.
 #                                test.fileCommand its wrapped one, when it gives one
 #   history-start <time | clear> the control record's testsFrom (histstart()): a UTC time like 2026-11-21T00:00:00Z;
 #                                only the runs and failures on or after it count; clear: all of them count
+#   survey <off | weekly | monthly>, survey-hour <0 to 23>: test.survey (off saves false), test.surveyHour (lib/survey.sh)
 # A file with no setting left is taken out of test.files (packset()). record-times (no argument) runs the plan the snapshot's
 # health gives as timesPlan (Record test times: recordtimes(), lib/setup.sh).
-TESTSET_USAGE='usage: conveyor.sh test-settings slow-issues <true | false> | slow-mark <file> <reason> | slow-mark-clear <file> | cpu-time <file> | history-start <UTC time | clear> | record-times'
+TESTSET_USAGE='usage: conveyor.sh test-settings slow-issues <true | false> | slow-mark <file> <reason> | slow-mark-clear <file> | cpu-time <file> | history-start <UTC time | clear> | survey <off | weekly | monthly> | survey-hour <0 to 23> | record-times'
 testsettings() { # <what> [<file>] [<value>]
   local why='' r=${3:-} p
   case ${1:-}:$# in
-    slow-issues:2 | slow-mark:3 | slow-mark-clear:2 | cpu-time:2) ;;
+    slow-issues:2 | slow-mark:3 | slow-mark-clear:2 | cpu-time:2 | survey:2 | survey-hour:2) ;;
     history-start:2) locked control tests-from "$2" > /dev/null; return ;;
     *) echo "$TESTSET_USAGE" >&2; return 2 ;;
   esac
   case $1 in
     slow-issues) [[ $2 =~ ^(true|false)$ ]] || why="test.slowIssues is true or false, not \"$2\"" ;;
+    survey) [[ $2 =~ ^(off|weekly|monthly)$ ]] || why="the survey is off, weekly or monthly, not \"$2\"" ;;
+    survey-hour) [[ $2 =~ ^(1?[0-9]|2[0-3])$ ]] || why="test.surveyHour is an hour from 0 to 23, not \"$2\"" ;;
     slow-mark) r=${r#"${r%%[![:space:]]*}"}; r=${r%"${r##*[![:space:]]}"}  # the reason with no space at its ends
-      [[ $3 != *[$'\n\r']* ]] || why="the reason is one line"; [ -n "$r" ] || why="a file is marked slow on purpose only with a reason" ;;
+      [[ $3 != *[$'\n\r']* ]] || why="the reason is one line"; [ -n "$r" ] || why="a file is marked slow on purpose only with a reason"
+      { [ -n "$2" ] && [ "$(git -C "$MAIN" ls-files -- ":(literal)$2" 2>/dev/null)" = "$2" ]; } || why=${why:-"\"$2\" is not a file of main's checkout"} ;;
+    cpu-time) p=$(cpuplan) || p='{"why": "the pack cannot be read"}'
+      why=$(jq -r --arg f "$2" 'if .file == $f then empty elif .why then .why else "the test command runs \(.file), not \($f)" end' <<<"$p") ;;
   esac
-  case $1 in slow-mark)
-    { [ -n "$2" ] && [ "$(git -C "$MAIN" ls-files -- ":(literal)$2" 2>/dev/null)" = "$2" ]; } || why=${why:-"\"$2\" is not a file of main's checkout"} ;;
-  esac
-  if [ "$1" = cpu-time ]; then
-    p=$(cpuplan) || p='{"why": "the pack cannot be read"}'
-    why=$(jq -r --arg f "$2" 'if .file == $f then empty elif .why then .why else "the test command runs \(.file), not \($f)" end' <<<"$p")
-  fi
   [ -z "$why" ] || { echo "conveyor: test-settings $1: $why; nothing changed" >&2; return 1; }
   case $1 in
     slow-issues) packset --argjson v "$2" '.test.slowIssues = $v' ;;
+    survey) packset --arg v "$2" '.test.survey = (if $v == "off" then false else $v end)' ;; survey-hour) packset --argjson v "$2" '.test.surveyHour = $v' ;;
     slow-mark) packset --arg f "$2" --arg v "$r" '.test.files[$f].slowOnPurpose = $v' ;;
     slow-mark-clear) packset --arg f "$2" 'if .test.files[$f] == null then . else del(.test.files[$f].slowOnPurpose) end' ;;
     cpu-time) packset --arg c "$(jq -r '.command' <<<"$p")" --arg fc "$(jq -r '.fileCommand // ""' <<<"$p")" '.test.command = $c | if $fc == "" then . else .test.fileCommand = $fc end' ;;

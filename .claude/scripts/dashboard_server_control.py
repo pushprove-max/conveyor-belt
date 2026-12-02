@@ -361,15 +361,15 @@ PROVIDERS = frozenset({'claude', 'openai', 'opencode', 'antigravity', 'other'})
 
 
 def test_settings_ok(v):
-    """Whether args are one `conveyor.sh test-settings` command: slow-issues true|false, slow-mark <file> <reason: one
-    line>, slow-mark-clear <file>, cpu-time <file> (Record CPU time: the pack's test command changed, an admin's
-    alone), record-times (Record test times: the engine's plan run, an admin's alone) or history-start <UTC time like
-    2026-11-21T00:00:00Z | clear> (the control record's test history start)."""
+    """Whether args are one `conveyor.sh test-settings` command: slow-issues true|false, survey off|weekly|monthly,
+    survey-hour <0 to 23, no leading zero>, slow-mark <file> <reason: one line>, slow-mark-clear <file>, cpu-time <file>
+    (Record CPU time: the pack's test command changed, an admin's alone), record-times (Record test times: the engine's
+    plan run, an admin's alone) or history-start <UTC time like 2026-11-21T00:00:00Z | clear> (its history start)."""
     n, w = len(v), v[0] if v else None
     if n == 1 and w == 'record-times':
         return True
-    if n == 2 and w == 'slow-issues':
-        return v[1] in ('true', 'false')
+    if n == 2 and w in ('slow-issues', 'survey', 'survey-hour'):
+        return v[1] in {'slow-issues': ('true', 'false'), 'survey': ('off', 'weekly', 'monthly'), 'survey-hour': [str(h) for h in range(24)]}[w]
     if n == 3 and w == 'slow-mark':
         return TEST_FILE.fullmatch(v[1]) is not None and said_ok(v[2])
     if n == 2 and w in ('slow-mark-clear', 'cpu-time'):

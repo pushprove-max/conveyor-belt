@@ -1649,6 +1649,9 @@ checks its own value (a UTC time, or `clear`) and changes no pack. The Board sav
 - `test-settings history-start <UTC time | clear>`: the time, such as `2026-11-21T00:00:00Z`, from which the Tests
   snapshot, the test rules and the facts the Tests judge is given count runs, failed steps and flaky entries. Older
   ones are kept and not counted. `clear` counts every run again.
+- `test-settings survey <off | weekly | monthly>`: `test.survey`, the test-speed survey. `off` saves `false`.
+- `test-settings survey-hour <0 to 23>`: `test.surveyHour`, the hour in which the survey's issue is filed and its card
+  runs.
 
 A file with no setting left is removed from `test.files`. The next snapshot shows each change.
 

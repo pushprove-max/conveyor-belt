@@ -317,14 +317,19 @@ class Control(unittest.TestCase):
         # The Tests page's limits and a file's mark reach `conveyor.sh test-settings`, each argument one word.
         fresh_control()
         for b in (act('test-settings', 'slow-issues', 'true'), act('test-settings', 'slow-mark', 'conveyor/tests/e2e.test.sh', 'runs the whole loop'),
-                  act('test-settings', 'history-start', '2026-11-21T00:00:00Z'), act('test-settings', 'history-start', 'clear')):
+                  act('test-settings', 'history-start', '2026-11-21T00:00:00Z'), act('test-settings', 'history-start', 'clear'),
+                  act('test-settings', 'survey', 'off'), act('test-settings', 'survey', 'weekly'), act('test-settings', 'survey', 'monthly'),
+                  act('test-settings', 'survey-hour', '0'), act('test-settings', 'survey-hour', '23')):
             self.assertEqual(self.ctl(b), 200, f'test_settings_reach_conveyor: {b}')
         self.assertEqual(calls(), '\n'.join(f'CONVEYOR_MAIN={HM} test-settings {a}' for a in (
             'slow-issues true', 'slow-mark conveyor/tests/e2e.test.sh runs the whole loop', 'history-start 2026-11-21T00:00:00Z',
-            'history-start clear')), 'test_settings_reach_conveyor')
+            'history-start clear', 'survey off', 'survey weekly', 'survey monthly', 'survey-hour 0', 'survey-hour 23')), 'test_settings_reach_conveyor')
+        # Bug: the survey's settings had no shape here, so the Board could not save them; a bad hour or period is refused.
         self.refused([act('test-settings', *a.split()) for a in (
             'history-start yesterday', 'history-start 2026-11-21', 'history-start', 'file-budget a.test.sh 30', 'budget 8',
-            'file-budget-clear a.test.sh', 'slow-mark a.test.sh', 'slow-mark-clear -x.test.sh', 'slow-issues yes', 'slow-mark-clear /etc/x')]
+            'file-budget-clear a.test.sh', 'slow-mark a.test.sh', 'slow-mark-clear -x.test.sh', 'slow-issues yes', 'slow-mark-clear /etc/x',
+            'survey', 'survey daily', 'survey true', 'survey Weekly', 'survey weekly monthly', 'survey-hour', 'survey-hour 24',
+            'survey-hour -1', 'survey-hour 05', 'survey-hour 3.5', 'survey-hour x', 'survey-hour 1 2')]
             + [act('test-settings', 'slow-mark', 'a.test.sh', 'two\nlines')], 'test_settings_take_only_their_shapes')
         # The Rules tab's standing kinds reach `conveyor.sh auto standing <kind> on|off` (#715: review-retry too).
         self.runs(f'CONVEYOR_MAIN={HM} auto standing review-followup on', act('standing', 'review-followup', 'on'), 'standing_reaches_conveyor')

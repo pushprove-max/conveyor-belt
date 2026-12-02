@@ -338,7 +338,7 @@ Tests:
   its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).
   `mutate ask <test file>...` puts files at the front of that queue and starts no check (the Board's Mutation check).
 - `test-settings` saves a test setting in the pack: a "slow on purpose" mark,
-  whether slow files file issues, the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
+  whether slow files file issues, the test-speed survey and its hour, the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
 - `preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] |
   save <name> | export [<id>] | import <file> [--save] | delete <id>` works with the Rules presets that every project on the machine shares. An
   apply writes the preset's rules to this project in one write, and `preset undo` puts them back
