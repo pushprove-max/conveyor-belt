@@ -9,6 +9,9 @@ mkdir -p "$T/state" "$MAIN/.claude/rules"
 printf '%s\n' '{"id":"q-20261111-120000-1-abc123","source":"ask","question":"Ship?","answer":"Yes","pick":"recommended"}' \
   '{"id":"q-20261111-120001-1-def456","source":"ask","question":"Ship?","answer":"Yes","pick":"recommended","void":true}' > "$LOG"
 F=$MAIN/.claude/rules/deploys.md
+# The plugin copy must name the log as an install does: when a file the engine sources is missing from the copy,
+# conveyor.sh state-dir fails, no id is found, and each "passes" case below fails for that and not for the gate.
+check "the plugin copy names the decision log" "$LOG" "$(. "$PLUG/.claude/hooks/lib/rulings.sh" && rulings_log)"
 write() { jq -cn --arg f "$F" --arg c "$1" '{tool_name:"Write", tool_input:{file_path:$f, content:$c}}' | bash "$HOOK" >/dev/null 2>&1; echo $?; }
 
 check "a logged id passes" 0 "$(write 'Deploys wait for tests (ruling:q-20261111-120000-1-abc123).')"
