@@ -483,8 +483,11 @@ suites() {
             | . + (.counts // $p) | del(.counts) | if .main != null and $h != "" and .main != $h then .moved = true else . end' <<<"$r"); fi
     # A run whose end was written before its coverage map (relsuite(), commands/release-prep.sh) and that let the lock
     # go with the map's mark still on (killed while the map was made): the map no longer runs, and its state is the one its
-    # end holds (endState: refused when the suite's status could not be posted).
-    elif [ "$(jq -r '.coverage // ""' <<<"$r")" = running ] && ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; then
+    # end holds (endState: refused when the suite's status could not be posted). An endState with no mark is one an older
+    # engine left when it died after taking off the mark: this engine writes endState only with the mark on and takes off
+    # both at once, so no live run holds that shape, and its state is the end's too.
+    elif jq -e '.coverage == null and .endState != null' <<<"$r" > /dev/null \
+      || { [ "$(jq -r '.coverage // ""' <<<"$r")" = running ] && ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; }; then
       r=$(jq -c '.state = (.endState // .state) | del(.coverage, .endState)' <<<"$r")
     fi
   fi

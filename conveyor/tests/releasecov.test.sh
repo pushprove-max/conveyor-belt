@@ -161,6 +161,18 @@ t_relcovpostkilled() {
   grep -qF 'release-prep 1.1.0 is running, then release' <<<"$out" && [ "$(wc -l < "$STUB/runs")" = 1 ] \
     || fail "release-run took the killed run's refused prep as the suite's pass: $out; suite runs: $(cat "$STUB/runs" 2>&1)"
 }
+# Bug (follow-up of issue 1707): an older engine that died in the cleanup after it took off the map's mark (coverage)
+# but before it gave the end's state left an ended record passed with endState refused. The snapshot fixed the state
+# only with the mark on, so the Board showed the refused prep as Ready to release. The snapshot shows it refused.
+t_relcovoldleft() {
+  local O RUN
+  runsetup true
+  mkdir -p "${RUN%/*}" && jq -n --arg o "$O" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-29T09:00:00Z",
+    ended: "2026-11-29T10:00:00Z", state: "passed", suiteResult: "passed", endState: "refused", sha: $o,
+    mode: "serial", atOnce: 1, machine: {kind: "local"}, moved: false, done: 1, failed: 0, cases: [], reasons: []}' > "$RUN" || fail "the fixture could not be made"
+  [ "$(loop snapshot --fresh | jq -r '.suites[] | select(.kind == "release") | "\(.state) \(has("endState"))"')" = "refused false" ] \
+    || fail "the snapshot of an ended prep with endState refused and no coverage mark does not show it refused: $(loop snapshot --fresh | jq -c '.suites[] | select(.kind == "release")')"
+}
 # Bug (review of issue 1712): the skip went by the suite's raw result, so a suite that failed in the whole run and passed
 # once each failed case ran alone (judged flaky: the suite passes) still made no map. The failing case passes alone, the
 # suite passes, and the map is made.
