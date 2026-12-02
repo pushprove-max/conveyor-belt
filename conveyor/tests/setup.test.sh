@@ -549,3 +549,25 @@ t_setupgitspeedold() {
   grep -qxF "conveyor: wrote git's commit-graph of $m, which each worktree of it reads" "$T/$CASE/old" && [ -e "$g/objects/info/commit-graph" ] \
     || fail "gitspeed did not write the commit-graph with a git that refuses --changed-paths: $(cat "$T/$CASE/old")"
 }
+# Review follow-up of #2118. Bugs: fetch.writeCommitGraph, which gitspeed() turns on, writes a split commit-graph (a
+# commit-graph-chain, no commit-graph file); a gitgraph() that saw only the one file made setup write a second graph
+# and doctor warn. And setup set core.untrackedCache true on a file system where git's own test of it fails. With a
+# split commit-graph, core.untrackedCache unset and a git whose update-index --test-untracked-cache fails: gitspeed()
+# writes no commit-graph and leaves core.untrackedCache unset, and doctorgraph() says ok.
+t_setupgitspeedchain() {
+  local m=$T/$CASE/repo b=$T/$CASE/bin g rg out; rg=$(type -P git)
+  git init -q "$m" && git -C "$m" commit -q --allow-empty -m one && git -C "$m" config --local core.commitGraph true \
+    && git -C "$m" commit-graph write --reachable --split && g=$(git -C "$m" rev-parse --path-format=absolute --git-common-dir) \
+    && [ -e "$g/objects/info/commit-graphs/commit-graph-chain" ] && [ ! -e "$g/objects/info/commit-graph" ] && mkdir -p "$b" \
+    && printf '#!/bin/sh\nif [ "$3" = update-index ]; then exit 1; fi\nexec %q "$@"\n' "$rg" > "$b/git" && chmod +x "$b/git" \
+    || fail "the repository with a split commit-graph or the git whose untracked-cache test fails"
+  out=$( PATH=$b:$PATH; export MAIN=$m; . "$SRC/lib/setup.sh" || exit 9; gitspeed > "$T/$CASE/out" 2>&1 || exit 1; doctorgraph ) \
+    || fail "gitspeed or doctorgraph failed ($?) on $m: $(cat "$T/$CASE/out" 2>&1) $out"
+  ! grep -q 'wrote git.s commit-graph' "$T/$CASE/out" && [ ! -e "$g/objects/info/commit-graph" ] \
+    || fail "gitspeed on $m with a commit-graph-chain wrote a second commit-graph: $(cat "$T/$CASE/out")"
+  [ "$out" = "ok: git's commit-graph of $m, which git log, merge-base and rebase read" ] || fail "doctorgraph on $m with a commit-graph-chain did not say ok: $out"
+  git -C "$m" config --local --get core.untrackedCache >/dev/null; [ $? = 1 ] \
+    || fail "gitspeed on $m set core.untrackedCache when git's update-index --test-untracked-cache failed: $(git -C "$m" config --local core.untrackedCache) $(cat "$T/$CASE/out")"
+  grep -q 'core.preloadIndex' "$T/$CASE/out" && ! grep -q 'core.untrackedCache to true' "$T/$CASE/out" \
+    || fail "gitspeed on $m did not name the keys it set, or named core.untrackedCache: $(cat "$T/$CASE/out")"
+}
