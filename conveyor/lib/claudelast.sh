@@ -279,6 +279,55 @@ agypurge() { # <worktree>
   done < "$1.agyids"
   rm -f "$1.agyids"; return 0
 }
+# An OpenCode session (builder(), lib/session.sh) starts only with every guard in place, else it prints why and fails:
+# OpenCode 1.x, or 2.x with --standalone (ocmajor(), lib/paths.sh); its guard plugin (1.x OC_GUARD, 2.x the folder v2/
+# beside it), guard.sh and screen.mjs beside OC_GUARD; the card's settings file. Writes <worktree>.opencode.json, which
+# loads it; prints 1 or 2. The user's own OpenCode config (its MCP servers, plugins, skills, instructions) stays out of
+# the session: builder() gives it the config folder <worktree>.ochome (XDG_CONFIG_HOME), which links each entry of the
+# user's config folder but opencode, so the commands it runs still find their own config; the card's config denies
+# every skill (one in ~/.agents, which no setting hides), and carries the user's providers (provider, providers),
+# which its model may name. jq reads them from the user's files (JSON with comments and trailing commas, as OpenCode
+# reads it), never from its arguments, where another local user could read a key; a relative {file:<path>} in them is
+# made absolute from the folder of its file, as OpenCode resolves it; the file is written readable by its owner alone.
+ocready() { # <worktree>
+  local v p u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
+  # The text of JSON with comments, as plain JSON: // and /* */ comments outside strings, and a comma before } or ], dropped.
+  local jc='def jsonc: explode as $c | reduce range(0; $c | length) as $i ({o: [], s: 0, k: 0, l: -1};
+    $c[$i] as $x | $c[$i + 1] as $y
+    | if .k > 0 then .k -= 1
+      elif .s == 1 then .o += [$x] | .l = (.o | length) - 1 | .s = (if $x == 92 then 2 elif $x == 34 then 0 else 1 end)
+      elif .s == 2 then .o += [$x] | .s = 1
+      elif .s == 3 then if $x == 10 then .o += [10] | .s = 0 else . end
+      elif .s == 4 then if $x == 42 and $y == 47 then .s = 0 | .k = 1 else . end
+      elif $x == 47 and $y == 47 then .s = 3
+      elif $x == 47 and $y == 42 then .s = 4 | .k = 1
+      elif ($x == 125 or $x == 93) and .l >= 0 and .o[.l] == 44 then .o = .o[:.l] + .o[.l + 1:] + [$x] | .l = (.o | length) - 1
+      elif $x == 32 or $x == 9 or $x == 10 or $x == 13 then .o += [$x]
+      else .o += [$x] | .l = (.o | length) - 1 | .s = (if $x == 34 then 1 else 0 end) end) | .o | implode;
+    def rel($d): walk(if type == "string" then gsub("\\{file:(?<p>[^}/~][^}]*)\\}"; "{file:\($d)/\(.p)}") else . end);
+    reduce inputs as $l ({}; .[input_filename] += $l + "\n") as $t
+    | reduce ($t | keys_unsorted[]) as $f ({}; ($t[$f] | try (jsonc | fromjson) catch null) as $j
+      | if ($j | type) == "object" then . * ($j | {provider, providers} | with_entries(select(.value != null)) | rel($f | sub("/[^/]*$"; "")))
+        elif ($t[$f] | test("\"providers?\"")) then "the OpenCode user config \($f) names a provider and is not JSON (with comments) that holds one object: an OpenCode session reads no user config, so the engine carries its providers into the card'"'"'s config, and cannot read them; correct \($f)\n" | halt_error(1)
+        else . end)
+    | {"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false, permission: {skill: "deny"}} + .'
+  command -v opencode >/dev/null || { echo "opencode is not on PATH, for the OpenCode builder model"; return 1; }
+  v=$(ocmajor) || { echo "$v"; return 1; }
+  if [ "$v" = 1 ]; then p=$OC_GUARD; [ -f "$p" ]; else p=${OC_GUARD%/*}/v2; [ -f "$p/package.json" ] && [ -f "$p/server.mjs" ]; fi && [ -x "${OC_GUARD%/*}/guard.sh" ] \
+    || { echo "the OpenCode guard plugin $p (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+  [ -f "${OC_GUARD%/*}/screen.mjs" ] \
+    || { echo "screen.mjs, which the OpenCode guard plugin $p imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+  [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+  for f in "$u/opencode/config.json" "$u/opencode/opencode.json" "$u/opencode/opencode.jsonc"; do [ ! -f "$f" ] || fs+=("$f"); done # OpenCode's order: a later one wins
+  rm -f "$1.opencode.json"
+  j=$( (umask 077; jq -nR --arg p "file://$p" "$jc" "${fs[@]}" < /dev/null > "$1.opencode.json") 2>&1 ) \
+    || { rm -f "$1.opencode.json"; echo "${j:-the OpenCode config file $1.opencode.json could not be written}"; return 1; }
+  rm -rf "$1.ochome" && mkdir "$1.ochome" || { echo "the OpenCode config folder $1.ochome could not be made"; return 1; }
+  for f in "$u"/* "$u"/.[!.]* "$u"/..?*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue; [ "${f##*/}" = opencode ] || ln -s "$f" "$1.ochome/" || { echo "the OpenCode config folder $1.ochome could not link $f"; return 1; }
+  done
+  echo "$v"
+}
 # Deletes the card's OpenCode sessions that <worktree>.ocids names (ocidkeep()), as claudepurge() removes its Claude
 # transcripts, so that they do not pile up on the host: `opencode session delete <id>` for each line of OCIDRE's form
 # (any other is skipped), in the worktree (where the engine runs when it is gone), with no project config, no input
