@@ -8,7 +8,6 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 . "$SRC/lib/issueform.sh" || exit 1
 
 # The helpers are named if*: every case file is sourced into one shell, so a name another file uses would replace its.
@@ -142,19 +141,12 @@ t_issueformmaintest() {
   CONVEYOR_NOW=1800000000 loop main-test > "$T/$CASE/run.out" 2>&1
   ifform "main-test whose whole test failed in case one" '- The cases named above pass on main, and a test covers their cause.'
 }
-# The full test suite's fix card (lib/fulltest.sh): its body is made only inside the run, so the case runs it, with a
-# suite of one file that always fails, and ftland() and ftended() of fulltest.test.sh.
+# The full test suite's fix card (fullfix(), lib/fulltest.sh), given one confirmed case as fulljudge() gives it: a
+# Done-when line for the case.
 t_issueformfulltest() {
-  setup "[$(issue 7 2026-01-01)]"
-  tune '.test.full = ". \"$STUB/full-cmd\""'
-  cat > "$STUB/full-cmd" <<'EOF'
-log=$CONVEYOR_TEST_LOG/run.log; echo "== old.test"; echo "== old.test" >> "$log"
-echo "FAIL [old]: expected 1, got 2"; echo "-- FAIL old.test" >> "$log"; exit 1
-EOF
-  ftland
-  # ftended polls: `loop full-test push` returns once it has started the run in the background (lib/fulltest.sh).
-  loop full-test push > "$T/$CASE/run.out" 2>&1 || fail "push landed did not start: $(cat "$T/$CASE/run.out")"; ftended 1
-  ifform "the full test suite failing in old.test: old" '- The cases named above pass on main, and a test covers their cause.'
+  setup '[]'
+  fx_in 'jq -cn '\''{case: "old.test: old", line: "FAIL [old]: expected 1, got 2", runs: ["failed", "failed", "failed"], cause: "c"}'\'' > "$STUB/fix" && fullfix 0123456789abcdef "$STUB/fix"'
+  ifform "fullfix of the confirmed case old.test: old" '- old.test: old passes on main, and a test covers its cause.'
 }
 t_issueformhealsbatch() {
   setup '[]'

@@ -540,9 +540,11 @@ mapstop() { # <worktree> <why>
   rm -rf "$1.mapcov"; mapend "$2"
 }
 # The map a card's change in <worktree> is read against (testsel()), as {by, sources: {<source>: [<test file>]}, shared:
-# [<source>], age}: none (no output) with test.map off, or no made map. by is "map"; age is how many commits the made
+# [<source>], areas: {<test file>: <area>}, age}: none (no output) with test.map off, or no made map. by is "map"; age is how many commits the made
 # map is behind the worktree's HEAD (null for a map of the project's own). A source is shared when more than half the
-# mapped tests touch it (a setup, config or helper file most tests read): its change runs the whole suite. A map of the
+# mapped tests touch it (a setup, config or helper file most tests read): its change runs the whole suite. areas gives
+# each test file a map of lines of areas names the first area (in the map's order) that names it, and is {} for a map of
+# another kind (fullarea(), lib/fulltest.sh). A map of the
 # project's own is a JSON object {"<source>": ["<test file>", ...]}, or lines of areas as .conveyor/engine-areas.json
 # holds them: {"area": <name>, "file": <source>}, {"area": <name>, "test": <test file>} (a name with no / is the tracked
 # test file of that name), {"area": <name>, "tests": "all"} (every source of the area is shared), {"area": <name>,
@@ -580,9 +582,10 @@ mapread() { # <worktree> [<file> [<commit>]]
              elif ($l.why | type) == "string" then . else error("\($f): not a line of the map: \($l | tojson)") end)
          else error("\($f): not a line of the map: \($l | tojson)") end)
        | {sources: (reduce (.[] | .tests as $t | .files[] | [., $t]) as [$s, $t] ({}; .[$s] = ((.[$s] // []) + $t | unique)) | with_entries(select(.value != []))),
-          tests: ([.[].tests[]] | unique), all: [.[] | select(.all) | .files[]]} end)
+          tests: ([.[].tests[]] | unique), all: [.[] | select(.all) | .files[]],
+          areas: (reduce (to_entries[] | .key as $a | .value.tests[] | [., $a]) as [$t, $a] ({}; .[$t] //= $a))} end)
     | (.tests | length) as $n
-    | {by: "map", age: $age, sources: .sources, shared: (.all + [.sources | to_entries[] | select((.value | length) * 2 > $n) | .key] | unique)}' "$in" <<<"$mt" 2>&1) \
+    | {by: "map", age: $age, sources: .sources, areas: (.areas // {}), shared: (.all + [.sources | to_entries[] | select((.value | length) * 2 > $n) | .key] | unique)}' "$in" <<<"$mt" 2>&1) \
     || { out=${out#jq: error (at *): }; echo "${out:-$f: the test map cannot be read}"; return 1; }
   printf '%s\n' "$out"
 }

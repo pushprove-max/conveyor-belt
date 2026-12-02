@@ -1199,8 +1199,10 @@ the project's full test suite, the `test.full` of the pack (the project's settin
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
 it runs each failed case alone and judges it. Only an engine case or a case of a node test file runs by itself: a Python
 or other shell test file runs whole, and after a suite that timed out the whole suite runs. A case that passes alone
-goes on the flaky-test record. A case that fails alone each time, with a landed commit as its likely cause, becomes a
-P1 fix card. A case whose every failed run fails for the machine, the network or a missing program is declined, with
+goes on the flaky-test record. A case that fails alone each time, with a landed commit as its likely cause, is
+confirmed. The confirmed cases are grouped by the area of their test file, and each area gets a P1 fix issue for each
+10 of its cases. When the area already has an open issue from an earlier run, all its new cases go to that issue as
+comments, and no new issue is filed for that area. A case whose every failed run fails for the machine, the network or a missing program is declined, with
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes alone, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full

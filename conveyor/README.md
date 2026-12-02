@@ -2371,9 +2371,14 @@ does not make it skip the file in the next run alone. The verdicts:
   outside the code, recorded as declined with that reason.
 - confirmed as a code bug: it failed alone 3 of 3, no run's output has those words, and a landed commit plausibly
   caused it (the case is run alone once more at the commit origin has: when it passes there, the newest landed commit
-  that changed the case's file, else the newest landed commit). It gets a fix card, an issue at the pack's second
-  priority (P1) with the failure line, its runs alone and that commit. While the issue filed for the same case is open
-  it is reused, with a comment, never a second one.
+  that changed the case's file, else the newest landed commit). It gets a fix card. The confirmed cases of one run are
+  grouped by the area of their test file: the first area that the pack's `test.map` names the file in, when that map
+  is a file of lines of areas (as `.conveyor/engine-areas.json`) that the engine can read, else the area label from
+  the pack's `labels.areaPaths`, else `other`. Each area gets one issue for each 10 of its cases, at the pack's second priority
+  (P1), titled "Full test suite fails: <n> cases in <area> at <commit>". The issue lists each case with its failure
+  line, its runs alone and that commit, then has one Done-when line for each case. While an issue that the judge filed
+  for the same area is open, a later run adds all its new cases of that area to the newest such issue as comments, and
+  files no new issue for that area.
 - any other failure (it failed alone and also passed alone, it failed with words outside the code in some runs only,
   or it was already failing before the landed commits: it fails alone at origin's commit too, or no landed commit is
   unpushed) is not confirmed as a code bug, and no issue is filed.
