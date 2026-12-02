@@ -7,6 +7,7 @@
 {"outside": "conveyor/unit/"}
 {"outside": "conveyor/pylib/tests/"}
 {"outside": "conveyor/bench/swe_harness.test.py"}
+{"outside": "conveyor/tools/suiteaudit.test.py"}
 {"area": "core", "tests": "all"}
 {"area": "core", "file": "conveyor/conveyor.sh"}
 {"area": "core", "file": "conveyor/conveyor.slowest"}
@@ -1230,6 +1231,8 @@
 {"area": "testreport", "file": "conveyor/tools/mochatimes.cjs"}
 {"area": "uncovered", "test": "uncovered.test.sh"}
 {"area": "uncovered", "file": "conveyor/tools/uncovered.py"}
+{"area": "suiteaudit", "test": "suiteaudit.test.sh"}
+{"area": "suiteaudit", "file": "conveyor/tools/suiteaudit.py"}
 {"area": "testrun", "test": "uncovered.test.sh"}
 {"area": "testbrief", "test": "testbrief.test.sh"}
 {"area": "testbrief", "file": "conveyor/tools/testbrief.sh"}

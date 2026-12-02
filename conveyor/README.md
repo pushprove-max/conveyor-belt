@@ -1389,6 +1389,14 @@ test command (`test-settings record-times`, below). When no plan fits it, such a
 files a held card with no GitHub issue. The card names the test command and asks to change it so that it prints the
 times. Release the card when you agree.
 
+**The suite's facts.** `python3 conveyor/tools/suiteaudit.py [--target <minutes>] [--out <file>]`, run in the
+checkout, prints the facts of the whole test suite as JSON. It runs no test. The facts are the CPU seconds the
+machine has in the target time (default 10 minutes), the recorded CPU and clock seconds by runner and by folder, the
+20 slowest files and the cheapest file of one case of each runner. They also show the files that mostly wait, the
+test speed-ups that are off (`testTmpfs`, `test.poolCommand`, `test.cache`, `test.shellAccel`, `suiteAtOnce`) and the
+sleeps and process starts in each file. The suite is the project's test files, less the runners in `test.wholeCommands`.
+When a suite file has no recorded time, `fits` is `null` and `untimed` names the file.
+
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
 report files, from the repository root (no `path`: the command's own output). After each test run, Conveyor reads
