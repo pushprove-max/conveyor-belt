@@ -725,8 +725,8 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
 # left in <folder>/answer. Returns the CLI's exit (124: the timeout); when no CLI could be started, or a Claude seat sent back an
 # error or an empty answer, 1 (or its exit) with why on stdout (nothing else is printed there). With ASKSEAT=judge it runs on the
 # judge's seat, its own CLI and model (the split check, lib/slices.sh); ASKSEAT=reviewer, the reviewer's (doctor's check,
-# askcheck()). <a JSON schema> (its text) goes to a claude that takes --json-schema (claudedyn(), lib/control.sh): its answer is
-# then its structured_output, as JSON, when it gives one. Other CLIs, and a claude without the flag, are asked as with none.
+# askcheck()). <a JSON schema> (its text) goes to a claude that takes --json-schema (claudedyn(), lib/control.sh): its answer is then its structured_output, as JSON, when it gives one;
+# to a codex that takes --output-schema (codexcaps() schema), made strict (CXSTRICT), as <folder>/schema.json, its answer then that JSON. Other CLIs, and one without the flag, are asked as with none.
 askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> [<a JSON schema>]
   local d=$1 p=$5 s a agent model acct rc js=() so=false
   s=$(seat "${ASKSEAT:-builder}" "$4") && jqget "$s" agent agent model model && modelsallowed a \
@@ -737,11 +737,11 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
       (cd "$d" && proxyenv && cacheenv && acctrun "$acct" && exec timeout --kill-after=10 "$2" claude -p --model "$model" --effort "$3" --tools "" \
         --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_HL[@]}" "${js[@]}" <<<"$p" > "$d/raw" 2> "$d/err" 8>&- 9>&-); rc=$? ;;
     codex) model=$(codexmodel "$model") || { echo "$model"; return 1; }
-      # The model id a family name resolved to, for a caller that records the call by the model it ran on (pickcall()).
-      printf '%s\n' "$model" > "$d/model"
+      # The model id a family name resolved to, for a caller that records the call by the model it ran on (pickcall()); the schema, as the Codex can take it.
+      printf '%s\n' "$model" > "$d/model"; codexcaps; [ -z "${6:-}" ] || [[ " $CODEX_CAPS " != *" schema "* ]] || { jq -c "$CXSTRICT" <<<"$6" > "$d/schema.json" && js=(--output-schema "$d/schema.json"); } || { echo "the JSON schema could not be written for Codex"; return 1; }
       # --json: its events go to err, the usage of each turn among them (codexread.jq), for a caller that records the call (pickcall()).
       (cd "$d" && codexargs && exec timeout --kill-after=10 "$2" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$3\"" \
-        -c 'web_search="disabled"' -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
+        -c 'web_search="disabled"' "${js[@]}" -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
     opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
     # agy reads only, in the scratch folder (agyready readonly, lib/agy.sh).

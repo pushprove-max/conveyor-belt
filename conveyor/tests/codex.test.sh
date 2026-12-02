@@ -459,3 +459,61 @@ t_codexcompact() {
   fx_in 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings'
   compactcheck "judgecall <worktree> instructions findings, on Codex model x"
 }
+# The answers of a Codex judge with --output-schema: an accept with its cost, a decline with a null cost (the strict
+# form's optional field) and an outside one, with spaces to fold.
+CXDECISIONS='{"decisions":[{"n":1,"decision":"ACCEPT","effect":"harm","reason":"a real   bug","cost":"none"},{"n":2,"decision":"DECLINE","decline_kind":"claim wrong","reason":"the line is not there","cost":null},{"n":3,"decision":"OUTSIDE","effect":"cleanup","reason":"older code","cost":null}]}'
+# schemacheck <what ran> <path> <want>: the last codex call had --output-schema <path> (<want> yes) or no --output-schema (no).
+schemacheck() {
+  local a; a=$'\n'"$(cat "$STUB/mcp-args" 2>/dev/null)"$'\n'
+  if [ "$3" = yes ]; then [[ $a == *$'\n--output-schema\n'"$2"$'\n'* ]] || fail "$1 did not start codex with --output-schema $2: $(tr '\n' ' ' <<<"$a") $(cat "$T/$CASE/run.out")"
+  else [[ $a != *--output-schema* ]] || fail "$1 started codex with --output-schema: $(tr '\n' ' ' <<<"$a") $(cat "$T/$CASE/run.out")"; fi
+}
+# Bug (#2163): a Codex judge answered in free text that could drift, and findings were left undecided. On a Codex whose
+# exec --help lists --output-schema, the review's judge gets the judge's schema in the strict form Codex asks for (each
+# property required: else the API refuses it), from a file gone after the call, and its JSON answer becomes the exact
+# F<n> lines judged() reads; a plain-text answer stays as it is; a judge of another step (its own answer form) gets no
+# schema; a read of the same Codex an earlier engine kept, before it read --output-schema, is read again (bug: the
+# kept read would turn the schema off until Codex is updated). askmodel() gives a caller's schema the same way, and
+# none to a caller that gives none.
+t_codexjudgeschema() {
+  mcpsetup
+  local s=('#!/usr/bin/env bash' '[ "${1:-} ${2:-}" != "exec --help" ] || { echo "      --output-schema <FILE>"; exit 0; }'
+    'printf "%s\n" "$@" > "$STUB/mcp-args"; p=; for a in "$@"; do [ "$p" != --output-schema ] || cp "$a" "$STUB/schema-seen"; p=$a; done' 'exec "$STUB/codex" "$@"')
+  # stub: the shared stub's exec --help has no --output-schema, and it keeps no copy of the schema file it is given
+  printf '%s\n' "${s[@]}" > "$T/$CASE/bin/codex"
+  local w=$T/$CASE/cards/c7-7 j='CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings >/dev/null'
+  printf '%s' "$CXDECISIONS" > "$STUB/codex-answer"
+  fx_in 'printf "%s\n\n" "$(p_filekey "$(p_realpath "$(type -P codex)")")" > "${STATE%/*}/codexcaps" && git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && '"$j"
+  schemacheck "judgecall <worktree> instructions findings (a kept read of this codex with no caps2 in its key)" "$w.rv/judge.schema.json" yes
+  jq -e '[.. | objects | select(.properties | type == "object") | .required == (.properties | keys_unsorted)] | all and length == 4' "$STUB/schema-seen" >/dev/null \
+    && [ "$(jq -c '.properties.decisions.items.anyOf | map(.properties.cost.type)' "$STUB/schema-seen")" = '["string",["string","null"],["string","null"]]' ] \
+    || fail "judgecall on Codex gave a schema where an object does not require each of its properties, or an optional cost may not be null: $(cat "$STUB/schema-seen" 2>&1)"
+  [ ! -e "$w.rv" ] || fail "judgecall on Codex left its schema folder $w.rv: $(ls -A "$w.rv")"
+  [ "$(cat "$w.judge")" = $'F1 ACCEPT: harm: a real bug. Cost to every card: none\nF2 DECLINE: claim wrong: the line is not there\nF3 OUTSIDE: cleanup: older code' ] \
+    || fail "judgecall on Codex, answered $CXDECISIONS, did not write the F<n> lines judged() reads: $(cat "$w.judge" 2>&1)"
+  printf 'F1 ACCEPT: harm: in plain text\n' > "$STUB/codex-answer"; fx_in "$j"
+  [ "$(cat "$w.judge")" = 'F1 ACCEPT: harm: in plain text' ] && [ ! -e "$w.rv" ] \
+    || fail "judgecall on Codex with --output-schema, answered in plain text, did not keep the answer as it is, or left $w.rv: $(cat "$w.judge" 2>&1)"
+  fx_in "CALLSTEP=heals $j"; schemacheck "CALLSTEP=heals judgecall <worktree> instructions findings" '' no
+  echo '{"ok":1}' > "$STUB/codex-answer"; tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
+  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"integer\"}}}" && echo "dir=$d"'
+  local d; d=$(sed -n 's/^dir=//p' "$T/$CASE/run.out")
+  schemacheck 'askmodel <folder> 60 low "" question <a schema of an optional integer ok>' "$d/schema.json" yes
+  [ "$(jq -c '[.required, .properties.ok.type]' "$STUB/schema-seen")" = '[["ok"],["integer","null"]]' ] \
+    || fail "askmodel on Codex did not give the schema of an optional integer ok with ok required and null allowed: $(cat "$STUB/schema-seen" 2>&1)"
+  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question'; schemacheck 'askmodel <folder> 60 low "" question' '' no
+}
+# Bug (#2163): a Codex whose exec --help has no --output-schema refuses the option and would not start. Its judge and
+# askmodel() get none (askmodel() with a schema still asks), and its answer stays as it is, even one that reads as JSON.
+t_codexjudgeold() {
+  mcpsetup; local w=$T/$CASE/cards/c7-7
+  printf '%s' "$CXDECISIONS" > "$STUB/codex-answer"
+  fx_in 'git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings'
+  schemacheck 'judgecall <worktree> instructions findings, on a Codex with no --output-schema' '' no
+  [ "$(cat "$w.judge")" = "$CXDECISIONS" ] && [ ! -e "$w.rv" ] \
+    || fail "judgecall on a Codex with no --output-schema changed its answer, or made $w.rv: $(cat "$w.judge" 2>&1)"
+  tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
+  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question "{\"type\":\"object\"}" && cat "$d/answer"'
+  schemacheck 'askmodel <folder> 60 low "" question <a schema>, on a Codex with no --output-schema' '' no
+  grep -qF '"decisions"' "$T/$CASE/run.out" || fail "askmodel with a schema on a Codex with no --output-schema gave no answer: $(cat "$T/$CASE/run.out")"
+}

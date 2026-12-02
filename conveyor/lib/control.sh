@@ -922,17 +922,19 @@ codexargs() {
   codexpx "$b" "$k" && codexiso
 }
 # What the Codex on PATH can do, in CODEX_CAPS, words of: isolate (its exec has --ignore-user-config and
-# --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them). Read
+# --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them), schema
+# (its exec has --output-schema: judgecall(), lib/review.sh, and askmodel(), lib/pick.sh). Read
 # with exec --help, then features list on an empty CODEX_HOME (a config.toml that Codex cannot load makes features
 # list fail, and a session reads no such file), each within 60 s. A full read is kept, keyed on the file the codex on
-# PATH leads to (p_filekey of p_realpath), in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
-# (the key's line, then the answer's) for the sessions' subshells: a Codex updated in place is read again. A Codex that
+# PATH leads to (p_filekey of p_realpath) after the word caps2, in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
+# (the key's line, then the answer's) for the sessions' subshells: a Codex updated in place is read again, and so is a
+# read an engine kept before it read schema (its key has no caps2). A Codex that
 # is not there, or whose help cannot be read, can do none of it; such a read is not kept.
 CODEX_CAPS_K=() # the key, then the answer
 codexcaps() {
   local p k h f d c='' ok=1 a b s=${STATE:+${STATE%/*}/codexcaps}
   CODEX_CAPS=''; p=$(type -P codex) || return 0
-  k=$(p_filekey "$(p_realpath "$p")") || k=''
+  k=$(p_filekey "$(p_realpath "$p")") && k="caps2 $k" || k=''
   if [ -n "$k" ]; then
     [ "${#CODEX_CAPS_K[@]}" = 2 ] && [ "${CODEX_CAPS_K[0]}" = "$k" ] && { CODEX_CAPS=${CODEX_CAPS_K[1]}; return 0; }
     [ -n "$s" ] && { IFS= read -r a && IFS= read -r b; } 2>/dev/null < "$s" && [ "$a" = "$k" ] \
@@ -945,11 +947,20 @@ codexcaps() {
     d=$(mktemp -d) && { f=$(CODEX_HOME=$d timeout 60 codex features list 2>/dev/null) && ok=1; rm -rf "$d"; }
     c+=$(awk '($1 == "plugins" || $1 == "skill_search") && NF >= 2 && $2 != "removed" && !s[$1]++ { printf " %s", $1 }' <<<"$f")
   fi
+  ! grep -qE -- '(^|[[:space:]])--output-schema([[:space:],=]|$)' <<<"$h" || c+=' schema'
   CODEX_CAPS=$c
   [ -n "$k" ] && [ -n "$h" ] && [ -n "$ok" ] || return 0
   CODEX_CAPS_K=("$k" "$c")
   [ -z "$s" ] || { printf '%s\n%s\n' "$k" "$c" > "$s.$BASHPID" && mv -f -- "$s.$BASHPID" "$s"; } 2>/dev/null || rm -f -- "$s.$BASHPID"
 }
+# A JSON schema as Codex's --output-schema takes it (codexcaps() schema): Codex asks for OpenAI's strict structured
+# outputs, where each object lists all of its properties as required. Each property an object did not require is made
+# required, and one with a type may then be null too.
+# shellcheck disable=SC2034 # CXSTRICT is read by judgecall() in lib/review.sh and askmodel() in lib/pick.sh
+CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.required // []) as $r
+  | .properties |= with_entries(if (.key | IN($r[])) or (.value | type != "object" or (has("type") | not)) then .
+      else .value.type |= (if type == "array" then . - ["null"] + ["null"] else [., "null"] end) end)
+  | .required = (.properties | keys_unsorted) else . end)'
 # Appends to CODEX_PX what keeps a session apart from the host user's Codex setup: -c notify=[] (no notify hook of the
 # user's runs on a card's turns) on every Codex; and, on a Codex that can (codexcaps()), --ignore-user-config (no
 # $CODEX_HOME/config.toml: its MCP servers, plugins and provider; the login is still read from CODEX_HOME),
