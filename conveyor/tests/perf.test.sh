@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine cases: the host's load (`conveyor.sh perf --json`, lib/perf.sh and the p_host* helpers of lib/portable.sh),
-# from Linux /proc and /sys fixtures and from a macOS stood in for by stubs on PATH, and the ring of samples with its
-# tuning markers (`conveyor.sh perf --sample`). The run on this host is
+# from Linux /proc and /sys fixtures and from a macOS stood in for by stubs on PATH, the ring of samples with its
+# tuning markers (`conveyor.sh perf --sample`), and the readings of a range (`conveyor.sh perf --range <range> --json`):
+# the ring's trend, the AI CLIs' and the pipeline's, from fixtures of the records they read. The run on this host is
 # perfhost.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -17,7 +18,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # PATH.
 perffn() { # <os> <root> <command> [<argument>...]
   local os=$1 root=$2; shift 2
-  ( export P_OS=$os P_HOSTROOT=$root PATH=$T/$CASE/bin:$PATH; . "$SRC/lib/tuning.sh" && . "$SRC/lib/perf.sh" && "$@" )
+  ( export P_OS=$os P_HOSTROOT=$root PATH=$T/$CASE/bin:$PATH; . "$SRC/lib/tuning.sh" && . "$SRC/lib/testfiles.sh" && . "$SRC/lib/perf.sh" && "$@" )
 }
 # Writes <text> to the file <path>, making its folder.
 put() { mkdir -p "$(dirname "$1")" && printf '%b' "$2" > "$1"; } # <path> <text>
@@ -273,4 +274,234 @@ t_perfringlock() {
   out=$(cat "$f")
   jq -se 'length == 2 and .[0].t == 2 and .[1].ram == 12' <<<"$out" > /dev/null \
     || fail "a sample that waited for the lock while the ring was replaced: want the new ring and the sample, got $out"
+}
+
+# <command> [<argument>...] with the session file reader that the range's readers call (rollout(), lib/session.sh), and
+# the case's files in place of the state folder's readers: the card records ($T/$CASE/recs, recs()), the loop's
+# samples ($T/$CASE/samples, stdb ask samples) and a test-slot pool of 4 slots, 2 of them held; no busy processes. The
+# cards folder is $T/$CASE/cards, the state folder (its kept folder) $T/$CASE/state, Codex's home $T/$CASE/codex, and
+# $HOME (the hooks' fire log) $T/$CASE. In perffn's subshell.
+rangefix() {
+  export HERE=$SRC ST=$T/$CASE/state STATE=$T/$CASE/state/cards.jsonl CARDS=$T/$CASE/cards CODEX_HOME=$T/$CASE/codex HOME=$T/$CASE PERF_LOOK=0
+  . "$SRC/lib/session.sh" || return 1
+  recs() { cat "$T/$CASE/recs"; }; stdb() { cat "$T/$CASE/samples"; }
+  slot_pool() { export SLOT_N=4; }; slot_used() { echo 2; }; busy_table() { return 1; }
+  "$@"
+}
+# A UTC time, as the records write it, <seconds> ago.
+perfago() { jq -rn --argjson s "$((EPOCHSECONDS - $1))" '$s | todate'; } # <seconds>
+# perf_ai of <records> from <since>, with perf_streams' readings of the session outputs from <since> on.
+aiof() { perf_streams "$(jq -n --arg s "$1" '$s | fromdate')" > "$T/$CASE/streams" && perf_ai "$1" "$T/$CASE/streams" < "$2"; } # <since> <records>
+
+# Bugs: the trend of a range took samples from outside it (older, or after now), or took a tuning marker, a cut line or
+# a line with no number t for a sample; a point was not the mean of its step's samples, or kept a reading that is not a
+# number, or said a step with one throttled sample was not throttled; a range's step was not 60 s (5m, 1h), 15 min
+# (24h) or 1 h (7d), so its samples were rolled up in the wrong points; a range other than those four was taken; a ring
+# that is not there failed.
+t_perftrend() {
+  local f=$T/$CASE/perf.jsonl n=1800000000 r rs out want
+  printf '%s\n' "{\"t\":$((n - 700000)),\"usr\":70}" "{\"t\":$((n - 90000)),\"usr\":60}" "{\"t\":$((n - 4000)),\"usr\":50}" \
+    "{\"t\":$((n - 70)),\"usr\":40,\"sys\":\"x\"}" "{\"t\":$((n - 20)),\"usr\":30,\"thr\":true}" "{\"t\":$((n - 15)),\"tuning\":\"123\"}" \
+    "{\"t\":$((n - 10)),\"usr\":10,\"thr\":false,\"ram\":12}" '{"t":"x","usr":1}' '{"t":17999' "{\"t\":$((n + 100)),\"usr\":99}" > "$f"
+  for r in 5m 1h 24h 7d; do
+    rs=$(perffn Linux "$T/$CASE" perf_range "$r") || fail "perf_range $r failed"
+    out=$(perffn Linux "$T/$CASE" perf_trend "$f" $((n - ${rs% *})) "$n" "${rs#* }" 2>&1)
+    want=$(jq -cn --argjson n "$n" --arg r "$r" '{"5m": 60, "1h": 60, "24h": 900, "7d": 3600}[$r] as $k
+      | {"5m": [], "1h": [], "24h": [{t: ($n - 4500), n: 1, usr: 50}], "7d": [{t: ($n - 90000), n: 1, usr: 60}, {t: ($n - 7200), n: 1, usr: 50}]}[$r] as $old
+      | {stepSec: $k, tuning: [{t: ($n - 15), tuning: "123"}], points: ($old
+         + if $k == 60 then [{t: ($n - 120), n: 1, usr: 40}, {t: ($n - 60), n: 2, usr: 20, thr: true, ram: 12}]
+           else [{t: ($n - $k), n: 3, usr: 26.7, thr: true, ram: 12}] end)}')
+    jq -e --argjson w "$want" '. == $w' <<<"$out" > /dev/null || fail "the trend of $r ($rs): want $want, got $out"
+  done
+  out=$(perffn Linux "$T/$CASE" perf_trend "$T/$CASE/none" 0 "$n" 60 2>&1)
+  [ "$out" = '{"stepSec":60,"points":[],"tuning":[]}' ] || fail "the trend of a ring that is not there: want no points, got $out"
+  for r in 2h ''; do
+    out=$(perffn Linux "$T/$CASE" perf_range "$r" 2>&1) && fail "perf_range '$r' did not fail: $out"
+    grep -q "the range '$r' is not one of 5m, 1h, 24h, 7d" <<<"$out" || fail "perf_range '$r' does not name the ranges: $out"
+  done
+}
+
+# Bugs: the AI CLIs' readings took a subagent's events for the main session's (its answer's time to first token and its
+# context), or a second event of one answer for a new answer; the first answer of a session (to the request it starts
+# with, at its init's written_at) was not timed; a timestamp with no fraction of a second was not read; a 500 was
+# counted with the 429 and 529 retries, or a manual compaction with the automatic ones; Codex's readings were not read
+# from the session file that Codex keeps, or read as 0 compactions when it is gone; a session output written before the
+# range, or one that is no Claude or Codex stream, was read; the events before the range of an output written in it
+# were read (Claude's request, answer, retry and compaction at 09:00, Codex's turn and token count at 09:00 in a kept
+# session file); a failed review that Conveyor keeps ($ST/kept/<card>, with its session file and err) was not read, or
+# a copy of an output kept there was read twice; Codex's last refusal of a session (its 529 turn.failed, with no try
+# after it) was counted as a retry, or a refusal Codex said on stderr alone was not counted when another try of the
+# card followed; the tokens a second and the cache hits took a line from before the range, a line of no session, or
+# Claude's time with tools for time with the model; a CLI with no readings was not left out.
+t_perfai() {
+  local c=$T/$CASE/cards k=$T/$CASE/state/kept rec=$T/$CASE/recs out want
+  put "$c/c1-p-1.out" '{"type":"system","subtype":"init","session_id":"s1","written_at":"2026-12-01T09:00:00.000Z"}
+{"type":"assistant","timestamp":"2026-12-01T09:00:30.000Z","parent_tool_use_id":null,"message":{"id":"m0","usage":{"input_tokens":99999}}}
+{"type":"system","subtype":"api_retry","attempt":1,"error_status":529,"written_at":"2026-12-01T09:00:31.000Z"}
+{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"},"written_at":"2026-12-01T09:00:32.000Z"}
+{"type":"assistant","timestamp":"2026-12-01T10:00:01.000Z","parent_tool_use_id":null,"message":{"id":"m1","usage":{"input_tokens":10,"cache_read_input_tokens":1000,"cache_creation_input_tokens":90}}}
+{"type":"user","timestamp":"2026-12-01T10:00:02.000Z","parent_tool_use_id":null}
+{"type":"assistant","timestamp":"2026-12-01T10:00:03.500Z","parent_tool_use_id":null,"message":{"id":"m2","usage":{"input_tokens":0,"cache_read_input_tokens":2000,"cache_creation_input_tokens":0}}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:04.000Z","parent_tool_use_id":null,"message":{"id":"m2"}}
+{"type":"system","subtype":"api_retry","attempt":1,"error_status":429}
+{"type":"system","subtype":"api_retry","attempt":2,"error_status":429}
+{"type":"system","subtype":"api_retry","attempt":1,"error_status":529}
+{"type":"system","subtype":"api_retry","attempt":1,"error_status":500}
+{"type":"user","timestamp":"2026-12-01T10:00:05.000Z","parent_tool_use_id":"toolu_1"}
+{"type":"user","timestamp":"2026-12-01T10:00:06.000Z","parent_tool_use_id":null}
+{"type":"assistant","timestamp":"2026-12-01T10:00:09.000Z","parent_tool_use_id":"toolu_1","message":{"id":"m3","usage":{"input_tokens":9999}}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:08.500Z","parent_tool_use_id":null,"message":{"id":"m4"}}
+{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":150000}}
+{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}
+not json\n'
+  put "$c/c2-p-2.judge.events" '{"type":"system","subtype":"init","written_at":"2026-12-01T10:59:59Z"}
+{"type":"assistant","timestamp":"2026-12-01T11:00:00.500Z","message":{"usage":{"input_tokens":4000}}}\n'
+  mkdir -p "$k/c1-p-1" && cp "$c/c1-p-1.out" "$k/c1-p-1/c1-p-1.build.out"
+  put "$k/c3-p-3/c3-p-3.review.events" '{"type":"thread.started","thread_id":"t-kept"}\n{"type":"turn.started"}\n'
+  put "$k/c3-p-3/c3-p-3.review.err" 'reading prompt\nERROR: unexpected status 429 Too Many Requests: slow down\n'
+  put "$k/c3-p-3/c3-p-3.review.session" '{"timestamp":"2026-12-01T09:00:00Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-01T09:00:10Z","type":"response_item","payload":{"type":"reasoning"}}
+{"timestamp":"2026-12-01T09:00:11Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":99999}}}}
+{"timestamp":"2026-12-01T10:20:00Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-01T10:20:02Z","type":"response_item","payload":{"type":"reasoning"}}
+{"timestamp":"2026-12-01T10:20:03Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":9000}}}}\n'
+  touch -d "@$((EPOCHSECONDS - 600))" "$k/c3-p-3/c3-p-3.review.events"
+  put "$c/c3-p-3.events" '{"type":"thread.started","thread_id":"t-abc"}
+{"type":"error","message":"Reconnecting... 1/5 (unexpected status 429 Too Many Requests: slow down)"}
+{"type":"error","message":"Reconnecting... 2/5 (unexpected status 500 Internal Server Error)"}
+{"type":"turn.failed","error":{"message":"API Error: 529 overloaded"}}\n'
+  put "$T/$CASE/codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-t-abc.jsonl" '{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"t-abc"}}
+{"timestamp":"2026-12-01T10:00:00.100Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-01T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"developer"}}
+{"timestamp":"2026-12-01T10:00:03.000Z","type":"response_item","payload":{"type":"reasoning"}}
+{"timestamp":"2026-12-01T10:00:04.000Z","type":"response_item","payload":{"type":"function_call"}}
+{"timestamp":"2026-12-01T10:00:04.100Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":5000}}}}
+{"timestamp":"2026-12-01T10:00:05.000Z","type":"response_item","payload":{"type":"function_call_output"}}
+{"timestamp":"2026-12-01T10:00:05.500Z","type":"response_item","payload":{"type":"message","role":"assistant"}}
+{"timestamp":"2026-12-01T10:00:06.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":7000}}}}
+{"timestamp":"2026-12-01T10:00:07.000Z","type":"compacted","payload":{"message":""}}\n'
+  put "$c/c4-p-4.events" '{"type":"thread.started","thread_id":"t-gone"}\n'
+  put "$c/c5-p-5.out" '{"type":"system","subtype":"init"}
+{"type":"user","timestamp":"2026-12-01T09:00:00Z"}
+{"type":"assistant","timestamp":"2026-12-01T09:00:30Z","message":{"usage":{"input_tokens":1}}}
+{"type":"system","subtype":"api_retry","error_status":429}\n'
+  touch -d 2026-12-01T09:00:30Z "$c/c5-p-5.out"
+  put "$c/c6-p-6.events" '{"type":"step_start","timestamp":"2026-12-01T10:00:00Z"}\n'
+  : > "$c/c7-p-7.out"
+  put "$rec" '{"card":"c1","time":"2026-12-01T10:00:00Z","step":"build","sec":100,"tokens":{"claude":500,"codex":0},"usage":{"input":100,"write":100,"read":800,"output":2000},"stats":{"apiSec":40}}
+{"card":"c1","time":"2026-12-01T10:05:00Z","step":"fix","sec":50,"tokens":{"claude":5,"codex":0},"usage":{"input":0,"write":0,"read":0,"output":1000},"stats":{"apiSec":10}}
+{"card":"c2","time":"2026-12-01T10:06:00Z","step":"review","sec":25,"tokens":{"claude":0,"codex":300},"usage":{"input":200,"read":600,"output":500},"stats":"odd"}
+{"card":"c3","time":"2026-11-30T23:00:00Z","step":"build","sec":1,"tokens":{"claude":9,"codex":0},"usage":{"input":0,"write":0,"read":0,"output":99999},"stats":{"apiSec":1}}
+{"card":"c4","time":"2026-12-01T10:07:00Z","step":"lint","tokens":{"claude":0,"codex":0},"usage":{"input":5,"read":5,"output":5}}
+{"card":"c4","time":"2026-12-01T10:08:00Z","step":"test","sec":30,"tokens":{"claude":0,"codex":0}}\n'
+  out=$(perffn Linux "$T/$CASE" rangefix aiof 2026-12-01T09:30:00Z "$rec" 2>&1)
+  want='{"claude":{"sessions":2,"ttftSec":1.5,"retries":{"429":2,"529":1},"peakContextTokens":3000,"autoCompactions":1,"outputTokPerSec":60,"cacheHitPct":80},
+    "codex":{"sessions":3,"ttftSec":2,"retries":{"429":2,"529":0},"peakContextTokens":8000,"autoCompactions":1,"outputTokPerSec":20,"cacheHitPct":75}}'
+  jq -e --argjson w "$want" '. == $w' <<<"$out" > /dev/null || fail "the AI CLIs' readings of the fixture: want $want, got $out"
+  out=$(perffn Linux "$T/$CASE" perf_ai 2026-12-01T00:00:00Z /dev/null < /dev/null 2>&1)
+  [ "$out" = '{}' ] || fail "the AI CLIs' readings with no records and no sessions: want {}, got $out"
+}
+
+# Bugs: the wall clock of a range counted a line from before it (a card's worktree made before it, a test of another
+# day), a line with no card, the judge's wait (a session, so AI time) as a lock wait, a test's wait for a slot as test
+# time, or a Claude session's tools as AI wait; a test's wait for a slot was read from its last run's wait, not the
+# step's slotWait (cA: wait 0 after a batch run, slotWait 10), or was not counted as slot wait; a push that carried two
+# cards (one head on both pushed lines) was counted twice; the mean test-file time took the clock of a file that a
+# line carried from a run before the range (cB's e.test.sh); a worktree or deps line's time was not taken from the
+# card's line before it; the median wait for a slot, the mean test-file time, the sample's cards or the slots were
+# wrong; a reading with nothing to read from failed or gave a value.
+t_perfpipe() {
+  local rec=$T/$CASE/recs out want
+  put "$rec" '{"card":"cA","time":"2026-12-01T00:00:00Z","step":"picked"}
+{"card":"cA","time":"2026-12-01T00:00:04Z","step":"worktree"}
+{"card":"cA","time":"2026-12-01T00:00:06Z","step":"deps"}
+{"card":"cA","time":"2026-12-01T00:10:00Z","step":"build","sec":100,"tokens":{"claude":5,"codex":0},"usage":{"output":1},"stats":{"apiSec":40}}
+{"card":"cA","time":"2026-12-01T00:20:00Z","step":"test","sec":60,"wait":0,"slotWait":10,"clocks":{"a.test.sh":20,"b.test.sh":40}}
+{"card":"cA","time":"2026-12-01T00:30:00Z","step":"review","sec":30,"tokens":{"claude":0,"codex":5},"usage":{"output":1},"waits":[{"name":"judge","sec":15},{"name":"cards","sec":5}]}
+{"card":"cA","time":"2026-12-01T00:40:00Z","step":"pushed","sec":7,"head":"h1"}
+{"card":"cB","time":"2026-11-30T23:59:50Z","step":"test","sec":500,"wait":0,"clocks":{"e.test.sh":500}}
+{"card":"cB","time":"2026-11-30T23:59:58Z","step":"picked"}
+{"card":"cB","time":"2026-12-01T00:00:01Z","step":"worktree"}
+{"card":"cB","time":"2026-12-01T00:05:00Z","step":"test","sec":30,"wait":30,"clocks":null,"carried":["e.test.sh"]}
+{"card":"cB","time":"2026-12-01T00:06:00Z","step":"test","sec":12,"wait":2,"clocks":{"c.test.sh":3,"e.test.sh":500},"carried":["e.test.sh"]}
+{"card":"cB","time":"2026-12-01T00:40:00Z","step":"pushed","sec":7,"head":"h1"}
+{"card":"cC","time":"2026-11-29T00:00:00Z","step":"picked"}
+{"card":"cC","time":"2026-11-29T00:00:09Z","step":"worktree"}
+{"card":"cC","time":"2026-11-29T00:10:00Z","step":"test","sec":999,"wait":1,"clocks":{"d.test.sh":999},"waits":[{"name":"slot","sec":1}]}
+broken
+{"time":"2026-12-01T00:00:00Z","step":"test","sec":5}\n'
+  out=$(perffn Linux "$T/$CASE" perf_pipe 2026-12-01T00:00:00Z '{"time":"2026-12-01T00:50:00Z","slots":8,"cap":15}' '{"active":2,"max":4}' 12.5 < "$rec" 2>&1)
+  want='{"activeCards":8,"cardCap":15,"testSlots":{"active":2,"max":4},"slotWaitSec":10,"testFileSec":21,"hookMs":12.5,
+    "wallSec":{"aiWait":70,"hooksTools":60,"tests":60,"gitWorktree":16,"slotLockWait":47}}'
+  jq -e --argjson w "$want" '. == $w' <<<"$out" > /dev/null || fail "the pipeline's readings of the fixture: want $want, got $out"
+  out=$(perffn Linux "$T/$CASE" perf_pipe 2026-12-01T00:00:00Z null null null < /dev/null 2>&1)
+  want='{"wallSec":{"aiWait":0,"hooksTools":0,"tests":0,"gitWorktree":0,"slotLockWait":0}}'
+  [ "$out" = "$want" ] || fail "the pipeline's readings with no records, sample, slots or hooks: want $want, got $out"
+}
+
+# Bugs: the hooks' median time took a row from before the range, a row with no number time or no timestamp, or a cut
+# line; it read only the day file of the range's start, not each day to now (a range over midnight, UTC); it did not
+# read the one file CONVEYOR_HOOK_FIRE_LOG names; days with no file failed.
+t_perfhookms() {
+  local d=$T/$CASE/.claude/hook-fire-log s out
+  s=$(jq -n '"2026-12-01T23:00:00Z" | fromdate')
+  put "$d/conveyor.2026-12-01.jsonl" '{"timestamp":"2026-12-01T22:59:59Z","ms_body":1000}
+{"timestamp":"2026-12-01T23:30:00Z","ms_body":10}
+{"timestamp":"2026-12-01T23:40:00Z","ms_body":"9"}
+{"ms_body":5000}
+{"timestamp":"2026-12-01T23:5\n'
+  put "$d/conveyor.2026-12-02.jsonl" '{"timestamp":"2026-12-02T00:10:00Z","ms_body":30}
+{"timestamp":"2026-12-02T00:20:00Z","ms_body":20}
+{"timestamp":"2026-12-02T00:30:00Z","ms_body":25}\n'
+  out=$(HOME=$T/$CASE perffn Linux "$T/$CASE" perf_hookms "$s" $((s + 7200)) 2>&1)
+  [ "$out" = 22.5 ] || fail "the hooks' median of 23:00 to 01:00 over two day files: want 22.5 (10, 20, 25, 30), got $out"
+  put "$T/$CASE/one.jsonl" '{"timestamp":"2026-12-02T00:00:00Z","ms_body":7}\n'
+  out=$(CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/one.jsonl HOME=$T/$CASE perffn Linux "$T/$CASE" perf_hookms "$s" $((s + 7200)) 2>&1)
+  [ "$out" = 7 ] || fail "the hooks' median with CONVEYOR_HOOK_FIRE_LOG: want 7, that file's alone, got $out"
+  out=$(HOME=$T/$CASE perffn Linux "$T/$CASE" perf_hookms 1600000000 1600003600 2>&1)
+  [ "$out" = null ] || fail "the hooks' median of days with no file: want null, got $out"
+}
+
+# The case's records for perf_rangejson: a Claude build 2 minutes ago, a loop sample of 10 minutes ago (3 cards of a
+# cap of 9) and a ring with samples 30 s, 2000 s, 50000 s and 300000 s ago.
+rangerecs() {
+  put "$T/$CASE/recs" "{\"card\":\"c1\",\"time\":\"$(perfago 120)\",\"step\":\"build\",\"sec\":20,\"tokens\":{\"claude\":5,\"codex\":0},\"usage\":{\"input\":10,\"write\":0,\"read\":30,\"output\":300},\"stats\":{\"apiSec\":10}}\n"
+  put "$T/$CASE/samples" "{\"time\":\"$(perfago 600)\",\"slots\":3,\"cap\":9}\n"
+  printf '{"t":%s,"usr":5}\n' $((EPOCHSECONDS - 30)) $((EPOCHSECONDS - 2000)) $((EPOCHSECONDS - 50000)) $((EPOCHSECONDS - 300000)) > "$T/$CASE/perf.jsonl"
+}
+
+# Bugs: `perf --range` gave no JSON, or not the host's readings with the range's; its since was not the range's start;
+# its readings took records from outside the range (the loop sample of 10 minutes ago in 5m) or left out those in it;
+# its trend was not of the whole range (the ring's samples of each range: 1 in 5m, 2 in 1h, 3 in 24h, 4 in 7d) or
+# of the wrong step; a range other than the four gave output.
+t_perfrange() {
+  local r=$T/$CASE/root rg s k n out
+  sampleroot "$r" 60; rangerecs
+  for rg in 5m:300:60:1 1h:3600:60:2 24h:86400:900:3 7d:604800:3600:4; do
+    IFS=: read -r rg s k n <<<"$rg"
+    out=$(perffn Linux "$r" rangefix perf_rangejson "$rg" "$T/$CASE/perf.jsonl" 2> "$T/$CASE/err") \
+      || fail "perf_rangejson $rg failed: $(cat "$T/$CASE/err")"
+    jq -e --arg rg "$rg" --argjson s "$s" --argjson k "$k" --argjson n "$n" --argjson now "$EPOCHSECONDS" '.range == $rg
+      and ($now - (.since | fromdate) - $s | fabs) <= 5 and .os == "Linux" and .ramGB.total == 16 and .disk.freePct == 50
+      and .ai.claude.outputTokPerSec == 30 and .ai.claude.cacheHitPct == 75 and (.ai | has("codex") | not)
+      and .pipeline.testSlots == {active: 2, max: 4} and .pipeline.wallSec.aiWait == 10 and .pipeline.wallSec.hooksTools == 10
+      and (.pipeline.activeCards == (if $rg == "5m" then null else 3 end)) and .trend.stepSec == $k
+      and ([.trend.points[].n] | add) == $n and all(.trend.points[]; .usr == 5)' <<<"$out" > /dev/null \
+      || fail "perf --range $rg on the Linux fixture: want its range, since $s s ago, the host's, AI and pipeline readings and $n samples in steps of $k s, got $out"
+  done
+  out=$(perffn Linux "$r" rangefix perf_rangejson 2h "$T/$CASE/perf.jsonl" 2>&1) && fail "perf_rangejson 2h did not fail: $out"
+  [ "$out" = "conveyor: perf: the range '2h' is not one of 5m, 1h, 24h, 7d" ] || fail "perf_rangejson 2h: want only the error naming the ranges, got $out"
+}
+
+# Bug: `perf --range` failed on macOS, or left out its readings: macOS's host readings (top, sysctl, vm_stat, df) with
+# the range's.
+t_perfrangemac() {
+  local out
+  mkdir -p "$T/$CASE/none"; rangerecs
+  macstubs 'Note: No thermal warning level has been recorded\n\tCPU_Speed_Limit \t= 80\n'
+  out=$(perffn Darwin "$T/$CASE/none" rangefix perf_rangejson 7d "$T/$CASE/perf.jsonl" 2> "$T/$CASE/err") \
+    || fail "perf_rangejson 7d on macOS failed: $(cat "$T/$CASE/err")"
+  jq -e '.range == "7d" and .os == "macOS" and .ramGB.total == 16 and .thermal.speedLimitPct == 80 and .ai.claude.outputTokPerSec == 30
+    and .pipeline.activeCards == 3 and .trend.stepSec == 3600 and ([.trend.points[].n] | add) == 4' <<<"$out" > /dev/null \
+    || fail "perf --range 7d on the macOS fixture: want the Mac's readings with the range's, got $out"
 }

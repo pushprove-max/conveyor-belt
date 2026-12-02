@@ -10,8 +10,10 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # Bugs: `perf --json` was not a command, or printed no JSON, or left out the busy processes by card and step (top) or
-# the host's memory; `perf --sample` was not a command, or kept no sample in the state folder. A smoke run on this host: a fixture cannot show that the command, the real /proc or macOS tools
-# and busy_work come together. Its readings vary, so it checks only what any host gives.
+# the host's memory; `perf --sample` was not a command, or kept no sample in the state folder; `perf --range <range>
+# --json`, or `--json --range <range>`, was not a command, or left out the host's readings or the range's, or took a
+# range other than the four. A smoke run on this host: a fixture cannot show that the command, the real /proc or macOS tools,
+# busy_work and the state folder's readers come together. Its readings vary, so it checks only what any host gives.
 t_perfcli() {
   setup '[]'
   local out
@@ -25,4 +27,12 @@ t_perfcli() {
   out=$(cat "$ST/perf.jsonl" 2>&1)
   jq -se 'length == 1 and (.[0].t | type) == "number" and .[0].ramT > 0' <<<"$out" > /dev/null \
     || fail "conveyor.sh perf --sample: want one sample with t and ramT in the state folder's perf.jsonl, got $out"
+  out=$(loop perf --range 5m --json 2>&1) || fail "conveyor.sh perf --range 5m --json failed: $out"
+  jq -e '.range == "5m" and (.since | test("^[0-9-]{10}T[0-9:]{8}Z$")) and .ramGB.total > 0 and (.top.groups | type) == "array"
+    and (.ai | type) == "object" and (.pipeline.wallSec | type) == "object" and .trend.stepSec == 60 and (.trend.points | length) == 1' <<<"$out" > /dev/null \
+    || fail "conveyor.sh perf --range 5m --json: want range, since, the host's readings, top, ai, pipeline and the trend of the sample just kept, got $out"
+  out=$(loop perf --json --range 7d 2>&1) || fail "conveyor.sh perf --json --range 7d failed: $out"
+  jq -e '.range == "7d" and .trend.stepSec == 3600' <<<"$out" > /dev/null || fail "conveyor.sh perf --json --range 7d: want the 7d range, got $out"
+  out=$(loop perf --range 2h --json 2>&1) && fail "conveyor.sh perf --range 2h did not fail: $out"
+  grep -q "the range '2h' is not one of 5m, 1h, 24h, 7d" <<<"$out" || fail "conveyor.sh perf --range 2h does not name the ranges: $out"
 }

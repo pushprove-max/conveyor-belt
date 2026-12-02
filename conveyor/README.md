@@ -835,6 +835,37 @@ Linux checks of `conveyor.sh tuning` read changes, the next sample first adds a 
 "<checksum>"}`, so you can see when the tuning changed. macOS has no such checks and gets no markers. The time `t` of
 each line is in seconds since 1970 (UTC).
 
+`conveyor.sh perf --range <5m|1h|24h|7d> --json` gives the object of `perf --json` with the readings of that range
+added. `range` is the range, and `since` is the UTC time that it starts at. These readings read only records that
+Conveyor, Claude Code and Codex already keep. A reading with no records in the range is not in the object.
+
+- `ai` has one object for each CLI, `claude` and `codex`. It reads the session outputs that changed in the range, in
+  the cards folder and in the card folders of `kept` in the state folder, and of each one only the events of the
+  range. `sessions` is how many outputs it read. `ttftSec` is the median time from a request to the first event of
+  its answer, as the session output gives the times. The first request of a session is the one it starts with.
+  `retries` counts the requests that the model API refused with status 429 or 529 and that were sent again, by the
+  CLI or by Conveyor. A refusal at the end of a session counts only when another try of the card followed it.
+  `peakContextTokens` is the median, over the sessions, of the most context tokens that one request sent.
+  `autoCompactions` counts the times the CLI compacted its context without a request. Codex gives these times,
+  context tokens and compactions only in its own session file. Conveyor removes that file when the session ends,
+  but keeps a copy for a failed review. So Codex has them while a session runs, and for a failed review. From the session
+  lines of the card records, `outputTokPerSec` is the output tokens a second of time with the model, and
+  `cacheHitPct` is the cache reads as a percent of all input tokens. Claude's time with the model is its API time.
+  Codex gives no API time, so its time is all of the step.
+- `pipeline`: `activeCards` and `cardCap` come from the loop's newest sample in the range. `testSlots` is
+  `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of the test runs for a test slot.
+  `testFileSec` is the mean time of each test file that a test run of the range timed. A file that a card kept as
+  passed from a run before the range is not in it. `hookMs` is the median run time of the
+  hooks, from the hooks' fire log in `~/.claude/hook-fire-log` (or the file that `CONVEYOR_HOOK_FIRE_LOG` names).
+  `wallSec` adds up the seconds of the card steps in the range: `aiWait` (time with the model), `hooksTools` (the
+  rest of a Claude session: its tools and hooks), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
+  worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the test runs' wait
+  for a slot, and the waits that a step line names, less the judge's).
+- `trend` rolls up the samples of `perf.jsonl` in the range. `stepSec` is the length of a step: 1 minute for `5m`
+  and `1h`, 15 minutes for `24h` and 1 hour for `7d`. `points` has one entry for each step with samples, the oldest
+  first: `t` (the start of the step), `n` (its samples), and the mean of each reading of the samples. `thr` is true
+  when a sample of the step was throttled. `tuning` lists the tuning markers of the range.
+
 ## The test step
 
 The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
