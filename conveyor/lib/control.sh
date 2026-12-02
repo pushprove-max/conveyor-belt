@@ -1519,6 +1519,8 @@ pickcall() { # <issue json> <control record> [<seats' models>]
 # The tag of this project's devbox suite machine, which `control suite-machine devbox` leases it under and a preset's
 # apply writes (lib/preset.sh): a box leased for one project is never another's.
 suitetag() { printf 'conveyor-suite-%s\n' "${REPO//[^A-Za-z0-9._-]/-}"; }
+# How long a devbox suite machine idles before it stops itself, as `control suite-machine devbox` and `preset save` set it.
+SUITEIDLE=15m
 # suitekeep($o): the devbox suite machine given with the setupAt of the record's machine $o when it is the same box: the
 # same tag and box, and with no box named the same size (a named box has its own size; a new box, or a new size of a
 # tagged box, is a new box). `control suite-machine devbox` and a preset's apply (lib/preset.sh) keep it so.
@@ -1654,7 +1656,7 @@ control() { # [action [arguments]]
         [[ -z $bx || $bx =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "conveyor: control suite-machine: \"$bx\" is not a devbox name; nothing changed" >&2; return 2; }
         [[ -z $es || $es =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { echo "conveyor: control suite-machine: \"$es\" is not a time such as 2026-11-20T15:04:00Z; nothing changed" >&2; return 2; }
         # jq reads a --size among its arguments as its own option: the values alone are given.
-        set -- devbox "$x" "$(suitetag)" "$es" "$bx"; f="$SUITEKEEP"'.suiteMachine as $o | .suiteMachine = {kind: "devbox", size: $v[1], tag: $v[2], idleStop: "15m"}
+        set -- devbox "$x" "$(suitetag)" "$es" "$bx" "$SUITEIDLE"; f="$SUITEKEEP"'.suiteMachine as $o | .suiteMachine = {kind: "devbox", size: $v[1], tag: $v[2], idleStop: $v[5]}
           | if $v[4] != "" then .suiteMachine.box = $v[4] else . end
           | if $v[3] != "" then .suiteMachine.setupAt = $v[3] else .suiteMachine |= suitekeep($o) end'
       elif [ "${1:-}" = ssh ] && { [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --dir ]; }; }; then

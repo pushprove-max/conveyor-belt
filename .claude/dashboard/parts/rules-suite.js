@@ -11,6 +11,7 @@
   'use strict';
   let S, ROWCOPY, num, send, button, post, row, draw, choice, seg;
   const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
+  const SIZE0 = '4x8';  // a devbox's size when none is given, as `control suite-machine devbox` takes it
   const TARGET = /^[A-Za-z0-9._][A-Za-z0-9._@-]*$/;  // control suite-machine's ssh target
   const FOLDER = /^(~|~?\/[A-Za-z0-9._/@+-]*)$/;     // its --dir: ~, a folder under ~/ or a full path
   const AGAIN = 15000;  // ms: how soon a devbox's missing login is read again
@@ -110,7 +111,7 @@
   // the last check of the record c read them (`devbox list`), or a new one for Conveyor. pick(size, box: '' for a new
   // one) at a change. names: the boxes read, null with no check. The Presets editor's Release suite runs on uses them too.
   function devboxPicks(m, c, pick) {
-    const h = S.ctx.h, size = text(m.size) || '4x8', named = text(m.box), sizes = SIZES.includes(size) ? SIZES : SIZES.concat([size]);
+    const h = S.ctx.h, size = text(m.size) || SIZE0, named = text(m.box), sizes = SIZES.includes(size) ? SIZES : SIZES.concat([size]);
     const sel = h('select');
     sel.dataset.act = 'suite-size'; sel.setAttribute('aria-label', 'Devbox size');
     sizes.forEach((s) => { const o = h('option', null, s); o.value = s; o.selected = s === size; sel.append(o); });
@@ -127,19 +128,14 @@
   // The Presets editor's Release suite runs on (parts/rules-presets.js), with this row's controls: the kinds, a devbox's
   // Size and Use menus (devboxPicks), an ssh box's target and folder fields, typed(the machine as typed) at each key with
   // no redraw. cur: the preset's machine, on: whether the preset holds it, c: the project's record, put(the machine).
-  // A kind picked is the preset's machine of that kind, else the project's (with no setupAt, as a save drops it): a
-  // devbox's tag and idle stop are made by `control suite-machine` alone, so with neither Namespace Devbox is off and
-  // says where to set one. An ssh box from neither starts with empty fields.
+  // A kind picked is the preset's machine of that kind, else the project's (with no setupAt, as a save drops it). A
+  // devbox from neither is a new box of SIZE0 alone: `preset save` gives it the tag and idle stop that `control
+  // suite-machine` gives one. An ssh box from neither starts with empty fields.
   function presetMachine(name, cur, on, c, put, typed) {
     const h = S.ctx.h, m = cur && typeof cur === 'object' ? cur : { kind: 'local' }, mine = rec(c);
     const from = (id) => (m.kind === id ? m : mine.kind === id ? Object.fromEntries(Object.entries(mine).filter(([x]) => x !== 'setupAt'))
-      : id === 'ssh' ? { kind: 'ssh', target: '', dir: '' } : id === 'local' ? { kind: 'local' } : null);
-    const out = [seg(name, ...KINDS.map(([id, words]) => {
-      const b = choice(words, `preset-set-suiteMachine-${id}`, `${name}: ${words}`, on && m.kind === id, () => put(from(id)));
-      b.disabled = !from(id);
-      return b;
-    }))];
-    if (!from('devbox')) out.push(h('span', 'board-from', 'Namespace Devbox: set it for this project on the Rules tab first, and a preset can then use that box.'));
+      : id === 'ssh' ? { kind: 'ssh', target: '', dir: '' } : id === 'devbox' ? { kind: 'devbox', size: SIZE0 } : { kind: 'local' });
+    const out = [seg(name, ...KINDS.map(([id, words]) => choice(words, `preset-set-suiteMachine-${id}`, `${name}: ${words}`, on && m.kind === id, () => put(from(id)))))];
     if (on && m.kind === 'devbox') {
       const { sel, box } = devboxPicks(m, c, (size, b) => { const next = { ...m, size }; delete next.box; put(b ? { ...next, box: b } : next); });
       const fact = (t, x) => { const l = h('label', 'rules-suite-field'); l.append(h('span', 'board-from', t), ' ', x); return l; };

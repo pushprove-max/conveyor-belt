@@ -1722,7 +1722,8 @@ commands work in a shell:
 - `conveyor.sh preset save <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set>]`: with no
   `--set`, the project's rules now; with `--id`, a new version of your preset. With `--version`, the save is refused
   when the preset is no longer at the version that you edited. The preset editor sends it, so a save from another
-  Board tab or a shell since you opened the editor is not lost to a stale draft. `presets.json` keeps the 20 newest versions of each
+  Board tab or a shell since you opened the editor is not lost to a stale draft. A devbox suite machine in `--set` can
+  give its `size` alone: the save adds the tag and idle stop that `control suite-machine devbox` gives. `presets.json` keeps the 20 newest versions of each
   of your presets, and a save after the 20th removes the oldest,
 - `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
   "set"}`, with no issue number in it. It can name accounts, by name only, and the machine that runs the release

@@ -507,7 +507,7 @@
     const after = (k) => { const x = on.find((y) => y.key === k); return x ? x.after : at(rec, k); };
     const solo = "After this, a card has no Test step, but the fix card of a red main keeps its own. A card lands on its session's own test runs";
     if (after('teststep') === 'solo') el.append(h('p', 'rules-would', after('cap') === 1 ? `${solo}${after('pushCheck') === true ? ', and the linked test files run on main before a push.' : '.'}` : `After this, ${OVERLAP}`));
-    el.append(applyActs(p, on.length), usedLine(p));
+    el.append(applyActs(p, on.length, d), usedLine(p));
     return el;
   }
   // The rules the preset changes here, in the editor's groups: Apply (a box: cleared, the rule is skipped), the rule,
@@ -544,11 +544,12 @@
   }
   // Apply, Also apply to, Edit (yours) or Duplicate to edit (a built-in), Export and Copy the command. Every rule of the
   // preset cleared counts, not only those that change here: a row cleared on another project's view, or one the same
-  // here since, is skipped in each project Apply writes.
-  function applyActs(p, n) {
-    const h = S.ctx.h, acts = h('div', 'pre-acts'), repo = S.d.repo, others = projects().slice(1).filter(([, rec]) => rec).map(([r]) => r);
-    const skips = flat(p.set).map(([k]) => k).filter((k) => P.skip.has(k)), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
-    acts.append(button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips)));
+  // here since, is skipped in each project Apply writes (all); a suite machine change the preview d keeps (hostKept),
+  // here alone (skips): each other project's apply asks its own host.
+  function applyActs(p, n, d) {
+    const h = S.ctx.h, acts = h('div', 'pre-acts'), repo = S.d.repo, others = projects().slice(1).filter(([, rec]) => rec).map(([r]) => r), keys = flat(p.set).map(([k]) => k);
+    const all = keys.filter((k) => P.skip.has(k)), skips = keys.filter((k) => all.includes(k) || (k === 'suiteMachine' && d.changes.some((x) => x.key === k && x.kept))), cmd = `conveyor.sh preset apply ${applyArgs(p, skips).slice(1).join(' ')}`;
+    acts.append(button(n ? `Apply ${plural(n, 'change', 'changes')} to ${repo}` : `Set ${p.name} as the preset in use`, 'btn-primary', 'preset-apply', `Apply ${p.name} to ${repo}`, () => applyAll(p, skips, all)));
     // A box checked while other projects were named is dropped once they change: Apply writes only those it named.
     if (P.also && !same(P.also.to, others)) P.also = null;
     if (others.length) {
@@ -573,17 +574,16 @@
     r.append(h('span', 'board-label', 'Used by'), ' ', u.length ? h('span', null, u.join(', ')) : h('span', 'board-from', 'no project on this machine'));
     return r;
   }
-  // The other projects first (with Also apply to), each its own write and Undo, then this one, whose Undo the line
-  // shows. This one is the project on screen at the press: a project picked while the others' writes are out is not
-  // written to.
-  function applyAll(p, skips) {
+  // The other projects first (Also apply to, with all), each its own write and Undo, then this one (skips), whose Undo the
+  // line shows: the project on screen at the press, so one picked while the others' writes are out is not written to.
+  function applyAll(p, skips, all) {
     // Only the projects named when the box was checked, and only on the project on screen then: a box checked on
     // another project's view writes nothing.
     const here = S.d.repo, to = P.also && P.also.on === here ? P.also.to : [];
     const repos = projects().slice(1).filter(([r, rec]) => rec && r !== here && to.includes(r)).map(([r]) => r);
     const n = diff(ctlNow(), p, new Set(skips), true).changes.filter((x) => !x.kept && !skips.includes(x.key)).length;
     let chain = Promise.resolve(true);
-    repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, skips, r, `applied ${p.name} to ${r}`) : false)); });
+    repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, all, r, `applied ${p.name} to ${r}`) : false)); });
     return chain.then((ok) => {
       if (!ok) return false;
       P.also = null; P.skip.clear();
@@ -678,7 +678,7 @@
     return eff;
   }
   // The Cards at once of the editor's lanes: the preset's, else the project's (CAP0 for Off). The editor shows that many
-  // lanes, and a save keeps no more (setNow): Apply refuses a preset with more lanes than its cap.
+  // lanes; a save keeps no more when the preset holds a cap (setNow), as Apply refuses more lanes than it, else all.
   const editCap = (e) => { const cap = e.on.has('cap') ? e.set.cap : at(ctlNow(), 'cap'); return Number.isInteger(cap) && cap >= 1 ? cap : CAP0; };
   // Lanes: the Rules tab's lanes control (lanesCtl, parts/rules-lanes.js) for editCap, on the preset's lanes (else the
   // project's) and its lane that lends itself; each change is put in the preset, the kind picked from the tray in the draft.
@@ -752,9 +752,9 @@
       const rows = byPart(g, RULES.map(([k]) => k), editRow, (t) => h('h6', 'rules-group-name', t)), grp = h('section', 'rules-group');
       if (rows.length) { grp.dataset.set = g; grp.append(h('h5', 'rules-group-name', gname), ...rows); main.push(grp); }
     });
-    // The set at the press counts a model typed since the last draw, and the lanes the editor shows (editCap); a save names the version opened, so a stale draft is refused.
+    // The set at the press counts a model typed since the last draw, and, with a cap in the preset, the lanes the editor shows (editCap); a save names the version opened, so a stale draft is refused.
     const setNow = () => withUnshown(toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null
-      : k === 'lanes' && Array.isArray(e.set[k]) ? e.set[k].slice(0, editCap(e)) : e.set[k]])), e.keep);
+      : k === 'lanes' && Array.isArray(e.set[k]) && e.on.has('cap') ? e.set[k].slice(0, editCap(e)) : e.set[k]])), e.keep);
     const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id, '--version', String(e.version)] : [])]],
       sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];

@@ -1179,8 +1179,9 @@ The preset that you picked is on the right. In a wide window, it stays in view w
 shows each rule that the preset changes, under the same 7 groups as the Rules tab, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
 reason. For **Release suite runs on**, the Board asks the host if **Apply** changes it. Until the host answers, the row
-says so and **Apply** does not count it. When the preset has fewer lanes than this project, the **Lanes** row names each
-lane with kinds that **Apply** removes, as "removes Card 3: docs". Clear the box of a row to keep that rule as it is.
+says so, and **Apply** does not count it or change it in this project. **Also apply to** lets each other project's
+host decide for its own machine. When the preset has fewer lanes than this project, the **Lanes** row names each
+lane with kinds that **Apply** removes, as "removes Card 3: Test fixes". Clear the box of a row to keep that rule as it is.
 **Apply** writes the changes to this project. Nothing
 changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
 what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
@@ -1200,9 +1201,11 @@ and a count shows how many rules you changed. **Save as version N** saves your c
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
 When **Release suite runs on** is a Linux box over ssh, the save buttons stay off until you type an **ssh target** and
 a folder in **Folder there**. **Namespace Devbox** starts from the devbox of this project, with the **Size** and **Use**
-menus of the Rules tab. When this project has no devbox, set one on the Rules tab first. **Lanes**, **Never build**,
+menus of the Rules tab. When this project has no devbox, it starts as a new box of the default size, and the save gives
+it the tag and idle stop that `conveyor.sh control suite-machine devbox` gives a box. **Lanes**, **Never build**,
 **Project daily dollar limit** and the accounts have the same controls as on the Rules tab. These controls change
-the preset, not the project. The preset keeps only the lanes that the editor shows for its **Cards at once**. A
+the preset, not the project. When the preset holds **Cards at once**, it keeps only the lanes that the editor shows for
+it. When it does not, a save keeps all of its lanes. A
 **Fix seat** or **Test fix seat** with the **Default** CLI can name a model alone. A preset can hold settings that have
 no row in the editor. A line names them, and a save keeps them as they are.
 

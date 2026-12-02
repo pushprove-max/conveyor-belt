@@ -352,18 +352,18 @@ test('Presets: Edit preset counts the rules changed, saves version 4 of version 
 
 // Bug this guards (the review's case): a preset saved by `conveyor.sh preset save` with lanes, accounts, the fix seats,
 // the suite machine and rules.dayusd (a rule of another tab), edited on the Board with only its name changed, was saved
-// or copied as a file with none of them: the editor kept only the rules it has a row for.
-test('Presets: Edit preset keeps the settings it has no row for (lanes, accounts, fix seats, suite machine, dayusd) in its save and its file', async () => {
+// or copied as a file with none of them: the editor kept only the rules it had a row for. Each has a row now (#2553),
+// so the case holds a suite machine the host takes (target and dir) and no longer looks for the line of kept settings.
+test('Presets: Edit preset keeps the lanes, accounts, fix seats, suite machine and dayusd of a renamed preset in its save and its file', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
   const d = data();
   const set = { cap: 4, lanes: [['issue'], ['test']], laneLend: true, account: 'first', reviewAccount: 'second', fix: { cli: 'codex', model: 'gpt-6-astra', effort: 'high' },
-    testFix: { model: 'gpt-6.1-sol' }, suiteMachine: { kind: 'ssh', host: 'suite.example.com' }, rules: { dayusd: 30, pushbatch: false } };
+    testFix: { model: 'gpt-6.1-sol' }, suiteMachine: { kind: 'ssh', target: 'ci@suite.example.com', dir: '~/suite' }, rules: { dayusd: 30, pushbatch: false } };
   d.panels.rules.data.presets.presets[1] = { ...NIGHT, set };
   deliver(w, d);
   const ed = () => pp(w).querySelector('.pre-detail');
   pick(w, 'night-shift');
   act(pp(w), 'preset-edit-night-shift').click();
-  assert.match(ed().querySelector('.pre-kept').textContent, /no row here: lanes, laneLend, account, reviewAccount, fix, testFix, suiteMachine, dayusd\./, 'the editor names the settings it keeps');
   act(ed(), 'preset-name').value = 'Late shift';
   act(ed(), 'preset-name').dispatchEvent(new w.Event('input'));
   const copied = [];
@@ -372,9 +372,10 @@ test('Presets: Edit preset keeps the settings it has no row for (lanes, accounts
   await settle();
   assert.deepEqual(JSON.parse(copied[0]).set, set, `Copy the file holds every setting of the preset unchanged: ${copied[0]}`);
   assert.doesNotMatch(ed().textContent, /holds no account/, 'the file text no longer says it holds no account');
-  const out = await sent(w, () => act(ed(), 'preset-save').click());
-  assert.deepEqual(JSON.parse(out[0].args[out[0].args.indexOf('--set') + 1]), set,
-    `the save of the renamed preset holds every setting it has no row for: ${JSON.stringify(out[0].args)}`);
+  // The posts since the pick: the host's `preset diff` (the preset's suite machine is another), then the save.
+  const out = (await sent(w, () => act(ed(), 'preset-save').click())).find((b) => b.args[0] === 'save');
+  assert.deepEqual(JSON.parse(out.args[out.args.indexOf('--set') + 1]), set,
+    `the save of the renamed preset holds every setting it had: ${JSON.stringify(out.args)}`);
 });
 
 // Bug this guards (review): the preview offered Apply for an account the host file does not list and for a fix or
@@ -384,7 +385,7 @@ test('Presets: the preview marks unlisted accounts and fix seats of a missing CL
   const w = boot({ query: '?tab=rules&project=sample' });
   const d = data(), r = d.panels.rules.data;
   r.accounts = ['first', 'second'];
-  r.control.lanes = [['issue'], [], ['docs', 'test'], ['bug']];
+  r.control.lanes = [['issue'], [], ['followup', 'test'], ['red']];
   r.presets.presets[1] = { ...NIGHT, set: { cap: 4, lanes: [['issue']], account: 'ghost', reviewAccount: 'second',
     fix: { cli: 'antigravity', model: 'agy-1', effort: null }, testFix: { cli: 'codex', model: 'gpt-6-astra', effort: null } } };
   deliver(w, d);
@@ -396,8 +397,9 @@ test('Presets: the preview marks unlisted accounts and fix seats of a missing CL
     assert.match(row(k).textContent, new RegExp(why), `${k} says why`);
   }
   for (const k of ['reviewAccount', 'testFix']) assert.deepEqual([box(k).checked, box(k).disabled], [true, false], `${k} (listed, installed) is applied`);
-  assert.deepEqual(Array.from(row('lanes').querySelectorAll('.pre-after .chip'), (c) => c.textContent), ['removes Card 3: docs, test', 'removes Card 4: bug'],
-    'each lane with kinds past the preset\'s one lane is named; the empty Card 2 is not');
+  // Bug (review F3): the kinds showed as their ids (followup, test), not the names the Rules tab gives them.
+  assert.deepEqual(Array.from(row('lanes').querySelectorAll('.pre-after .chip'), (c) => c.textContent), ['removes Card 3: Review follow-ups, Test fixes', 'removes Card 4: Main-red fixes'],
+    'each lane with kinds past the preset\'s one lane is named, its kinds by name; the empty Card 2 is not');
   assert.equal(act(pp(w), 'preset-apply').textContent, 'Apply 4 changes to sample', 'cap, lanes, reviewAccount and testFix: the kept ones are not counted');
   // A snapshot that does not list the host's accounts keeps no account: the host decides.
   delete r.accounts;
@@ -515,7 +517,7 @@ test('Presets: the preview shows each of the 18 settings with the Rules tab\'s l
   assert.deepEqual(['lanes', 'serena', 'suiteMachine', 'never', 'reviewAccount'].map(now),
     ['Card 1: GitHub issues; Card 2: open; Card 3: Test fixes, Main-red fixes', 'Off', 'This machine', 'area:infra', 'Default'], 'each value now in the Rules tab\'s words: no Serena role is Off, no suite machine this machine');
   const after = (k) => det.querySelector(`tbody tr[data-rule="${k}"] .pre-after`).textContent;
-  assert.equal(after('lanes'), 'Card 1: GitHub issues; Card 2: open removes Card 3 (Test fixes, Main-red fixes)', 'lane 3 has kinds and the preset has 2 lanes');
+  assert.equal(after('lanes'), 'Card 1: GitHub issues; Card 2: open removes Card 3: Test fixes, Main-red fixes', 'lane 3 has kinds and the preset has 2 lanes');
   assert.equal(after('suiteMachine'), `Linux box over ssh: ci@example.com in ~/suite ${MEMBERKEPT}`, 'the host\'s kept, said');
   assert.equal(act(det, 'preset-row-suiteMachine').checked, false, 'a change the host keeps is not ticked for Apply');
   assert.equal(after('serena'), 'Build, Review');
@@ -545,7 +547,6 @@ test('Presets: the editor shows each of the 18 settings with the Rules tab\'s la
     assert.equal(row(k).closest('section.rules-group').dataset.set, tab[k][1], `the editor shows ${k} in the Rules tab's group`);
     sameControl(w, k, row(k));
   });
-  assert.equal(act(row('suiteMachine'), 'preset-set-suiteMachine-devbox').disabled, true, 'no devbox in the preset or the project: none is made up');
   // The Rules tab's lanes: Test fixes from the tray, given to Card 1 after GitHub issues.
   act(row('lanes'), 'lanes-kind-test').click();
   act(row('lanes'), 'lane-1').click();
@@ -626,4 +627,72 @@ test('Presets: Discard changes ends the draft of each control', () => {
   act(pp(w), 'preset-edit-night-shift').click();
   assert.deepEqual([row('dayusd').querySelector('[data-act="usd-field-dayusd"]'), row('lanes').querySelector('.lanes-target')], [null, null],
     'no Other field, and no kind picked');
+});
+
+// Bug this guards (review F1): a save cut a preset's lanes to the editor's Cards at once even when the preset holds no
+// cap: Many (four lanes, no cap) renamed on a project at cap 3 was saved, and copied as a file, without Card 4's lane.
+test('Presets: a renamed preset with no cap keeps every lane in its save and its file', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' }), d = data({ cap: 3 }), set = { lanes: [[], [], [], ['issue']] };
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, name: 'Many', set };
+  deliver(w, d);
+  pick(w, 'night-shift');
+  act(pp(w), 'preset-edit-night-shift').click();
+  setIn(w, 'preset-name', 'Many lanes');
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  Array.from(edOf(w).querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file').click();
+  await settle();
+  assert.deepEqual(JSON.parse(copied[0]).set, set, `Copy the file keeps Card 4's issue lane: ${copied[0]}`);
+  assert.deepEqual(await saved(w), set, 'the save keeps Card 4\'s issue lane');
+});
+
+// Bug this guards (review F2): while the Board asked the host what Apply does with the suite machine, or after that ask
+// failed, the row showed unchecked and disabled, but Apply and Copy the command sent no --skip suiteMachine, so the host
+// could write the ssh box. hostSkip(answer): the host's answer to `preset diff`, then the command and Apply's args.
+async function hostSkip(answer) {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, data18());
+  w.replies = { control: answer };
+  await sent(w, () => pick(w, 'all-18'));
+  assert.equal(act(pp(w), 'preset-row-suiteMachine').checked, false, 'the suite machine row is unchecked');
+  act(pp(w), 'preset-copy').click();
+  const cmd = pp(w).querySelector('.rules-note').textContent;
+  return [cmd, (await sent(w, () => act(pp(w), 'preset-apply').click())).map((b) => b.args)];
+}
+const SKIPS = ['apply', 'all-18', '--version', '1', '--skip', 'suiteMachine'];
+test('Presets: Apply and the command skip the suite machine while the host is asked what Apply does with it', async () => {
+  assert.deepEqual(await hostSkip(new Promise(() => {})), [`The command: conveyor.sh preset ${SKIPS.join(' ')}`, [SKIPS]]);
+});
+test('Presets: Apply and the command skip the suite machine when the host did not say what Apply does with it', async () => {
+  assert.deepEqual(await hostSkip({ ok: false, status: 500, text: () => Promise.resolve('no answer') }), [`The command: conveyor.sh preset ${SKIPS.join(' ')}`, [SKIPS]]);
+});
+// Bug this guards (review E1): the host's diff of this project said its suite machine is the preset's already, and
+// Also apply to sent --skip suiteMachine to other-app too, so a project on This machine kept it. The host's diff is
+// of this project's machine alone: each other project's apply decides for its own.
+test('Presets: Also apply to skips the suite machine in this project alone when the host keeps it here', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, data18());
+  hostDiff(w, JSON.stringify({ id: 'all-18', changes: [] }));
+  await sent(w, () => pick(w, 'all-18'));
+  assert.equal(act(pp(w), 'preset-row-suiteMachine').checked, false, 'the host has it so already here: the row is unchecked');
+  tick(w, 'preset-also', true);
+  w.replies = null; w.reply = wrote;
+  assert.deepEqual((await sent(w, () => act(pp(w), 'preset-apply').click())).map((b) => [b.repo, b.args]),
+    [['other-app', ['apply', 'all-18', '--version', '1']], ['sample', SKIPS]], 'other-app is given the suite machine; sample keeps its own');
+});
+
+// Bug this guards (review F5): on a project that runs its suite on This machine, the editor kept Namespace Devbox off
+// unless the preset had one, so no preset could choose a devbox. It is a new box of the default size alone: `preset
+// save` gives it the tag and idle stop (t_presetdevboxsize, conveyor/tests/preset.test.sh). As the finding's proof
+// (review E3): New preset, whose draft holds no suite machine, on a project that runs its suite on This machine.
+test('Presets: New preset picks Namespace Devbox on a project with no devbox, and saves its size alone', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, data18());
+  act(pp(w), 'preset-new').click();
+  assert.equal(edOf(w).querySelector('.rules-row[data-rule="suiteMachine"] [aria-pressed="true"]'), null, 'the draft holds no suite machine');
+  act(edOf(w), 'preset-set-suiteMachine-devbox').click();
+  const row = () => edOf(w).querySelector('.rules-row[data-rule="suiteMachine"]');
+  assert.deepEqual([act(row(), 'suite-size').value, act(row(), 'suite-box').value], ['4x8', ''], 'a new box of the default size');
+  setIn(w, 'suite-size', '8x16', row());
+  assert.deepEqual((await saved(w)).suiteMachine, { kind: 'devbox', size: '8x16' }, 'no tag or idle stop made up by the Board');
 });
