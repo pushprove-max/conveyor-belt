@@ -57,6 +57,13 @@ t_parentarchived() {
   brief_parentbrief slice.5.json
   local b; b=$(<"$T/$CASE/slice.5.json.brief")
   [[ $b == *$'## The parent issue #5 (as it is now)\nIts rulings'*'Owner ruling: keep X'* ]] || fail "a part whose parent's split line is in the ended list did not get #5's text: $b"
+  # Bug it catches (review of #2605): jq stopped at the archived split line, so the live records of #5 after it, more
+  # than a pipe holds, were written to a closed pipe, and with pipefail the part said #5 could not be read.
+  jq -cn 'range(3000) | {card: "c9", issue: 5, step: "retried", time: "2026-11-02T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ("r" * 400)}' >> "$ST/cards.jsonl" \
+    || fail "the later records of #5 could not be written"
+  brief_parentbrief slice.5.json
+  b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *'Owner ruling: keep X'* ]] || fail "a part whose parent's split line is in the ended list, with 1.2 MB of #5's records after it, did not get #5's text: $b"
 }
 
 # Bug it catches (review of #2605): the part read its parent live from GitHub, so an edit made after the owner released
@@ -67,7 +74,7 @@ t_parentreleased() {
   setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "## Design\n\nOwner ruling: drop X"'))"
   jq -c --arg s "$(printf '%s' "$was" | p_sha256)" '.released["5"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
     "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the released entry of #5 could not be written"
-  mkdir -p "$ST/released-bodies" && printf '%s' "$was" > "$ST/released-bodies/5.md" || fail "the released body of #5 could not be kept"
+  mkdir -p "$ST/released-bodies" && printf '%s' "$was" > "$ST/released-bodies/5.md" && printf 'title 5' > "$ST/released-bodies/5.title" || fail "the released body of #5 could not be kept"
   slice_parentbrief 5
   brief_parentbrief slice.5.json
   local b; b=$(<"$T/$CASE/slice.5.json.brief")
@@ -76,6 +83,26 @@ t_parentreleased() {
   brief_parentbrief slice.5.json
   b=$(<"$T/$CASE/slice.5.json.brief")
   [[ $b == *'The parent issue #5 could not be read.'* && $b != *'keep X'* && $b != *'drop X'* ]] || fail "with the released text of #5 not kept, the slice's brief gave #5's text or did not say it could not be read: $b"
+}
+
+# Bug it catches (review of #2605): the release kept only the body, so a title the author changed after the owner
+# released #5 reached the part's brief and the card's own issue (relbody(), lib/pick.sh) as the request. The release
+# (relsums(), lib/control.sh) keeps the title too; the part and the card get that title. A release that kept no title
+# (one made before titles were kept) is refused, as the title then cannot be known to be the one released.
+t_parentreltitle() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.authorAssociation = "NONE" | .body = "Owner ruling: keep X"'))"
+  fx_in 's=$(CONVEYOR_UNLABELED=1 relsums "$(ctl)" 5) && c=$(ctl) && ctlput "$c" "$(jq -c --argjson s "$s" ".released[\"5\"] = {at: \"2026-11-01T00:00:00Z\", sum: \$s[\"5\"]}" <<<"$c")"'
+  [ "$RC" = 0 ] || fail "relsums did not release #5 (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -c 'map(.title = "drop X now")' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json" || fail "the title of #5 could not be changed"
+  slice_parentbrief 5
+  brief_parentbrief slice.5.json
+  local b; b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *$'### #5: title 5\n\nOwner ruling: keep X'* && $b != *'drop X'* ]] || fail "#5, released as 'title 5' and retitled 'drop X now' after, did not give the part the released title alone: $b"
+  fx_in 'relbody 5 "$(ghissue 5)" | jq -r .title'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'title 5' ] || fail "relbody 5 of #5, retitled after the release, did not give the card the released title (exit $RC): $(cat "$T/$CASE/run.out")"
+  rm -f "$ST/released-bodies/5.title"
+  fx_in 'relbody 5 "$(ghissue 5)"'
+  [ "$RC" = 1 ] && grep -qF 'release it again' "$T/$CASE/run.out" || fail "relbody 5 with no title kept at the release did not refuse #5 (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (review of #2605): a card read its slice's parent twice, for inherit() and for the brief, and the second

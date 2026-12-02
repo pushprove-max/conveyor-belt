@@ -24,7 +24,7 @@
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
 # hold of the issue takes its entry out; a closed issue keeps it, so the release still shows if the issue is reopened.
 # The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
-# of its body then}, the body kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
+# of its body then}, the body and its title then kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
 # body and its sum: relkeep(), lib/pick.sh); changed is added, the login of who changed the body after
 # the release, once the pick holds it again for that (edited(), lib/pick.sh). The owner's own issue keeps the time alone.
 # filing is null, or the newest issue's number when the Foreman's filing hooks began a command that may file an issue
@@ -2538,19 +2538,20 @@ relsums() { # <control record> <issue>...
   d=$(jq -c --arg u "${CONVEYOR_UNLABELED:-}" '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]) or $u != "")]' --args "${@:2}" <<<"$1") || return 1
   [ "$d" != '[]' ] || { echo '{}'; return 0; }
   # names: the pack's owners list (PACKOWNERS), which a `control release` from the shell has not read yet.
-  x=$(names && openissues number,body,authorAssociation 2>/dev/null | jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
-      | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, body: (.body // "")}]') \
+  x=$(names && openissues number,title,body,authorAssociation 2>/dev/null | jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
+      | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, title: (.title // ""), body: (.body // "")}]') \
     || { echo "conveyor: cannot read the open issues, so the text you said yes to cannot be kept; nothing changed" >&2; return 1; }
   for n in $(jq -r '.[].n' <<<"$x"); do
     ns+=" $n"
     { mkdir -p "$RELBODIES" && jq -j --argjson n "$n" '.[] | select(.n == $n) | .body' <<<"$x" > "$RELBODIES/$n.md.new" \
+      && jq -j --argjson n "$n" '.[] | select(.n == $n) | .title' <<<"$x" > "$RELBODIES/$n.title.new" \
       && s=$(p_sha256 < "$RELBODIES/$n.md.new") && relrevnew "$n" "$RELBODIES/$n.md.new" \
       && out=$(jq -c --arg k "$n" --arg s "$s" '.[$k] = $s' <<<"$out"); } \
-      || { for m in $ns; do rm -f "$RELBODIES/$m.md.new" "$RELBODIES/$m.rev.new"; done
+      || { for m in $ns; do rm -f "$RELBODIES/$m.md.new" "$RELBODIES/$m.title.new" "$RELBODIES/$m.rev.new"; done
         echo "conveyor: cannot keep the text of #$n and its place in its edit history in $RELBODIES; nothing changed" >&2; return 1; }
   done
   for n in $ns; do
-    mv -f "$RELBODIES/$n.md.new" "$RELBODIES/$n.md" && relrevput "$n" \
+    mv -f "$RELBODIES/$n.title.new" "$RELBODIES/$n.title" && mv -f "$RELBODIES/$n.md.new" "$RELBODIES/$n.md" && relrevput "$n" \
       || { echo "conveyor: cannot keep the text of #$n in $RELBODIES; nothing changed" >&2; return 1; }
   done
   printf '%s\n' "$out"

@@ -1619,7 +1619,8 @@ builds other issues. A held issue that you release stays released when a rule ch
 
 When you release an issue that is not yours, the control record keeps `released[<issue>]` as `{at, sum}`: the time
 of your release and the sha256 of the issue's text at that time. Conveyor keeps that text in
-`conveyor/state/released-bodies/<issue>.md`. It removes the file when the issue is closed and you have held it again.
+`conveyor/state/released-bodies/<issue>.md`, and the issue's title at that time in
+`conveyor/state/released-bodies/<issue>.title`. It removes the files when the issue is closed and you have held it again.
 For your own issues,
 `released[<issue>]` is only the time.
 
@@ -1633,7 +1634,9 @@ the check that ran during your release made the issue wait on another issue: the
 #N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
 check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
 as the text you released, and does not hold the issue again. A card that is on the belt already is not
-stopped, but its builder gets the text that you released, not the changed text. The card also gets each
+stopped, but its builder gets the text that you released, not the changed text. The builder also gets the title that
+you released, not a changed title. A changed title does not hold the issue again. If Conveyor kept no title when you
+released the issue, the card cannot read the issue: release it again. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
 of the issue. At your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit

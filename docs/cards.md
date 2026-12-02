@@ -44,7 +44,7 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
   `Depends on: <card id>`. Each part's brief holds the umbrella issue's current title and body, so a ruling you put
   in the umbrella reaches every part, also after the split. If you released an umbrella that another person wrote,
-  the brief holds the text you released, as the umbrella's own card does. A part gets this text only from an issue
+  the brief holds the title and text you released, as the umbrella's own card does. A part gets this text only from an issue
   that Conveyor split. If the umbrella is very long, the brief holds its start
   and says where the rest is. If Conveyor cannot read the umbrella, the brief says so and the card continues. The
   Board shows each as "Split part of #<umbrella>". At the next turn after each part card

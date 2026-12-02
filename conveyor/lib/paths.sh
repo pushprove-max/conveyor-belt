@@ -468,7 +468,8 @@ sliceparent() { # <issue json>
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
 sliceget() { # <parent number>
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
-  local v; { endedrecs; stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" 'any(inputs | fromjson? | objects; (.step == "split" or .step == "grown") and .issue == $n and .result == "split")' >/dev/null 2>&1 \
+  # jq reads to the end: one that stops at its match fails the pipe (pipefail) when more lines follow than it holds.
+  local v; { endedrecs; stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" 'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")) as $_ (false; true)' >/dev/null 2>&1 \
     && v=$(ghissue "$1" 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && printf '%s\n' "$v"
 }
 slicepre() { # <issue json>
