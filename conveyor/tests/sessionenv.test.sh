@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: what each Claude session a card starts is launched with: the tools a builder is not given, and no
 # auto memory in any session; --exclude-dynamic-system-prompt-sections and the other headless flags when the installed
-# Claude Code has them; a build's --max-budget-usd, the card's dollars left.
+# Claude Code has them; a build's --max-budget-usd, the card's dollars left; core.fsmonitor false for every git call of
+# the engine and its sessions.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -51,6 +52,63 @@ EOF
     [[ $a =~ --disallowedTools\ ([^ ]*) ]] && [[ ,${BASH_REMATCH[1]}, == *,$t,* ]] || fail "the builder is given $t: $a"
   done
   [[ $a != *WebFetch* && $a != *WebSearch* ]] || fail "the builder is not given WebFetch or WebSearch: $a"
+}
+
+# The build step of card c7 with core.fsmonitor true in main's config, and a git first on PATH that records, at each
+# call, the core.fsmonitor and conveyor.kept its environment gives it; the builder's session runs git write-tree in the
+# worktree, as a card's session does. With `kept`, the engine is started with GIT_CONFIG_COUNT=1 and the pair
+# conveyor.kept=yes, as a user's environment can hold; else with no GIT_CONFIG_COUNT. The calls in
+# $STUB/gitcfg (`session` or `engine`, then the two values), the engine's output in $T/$CASE/run.out.
+gitcfgbuild() { # [kept]
+  local real s; real=$(type -P git) || fail 'no git on PATH'
+  setup "[$(issue 7 2026-01-01)]"
+  git -C "$R" config core.fsmonitor true || fail "main's core.fsmonitor"
+  fx_wt 'echo two >> a.txt' b.txt one # before the git stub: the fixture's own git calls are not recorded
+  s=$(printf '#!/usr/bin/env bash\nprintf "%%s %%s %%s\\n" "${GITCALL:-engine}" "$(%q -C %q config --get core.fsmonitor)" "$(%q -C %q config --get conveyor.kept)" >> %q\nexec %q "$@"' \
+    "$real" "$R" "$real" "$R" "$STUB/gitcfg" "$real")
+  printf '%s\n' "$s" > "$STUB/git" # one line per git call: who made it (GITCALL), the config its environment gives; then the real git runs it
+  s=$(printf '#!/usr/bin/env bash\ncat > /dev/null; GITCALL=session git write-tree > /dev/null\n%s' \
+    "echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"done\",\"num_turns\":1,\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}'")
+  # stub: the session runs a git call in its worktree, the call that hung behind a monitor daemon; then one result line.
+  printf '%s\n' "$s" > "$STUB/claude"
+  chmod +x "$STUB/git" "$STUB/claude"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  ( unset GIT_CONFIG_COUNT
+    [ "${1-}" != kept ] || export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=conveyor.kept GIT_CONFIG_VALUE_0=yes
+    fx_in '(cd "$FXWT" && builder "$FXWT" brief m medium "" claude)' )
+  # The session's own git call must be recorded: a build that never reached it would show only the engine's calls.
+  grep -q '^session ' "$STUB/gitcfg" 2> /dev/null \
+    || fail "the build session's git write-tree was not recorded (${1:-no GIT_CONFIG_COUNT}): $(cat "$STUB/gitcfg" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches: a card's git calls read core.fsmonitor true from main's config, so each talks to a monitor daemon,
+# and one hung a card's git write-tree for 44 minutes with no error.
+t_gitnofsmonitor() {
+  gitcfgbuild
+  [ "$(cut -d ' ' -f 2- "$STUB/gitcfg" | sort -u)" = 'false ' ] \
+    || fail "with core.fsmonitor true in main, a git call of the engine or the build session read another value: $(sort "$STUB/gitcfg" | uniq -c)"
+}
+
+# Bug it catches: the engine's pair replaces the GIT_CONFIG_* pairs the user started it with, so their key is lost.
+t_gitnofsmonitorkept() {
+  gitcfgbuild kept
+  [ "$(cut -d ' ' -f 2- "$STUB/gitcfg" | sort -u)" = 'false yes' ] \
+    || fail "with GIT_CONFIG_COUNT=1 (conveyor.kept=yes) given, a git call did not read core.fsmonitor false and conveyor.kept yes: $(sort "$STUB/gitcfg" | uniq -c)"
+}
+
+# Bugs it catches: a conveyor.sh started by another one (a card's command) adds the same pair again, so the count
+# grows with each level; and a GIT_CONFIG_COUNT that is not a number, which git refuses on every call, taken as none.
+t_gitnofsmonitornest() {
+  local o
+  setup '[]'
+  o=$( ( export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=conveyor.kept GIT_CONFIG_VALUE_0=yes CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+    . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/conveyor.sh" state-dir > /dev/null || exit 1
+    echo "$GIT_CONFIG_COUNT $GIT_CONFIG_KEY_0=$GIT_CONFIG_VALUE_0 $GIT_CONFIG_KEY_1=$GIT_CONFIG_VALUE_1 ${GIT_CONFIG_KEY_2-none}" ) 2>&1 )
+  [ "$o" = '2 conveyor.kept=yes core.fsmonitor=false none' ] \
+    || fail "conveyor.sh state-dir run twice with GIT_CONFIG_COUNT=1 (conveyor.kept=yes): want one pair added, got: $o"
+  o=$(GIT_CONFIG_COUNT=x CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" state-dir 2>&1); RC=$?
+  [ "$RC" = 1 ] && [[ $o == *'GIT_CONFIG_COUNT=x is not a count'* ]] \
+    || fail "conveyor.sh state-dir with GIT_CONFIG_COUNT=x: want exit 1 and the count named, got exit $RC: $o"
 }
 
 # The rule Only the Test step runs tests reaches the card's command guard as CONVEYOR_TESTSTEPONLY, which builder()

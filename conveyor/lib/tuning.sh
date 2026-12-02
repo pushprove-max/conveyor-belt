@@ -629,17 +629,6 @@ tn_brew() {
     'Homebrew does not get new package versions by itself. Run `brew update` when you want them.' false '' true \
     'Add `export HOMEBREW_NO_AUTO_UPDATE=1` to ~/.zshrc, and to ~/.bash_profile if the user uses bash. Then start a new shell.'
 }
-tn_fsmonitor() {
-  local id=macos-git-fsmonitor t='Git file system monitor off' d=${MAIN:-$PWD} v r q
-  git -C "$d" rev-parse --git-dir > /dev/null 2>&1 || { tn_fine $id macos "$t" 'no repository'; return; }
-  v=$(git -C "$d" config --get core.fsmonitor 2> /dev/null); r=$(tn_tilde "$d"); tn_qpath "$d"; q=$TN
-  [[ ${v,,} =~ ^(false|no|off|0)?$ ]] || { tn_fine $id macos "$t" "core.fsmonitor $v"; return; }
-  tn_item $id macos git "$t" low "core.fsmonitor ${v:-not set}" \
-    "core.fsmonitor is ${v:-not set} in the repository at $r, so git status reads each folder of the work tree." \
-    'Git asks a background process which files changed. git status, diff and add run faster in a large repository.' \
-    'Git starts one background process for each worktree where it runs, and each one uses some memory. `git fsmonitor--daemon stop` in a worktree stops its process.' \
-    false '' true "Run \`git -C $q config core.fsmonitor true\` and \`git -C $q config core.untrackedCache true\`."
-}
 tn_bashorder() {
   local id=macos-bash-order t='Bash 3.2 found before Bash 5' p v first='' fv='' new='' nv=''
   while IFS=$'\t' read -r p v; do
@@ -696,7 +685,7 @@ tn_acsleep() {
     'Run `sudo pmset -c sleep 0`. The display still sleeps as set. To undo it, run `sudo pmset -c sleep <minutes>`.'
 }
 tn_macos() {
-  tn_zshstart; tn_spotlight; tn_ulimit; tn_brew; tn_fsmonitor; tn_bashorder; tn_rg
+  tn_zshstart; tn_spotlight; tn_ulimit; tn_brew; tn_bashorder; tn_rg
   tn_appnap; tn_devmode; tn_acsleep
 }
 
