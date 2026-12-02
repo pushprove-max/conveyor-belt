@@ -114,11 +114,15 @@ stfu() { # <auto.standing json> <the follow-ups json> [<findings> [card]]
 }
 # Bugs: with review-followup on, a follow-up that only corrects its parent card's change waits held for the owner's
 # yes, or is not held but not logged; one that names another file of the pipeline, or holds a word of auto.reserved,
-# is not held.
+# is let through. #2542 D2: those two file no card: each goes on the self-heals list as harm, the one on lib/b.sh with
+# PIPEHEAL, the one with the reserved word with PIPERES. Bug: each was a held card that waited in Needs you.
 t_standingfu() {
-  stfu '["review-followup"]' '[100101,100102]'
-  [ "$(jq -c .held "$ST/control.json")" = '[100102]' ] && [ "$(jq -sc 'map([.body | split("\n")[] | select(startswith("Finding: "))] | length)' "$STUB/filed")" = '[1,2]' ] \
-    || fail "held with the kind on: $(jq -c .held "$ST/control.json"), not #100102 with the two findings that name lib/b.sh or a reserved word: $(cat "$STUB/filed")"
+  stfu '["review-followup"]' '[100101]'
+  [ "$(jq -c .held "$ST/control.json")" = '[]' ] && [ "$(jq -sc 'map([.body | split("\n")[] | select(startswith("Finding: "))])' "$STUB/filed")" = '[["Finding: [P1] a.txt:2 the new line is wrong"]]' ] \
+    || fail "with the kind on, held $(jq -c .held "$ST/control.json"), or not one card #100101 of the finding on a.txt alone: $(cat "$STUB/filed")"
+  [ "$(jq -c -s 'map([.finding, (.why | test("names a pipeline file")), (.why | test("auto.reserved")), .effect])' "$ST/selfheals.jsonl")" \
+    = '[["[P1] a.txt:2 does not match lib/b.sh:3",true,false,"harm"],["[P1] a.txt:2 Fix the Security check",false,true,"harm"]]' ] \
+    || fail "with the kind on, the findings that name lib/b.sh and the reserved word Security are not on the self-heals list as harm with PIPEHEAL and PIPERES: $(cat "$ST/selfheals.jsonl" 2>&1)"
   [ "$(jq -r 'select(.source == "standing" and .kind == "review-followup") | .answer | test("^#100101, a follow-up of #7 \\(card c1-7\\), was not held: its finding names only files")' "$CONVEYOR_RULING_LOG")" = true ] \
     || fail "the follow-up not held was not logged once: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
 }
@@ -164,8 +168,10 @@ t_standingfucardnolog() {
     || fail "the follow-up card of the findings \"$STFU2\" whose log $CONVEYOR_RULING_LOG could not be written was not held: $(cat "$ST/testactions/cards.json")"
 }
 # Bug: with the kind off (as setup writes the pack), a follow-up on a pipeline file goes unheld with no one asked.
+# #2542: each of the three findings goes on the self-heals list with PIPEHEAL, and no card is filed or let through.
 t_standingfuoff() {
-  stfu '[]' '[100101]'
-  [ "$(jq -c .held "$ST/control.json")" = '[100101]' ] && [ ! -s "$CONVEYOR_RULING_LOG" ] \
-    || fail "with the kind off: held $(jq -c .held "$ST/control.json"); log $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
+  stfu '[]' '[]'
+  [ ! -s "$STUB/filed" ] && [ "$(jq -c .held "$ST/control.json")" = '[]' ] && [ ! -s "$CONVEYOR_RULING_LOG" ] \
+    && [ "$(jq -s 'length == 3 and all((.why | test("names a pipeline file")) and .effect == "harm")' "$ST/selfheals.jsonl")" = true ] \
+    || fail "with the kind off: filed $(cat "$STUB/filed" 2>&1); held $(jq -c .held "$ST/control.json"); log $(cat "$CONVEYOR_RULING_LOG" 2>&1); list $(cat "$ST/selfheals.jsonl" 2>&1)"
 }

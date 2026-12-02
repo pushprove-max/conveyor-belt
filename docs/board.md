@@ -2079,8 +2079,10 @@ never $0.
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
 whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
-does not build them one by one. A batch card fixes the entries of an area together. With no entry, the tab says what
-the list is for.
+does not build them one by one. A batch card fixes the entries of an area together. The list also keeps real bugs
+that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
+comes here and gets no follow-up card, except a finding of a release fix card or one that review-land files ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
+With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
   days unseen". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Entries of

@@ -637,7 +637,9 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
 - `review-followup`: the review of a card you approved files a follow-up. The Foreman queues the follow-up when it
   only finishes or corrects that card's own change. While this kind is on, Conveyor does this itself for a follow-up
   on a pipeline file: when the finding names only files of its parent card's change and no word of `auto.reserved`,
-  the follow-up is not held. While this kind is off, that follow-up is filed held.
+  the follow-up is not held. Any other finding on a pipeline file, and every one while this kind is off, gets no
+  follow-up: it goes on the self-heals list as a real bug ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
+  A finding of a release fix card, and the finding that review-land files, still get a follow-up.
 - `release-check`: a check fails in a release you asked for, such as a false privacy hit or a red test file. The
   Foreman files one fix card for each failure, with the line `Release fix: <version>` in its body. When the fix
   lands, the release goes on. After a failed suite, Conveyor runs the suite again itself when each fix card has landed

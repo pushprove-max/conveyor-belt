@@ -369,7 +369,10 @@ follow-up of the card, with its level and the card's issue as its parent, as a f
 at the follow-up depth cap files no follow-up: a P0 or P1 gets a card of its own, which the card's filed
 line does not name. That card goes in the queue, or is filed held with its `Cost to every card:` line when the finding
 names a pipeline file. A P2 or P3 goes on the self-heals list. A card whose issue is a follow-up also puts an
-outside finding on the self-heals list when it is of level P2 or P3 and names no pipeline file. For each other
+outside finding on the self-heals list when it is of level P2 or P3. Below the cap, an outside finding that names a
+pipeline file also goes on the self-heals list as a real bug (kind harm), with no follow-up, unless the standing kind
+`review-followup` lets it through, or it is a finding of a release fix card or one that review-land files (docs/cards.md,
+Declined findings and follow-ups). For each other
 outside finding, the card's filed line names its follow-up
 (`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. The findings of a
 card are filed together: one follow-up holds each finding that is filed the same way (held, released by the owner's
