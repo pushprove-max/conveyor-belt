@@ -173,6 +173,7 @@ cmd split-limits split-limits.sh 'split-limits [doneWhen|files|areas|chars=<n | 
 cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices clear <model>'
 cmd mockup mockup.sh 'mockup <issue> <file | ->'
 cmd testrules testrules.sh -
+cmd testpaths testpaths.sh -
 cmd watch watch.sh -
 cmd github github.sh -
 cmd main-test main-test.sh -

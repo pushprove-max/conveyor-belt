@@ -1625,8 +1625,8 @@ of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to
 file. A whole run of the engine's runner loads every case file, and every case loads every library file, so a pass of a
 case file can read all of them. A run of one case file loads only that file, `conveyor/tests/lib.sh` and the
 `conveyor/tests/helpers/*.sh` files it names. The test map gives a card the case files of a library file. A test file that is not an engine case
-file and read the changed file still gets on the list, unless the changed file is a test file too (a path that ends
-`.test.sh`, `.test.mjs` or `.test.py`): a change to one test file adds no other test file through the cache. The test
+file and read the changed file still gets on the list, unless the changed file is a test file too (a path that
+`tests.patterns` in `.conveyor/project.json` match): a change to one test file adds no other test file through the cache. The test
 map and the test links give a card the tests of a test file. A kept pass that names more inputs than half the files
 that the repository tracks (and more than `TESTCACHE_WHOLE` in `lib/testcache.sh`) adds no test file at all: such a
 test file reads most of the repository, and it would get on every card's list. The card's test log, and the log of the test run

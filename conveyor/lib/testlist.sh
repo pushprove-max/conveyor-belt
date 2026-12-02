@@ -613,11 +613,11 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 # a merge in doubt. Given <merged files> on another HEAD (fastfitonly(): the fast resolver's), only they drop passes and are `changed` and `main` lines (#2172), and RERUN_FF names them.
 # The math is pylib.testsel rerun's (conveyor/pylib/testsel/rerun.py, #2193): rerunsince() gives it what git gives
 # (its Facts: each left out when it cannot be read, in the order below, so it fails as below), the files of the last
-# passes and their lines ($TESTCACHE, $TESTLINES, the hunks of each source a fix edits: lineshunks()), and writes the
-# list it prints. Under CONVEYOR_PY_VERIFY=1 its bash twin (rerunsh()) gives the same exit and list, or it fails (1).
+# passes and their lines ($TESTCACHE, $TESTLINES, the hunks of each source a fix edits: lineshunks()) and their test files
+# (cachetests(), lib/testlines.sh: unread, it fails, 1), and writes the list it prints. Under CONVEYOR_PY_VERIFY=1 its bash twin (rerunsh()) gives the same exit and list, or it fails (1).
 # shellcheck disable=SC2034 # RERUN_WHY and RERUN_FF are read by tests() in lib/testrun.sh
 rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged files>]
-  local ot ob ch='' m='' c='' rd='' co='' sh='' ff='' oc='{}' has=() f rc=0 why q # rerunread() sets co, sh and oc
+  local ot ob ch='' m='' c='' rd='' co='' sh='' ff='' oc='{}' has=() f rc=0 why q ts # rerunread() sets co, sh and oc
   RERUN_WHY='no list of what the last run passed'; RERUN_FF=''
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
@@ -630,12 +630,12 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
     # The files that differ between the two trees (status), and what rerunread() (lib/testlines.sh) reads of them.
     if rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null); then has+=(status); rerunread "$1" "$ot" "$4"; fi
   fi
-  q=$(jq -cn --arg r "$1.rerun" --arg change "$2" --arg head "$3" --arg tree "$4" --arg has "${has[*]}" --arg ch "$ch" --arg m "$m" --arg c "$c" \
-    --arg rd "$rd" --arg co "$co" --arg sh "$sh" --arg ff "$ff" --argjson oc "$oc" --arg p "$TESTCACHE" --arg l "$TESTLINES" --arg h "$1.rerun.hunks" \
+  { ts=$(cachetests "$rd") || { echo "the test files could not be told: the pack or $TESTCACHE could not be read" > "$1.rerun.why"; false; }; } && q=$(jq -cn --arg r "$1.rerun" --arg change "$2" --arg head "$3" --arg tree "$4" --arg has "${has[*]}" --arg ch "$ch" --arg m "$m" --arg c "$c" \
+    --arg rd "$rd" --arg co "$co" --arg sh "$sh" --arg ff "$ff" --argjson oc "$oc" --arg p "$TESTCACHE" --arg l "$TESTLINES" --arg h "$1.rerun.hunks" --arg ts "$ts" \
     --argjson w "$(cachewhole "$1")" 'def files: split("\n") | map(select(. != "")); def given($k; v): if $has | split(" ") | any(.[]; . == $k) then v else null end;
     {rerun: $r, change: $change, head: $head, tree: $tree, changed: given("changed"; $ch | files), main: given("main"; $m | files),
      card: given("card"; $c | files), status: given("status"; $rd | files | map(split("\t"))), same: ($co | files), fastfit: given("fastfit"; $ff | files),
-     shared: ($sh | files), owncases: $oc, passes: $p, testlines: $l, hunks: $h, whole: $w}') \
+     shared: ($sh | files), owncases: $oc, passes: $p, testlines: $l, hunks: $h, whole: $w, tests: ($ts | files)}') \
     && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.testsel rerun <<<"$q" > "$1.rerun.new" 2> "$1.rerun.why" || rc=$?
   why=$(cat "$1.rerun.why" 2>/dev/null)
   [ "$rc" = 2 ] || { RERUN_FF=$ff; [ ! -s "$1.rerun.ffwhy" ] || cat "$1.rerun.ffwhy" >&2; }
@@ -674,12 +674,12 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # cannot reach (of the 270 links to a test file with a pass, the last pass of 234 did not read the linked file; card
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
 # link of an engine case file or library file to an engine case file, whose pass names each of those files whatever it
-# runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file to another test file
-# (a file named <name>.test.<type>, of any type), and a link to a test file whose last pass names more inputs than
-# cachewhole() allows. Prints nothing when the file cannot be read.
+# runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
+# test file, and one to a test file whose last pass names more inputs than cachewhole() allows. Prints nothing when the file or the pack cannot be read.
 linkslive() { # <worktree>
-  jq -c --rawfile t <(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u) \
-    -f "$CODE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
+  local s t; t=$(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u)
+  s=$({ jq -r 'objects | keys[]' "$1/.conveyor/test-links.json" 2>/dev/null; printf '%s\n' "$t"; } | awk NF | LC_ALL=C sort -u | testpaths) || return 0
+  jq -c --rawfile t <(printf '%s\n' "$t") --rawfile s <(printf '%s\n' "$s") -f "$CODE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
 }
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still
 # there, one a line, A to Z; a link of a file to itself is left out. A link is a test file, or one case of it,

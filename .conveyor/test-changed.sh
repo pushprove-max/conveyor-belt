@@ -752,8 +752,15 @@ linesof() {
 # PASSES: that record of passes, when this checkout has one (doctests reads it too).
 PASSES=$([ -f conveyor/conveyor.sh ] && p=$(env -u CONVEYOR_MAIN -u CONVEYOR_CARDS bash conveyor/conveyor.sh state-dir 2>/dev/null) \
   && [ -n "$p" ] && [ -s "$p/testpasses.tsv" ] && echo "$p/testpasses.tsv")
+# The test files among the passes' files and the links' keys are the engine's (conveyor.sh testpaths: the pack's
+# tests.patterns), so this run and a card's Test step tell a test file the same way; when the engine cannot tell them,
+# each link of the file is read.
 livelinks() {
-  [ -f conveyor/jq/linkslive.jq ] && [ -n "$PASSES" ] && jq -c --rawfile t <(cut -f3 "$PASSES" | LC_ALL=C sort -u) -f conveyor/jq/linkslive.jq .conveyor/test-links.json 2>/dev/null \
+  local s
+  [ -f conveyor/jq/linkslive.jq ] && [ -n "$PASSES" ] \
+    && s=$({ jq -r 'objects | keys[]' .conveyor/test-links.json; cut -f3 "$PASSES"; } 2>/dev/null | awk NF | LC_ALL=C sort -u \
+      | env -u CONVEYOR_MAIN -u CONVEYOR_CARDS bash conveyor/conveyor.sh testpaths 2>/dev/null) \
+    && jq -c --rawfile t <(cut -f3 "$PASSES" | LC_ALL=C sort -u) --rawfile s <(printf '%s\n' "$s") -f conveyor/jq/linkslive.jq .conveyor/test-links.json 2>/dev/null \
     || cat .conveyor/test-links.json 2>/dev/null
 }
 LINKS=$(livelinks | jq -r 'to_entries[] | .key as $k | .value | arrays[] | strings | "\($k)\t\(.)"' 2>/dev/null \
