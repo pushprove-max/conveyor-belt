@@ -2273,7 +2273,7 @@ With no entry, the tab says what the list is for.
   Click **Seen again** or **Leave in 7 days** to show only the entries that the tile counts. The tile shows as
   pressed, and a line above the rows names the filter. Click **× clear** on that line, or click the tile again, to
   remove the tile filter. The search and the kind chip stay as they are. The tile filter works with the search, the sort and the kind chips. Click **Moved up to harm** to
-  open the dropped entries with only the entries that the tile counts.
+  show only the entries that the tile counts in the rows, with the same filter line. Each row shows its finding, why it left the list and when. A row has no check box, as these entries are not on the list. The search and the sort apply to them; the kind chips do not.
 - **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
   days. The legend gives each part's days. A screen reader reads the count of each part. The card also shows the
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and

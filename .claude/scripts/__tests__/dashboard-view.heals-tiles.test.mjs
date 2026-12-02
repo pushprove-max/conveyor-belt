@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Self-heals page's tiles as filters (issue 1691): a click on Seen again or Leave in 7 days shows the entries the
-// tile counts, pressed and named above the rows, with a clear control; a click on Moved up to harm opens the dropped
-// entries with its entries alone. Shared setup: dashboard-view.helpers.mjs.
+// tile counts, pressed and named above the rows, with a clear control; a click on Moved up to harm shows its entries in
+// the rows the same way (issue 2616). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, boot, panel, deliver, next, full, P, cases } from './dashboard-view.helpers.mjs';
 
@@ -33,6 +33,9 @@ const q = (w, sel) => page(w).querySelector(sel);
 const qa = (w, sel) => Array.from(page(w).querySelectorAll(sel));
 const rowIds = (w) => qa(w, '.sh-entries .sh-row').map((r) => r.dataset.key.split(':')[1].slice(-2));
 const ALL = ['s4', 'l1', 's3', 's2', 's1', 'n1'];
+// The harm tile's rows: every item where the rows are, by its title ('' for a list entry's row, which is not one).
+const rowItems = (w) => qa(w, '.sh-list > .sh-rows > li');
+const harmTitles = (w) => rowItems(w).map((li) => (li.classList.contains('sh-harm') ? li.querySelector('.sh-row-title').textContent : ''));
 const tile = (w, k) => q(w, `.sh-tile[data-tile="${k}"]`);
 const pressed = (w) => qa(w, '.sh-tile[aria-pressed="true"]').map((t) => t.dataset.tile);
 const filterSaid = (w) => { const f = q(w, '.sh-filter'); return f.hidden ? null : f.textContent; };
@@ -119,7 +122,7 @@ test('Self-heals tiles: a list tile with no entries on the list says that no ent
 });
 
 // Bugs: a zero-count tile left the entries it does not count on the list; the harm tile with no harm move to show
-// opened the dropped entries as an empty list, with no word that no entry matches.
+// showed nothing, with no word that no entry matches.
 test('Self-heals tiles: a zero-count tile hides the entries on the list, and a zero-count harm tile says that no entry matches', () => {
   const w = boot({ tab: 'selfheals' });
   const d = data();
@@ -135,27 +138,58 @@ test('Self-heals tiles: a zero-count tile hides the entries on the list, and a z
   tile(w, 'harm').click();
   assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '0');
   assert.deepEqual(pressed(w), ['harm']);
-  assert.deepEqual(qa(w, '.sh-dropped li').map((li) => li.textContent), ['No entry matches this tile.'],
+  assert.deepEqual(rowItems(w).map((li) => li.textContent), ['No entry matches this search, kind or tile.'],
     'the harm tile at 0 shows neither the old harm move nor the expired entry, and says that no entry matches');
 });
 
-// Bugs: the harm tile counted entries that the list does not hold, with no way to see them; the dropped entries it
-// opens would show the expired entry or the move up to harm of 40 days ago, which the tile does not count.
-test('Self-heals tiles: Moved up to harm opens the dropped entries with the harm moves of the last 30 days alone', () => {
-  const w = open();
-  assert.equal(q(w, '.sh-dropped'), null, 'the dropped entries are closed at first');
+// Bug (issue 2616): a click on Moved up to harm left every list entry in the rows and put its entries only in the
+// Dropped entries at the foot of the page, under every row, so the owner saw no change where the rows are.
+test('Self-heals tiles: Moved up to harm shows its entries in the rows, and the Dropped entries stay closed', () => {
+  const w = boot({ tab: 'selfheals' });
+  const d = data();
+  d.panels.declined.data.heals[0].entries = ENTRIES.filter((e) => /s1$|s2$|l1$/.test(e.id));
+  d.panels.declined.data.heals[0].dropped = [DROPPED[0], entry('h00000000000d5', { time: iso(T0 - 12 * DAY), effect: 'self-heals', why: 'w',
+    finding: '[P2] late.js:1 found in a record', dropped: { time: iso(T0 - 5 * DAY), why: 'harm', filed: 814 } })];
+  deliver(w, d);
+  const LISTED = ['l1', 's2', 's1'];
+  assert.deepEqual(rowIds(w), LISTED);
   tile(w, 'harm').click();
   assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '2');
-  assert.deepEqual(qa(w, '.sh-dropped li .sh-row-title').map((t) => t.textContent), ['seen in the logs', 'an old sighting'],
-    'the harm moves of the last 30 days, newest first: the dropped one and the one a review listed again');
-  assert.deepEqual(qa(w, '.sh-dropped li .sh-gone-why').map((t) => t.textContent), ['moved up to harm as #812', 'moved up to harm as #811']);
-  assert.equal(q(w, '.sh-dropped-link').textContent, 'Dropped entries (2) ›', 'the link counts what it opens');
+  assert.deepEqual(harmTitles(w), ['seen in the logs', 'found in a record'], 'exactly the 2 harm entries are in the rows, newest first, and no list entry');
+  assert.deepEqual(qa(w, '.sh-list > .sh-rows .sh-gone-why').map((t) => t.textContent), ['moved up to harm as #812', 'moved up to harm as #814']);
+  assert.equal(qa(w, '.sh-list > .sh-rows .sh-check').length + qa(w, '.sh-list [data-act="pick-all"]').length, 0, 'no check box: these entries are not on the list');
   assert.deepEqual(pressed(w), ['harm']);
-  assert.equal(filterSaid(w), 'Showing: moved up to harm, last 30 days, in Dropped entries × clear');
-  assert.deepEqual(rowIds(w), ALL, 'the entries on the list do not change');
-  tile(w, 'harm').click();
-  assert.equal(qa(w, '.sh-dropped li').length, 3, 'a second click shows every dropped entry again');
+  assert.equal(filterSaid(w), 'Showing: moved up to harm, last 30 days × clear');
+  assert.equal(q(w, '.sh-showing').textContent, 'Showing 2 of 2');
+  assert.equal(q(w, '.sh-dropped'), null, 'the Dropped entries at the foot stay closed');
+  assert.equal(q(w, '.sh-dropped-link').getAttribute('aria-expanded'), 'false');
+  const search = q(w, '.sh-search');
+  search.value = 'logs'; search.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(harmTitles(w), ['seen in the logs'], 'the search applies to the harm rows');
+  assert.equal(q(w, '.sh-showing').textContent, 'Showing 1 of 2');
+  search.value = ''; search.dispatchEvent(new w.Event('input'));
+  q(w, '.sh-filter-clear').click();
+  assert.deepEqual(rowIds(w), LISTED, '× clear brings back the 3 list entries');
+  assert.deepEqual(harmTitles(w), ['', '', ''], 'and no harm row stays');
   assert.deepEqual(pressed(w), []);
+  assert.equal(filterSaid(w), null);
+  tile(w, 'harm').click();
+  assert.deepEqual(harmTitles(w), ['seen in the logs', 'found in a record']);
+  tile(w, 'harm').click();
+  assert.deepEqual(rowIds(w), LISTED, 'a second click brings back the 3 list entries');
+  assert.deepEqual(pressed(w), []);
+});
+
+// Bug: the harm tile would show the expired entry or the move up to harm of 40 days ago, which it does not count, or
+// miss the entry a review listed again after its move (s3).
+test('Self-heals tiles: Moved up to harm shows the harm moves of the last 30 days alone', () => {
+  const w = open();
+  tile(w, 'harm').click();
+  assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '2');
+  assert.deepEqual(harmTitles(w), ['seen in the logs', 'an old sighting'],
+    'the harm moves of the last 30 days: the dropped one and the one a review listed again');
+  assert.deepEqual(qa(w, '.sh-list > .sh-rows .sh-gone-why').map((t) => t.textContent), ['moved up to harm as #812', 'moved up to harm as #811']);
+  assert.equal(q(w, '.sh-dropped-link').textContent, 'Dropped entries (3) ›', 'the Dropped entries button counts every dropped entry');
 });
 
 // Bug: an entry moved up to harm that a review listed again, and that then left the list again (Drop now, or expiry),
@@ -169,22 +203,16 @@ test('Self-heals tiles: Moved up to harm counts a move kept in the expired mark 
   deliver(w, d);
   assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '1');
   tile(w, 'harm').click();
-  assert.deepEqual(qa(w, '.sh-dropped li .sh-gone-why').map((t) => t.textContent), ['moved up to harm as #813'], 'the move is shown with the card it was filed as');
+  assert.deepEqual(qa(w, '.sh-list > .sh-rows .sh-gone-why').map((t) => t.textContent), ['moved up to harm as #813'], 'the move is shown with the card it was filed as');
 });
 
-// Bug: with no dropped entries, the Dropped entries button that the harm tile shows went away when it closed the list,
-// and the keyboard focus went with it.
-test('Self-heals tiles: closing the harm tile\'s Dropped entries with no dropped entries gives the focus to the harm tile', () => {
+// Bug: with no dropped entries, the harm tile showed nothing of the entry a review listed again after its move (s3).
+test('Self-heals tiles: with no dropped entries, the harm tile shows the entry a review listed again', () => {
   const w = boot({ tab: 'selfheals' });
   const d = data();
   d.panels.declined.data.heals[0].dropped = [];
   deliver(w, d);
-  assert.equal(q(w, '.sh-dropped-link'), null, 'no Dropped entries button with no dropped entries');
   tile(w, 'harm').click();
-  const link = q(w, '.sh-dropped-link');
-  assert.equal(link.textContent, 'Dropped entries (1) ›', 'the harm tile shows the entry a review listed again (s3)');
-  link.focus(); link.click();
-  assert.equal(q(w, '.sh-dropped-link'), null, 'closing the list ends the harm filter, and the button goes');
-  assert.deepEqual(pressed(w), []);
-  assert.equal(w.document.activeElement, tile(w, 'harm'), 'the focus goes to the harm tile');
+  assert.deepEqual(harmTitles(w), ['an old sighting']);
+  assert.equal(q(w, '.sh-dropped-link'), null, 'no Dropped entries button with no dropped entries');
 });
