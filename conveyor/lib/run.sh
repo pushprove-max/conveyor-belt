@@ -612,7 +612,7 @@ turnrestart() {
   echo "conveyor: restarting on the new code; ${#mine[@]} cards in flight carry on on $( (for k in "${!mine[@]}"; do echo "${on[$k]}"; done; [ -n "${!mine[*]}" ] || echo "$RAN") | sort -u | paste -sd' ' - | sed 's/ /, /g')$([ -z "${!mine[*]}" ] || echo "; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them")"
   # Without its copy of stderr (LOGFD): the new code makes its own, so each restart kept one more, and after some
   # hundreds every card's test runner got fd 255, bash's own.
-  CONVEYOR_KIDS=$held CONVEYOR_ADOPT=$(for k in "${!mine[@]}"; do echo "$k ${mine[$k]} ${on[$k]}"; done) exec "$BASH" "$new" serve {LOGFD}>&-
+  turnlog; CONVEYOR_KIDS=$held CONVEYOR_ADOPT=$(for k in "${!mine[@]}"; do echo "$k ${mine[$k]} ${on[$k]}"; done) exec "$BASH" "$new" serve {LOGFD}>&-
 }
 # What the turn's pick reads, in run()'s own variables: the urgent and main-red cards, whether it asks (asking) and
 # the open issues (issues), the seats' accounts, the machine's count (slotturn()), the blocked cards whose issue was
@@ -693,8 +693,8 @@ turnpick() {
   [ -n "$picked" ] || [ "$asking" != 1 ] || [ -z "$red${redtc:-}" ] || { picked=$(BEYOND='main is red' REDONLY=$red REDFILES=${redtc:-} fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   [ -n "$picked" ] || [ "$asking" != 1 ] || ! nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)" || { picked=$(NOWONLY=1 BEYOND=$([ "$building" -lt "$cap" ] || echo 'control now') fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   # Below the cap, the issues the free slots would take are first read beside the cards on the belt and each other (overlap(), outside the lock), once a turn (OVLTURN, turnpicks(), lib/pick.sh): later picks of the turn reuse its open issues, OVLREL and OVLN. A pick takes nothing when the release limit (OVLREL) or the lanes of $ctl (LANESEEN) it judged under changed since, or an issue joined the now list of $ctl (NOWSEEN: the now pick above never saw it), nor once the turn has started as many as it judged with no dependency added (OVLN). An issue this pick starts (ovl) is one it judged: one off OVLN once started (n, below). A card with no GitHub issue (n 0: a review follow-up or a split part) was never judged, so it leaves OVLN as it is (issue 2031); it still takes a slot under the cap, and a lane: the lanes held and the queue are then not those the check judged under, and a free lane may now start an issue it never judged, so the next pick of the turn judges again (OVLTURN open), also when the check judged no issue (OVLN empty: no issue fitted a free lane before the follow-up took one).
-  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || [ "${OVLTURN:-}" = 'done' ] || { LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl" "$((cap - building))"; issues=$OVL; [ -z "${OVLTURN+x}" ] || OVLTURN='done'; }
-  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "${OVLN:-1}" -le 0 ] || { picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") NOWSEEN=$(nowof "${ctl:-null}") fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || exit 1; picked=''; }; [ -z "$picked" ] || ovl=1; }
+  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || [ "${OVLTURN:-}" = 'done' ] || { turnmark overlap; LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl" "$((cap - building))"; turnmark picks; issues=$OVL; [ -z "${OVLTURN+x}" ] || OVLTURN='done'; }
+  [ -n "$picked" ] || [ "$building" -ge "$cap" ] || [ "${OVLN:-1}" -le 0 ] || { picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") NOWSEEN=$(nowof "${ctl:-null}") fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || { turnlog; exit 1; }; picked=''; }; [ -z "$picked" ] || ovl=1; }
   [ -n "$picked" ] || [ -z "$urgent" ] || [ -z "$lh" ] || [ "$lh" = - ] || { picked=$(ONLY=$urgent fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   [ "$picked" != stale ] || return 2 # the next turn says so, and picks again only while due is set (it may pick on its stale code: turnopen(), turncount())
   [ "$picked" != wait ] || { waits=1; picked=''; }
@@ -744,11 +744,11 @@ run() { # [max-cards] [serve]
   [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then [ "$left" -le 0 ] || lim=$left; left=-1; onlyreport; ONLYNAMED=$ONLY; fi
   while :; do
-    turnopen
-    turnended
-    turnside
-    turncount
-    [ -z "$old" ] || [ -z "$new" ] || turnrestart
+    turnmark open; turnopen # turnmark: each part's seconds, in the turn's line (lib/turns.sh)
+    turnmark ended; turnended
+    turnmark side; turnside
+    turnmark count; turncount
+    turnmark restart; [ -z "$old" ] || [ -z "$new" ] || turnrestart
     if [ -n "$old" ] && [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$pusher" ] && { [ -z "$FOLLOW" ] || [ "$SECONDS" -ge "$RESTARTGAP" ]; }; then # a loop from its checkout short of RESTARTGAP seconds (turnopen()) picks and waits as any turn does: a turn at once (the continue below) would only find its restart not due again, with no wait between
       # A `run` ends here; a card that landed after this turn's push check is owed a push first, as below.
       [ -n "$serve" ] || { pushdecided || continue; break; }
@@ -758,15 +758,15 @@ run() { # [max-cards] [serve]
       enginepin p f || { p=''; f=''; }
       if installed "$p" ro && [ -f "$VERSIONS/$p/conveyor/conveyor.sh" ]; then
         machined "$VERSIONS/$p/conveyor/conveyor.sh" && continue
-        echo "conveyor: the pack pins Conveyor commit $p, which has no machine's Conveyor: its cards would pass the machine's cap, pause and room; pin a newer commit" >&2; exit 1
+        echo "conveyor: the pack pins Conveyor commit $p, which has no machine's Conveyor: its cards would pass the machine's cap, pause and room; pin a newer commit" >&2; turnlog; exit 1
       fi
       # Following the plugin's main with no commit taken yet: the loop waits, picking nothing, for take() to take one.
       if [ -n "$p" ] || [ -z "$f" ]; then
-        echo "conveyor: the pack pins Conveyor commit ${p:-(none readable)}, which is not installed and verified: run conveyor install <commit>" >&2; exit 1
+        echo "conveyor: the pack pins Conveyor commit ${p:-(none readable)}, which is not installed and verified: run conveyor install <commit>" >&2; turnlog; exit 1
       fi
     fi
-    archiverun; turnask # finished cards' lines leave the live records before the pick reads them (lib/archive.sh)
-    if [ -n "$asking" ]; then p=$started; turnpicks; hb=$?; [ "$started" = "$p" ] || { cardsrun; turnsay; }; [ "$hb" = 2 ] || [ "$asking" != 1 ] || [ "$now" != running ] || [ "$building" -ge "$cap" ] || ! healsharmbatch || hb=0; [ "$hb" = 1 ] || continue; fi # the cards the picks started are said at once (turnsay(): building has them, from turnpicks(); running and cards are counted again); after the pick, a card started or not, with a slot still free: the rule Harm batches files queued harm batch cards (lib/healsharmbatch.sh); one filed takes one more turn, which picks it, so a `run` does not end first
+    turnmark ask; archiverun; turnask # finished cards' lines leave the live records before the pick reads them (lib/archive.sh)
+    turnmark picks; if [ -n "$asking" ]; then p=$started; turnpicks; hb=$?; [ "$started" = "$p" ] || { cardsrun; turnsay; }; [ "$hb" = 2 ] || [ "$asking" != 1 ] || [ "$now" != running ] || [ "$building" -ge "$cap" ] || ! healsharmbatch || hb=0; [ "$hb" = 1 ] || continue; fi # the cards the picks started are said at once (turnsay(): building has them, from turnpicks(); running and cards are counted again); after the pick, a card started or not, with a slot still free: the rule Harm batches files queued harm batch cards (lib/healsharmbatch.sh); one filed takes one more turn, which picks it, so a `run` does not end first
     # Nothing was picked. With none of the loop's cards running and no push under way, the rule Merge PR idle
     # (idlemerge(), lib/push.sh, which checks the rule and the card records) is looked at once every IDLE seconds: a job
     # beside the cards, never counted as one, and given no run lock.
@@ -783,11 +783,11 @@ run() { # [max-cards] [serve]
     # A timer ends the wait too, even with every slot taken, so a push that is owed is tried on time; it is gone
     # again before the cards are next counted. Its length is worked out here, not in the timer: one ended while it
     # still worked that out wrote an error (a broken pipe) into the loop's output, at any turn.
-    { [ "$running" != 0 ] || [ -n "$pusher" ] || [ -n "$waits" ]; } && t=$POLL || t=$IDLE
+    turnmark wait; { [ "$running" != 0 ] || [ -n "$pusher" ] || [ -n "$waits" ]; } && t=$POLL || t=$IDLE
     sleep "$t" 8>&- & timer=$!
     # The timer is cleared once it is waited for: a wake then kills no other process given its pid.
     turnwait; kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; timer=''
-  done
+  done; turnlog
   if [ -n "$old" ]; then echo "conveyor: this run ends: the pack pins another Conveyor commit; start it again from that commit's install"
   elif [ "$started" = 0 ] && [ -z "$tried" ]; then
     if [ "$cap" = 0 ]; then echo "conveyor: $why; nothing recorded" >&2; exit 1

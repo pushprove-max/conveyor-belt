@@ -321,7 +321,8 @@ month of the card's last line. A landed card also gets one line in `landed.tsv` 
 issue, the commit and the time. The end lines of each moved card (picked, landed, pushed, closed, blocked) stay in
 `archive/ended.jsonl`, with its test runs. The pick reads these two files, so it does not pick a landed or shut issue
 again. The main-red fix cards and `conveyor.sh land-branch` read the ended list too, and the Tests page keeps the
-card's test runs.
+card's test runs. The same run moves each line of `turns.jsonl` that is more than 2 days old to
+`archive/turns-YYYY-MM.jsonl.gz`, for the month of the line.
 `conveyor.sh retry` can still give back a shut card that was moved. The cost, token and history totals read the
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
@@ -3019,6 +3020,13 @@ ran the step, from the built-in prices and the pack's `prices`, at the 5-minute 
 step's cache writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens gets `usd` null
 when the step wrote at both cache times, when its model has no price or when more than one model ran the step. A sum
 for a cause is null when one of its costs is null.
+
+Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked}`. `time` is the
+start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `parts`
+gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `ask`, `restart`, `picks`, `overlap`
+(the same-file check, not in `picks`) and `wait`. A part that the turn did not get to is 0.
+`conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
+With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
 
 ## Belt 3D
 

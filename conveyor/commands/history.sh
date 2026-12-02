@@ -8,7 +8,9 @@
 # `conveyor.sh history reviews <card id>`: its reviews' findings, as the judge sorted them, and answers (revdetail(), lib/donewhen.sh);
 # `conveyor.sh history debug <round>`: one debug run's reports, diffs and Evidence lines against main now
 # (tadebugdetail(), lib/testdebug.sh); `conveyor.sh history misses [<card id>]`: the prompt-cache misses of a card's
-# steps by cause, or their sums over the last 7 days, with what they cost (missdetail(), lib/claudelast.sh).
+# steps by cause, or their sums over the last 7 days, with what they cost (missdetail(), lib/claudelast.sh);
+# `conveyor.sh history turns [--last <n>]`: the median and p90 seconds of each part of the loop's last turns
+# (turnstats(), lib/turns.sh).
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
@@ -27,6 +29,7 @@
 . "$HERE/lib/testrules.sh" || exit 1
 . "$HERE/lib/lane.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1
+. "$HERE/lib/turns.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/setup.sh" || exit 1
@@ -40,5 +43,7 @@ case $#:${2:-} in
   3:debug) tadebugdetail "$3" ;;
   2:misses) missdetail ;;
   3:misses) missdetail "$3" ;;
-  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | debug <round> | misses [<card id>]]" >&2; exit 2 ;;
+  2:turns) turnstats 100 ;;
+  4:turns) [ "$3" = --last ] || { echo "usage: conveyor.sh history turns [--last <n>]" >&2; exit 2; }; turnstats "$4" ;;
+  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | debug <round> | misses [<card id>] | turns [--last <n>]]" >&2; exit 2 ;;
 esac

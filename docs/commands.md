@@ -512,7 +512,8 @@ Reading the belt:
   price of the model that ran the step, at the 5-minute or the 1-hour cache write price when all of the step's cache
   writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
   wrote at both cache times, when its model has no price or when more than one model ran the step, and the sum for
-  that cause is `null` too.
+  that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
+  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder.
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir` prints the state folder.
 - `product <commit>` exits 0 when that commit changed product code.

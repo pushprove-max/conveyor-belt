@@ -31,7 +31,8 @@ locked() { ( flock 9 && LOCKHELD=1 && "$@" ) 9>>"$STATE"; }
 # writes wait on it, and one jq that did not end there stopped the whole belt, with no word, until it was stopped by hand.
 LOCKLIMIT=120
 # How long a finished card stays in the live records, in days from its last line, and the most finished cards one
-# archive run moves out. Their lines go to the archive (ARCHIVE, below).
+# archive run moves out. Their lines go to the archive (ARCHIVE, below); so do the loop's turn lines over ARCHIVE_DAYS
+# old (archturns()).
 # shellcheck disable=SC2034 # read by the archive run (lib/archive.sh)
 ARCHIVE_DAYS=2
 # shellcheck disable=SC2034 # read by the archive run (lib/archive.sh)
