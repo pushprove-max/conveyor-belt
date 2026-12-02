@@ -140,7 +140,14 @@ t_reviewagentslink() {
   # shellcheck disable=SC2034 # TRYFOLD (lib/session.sh's) is read by the sourced lib/review.sh
   p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$w" "the brief" "the instructions") || fail "noshell failed with no AGENTS.md: $p"
   ! grep -qF '# AGENTS.md' <<<"$p" || fail "noshell with no AGENTS.md put an AGENTS.md part in the prompt: $p"
-  ln -s RULES.md "$w/AGENTS.md"
+  # Bug: on macOS, stat of /dev/fd/N reports another device than the file's own (the inode is the same), so noshell()
+  # refused a regular AGENTS.md in the worktree on every card. This stat answers as macOS's does for a /dev/fd/N path.
+  echo 'the regular rules' > "$w/AGENTS.md"
+  p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"
+    stat() { case " $* " in *' /dev/fd/'*) echo "3931797560 $(command stat -L -c %i "${@: -1}")" ;; *) command stat "$@" ;; esac; }
+    noshell "$w" "the brief" "the instructions") && grep -qx 'the regular rules' <<<"$p" \
+    || fail "noshell refused or left out a regular AGENTS.md, with stat of /dev/fd/N giving another device as on macOS: $p"
+  rm "$w/AGENTS.md" && ln -s RULES.md "$w/AGENTS.md" || fail "AGENTS.md -> RULES.md could not be made"
   p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$w" "the brief" "the instructions") || fail "noshell failed on AGENTS.md -> RULES.md in the worktree: $p"
   grep -qx 'the rules here' <<<"$p" || fail "noshell left out AGENTS.md -> RULES.md, a link in the worktree: $p"
   ln -sfn "$T/$CASE/outside" "$w/AGENTS.md"
