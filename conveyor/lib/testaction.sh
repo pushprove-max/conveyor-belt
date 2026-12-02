@@ -168,11 +168,11 @@ testcard() { # <test file> <title> <body> [held [<why it is held>]]
 # followups(), splitcards()) in place of "Tests page: <file>"; <labels json> the labels its stand-in issue has
 # (testcardissue()), the pack's type and last priority when none, with an area label added when they have none (that
 # of <test file>, else of the file <body> names, else the map's other: filearea(), lib/areas.sh; none with no map); <parent> the issue a review follow-up or a split part
-# follows up (parent in the entry: a run limited by --only to that issue takes the card, testpick()). Prints the card's id.
+# follows up (parent in the entry: a run limited by --only to that issue takes the card, testpick()). Prints the card's id. A card not held wakes the loop (wakeloop(), lib/control.sh), so a loop asleep on its timer picks it at once; a held one waits for its release, which wakes it then.
 tcadd() { # <test file> <title> <body> <"held" or ""> [<label> [<labels json> [<parent issue>]]]
   local lock rc=0; mkdir -p "$TESTACTS" 2>/dev/null
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; no card started" >&2; return 1; }
-  tcput "$@" || rc=1; exec {lock}>&-; return $rc
+  tcput "$@" || rc=1; exec {lock}>&-; [ "$rc" != 0 ] || [ "${4:-}" = held ] || wakeloop; return $rc
 }
 tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]' # tcadd() with TACARDS.lock held by the caller (tcadd(), healsbatch())
   id=$(tcfree "$rec")

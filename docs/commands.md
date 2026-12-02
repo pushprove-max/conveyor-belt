@@ -216,7 +216,8 @@ The loop:
 - `serve` runs the same loop with no end, for one project.
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. It also stops when a hold,
-  a release or an order wakes it. The next turn then starts at once. With no wake, a turn fills every free slot.
+  a release, an order, the end of a card or a new card that is not held wakes it. The next turn then starts at once.
+  With no wake, a turn fills every free slot.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
   dollar limit, `dayUsd` in the host file ([The host file](setup.md#the-host-file)). `off` sets it to 0. `machine-restart` restarts the machine's service once no project
