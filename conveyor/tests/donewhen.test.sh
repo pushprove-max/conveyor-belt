@@ -28,6 +28,13 @@ r=$(cat "$STUB/reply.$(wc -l < "$STUB/sessions")" 2>/dev/null)
 jq -cn --arg r "$r" '{type: "result", is_error: false, result: $r, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}'
 EOF
 }
+# dwsaid <issue> <jq update>: the owner's answer on <issue> after its card blocked, the update of its GitHub issue in
+# the gh stub, $at a second after the blocked line.
+dwsaid() {
+  local at; at=$(st "select(.issue == $1 and .step == \"blocked\") | .time | fromdate + 1 | todate")
+  [ -n "$at" ] && jq -c --argjson n "$1" --arg at "$at" "map(if .number == \$n then $2 else . end)" "$STUB/issues.json" > "$STUB/issues.new" \
+    && mv "$STUB/issues.new" "$STUB/issues.json" || fail "the owner's answer on #$1 could not be put in the gh stub"
+}
 
 # Bugs: a reply with every item met and real evidence fails; its D<n> lines not kept on the build line; the reviewer
 # is not given the D<n> lines, or its `DONE-WHEN: D<n> holds` line is read as a finding; the snapshot (the Board's card detail) lacks a landed card's check.
@@ -180,6 +187,7 @@ t_dwblock() {
 # the question ("nothing to review"), or goes on to a fix session that answers it in the owner's place, or to review.
 # The card is blocked at once with the question (its last paragraph, on one line) as its reason, with no fix or review.
 t_dwasks() {
+  local out rc
   dwsetup "$(issue 12 2026-01-06 | jq -c --arg b "$DW" '.body = $b')"
   echo : > "$STUB/build"
   printf 'I read the issue and changed nothing.\n\nShould the new word go in a.txt\nor in b.txt?\n' > "$STUB/reply.1"
@@ -194,7 +202,13 @@ t_dwasks() {
   # Bug (#2017): the blocked card left its issue unheld, so a retry built the issue again with no answer from the owner.
   [ "$(jq -c '.held' "$ST/control.json")" = '[12]' ] || fail "#12, blocked by its build's question, is not held: $(jq -c '.held' "$ST/control.json")"
   # Bug (#2017 review): the comment sent the owner to the Board's Queue, which releases the hold but leaves the card
-  # blocked, so the picker still skipped #12. The Retry it names now (the owner's `retry`) must free both.
+  # blocked, so the picker still skipped #12. The Retry it names now (the owner's `retry`), once the owner answered in
+  # the issue (a comment of the owner after the block: ownerdecided(), commands/retry.sh), must free both. Before that
+  # answer it refuses with exit 2, naming --no-decision, and leaves #12 held and blocked (D1 of #2586).
+  out=$(loop retry 12 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"waits for the owner's decision"*"\`conveyor.sh retry 12 --no-decision\`"* ]] && [ "$(jq -c '.held' "$ST/control.json")" = '[12]' ] \
+    || fail "the owner's retry of #12 with no answer in the issue since its block did not refuse with exit 2 naming --no-decision, or freed #12: exit $rc: $out"
+  dwsaid 12 '.comments = [{author: {login: "o"}, authorAssociation: "OWNER", createdAt: $at, body: "In a.txt."}]'
   loop retry 12 >/dev/null 2>&1 || fail "the owner's retry of #12 failed"
   [ "$(jq -c '.held' "$ST/control.json")" = '[]' ] && [ -z "$(st 'select(.issue == 12 and .step == "blocked")')" ] \
     || fail "the owner's Retry left #12 held or blocked: held $(jq -c '.held' "$ST/control.json"), $(st 'select(.issue == 12) | .step' | tr '\n' ' ')"
@@ -219,6 +233,8 @@ t_dwneedsowner() {
   grep -qF "Blocked: the session waits for the owner's decision" "$STUB/comments" 2>/dev/null \
     && grep -qF "Answer in this issue, then click Retry on its card in Needs you on the Board" "$STUB/comments" && ! grep -q retry "$STUB/comments" \
     || fail "#14's block comment does not tell the owner to answer in the issue and free it on the Board, or names retry: $(cat "$STUB/comments" 2>&1)"
+  # The owner answers by an edit of the issue's body after the block (ownerdecided(), commands/retry.sh).
+  dwsaid 14 '.edits = [{by: "o", at: .createdAt, text: .body}, {by: "o", at: $at, text: (.body + "\n\nUse a.txt.")}]'
   CONVEYOR_RETRYBY=foreman loop retry 14 >/dev/null 2>&1 || fail "the Foreman's retry of #14 failed"
   # With no --only (which waits for its issue), the run ends when it has nothing to pick.
   # loop: a turn's own pick, after the retry gave the card back, is what must leave the held issue alone

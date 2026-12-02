@@ -158,6 +158,12 @@ def read(path, d, facts):
         raw = readfile(path)
     except OSError as e:
         raise Refused(f"conveyor: {path} cannot be read: {e}") from e
+    return parse(raw, path, d, facts)
+
+
+def parse(raw, path, d, facts):
+    """read() of raw, the bytes already read from the record at path (the snapshot reads them before the card
+    records: snapcopy(), lib/snapshot.sh)."""
     if not raw:
         return d, []
     try:

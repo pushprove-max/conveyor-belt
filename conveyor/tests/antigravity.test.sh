@@ -140,15 +140,25 @@ t_agytimeout() {
 
 # Bugs: agy's sign-in check does not ask agy headless, or with no sign-in does not fail and say the command that
 # signs in; a Gemini API key set up as agy reads it is not taken as a sign-in; modelProvider gemini with no key is
-# not missing, or gives no command.
+# not missing, or gives no command. Issue 2602: the check's call runs bare (no read-only guard hook, no sandbox),
+# not as a read-only ask does (agyready readonly, agyro()); or a guard hook that cannot be written is taken as a
+# missing sign-in, or the call runs without it.
 t_agysignin() {
   agysetup '[]'
-  printf '%s\n' 'echo "Error: authentication required: sign in with an interactive agy session first" >&2' 'exit 1' > "$STUB/agy-cmd"
+  printf '%s\n' 'cp .agents/hooks.json "$STUB/agy-hooks"' 'echo "Error: authentication required: sign in with an interactive agy session first" >&2' 'exit 1' > "$STUB/agy-cmd"
   fx_in 'agysignin; echo "rc=$?"'
   grep -qF 'missing: a sign-in for antigravity (agy): it has no cached credentials and no Gemini API key; fix: run agy in a terminal and sign in' "$T/$CASE/run.out" \
     && grep -qx 'rc=1' "$T/$CASE/run.out" || fail "agysignin with agy signed out is not missing with the command that signs in: $(cat "$T/$CASE/run.out")"
-  [ "$(paste -sd ' ' "$STUB/agy-args")" = '-p Reply with the one word OK. --output-format json --print-timeout 50s' ] || fail "agysignin did not ask agy headless: $(cat "$STUB/agy-args")"
-  rm -f "$STUB/agy-args"; mkdir -p "$T/$CASE/home/.gemini/antigravity-cli"; echo '{"modelProvider": "gemini"}' > "$T/$CASE/home/.gemini/antigravity-cli/settings.json"
+  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 60s --sandbox" ] \
+    && jq -e '.message.content == "Reply with the one word OK."' "$STUB/agy-in" >/dev/null || fail "agysignin did not ask agy headless and read-only (agyro()): $(cat "$STUB/agy-args" "$STUB/agy-in")"
+  [[ $(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' "$STUB/agy-hooks") == *' --readonly '* ]] \
+    || fail "agysignin's agy call ran without the read-only guard hook (agyready readonly): $(cat "$STUB/agy-hooks" 2>&1)"
+  rm -f "$STUB/agy-args"
+  fx_in 'AGY_GUARD=$T/$CASE/nosuch/guard.mjs agysignin; echo "rc=$?"'
+  grep -qF "warning: antigravity (agy): its sign-in was not checked (its read-only call could not be prepared: the agy guard hook $T/$CASE/nosuch/guard.mjs" "$T/$CASE/run.out" \
+    && grep -qx 'rc=0' "$T/$CASE/run.out" && [ ! -e "$STUB/agy-args" ] \
+    || fail "agysignin with the guard hook missing (AGY_GUARD=$T/$CASE/nosuch/guard.mjs) called agy, or did not warn that its call could not be prepared: $(cat "$T/$CASE/run.out")"
+  mkdir -p "$T/$CASE/home/.gemini/antigravity-cli"; echo '{"modelProvider": "gemini"}' > "$T/$CASE/home/.gemini/antigravity-cli/settings.json"
   fx_in 'HOME=$T/$CASE/home GEMINI_API_KEY=k agysignin; HOME=$T/$CASE/home GEMINI_API_KEY= agysignin; echo "rc=$?"'
   grep -q '^ok: antigravity (agy), signed in with the Gemini API key' "$T/$CASE/run.out" && [ ! -e "$STUB/agy-args" ] \
     || fail "agysignin with GEMINI_API_KEY=k and modelProvider gemini: the key is not taken as agy's sign-in: $(cat "$T/$CASE/run.out")"
@@ -180,12 +190,22 @@ t_agydoctor() {
 }
 
 # Bug: a card blocked on an unknown agy model is never put back once the operator sets a model agy has: the check
-# that it can start again (startcheck()) never asks agy.
+# that it can start again (startcheck()) never asks agy. Issue 2602: the check runs agy bare, not read-only as an ask
+# does (agyready readonly, agyro()), or runs it with the guard hook missing.
 t_agystartcheck() {
-  agysetup '[]'; echo 'echo OK' > "$STUB/agy-cmd"
+  agysetup '[]'; printf '%s\n' 'cp .agents/hooks.json "$STUB/agy-hooks"' 'echo OK' > "$STUB/agy-cmd"
   fx_in 'startcheck "{\"seat\": \"builder\", \"cli\": \"antigravity\", \"model\": \"gem-2\", \"account\": \"\"}"; echo "rc=$?"'
-  grep -qx 'rc=0' "$T/$CASE/run.out" && [ "$(paste -sd ' ' "$STUB/agy-args")" = '-p Reply with the one word OK. --model gem-2 --print-timeout 110s' ] \
-    || fail "startcheck {cli: antigravity, model: gem-2} did not ask agy on that model: $(cat "$T/$CASE/run.out" "$STUB/agy-args" 2>&1)"
+  grep -qx 'rc=0' "$T/$CASE/run.out" && [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 120s --model gem-2 --sandbox" ] \
+    || fail "startcheck {cli: antigravity, model: gem-2} did not ask agy read-only (agyro()) on that model: $(cat "$T/$CASE/run.out" "$STUB/agy-args" 2>&1)"
+  # Bug: startcheck() sends agy an empty message; the stub still says OK, so only the one user message on stdin shows it.
+  jq -se 'length == 1 and .[0].event == "user" and .[0].message.content == "Reply with the one word OK."' "$STUB/agy-in" >/dev/null \
+    || fail "startcheck {cli: antigravity, model: gem-2} did not give agy the prompt as one stream-JSON message on stdin: $(cat "$STUB/agy-in" 2>&1)"
+  [[ $(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' "$STUB/agy-hooks") == *' --readonly '* ]] \
+    || fail "startcheck's agy call ran without the read-only guard hook (agyready readonly): $(cat "$STUB/agy-hooks" 2>&1)"
+  rm -f "$STUB/agy-args"
+  fx_in 'AGY_GUARD=$T/$CASE/nosuch/guard.mjs startcheck "{\"seat\": \"builder\", \"cli\": \"antigravity\", \"model\": \"gem-2\", \"account\": \"\"}"; echo "rc=$?"'
+  ! grep -qx 'rc=0' "$T/$CASE/run.out" && [ ! -e "$STUB/agy-args" ] \
+    || fail "startcheck with the agy guard hook missing (AGY_GUARD=$T/$CASE/nosuch/guard.mjs) passed, or called agy: $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs: a per-card seat on an agy model the pack lists is refused, or one on a model it does not list, or at an effort

@@ -24,7 +24,7 @@
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
 # hold of the issue takes its entry out; a closed issue keeps it, so the release still shows if the issue is reopened.
 # The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
-# of its body then}, the body kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
+# of its body then}, the body and its title then kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
 # body and its sum: relkeep(), lib/pick.sh); changed is added, the login of who changed the body after
 # the release, once the pick holds it again for that (edited(), lib/pick.sh). The owner's own issue keeps the time alone.
 # filing is null, or the newest issue's number when the Foreman's filing hooks began a command that may file an issue
@@ -1130,7 +1130,7 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
       if [ -n "${3:-}" ]; then export ANTHROPIC_BASE_URL; ANTHROPIC_BASE_URL=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$3")
         if [ -z "$v" ]; then :; elif [ "$(jq -r .kind <<<"$3")" = api ]; then export ANTHROPIC_API_KEY="$v"; else export ANTHROPIC_AUTH_TOKEN="$v"; fi
       fi
-      exec timeout --kill-after=10 120 claude -p ${2:+--model "$2"} --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose <<<"Reply with the one word OK." 2>&1
+      exec timeout --kill-after=10 120 claude -p ${2:+--model "$2"} --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose <<<"Reply with the one word OK." 2>&1
     fi
     CODEX_PX=()
     if [ -n "${3:-}" ]; then { [ -n "$k" ] && [ -n "$v" ] && export "$k=$v"; } || k=''; codexpx "$(jq -r '.baseUrl | strings' <<<"$3")" "$k"; fi
@@ -1519,6 +1519,8 @@ pickcall() { # <issue json> <control record> [<seats' models>]
 # The tag of this project's devbox suite machine, which `control suite-machine devbox` leases it under and a preset's
 # apply writes (lib/preset.sh): a box leased for one project is never another's.
 suitetag() { printf 'conveyor-suite-%s\n' "${REPO//[^A-Za-z0-9._-]/-}"; }
+# How long a devbox suite machine idles before it stops itself, as `control suite-machine devbox` and `preset save` set it.
+SUITEIDLE=15m
 # suitekeep($o): the devbox suite machine given with the setupAt of the record's machine $o when it is the same box: the
 # same tag and box, and with no box named the same size (a named box has its own size; a new box, or a new size of a
 # tagged box, is a new box). `control suite-machine devbox` and a preset's apply (lib/preset.sh) keep it so.
@@ -1654,7 +1656,7 @@ control() { # [action [arguments]]
         [[ -z $bx || $bx =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "conveyor: control suite-machine: \"$bx\" is not a devbox name; nothing changed" >&2; return 2; }
         [[ -z $es || $es =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { echo "conveyor: control suite-machine: \"$es\" is not a time such as 2026-11-20T15:04:00Z; nothing changed" >&2; return 2; }
         # jq reads a --size among its arguments as its own option: the values alone are given.
-        set -- devbox "$x" "$(suitetag)" "$es" "$bx"; f="$SUITEKEEP"'.suiteMachine as $o | .suiteMachine = {kind: "devbox", size: $v[1], tag: $v[2], idleStop: "15m"}
+        set -- devbox "$x" "$(suitetag)" "$es" "$bx" "$SUITEIDLE"; f="$SUITEKEEP"'.suiteMachine as $o | .suiteMachine = {kind: "devbox", size: $v[1], tag: $v[2], idleStop: $v[5]}
           | if $v[4] != "" then .suiteMachine.box = $v[4] else . end
           | if $v[3] != "" then .suiteMachine.setupAt = $v[3] else .suiteMachine |= suitekeep($o) end'
       elif [ "${1:-}" = ssh ] && { [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --dir ]; }; }; then
@@ -2536,19 +2538,20 @@ relsums() { # <control record> <issue>...
   d=$(jq -c --arg u "${CONVEYOR_UNLABELED:-}" '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]) or $u != "")]' --args "${@:2}" <<<"$1") || return 1
   [ "$d" != '[]' ] || { echo '{}'; return 0; }
   # names: the pack's owners list (PACKOWNERS), which a `control release` from the shell has not read yet.
-  x=$(names && openissues number,body,authorAssociation 2>/dev/null | jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
-      | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, body: (.body // "")}]') \
+  x=$(names && openissues number,title,body,authorAssociation 2>/dev/null | jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
+      | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, title: (.title // ""), body: (.body // "")}]') \
     || { echo "conveyor: cannot read the open issues, so the text you said yes to cannot be kept; nothing changed" >&2; return 1; }
   for n in $(jq -r '.[].n' <<<"$x"); do
     ns+=" $n"
     { mkdir -p "$RELBODIES" && jq -j --argjson n "$n" '.[] | select(.n == $n) | .body' <<<"$x" > "$RELBODIES/$n.md.new" \
+      && jq -j --argjson n "$n" '.[] | select(.n == $n) | .title' <<<"$x" > "$RELBODIES/$n.title.new" \
       && s=$(p_sha256 < "$RELBODIES/$n.md.new") && relrevnew "$n" "$RELBODIES/$n.md.new" \
       && out=$(jq -c --arg k "$n" --arg s "$s" '.[$k] = $s' <<<"$out"); } \
-      || { for m in $ns; do rm -f "$RELBODIES/$m.md.new" "$RELBODIES/$m.rev.new"; done
+      || { for m in $ns; do rm -f "$RELBODIES/$m.md.new" "$RELBODIES/$m.title.new" "$RELBODIES/$m.rev.new"; done
         echo "conveyor: cannot keep the text of #$n and its place in its edit history in $RELBODIES; nothing changed" >&2; return 1; }
   done
   for n in $ns; do
-    mv -f "$RELBODIES/$n.md.new" "$RELBODIES/$n.md" && relrevput "$n" \
+    mv -f "$RELBODIES/$n.title.new" "$RELBODIES/$n.title" && mv -f "$RELBODIES/$n.md.new" "$RELBODIES/$n.md" && relrevput "$n" \
       || { echo "conveyor: cannot keep the text of #$n in $RELBODIES; nothing changed" >&2; return 1; }
   done
   printf '%s\n' "$out"

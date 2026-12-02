@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, panel, order, clone, iso, T0, CONTROL, STORE, css, pickProject } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, panel, order, clone, iso, T0, CONTROL, STORE, css, cssAt, pickProject } from './dashboard-view.helpers.mjs';
 
 // 8 built-in presets and 24 saved ones, the saved ones not in name order, as presets.json can hold them.
 const SET = { cap: 3, guard: 90, rules: { push: false } };
@@ -397,7 +397,10 @@ test('Presets: a card shows its kind, Active, the full description and 4 summary
   assert.deepEqual(chips(hl.querySelector('.pre-chead')), ['Saved', 'Active'], `kind and Active: ${hl.textContent}`);
   assert.equal(hl.querySelector('.pre-sum').textContent, LONG, 'the whole description');
   assert.deepEqual(chips(hl.querySelector('.pre-hl')), ['4 cards', 'Start: Held', 'Target: PR', '$20/card'], 'the first 4 summary chips; Auto-push off is the 5th');
-  assert.match(chips(hl.querySelector('.pre-cfoot'))[0], /^\d+ changes?$|^Same as now$/, 'its changes against the rules now');
+  // Bug this also guards (review F4): a wrong live count passed. Against sample (cap 2, start queue, push on, no landAs
+  // and no cardusd) Highlights changes 5 rules (cap, start, landAs, cardusd, push); Built-in 1 changes cap alone.
+  assert.equal(chips(hl.querySelector('.pre-cfoot'))[0], '5 changes', 'its changes against the rules now');
+  assert.equal(chips(card(w, 'built-0').querySelector('.pre-cfoot'))[0], '1 change', 'one change, said in the singular');
   assert.equal(hl.querySelector('.pre-used').textContent, 'sample', 'Used by: this project');
   assert.deepEqual(chips(card(w, 'built-0').querySelector('.pre-chead')), ['Built-in'], 'a built-in not in use: no Active');
   assert.deepEqual(chips(card(w, 'built-0').querySelector('.pre-hl')), ['1 card'], 'one card, said in the singular');
@@ -426,6 +429,107 @@ test('Presets: Find keeps its focus and caret and Saved keeps the focus as the c
   act(pp(w), 'preset-show-built').click();
   assert.equal(w.document.activeElement, act(pp(w), 'preset-show-built'), 'Built-in pressed keeps the focus on Built-in');
   assert.deepEqual(rows(w), [], 'no built-in has the word "night"');
+  // Bug this also guards (review F5): only Built-in was pressed, so Saved could lose the focus unseen.
+  act(pp(w), 'preset-show-saved').focus();
+  act(pp(w), 'preset-show-saved').click();
+  assert.equal(w.document.activeElement, act(pp(w), 'preset-show-saved'), 'Saved pressed keeps the focus on Saved');
+  assert.deepEqual(rows(w), ['Night shift'], 'Saved with "night": the one saved preset with that word');
+});
+
+// Bug this guards (review F1): on a wide screen the sticky preset side stuck at --sp-3 from the top, under the sticky
+// head (.top, top 0), so its top part slid behind the head. jsdom lays nothing out, so the styles a 1200px window
+// uses (cssAt) are read off the pane: it sticks below the head's height (--head-h) and is no taller than what is left.
+test('Presets: on a wide screen the preset side sticks below the sticky head and fits the window under it', () => {
+  const w = open();
+  deliver(w, data());
+  const style = w.document.createElement('style'); style.textContent = cssAt(1200); w.document.head.append(style);
+  act(pp(w), 'preset-pick-saved-3').click();
+  act(pp(w), 'preset-edit-saved-3').click();
+  // The head's height as the page sets it (--head-h, app-feed.js): 90px.
+  w.document.documentElement.style.setProperty('--head-h', '90px');
+  const s = w.getComputedStyle(pp(w).querySelector('.pre-detail')), head = w.getComputedStyle(w.document.querySelector('.top'));
+  const given = `1200px window, --head-h 90px, ${pp(w).querySelector('.pre-detail .pre-title').textContent} in the editor`;
+  assert.deepEqual([head.position, head.top], ['sticky', '0px'], `the head sticks at the top (${given})`);
+  assert.equal(s.position, 'sticky', `the pane sticks (${given})`);
+  assert.ok(parseFloat(s.top) > 90, `the pane sticks below the head, not under it (${given}): top ${s.top}`);
+  assert.ok(parseFloat(s.top) + parseFloat(s.maxHeight) <= w.innerHeight,
+    `the pane's height leaves out the head's, so its foot is in the ${w.innerHeight}px window (${given}): top ${s.top}, max-height ${s.maxHeight}`);
+});
+
+// Bug this guards (review F1 of the follow-up): the Presets panel body had overflow-x: auto, which makes its
+// overflow-y auto too, so the panel body, with no height limit, was the sticky pane's scroll container and the pane
+// scrolled away with the page. jsdom lays nothing out, so each ancestor's overflow at 1200px is read: none may scroll.
+test('Presets: on a wide screen the sticky preset side has the page as its scroll container, not the panel body', () => {
+  const w = open();
+  deliver(w, data());
+  const style = w.document.createElement('style'); style.textContent = cssAt(1200); w.document.head.append(style);
+  act(pp(w), 'preset-pick-built-0').click();
+  act(pp(w), 'preset-duplicate-built-0').click();
+  const pane = pp(w).querySelector('.pre-detail');
+  const given = `1200px window, ${pane.querySelector('.pre-title').textContent} in the editor`;
+  for (let el = pane.parentElement; el && el !== w.document.documentElement; el = el.parentElement) {
+    const c = w.getComputedStyle(el), id = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${el.className}`;
+    for (const o of [c.overflowX, c.overflowY]) assert.ok(['visible', 'clip', ''].includes(o), `${id} is a scroll container (overflow ${c.overflowX} ${c.overflowY}), so the pane sticks to it, not the window (${given})`);
+  }
+});
+
+// Bug this guards (review F2): on a wide screen the preset side scrolls in its place, but a draw (a key typed in Find,
+// a refresh) put in a new copy of it, so the editor or the diff jumped back to its top. The pane must stay the same
+// node, with the scroll place it had. jsdom keeps no scroll place, so the pane's is set as its own value.
+test('Presets: typing in Find and a refresh keep the scrolled editor and diff in their place', () => {
+  const w = open();
+  const d = data();
+  deliver(w, d);
+  act(pp(w), 'preset-pick-saved-3').click();
+  const diff = pp(w).querySelector('.pre-detail');
+  Object.defineProperty(diff, 'scrollTop', { configurable: true, writable: true, value: 120 });
+  next(w, d);
+  assert.equal(pp(w).querySelector('.pre-detail'), diff, 'a refresh of the diff with no field in it: the pane is the same node');
+  assert.equal(diff.scrollTop, 120, 'a refresh: the diff keeps its scroll place');
+  act(pp(w), 'preset-edit-saved-3').click();
+  const ed = pp(w).querySelector('.pre-detail');
+  Object.defineProperty(ed, 'scrollTop', { configurable: true, writable: true, value: 300 });
+  const find = act(pp(w), 'preset-find');
+  find.focus(); find.value = 'night'; find.dispatchEvent(new w.Event('input'));
+  assert.equal(pp(w).querySelector('.pre-detail'), ed, 'Find "night" typed with the editor scrolled: the editor is the same node');
+  assert.equal(ed.scrollTop, 300, 'Find "night" typed: the editor keeps its scroll place');
+  assert.equal(w.document.activeElement, act(pp(w), 'preset-find'), 'Find keeps its focus');
+});
+
+// Bug this guards (review F3): a description with a code span (`main`) showed its backticks on the card and on the
+// side, as it was put in as plain text, not through the Board's shared text part.
+test('Presets: a description with backticks shows a code span on the card and the side, with no backticks', () => {
+  const w = open();
+  const CODE = { id: 'code', name: 'Code', from: null, version: 1, builtin: false, what: 'Uses `main`.', set: { cap: 4 } };
+  deliver(w, data({ mine: [CODE] }));
+  const sum = card(w, 'code').querySelector('.pre-sum');
+  assert.equal(sum.textContent, 'Uses main.', `the card of what "Uses \`main\`.": ${sum.innerHTML}`);
+  assert.deepEqual(Array.from(sum.querySelectorAll('code'), (c) => c.textContent), ['main'], 'main is a code span on the card');
+  act(pp(w), 'preset-pick-code').click();
+  const what = pp(w).querySelector('.pre-detail .pre-what');
+  assert.equal(what.textContent, 'Uses main.', `the side of what "Uses \`main\`.": ${what.innerHTML}`);
+  assert.deepEqual(Array.from(what.querySelectorAll('code'), (c) => c.textContent), ['main'], 'main is a code span on the side');
+});
+
+// Bug this guards (review F6): with no Lanes rule, a preset's lanes were put under Other rules in the diff, an eighth
+// group, and the editor had no Lanes row. Narrow (conveyor/tests/preset.test.sh: lanes [["issue"]], cap 2) on a
+// project with 3 lanes must show Lanes under Belt & lanes, no Other rules, and a Lanes row in the editor.
+test('Presets: a preset\'s lanes are in the diff under Belt & lanes, not Other rules, and the editor has a Lanes row', () => {
+  const w = open();
+  const NARROW = { id: 'narrow', name: 'Narrow', from: null, version: 1, builtin: false, what: '', set: { lanes: [['issue']], cap: 2 } };
+  const d = data({ mine: [NARROW] });
+  Object.assign(d.panels.rules.data.control, { cap: 3, lanes: [['issue'], ['test'], ['red', 'hand']] });
+  deliver(w, d);
+  act(pp(w), 'preset-pick-narrow').click();
+  const det = pp(w).querySelector('.pre-detail'), given = 'Narrow picked on cap 3, lanes [["issue"],["test"],["red","hand"]]';
+  const heads = Array.from(det.querySelectorAll('tbody tr.pre-group:not(.pre-part)'), (tr) => tr.textContent);
+  assert.deepEqual(heads, ['Belt & lanes'], `the diff's groups (${given}): ${heads}`);
+  const belt = Array.from(det.querySelectorAll('tbody tr[data-rule]'), (tr) => tr.dataset.rule);
+  assert.deepEqual(belt.slice().sort(), ['cap', 'lanes'], `the diff's rows under Belt & lanes (${given}): ${belt}`);
+  act(det, 'preset-edit-narrow').click();
+  const row = pp(w).querySelector('.pre-detail .rules-row[data-rule="lanes"]');
+  assert.ok(row, `the editor of ${given} has a Lanes row`);
+  assert.equal(act(row, 'preset-in-lanes').checked, true, `Lanes is in the preset in the editor (${given})`);
 });
 
 // Bug this guards (#2539): the cards' redraw must leave the reads the same: Export of a preset, Export these rules and
@@ -441,4 +545,40 @@ test('Presets: Export, Export these rules and Import send the same preset action
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ preset: { name: 'From a file', what: '', from: null, set: { cap: 5 } }, skipped: [] })) };
   assert.deepEqual(await sent(w, () => file.dispatchEvent(new w.Event('change'))), [{ action: 'preset', args: ['import', TEXT], repo: 'sample' }]);
   assert.equal(pp(w).querySelector('.pre-detail .pre-title').textContent, 'New preset: From a file', 'the import is in the editor');
+});
+
+// Bug this guards (#2606): a preset of yours could be deleted only from its editor, and a built-in, which the host
+// never deletes, must offer no Delete on its card or its side.
+test('Presets: a preset of yours shows Delete on its card and its side, a built-in on neither', () => {
+  const w = open();
+  deliver(w, data());
+  const dels = (el) => Array.from(el.querySelectorAll('[data-act^="preset-delete"]'), (b) => [b.dataset.act, b.textContent]);
+  assert.deepEqual(dels(card(w, 'saved-0')), [['preset-delete-card-saved-0', 'Delete']], 'Delete on the card of yours');
+  assert.deepEqual(dels(card(w, 'built-0')), [], 'no Delete on a built-in card');
+  act(pp(w), 'preset-pick-saved-0').click();
+  assert.deepEqual(dels(pp(w).querySelector('.pre-detail')), [['preset-delete-side-saved-0', 'Delete']], 'Delete on the side of yours');
+  act(pp(w), 'preset-pick-built-0').click();
+  assert.equal(pp(w).querySelector('.pre-detail').dataset.preset, 'built-0');
+  assert.deepEqual(dels(pp(w).querySelector('.pre-detail')), [], 'no Delete on the side of a built-in');
+});
+
+// Bug this guards (#2606): a press on the card's Delete bubbled to the card and picked it, one click deleted, the
+// question did not say how many projects lose their preset, or the side still showed the deleted preset.
+test('Presets: two clicks on a card\'s Delete send preset delete, pick nothing, name the projects that use it and close it', async () => {
+  const w = open();
+  deliver(w, data({ preset: { id: 'saved-0', version: 1, at: iso(T0), set: SET, was: null } }));
+  const del = (id) => act(card(w, id), `preset-delete-card-${id}`), side = () => pp(w).querySelector('.pre-detail');
+  act(pp(w), 'preset-pick-built-0').click();
+  assert.deepEqual(await sent(w, () => del('saved-1').click()), [], 'the first click only asks');
+  assert.equal(del('saved-1').textContent, 'Click again to delete Release week: no project uses it');
+  assert.equal(side().dataset.preset, 'built-0', 'the first click picks no card');
+  assert.deepEqual(await sent(w, () => del('saved-1').click()), [{ action: 'preset', args: ['delete', 'saved-1'], repo: 'sample' }]);
+  assert.equal(side().dataset.preset, 'built-0', 'the second click picks no card');
+  assert.match(pp(w).querySelector('.pre-listbox .rules-last-what').textContent, /^Last change here: deleted the preset Release week/);
+  // Used here and on other-app: the question counts both, and the preset open closes once it is deleted.
+  act(pp(w), 'preset-pick-saved-0').click();
+  del('saved-0').click();
+  assert.equal(del('saved-0').textContent, 'Click again to delete Night shift: 2 projects use it');
+  assert.deepEqual(await sent(w, () => del('saved-0').click()), [{ action: 'preset', args: ['delete', 'saved-0'], repo: 'sample' }]);
+  assert.equal(side().dataset.empty, 'true', 'the deleted preset is no longer open');
 });

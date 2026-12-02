@@ -243,19 +243,28 @@ branchkepttip() { # <card> <its lines> <tip now>
 # The body of the entry of TACARDS that land-branch card <card> joined as "Branch: <branch>" set to the body of
 # <issue>, branchissue()'s json, the owner's `Visible change approved:` and `Visible change declined:` lines on it kept after it, as cardyes()
 # (lib/testcardact.sh) adds them. A line of the old body that the new body holds already (a yes in a commit message,
-# from git again) is kept once, not added a second time: visplan() (lib/card.sh) counts each approval line. An entry of another name (a split part landed by hand: its body is the part's own)
+# from git again) is kept once, not added a second time: visplan() (lib/card.sh) counts each approval line. The owner's
+# decisions (the old body from its DECIDEHEAD line on, carddecide(), lib/testcardact.sh) end the new body, those lines
+# left out: bug, a decision kept on the card was lost when `retry` gave it back. An entry of another name (a split part landed by hand: its body is the part's own)
 # stays as it is. From branchback(), which has just made the card's patch from the tip of <issue>. Takes TACARDS.lock itself, but
 # with TACARDSHELD set: testpick() holds it while it gives a card back (retry()), and a second lock of the same file
 # would wait on that one for ever.
+# The heading of the owner's decisions on a card with no GitHub issue (carddecide(), lib/testcardact.sh, which is
+# sourced with this file), which branchrebody() keeps. Each decision under it has a heading of DECIDEAT and its time
+# (DECIDEJQ, lib/testcardact.sh), which `retry` reads (ownerdecided(), commands/retry.sh).
+# shellcheck disable=SC2034 # DECIDEAT is read in lib/testcardact.sh and commands/retry.sh
+DECIDEHEAD='## Owner decisions' DECIDEAT="### The owner's decision of "
 branchrebody() { # <card> <branch> <issue>
   local lock='' rec
   if [ -z "${TACARDSHELD:-}" ]; then
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; the entry of card $1 is unchanged" >&2; return 1; }
   fi
   # The record and the body go to jq on its input: Linux refuses an argument over 128 KiB.
-  rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" 'input as $r | input.body as $b | {cards: $r | map(if .card == $c and .label == $l
-      then .body = ([.body // "" | split("\n")[] | select(test("^Visible change (approved|declined): "))] | reduce .[] as $y ({b: $b, g: [$b | split("\n")[] | sub("\r\\z"; "")]};
-        ([.g | indices([$y | sub("\r\\z"; "")])[]] | first) as $i | if $i == null then .b |= sub("\n+\\z"; "") + "\n\n" + $y + "\n" else .g |= del(.[$i]) end) | .b)
+  rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" --arg h "$DECIDEHEAD" 'input as $r | input.body as $b | {cards: $r | map(if .card == $c and .label == $l
+      then (.body // "" | split("\n")) as $o | ($o | index([$h])) as $d
+        | .body = ([$o[] | select(test("^Visible change (approved|declined): "))] | reduce .[] as $y ({b: $b, g: [$b | split("\n")[] | sub("\r\\z"; "")]};
+        ([.g | indices([$y | sub("\r\\z"; "")])[]] | first) as $i | if $i == null then .b |= sub("\n+\\z"; "") + "\n\n" + $y + "\n" else .g |= del(.[$i]) end) | .b
+        | if $d == null then . else sub("\n+\\z"; "") + "\n\n" + ($o[$d:] | map(select(test("^Visible change (approved|declined): ") | not)) | join("\n") | sub("\n+\\z"; "")) + "\n" end)
       else . end)}' > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue could not be written; the entry of card $1 is unchanged" >&2; return 1; }
   [ -z "$lock" ] || exec {lock}>&-

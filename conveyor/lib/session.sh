@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# The brief is generated: the fixed header, the issue, the card's record, and the rulings naming the issue's areas,
+# The brief is generated: the fixed header, the issue (with a split slice's parent issue), the card's record, and the rulings naming the issue's areas,
 # from the ruling log the pack names (rulings.log; ~/ is the user's home); a pack that names none gives no rulings.
-# The brief's issue part, up to its card record (card() puts a main-red fix card's grown entry in its place).
-issuepart() { # <issue json>
-  jq -r '"# Issue #\(.number): \(.title)\n\n\(.body)\n\n# Card record"' <<<"$1"
+# The brief's issue part, up to its card record, with the withdrawn Done-when items after the body (withdrawnpart(), lib/dwgone.sh) and <parent> (parentbrief(), lib/paths.sh) after them when given (card() puts a main-red fix card's grown entry in its place).
+issuepart() { # <issue json> [<parent>]
+  local w; w=$(withdrawnpart "$1") || return 1; jq -r --arg w "$w" --arg p "${2:-}" '"# Issue #\(.number): \(.title)\n\n\(.body)\($w)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
 }
 brief() { # <card> <issue json> <header>
   local log
   packget rulings.log log || return 1
   [[ $log != "~/"* ]] || log=$HOME/${log#"~/"}
   printf 'Conveyor card %s. %s\n\n' "$1" "$3"
-  issuepart "$2" || return 1
+  issuepart "$2" "$(parentbrief "$2")" || return 1 # parentbrief(): a split slice's parent issue, inside the request (lib/paths.sh)
   stdb ask card "$1" || return 1
   [ -n "$log" ] || return 0
   printf '\n# Decision records for this area\n'
@@ -339,8 +339,8 @@ stopped() { # <card> <issue>
     [ -n "$m" ] || m=$(jq -r '.spent.model // ""' "$ft" 2>/dev/null); f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{tokens: {}, usage: {}, model: $m, sec: $s}')
   # A Codex build, fix or rebase: its output opens as Codex's does. Its usage is its session file's running total.
   elif [ "$of" != review ] && head -n 1 "$wt.out" 2>/dev/null | grep -q '"thread.started"'; then
-    roll=$(rollout "$wt.out"); [ -z "$roll" ] || { run=$(cxtry "$wt.out" "$roll" "$(cxtotal "$roll")"); rm -f "$roll"; } # a resumed fix's less the build's total (cxtry())
-    f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "${s:-0}" --argjson run "${run:-null}" "$CODEXREAD" "$wt.out" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); elif [ "$of" != review ] && [ ! -s "$wt.out" ] && unpricedleft "$wt"; then f=$(jq -ce --argjson s "${s:-0}" 'objects | del(.step, .ok, .effort, .start) | .sec = $s' "$wt.spent" 2>/dev/null) || f=''; [ -n "$m" ] || m=$(jq -r '.model // ""' <<<"${f:-null}" 2>/dev/null) # stopped in a later try's wait, or before it began (watch() removed the live file, apitries() not yet written it again: the model is .spent's), that try with no output (refused on stderr alone), and a try before it with no price left its output (unpricedleft(), lib/records.sh): the line is what apitries() folded of the tries ($wt.spent), its seconds from the step's start as the waits count too, and outkeep() keeps that output before clean() removes it
+    roll=$(rollout "$wt.out"); [ -z "$roll" ] || run=$(cxtry "$wt.out" "$roll" "$(cxtotal "$roll")") # a resumed fix's less the build's total (cxtry())
+    f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "${s:-0}" --argjson run "${run:-null}" --rawfile roll "${roll:-/dev/null}" "$CODEXREAD" "$wt.out" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); [ -z "$roll" ] || rm -f "$roll"; elif [ "$of" != review ] && [ ! -s "$wt.out" ] && unpricedleft "$wt"; then f=$(jq -ce --argjson s "${s:-0}" 'objects | del(.step, .ok, .effort, .start) | .sec = $s' "$wt.spent" 2>/dev/null) || f=''; [ -n "$m" ] || m=$(jq -r '.model // ""' <<<"${f:-null}" 2>/dev/null) # stopped in a later try's wait, or before it began (watch() removed the live file, apitries() not yet written it again: the model is .spent's), that try with no output (refused on stderr alone), and a try before it with no price left its output (unpricedleft(), lib/records.sh): the line is what apitries() folded of the tries ($wt.spent), its seconds from the step's start as the waits count too, and outkeep() keeps that output before clean() removes it
   elif ! f=$(agystopped "$wt" "$of" "$m" "$e" "${s:-0}"); then case $of:$m in # an agy build, fix or rebase, or review: agystopped() (lib/agy.sh)
     build:opencode:* | fix:opencode:* | rebase:opencode:*) [ -s "$wt.out" ] || return 0
       f=$(jq -cRn --arg m "$m" --argjson s "${s:-0}" "$OPENCODEREAD" "$wt.out" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) ;;
@@ -587,8 +587,8 @@ session1() {
     # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps (a resumed try's less rbt: cxtry(),
     # lib/claudelast.sh). The last try's file stays (rk) for a resume (claudelast() keeps or removes it); an earlier try's of another thread goes.
     run=''; [ "$agent" != codex ] || { roll=$(rollout "$1.out"); [ -z "$roll" ] || { run=$(cxtry "$1.out" "$roll" "$(cxtotal "$roll")"); [ -z "$rk" ] || [ "$rk" = "$roll" ] || rm -f "$rk"; rk=$roll; }; }
-    # The step's fields, however it ended (SESSIONREAD, OPENCODEREAD, CODEXREAD): one JSON object, always, so the line is always written.
-    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$read" "$1.out" 2>/dev/null | tail -n 1)
+    # The step's fields, however it ended (SESSIONREAD, OPENCODEREAD, CODEXREAD): one JSON object, always, so the line is always written. roll: a Codex try's session file, for CODEXREAD's diag.
+    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" --rawfile roll "${roll:-/dev/null}" "$read" "$1.out" 2>/dev/null | tail -n 1)
     jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \
       || f=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the session output could not be read", ok: false}
           | if $e == "" then del(.effort) else . end')
@@ -779,7 +779,7 @@ startnow() { # <{seat, cli, model, account}>
   [ "$a" != codex ] || m=$(PROXY_ROLE=$p codexmodel "$m") || return 1
   jq -c --arg c "$a" --arg m "$m" '{seat, cli: $c, model: $m, account: (if $c == "claude" then .account // "" else "" end)}' <<<"$1"
 }
-# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0).
+# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0). OpenCode and agy run read-only as an ask does (askmodel()): ocrun(), its session then deleted (ocpurge()); agy's agyro() after agyready <folder> readonly, whose failure fails the check.
 startcheck() { # <{seat, cli, model, account}>
   local cli m a d rc
   jqget "$1" cli cli model m account a || return 1
@@ -788,10 +788,10 @@ startcheck() { # <{seat, cli, model, account}>
   local PROXY_ROLE; PROXY_ROLE=$(jq -r '.seat // "builder"' <<<"$1"); [ "$PROXY_ROLE" = reviewer ] || PROXY_ROLE=builder
   case $cli in
     claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" \
-      && exec timeout --kill-after=10 120 claude -p --model "$m" --setting-sources "" --strict-mcp-config --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
+      && exec timeout --kill-after=10 120 claude -p --model "$m" --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     codex) (cd "$d" && codexargs && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
-    opencode) (cd "$d" && OPENCODE_DISABLE_PROJECT_CONFIG=1 exec timeout --kill-after=10 120 opencode run --model "${m#opencode:}" <<<"Reply with the one word OK." >/dev/null 2>&1 8>&-) ;;
-    antigravity) (cd "$d" && exec timeout --kill-after=10 120 agy -p 'Reply with the one word OK.' --model "$m" --print-timeout 110s < /dev/null >"$d.out" 2>&1 8>&-) ;;
+    opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
+    antigravity) agyready "$d" readonly >/dev/null && (REVIEW_TIMEOUT=120 agyro "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     *) false ;;
   esac; rc=$?
   # Its login failed and the proxy is its role's fallback: checked again at once through the proxy.

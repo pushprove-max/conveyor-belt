@@ -442,3 +442,57 @@ t_branchyeslater() {
   grep -qF 'fix(tooling): lb more' <<<"$b" && grep -qF 'Depends on: #9' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" \
     || fail "after cardyeson $BRC, retry $BRC and retry $BRC --fresh (the patch now of lb's tip, with its Depends on: #9), the entry's body lacks that tip's commit message, its Depends on: #9 or the yes: $b"
 }
+
+# D1 of #2586, review E1 and E2. Bugs it catches: decide refused a blocked land-branch card not given back yet, as it
+# has no entry of the cards with no GitHub issue; and `retry`, then `retry --fresh`, made the entry's body again from
+# the branch's commit messages (branchrebody()) and dropped the owner's decision while decide said it was kept. Now the
+# card joins an entry named by its branch (cardjoin()), and its body keeps the decision, once, through both retries.
+t_branchdecide() {
+  local out b
+  brsetup keep
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+    || fail "decide $BRC of a blocked land-branch card not given back yet failed: $out"
+  [ "$(jq -c --arg c "$BRC" '[.cards[] | select(.card == $c) | .label]' "$ST/testactions/cards.json")" = '["Branch: lb"]' ] \
+    || fail "decide $BRC did not join the land-branch card to one entry named Branch: lb: $(cat "$ST/testactions/cards.json")"
+  out=$(loop retry "$BRC" 2>&1) && out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC, then retry $BRC --fresh, after decide $BRC failed: $out"
+  b=$(brbody "$BRC")
+  [[ $b == *"change of branch lb"*"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"$'\n\n'"> Keep the kept patch." ]] \
+    && [ "$(grep -c '^## Owner decisions$' <<<"$b")" = 1 ] \
+    || fail "after decide $BRC, retry $BRC and retry $BRC --fresh, the entry's body lacks the branch's text or the decision, or holds the decisions twice: $b"
+}
+
+# Review F1 of #2586's follow-up. Bug it catches: decide on a blocked land-branch card picked before picked lines named
+# their tip, with a kept patch, exited 1 and kept nothing (cardjoin() refused it through branchkepttip()), though
+# `retry --fresh` still takes the card. Now the decision joins an entry, the kept patch stays, a plain `retry` still
+# refuses the card (the patch's `Depends on:` lines cannot be read), and `retry --fresh` keeps the decision.
+t_branchdecideoldtip() {
+  local out b
+  brsetup keep
+  fx_in 'stdb ask lines cards | jq -c "if .card == \"'"$BRC"'\" and .step == \"picked\" then del(.tip) else . end" | stdb rewrite cards'
+  [ "$RC" = 0 ] && [ -z "$(st "select(.card == \"$BRC\" and .step == \"picked\") | .tip // empty")" ] || fail "the tip of the picked line of $BRC could not be dropped: $(cat "$T/$CASE/run.out")"
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Use the current branch tip.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+    && [[ $(brbody "$BRC") == *"> Use the current branch tip." ]] && [ -s "$ST/kept/$BRC/$BRC.patch" ] \
+    || fail "decide $BRC 'Use the current branch tip.', its picked line naming no tip and its kept patch in place, did not keep the decision on an entry with the patch left in place: $out $(cat "$ST/testactions/cards.json" 2>&1)"
+  ! out=$(loop retry "$BRC" 2>&1) && [[ $out == *"retry $BRC --fresh"* ]] \
+    || fail "plain retry $BRC after the decision, its picked line naming no tip, was not refused naming retry --fresh: $out"
+  out=$(loop retry "$BRC" --fresh 2>&1) && b=$(brbody "$BRC") && [[ $b == *"change of branch lb"*"> Use the current branch tip." ]] \
+    || fail "retry $BRC --fresh after decide $BRC, its picked line naming no tip, failed or dropped the decision: $out $b"
+}
+
+# Review F2 of #2586's follow-up. Bug it catches: decide on a shut land-branch card whose lines the archive moved to
+# the ended list read the live records alone, found no branch and exited 2, though `retry` still takes the card from
+# that list. Now its lines are read from the ended list too (cardall()), and the decision joins an entry `retry` keeps.
+t_branchdecideended() {
+  local out b
+  brsetup keep
+  out=$(loop shut "$BRC" 2>&1) || fail "shut $BRC failed: $out"
+  # The archive run's move of the card, as archwrite() (lib/archive.sh) makes it: its ENDSEL lines to the ended list.
+  fx_in 'mkdir -p "${ENDED%/*}" && stdb ask lines cards > "$T/$CASE/all" && grep -F "\"card\":\"'"$BRC"'\"," "$T/$CASE/all" | jq -c "select($ENDSEL)" > "$ENDED" \
+    && { grep -vF "\"card\":\"'"$BRC"'\"," "$T/$CASE/all" || [ $? = 1 ]; } | stdb rewrite cards'
+  [ "$RC" = 0 ] && [ -z "$(st "select(.card == \"$BRC\")")" ] && grep -qF '"step":"picked"' "$ST/archive/ended.jsonl" \
+    || fail "the lines of shut card $BRC could not be moved to the ended list: $(cat "$T/$CASE/run.out")"
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the change.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+    || fail "decide $BRC 'Keep the change.' of a shut land-branch card whose lines are in the ended list alone did not keep the decision: $out"
+  out=$(loop retry "$BRC" 2>&1) && b=$(brbody "$BRC") && [[ $b == *"change of branch lb"*"> Keep the change." ]] \
+    || fail "retry $BRC after decide $BRC, its lines in the ended list alone, failed or dropped the decision: $out $b"
+}

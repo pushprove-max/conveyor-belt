@@ -1201,9 +1201,11 @@ swe_diff() { # <A> <B> [--json]
       {task: $t, apart: $s, a: ($a | facts), b: ($b | facts), changes: $ch, versions: [$va, $vb]}')
     if [ -s "$d/$id.txt" ]; then why=$(cat "$d/$id.txt")
     else
+      # A text answer only: no tools, none of the user's settings or MCP servers, no auto memory (as acctrun(),
+      # lib/paths.sh: --setting-sources "" does not turn it off), and no session kept.
       why=$({ if [ -n "$e" ]; then printf 'Two versions of an engine that builds code changes'; else printf 'Two ways of building code changes (%s and %s)' "$va" "$vb"; fi
         printf ' ran one SWE-bench task; one resolved it and one did not. From these facts only, say in two or three plain sentences why the runs most likely went apart. Do not guess beyond the facts.\n\n'
-        printf '%s\n' "$n"; } | timeout 300 claude -p 2>/dev/null) && [ -n "$why" ] && printf '%s\n' "$why" > "$d/$id.txt" || why=''
+        printf '%s\n' "$n"; } | CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 timeout 300 claude -p --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence 2>/dev/null) && [ -n "$why" ] && printf '%s\n' "$why" > "$d/$id.txt" || why=''
     fi
     flips=$(jq -c --argjson n "$n" --arg w "$why" '. + [$n + {reading: (if $w == "" then null else $w end)}]' <<<"$flips")
   done <<<"$ids"

@@ -10,23 +10,29 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh" # serenacase, SERENAWT
 
 # Puts a claude before the shared stub (moved to $STUB/claude.shared, which answers every other call) that answers a
-# keep-warm ping, a call with no tools that resumes a session (warmping()): its arguments are added to $STUB/pings (its
-# --settings value to $STUB/pingsettings), it
+# keep-warm ping, a call that resumes a session for one turn with the builder's --disallowedTools (warmping()): its
+# arguments are added to $STUB/pings (its --settings value to $STUB/pingsettings, its --disallowedTools value to
+# $STUB/pingtools, its --mcp-config value to $STUB/pingmcp and its route, ANTHROPIC_BASE_URL or subscription, to
+# $STUB/pingroutes), it
 # signals the case's event pinged when that pipe is made (ev_pipe, tests/lib.sh), and it answers as that session, in a
-# stream: one answer of context 60043 and its result; with $STUB/claude-ping-lost, the error of a session the CLI does
-# not find (no turns).
+# stream: one answer of context 60043 (60000 of it a cache read) and its result; with $STUB/claude-ping-miss, the same
+# answer with no cache read (all 60040 a cache write: the cache had gone cold); with $STUB/claude-ping-lost, the error
+# of a session the CLI does not find (no turns).
 pingstub() {
   mv "$STUB/claude" "$STUB/claude.shared" || return 1
   # stub: the shared claude answers a call with no tools as no session (no session id, no usage); a ping resumes one
   cat > "$STUB/claude" <<'EOF' || return 1
 #!/usr/bin/env bash
-[[ " $* " == *" --tools  "* && " $* " == *" --resume "* ]] || exec "$STUB/claude.shared" "$@"
-cat > /dev/null; echo "$*" >> "$STUB/pings"; ev=${STUB%/*}/ev/pinged; [ ! -p "$ev" ] || echo pinged > "$ev"
-id='' p=''; for a in "$@"; do [ "$p" != --resume ] || id=$a; [ "$p" != --settings ] || printf '%s\n' "$a" >> "$STUB/pingsettings"; p=$a; done
+[[ " $* " == *" --max-turns 1 "* && " $* " == *" --resume "* && " $* " == *" --disallowedTools "* ]] || exec "$STUB/claude.shared" "$@"
+cat > /dev/null; echo "$*" >> "$STUB/pings"; echo "${ANTHROPIC_BASE_URL:-subscription}" >> "$STUB/pingroutes"; ev=${STUB%/*}/ev/pinged; [ ! -p "$ev" ] || echo pinged > "$ev"
+id='' p=''; for a in "$@"; do [ "$p" != --resume ] || id=$a; [ "$p" != --settings ] || printf '%s\n' "$a" >> "$STUB/pingsettings"
+  [ "$p" != --disallowedTools ] || printf '%s\n' "$a" >> "$STUB/pingtools"; [ "$p" != --mcp-config ] || printf '%s\n' "$a" >> "$STUB/pingmcp"; p=$a; done
 [ ! -f "$STUB/claude-ping-lost" ] || { jq -cn --arg id "$id" '{type: "result", is_error: true, subtype: "error_during_execution", num_turns: 0, session_id: $id}'; exit 1; }
-jq -cn --arg id "$id" '{input_tokens: 3, cache_read_input_tokens: 60000, cache_creation_input_tokens: 40, output_tokens: 1} as $u
+rd=60000 wr=40; [ ! -f "$STUB/claude-ping-miss" ] || { rd=0; wr=60040; }
+jq -cn --arg id "$id" --argjson rd "$rd" --argjson wr "$wr" '{input_tokens: 3, cache_read_input_tokens: $rd, cache_creation_input_tokens: $wr, output_tokens: 1} as $u
   | {type: "system", subtype: "init", session_id: $id}, {type: "assistant", session_id: $id, message: {id: "msg-ping", model: "m", usage: $u}},
     {type: "result", is_error: false, subtype: "success", result: "OK", num_turns: 1, session_id: $id, usage: $u}'
 EOF
@@ -34,8 +40,8 @@ EOF
 }
 
 # Bug it catches: a review that ran past FIXWARMPING left the build's session to go cold, so the fix after the review
-# started fresh (no ping, or a ping that did not move .end); or the ping was not one --resume of that session with
-# --max-turns 1 and no tools, ran more than once, left its files, or its usage was not on the card's records; or
+# started fresh (no ping, or a ping whose answer read 60000 of the session's cache that did not move .end); or the ping was not one --resume of that session with
+# --max-turns 1 and the build's tools, ran more than once, left its files, or its usage was not on the card's records; or
 # cardreview() did not start the ping while its review ran, or did not end and record it before the next step; or the
 # ping loaded the card's hooks (a Stop hook that runs the project's lint again); or spent() (cardsteps(), both its
 # Python and its jq form: CONVEYOR_PY_VERIFY) left the warm line out of the card's dollars. The build ended 250 s
@@ -47,7 +53,7 @@ EOF
 t_warmpingresume() {
   WARMREC=1 warmfix 60000 "$(declare -f ev_pipe ev_wait pingstub); declare -gA EV_FD=()"'
     pingstub || exit 8
-    jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}}" > "$w.settings" || exit 8
+    jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}, permissions: {allow: [\"Bash\", \"Edit\"], defaultMode: \"bypassPermissions\", additionalDirectories: [\"/\"], deny: [\"Read(**/package-lock.json)\"], ask: [\"WebFetch\"]}}" > "$w.settings" || exit 8
     FIXWARMPING=240; cl ".end -= 250"; jq .end "$w.claudelast" > "$T/$CASE/end0"; ev_pipe pinged || exit 8
     echo warm > "$w/a.txt" && git -C "$w" add -A || exit 8
     ( c=c7 n=7 wt=$w br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" pass=1 go=end
@@ -63,9 +69,17 @@ t_warmpingresume() {
   jq -e 'map(.step) == ["warm"]' "$T/$CASE/steps" > /dev/null || fail "cardsteps c7 (CONVEYOR_PY_VERIFY=1) does not price the warm line: $(cat "$T/$CASE/steps")"
   jq -e '.disableAllHooks == true' "$STUB/pingsettings" > /dev/null \
     || fail "the ping on a card whose settings hold a Stop hook did not turn all hooks off (disableAllHooks): $(cat "$STUB/pingsettings" 2>&1)"
+  # With the card's guards off, a ping whose settings still allow Bash and Edit could run them unguarded (git checkout of a
+  # tracked file); one that dropped the card's deny or ask rules could read a file the card denies (package-lock.json).
+  jq -e '.permissions == {deny: ["Read(**/package-lock.json)"], ask: ["WebFetch"]}' "$STUB/pingsettings" > /dev/null && [[ " $(cat "$STUB/pings") " == *" --permission-mode default "* ]] \
+    || fail "the ping on a card whose settings allow Bash and Edit in bypassPermissions (with additionalDirectories), deny Read(**/package-lock.json) and ask WebFetch did not keep only the deny and ask rules, or did not run in --permission-mode default: settings $(cat "$STUB/pingsettings" 2>&1), pings $(cat "$STUB/pings" 2>&1)"
+  # A build with no Serena: a ping that added an MCP server would have other tools than the session, and miss its cache.
+  [ ! -e "$STUB/pingmcp" ] && [[ " $(cat "$STUB/pings") " != *" --mcp-config "* ]] \
+    || fail "the ping after a build with no Serena (record mcp null) passed --mcp-config: $(cat "$STUB/pings" 2>&1)"
   [ -s "$STUB/pings" ] && [ "$(wc -l < "$STUB/pings")" = 1 ] && [[ " $(cat "$STUB/pings") " == *" --resume b1-2 "* ]] \
-    && [[ " $(cat "$STUB/pings") " == *" --max-turns 1 "* ]] && [[ " $(cat "$STUB/pings") " == *" --tools  "* ]] \
-    || fail "a review past FIXWARMPING 240 on a build session ended 250 s before did not run one ping claude --resume b1-2 --max-turns 1 --tools \"\": $(cat "$STUB/pings" 2>&1)"
+    && [[ " $(cat "$STUB/pings") " == *" --max-turns 1 "* ]] && [[ " $(cat "$STUB/pings") " != *" --tools "* ]] \
+    && [ "$(cat "$STUB/pingtools")" = "$(sed -n '1s/.* --disallowedTools \([^ ]*\) .*/\1/p' "$STUB/sessions")" ] \
+    || fail "a review past FIXWARMPING 240 on a build session ended 250 s before did not run one ping claude --resume b1-2 --max-turns 1 with the build's --disallowedTools and no --tools: build $(head -n 1 "$STUB/sessions"), pings $(cat "$STUB/pings" 2>&1)"
   jq -e --argjson e0 "$(cat "$T/$CASE/end0")" '.end >= $e0 + 250 and .ctx == 60043' "$T/$CASE/after" > /dev/null \
     || fail "after the ping, <worktree>.claudelast's end (before: $(cat "$T/$CASE/end0")) did not move to the ping's time, or its ctx to the ping's answer's 60043: $(cat "$T/$CASE/after")"
   [ ! -s "$T/$CASE/left" ] || fail "warmstop() left the ping's files: $(cat "$T/$CASE/left")"
@@ -80,14 +94,16 @@ t_warmpingresume() {
 
 # Bug it catches: keepwarm() pinged a session no fix resumes, or pinged with the pings off: a context at FIXRESUMECTX
 # (or over it, or not read), an OpenCode, Codex or agy session, FIXWARMPING 0 (or not set), a session past
-# FIXRESUMEAGE, a missing record or a file of two records. Each record ended 250 s ago, so a ping would be due at once
+# FIXRESUMEAGE, a missing record or a file of two records, or a record whose tools are not on record (no disallowed,
+# an empty one, an mcp that is not an object or null, no proxyNow: a ping with other tools or on another route misses
+# the session's cache). Each record ended 250 s ago, so a ping would be due at once
 # (FIXWARMPING 240): a keepwarm() that is wrong pings before any wait. The last try, an eligible record, must ping once
 # and then stop, as the context its ping answered with is at FIXRESUMECTX: a stub that took no ping would pass the others.
 t_warmpingnone() {
   setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
   fx_in "$(cat <<'EOF'
     w=$T/$CASE/wt; mkdir -p "$w"
-    r() { jq -cn --argjson e "$((EPOCHSECONDS - 250))" "{id: \"b1-2\", agent: \"claude\", end: \$e, ctx: 60000, compacted: false, model: \"m\", account: \"\", step: \"build\", told: \"\"} | $1"; }
+    r() { jq -cn --argjson e "$((EPOCHSECONDS - 250))" "{id: \"b1-2\", agent: \"claude\", end: \$e, ctx: 60000, compacted: false, model: \"m\", account: \"\", step: \"build\", told: \"\", disallowed: \"Agent\", mcp: null, proxyNow: false} | $1"; }
     try() { # <label> <FIXWARMPING> <the record file's text, - for none>
       rm -f "$w.claudelast" "$STUB/pings"; [ "$3" = - ] || printf '%s\n' "$3" > "$w.claudelast"
       FIXWARMPING=$2 keepwarm "$w"; echo "$1: $(cat "$STUB/pings" 2>/dev/null | wc -l)"
@@ -103,6 +119,10 @@ t_warmpingnone() {
     try "past FIXRESUMEAGE" 240 "$(r '.end -= 50')"
     try "no record" 240 -
     try "two records" 240 "$(r .)"$'\n'"$(r .)"
+    try "no tools on record" 240 "$(r 'del(.disallowed)')"
+    try "disallowed empty" 240 "$(r '.disallowed = ""')"
+    try "mcp not an object" 240 "$(r '.mcp = "x"')"
+    try "no route on record" 240 "$(r 'del(.proxyNow)')"
     # The ping's answer (context 60043) leaves the session at FIXRESUMECTX 60001, so keepwarm() ends after it, not 240 s on.
     FIXRESUMECTX=60001 try eligible 240 "$(r .)"
 EOF
@@ -110,7 +130,7 @@ EOF
   [ "$RC" = 0 ] || fail "the keepwarm() tries exited $RC: $(cat "$T/$CASE/run.out")"
   local want
   want=$(printf '%s: 0\n' "ctx at FIXRESUMECTX" "ctx over FIXRESUMECTX" "ctx null" opencode codex antigravity "FIXWARMPING 0" "FIXWARMPING empty" \
-    "past FIXRESUMEAGE" "no record" "two records"; echo "eligible: 1")
+    "past FIXRESUMEAGE" "no record" "two records" "no tools on record" "disallowed empty" "mcp not an object" "no route on record"; echo "eligible: 1")
   [ "$(grep -E '^[a-zA-Z].*: [0-9]+$' "$T/$CASE/run.out")" = "$want" ] \
     || fail "keepwarm <worktree> pinged where no fix resumes, or did not ping an eligible session (each try: its pings): $(cat "$T/$CASE/run.out")"
 }
@@ -121,7 +141,7 @@ t_warmpingtwice() {
   setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
   fx_in "$(cat <<'EOF'
     w=$T/$CASE/wt; mkdir -p "$w"
-    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: ""}' > "$w.claudelast"
+    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
     FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
 EOF
 )"
@@ -138,7 +158,7 @@ t_warmpinglost() {
   setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"; : > "$STUB/claude-ping-lost"
   fx_in "$(cat <<'EOF'
     w=$T/$CASE/wt; mkdir -p "$w"
-    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: ""}' > "$w.claudelast"
+    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
     cp "$w.claudelast" "$T/$CASE/before"
     FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
     CONVEYOR_PY_VERIFY=1 spent c7 7 > "$T/$CASE/spent" || exit 3
@@ -153,6 +173,66 @@ EOF
   [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | length > 0)' "$T/$CASE/warmrec" > /dev/null \
     || fail "a ping that found no session was not recorded as one warm line, result failed, with its reason: $(cat "$T/$CASE/warmrec")"
   recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: a ping whose answer read none of the session's cache (cache_read_input_tokens 0, the whole context
+# a cache write: the cache had gone cold) moved .end as if it kept the cache warm, so the fix resumed a cold session
+# past FIXRESUMEAGE; or it was recorded ok, or with no reason; or keepwarm() pinged again, paying a second full write.
+# FIXWARMPING 1: a second ping would be due 1 s after the first.
+t_warmpingmiss() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"; : > "$STUB/claude-ping-miss"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
+    cp "$w.claudelast" "$T/$CASE/before"
+    FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "keepwarm() exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/pings")" = 1 ] || fail "keepwarm <worktree> with FIXWARMPING 1 pinged again after a ping that read no cache (cache read 0, write 60040): $(cat "$STUB/pings")"
+  cmp -s "$T/$CASE/before" "$T/$CASE/wt.claudelast" || fail "a ping that read no cache (cache read 0, write 60040) changed <worktree>.claudelast: before $(cat "$T/$CASE/before"), after $(cat "$T/$CASE/wt.claudelast")"
+  jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
+  [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | test("cache"))' "$T/$CASE/warmrec" > /dev/null \
+    || fail "a ping that read no cache (cache read 0, write 60040) was not recorded as one warm line, result failed, with a reason that names the cache: $(cat "$T/$CASE/warmrec")"
+  recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: the ping resumed the session with other tools than the build had (--tools "", no --disallowedTools,
+# or no Serena), so it missed the session's prompt cache, as the tools are part of its key; or it ran on the route of
+# the reviewer whose review it runs beside, not the builder's, or on the subscription after a build that ran through
+# the builder's fallback proxy. The build runs with the rule Serena on build, through the fallback proxy of the
+# builder's role (PROXY_NOW=1, as session() reruns session1() after a failed login; the reviewer's role is the
+# subscription); its <worktree>.mcp.json is then removed, as a judge's serenaargs() can remove it, so only the record
+# can give the ping its Serena; warmping() runs where PROXY_ROLE is reviewer and PROXY_NOW is not set, as in a review.
+t_warmpingtools() {
+  serenacase '["build"]' serena; pingstub || fail "the ping stub could not be put in $STUB"; buildstream 60000
+  tune '.models.claudeProxy = {baseUrl: "http://192.0.2.1:4141", roles: {builder: "fallback", reviewer: "subscription"}}'
+  fx_in "$SERENAWT"' && echo "{}" > "$w.settings" && PROXY_NOW=1 session1 "$w" brief build > /dev/null || exit 3
+    jq -c . "$w.mcp.json" > "$T/$CASE/mcp" && rm -f "$w.mcp.json" || exit 4
+    PROXY_ROLE=reviewer warmping "$w"'
+  [ "$RC" = 0 ] || fail "session1 <worktree> brief build, then warmping <worktree>, exited $RC: $(cat "$T/$CASE/run.out")"
+  local b; b=$(sed -n '1s/.* --disallowedTools \([^ ]*\) .*/\1/p' "$STUB/sessions")
+  [[ $b == *",mcp__serena__"* ]] || fail "the build with the rule Serena on build was not refused Serena's write tools: $(head -n 1 "$STUB/sessions")"
+  [ "$(cat "$STUB/pingtools" 2>&1)" = "$b" ] && [[ " $(cat "$STUB/pings") " != *" --tools "* ]] \
+    || fail "warmping <worktree> after a build with Serena did not pass the build's --disallowedTools $b, or passed --tools: $(cat "$STUB/pings" 2>&1)"
+  jq -e --slurpfile w "$T/$CASE/mcp" '. == $w[0] and (.mcpServers | keys) == ["serena"]' "$STUB/pingmcp" > /dev/null 2>&1 \
+    || fail "warmping <worktree> after a build with Serena did not pass the build's MCP config $(cat "$T/$CASE/mcp") as --mcp-config: $(cat "$STUB/pingmcp" 2>&1)"
+  [ "$(cat "$STUB/pingroutes")" = http://192.0.2.1:4141 ] \
+    || fail "warmping <worktree>, run where PROXY_ROLE is reviewer (subscription) and PROXY_NOW is not set, after a build through the builder's fallback proxy, did not take the build's route: $(cat "$STUB/pingroutes")"
+}
+
+# Bug it catches: warmping() took its route from the fallback proxy the pack configures, or from a PROXY_NOW set where
+# it runs, not from the build's record: a build that ran on the subscription was pinged through the fallback proxy,
+# which misses the session's cache. The builder's role has a fallback proxy, the build runs with PROXY_NOW not set, and
+# warmping() runs where PROXY_NOW is 1.
+t_warmpingsubscription() {
+  serenacase '[]'; pingstub || fail "the ping stub could not be put in $STUB"; buildstream 60000
+  tune '.models.claudeProxy = {baseUrl: "http://192.0.2.1:4141", roles: {builder: "fallback", reviewer: "subscription"}}'
+  fx_in "$SERENAWT"' && echo "{}" > "$w.settings" && PROXY_NOW="" session1 "$w" brief build > /dev/null || exit 3
+    PROXY_ROLE=builder PROXY_NOW=1 warmping "$w"'
+  [ "$RC" = 0 ] || fail "session1 <worktree> brief build, then warmping <worktree>, exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/pingroutes" 2>&1)" = subscription ] \
+    || fail "warmping <worktree>, run where PROXY_NOW is 1, after a build on the subscription (PROXY_NOW not set, a builder fallback proxy configured), did not take the subscription: $(cat "$STUB/pingroutes" 2>&1)"
 }
 
 # Bug it catches: spent() (SPENTSTEPS, lib/records.sh, and SPEND of pylib/views.py, which CONVEYOR_PY_VERIFY holds to

@@ -11,7 +11,10 @@ lib/snapshot.sh and lib/views.sh makes it, field for field and key for key (view
 This module reads their inputs with the engine's own readers, no jq and no other program: the card lines and the
 retried lines from the state database (pylib.state), as health reads them (the view health of pylib.views), and the
 control record as ctlread() reads it (pylib.control.core). snapshot() reads the rest (GitHub's issues, the slot pool,
-the processes) and gives them to the builders. A value jq stops on stops the builder too (rowsview.JqError)."""
+the processes) and gives them to the builders; assemble.py reads them in this process and makes the snapshot: the
+record of snapshot()'s main jq (snapmain.py) and what the shell adds to it (snaptail.py), which python3 -S -m
+pylib.snapshot (__main__.py) and stdb_rpc -m snapshot print.
+A value jq stops on stops the builder too (rowsview.JqError)."""
 import os
 
 from .. import state, views
@@ -39,10 +42,13 @@ def healthlines(folder):
     return tuple(views.health(views.records("".join(x + "\n" for x in lines(folder, t)).encode())) for t in ("cards", "retried"))
 
 
-def control(path, defaults, facts):
+def control(path, defaults, facts, raw=None):
     """The control record at path as ctlread() reads it, with the defaults file at defaults; None when it does not
-    read (the snapshot's control null)."""
+    read (the snapshot's control null). raw: the record's bytes when they were read already (the copy's); None reads
+    the file now."""
     try:
+        if raw is not None:
+            return core.parse(raw, path, core.defaults(defaults), facts)[0]
         return core.read(path, core.defaults(defaults), facts)[0]
     except core.Refused:
         return None

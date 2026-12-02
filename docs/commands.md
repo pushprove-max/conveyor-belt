@@ -79,9 +79,19 @@
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. If the issue
   has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. If another
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
+  A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
+  When you answer a card's question, run `conveyor.sh decide <card> <answer>` before `retry`. For a card of a GitHub
+  issue, answer in the issue instead: edit its body, or add a comment. Without an answer kept after the card blocked,
+  `retry`, `retry --fresh` and `retry <issue> --usd` refuse the card, change nothing and exit 2. The refusal names
+  `decide` and `--no-decision`. `retry <issue | card id> --no-decision` gives the card back with no answer. `retry`
+  of a split's umbrella checks each slice in the same way: it gives back the other slices and names each slice it
+  refuses. A card whose session
+  asked with options (see `decide <card id> <option number>` below) is not checked.
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
-  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. The refusal names the
+  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
+  card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
+  the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the
   card's pid and, one per line, each process under it with its pid and its command line, cut to 120 characters.
   `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
   held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
@@ -131,14 +141,19 @@
   is a batch's run, the batch stops and the other cards of the batch wait to be tested again. The command refuses
   `fix` while no test file of the run has failed or gone past its time limit. It refuses a card that is not in its Test step, or whose test run has not started
   or has ended. When it refuses, it changes nothing and exits 4.
-- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card, a split part card or a release
-  notes card that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
+- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on any card that has no GitHub issue: a review
+  follow-up card, a split part card, a release notes card, a Tests page or suite plan card, a main-red fix card, a
+  land-branch card of a branch that names no issue, or a card of another kind. On a land-branch card, `retry` and
+  `retry --fresh` keep the decisions when they write the card's text again from the branch. If the engine cannot read
+  the branch tip that a land-branch card's kept work was made from, `retry` refuses that card. Then only `retry --fresh`
+  gives it back with the decision.
+  Use it, for example, when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
-  of the scope came from the finding (for a split part, from the part's text; for a release notes card, from the card's text) and which came from the owner. The next card of the follow-up, part or notes card is built and
+  of the scope came from the finding (for a split part, from the part's text; for a release notes card or a card of another kind, from the card's text) and which came from the owner. The next card is built and
   reviewed with it: give the card back with `conveyor.sh retry <card id> --fresh`, or with `retry <card id>` to keep
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
-  The command refuses a card that is in flight or landed, a card that its review closed as already done, and a card
-  that is not a review follow-up, a split part or a release notes card, and says which of these it is. It refuses a card with a GitHub issue
+  The command refuses a card that is in flight or landed and a card that its review closed as already done, and says
+  which of these it is. It refuses a card with a GitHub issue
   too, and prints only its usage line: edit the text of that issue instead. It refuses a decision that is only a number
   when the card does not wait on a question that its build session asked: give the decision in words. When it refuses,
   it changes nothing and exits 2.
@@ -520,7 +535,11 @@ Reading the belt:
   a session runs, but uses no CPU. `busy` means that no session runs, but a program under the card used CPU at `cpuAt`.
   Only a card on the list for a stopped process can show `busy`, for example while it waits to try a session again
   after the model API refused it. `none` means that no session runs and that nothing
-  under the card used CPU in that time.
+  under the card used CPU in that time. When the card's own process is still alive, each of its entries on the list has
+  `alive`, with that process's `pid` and `shut`. When `shut` is true, run `conveyor.sh shut <card>` to end the card and
+  keep its work, then `conveyor.sh retry <issue>` gives it back (`retry <card id>` for a card with no issue). The
+  Foreman's watcher line and `foreman status` for the card name these two commands. When `shut` is false, the card is
+  in its land step or files its follow-ups, and `shut` leaves it open to finish that step. The watcher line says so.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins`, the spend of the

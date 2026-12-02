@@ -4,7 +4,7 @@
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, next, full, settle, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, next, full, settle, act, rulesP, cases, startFrom } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -139,9 +139,7 @@ for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']],
       presets: [{ id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2 } }] };
     const w = boot({ tab: 'rules' });
     deliver(w, d);
-    const pick = act(box(w), 'onboard-copy');
-    pick.value = 'preset:careful';
-    pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+    startFrom(w, 'preset:careful');
     await settle();
     await toBelt(w);
     act(box(w), 'lanes-kind-issue').click();
@@ -162,11 +160,9 @@ test('Setup: Factory default and a Lanes edit at cap 2 keeps Card 3 saved past i
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [factory] };
   const w = boot({ tab: 'rules' });
   deliver(w, d);
-  const pick = act(box(w), 'onboard-copy');
-  pick.value = 'preset:factory-default';
-  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  startFrom(w, 'preset:factory-default');
   await settle();
-  assert.equal(pick.value, 'preset:factory-default', 'Start from a preset or a project holds Factory default');
+  assert.match(box(w).querySelector('.onboard-start-step').textContent, /: Factory default$/, 'Step 0 holds Factory default');
   await toBelt(w);
   act(box(w), 'lanes-kind-issue').click();
   const posts = await sent(w, () => act(box(w), 'lane-1').click());
@@ -185,9 +181,7 @@ test('Setup: a preset\'s Cards at once 2 and a Lanes edit at cap 2 keep Card 3\'
     presets: [{ id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2 } }] };
   const w = boot({ tab: 'rules' });
   deliver(w, d);
-  const pick = act(box(w), 'onboard-copy');
-  pick.value = 'preset:careful';
-  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  startFrom(w, 'preset:careful');
   await settle();
   await toBelt(w);
   act(box(w), 'lanes-kind-issue').click();

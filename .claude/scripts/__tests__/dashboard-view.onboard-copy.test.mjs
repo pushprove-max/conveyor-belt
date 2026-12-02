@@ -3,7 +3,7 @@
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, full, settle, act, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, full, settle, act, cases, startFrom } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -38,12 +38,8 @@ function snap(host, over = {}) {
 // The cases open the page on the Rules tab, where the setup is drawn, with Show at sample: at All projects the tab
 // shows the project choice and no setup.
 const RULES_SAMPLE = '?tab=rules&project=sample';
-// Picks widgetshop under Copy from a project.
-function copy(w) {
-  const sel = act(box(w), 'onboard-copy');
-  sel.value = 'widgetshop';
-  sel.dispatchEvent(new w.Event('change', { bubbles: true }));
-}
+// Picks widgetshop's card on Step 0, then shows the first step.
+const copy = (w) => startFrom(w, 'widgetshop');
 // Each step's Next (Finish on the last), with what it sent, by step name, up to the step <until> (not pressed); look(w,
 // name) is called on each step before its Next.
 async function walk(w, until = null, look = () => {}) {
@@ -71,6 +67,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
   const w = boot({ query: RULES_SAMPLE });
   deliver(w, snap('otherhost', { suiteMachine: { kind: 'ssh', target: 'box.example.com' } }));
   assert.ok(!box(w).hidden, 'the setup box is open');
+  startFrom(w, '');
   assert.equal(pressed(w, 'rule-P3'), 'true', 'before the copy, Queue & intake shows its default: P3 on');
   await settle();
   w.posts.splice(0);

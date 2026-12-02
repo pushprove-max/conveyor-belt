@@ -702,7 +702,7 @@ date.
 | `--permission-mode bypassPermissions` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran a shell command with no prompt |
 | `--permission-mode acceptEdits` | `lib/testaction.sh`: `tarun()`, for a debugger | 2.1.334 | 2026-12-02: the call wrote a file with no prompt |
 | `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
-| `--tools` (`""` for `askmodel()`; `Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/pick.sh`: `askmodel()`; `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
+| `--tools` (`""` for `askmodel()`, `startcheck()` and `routecall()`; `Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/pick.sh`: `askmodel()`; `lib/session.sh`: `startcheck()`; `lib/control.sh`: `routecall()`; `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
 | `--allowedTools` (`Bash(cb-ast:*)`, and `mcp__serena__<tool>` for each Serena search tool, for a review and a judge) | `lib/review.sh`: `reviewtools()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
 | `--disallowedTools` (`BUILDNOTOOLS`, and `mcp__serena__<tool>` for each Serena write tool when the rule Serena names the build) | `lib/session.sh`: `builder()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
 | `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()` | 2.1.334 | 2026-12-02 |
@@ -731,7 +731,9 @@ date.
 | `result` event's `structured_output` | `lib/pick.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
 | `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/pick.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
 | `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
-| `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt) | none | not seen: no run has shown the compaction |
+| `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/sessionread.jq` (`diag.compactions`) | none | not seen: no run has shown the compaction |
+| `type: "system"` with `subtype: "init"`, its `tools` and `claude_code_version` | `jq/sessionread.jq` (`diag`: the tool count, the tools other than the core ones, the version) | none | not seen: no check run has read them |
+| `type: "user"` with `message.content` items of `type: "tool_result"` (`tool_use_id`, `content`: a string or `text` items) | `jq/sessionread.jq` (`diag`: the size of each result, never its text) | none | not seen: no check run has read them |
 | `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
 | `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
 | `type: "assistant"` with `message.id`, `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `watch()`; `routecall()` | 2.1.334 | 2026-12-02 |
@@ -770,7 +772,9 @@ date.
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
 | `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
-| `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt) | none | not seen: no run has shown the compaction |
+| `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt); `jq/codexread.jq` (`diag.compactions`), for `session1()` and `stopped()` | none | not seen: no run has shown the compaction |
+| `session_meta` line's `payload.cli_version`, and `payload.service_tier` of a `session_meta` or `turn_context` line or `payload.thread_settings.service_tier` of an `event_msg` line of `payload.type: "thread_settings_applied"`, in the session file of a thread | `jq/codexread.jq` (`diag.cli`, `diag.serviceTier`), for `session1()` and `stopped()` | none | not seen: no check run has read them |
+| `item.completed` items of `type: "command_execution"` with `aggregated_output`, and of `type: "mcp_tool_call"` with `result` | `jq/codexread.jq` (`diag`: the size of each output, never its text) | none | not seen: no check run has read them |
 | `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD`, `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
 | `item.type: "command_execution"` with `item.command` | `watch()` | 0.171.0 | 2026-12-02 |
@@ -782,15 +786,15 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `run`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
-| `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR` and `CONVEYOR_GUARD_SETTINGS`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `startcheck()`, `ocrun()` | 2.4.1 | 2026-12-02 |
+| `run`, the prompt on stdin | `lib/session.sh`: `builder()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/session.sh`: `startcheck()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
+| `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR` and `CONVEYOR_GUARD_SETTINGS`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
 | `plugin: ["file://<the guard plugin>"]` in the config file | `lib/session.sh`: `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: the guard plugin ran the `PreToolUse` hook of the settings file on the call's shell command |
-| `--model` | `builder()`, `startcheck()` | 2.4.1 | 2026-12-02 |
+| `--model` | `builder()` | 2.4.1 | 2026-12-02 |
 | `-m <provider>/<model>#<variant>` (2.x) | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02 |
 | `--format json` | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
 | `--agent conveyor-readonly` | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02: the call, asked to run a shell command, had no shell tool, and read the file with `read` |
 | `--session <id>`, and a run of an id OpenCode does not find that ends with no `text`, `tool_use` or `step_finish` event and no API error | `builder()`; `lib/claudelast.sh`: `fixlost()` | none | not run on a real OpenCode |
-| `opencode session delete <id>` | `lib/claudelast.sh`: `ocpurge()`, for `tidy()` | none | not run on a real OpenCode |
+| `opencode session delete <id>` | `lib/claudelast.sh`: `ocpurge()`, for `tidy()` and `startcheck()` | none | not run on a real OpenCode |
 | `sessionID` on each event | `lib/claudelast.sh`: `OCSESSID`, for `claudelast()`, `resumeid()` and `ocidkeep()` | none | not run on a real OpenCode |
 | `--auto` | `lib/session.sh`: `builder()` | 2.4.1 | 2026-12-02: the call ran a shell command with no prompt |
 | `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |

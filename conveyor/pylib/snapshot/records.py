@@ -47,6 +47,23 @@ def waited(path, limit, shared=False):
         os.close(fd)
 
 
+@contextlib.contextmanager
+def turn(folder):
+    """The folder's turn at its state database, as the daemon's state module takes it (staterun(), pylib/daemon.py):
+    in the daemon the database is one in memory that each call of the folder shares, and a state call runs beside a
+    snapshot; in a call of its own the lock never waits. A transaction left open is rolled back. Never nested."""
+    e = state.memory(folder, 1)
+    try:
+        with e[1]:
+            try:
+                yield
+            finally:
+                if e[0] and e[0].in_transaction:
+                    e[0].rollback()
+    finally:
+        state.memory(folder, -1)
+
+
 def ask(folder, qs):
     """The state database's answers to the questions qs ([(question, args)]) in one transaction, each a list of
     lines, as `stdb ask` gives them."""
@@ -54,31 +71,40 @@ def ask(folder, qs):
     for q, a in qs:
         need |= ({a[0]} if q in ("lines", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
                                                           "limit": {"limit"}, "declined": {"declined"}}.get(q, {"cards"}))
-    db = tables.opened(folder, sorted(t for t in need if t in tables.TABLES))
-    try:
-        return [state.answer(db, q, a) for q, a in qs]
-    finally:
-        db.commit()
-        if os.environ.get("CONVEYOR_STDB_MEM") != "1":
-            db.close()
+    with turn(folder):
+        db = tables.opened(folder, sorted(t for t in need if t in tables.TABLES))
+        try:
+            return [state.answer(db, q, a) for q, a in qs]
+        finally:
+            db.commit()
+            if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+                db.close()
 
 
 def append(folder, t, line):
     """stdb append <t>: the line added to the table's file, and the table brought up to date with it."""
-    db = tables.opened(folder, [t])
-    try:
-        with open(os.path.join(folder, tables.TABLES[t]), "ab") as fh:
-            fh.write((line + "\n").encode("utf-8"))
-        tables.sync(db, folder, t)
-    finally:
-        db.commit()
-        if os.environ.get("CONVEYOR_STDB_MEM") != "1":
-            db.close()
+    with turn(folder):
+        db = tables.opened(folder, [t])
+        try:
+            with open(os.path.join(folder, tables.TABLES[t]), "ab") as fh:
+                fh.write((line + "\n").encode("utf-8"))
+            tables.sync(db, folder, t)
+        finally:
+            db.commit()
+            if os.environ.get("CONVEYOR_STDB_MEM") != "1":
+                db.close()
 
 
 def keep(folder, t, over, n):
     """stdb keep <t> <over> <n>."""
-    return state.keep(folder, t, over, n)
+    with turn(folder):
+        return state.keep(folder, t, over, n)
+
+
+def rewrite(folder, t, data):
+    """stdb rewrite <t> of data, in the folder's turn."""
+    with turn(folder):
+        return state.rewrite(folder, t, data)
 
 
 def loads(lines):
@@ -137,7 +163,7 @@ def quarantine(f, err):
         return False
     rest = "".join(l + "\n" for i, l in enumerate(lines, 1) if i not in bad).encode("utf-8")
     with locks.held(f.state + ".checked.lock"):
-        if state.rewrite(f.st, "cards", rest) not in (0, None):
+        if rewrite(f.st, "cards", rest) not in (0, None):
             print("conveyor: the card records were not rewritten whole", file=err)
             return False
     for n in sorted(bad):
@@ -247,7 +273,7 @@ def putback(f, err):
         if any(w == "back" for w, _ in s):
             (lines,) = ask(f.st, [("lines", ["cards"])])
             rest = timeplace(lines, [e["record"] for w, e in s if w == "back"])
-            if state.rewrite(f.st, "cards", "".join(l + "\n" for l in rest).encode("utf-8")) not in (0, None):
+            if rewrite(f.st, "cards", "".join(l + "\n" for l in rest).encode("utf-8")) not in (0, None):
                 print("conveyor: the set-aside records could not be put back", file=err)
                 return False
             keep = [e for w, e in s if w != "back"]
@@ -353,11 +379,16 @@ def adoptnow(f, c, issues, err):
     return adopted(c, issues, f.text("labels.followup"), f.get("owners") or [], landed, tc)
 
 
+def ctlfacts(f):
+    """The engine's facts the control record is read with (ctlread(), lib/control.sh)."""
+    return {"lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
+
+
 def adopt(f, issues, err):
     """The snapshot's adopt: new issues held in the control record before the copy (under the records' lock); False
     when the hold could not be saved."""
     d = core.defaults(os.path.join(f.code, "lib", "control-defaults.json"))
-    facts = {"lanekinds": f.lanekinds, "lanesmax": f.lanesmax, "nowmax": f.nowmax, "cardidre": f.cardidre}
+    facts = ctlfacts(f)
     ctl = f.path("CONTROL")
 
     def make(c):
@@ -382,7 +413,8 @@ def adopt(f, issues, err):
 class Copy:
     """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), pushes,
     yes ([(card, kept folder)]), samples, declined (the lines), redpush, ended (the ended list's text), archat (the
-    archive files, each (path, size)) and control (the control record's text, None for none)."""
+    archive files, each (path, size)) and control (the control record's bytes, read before the card records; b"" when
+    there is none, None when it cannot be read)."""
 
     def __init__(self):
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
@@ -401,7 +433,12 @@ def copy(f, issues, err):
             ok = False
         rc = 0 if ok else 3
     k = Copy()
-    k.control = readtext(f.path("CONTROL"))
+    # The control record before the card records: a split writes its split line first and then holds its umbrella
+    # (splitcheck(), lib/slices.sh), so a hold this copy shows has its split line in the records read after it.
+    try:
+        k.control = core.readfile(f.path("CONTROL"))
+    except OSError:
+        k.control = None
     _, yes, _ = f.names()
     with locks.held(f.state + ".checked.lock"):
         k.redpush = redpush(f)

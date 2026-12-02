@@ -480,8 +480,11 @@ umbrellaback() { # <issue> [fresh]
       shut) how="it was shut without landing" ;; blocked) how="it was blocked" ;; *) how="it had no entry in the queue, which is put back from the split line" ;;
     esac
     # retry's own lines follow, as `retry <card>` prints them: where the next card starts (kept work, nothing, or the
-    # tip of a land-branch card's branch) and each sibling partback() gives back with it.
-    if x=$(retry "$c" "${f[@]}" 2>"$e"); then echo "conveyor: slice $i of #$n, card $c, is given back: $how"; [ -z "$x" ] || printf '%s\n' "$x"; cat "$e" >&2
+    # tip of a land-branch card's branch) and each sibling partback() gives back with it. A slice blocked on the
+    # owner's question goes back only with a decision kept since, or with --no-decision (ownerdecided(), NODECISION,
+    # commands/retry.sh, the one caller), as `retry <card>` of it would.
+    x=''
+    if { [ -n "${NODECISION:-}" ] || ownerdecided "$c" 2>"$e"; } && x=$(retry "$c" "${f[@]}" 2>"$e"); then echo "conveyor: slice $i of #$n, card $c, is given back: $how"; [ -z "$x" ] || printf '%s\n' "$x"; cat "$e" >&2
     else x=$(cat "$e"; printf '%s' "$x"); echo "conveyor: slice $i of #$n, card $c, could not be given back: ${x//$'\n'/ }" >&2; rc=2; fi
   done <<<"$o"
   rm -f "$e"

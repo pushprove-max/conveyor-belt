@@ -80,6 +80,45 @@ test('Test map: Build the test map sends the build, shows a bar of the files don
   assert.ok(act(part(w), 'map-build'), 'Build is offered again');
 });
 
+// Bug it guards: a map behind main could only be built whole, a run of the whole suite. Update the test map comes
+// before Build and sends testmap update; a map at main's head offers no Update. An update with no test file to run
+// again writes the map with no build record: the Starting line ends at the next snapshot's map, and the result says
+// Last update with how many files ran again; a record of an update says Last update too.
+test('Test map: Update the test map on a map behind main sends the update, and its result says Last update', async () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, withMap(MADE));
+  const acts = () => Array.from(part(w).querySelectorAll('.tests-act-row [data-act]'), (b) => b.dataset.act);
+  assert.deepEqual(acts(), ['map-update', 'map-build'], 'Update comes before Build');
+  assert.equal(act(part(w), 'map-update').textContent, 'Update the test map');
+  assert.match(part(w).textContent, /Runs again only the test files that changed or cover a changed file\./);
+  w.reply = reply('conveyor: updated the test map test-map.json with V8 coverage: ran 0 test files again, in 1s');
+  act(part(w), 'map-update').click();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'testmap', args: ['update'], repo: 'sample' }]);
+  await settle();
+  assert.match(stateOf(w), /Starting/);
+  next(w, withMap({ ...MADE, age: 0, made: '2026-11-16T10:00:00Z', updated: { at: '2026-11-16T10:00:00Z', seconds: 1, ran: 0 } }));
+  assert.match(stateOf(w), /^Made .* · up to date with main/, 'a map made since ends Starting');
+  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last update: Made ran 0 test files again · in 0:01 · /);
+  assert.deepEqual(acts(), ['map-build'], 'a map at main\'s head offers no Update');
+  next(w, withMap({ ...MADE, updated: { at: new Date((S - 6) * 1000).toISOString(), seconds: 20, ran: 2 }, build: { start: S - 30, end: S - 5, state: 'made', reason: null, tool: 'V8 coverage', kind: 'update' } }));
+  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last update: Made ran 2 test files again · in 0:25 · /);
+  next(w, withMap({ ...MADE, build: { pid: 7, start: S - 30, end: null, state: 'running', reason: null, tool: 'V8 coverage', kind: 'update' } }));
+  assert.deepEqual(acts(), ['map-stop'], 'while an update runs, both buttons give way to Stop');
+});
+
+// Bug it guards: a failed run that kept the map (the part gives its age) offered only Build, though an update can
+// bring the kept map to main; and an older update hid a newer build that a restart failed with no end.
+test('Test map: a failed run with the map kept behind main offers Update, and a newer record with no end wins over an older update', () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, withMap({ ...MADE, state: 'failed', why: 'test/a.test.js failed under coverage', age: 2 }));
+  assert.ok(act(part(w), 'map-update'), 'a kept map behind main can be updated after a failed run');
+  next(w, withMap({ ...MADE, state: 'failed', why: 'there is no map', age: undefined }));
+  assert.equal(act(part(w), 'map-update'), null, 'a failed run with no map kept offers no Update');
+  const up = { at: new Date((S - 100) * 1000).toISOString(), seconds: 5, ran: 1 };
+  next(w, withMap({ ...MADE, updated: up, build: { start: S - 30, end: null, state: 'failed', reason: 'its run stopped before it ended', tool: 'V8 coverage', kind: 'build' } }));
+  assert.match(part(w).querySelector('.tests-map-result').textContent, /^Last build: Failed .*its run stopped before it ended$/);
+});
+
 // Bug it guards: a member's Build was refused with nothing said. The server's refusal shows in the part.
 test('Test map: a refused Build says why in the part', async () => {
   const w = boot({ tab: 'tests' });

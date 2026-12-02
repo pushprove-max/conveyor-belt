@@ -267,6 +267,22 @@ t_testmapupdatenone() {
   mapeng 'mapask update' || fail "the update failed: $(cat "$T/$CASE/eng.out")"
   [ ! -e "$STUB/ran" ] && [ ! -e "$R/.conveyor/test-map.build.json" ] || fail "an update with no file changed ran test files or started a runner"
   mapis '.updated.ran == 0' "an update with no file changed did not write ran 0"
+  # Bug it catches: the Tests page's part (mapboard()) left out updated, so the Board could not say Last update ran 0
+  # for an update that writes no build record.
+  mapeng 'mapboard "$R"' && jq -e '.updated.ran == 0 and (.updated.at | type) == "string" and .build == null' "$T/$CASE/eng.out" > /dev/null \
+    || fail "the Test map part does not carry the map's updated: $(cat "$T/$CASE/eng.out")"
+}
+
+# Bug it catches: a failed run that kept the made map showed only Build, as the Test map part (mapboard()) gave no age
+# for the kept map behind main, though testmap update can bring it to HEAD. With no map kept, it gives no age.
+t_testmapfailedkept() {
+  tmumap
+  tmucommit 'echo "// changed" >> src/a.js'
+  mapeng 'mapend "a test failed under coverage"; mapboard "$R"' && jq -e '.state == "failed" and .age == 1' "$T/$CASE/eng.out" > /dev/null \
+    || fail "the failed part does not give the kept map's age: $(cat "$T/$CASE/eng.out")"
+  rm -f "$R/.conveyor/test-map.json"
+  mapeng 'mapboard "$R"' && jq -e '.state == "failed" and (has("age") | not)' "$T/$CASE/eng.out" > /dev/null \
+    || fail "the failed part with no map kept gives an age: $(cat "$T/$CASE/eng.out")"
 }
 
 # Bug it catches: a line of git diff of a kind the update does not read (a copy, C75) was taken as no change, and the

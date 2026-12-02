@@ -282,10 +282,34 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 #grid[data-rules-view] > .panel[data-view-off],
 #onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"])) { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
-.onboard-steps { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); list-style: none; padding: 0; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
-.onboard-step[aria-current="step"] { color: var(--text); font-weight: 700; }
+/* Its two columns (rules-setup.js onbStudio): the checklist rail on the left, kept in view below the Board's head
+   (--head-h) as the step scrolls, and the step on the right; on a narrow window the rail goes above the step and its
+   steps wrap in a line. Each step's mark: a circle, a tick once its rules are set. */
+.onboard-studio { display: grid; grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
+.onboard-rail { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); display: grid; gap: var(--sp-3); padding: var(--sp-3);
+  border: 1px solid var(--surface-2); border-radius: var(--radius-sm); background: var(--bg); }
+.onboard-work { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.onboard-steps { display: flex; flex-direction: column; flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); list-style: none; padding: 0; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.onboard-steps li::before { content: "○"; margin-right: var(--sp-1); }
+.onboard-steps li.onboard-done::before { content: "✓"; }
+.onboard-steps li[aria-current="step"] { color: var(--text); font-weight: 700; }
 .onboard-done { color: var(--ok); }
 .onboard-bar { width: 100%; height: 8px; accent-color: var(--accent); }
+@media (max-width: 900px) {
+  .onboard-studio { grid-template-columns: minmax(0, 1fr); }
+  .onboard-rail { position: static; }
+  .onboard-steps { flex-direction: row; }
+}
+/* Step 0's starter cards: a grid of cards, each its name, what it does and its chips; the one picked is marked. */
+.onboard-starters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 24ch), 1fr)); gap: var(--sp-2); }
+.onboard-starter { display: grid; justify-items: start; align-content: start; gap: var(--sp-1); text-align: left; white-space: normal; padding: var(--sp-3); }
+.onboard-starter[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.onboard-starter-name { font-weight: 700; overflow-wrap: anywhere; }
+.onboard-starter-what { color: var(--muted); overflow-wrap: anywhere; }
+.onboard-starter-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+.onboard-starter-chips:empty { display: none; }
+/* The Setup complete card, in the view bar when the setup has nothing to ask (parts/rules-studio.js). */
+.onboard-complete { display: grid; justify-items: start; gap: var(--sp-2); flex-basis: 100%; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .onboard .rules-key { gap: var(--sp-1); justify-items: start; }
 .onboard-default { font-size: var(--fs-xs); }
 .onboard-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); border-top: 1px solid var(--surface-2); padding-top: var(--sp-3); }
@@ -1157,7 +1181,7 @@ strong.text-pill { font-weight: 700; }
 /* Rules presets: the one Presets panel (parts/rules-presets.js, redesign B the owner approved): the line Preset in
    use, the list and the preset picked side by side (1.25 to 1), its diff, and the editor. Each value is a Board token. */
 .pre-area { display: grid; gap: var(--sp-3); }
-.pre-bar, .pre-tools, .pre-dhead, .pre-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.pre-bar, .pre-tools, .pre-dhead, .pre-acts, .pre-over { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .pre-grow { flex: 1 1 24ch; }
 .pre-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
 .pre-listbox { display: grid; gap: var(--sp-2); min-width: 0; }
@@ -1202,14 +1226,16 @@ strong.text-pill { font-weight: 700; }
 .pre-row-off .rules-seg, .pre-row-off .rules-key { opacity: .45; }
 .pre-form { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .pre-form label { display: grid; gap: var(--sp-1); }
-/* Wide screen: the preset picked, or the editor, stays in view as the cards scroll, and scrolls in its place. */
-@media (min-width: 1101px) { .pre-detail { position: sticky; top: var(--sp-3); max-height: calc(100vh - 2 * var(--sp-3)); overflow: auto; } }
+/* Wide screen: the preset picked, or the editor, stays in view below the sticky head (--head-h) as the cards scroll,
+   and scrolls in its place. */
+@media (min-width: 1101px) { .pre-detail { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2)); overflow: auto; } }
 /* Tablet: the list, then the preset picked under it; with none picked that side is not drawn. */
 @media (max-width: 1100px) { .pre-two { grid-template-columns: minmax(0, 1fr); } .pre-detail[data-empty="true"] { display: none; } }
 /* Phone: one preset card a line, a diff row two lines (the rule; now → with the preset), and each control 44px high. */
 @media (max-width: 700px) {
   .pre-bar .btn, .pre-acts .btn, .pre-tools .rules-seg, .pre-tools .pre-find { flex: 1 1 auto; }
   .pre-tools .pre-find { max-width: none; flex-basis: 100%; }
+  .pre-over .board-select { flex: 1 1 auto; min-height: 44px; }
   .pre-tscroll { max-height: 420px; }
   .pre-diff thead { display: none; }
   .btn.pre-pick, .pre-also, .pre-find { min-height: 44px; }
@@ -1221,6 +1247,8 @@ strong.text-pill { font-weight: 700; }
   .pre-diff .pre-hit { min-width: 44px; min-height: 44px; height: 100%; }
   .pre-diff .pre-rule { grid-column: 2 / -1; }
 }
+/* Phone (under 600px): Overwrite's menu and button take a line of their own, under the other buttons. */
+@media (max-width: 599px) { .pre-bar .pre-over { flex-basis: 100%; order: 1; } }
 .rules-refused { flex-basis: 100%; font-size: var(--fs-sm); color: var(--bad); }
 .rules-suite, .rules-suite-kinds { flex-basis: 100%; display: grid; gap: var(--sp-1); }
 .rules-suite-kinds { grid-template-columns: repeat(auto-fit, minmax(18ch, 1fr)); }
@@ -2024,8 +2052,11 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   :root :is(.tool, .board-fold) { min-width: 44px; }
   :root .panel summary { min-height: 44px; align-content: center; }
 }
-/* A wide table scrolls in its panel, not the page. */
-:is(#panel-rules-presets, #panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
+/* A wide table scrolls in its panel, not the page. On a wide screen the Presets panel body does not scroll: overflow-x
+   auto would make its overflow-y auto too, and the sticky preset side (.pre-detail) would stick to the panel body, not
+   the window. Its tables scroll in their own boxes (.pre-tscroll, .pre-scroll). */
+:is(#panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
+@media (max-width: 1100px) { #panel-rules-presets .panel-body { overflow-x: auto; } }
 /* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
    are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50
    the two fit beside the name and the Live mark; should they still not, the name's column gives way (it may shorten

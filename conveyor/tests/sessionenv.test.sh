@@ -432,6 +432,45 @@ t_warmtestfixlost() {
   warmrecok
 }
 
+# A warm-resumed fix (warmfix, helpers/warmfix.sh) whose own first answer reads <read> and writes <write> cache tokens;
+# prints the fix step line's [resumedFix, cacheFirst] from the card records, after warmrecok checks the line.
+warmfirst() { # <read> <write>
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"; jq -cn "{type: \"system\", subtype: \"init\", session_id: \"b1-2\"},
+    {type: \"assistant\", session_id: \"b1-2\", message: {model: \"m\", usage: {input_tokens: 10, cache_read_input_tokens: '"$1"', cache_creation_input_tokens: '"$2"', output_tokens: 5}}},
+    {type: \"result\", is_error: false, session_id: \"b1-2\", num_turns: 1, usage: {input_tokens: 10, cache_read_input_tokens: '"$1"', cache_creation_input_tokens: '"$2"', output_tokens: 5}}" > "$STUB/claude-usage"'
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
+  warmrecok
+  jq -c '[.resumedFix, .cacheFirst]' "$T/$CASE/fixrec"
+}
+# Issue 2596 (D2): a resumed fix's step line keeps its first turn's cache read and write (cacheFirst), so a resume that
+# hit the warm cache and one that wrote it again are told apart; resumedFix is true on both. Two warm fixes run, each in
+# its own folder: the case compares their two lines, which no single run can show.
+# Bug it catches: the resumed fix's line, or its record in the card records, lost cacheFirst (or check.jq refused it),
+# so a cache hit and a cache rewrite both read only resumedFix true.
+t_warmfixcachefirst() {
+  local hit miss case=$CASE
+  hit=$(CASE=$case/hit warmfirst 59000 500) || exit 1
+  miss=$(CASE=$case/miss warmfirst 0 59500) || exit 1
+  [ "$hit" = '[true,{"read":59000,"write":500}]' ] || fail "the resumed fix that read 59000 cache tokens and wrote 500 on its first turn recorded $hit"
+  [ "$miss" = '[true,{"read":0,"write":59500}]' ] || fail "the resumed fix that read 0 cache tokens and wrote 59500 on its first turn recorded $miss"
+  [ "$(jq -c '.[0]' <<<"$hit")" = "$(jq -c '.[0]' <<<"$miss")" ] && [ "$hit" != "$miss" ] \
+    || fail "the cache hit ($hit) and the cache rewrite ($miss) are not told apart by cacheFirst alone"
+}
+
+# Issue 2596 (D1). Bug it catches: a Claude fix's step line or card record lost diag (SESSIONREAD: the init's tools, the non-core
+# ones with their calls, compactions, tool result bytes, CLI version), check.jq refused it, or the raw prompt (the one the fix
+# was given, or a user event's), a command, tool output or reply reached the records.
+t_sessiondiag() {
+  DIAGSTREAM=$(jq -cn '{type: "system", subtype: "init", session_id: "b1-2", claude_code_version: "2.1.334", tools: ["Bash", "Read", "TodoWrite", "EnterPlanMode"]},
+    {type: "user", message: {role: "user", content: [{type: "text", text: "SECRET-PROMPT"}]}}, {type: "assistant", session_id: "b1-2", message: {id: "a1", model: "m", content: [{type: "tool_use", id: "t1", name: "Bash", input: {command: "cat SECRET-CMD"}}, {type: "tool_use", id: "t2", name: "TodoWrite", input: {}}], usage: {input_tokens: 10, output_tokens: 5}}},
+    {type: "user", message: {content: [{type: "tool_result", tool_use_id: "t1", content: "SECRET-OUTPUT"}, {type: "tool_result", tool_use_id: "t2", content: [{type: "text", text: "abc"}]}]}}, {type: "system", subtype: "compact_boundary"}, {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, result: "SECRET-REPLY", usage: {input_tokens: 10, output_tokens: 5}}') \
+    WARMREC=1 warmfix 60000 'cl ".end -= 100"; fixrun() { session1 "$1" "SECRET-BRIEF $2" "${@:3}"; }; printf "%s\n" "$DIAGSTREAM" > "$STUB/claude-usage"' # stub: the fix's stream: an init of four tools, a user prompt, Bash and TodoWrite called, results of 13 and 3 bytes, one compaction
+  grep -q SECRET-BRIEF "$STUB/brief" || fail "the fix's claude call was not given the prompt the leak check looks for: $(cat "$STUB/brief")"
+  warmrecok; local d; d=$(jq -c .diag "$T/$CASE/fixrec")
+  [ "$d" = '{"toolsExposed":4,"toolsExtra":{"TodoWrite":1,"EnterPlanMode":0},"compactions":1,"toolOutMax":13,"toolOutBytes":16,"cli":"2.1.334"}' ] || fail "the fix of the stream $DIAGSTREAM recorded diag $d: $(cat "$T/$CASE/fixrec")"
+  ! grep -q -e SECRET -e 'the fix brief' "$ST/cards.jsonl" || fail "the card records hold the fix's prompt, or the stream's prompt, command, tool output or reply text: $(grep -e SECRET -e 'the fix brief' "$ST/cards.jsonl")"
+}
+
 # Issue 2570 (D3): a review fix that resumes a warm session that did not compact is told only its delta (session1()'s
 # <5>: What the review will check, the attempts record, FIX with FIXBACK and FIXCLASS, the findings), not the card
 # prompt again; a fresh fix, a fix of a compacted session and the fresh try after a lost resume (fixlost()) are told
@@ -538,4 +577,27 @@ t_fixdeltalost() {
     || fail "a resumed fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
   deltaok "$STUB/brief-resumed" "the resumed try"
   fullok "$STUB/brief" brief "the fresh try after a lost resume"
+}
+
+# Issue 2597. Bug it catches: the start check of a Claude seat (startcheck()) loaded every built-in tool's schema, as it
+# was given no --tools "", or lost its model, its account's folder or its retry through the fallback proxy with it. The
+# stub fails the login on the subscription, as an expired one does, and answers through the proxy.
+t_startchecktools() {
+  setup '[]'; tune '.models.claudeProxy = {baseUrl: "http://192.0.2.1:4141", roles: {builder: "fallback", reviewer: "fallback"}}'
+  export XDG_CONFIG_HOME=$T/$CASE/config; mkdir -p "$XDG_CONFIG_HOME/conveyor" "$T/$CASE/acct2"
+  jq -cn --arg d "$T/$CASE/acct2" '{accounts: [{name: "second", configDir: $d}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY
+  # stub: the shared claude stub logs neither an empty argument nor the route and account folder a call runs on
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null; printf '%s|%s|%s\n' "${ANTHROPIC_BASE_URL:-subscription}" "${CLAUDE_CONFIG_DIR:-none}" "$(printf '%q ' "$@")" >> "$STUB/calls"
+[ -n "${ANTHROPIC_BASE_URL:-}" ] || { echo '{"type":"result","is_error":true,"result":"OAuth session expired and could not be refreshed","num_turns":1}'; exit 1; }
+echo OK
+EOF
+  chmod +x "$STUB/claude"
+  local c='startcheck "{\"seat\": \"builder\", \"cli\": \"claude\", \"model\": \"m\", \"account\": \"second\"}"'
+  fx_in "$c && echo checked"
+  local a="|$T/$CASE/acct2|-p --model m --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence "
+  [ "$(cat "$STUB/calls" 2>/dev/null)" = "subscription$a"$'\n'"http://192.0.2.1:4141$a" ] && grep -qx checked "$T/$CASE/run.out" \
+    || fail "$c on an expired login did not ask with --tools '' on model m and account second, then again through the proxy: $(cat "$STUB/calls" "$T/$CASE/run.out" 2>&1)"
 }

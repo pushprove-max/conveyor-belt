@@ -42,7 +42,12 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   shows the card as "Release fix".
 - **Split parts**: the parts of an issue that Split large issues cuts into 2 to 6. Each part is a card with no GitHub
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
-  `Depends on: <card id>`. The Board shows each as "Split part of #<umbrella>". At the next turn after each part card
+  `Depends on: <card id>`. Each part's brief holds the umbrella issue's current title and body, so a ruling you put
+  in the umbrella reaches every part, also after the split. If you released an umbrella that another person wrote,
+  the brief holds the title and text you released, as the umbrella's own card does. A part gets this text only from an issue
+  that Conveyor split. If the umbrella is very long, the brief holds its start
+  and says where the rest is. If Conveyor cannot read the umbrella, the brief says so and the card continues. The
+  Board shows each as "Split part of #<umbrella>". At the next turn after each part card
   is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
   does its work), or when you shut it with `conveyor.sh shut <card id> --done`. The umbrella also does not wait for
   a part whose current card you shut with a plain `conveyor.sh shut <card id>`. If you start a new card for the
@@ -309,7 +314,10 @@ question>". Neither card gets a fix session or a review. Conveyor posts the reas
 as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
 you, release the issue in **Held**. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
-click **Retry**. A main-red fix card is not blocked in this way: it runs its
+click **Retry**. Before you click it, keep your answer on the card with `conveyor.sh decide <card> <answer>`. Retry
+refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
+issue, or a `decide` of a card with no GitHub issue. `conveyor.sh retry <issue | card id> --no-decision` gives the card
+back with no answer. A main-red fix card is not blocked in this way: it runs its
 cases again on main.
 
 Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
@@ -652,12 +660,29 @@ session, with the whole brief, and its line shows `resumeLost: true`. A continue
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
 
+The line of a Claude or Codex session in the card's steps can show `diag`. It holds counts and names from the
+session's output, which Conveyor removes later. It holds no text of a prompt, a command or a tool result.
+- `toolsExposed`: the number of tools that Claude Code gave the session.
+- `toolsExtra`: each tool that Claude Code gave the session or that the session used, other than Bash, Read, Edit,
+  Write, MultiEdit, Glob, Grep, WebFetch and WebSearch, with its number of calls (0 when the session did not use it).
+- `compactions`: the number of times the session compacted its context. For Codex, this counts the whole thread, so
+  a continued fix also counts the compactions of the session it continues.
+- `toolOutMax` and `toolOutBytes`: the largest and the total size, in bytes, of the tool results. For Codex, these
+  are the outputs of its commands and MCP calls.
+- `cli`: the version of the CLI.
+- `serviceTier`: the last `service_tier` that the Codex session file names, when it names one. A Codex that reads your
+  `config.toml` can ask for one.
+
 While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
 the fix. When a fix could continue that session, and the session has had no request for the time that the pack's
-`tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1 --tools ""`).
+`tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
+and route as the session had, so that it uses the same prompt cache. It runs with the card's hooks off, so it gets
+none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
+card's denied and ask permissions still apply to it.
 It sends two at most in one review. Each request shows in the card's steps as a `warm` line. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
-After an answer, the time limit for a fix that continues the session starts again. A request that gets no answer
-shows `failed`, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
+After an answer that reads the session's prompt cache, the time limit for a fix that continues the session starts
+again. A request that gets no answer, or whose answer reads none of that cache, shows `failed` with its reason, the
+time limit does not start again, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
 OpenCode, Codex or Antigravity session gets no such request.
 
 A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same
@@ -810,6 +835,11 @@ runs again), `text` (the next poll or turn corrects the text), `extra` (extra wo
 comment). The judge writes it after the kind, as `self-heals: wait: <reason>`. The entry on the self-heals list keeps
 it as `heal`. A new sighting of the finding changes it, but not while a batch card holds the entry. When the judge names no way, or a way that is not on this
 list, the entry has no `heal`. The finding still goes to the list.
+
+Older entries were filled once. The loop sends each open `self-heals` entry that has no `heal`, and whose reason names no
+way, to the judge, and writes the way the judge names as its `heal`. An entry that got a `heal` in the meantime keeps it.
+An entry that the judge gave no clear way keeps no `heal`. When the judge has answered each call, the loop does not do
+this again. When a call fails, the loop tries again one hour later, also after a restart.
 
 A finding whose Proof says that it was seen in real logs or records is `harm`, also when it heals itself. A finding
 with no kind is `harm`, so nothing is lost. An `already guarded` finding is `harm` when its reason names no

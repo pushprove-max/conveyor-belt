@@ -4,7 +4,7 @@
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { clone, boot, deliver, full, settle, act, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, full, settle, act, cases, startFrom } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
@@ -22,11 +22,7 @@ async function setupAt(control, presets, preset, at) {
   Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
     presets: { file: 'presets.json', unread: null, presets: clone(presets), skipped: [], here: null } });
   deliver(w, d);
-  if (preset !== null) {
-    const sel = act(box(w), 'onboard-copy');
-    sel.value = `preset:${preset}`;
-    sel.dispatchEvent(new w.Event('change', { bubbles: true }));
-  }
+  if (preset !== null) startFrom(w, `preset:${preset}`);
   await settle();
   for (let i = 0; i < 6 && !at.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
     act(box(w), 'onboard-next').click();

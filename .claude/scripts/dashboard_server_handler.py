@@ -37,7 +37,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             if not machine and isinstance(body, dict) and body.get('action') == 'atonce':
                 return self.reply(400, 'Test files at once must be a whole number from 1 to 999; nothing changed')
             return self.send_error(400)
-        # The test map's build runs the whole suite on the build machine: an admin's to start or stop.
+        # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
         # The suite plan starts a Tests seat session, sets the pack, host file and control record, or files cards: an admin's.

@@ -37,6 +37,15 @@ PRESETJQ=$SUITEKEEP'def pflat: [(del(.rules) | to_entries[] | {key, path: [.key]
   '
 PRESETID='^[a-z0-9][a-z0-9-]{0,63}$'
 
+# <set json> with a devbox suite machine given by its size (and box) alone, as the Board's editor makes one for a
+# project with no devbox (its save and its Copy the file), given the tag and idle stop that `control suite-machine
+# devbox` gives a box; an apply writes the project's own tag. A save and an import check the set after it. Any other
+# input is printed as it is.
+presetdevbox() { # <set json>
+  jq -c --arg t "$(suitetag)" --arg i "$SUITEIDLE" 'if type == "object" and (.suiteMachine | type) == "object" and .suiteMachine.kind == "devbox"
+    then .suiteMachine += {tag: (.suiteMachine.tag // $t), idleStop: (.suiteMachine.idleStop // $i)} else . end' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
+}
+
 # The checked part of a set, and the rules left out with why: {set, skipped: [{key, why}]}. Each value is checked
 # with the checks of the control record (ctlcheck(), lib/control.sh) and a seat as `control model` checks it (a CLI
 # Conveyor runs, a model name, an effort that CLI takes). Exit 1 when <set> is not a set.
@@ -396,7 +405,7 @@ presetsave() { # <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>
     && { [ -z "$ver" ] || { [ -n "$id" ] && [[ $ver =~ ^[1-9][0-9]{0,8}$ ]]; }; } \
     || { echo "usage: conveyor.sh preset save <name, 1 to 80 characters> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set json>]" >&2; return 2; }
   [ -n "$set" ] || { c=$(ctl) && set=$(presetrules "$c"); } || return 1
-  c=$(presetcheck "$set") || { echo "conveyor: preset save: --set is not a set of rules (a JSON object); nothing saved" >&2; return 2; }
+  c=$(presetcheck "$(presetdevbox "$set")") || { echo "conveyor: preset save: --set is not a set of rules (a JSON object); nothing saved" >&2; return 2; }
   jq -e '.skipped == []' <<<"$c" >/dev/null || { echo "conveyor: preset save: $(jq -r '.skipped | map("\(.key): \(.why)") | join("; ")' <<<"$c"); nothing saved" >&2; return 2; }
   presetslocked presetsave_ "$nm" "$id" "$what" "$wh" "$from" "$fr" "$(jq -c .set <<<"$c")" "$ver"
 }
@@ -453,7 +462,7 @@ presetimport() { # <file> [--save]
   [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --save ]; } || { echo "usage: conveyor.sh preset import <file> [--save]" >&2; return 2; }
   p=$(jq -ce 'select(type == "object" and .conveyorPreset == 1 and (.name | type == "string" and length > 0) and (.set | type == "object"))' "$1" 2>/dev/null) \
     || { echo "conveyor: $1 is not a preset's file (conveyorPreset 1, a name and a set); nothing imported" >&2; return 2; }
-  c=$(presetcheck "$(jq -c .set <<<"$p")") || return 2
+  c=$(presetcheck "$(presetdevbox "$(jq -c .set <<<"$p")")") || return 2
   if [ $# = 2 ]; then
     presetsave "$(jq -r '.name[:80]' <<<"$p")" --what "$(jq -r '.what // "" | strings // "" | .[:400]' <<<"$p")" \
       --from "$(jq -r '.from // .id // "" | strings // ""' <<<"$p")" --set "$(jq -c .set <<<"$c")" > /dev/null || return

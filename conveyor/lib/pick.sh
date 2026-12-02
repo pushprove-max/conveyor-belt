@@ -440,10 +440,10 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
-    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev"; continue; }
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev" "${f%.md}.title"; continue; }
     r=$(stdb ask issue cards "$n") || return 1
     jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
-    case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
+    case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" "${f%.md}.title" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
   done
 }
 # The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
@@ -469,12 +469,12 @@ relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
 # (relyes(); also when the body is that sum again and has such a line, as a copy the owner added may stand for one the author took out), so visplan() and lintyes() (lib/card.sh, lib/lint.sh), and approved() (lib/issues.sh), which gives the
 # card back for them, count the owner's later yes, and no line of anyone else. Fails when that body is not kept as
 # released, and when the issue has a kept body but no released sum: a `control hold` after the pick takes the entry
-# out and leaves the card on the belt, and the body GitHub shows then is not the one the owner said yes to.
+# out and leaves the card on the belt, and the body GitHub shows then is not the one the owner said yes to. Such an issue has the title kept at the release (RELBODIES/<issue>.title, which edited() does not compare), so a title changed after the yes never reaches the builder; it fails with none kept (a release before titles were kept).
 relbody() { # <issue> <the issue json, as gh issue view prints it>
-  local r s k
+  local r s k t
   r=$(ctl) && r=$(jq -r --arg k "$1" '.released[$k] | objects | .sum' <<<"$r") || return 1
   [ -n "$r" ] || [ ! -e "$RELBODIES/$1.md" ] || { echo "conveyor: #$1 was held after your yes, so its text is not read; release it again" >&2; return 1; }
-  [ -n "$r" ] && s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] && k=$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null || :) || { [ -z "$r" ] && printf '%s\n' "$2"; return; }
+  [ -n "$r" ] && s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] && k=$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null || :) || { [ -z "$r" ] && printf '%s\n' "$2"; return; }; { t=$(cat -- "$RELBODIES/$1.title" 2>/dev/null) && [ -n "$t" ]; } || { echo "conveyor: #$1: its title at your yes is not kept, so its text is not read; release it again" >&2; return 1; }; set -- "$1" "$(jq -c --arg t "$t" '.title = $t' <<<"$2")"; [ -n "$2" ] || return 1
   [ "$s" != "$r" ] || { [ "$k" = "$r" ] && jq -e 'any((.body // "") | splits("\r?\n"); startswith("Visible change approved:"))' >/dev/null 2>&1 <<<"$2"; } || { printf '%s\n' "$2"; return 0; }
   [ "$k" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
   relyes "$1" "$2"

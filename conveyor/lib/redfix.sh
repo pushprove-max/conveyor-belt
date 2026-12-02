@@ -49,7 +49,8 @@ REDTITLE='def redtitle: ((if .push then "Push blocked: \(.push.check) fails on m
 # A push block's entry (pushred()) is titled by REDTITLE; its body names the check, the landing, the push's log and error.
 # The entry is that of the card, or of main's commit for a card the record no longer names (healsred(), lib/heals.sh).
 # The owner's answers to a visible change of the entry's card (its yes: cardyes(), lib/testcardact.sh) end the body, a
-# paragraph each, so the entry's next fix card reads the approval as a card of an issue reads it from its issue.
+# paragraph each, so the entry's next fix card reads the approval as a card of an issue reads it from its issue. The
+# owner's decisions (decided: its `## Owner decisions` section, as carddecide() writes it) come after them.
 redissue() { # <card, or main's commit>
   local a
   a=$(jq -r --arg c "$1" '[.reds[]? | select(.card == $c or .sha == $c) | .cases[]? | .files[0] // empty] | first // ""' "$MAINRED" 2>/dev/null) || a=''
@@ -65,7 +66,8 @@ redissue() { # <card, or main's commit>
            + if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0]). This card links \(.files[0]) to the files that landing changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end] | join("\n"))
          + "\n\nMake the cases pass on main." end)
          + "\n\nDone when: \([if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."
-         + ((.yes // []) | map("\n\n" + .) | join("")))}' "$MAINRED" 2>/dev/null
+         + ((.yes // []) | map("\n\n" + .) | join(""))
+         + ((.decided | strings | sub("\n+\\z"; "")) // ""))}' "$MAINRED" 2>/dev/null
 }
 # The fix cards of the entry of a main-red fix card that `retry` gave back (its was: redpick() adds the card it
 # replaces), oldest first, one a line; nothing for any other card, or a record that cannot be read. The lint gate

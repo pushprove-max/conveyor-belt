@@ -117,27 +117,38 @@ trailerview() { # <worktree>
 # named in the reply, on a line that names its file exactly. DONEWHEN reads the
 # issue (its input), $r (the reply), $m (the added markers, [<file>, <marker>] pairs) and $wt; it prints nothing for
 # an issue with no item in either form, else {items, met (the items met so far), failed, paths ({n, p}:
-# the files each met line names), lines (the reply's D<n> lines), detail (each item {n, text: the issue's bullet,
+# the files each met line names), withdrawn (the numbers of the withdrawn items, lib/dwgone.sh), lines (the reply's D<n> lines,
+# a withdrawn item's in place of its own), detail (each item {n, text: the issue's bullet,
 # said: the reply's D<n> line, null with none}, each cut to 500 characters)}.
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() reads a LIMIT CONFLICT finding through
 . "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # proofline() and excerpts(), which card.sh (cardreview()) and replay.sh read through this file
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
-DONEWHEN="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
+. "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # dwgone, withdrawnpart(): the items the rule Mutation checks off withdraws
+DWITEMS="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
     | [range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | (if $atend then last else first end) as $i
     | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
-  def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; "") | capture("^(?<p>.*?)(?<l>:[0-9]+(-[0-9]+)?)?[.,:;]*$")
+  def dwtexts: (.body // "") as $b
+    | sect($b; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
+    | map(select((.i | length) == $min) | .t) | if . == [] then $b | dwinline else . end;
+  def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
+    and test("[0-9]\\s*%|\\bpercent|\\bscores?\\b|\\bkill\\s+rates?\\b|\\bat\\s+least\\s+[0-9]|\\ball\\s+(the\\s+)?mutants\\b"; "i");
+  def dwgone($b): . as $t | if ($ARGS.named.off // false) != true then [] else
+    ([$b | splits("\r?\n")] as $l | ($ARGS.named.h // "") as $h | (if $h == "" then null else $l | index([$h]) end) as $d
+      | if $d == null then "" else $l[$d:] | join("\n") end) as $own
+    | [range($t | length) as $i | select(($t[$i] | mutitem) and ($own | contains($t[$i]) | not)) | $i + 1] end;'
+DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; "") | capture("^(?<p>.*?)(?<l>:[0-9]+(-[0-9]+)?)?[.,:;]*$")
     | .p |= if startswith($wt + "/") then .[($wt | length) + 1:] else . end];
   def toks($s): [refs($s)[] | .p];
-  (.body // "") as $b
-  | (sect($b; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
-    | map(select((.i | length) == $min) | .t) | if . == [] then $b | dwinline else . end) as $texts | ($texts | length) as $items
-  | select($items > 0)
+  (.body // "") as $b | dwtexts as $texts | ($texts | length) as $items
+  | select($items > 0) | ($texts | dwgone($b)) as $gone
   | [sect($r; true) // [] | .[] | . as $x | capture("^\\s*(?:[-*+]\\s+)?`?D(?<n>[0-9]+)`?\\s+(?<k>met|not met)\\s*(?:\\[[^\\]]*\\]\\s*)?:\\s*(?<e>.*?)\\s*$"; "i")
       | .n |= tonumber | .k |= ascii_downcase | .line = $x] as $d
+  | "withdrawn: the rule Mutation checks is off" as $wd
   | [range(1; $items + 1) as $n | ([$d[] | select(.n == $n)] | first) as $x
-      | if $x == null then {n: $n, why: "D\($n): no `D\($n) met:` or `D\($n) not met:` line in the `## Done when` section that ends the reply"}
+      | if IN($gone[]; $n) then {n: $n, met: true, paths: []}
+        elif $x == null then {n: $n, why: "D\($n): no `D\($n) met:` or `D\($n) not met:` line in the `## Done when` section that ends the reply"}
         elif $x.k == "not met" then {n: $n}
         elif ($x.e | gsub("^[\\s`*_]+|[\\s`*_.]+$"; "") | ascii_downcase | IN("", "none", "n/a", "tbd")) then {n: $n, why: "D\($n): met, with no evidence"}
         else {n: $n, met: true, paths: [refs($x.e)[] | select((.p | test("/") and test("\\.[A-Za-z][A-Za-z0-9]*$"))
@@ -146,18 +157,24 @@ DONEWHEN="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
   | [$m[] | . as [$f, $k]
       | select(any($r | splits("\r?\n"); index($k) != null and IN(toks(.)[]; $f)) | not) | "\($k) added in \($f) is not named in the reply"] as $hid
   | {items: $items, met: [$c[] | select(.met) | .n], failed: ([$c[] | .why // empty] + $hid),
-     paths: [$c[] | select(.met) | {n, p: .paths[]}], lines: [$d[] | select(.n <= $items) | .line],
+     paths: [$c[] | select(.met) | {n, p: .paths[]}], withdrawn: $gone,
+     lines: ([$d[] | select(.n <= $items and (IN($gone[]; .n) | not)) | .line] + [$gone[] | "D\(.) met: \($wd)"]),
      detail: [range(1; $items + 1) as $n | {n: $n, text: $texts[$n - 1][:500],
-       said: ([$d[] | select(.n == $n) | .line | gsub("^\\s+|\\s+$"; "")[:500]] | first)}]}'
+       said: (if IN($gone[]; $n) then "D\($n) met: \($wd)" else [$d[] | select(.n == $n) | .line | gsub("^\\s+|\\s+$"; "")[:500]] | first end)}]}'
+# 0 when <text>, a Done-when item, asks for a mutation target: it names mutants or mutation and sets a level to reach
+# (a % number, percent, score, kill rate, at least <number>, or all mutants), case ignored. The jq def mutitem
+# (DWITEMS, above) is its one rule; the rule Mutation checks off withdraws such an item (lib/dwgone.sh).
+mutitem() { jq -ne --arg t "$1" "$DWITEMS"'$t | mutitem' > /dev/null; } # <text>
 # The form of a reply written so far (a file holding its text), as `conveyor.sh precheck` asks it before a session
 # ends: one line each of the issue's Done-when items the reply does not answer with a D<n> line and evidence, and
 # each open-work marker the change (the index in use, addedmarks()) adds that the reply does not name. It keeps nothing.
 dwform() { # <worktree> <issue json> <reply file>
-  local m
+  local m; local -a DWGONE
   # No change: the reply is an ALREADY-DONE one line, and the engine checks no form (donewhen()).
   git -C "$1" diff --cached --quiet 2>/dev/null && return 0
   m=$(addedmarks "$1") || return 1
-  jq -r --rawfile r "$3" --argjson m "$m" --arg wt "$1" "$DONEWHEN | .failed[]" <<<"$2"
+  dwgoneargs
+  jq -r --rawfile r "$3" --argjson m "$m" --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN | .failed[]" <<<"$2"
 }
 # The open-work markers the staged change (the index in use) adds, as [<file>, <marker>] pairs in a JSON list.
 addedmarks() { # <worktree>
@@ -292,13 +309,15 @@ replyout() { # <worktree>
 donewhen() { # <worktree> <issue json>
   local m k n p miss='[]' cf=() tl=() hl=() tc=() code='' tp untested='[]'
   local -A tt=() rn=()
+  local -a DWGONE
   rm -f "$1.donewhen"
   git -C "$1" add -A 2>/dev/null && ! git -C "$1" diff --cached --quiet 2>/dev/null || return 0
   m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
+  dwgoneargs
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
   k=$(jq -c --rawfile r <(lastreply "$1.out" whole) \
-    --argjson m "$m" --arg wt "$1" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
+    --argjson m "$m" --arg wt "$1" "${DWGONE[@]}" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
   [ -n "$k" ] || return 0
   while IFS=$'\t' read -r n p; do
     [[ /$p/ != */../* ]] && { [ -e "$1/$p" ] || { [[ $p != */* ]] && git -C "$1" ls-files | awk -F/ -v p="$p" '$NF == p {f = 1} END {exit !f}'; }; } || miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p}]' <<<"$miss")
@@ -306,7 +325,7 @@ donewhen() { # <worktree> <issue json>
   miss=$(jq -c 'unique_by([.n, .p])[] | "D\(.n): names \(.p), which is not in this worktree"' <<<"$miss" | jq -sc .)
   # A met item whose cited paths hold no test file of this worktree, while the change has a code file (a changed file
   # that is no test file, not under docs/ and not a .md file), is a note for the review alone: "D<n> cites no test
-  # file." Never a block, as an item about docs or settings is still met. A test file is one the test commands select
+  # file." Never a block, as an item about docs or settings is still met; a withdrawn item gets none. A test file is one the test commands select
   # as one: of testtracked() (lib/issues.sh: so no helper), of the index (a path that is there) or, for a changed file,
   # of the card's base too (a test file it deletes), never a runner of the pack's test commands (TESTRUNNERS, names() in
   # lib/prompts.sh: the engine's conveyor/conveyor.test.sh), which runs the test files and is code. A cited path is
@@ -321,7 +340,7 @@ donewhen() { # <worktree> <issue json>
   for p in "${cf[@]}"; do [[ -n ${tt[$p]:-} || $p == docs/* || $p == *.md ]] || { code=1; break; }; done
   if [ -n "$code" ]; then
     tp=$(printf '%s\n' "${tc[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))') || { echo "the untested-items jq: exit $?" >&2; return 1; }
-    untested=$(jq -c --argjson t "$tp" '[.met[] as $n | select(any(.paths[]; .n == $n and ((.p | sub("^(\\./)+"; "")) as $p | any($t[]; . == $p or (($p | contains("/") | not) and endswith("/" + $p))))) | not)
+    untested=$(jq -c --argjson t "$tp" '.withdrawn as $w | [.met[] as $n | select(IN($w[]; $n) | not) | select(any(.paths[]; .n == $n and ((.p | sub("^(\\./)+"; "")) as $p | any($t[]; . == $p or (($p | contains("/") | not) and endswith("/" + $p))))) | not)
       | "D\($n) cites no test file."]' <<<"$k") || { echo "the untested-items jq: exit $?" >&2; return 1; }
   fi
   { jq -r '.lines[]' <<<"$k"; jq -r '.[] | "Note: " + .' <<<"$miss"; jq -r '.[] | "Note: " + .' <<<"$untested"; } > "$1.donewhen"

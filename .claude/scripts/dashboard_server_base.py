@@ -119,7 +119,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # `conveyor.sh pick models`),
 # or split-limits (the Rules tab's limit rows under Split large issues: one to four of the limits set to a whole number
 # or to the schema's default, `conveyor.sh split-limits`),
-# or testmap (the Tests page's Build the test map and its Stop: `conveyor.sh testmap build | stop`; an admin's alone),
+# or testmap (the Tests page's Build the test map, Update the test map and its Stop: `conveyor.sh testmap build | update | stop`; an admin's alone),
 # or bench (the Benchmarks tab: Start, Stop, List versions, an arm's preflight, an arm saved, Compare, and Archive,
 # Restore and Delete of runs: `conveyor.sh bench swe <n> [--solo | [--arm <arm>]... [--task <id>] [--engine <version>]] [--settings
 # <json>] [--again] | stop [<run id>] | runs archive|restore|delete <run id>... | versions | arms check

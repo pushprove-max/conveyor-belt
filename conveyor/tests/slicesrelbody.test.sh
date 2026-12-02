@@ -25,6 +25,7 @@ relsplit() { # <mode: kept, lost, held or closed>
   jq -c --arg s "$(printf '%s' "$b" | sha256sum | cut -d' ' -f1)" '.released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
     "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   mkdir -p "$ST/released-bodies"; [ "$1" = lost ] || printf '%s' "$b" > "$ST/released-bodies/7.md"
+  jq -j '.[] | select(.number == 7) | .title' "$STUB/issues.json" > "$ST/released-bodies/7.title" || fail "the released title of #7 could not be kept"
   [ "$1" = kept ] || [ "$1" = lost ] || loop control hold 7 > /dev/null || fail "control hold 7 was refused"
   [ "$1" != closed ] || { jq -cn --arg t "$(date -u +%FT%TZ)" '{card: "c1-7", issue: 7, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
     fx_in 'rehold "[]" && splitcheck c1-7 7'; return; }

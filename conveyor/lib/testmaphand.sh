@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The test map made or updated by hand (`conveyor.sh testmap build | update | stop`, the Board's Build the test map),
+# The test map made or updated by hand (`conveyor.sh testmap build | update | stop`, the Board's Build and Update the test map),
 # its record and lock as lib/testmap.sh gives them (mapbuildpath(), maplockpath()). Sourced by lib/testmap.sh.
 # The ask: refused (exit 2, nothing started, saying why) with test.map off (and how to turn it on), a map the project
 # keeps itself, a language with no coverage tool or the tool not installed (maptool()), a build already running or a

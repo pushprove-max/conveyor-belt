@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py): the
-run of a jq program of the engine on a fixture, the text of one, and card rows; no cases of its own. A test file
+"""What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
+test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py): the run of a jq program or a shell function of the engine on a
+fixture, the text of one, and card rows; no cases of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
 import json
@@ -32,6 +33,27 @@ def quoted(name, var):
     if m is None:
         raise AssertionError(f"{var} is not a single-quoted assignment in {name}")
     return m[1]
+
+
+def shfn(name, file):
+    """The text of the shell function name in the file name: its first line alone when the body is on that line."""
+    src = source(file)
+    m = re.search(rf"^{name}\(\) \{{(.*)$", src, re.MULTILINE)
+    if m is None:
+        raise AssertionError(f"{name} is not a function of {file}")
+    if m[1].strip() and not m[1].strip().startswith("#"):
+        return m[0]
+    m = re.search(rf"^{name}\(\) \{{.*?^\}}$", src, re.MULTILINE | re.DOTALL)
+    if m is None:
+        raise AssertionError(f"{name} of {file} has no end")
+    return m[0]
+
+
+def bash(script, *args, **env):
+    """(exit, stdout, stderr) of bash -c script with args, at the fixtures' clock (CONVEYOR_NOW) and env added."""
+    r = subprocess.run(["bash", "-c", script, *args], env={**os.environ, "CONVEYOR_NOW": str(NOW), **env}, capture_output=True,
+                       text=True, check=False)
+    return r.returncode, r.stdout, r.stderr
 
 
 def ln(step, t, **kw):

@@ -1,0 +1,337 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's tests, testMap and testActions (lib/snapshot.sh snapshot(), after reviewerRates): the tests part of
+each test file's figures, the test settings and the totals (testspart(), lib/testfiles.sh, whose comments say what
+each field holds), the Test map part (mapboard(), testmap.py) and the test actions (testacts(), testmap.py, with the
+Tests seat and the limits of a debug run). tests is None when the pack cannot be read or the shell's jq stops on a
+value. Its settings.survey, suitePlan and suiteNow are made by a later part of the port, and are not here yet."""
+import os
+
+from .acts import Bad, values
+from .facts import PackError, readtext
+from .jqv import (
+    JqError,
+    add,
+    alt,
+    fromdate_or,
+    g,
+    group_by,
+    isnum,
+    jcmp,
+    jin,
+    jlen,
+    jmax,
+    loads,
+    local,
+    max_by,
+    sort_by,
+    test,
+    todate,
+)
+from .metrics import med as median
+from .metrics import r3
+from .parts import git
+from .testfiles import testtracked
+from .testhist import (
+    Owners,
+    alledits,
+    arr,
+    fromstart,
+    ix,
+    jsonl,
+    objs,
+    optimize,
+    startlines,
+    strs,
+    testlines,
+    testruns,
+)
+from .testmap import mapboard, testacts
+from .testscan import cases, hollow, neverwhy, proxy
+from .timesplan import cpuplan
+
+# lib/testfiles.sh TESTKEEP: the newest runs, failures with their tail and edits a file keeps; lib/testrules.sh
+# TESTRULES_SHOWN: the lines of the rules' log the part holds.
+KEEP, SHOWN = 5, 50
+PACKED = ("test.slowIssues", "test.slower.share", "test.slower.runs", "test.slower.minRuns", "test.files")
+
+
+def objsof(path, whole=True):
+    """The objects of the file's values (jq -c 'objects' <file>); with whole, None when a value does not read, else
+    those before it."""
+    try:
+        return [v for v in values(readtext(path) or "", whole=whole) if isinstance(v, dict)]
+    except Bad:
+        return None
+
+
+def first(path, none=None):
+    """`jq -ce 'objects' <file> || <none>`, as the part reads it: its first object."""
+    vs = objsof(path)
+    return vs[0] if vs else none
+
+
+def globbed(d, end):
+    """`cat <d>/*<end>`: the text of each such file of the folder d, joined in the glob's order."""
+    try:
+        ns = sorted(n for n in os.listdir(d) if n.endswith(end) and not n.startswith("."))
+    except OSError:
+        return ""
+    return "".join(readtext(os.path.join(d, n)) or "" for n in ns)
+
+
+def stream(text):
+    """`jq -c objects` of a text: its objects up to the first value that does not read."""
+    return [v for v in values(text, whole=False) if isinstance(v, dict)]
+
+
+def argjson(f, k):
+    """packget <k> given to jq with --argjson: ValueError when it is no JSON."""
+    return loads(f.text(k))
+
+
+def rules(f):
+    """testrulesettings(), lib/testrules.sh: the test rules' switch, guards and rules; None when they do not read."""
+    try:
+        for k in ("on", "perDay", "maxOpen", "quietDays", "burst", "list"):
+            f.get(f"test.rules.{k}")
+        return {"on": f.text("test.rules.on") == "true", "perDay": argjson(f, "test.rules.perDay"), "maxOpen": argjson(f, "test.rules.maxOpen"),
+                "quietDays": argjson(f, "test.rules.quietDays"), "burst": f.text("test.rules.burst") != "false",
+                "list": argjson(f, "test.rules.list")}
+    except (PackError, ValueError):
+        return None
+
+
+def testsurvey(f):
+    """testsurvey(): the times the latest test-speed survey saved, each a run of its file with no card."""
+    t = (git(f, "log", "-1", "--format=%ct", "--", ".conveyor/test-times.json", timeout=120) or "").strip()
+    s = git(f, "show", "HEAD:.conveyor/test-times.json", timeout=120)
+    try:
+        v = loads(s) if t and s is not None else None
+        at = todate(int(t)) if v is not None else None
+    except ValueError:
+        return []
+    fs = v.get("files") if isinstance(v, dict) else None
+    out = []
+    for k, x in (fs.items() if isinstance(fs, dict) else []):
+        if isinstance(x, dict):
+            c, sec = (x.get(n) if isnum(x.get(n)) else None for n in ("cpu", "sec"))
+            if c is not None or sec is not None:
+                out.append({"file": k, "cpu": c, "sec": sec, "card": None, "time": at, "whole": False, "survey": True})
+    return out
+
+
+def changed(f, cr, ls):
+    """ch: the files each landed commit of a card with a failed test step changed, by its sha (one git call; a commit
+    main's checkout does not have is left out)."""
+    fail = [x.get("card") for x in ls if x.get("result") == "fail"]
+    want = sorted({x["sha"] for x in cr if x.get("step") == "landed" and jin(x.get("card"), fail) and isinstance(x.get("sha"), str)
+                   and test(x["sha"], "^[0-9a-f]{40}$")})
+    if not want:
+        return {}
+    out = git(f, "diff-tree", "--stdin", "-r", "--root", "--name-only", "--no-renames", "-z", data=("\n".join(want) + "\n").encode(),
+              timeout=120) or ""
+    k, m = None, {}
+    for x in out.split("\0"):
+        if x in want:
+            k, m[x] = x, []
+        elif x != "" and k is not None:
+            m[k].append(x)
+    return m
+
+
+def tacards(path):
+    """tc: the Tests page cards of no issue ($TACARDS), each {file, time, card, issue: null}; None for a record with no
+    value, on which the part's jq stops."""
+    if not os.path.exists(path):
+        return []
+    t = readtext(path)
+    vs = values(t or "", whole=False)
+    if not vs:
+        try:
+            values(t or "")
+        except Bad:
+            return []
+        return None
+    v = vs[0]
+    if not isinstance(v, dict):
+        return []
+    return [{"file": x["file"], "time": x.get("time"), "card": strs(x.get("card")), "issue": None} for x in objs(arr(v.get("cards")))
+            if isinstance(x.get("file"), str)]
+
+
+def day(t):
+    """(.time | fromdate? | strflocaltime("%Y-%m-%d")) // "" """
+    e = fromdate_or(t)
+    return "" if e is None else local(e, "%Y-%m-%d")
+
+
+def gt0(v):
+    return v is not None and jcmp(v, 0) > 0
+
+
+def nums(xs):
+    return [x for x in xs if isnum(x)]
+
+
+class Part:
+    """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make())."""
+
+    def __init__(self, f, k, ctl, since, defs, refs):
+        for x in PACKED:
+            f.get(x)
+        self.f, self.since, self.o = f, since, Owners(defs, refs)
+        self.st = st = alt(ctl.get("testsFrom") if isinstance(ctl, dict) else None, "")
+        self.si = f.text("test.slowIssues")
+        self.sh, self.rn, self.mn = (argjson(f, f"test.slower.{x}") for x in ("share", "runs", "minRuns"))
+        ft = f.text("test.files")
+        self.fs = loads(ft) if ft != "" else None
+        self.tf = testtracked(f)
+        fl = first(os.path.join(f.st, "flaky.json"), {})
+        if isinstance(fl.get("entries"), list):
+            fl = {**fl, "entries": [x for x in fl["entries"] if fromstart(st, x)]}
+        self.fl, self.sf = fl, first(os.path.join(f.st, "slow.json"), {})
+        self.acts = acts = os.path.join(f.st, "testactions")
+        muts = os.path.join(acts, "mutations")
+        self.mu = stream(globbed(muts, ".json"))
+        self.place = {}
+        for i, y in enumerate(y for y in (readtext(os.path.join(muts, "asked")) or "").split("\n") if y != ""):
+            self.place[y] = i + 1
+        self.su = jsonl(readtext(os.path.join(f.st, "suiteruns.jsonl")))
+        self.sv = testsurvey(f)
+        rl = readtext(os.path.join(f.st, "testrules.jsonl")) or ""
+        rs = rl.split("\n")
+        self.lg = jsonl("\n".join((rs[:-1] if rs[-1] == "" else rs)[-SHOWN:]))[::-1]
+        lv = objsof(os.path.join(f.st, "testrules.json"), whole=False)
+        self.last = lv[0] if lv else None
+        tfl = [x for x in jsonl(readtext(os.path.join(acts, "filed.jsonl"))) if x.get("event") == "filed"]
+        self.fd = [x for x in jsonl(rl) + tfl if x.get("event") == "filed"]
+        self.ta = [x for x in tfl if isinstance(x.get("file"), str) and isnum(x.get("issue"))]
+        self.tc = tacards(os.path.join(acts, "cards.json"))
+        self.tj = [{"file": x.get("file"), "end": x.get("end"), "waits": x.get("waits")} for x in stream(globbed(acts, ".json"))
+                   if x.get("action") == "judge" and x.get("state") == "done" and isinstance(x.get("file"), str) and isinstance(x.get("waits"), list)]
+        self.cs, self.hv, self.px = cases(f, self.tf), hollow(f, self.tf), proxy(f, self.tf) or {}
+        self.cr = sort_by(testlines(k), lambda x: x.get("time"))
+        self.ls = [x for x in self.cr if x.get("step") == "test"]
+        self.lf = startlines(self.ls, st)
+        self.ch = changed(f, self.cr, self.lf)
+
+    def make(self):
+        o, st, cr, lf = self.o, self.st, self.cr, self.lf
+        failed, catch, flaky = {}, {}, {}
+        for l in lf[::-1]:
+            fr = o.failedrun(l)
+            for fl in o.failedfiles(fr) if fr is not None else []:
+                failed.setdefault(fl, []).append(o.failure(fr, fl))
+        land = {x["card"]: x.get("sha") for x in cr if x.get("step") == "landed" and isinstance(x.get("card"), str)}
+        for l in lf:
+            s = land.get(l["card"]) if l.get("result") == "fail" and isinstance(l.get("card"), str) else None
+            d = self.ch.get(s) if isinstance(s, str) else None
+            for fl in o.failedfiles(l) if d is not None else []:
+                n = "changed" if jin(fl, d) else "caught"
+                catch.setdefault(fl, {})[n] = catch.get(fl, {}).get(n, 0) + 1
+        for x in objs(arr(self.fl.get("entries"))):
+            for fl in o.caseowners(x["case"]) if isinstance(x.get("case"), str) else []:
+                flaky[fl] = flaky.get(fl, 0) + 1
+        tr = [x for x in testruns(lf, self.su) if fromstart(st, x)]
+        named = [*self.tf, *(x["file"] for x in self.ta), *(x["file"] for x in self.tc)]
+        rows = {x: True for x in [*named, *(x["file"] for x in tr)]}
+        ever = {} if st == "" else {n: True for n in [*(x["file"] for x in testruns(self.ls, self.su)), *(g(x, "file") for x in self.sv)]
+                                    if isinstance(n, str)}
+        allr = tr + [x for x in self.sv if rows.get(x["file"]) is True and fromstart(st, x)] + [{"file": n, "none": True} for n in named]
+        files = [self.row(grp, failed, catch, flaky, ever) for grp in group_by(allr, lambda x: x.get("file"))]
+        files = sort_by(files, lambda x: [-alt(x["cpu"], -1), x["file"]])
+        wk = [x for x in lf if x.get("reused") is not True and jcmp(day(x.get("time")), self.since) >= 0]
+        n, edits = {}, []
+        for e in alledits(cr):
+            if n.get(e["file"], 0) < KEEP:
+                edits.append(e)
+                n[e["file"]] = n.get(e["file"], 0) + 1
+        ru = rules(self.f)
+        kept = [x for x in files if not x["removed"]]
+        return {"settings": {"slowIssues": self.si == "true", "historyStart": None if st == "" else st,
+                             "slower": {"share": self.sh, "runs": self.rn, "minRuns": self.mn}, "files": self.fs},
+                "rules": None if ru is None else {**ru, "last": self.last, "log": self.lg},
+                "files": files, "slower": [x["file"] for x in files if x["slower"]], "edits": edits,
+                "totals": {"files": len([x for x in kept if x["timedRuns"] > 0]), "slower": len([x for x in kept if x["slower"]]),
+                           "steps": {"count": len(wk), "waitSec": r3(alt(add(nums(x.get("wait") for x in wk)), 0)),
+                                     "runSec": r3(alt(add(nums(x.get("run") for x in wk)), 0))}}}
+
+    def row(self, grp, failed, catch, flaky, ever):
+        fl = grp[0]["file"]
+        r = sort_by([x for x in grp if x.get("none") is not True], lambda x: x.get("time"))
+        c = nums(x.get("cpu") for x in r)
+        m, now, rn = median(c), c[-1] if c else None, int(self.rn)
+        own = alt(ix(self.fs, fl), {})
+        wo = g(own, "wholeOnly") is True
+        usual = median(c[:-rn]) if jcmp(len(c), self.mn) >= 0 and jcmp(len(c), self.rn) > 0 else None
+        last = None
+        if r:
+            x = r[-1]
+            last = {"sec": x.get("sec"), "cpu": x.get("cpu"),
+                    "clockPerCpu": r3(x["sec"] / x["cpu"]) if x.get("sec") is not None and gt0(x.get("cpu")) else None,
+                    "time": x.get("time"), "whole": x.get("whole"), **({"survey": True} if x.get("survey") is True else {})}
+        fs = failed.get(fl) or []
+        mut = max_by([x for x in self.mu if jcmp(x.get("file"), fl) == 0], lambda x: x.get("at"))
+        js = max_by([x for x in self.tj if x["file"] == fl], lambda x: alt(x.get("end"), ""))
+        cs = self.cs.get(fl)
+        out = {"file": fl, "cpu": now, "median": r3(m), "change": r3((now - m) / m) if gt0(m) else None,
+               "runs": [{k: v for k, v in x.items() if k != "file"} for x in r[-KEEP:][::-1]], "lastRun": last, "timedRuns": len(c),
+               "runsOnRecord": len(r), "everRun": r != [] or ever.get(fl) is True, "wholeOnly": wo, "failedSteps": len(fs),
+               "failures": [x if i < KEEP else {**x, "tail": None} for i, x in enumerate(fs)],
+               "caught": catch.get(fl, {}).get("caught", 0), "changedToPass": catch.get(fl, {}).get("changed", 0), "flaky": flaky.get(fl, 0),
+               "flakyAgain": self.o.again(fl, self.fl, self.f.clock(), self.f.flakydays),
+               "issue": jmax([x["issue"] for x in [*objs(arr(g(self.sf, "filed"))), *self.fd] if jcmp(x.get("file"), fl) == 0 and isnum(x.get("issue"))]),
+               "slowOnPurpose": alt(g(own, "slowOnPurpose"), None), "usual": r3(usual),
+               "slower": not wo and usual is not None and all(x > usual * (1 + self.sh) for x in c[-rn:]),
+               "hollow": alt(self.hv.get(fl), None), "proxy": alt(self.px.get(fl), None),
+               "mutation": None if mut is None else {**{k: mut.get(k) for k in ("file", "at", "sha", "seed", "state", "reason")},
+                                                     "of": jlen(mut.get("mutants")),
+                                                     **{k: mut.get(k) for k in ("tried", "killed", "survived", "noresult", "notMutated", "end")}},
+               "mutationPlace": self.place.get(fl), "cases": alt(cs, []) if test(fl, r"\.(sh|bash)$") else cs,
+               "waits": None if js is None or js.get("waits") == [] else js.get("waits")}
+        ta = [grp[0] for grp in group_by([x for x in self.ta if x["file"] == fl], lambda x: x.get("issue"))]
+        filings = sort_by(ta + [x for x in self.tc if x["file"] == fl], lambda x: x.get("time"))[::-1]
+        out["optimize"] = [optimize(x, r, self.cr, self.mu) for x in filings]
+        out["removed"] = not jin(fl, self.tf) and any(x["state"] == "landed" and x["fix"] in ("deleted", "merged") for x in out["optimize"])
+        return out
+
+
+def testspart(f, k, ctl, since, defs, refs):
+    """testspart(): the tests part, None when the pack cannot be read or its jq stops on a value."""
+    try:
+        p = Part(f, k, ctl, since, defs, refs)
+        out = None if p.tc is None else p.make()
+        rp = f.text("test.report")
+        rp = loads(rp) if rp != "" else None
+    except (PackError, ValueError, TypeError, JqError):
+        return None
+    if out is None:
+        return None
+    nv = neverwhy(f, [x["file"] for x in out["files"] if not x["everRun"] and not x["removed"]], p.acts)
+    for x in out["files"]:
+        x["neverRun"] = nv.get(x["file"])
+    out["settings"].update(report=rp, cpuTime=cpuplan(f))
+    hs = alt(out["settings"]["historyStart"], "")
+    w = max_by([x for x in p.su if fromstart(hs, x)], lambda x: alt(x.get("time"), ""))
+    if w is not None:
+        fs = w.get("files")
+        cs = nums(x.get("cpu") for x in (fs.values() if isinstance(fs, dict) else []) if isinstance(x, dict))
+        w = {"time": w.get("time"), "cpu": r3(add(cs)) if cs else None}
+    out["suite"] = w
+    return out
+
+
+def parts(f, k, ctl, since, defs, refs):
+    """(tests, testMap, the test actions' records) of the state folder now."""
+    return testspart(f, k, ctl, since, defs, refs), mapboard(f), testacts(f.st)
+
+
+def testactions(f, r, acts):
+    """testActions of the record r: the Tests seat, the time limit of an action (TESTACTION_TIMEOUT: the pack's
+    tunables.testActionTimeout, else the schema's default; null when the pack cannot be read), the actions' records,
+    the models the Board offers for a CLI that lists none, and the limits of a debug run. JqError where the shell's jq
+    stops."""
+    ms = r.get("modelSettings")
+    return {"seat": alt(g(alt(r.get("control"), {}), "tests"), None), "limit": f.tun("testActionTimeout"), "actions": acts,
+            "allowed": alt(g(ms, "builder", "allowed") if isinstance(ms, dict) else None, None),
+            "debug": {"max": f.tadebugmax, "limit": f.tadebuglimit, "places": f.tamax}}

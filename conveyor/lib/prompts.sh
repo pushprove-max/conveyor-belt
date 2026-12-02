@@ -421,10 +421,10 @@ inherit() { # <issue json>
   body=$(jq -r '.body // ""' <<<"$1")
   ! grep -q '^Visible change approved:' <<<"$body" || return 0
   while [ $i -le "$FUDEPTHMAX" ]; do
-    p=$(head -n 1 <<<"$body" | sed -nE 's/^Follow-up to #([0-9]{1,9}) \(Conveyor card .*/\1/p; s/^Follow-up of #([0-9]{1,9}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p')
+    p=$(head -n 1 <<<"$body" | sed -nE 's/^Follow-up to #([0-9]{1,9}) \(Conveyor card .*/\1/p'); s=''; [ -n "$p" ] || { p=$(sliceparent "$(jq -cn --arg b "$body" '{body: $b}')"); s=1; }
     [ -n "$p" ] || return 0
-    i=$((i + 1))
-    j=$(timeout 60 gh issue view "$p" --json number,body 2>/dev/null) && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) || return 0
+    i=$((i + 1)) # a slice's parent: the card's one read of it (sliceget(), lib/paths.sh)
+    if [ -n "$s" ]; then j=$(sliceget "$p"); else j=$(timeout 60 gh issue view "$p" --json number,body 2>/dev/null); fi && body=$(jq -er '.body // ""' <<<"$j" 2>/dev/null) || return 0
     l=$(grep '^Visible change approved:' <<<"$body" | tail -n 1 | tr -d '\r')
     [ -z "$l" ] || break
   done

@@ -119,6 +119,15 @@ class CacheFirst(Shape):
     read: float
     write: float
 
+class Diag(Shape):
+    toolsExposed: float = ABSENT
+    toolsExtra: dict[str, float] = ABSENT
+    compactions: float = ABSENT
+    toolOutMax: float = ABSENT
+    toolOutBytes: float = ABSENT
+    cli: str = ABSENT
+    serviceTier: str = ABSENT
+
 class MissCount(Shape):
     n: float
     tokens: float
@@ -595,6 +604,7 @@ class CardRecord(Shape):
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
     cacheFirst: Annotated[CacheFirst, ALT] = ABSENT
+    diag: Annotated[Diag, ALT] = ABSENT
     misses: Misses | None = ABSENT
     proofLines: ProofLines | None = ABSENT
     waits: Annotated[list[Wait], nonempty] = ABSENT

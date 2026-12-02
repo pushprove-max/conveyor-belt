@@ -3,7 +3,7 @@
 # timeout: 300
 # Engine cases: what the owner does to a card with no GitHub issue before the loop picks it (testcardact(),
 # lib/testcardact.sh): `control hold <card id>`, `control release` with card ids and issue numbers together, and `shut
-# <card id>`, and `decide <card id> <decision>` of a review follow-up or a split part (carddecide()). Their fixture is testcards.test.sh's
+# <card id>`, and `decide <card id> <decision>` of a card with no GitHub issue (carddecide()). Their fixture is testcards.test.sh's
 # tcsetup and tcask: two queued cards, f.test.sh's first; or tkfu, below: one blocked review follow-up.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -357,8 +357,8 @@ t_tcdecide() {
 
 # D2 of #1969. Bug it catches: a decision recorded on a follow-up in flight or landed would change nothing its card
 # builds, or would be lost, while the Foreman believed it kept. Each is refused naming the card's state, and the body
-# stays as it was, also once the engine has trimmed the landed card's entry. So is a decision on a card that is no
-# review follow-up or split part (a Tests page card, or a card with a GitHub issue of its own), and an empty one.
+# stays as it was, also once the engine has trimmed the landed card's entry. So is a decision on a card with a GitHub
+# issue of its own, and an empty one.
 t_tcdecidelate() {
   tkfu; local out was
   loop retry "$TKC" > /dev/null 2>&1 || fail "retry $TKC of the blocked follow-up failed"
@@ -380,10 +380,6 @@ t_tcdecidelate() {
   if out=$(loop decide c20261101T000000-r-7 'Leave it.' 2>&1); then fail "decide c20261101T000000-r-7, a card of GitHub issue 7, was accepted: $out"; fi
   [[ $out == *"usage: conveyor.sh decide <card id> <decision>"* ]] && [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] \
     || fail "decide c20261101T000000-r-7 of a card with a GitHub issue did not refuse it, or changed the record: $out"
-  tcask f.test.sh 'Optimize the test file f.test.sh' 'Make it cheaper.'
-  out=$(jq -r '.cards[] | select(.file == "f.test.sh") | .id' "$ST/testactions/cards.json")
-  if out=$(loop decide "$out" 'Leave it.' 2>&1); then fail "decide of a Tests page card, no review follow-up, was accepted: $out"; fi
-  [[ $out == *"is no review follow-up"*"nothing changed" ]] || fail "decide of a Tests page card did not refuse it as no review follow-up: $out"
   if out=$(loop decide "$TKC" '  ' 2>&1); then fail "decide $TKC with a blank decision was accepted: $out"; fi
   [[ $out == *"usage: conveyor.sh decide <card id> <decision>"* ]] || fail "decide $TKC with a blank decision did not print its usage: $out"
 }
@@ -409,6 +405,132 @@ t_tcdecidepart() {
   [ "$RC" = 0 ] && [[ $out == *"- one done"*"## Owner decisions"*"Scope: the text above is the split part"*"### The owner's decision of 2025-11-30T02:43:00Z"*"> Option 2: the runner records the manifests."* ]] \
     || fail "the brief of card $c2, given back by retry $p --fresh after decide $p, does not hold the part's text and the decision: $out"
   [[ $out != *"Findings section"* ]] || fail "the brief of split part card $c2 scopes the decision by a Findings section it has not: $out"
+}
+
+# D1 of #2586. Bug it catches: decide refused every card with no GitHub issue that was no follow-up, split part or
+# release notes card, so a suite plan card (from the Tests page) blocked on the owner's question could only be given
+# back with no answer, and blocked again on it. The decision is kept on the card's body under the decisions heading,
+# with the scope line of a card that has none of its own (DECIDECARD), and the brief of the card's next card holds it.
+# A Tests page card of a test file (kind test) is kept the same way.
+t_tcdecideplan() {
+  local b=$'Share one fixture across the cases of f.test.sh.\n\n## Done when\n- one fixture' p c2 out
+  tcsetup
+  fx_in 'tcadd "" "Share one fixture" "$b" "" "Suite plan"'
+  p=$(cat "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $p =~ -0$ ]] || fail "the suite plan card was not filed: $p"
+  fx_in 'locked pick "" "" "[]"'; [ "$RC" = 0 ] && [ "$(cut -d' ' -f1 "$T/$CASE/run.out")" = "$p" ] || fail "the pick did not take the suite plan card $p: $(cat "$T/$CASE/run.out")"
+  jq -cn --arg c "$p" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: NEEDS-OWNER: one fixture for all cases or one per case"}' >> "$ST/cards.jsonl"
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$p" 'One fixture for all cases.' 2>&1) \
+    && [[ $out == *"card $p keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] || fail "decide $p of a blocked suite plan card with no GitHub issue failed: $out"
+  out=$(loop retry "$p" --fresh 2>&1) || fail "retry $p --fresh of the blocked suite plan card failed: $out"
+  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$p" ] || fail "the pick after retry $p --fresh did not take a new card of the suite plan entry: $(cat "$T/$CASE/run.out")"
+  fx_in 'brief "'"$c2"'" "$(testcardissue "'"$c2"'")" header'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $out == *"- one fixture"*"## Owner decisions"*"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"*"> One fixture for all cases."* ]] \
+    || fail "the brief of card $c2, given back by retry $p --fresh after decide $p, does not hold the card's text and the decision: $out"
+  tcask f.test.sh 'Optimize the test file f.test.sh' 'Make it cheaper.'
+  p=$(jq -r '.cards[] | select(.file == "f.test.sh") | .id' "$ST/testactions/cards.json")
+  out=$(loop decide "$p" 'Leave the slow case.' 2>&1) || fail "decide $p of a Tests page card of a test file, not picked yet, failed: $out"
+  [[ $(jq -r --arg e "$p" '.cards[] | select(.id == $e) | .body' "$ST/testactions/cards.json") == *"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"> Leave the slow case." ]] \
+    || fail "decide $p did not keep the decision on the Tests page card's body: $(jq -c . "$ST/testactions/cards.json")"
+}
+
+# tkplans <reason> <reason>: tcsetup and two suite plan cards, both picked, then each blocked at 2026-11-01T00:01:00Z
+# with its reason (blocked before the second pick, the first could be given back by that pick: testpick()); their card
+# ids in $TKA and $TKB.
+tkplans() {
+  local b=$'Share one fixture across the cases.\n\n## Done when\n- one fixture' c
+  tcsetup
+  fx_in 'tcadd "" "Share one fixture" "$b" "" "Suite plan" && tcadd "" "Share one fixture again" "$b" "" "Suite plan"'
+  [ "$RC" = 0 ] || fail "the two suite plan cards were not filed: $(cat "$T/$CASE/run.out")"
+  for _ in 1 2; do
+    fx_in 'locked pick "" "" "[]"'; c=$(cut -d' ' -f1 "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $c =~ -0$ ]] || fail "the pick took no suite plan card: $c"
+    [ -z "$TKA" ] && TKA=$c || TKB=$c
+  done
+  for c in "$TKA|$1" "$TKB|$2"; do
+    jq -cn --arg c "${c%%|*}" --arg r "${c#*|}" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: $r}' >> "$ST/cards.jsonl"
+  done
+}
+tkgone() { [ -z "$(jq -c --arg c "$1" 'select(.card == $c)' "$ST/cards.jsonl")" ]; } # card $1 was given back: its lines moved out
+
+# D3 of #2586. Bug it catches: `retry` gave back a card blocked on the owner's decision with no answer kept, so its next
+# card asked the same and blocked again. With no decision, or only one kept before the block, retry and retry --fresh
+# refuse with exit 2 naming decide and --no-decision, and the card stays blocked; after decide, the same retry takes it.
+# Review E3: plain retry --no-decision takes a card blocked with NEEDSOWNER with no decision; the flag given twice is
+# refused with the usage.
+t_tcretryasked() {
+  local TKA='' TKB='' out rc f
+  tkplans "build: the session changed nothing and waits for the owner's decision: one fixture or one per case" \
+    "build: the session changed nothing and waits for the owner's decision: Which fixture?"
+  CONVEYOR_NOW=1764470580 loop decide "$TKA" 'An old answer, given before the block.' >/dev/null 2>&1 || fail "decide $TKA before its block failed"
+  for f in '' --fresh; do
+    out=$(loop retry "$TKA" $f 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"card $TKA waits for the owner's decision"*"\`conveyor.sh decide $TKA <decision>\`"*"\`conveyor.sh retry $TKA --no-decision\`"*"nothing changed" ]] && ! tkgone "$TKA" \
+      || fail "retry $TKA $f of a card blocked with NEEDSOWNER and only a decision older than the block did not refuse naming decide and --no-decision, or gave it back: exit $rc: $out"
+  done
+  CONVEYOR_NOW=1793491320 loop decide "$TKA" 'One fixture for all cases.' >/dev/null 2>&1 || fail "decide $TKA after its block failed"
+  out=$(loop retry "$TKA" 2>&1) && tkgone "$TKA" || fail "retry $TKA after decide did not give it back: $out"
+  out=$(loop retry "$TKB" --no-decision --no-decision 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision]"* ]] && ! tkgone "$TKB" \
+    || fail "retry $TKB --no-decision --no-decision was not refused with the usage, or gave the card back: exit $rc: $out"
+  out=$(loop retry "$TKB" --no-decision 2>&1) && tkgone "$TKB" || fail "retry $TKB --no-decision of a card blocked with NEEDSOWNER and no decision did not give it back: $out"
+}
+
+# Review E1. Bug it catches: `retry <umbrella>` gave back a slice blocked on the owner's decision with no decision kept,
+# which `retry <slice card>` refuses. It gives back the slice blocked for another reason, refuses the other naming
+# decide, and `retry <umbrella> --no-decision` gives that one back.
+t_tcretryumbrella() {
+  local TKA='' TKB='' out rc
+  tkplans "build: the session changed nothing and waits for the owner's decision: one fixture or one per case" "test: 2 cases fail"
+  jq -c --arg a "$TKA" --arg b "$TKB" '[.cards[] | select(.card == $a or .card == $b) | .id] as $ids
+    | {card: "c1-7", issue: 7, step: "split", time: "2026-11-01T00:00:30Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", repo: "main",
+      split: {mode: "on", hash: "h", verdict: "split", why: "", size: {doneWhen: 2, files: 1, areas: 0, chars: 9}, cards: $ids, filed: []}}' \
+    "$ST/testactions/cards.json" >> "$ST/cards.jsonl"
+  out=$(loop retry 7 2>&1); rc=$?
+  [ "$rc" != 0 ] && [[ $out == *"card $TKA, could not be given back"*"card $TKA waits for the owner's decision"*"\`conveyor.sh decide $TKA <decision>\`"* ]] && ! tkgone "$TKA" && tkgone "$TKB" \
+    || fail "retry 7 of the umbrella gave back its slice $TKA blocked with NEEDSOWNER and no decision, or not its slice $TKB blocked for another reason: exit $rc: $out"
+  out=$(loop retry 7 --no-decision 2>&1) && tkgone "$TKA" || fail "retry 7 --no-decision of the umbrella did not give back its slice $TKA: $out"
+}
+
+# Review E2. Bug it catches: `retry <issue> --usd <dollars>` gave back a card blocked on the owner's decision with no
+# decision kept, as the raise skipped the check. It refuses, keeps no raise, and the card stays blocked.
+t_tcretryusd() {
+  local out rc c=c20261101T000000-main-0
+  tcsetup
+  jq -cn --arg c "$c" '{card: $c, issue: 9, tokens: {claude: 0, codex: 0}, sha: "", reason: ""} | (. + {step: "picked", time: "2026-11-01T00:00:00Z", result: "ok"}),
+    (. + {step: "blocked", time: "2026-11-01T00:01:00Z", result: "blocked", reason: "build: the session changed nothing and waits for the owner'"'"'s decision: a or b"})' >> "$ST/cards.jsonl"
+  out=$(loop retry 9 --usd 100 2>&1); rc=$?
+  [ "$rc" != 0 ] && [[ $out == *"card $c of issue #9 waits for the owner's decision"*"\`conveyor.sh retry 9 --no-decision\`"* ]] && ! tkgone "$c" \
+    && [ "$(jq -c '.usdraise // {}' "$ST/control.json" 2>/dev/null)" = '{}' ] \
+    || fail "retry 9 --usd 100 of a card blocked with NEEDSOWNER and no decision did not refuse, gave it back or kept the raise: exit $rc: $out $(cat "$ST/control.json" 2>&1)"
+}
+
+# D4 of #2586. Bug it catches: the check of a decision held back a card blocked for another reason, among them one
+# whose session asked through decision.json options (askowner(), lib/decision.sh). Each is given back with no decision.
+t_tcretryother() {
+  local TKA='' TKB='' out c
+  tkplans "test: 2 cases fail" "build: it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it"
+  for c in "$TKA" "$TKB"; do out=$(loop retry "$c" 2>&1) && tkgone "$c" || fail "retry $c of a card blocked for another reason than the owner's question was refused: $out"; done
+}
+
+# D1 of #2586, review E1. Bug it catches: decide refused a blocked main-red fix card, which has no entry of the cards
+# with no GitHub issue (its stand-in is its entry of MAINRED, redissue()), so its next fix card was built with no
+# answer to the question it blocked on. Two decisions go on that entry alone, in order under one heading, and the body
+# its next card reads ends with them.
+t_tcdecidered() {
+  setup '[]'; local c=c20261128T000000-main-0 out
+  fx_in 'jq -cn --arg c '"$c"' '\''{reds: [{sha: "abc", card: $c, cases: [{case: "x.test.sh: t_one", files: ["x.test.sh"], by: "c1", last: ""}]},
+      {sha: "def", card: "c20261128T000001-main-0", cases: [{case: "y.test.sh: t_two", files: ["y.test.sh"], by: "c1", last: ""}]}]}'\'' > "$MAINRED" \
+    && append "$(line '"$c"' 0 picked ok "{\"title\": \"Main is red: x\", \"mainRed\": \"abc\"}")" && append "$(line '"$c"' 0 blocked fail "{\"reason\": \"build: NEEDS-OWNER: fix the case or the runner\"}")"'
+  [ "$RC" = 0 ] || fail "the main-red fixture could not be made: $(cat "$T/$CASE/run.out")"
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$c" $'Fix the case, not the runner.\nKeep x.test.sh.' 2>&1) && [[ $out == *"card $c keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+    || fail "decide $c of a blocked main-red fix card failed: $out"
+  out=$(CONVEYOR_NOW=1764470640 loop decide "$c" 'No skip.' 2>&1) || fail "the second decide $c failed: $out"
+  fx_in 'redissue '"$c"' | jq -r .body; jq -c "[.reds[1].decided]" "$MAINRED"'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $out == *"Done when: the cases pass on main."$'\n\n'"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"$'\n\n'"> Fix the case, not the runner."$'\n'"> Keep x.test.sh."$'\n\n'"### The owner's decision of 2025-11-30T02:44:00Z"$'\n\n'"> No skip."$'\n''[null]' ]] \
+    && [ "$(grep -c '^## Owner decisions$' <<<"$out")" = 1 ] \
+    || fail "after two decisions on main-red fix card $c, the body its next card reads does not end with both in order under one heading, or the other entry got them: $out"
 }
 
 # D1 and D2 of #2547. Bug it catches: a split part blocked with its options in its block reason (no decision line), and
@@ -437,7 +559,7 @@ t_tcdecidenumber() {
 # issue), so the owner's answer to the question its session blocked on reached no retry, and the retried card asked
 # the same question and blocked again. The decision is kept on the notes card's body below its draft, with a scope line
 # about the card's own text, and the brief of its next card holds the draft and the decision. A notes-labelled entry
-# with a parent is no card release-prep of an older engine filed, and stays refused.
+# with a parent is no card release-prep of an older engine filed: its decision is kept under DECIDECARD, not DECIDENOTES.
 t_tcdecidenotes() {
   local b=$'Add the release notes of 1.17.0 to main.\n\n~~~\n# 1.17.0\n\n- one change\n~~~' p c2 out
   tcsetup
@@ -456,6 +578,8 @@ t_tcdecidenotes() {
     || fail "the brief of card $c2, given back by retry $p --fresh after decide $p, does not hold the notes draft and the decision: $out"
   fx_in 'tcadd "" "Release notes 1.18.0: add docs/releases/1.18.0.md" "$b" "" "Release notes" "" 7'
   p=$(cat "$T/$CASE/run.out")
-  if out=$(loop decide "$p" 'Leave it.' 2>&1); then fail "decide $p of a notes-labelled entry with a parent was accepted: $out"; fi
-  [[ $out == *"no release notes card"*"nothing changed" ]] || fail "decide $p of a notes-labelled entry with a parent was not refused as no notes card: $out"
+  out=$(loop decide "$p" 'Leave it.' 2>&1) || fail "decide $p of a notes-labelled entry with a parent failed: $out"
+  out=$(jq -r --arg e "$p" '.cards[] | select(.id == $e) | .body' "$ST/testactions/cards.json")
+  [[ $out == *"Scope: the text above is the card, as it was filed."*"> Leave it." && $out != *"release notes card"* ]] \
+    || fail "decide $p of a notes-labelled entry with a parent did not keep the decision under the scope line of a card with none of its own: $out"
 }

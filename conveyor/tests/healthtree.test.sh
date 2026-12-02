@@ -2,11 +2,54 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: `health` and the CPU use of the processes under a card's own process (the live record's treeCpuAt,
-# watch()): a card whose step runs a program that works with no session and no new line (a test file) is not stuck.
+# watch()): a card whose step runs a program that works with no session and no new line (a test file) is not stuck;
+# and a stuck card whose own process is alive (alive.pid), which retry refuses naming `conveyor.sh shut <card>`.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh"
+
+# Issue 2585: health listed a card as stuck while its own process was alive (its session idle, no CPU), and nothing
+# named the step that ends it: retry refused it as any card whose process runs, naming `shut <issue>`. Here #7's card
+# began its build long ago and its live record names its session, a process apart from the card's own, with no CPU use
+# read; the card's own process (a stand-in) is alive. Its stuck entry has alive.pid, the card's own process and never
+# the session's. retry 7 refuses it naming `conveyor.sh shut <card>`, and after that shut the same retry takes it. That
+# retry reads health with no GitHub: no `gh auth status` is asked (a refusal waited on GitHub). With a CPU use read just
+# now, health does not list it, and retry refuses it as before (the bug's text). In its filing step shut leaves it open
+# (shutends()): its alive.shut is false and retry does not name that shut. Each retry asks health of the real records:
+# what the case checks is that they agree.
+t_stuckalive() {
+  local p s out rc c=c20260101T000000-t-7 v=$T/$CASE/cards/c20260101T000000-t-7.live
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 600 & p=$! # sleep: the card's own process, alive and idle until shut ends it
+  sleep 600 & s=$! # sleep: the card's session, a process apart from the card's own
+  gonecard $c 7 $p "$(p_started $p)"; wtchange $c
+  jq -cn --argjson s "$s" '{step: "build", at: "2026-01-01T00:00:00Z", last: null, turns: 0, pid: $s, cpuAt: (now | todate)}' > "$v"
+  out=$(loop retry 7 2>&1); rc=$?
+  [ $rc != 0 ] && tail -n 1 <<<"$out" | grep -qF 'issue #7 has a card that is still open, its process running; nothing changed. To stop it, run `conveyor.sh shut 7` first' \
+    || { kill $p $s; fail "retry of #7, which health does not list (CPU used just now), was not refused as before: $out"; }
+  jq -c '.cpuAt = null' "$v" > "$v.new" && mv "$v.new" "$v"
+  jq -cn --arg c $c '{card: $c, issue: 7, time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", step: "start", of: "file"}' >> "$ST/cards.jsonl"
+  out=$(loop health | jq -c '.stuck | map([.card, .alive])')
+  [ "$out" = "[[\"$c\",{\"pid\":$p,\"shut\":false}]]" ] || { kill $p $s; fail "a stuck card in its filing step, which shut leaves open, has no alive.shut false: $out"; }
+  out=$(loop retry 7 2>&1); rc=$?
+  [ $rc != 0 ] && ! grep -qF "shut $c" <<<"$out" || { kill $p $s; fail "retry of #7 in its filing step named the shut that leaves it open: $out"; }
+  jq -cn --arg c $c '{card: $c, issue: 7, time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", step: "start", of: "build"}' >> "$ST/cards.jsonl"
+  out=$(loop health | jq -c '.stuck | map([.card, .process, .alive])')
+  [ "$out" = "[[\"$c\",\"idle\",{\"pid\":$p,\"shut\":true}]]" ] || { kill $p $s; fail "a stuck card whose own process $p (session $s) is alive has no alive.pid $p in its entry: $out"; }
+  echo ': > "$STUB/auth-asked"' > "$STUB/status-cmd"
+  out=$(loop retry 7 2>&1); rc=$?
+  [ $rc != 0 ] && tail -n 1 <<<"$out" | grep -qF "issue #7 has a card that health lists as stuck, card $c, its own process $p alive; nothing changed. To end it, run \`conveyor.sh shut $c\`, then retry" \
+    && kill -0 $p && [ "$(st "select(.card == \"$c\") | .step" | tr '\n' ' ')" = "picked worktree start start start " ] \
+    || { kill $p $s; fail "retry of the stuck #7 did not refuse it naming conveyor.sh shut $c, or changed it: $out"; }
+  [ ! -e "$STUB/auth-asked" ] || { kill $p $s; fail "retry's refusal of the stuck #7 asked gh auth status: $out"; }
+  rm -f "$STUB/status-cmd"
+  out=$(loop shut $c 2>&1) || { kill $p $s; fail "shut $c failed: $out"; }
+  ! kill -0 $p 2>/dev/null || { kill $p $s; fail "shut $c left its process $p alive: $out"; }
+  kill $s; wait $p $s 2>/dev/null
+  out=$(loop retry 7 2>&1) && grep -qF 'issue #7 can be picked again' <<<"$out" || fail "retry 7 after shut $c did not take the card: $out"
+}
 
 # Issue 2585: health listed a card as stuck with process "none" while a node test file ran under the card's process:
 # it read the CPU use of a session's pid alone. Card c1-1 began its build session 700 s ago (past

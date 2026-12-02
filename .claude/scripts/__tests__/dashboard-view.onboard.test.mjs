@@ -355,6 +355,7 @@ test('Setup: a project picked under Show is the one Set up sends to', async () =
   act(line(w), 'onboard-open').click();
   assert.ok(shown(w));
   assert.equal(box(w).querySelector('.onboard-title').textContent, 'Set up Conveyor for example/WidgetShop');
+  nextB(w).click();  // past Step 0 (sample is a project to start from) to the first step
   assert.deepEqual(await sent(w, () => act(box(w), 'rule-P0').click()), [{ action: 'rules', args: ['P0=on', 'P1=on', 'P2=on', 'P3=on', 'followups=on'], repo: 'widgetshop' }]);
 });
 
@@ -390,6 +391,7 @@ test('Setup: a reply to a setup save after a switch to the project choice does n
   assert.ok(shown(w), 'with Show at widgetshop, its setup shows');
   let answer;
   w.reply = new Promise((r) => { answer = r; });
+  nextB(w).click();  // past Step 0 (sample is a project to start from) to the first step
   act(box(w), 'rule-P0').click();
   pickProject(w, '');
   assert.ok(w.document.querySelector('#grid [data-act="pick-project"]'), 'Show at All projects: the Rules tab shows the project choice');

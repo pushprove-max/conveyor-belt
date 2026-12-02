@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
+newest first with its areas, the dropped entries and the last sort. Each self-heals entry carries where it points, as
+a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
+lib/areas.sh), the line of it, and the test files the test map gives that file (healsmap(): mapread(),
+lib/testmap.sh, read only while the list has a line). Each entry of both lists carries its way of healing (healof(),
+HEALOFJQ, lib/heals.sh). None when the shell's jq stops on a value it cannot read."""
+import os
+import re
+
+from .acts import values
+from .facts import PackError, lastline, readtext
+from .jqv import (
+    JqError,
+    each,
+    enc,
+    g,
+    group_by,
+    jin,
+    jlen,
+    sort_by,
+    test,
+    tostring,
+    unique,
+)
+from .testfiles import runnerfiles, testpaths, tracked
+
+LINE = re.compile(r"([A-Za-z0-9_./-]+):([0-9]{1,9})")
+TICK = re.compile(r"`([A-Za-z0-9_./-]+)(?=`)")
+PLAIN = re.compile(r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]*)?\.[A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9_/-])")
+
+
+def stream(path):
+    """jq -c 'objects' <file>: each object of the file's values, up to the first that does not read."""
+    return [v for v in values(readtext(path) or "", whole=False) if isinstance(v, dict)]
+
+
+def repopath(p, c):
+    """AREAJQ's repopath($c): p as a path from the repository's root (one under the cards folder c read in its card's
+    worktree); None when it is no path of a file."""
+    p = p.removeprefix("./")
+    if p.startswith("/"):
+        if c == "" or not p.startswith(c + "/"):
+            return None
+        p = re.sub("^[^/]+/", "", p[len(c) + 1:], count=1)
+    if p == "" or re.search(r"/\.\.?/", "/" + p + "/") or not re.search(r"/|\.[A-Za-z][A-Za-z0-9]*$", p):
+        return None
+    return p
+
+
+def fileof(t, m, c):
+    """AREAJQ's fileof($m; $c): the first file the text t names, None for none."""
+    def known(f):
+        return "/" in f or (isinstance(m, dict) and isinstance(m.get("paths"), dict) and f in m["paths"])
+    cands = [x[1] for x in LINE.finditer(t)]
+    cands += [x[1] for x in TICK.finditer(t) if known(x[1])]
+    cands += [x[1] for x in PLAIN.finditer(t) if known(x[1])]
+    if re.search(r"^[A-Za-z0-9_./-]+$", t):
+        cands.append(t)
+    for x in cands:
+        p = repopath(x, c)
+        if p is not None:
+            return p
+    return None
+
+
+def areamap(f):
+    """areamap(): the pack's labels.areaPaths, None when it has none or the pack does not read."""
+    try:
+        v = f.get("labels.areaPaths")
+    except PackError:
+        return None
+    return None if v == "" else v
+
+
+def mapsources(f, vals, name=""):
+    """mapread()'s {sources, shared} of the map's values; JqError where its jq stops, with the error mapread() gives,
+    the map named name in it."""
+    def tfile(n):
+        if "/" in n:
+            return n
+        got = ix.get(n.split("/")[-1], [])
+        if len(got) != 1:
+            raise JqError(f"{name}: {n} is named, but there is no one tracked test file of that name")
+        return got[0]
+    ix = {}
+    if any(isinstance(v, dict) and isinstance(v.get("test"), str) and "/" not in v["test"] for v in vals):
+        fs = tracked(f)
+        for t in testpaths(f, fs, runnerfiles(f, fs)):
+            ix.setdefault(t.split("/")[-1], []).append(t)
+    one = vals[0] if len(vals) == 1 and isinstance(vals[0], dict) else None
+    if one is not None and isinstance(one.get("sources"), dict):
+        src, n, al = one["sources"], jlen(one.get("tests") if one.get("tests") not in (None, False) else []), []
+    elif one is not None and all(isinstance(v, list) for v in one.values()):
+        src, al = one, []
+        n = len(unique([x for v in one.values() for x in v]))
+    else:
+        src, n, al = arealines(vals, tfile, name)
+    shared = unique(al + [k for k, v in src.items() if jlen(v) * 2 > n])
+    return {"sources": src, "shared": [x for x in shared if isinstance(x, str)]}
+
+
+def arealines(vals, tfile, name=""):
+    """mapread()'s map of lines of areas: (sources, how many tests, the sources of areas with tests all)."""
+    areas = {}
+    for l in vals:
+        if isinstance(l, dict) and list(l) == ["outside"]:
+            continue
+        if not (isinstance(l, dict) and isinstance(l.get("area"), str) and len(l) == 2):
+            raise JqError(f"{name}: not a line of the map: {enc(l)}")
+        a = areas.setdefault(l["area"], {"files": [], "tests": []})
+        if isinstance(l.get("file"), str):
+            a["files"].append(l["file"])
+        elif isinstance(l.get("test"), str):
+            a["tests"].append(tfile(l["test"]))
+        elif l.get("tests") == "all":
+            a["all"] = True
+        elif not isinstance(l.get("why"), str):
+            raise JqError(f"{name}: not a line of the map: {enc(l)}")
+    src = {}
+    for a in areas.values():
+        for s in a["files"]:
+            src[s] = unique(src.get(s, []) + a["tests"])
+    return ({k: v for k, v in src.items() if v != []}, len(unique([t for a in areas.values() for t in a["tests"]])),
+            [s for a in areas.values() if a.get("all") for s in a["files"]])
+
+
+def healsmap(f):
+    """healsmap(): the test map a batch reads, {sources, shared}; None with test.map off, no map made, or one that
+    cannot be read."""
+    try:
+        m = f.get("test.map")
+    except PackError:
+        return None
+    m = "" if m is None else m
+    if m == "off":
+        return None
+    p = os.path.join(os.path.dirname(f.pack), "test-map.json") if m == "" else os.path.join(f.main, m)
+    t = readtext(p)
+    if t is None or (m == "" and t == ""):
+        return None
+    try:
+        return mapsources(f, values(t))
+    except (ValueError, JqError, AttributeError, TypeError):
+        return None
+
+
+def healsnamed(tm):
+    t = tm if isinstance(tm, dict) else {}
+    src, sh = t.get("sources"), t.get("shared")
+    src = src if isinstance(src, dict) else {}
+    fs = [y for k, v in src.items() for y in [k, *([x for x in v if isinstance(x, str)] if isinstance(v, list) else [])]]
+    fs += [x for x in (sh if isinstance(sh, list) else []) if isinstance(x, str)]
+    return {x: True for x in fs}
+
+
+def healspos(e, m, c, tm, nm):
+    """healspos($m; $c; $tm; $named) of the entry e: {file, line, tests}."""
+    t = tostring(e.get("finding") if e.get("finding") not in (None, False) else "")
+    f = fileof(t, m, c)
+    line = None
+    if f is not None and nm.get(f) is not None:
+        line = next((int(x[2]) for x in LINE.finditer(t) if repopath(x[1], c) == f), None)
+    tests = []
+    if f is not None and isinstance(tm, dict) and isinstance(tm.get("sources"), dict) and isinstance(tm["sources"].get(f), list):
+        tests = [x for x in tm["sources"][f] if isinstance(x, str)]
+    return {"file": f, "line": line, "tests": tests}
+
+
+HEALWAYS = (("wait", r"\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\b"),
+            ("again", r"\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\b"),
+            ("text", r"\b(text|label|message|wording|says|shown|display(?:s|ed)?|polls?)\b"),
+            ("extra", r"\b(extra|wasted?|costs?|redundant|more work)\b"), ("docs", r"\b(docs?|comments?|readme|guide)\b"))
+
+
+def healof(e):
+    """HEALOFJQ's healof (lib/heals.sh) of the entry e: its heal when that is one of the five ways, else the first way
+    whose words its why (a string) holds, else None."""
+    if jin(e.get("heal"), [w for w, _ in HEALWAYS]):
+        return e["heal"]
+    w = e.get("why") if isinstance(e.get("why"), str) else ""
+    return next((k for k, p in HEALWAYS if test(w, p, "i")), None)
+
+
+def _open(es):
+    return sort_by([x for x in es if x.get("batched") is None], lambda x: x.get("time"))[::-1]
+
+
+def _areas(es):
+    return sort_by([{"area": grp[0].get("area"), "count": len(grp)} for grp in group_by(es, lambda x: x.get("area"))], lambda x: -x["count"])
+
+
+def sortpart(s):
+    """The last sort, as the Self-heals tab shows it; None for none."""
+    if not isinstance(s, dict):
+        return None
+    its = each(s.get("items"), True)
+    r = {"time": s.get("time"), "ended": s.get("ended"), "items": sum(1 for x in its if g(x, "moved") is None),
+         "moved": sum(1 for x in its if (g(x, "effect") if g(x, "effect") not in (None, False) else "harm") != "harm"
+                      and g(x, "done") not in (None, False))}
+    fl = g(s, "judge", "failed")
+    if fl not in (None, False):
+        r["failed"] = fl
+    return r
+
+
+def healssnap(f):
+    """healssnap(): the selfheals part; None where the shell's jq stops."""
+    sh = os.path.join(f.st, "selfheals.jsonl")
+    try:
+        m = areamap(f)
+        tm = healsmap(f) if os.path.getsize(sh) > 0 else None
+    except OSError:
+        tm = None
+    try:
+        nm = healsnamed(tm)
+        o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(stream(sh))]
+        o = [{**x, "heal": healof(x)} for x in o]
+        do = [{**x, "heal": healof(x)} for x in _open(stream(os.path.join(f.st, "docsdrift.jsonl")))]
+        dropped = sort_by(stream(os.path.join(f.st, "healsdropped.jsonl")),
+                          lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1]
+        return {"entries": o, "areas": _areas(o), "docs": {"entries": do, "areas": _areas(do)}, "dropped": dropped,
+                "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl")))}
+    except JqError:
+        return None

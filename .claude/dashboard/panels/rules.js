@@ -62,7 +62,7 @@
 // record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
 // and the setup in the page below it, in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
 // "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
-// the default); Next sets each rule of its step not set yet to its default, or to the value Start from a preset or a project shows
+// the default); Next sets each rule of its step not set yet to its default, or to the value of the preset or project picked on Step 0
 // (onbCopy, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
@@ -128,11 +128,11 @@
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
   // later (the projects whose setup Later shut for this visit); repo, the project it is for; keys, the rules it asks for, worked out
   // when it opens; set, the rules whose choice the host saved; rule, the rule of the row a box event is on (run());
-  // out, the rule whose change is out; step, the step shown; act, the control of the
-  // box focused last, focused again when a redraw replaced it; from, the project picked under Start from a preset or a
+  // out, the rule whose change is out; step, the step shown (start: Step 0 is shown in its place); act, the control of the
+  // box focused last, focused again when a redraw replaced it; from, the project picked on Step 0, Starting preset or
   // project; preset, the id of the preset picked there (from and preset: one at most); plain, a default button sends.
   const ONB = 'onboard';
-  const OB = { box: null, line: null, open: false, later: new Set(), repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, act: null, from: null, preset: null, plain: false };
+  const OB = { box: null, line: null, open: false, later: new Set(), repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, start: false, act: null, from: null, preset: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
@@ -529,9 +529,9 @@
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
     foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows its default. Press the default to keep it.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
-      button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => { OB.step -= 1; onbDraw(); onbFocusStep(); }),
+      button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => onbBack()),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
-    dlg.append(title, h('label', 'onboard-copy'), h('ol', 'onboard-steps'), h('progress', 'onboard-bar'), h('div', 'onboard-body'), note, foot);
+    dlg.append(title, onbStudio(h('div', 'onboard-body'), note, foot));  // the rail on the left, the step on the right (rules-setup.js)
     OB.box.hidden = true;
     if (grid) grid.before(OB.line, OB.box); else document.body.append(OB.line, OB.box);
     // Every action here says what it did on the box's own line, and a change it sends is on the rule of its row
@@ -668,7 +668,7 @@
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
-    onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
+    onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
     presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.

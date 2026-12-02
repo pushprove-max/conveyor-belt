@@ -457,7 +457,11 @@ Mutants that gave no result do not count. The minimum score is 70 at first, and
 mutant, or when it covers no shell, JavaScript or TypeScript source. Its entry in the line's `mutation` field says
 why. Each check adds up to 21 runs of each changed test file. A card that changes no test file gets no check.
 
-- `off`: no step runs a check. This costs nothing.
+- `off`: no step runs a check. This costs nothing. A card's Done-when item that asks for a mutation target is
+  withdrawn. Such an item names mutants or mutation and sets a level, as a percent, a score, a kill rate, `at least`
+  a number, or all mutants. The build brief and the review brief list it under `Withdrawn`, and the Done-when check
+  counts it as met with the reason `withdrawn: the rule Mutation checks is off`. An item that the card's
+  `## Owner decisions` section names is not withdrawn.
 - `test`: the Test step runs the check after the card's selected tests pass. A card that waits to land in a batch gets
   the check when its tests pass while it waits. When a file scores under the minimum, the Test step fails. Its reason
   names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
@@ -1619,7 +1623,8 @@ builds other issues. A held issue that you release stays released when a rule ch
 
 When you release an issue that is not yours, the control record keeps `released[<issue>]` as `{at, sum}`: the time
 of your release and the sha256 of the issue's text at that time. Conveyor keeps that text in
-`conveyor/state/released-bodies/<issue>.md`. It removes the file when the issue is closed and you have held it again.
+`conveyor/state/released-bodies/<issue>.md`, and the issue's title at that time in
+`conveyor/state/released-bodies/<issue>.title`. It removes the files when the issue is closed and you have held it again.
 For your own issues,
 `released[<issue>]` is only the time.
 
@@ -1633,7 +1638,9 @@ the check that ran during your release made the issue wait on another issue: the
 #N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
 check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
 as the text you released, and does not hold the issue again. A card that is on the belt already is not
-stopped, but its builder gets the text that you released, not the changed text. The card also gets each
+stopped, but its builder gets the text that you released, not the changed text. The builder also gets the title that
+you released, not a changed title. A changed title does not hold the issue again. If Conveyor kept no title when you
+released the issue, the card cannot read the issue: release it again. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
 of the issue. At your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit
@@ -1722,7 +1729,8 @@ commands work in a shell:
 - `conveyor.sh preset save <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set>]`: with no
   `--set`, the project's rules now; with `--id`, a new version of your preset. With `--version`, the save is refused
   when the preset is no longer at the version that you edited. The preset editor sends it, so a save from another
-  Board tab or a shell since you opened the editor is not lost to a stale draft. `presets.json` keeps the 20 newest versions of each
+  Board tab or a shell since you opened the editor is not lost to a stale draft. A devbox suite machine in `--set` can
+  give its `size` alone: the save adds the tag and idle stop that `control suite-machine devbox` gives. `presets.json` keeps the 20 newest versions of each
   of your presets, and a save after the 20th removes the oldest,
 - `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
   "set"}`, with no issue number in it. It can name accounts, by name only, and the machine that runs the release

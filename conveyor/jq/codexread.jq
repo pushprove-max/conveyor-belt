@@ -13,7 +13,27 @@
   | ([$all[] | select(.type == "item.completed") | .item.type // "item" | tostring | select(. != "error")]) as $it
   | (if ($u | length) == 0 then null
      else $u | {input: (map((.input_tokens // 0) - (.cached_input_tokens // 0)) | add), read: (map(.cached_input_tokens // 0) | add), output: (map(.output_tokens // 0) | add)} end) as $k
+  # The lines of the session file Codex keeps of the thread (--rawfile roll: rollout(), lib/claudelast.sh), none when it
+  # was not given.
+  | ([$ARGS.named.roll | strings | splits("\n") | fromjson? // empty | objects]) as $rl
+  # diag, as SESSIONREAD's: counts and names alone, never the text of a command or its output. toolOutMax and
+  # toolOutBytes, the largest and the total bytes of the output of the commands and MCP calls it completed; from the
+  # session file, when given: compactions, its compacted lines (the thread's, so a resumed try's count holds the earlier
+  # tries' too); cli, the Codex version its session_meta line names; serviceTier, the last service_tier a session_meta or
+  # turn_context line, or a thread_settings_applied event_msg line's thread_settings, names, as the
+  # Board reads it (a Codex that reads the user's config.toml, codexcaps() with no isolate, can request one).
+  | (try ({}
+      + ([$all[] | select(.type == "item.completed") | .item | objects
+          | if .type == "command_execution" then .aggregated_output | strings | utf8bytelength
+            elif .type == "mcp_tool_call" and .result != null then .result | tojson | utf8bytelength else empty end]
+        | if length == 0 then {} else {toolOutMax: max, toolOutBytes: add} end)
+      + (if ($rl | length) == 0 then {} else {compactions: ([$rl[] | select(.type == "compacted")] | length)} end)
+      + ((first($rl[] | select(.type == "session_meta") | .payload.cli_version? | strings | select(test("^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$"))) | {cli: .}) // {})
+      + (([$rl[] | if .type == "event_msg" and .payload.type? == "thread_settings_applied" then .payload.thread_settings.service_tier?
+            elif .type | IN("session_meta", "turn_context") then .payload.service_tier? else empty end
+          | strings | select(test("^[A-Za-z0-9_-]{1,40}$"))] | last | {serviceTier: strings}) // {})) catch {}) as $dg
   | {model: $m, effort: $e, sec: $s}
+    + (if $dg == {} then {} else {diag: $dg} end)
     + (if $k == null then {unread: (if ($all | length) == 0 then "the session output holds no event" else "the session output holds no token usage" end)}
        else $k | {tokens: {codex: (.input + .output)}, usage: {input, write: 0, write1h: 0, read, output}} end)
     + {stats: {turns: ($it | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries),

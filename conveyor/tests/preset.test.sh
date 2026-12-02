@@ -376,6 +376,23 @@ t_presetmachine() {
     || fail "a member's Undo of an apply that changed the suite machine was not refused, or changed the record: $out"
 }
 
+# Bug it catches: preset save refused a devbox suite machine given by its size alone, as the Board's editor sends one for
+# a project that runs its suite on this machine: the tag and idle stop it lacked were made by `control suite-machine` alone.
+t_presetdevboxsize() {
+  local out m
+  setup '[]'
+  out=$(loop preset save Box --set '{"suiteMachine": {"kind": "devbox", "size": "8x16"}}' 2>&1) || fail "preset save of a devbox by its size alone was refused: $out"
+  loop control suite-machine devbox --size 8x16 > /dev/null && m=$(loop control | jq -c .suiteMachine) || fail "control suite-machine devbox --size 8x16 was refused"
+  [ "$(jq -c .set.suiteMachine <<<"$out")" = "$m" ] || fail "preset save did not give the devbox the tag and idle stop of control suite-machine ($m): $out"
+  # Bug (review E2): the editor's Copy the file of such a preset holds the size alone, and import checked it before it
+  # was given the tag and idle stop: the draft, and its --save, dropped the suite machine.
+  printf '%s\n' '{"conveyorPreset": 1, "name": "Box", "set": {"suiteMachine": {"kind": "devbox", "size": "8x16"}}}' > "$STUB/box.json"
+  out=$(loop preset import "$STUB/box.json") && [ "$(jq -c '[.preset.set.suiteMachine, .skipped]' <<<"$out")" = "[$m,[]]" ] \
+    || fail "preset import of a devbox by its size alone did not keep it as control suite-machine makes it ($m): $out"
+  out=$(loop preset import "$STUB/box.json" --save > /dev/null && loop preset list | jq -c '[.presets[] | select(.name == "Box") | .set.suiteMachine]')
+  [ "$out" = "[$m,$m]" ] || fail "preset import --save did not save the devbox as control suite-machine makes it ($m): $out"
+}
+
 # Bug it catches: an apply of startCollaborator held did not do what `control start collaborator held` does: #8, a
 # collaborator's issue open and queued before it, had no startSeen entry, so the next snapshot held it; or the shell
 # and pylib.control disagree on it (each reads who opened the open issues once).

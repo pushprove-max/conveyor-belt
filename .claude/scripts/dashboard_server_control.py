@@ -249,8 +249,8 @@ def control_ok(body):
                 and not v[2].startswith('-') and all(DEBUGGER.fullmatch(x) for x in v[3:])
         return (2 <= n <= 1 + TEST_FILES_MAX and v[0] in ('judge', 'explain', 'run') and all(TEST_FILE.fullmatch(x) for x in v[1:])) \
             or (n == 2 and v[0] == 'stop' and RUN_ID.fullmatch(v[1]) is not None)
-    if a == 'testmap':  # the Tests page's Build the test map, or its Stop
-        return v in (['build'], ['stop'])
+    if a == 'testmap':  # the Tests page's Build the test map, Update the test map, or its Stop
+        return v in (['build'], ['update'], ['stop'])
     if a == 'bench':  # `bench swe`: Start (n, then --solo, or arms and a version, then the shared settings), Stop, List versions, an arm's preflight, an arm saved, Compare (two versions or results keys); the Benchmarks tab sends Start with n and arms, Stop, preflights, the runs' Archive, Restore and Delete, and Compare
         if v in (['stop'], ['versions']):
             return True
@@ -688,7 +688,7 @@ def control_script(action, args, main, today, record=None, user=None):
         return '%s bench swe %s' % (conv, ' '.join(q(x) for x in args))
     if action in ('testaction', 'testrules', 'testmap'):
         # A test action starts on the host and returns its id (conveyor.sh testaction); a rule's change is the pack's;
-        # a build of the test map starts on the host and returns (conveyor.sh testmap build), or is stopped.
+        # a build or update of the test map starts on the host and returns (conveyor.sh testmap build | update), or is stopped.
         return '%s %s %s' % (conv, action, ' '.join(q(x) for x in args))
     if action == 'mutate':
         # One ask for all the files (conveyor.sh mutate ask): it starts no check; the idle job does, when no card needs a slot.

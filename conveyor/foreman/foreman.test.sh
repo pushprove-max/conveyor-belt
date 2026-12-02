@@ -302,14 +302,16 @@ bash "$SRC/watch-conveyor.sh" --once && fail "a stuck card already reported woke
 # which a bug called a process that used no CPU), or a program under the card that used CPU at cpuAt with no session
 # ("busy": a bug said nothing of it, so a card whose tests ran read as one that runs nothing). Health gives "busy" only
 # to a card listed for its stopped process, not late (healthtree.test.sh t_treecpu), so #39 has that shape: a bug
-# printed the stopped line alone for it, with no word of the CPU use.
+# printed the stopped line alone for it, with no word of the CPU use. One whose own process is
+# alive (health's alive) names the shut that ends it, then the retry (issue 2585: the line named no step that ends it);
+# one shut leaves open (alive.shut false: its land or filing step) says so, never naming that shut (it ended nothing).
 rm -f "$FD"/pending/*.wake
 jq -c '.health.stuck = [{card: "c30", issue: 30, step: "waiting", since: "2026-11-11T11:00:00Z", waitsOn: {card: "c33", issue: 33, state: "test"}, waitedMin: 41,
     waitedOn: [{card: "c31", issue: 31, state: "landed"}, {card: "c33", issue: 33, state: "test"}]},
   {card: "c34", issue: 34, step: "test", since: "2026-11-11T11:30:00Z", cases: ["serve", "views"]}, {card: "c35", issue: 35, step: "build", since: "2026-11-11T11:40:00Z"},
   {card: "c36", issue: 36, step: "build", since: "2026-11-11T11:45:00Z", late: true, outputAt: null, process: "gone"},
-  {card: "c37", issue: 37, step: "fix", since: "2026-11-11T11:50:00Z", late: true, outputAt: "2026-11-11T11:50:00Z", process: "idle", cpuAt: "2026-11-11T11:48:00Z"},
-  {card: "c38", issue: 38, step: "build", since: "2026-11-11T11:55:00Z", late: true, outputAt: null, process: "none"},
+  {card: "c37", issue: 37, step: "fix", since: "2026-11-11T11:50:00Z", late: true, outputAt: "2026-11-11T11:50:00Z", process: "idle", cpuAt: "2026-11-11T11:48:00Z", alive: {pid: 4242, shut: true}},
+  {card: "c38", issue: 38, step: "build", since: "2026-11-11T11:55:00Z", late: true, outputAt: null, process: "none", alive: {pid: 4343, shut: false}},
   {card: "c39", issue: 39, step: "build", since: "2026-11-11T11:56:00Z", outputAt: null, process: "busy", cpuAt: "2026-11-11T11:57:00Z",
     stopped: {pid: 4343, of: "card", since: "2026-11-11T11:58:00Z", pids: [4343, 4350]}}]' "$T/ask/beta" > "$T/b" && mv "$T/b" "$T/ask/beta"
 bash "$SRC/watch-conveyor.sh" --once; CONVEYOR_FOREMAN_NOW=$((CONVEYOR_FOREMAN_NOW + 60))
@@ -318,11 +320,12 @@ w=$(cat "$FD"/pending/*.wake)
 for l in "beta: #30 is stuck: it has waited on other cards for 41 minutes in all (#31, #33)" "beta: #34 is stuck: its test step has had serve, views running since 2026-11-11T11:30:00Z" \
     "beta: #35 is stuck: no new step and no output since 2026-11-11T11:40:00Z (last step: build)" \
     "beta: #36 is stuck: no new step and no live output recorded since 2026-11-11T11:45:00Z (last step: build); its process is gone" \
-    "beta: #37 is stuck: no new step and no output since 2026-11-11T11:50:00Z (last step: fix); its process has used no CPU since 2026-11-11T11:48:00Z" \
-    "beta: #38 is stuck: no new step and no live output recorded since 2026-11-11T11:55:00Z (last step: build); it runs no session now" \
+    "beta: #37 is stuck: no new step and no output since 2026-11-11T11:50:00Z (last step: fix); its process has used no CPU since 2026-11-11T11:48:00Z; its own process 4242 is alive: \`conveyor.sh shut c37\` ends it, then \`conveyor.sh retry 37\` takes the card" \
+    "beta: #38 is stuck: no new step and no live output recorded since 2026-11-11T11:55:00Z (last step: build); it runs no session now; its own process 4343 is alive, in a step \`conveyor.sh shut\` leaves to finish" \
     "beta: #39: its process is stopped (state T) since 2026-11-11T11:58:00Z: \`kill -CONT 4343 4350\` resumes it; a program under it last used CPU at 2026-11-11T11:57:00Z"; do
   grep -qF "$l" <<<"$w" || fail "a stuck card's line does not say why ($l): $w"
 done
+! grep -qF 'shut c38' <<<"$w" || fail "the line of #38, whose alive.shut is false, names a shut that leaves it open: $w"
 }
 
 # The cases wake, wake_relay and wake_engine run side by side, each on its own Foreman, so the file takes about the
