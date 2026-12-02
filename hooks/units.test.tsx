@@ -2224,6 +2224,18 @@ test('the Actions tab offers what the Board does: the control mode, Stop now\'s 
   expect(text, 'the full test suite\'s line while a run is under way').toContain('full test suite')
 })
 
+// Bug it catches: a push that failed its check (the snapshot's needsYou.blocked check) is not pushed again until a fix
+// lands on main (checkheld(), conveyor/lib/push.sh), yet its line told the owner Conveyor pushes again by itself.
+test('a push that failed its check tells the owner to land a fix on main, not to wait', async ($, on) => {
+  const snap = JSON.parse(SPARED)
+  snap.needsYou.blocked[0] = { ...snap.needsYou.blocked[0], reason: 'push blocked: fast-checks failed after #3871', check: 'fast-checks' }
+  world(on, 'main', answer(JSON.stringify(snap)))
+  await start($, 'main')
+  await key($, '2')
+  expect(await drawWide($), 'the failed check\'s line for the blocked row\n' + JSON.stringify(snap.needsYou.blocked[0]))
+    .toContain('Land a fix for fast-checks on main. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.')
+})
+
 // Bug it catches: an action that removes its row (Queue here; Hold and Close do the same) lost its done line and its
 // Undo as soon as the next snapshot no longer listed the row.
 test('Queue\'s done line and its Undo stay after the next snapshot drops the held change; u sends hold', async ($, on) => {

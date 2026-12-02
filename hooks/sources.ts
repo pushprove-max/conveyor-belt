@@ -66,8 +66,9 @@ export type ForemanNote = { note: string; ask: boolean; since: number | null }
 // waitsOn: on a blocked card, the sibling card it waits on (the snapshot's needsYou.blocked waitsOn), null when it
 // waits on none, absent when the snapshot does not say (the Actions tab offers Retry fresh only on null). push: a
 // landed card whose push failed (needsYou.blocked push): Conveyor pushes it again by itself, and the Actions tab, as the
-// Board, offers it no button.
-export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean }
+// Board, offers it no button. check: on such a card, the check its push failed (needsYou.blocked check): it is not
+// pushed again until a fix lands on main (checkheld(), conveyor/lib/push.sh).
+export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; check?: string }
 // The snapshot's track: the six steps Build, Review, Fix, Test, Land, Push, each done, now, skipped, failed or
 // todo with its measured seconds (Review and Fix with their rounds n, Review with the rule's of, Push with the
 // follow-ups filed). at is the step in progress (null on a card that has ended), label what it is doing, since when that
@@ -447,7 +448,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
   const blocked = j.needsYou.blocked.map((x: any): Need => {
     const foreman = retried.includes(one(x.card)) ? null : noteOf(x.foreman)
     return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman,
-      ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true } : {}) }
+      ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true, ...(one(x.check) ? { check: one(x.check) } : {}) } : {}) }
   })
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }
   return {
