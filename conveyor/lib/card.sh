@@ -8,7 +8,7 @@
 . "$HERE/lib/slices.sh" || exit 1
 . "$HERE/lib/modelpick.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
-. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner())
+. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup())
 began() { # <card> <issue> <what begins> [<more fields of the start line, a JSON object>]
   local e=''; [ -n "${4:-}" ] || [ "$3" != test ] || [ -z "${tbefore:-}" ] || set -- "$1" "$2" "$3" "$(jq -cn --arg b "$tbefore" '{before: $b}')" # a test step's start line in pretest() (lib/cardland.sh: tbefore), as settle()'s in its fit onto main there, is marked before: "review", so the Board draws no landing (track.jq)
   switchcode "$1" "$3"; rm -f "$CARDS/$1.firsttry" "$CARDS/$1.firsttry.new" "$CARDS/$1.reviewed"; capmark "$1" "$3" # capmark(): lib/run.sh
@@ -384,6 +384,7 @@ cardopen() {
   err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
   for more in "$(carried "$n" "$wt" "$c")" "$([ "$n" = 0 ] || healsbrief "$n")"; do [ -z "$more" ] || b+=$'\n\n'"$more"; done # of a card with no GitHub issue, carried() gives only its attempts record
+  more=$(cardmockup "$wt" "$n" "$issue") || { block "$c" "$n" "$wt" "brief: $more"; return; }; [ -z "$more" ] || b+=$'\n\n'"$more" # the issue's approved mockup beside the worktree, named in the brief (lib/mockup.sh)
   # A follow-up whose parent (or an issue up its chain) has the owner's yes: the brief says so, and the reviewer
   # is asked whether this change stays inside that yes.
   [ -z "$inh$ib" ] || b+=$'\n\n'"$(inherited_brief "$inh$ib")"; [ -z "$inh" ] || rv=$REVIEW$'\n\n'$INHERIT

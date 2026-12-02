@@ -4,8 +4,8 @@
 # The Foreman runs it by `foreman.sh ask <project> mockup <issue> <file>` (foreman.sh ask_cmd), which sends the file on
 # stdin, so it reaches the build machine over ssh too. A second store for the same issue replaces the file. Refused,
 # with a reason line, exit 1 and nothing stored: a file over MOCKUP_MAX bytes, or one that does not start with `<`
-# after any blank space (not an HTML document). Sourced by conveyor.sh.
-MOCKUPS=$ST/mockups
+# after any blank space (not an HTML document). A card of the issue gets a copy as it starts (cardmockup(), lib/mockup.sh).
+# Sourced by conveyor.sh.
 MOCKUP_MAX=$((5 * 1024 * 1024))
 mockupput() { # <issue> <file | ->
   local tmp n c f=$2

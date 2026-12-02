@@ -322,6 +322,7 @@ Tests:
   store for the same issue replaces the file. A file over 5 MB, or one that does not start with `<` after its blank
   space, is refused with a reason, and nothing is stored. `-` in place of the file reads it from standard input. The
   Foreman runs it as `foreman.sh ask <project> mockup <issue> <file>`, which sends the file from the Foreman's machine.
+  A card of the issue gets a copy beside its worktree ([How a card goes](cards.md#build)).
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes

@@ -65,3 +65,75 @@ t_mockupforeman() {
     && fail "foreman.sh ask alpha mockup 9 of a missing file did not fail: $out"
   [ ! -e "$T/$CASE/cmd" ] && [ ! -e "$ST/mockups/9.html" ] || fail "foreman.sh ask alpha mockup 9 of a missing file asked the engine: $out"
 }
+# mockuprun <issue> [<issue with a stored mockup>]: a card of <issue> run to its end, a 1 KB mockup stored for the
+# second issue first. Its build keeps its worktree path ($STUB/wt), the copy beside it ($STUB/mockup-at-build) and its
+# brief ($STUB/build-brief); the reviewer's prompt is kept in $STUB/asked.
+mockuprun() {
+  setup "[$(issue "$1" 2026-01-01)]"
+  [ -z "${2:-}" ] || { mkdir -p "$ST/mockups" && mkhtml "$ST/mockups/$2.html" 1024; } || fail "the mockup of issue $2 could not be stored"
+  printf '%s\n' 'printf "%s" "$PWD" > "$STUB/wt"; cp "$PWD.mockup.html" "$STUB/mockup-at-build" 2>/dev/null; cp "$STUB/brief" "$STUB/build-brief"; echo two >> a.txt' > "$STUB/build"
+  # stub: the codex stub's review keeps the prompt it is given, so the case reads the review brief.
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
+  echo "$GO" > "$STUB/review.1"
+  # loop: the copy is made as the card starts and removed as it ends, and the review brief is built inside the run; only a real run shows all three.
+  loop run > "$T/$CASE/run.out" 2>&1 || fail "run exited non-zero: $(tail -n 5 "$T/$CASE/run.out")"
+  [ -s "$STUB/wt" ] && [ -s "$STUB/build-brief" ] && [ -s "$STUB/asked" ] || fail "the card of issue $1 was not built and reviewed: $(tail -n 5 "$T/$CASE/run.out")"
+}
+# Bug caught: a card could not open its issue's mockup (the brief named no file it could read), so it reported the
+# mockup's Done-when item not met; and the copy beside the worktree outlived the card.
+t_mockupcard() {
+  local wt l
+  mockuprun 7 7
+  wt=$(<"$STUB/wt")
+  cmp -s "$ST/mockups/7.html" "$STUB/mockup-at-build" || fail "the build of issue 7 had no $wt.mockup.html with the stored mockup's bytes"
+  l="Mockup (the approved spec): $wt.mockup.html. Compare the page you change with it."
+  grep -qxF -- "$l" "$STUB/build-brief" || fail "the build brief of issue 7 lacks the line: $l"
+  grep -qxF -- "$l" "$STUB/asked" || fail "the review brief of issue 7 lacks the line: $l"
+  [ ! -d "$wt" ] || fail "the card of issue 7 did not end: its worktree $wt is still there"
+  [ ! -e "$wt.mockup.html" ] || fail "$wt.mockup.html is still there after the card of issue 7 ended"
+}
+# Bug caught: a card of an issue with no stored mockup got another issue's mockup, or a brief line naming a file that is not there.
+t_mockupnone() {
+  mockuprun 8 9
+  [ ! -e "$STUB/mockup-at-build" ] || fail "the build of issue 8, which has no stored mockup, had a .mockup.html beside its worktree (issue 9's is stored)"
+  ! grep -qF 'Mockup (the approved spec)' "$STUB/build-brief" || fail "the build brief of issue 8, which has no stored mockup, has a mockup line"
+  ! grep -qF 'Mockup (the approved spec)' "$STUB/asked" || fail "the review brief of issue 8, which has no stored mockup, has a mockup line"
+}
+# Bug caught: a slice of a split issue, filed as an issue or as a card with no issue, built with no mockup when only its
+# parent had one; a card of issue 0 that is no slice got one; a copy left from an earlier start stayed when the issue
+# has no mockup now; a copy that could not be made gave no reason.
+t_mockupslice() {
+  local d=$T/$CASE/in k
+  setup '[]'
+  mkdir -p "$d" "$ST/mockups" && mkhtml "$ST/mockups/5.html" 100 '<p>5</p>' && mkhtml "$ST/mockups/12.html" 100 '<p>12</p>' || fail "the mockups could not be stored"
+  jq -cn '{number: 0, body: "Follow-up of #5: slice 2 of 3. Conveyor card c1 split #5 under the rule Split large issues.\r\n\nmore"}' > "$d/slice.json"
+  jq -cn '{number: 0, body: "Follow-up of #0: slice 1 of 2. Conveyor card c1 split #0 under the rule Split large issues."}' > "$d/zero.json"
+  jq -cn '{number: 0, body: "a card with no issue\nFollow-up of #5: slice 1 of 2. Conveyor card c1 split #5"}' > "$d/plain.json"
+  : > "$d/empty.json"; echo 'stale' > "$d/w-plain.mockup.html"
+  # <name> <issue number> <issue json file>: slice0, a card with no issue, and slice13, an issue with no mockup of its
+  # own, get parent 5's; own, issue 12, its own; plain (a stale copy before it), zero and none get none; missing, its
+  # worktree in a folder that is not there, cannot be copied.
+  fx_in "while read -r k i f; do
+    w=$d/w-\$k; [ \$k != missing ] || w=$d/gone/w
+    cardmockup \"\$w\" \"\$i\" \"\$(<$d/\$f.json)\" > $d/\$k.out; echo \$? > $d/\$k.rc
+  done <<'EOF'
+slice0 0 slice
+slice13 13 slice
+own 12 slice
+plain 0 plain
+zero 0 zero
+none 0 empty
+missing 12 empty
+EOF"
+  for k in slice0:5 slice13:5 own:12; do
+    cmp -s "$ST/mockups/${k#*:}.html" "$d/w-${k%:*}.mockup.html" || fail "case ${k%:*} did not get the mockup of issue ${k#*:}: $(cat "$T/$CASE/run.out")"
+    [ "$(cat "$d/${k%:*}.out")" = "Mockup (the approved spec): $d/w-${k%:*}.mockup.html. Compare the page you change with it." ] \
+      || fail "case ${k%:*} printed no brief line for its copy: $(cat "$d/${k%:*}.out")"
+  done
+  for k in plain zero none; do
+    [ "$(cat "$d/$k.rc")" = 0 ] && [ ! -s "$d/$k.out" ] && [ ! -e "$d/w-$k.mockup.html" ] \
+      || fail "case $k, a card with no mockup, got one (exit $(cat "$d/$k.rc")): $(cat "$d/$k.out")"
+  done
+  [ "$(cat "$d/missing.rc")" = 1 ] && grep -qF "could not copy the approved mockup $ST/mockups/12.html" "$d/missing.out" \
+    || fail "a copy into a missing folder did not fail with a reason (exit $(cat "$d/missing.rc")): $(cat "$d/missing.out")"
+}

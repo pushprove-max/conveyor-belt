@@ -1884,6 +1884,7 @@
 {"area": "cmd-test-settings", "test": "cputime.test.sh"}
 {"area": "cmd-test-settings", "test": "testhistory.test.sh"}
 {"area": "cmd-mockup", "file": "conveyor/commands/mockup.sh"}
+{"area": "cmd-mockup", "file": "conveyor/lib/mockup.sh"}
 {"area": "cmd-mockup", "test": "mockup.test.sh"}
 {"area": "cmd-prices", "file": "conveyor/commands/prices.sh"}
 {"area": "cmd-prices", "test": "prices.test.sh"}

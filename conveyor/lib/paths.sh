@@ -140,6 +140,8 @@ MAINRED=${STATE%/*}/mainred.json # the fix card of each red main commit (mainred
 SPEEDRETRIED=${STATE%/*}/speedretried.jsonl # the cards an older speed check blocked that the loop retried (speedretry())
 # shellcheck disable=SC2034 # read by lib/replay.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 REPLAYS=${STATE%/*}/replays.jsonl # each judge replay study the owner ran: its result and its own usage (replay())
+# shellcheck disable=SC2034 # read by commands/mockup.sh and lib/mockup.sh, which conveyor.sh sources beside this file
+MOCKUPS=$ST/mockups # each issue's approved mockup, <issue>.html (mockupput(), commands/mockup.sh; cardmockup(), lib/mockup.sh)
 # The card records' lines the record check refused, set aside (quarantine(), views.sh): {line, field, time, record}.
 # shellcheck disable=SC2034 # read by lib/views.sh, which conveyor.sh sources beside this file
 QUARANTINE=${STATE%/*}/quarantined.jsonl

@@ -217,6 +217,13 @@ that ast-grep reads, such as shell (Bats too), Java, JavaScript and Python. It f
 and a JavaScript arrow function, which a text search misses. It does not list a file that names the function only in
 a comment or a string. Other files, and every file without ast-grep, come from a text search.
 
+When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
+starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
+and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
+with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. Any other card with
+no GitHub issue gets none. A mockup that you store again while a card runs reaches only the next card of the issue.
+A retried card gets a new copy. The copy goes when the card ends. With no mockup, the brief has no mockup line.
+
 A Claude build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
