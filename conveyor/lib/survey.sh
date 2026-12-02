@@ -14,26 +14,30 @@
 # that hour. A filing GitHub did not take keeps nothing, and is tried again at the next look within the hour. A loop
 # not running in that hour of the day files none that period. One look at a time (a lock).
 SURVEY=${STATE%/*}/survey.json
-survey() ( # a subshell: the lock it takes ends with it, never held by the loop that calls it
-  local on hour lock period day h title n week wday wyear
-  packget test.survey on test.surveyHour hour || return 1
-  case $on in
-    '' | false) return 0 ;;
-    true | monthly) on=monthly ;;
-    weekly) ;;
-    *) echo "conveyor: the pack's test.survey is $on, not false, true, \"weekly\" or \"monthly\": no survey is filed" >&2; return 1 ;;
+# The filing rules survey() and surveystate() share, as jq: surveynow is now in local time (CONVEYOR_NOW when set),
+# broken down; surveyday($on), of a broken-down day, is the period a survey filed that day keeps ("<ISO year>-W<ISO
+# week>" on a Monday, weekly; "<year>-<month>" on the 1st, monthly), and nothing on a day that files none.
+SURVEYJQ='def surveynow: (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | localtime;
+  def surveyday($on): if $on == "weekly" then select(strftime("%u") == "1") | strftime("%G-W%V")
+    else select(strftime("%d") == "01") | strftime("%Y-%m") end;'
+# The pack's test.survey <value> as survey() reads it: off (unset or false), weekly or monthly (true too). Any other
+# value fails, saying so.
+surveyon() { # <value>
+  case $1 in
+    '' | false) echo off ;;
+    true | monthly) echo monthly ;;
+    weekly) echo weekly ;;
+    *) echo "conveyor: the pack's test.survey is $1, not false, true, \"weekly\" or \"monthly\": no survey is filed" >&2; return 1 ;;
   esac
-  # Now, in local time (CONVEYOR_NOW when set): "<year>-<month> <day> <hour> <ISO week> <ISO weekday, 1 Monday> <ISO
-  # year> <Month year>".
-  read -r period day h week wday wyear title < <(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | localtime
-    | strftime("%Y-%m %d %H %V %u %G %B %Y")') || return 1
-  [ "$((10#$h))" = "$hour" ] || return 0
-  if [ "$on" = weekly ]; then
-    [ "$wday" = 1 ] || return 0
-    period="$wyear-W$week" title="week $((10#$week)) $wyear"
-  else
-    [ "$day" = 01 ] || return 0
-  fi
+}
+survey() ( # a subshell: the lock it takes ends with it, never held by the loop that calls it
+  local on hour lock period h title n
+  packget test.survey on test.surveyHour hour && on=$(surveyon "$on") || return 1
+  [ "$on" != off ] || return 0
+  # Now: "<hour> <period, - on a day that files none> <title: week <ISO week> <ISO year>, or <Month> <year>>".
+  read -r h period title < <(jq -rn --arg on "$on" "$SURVEYJQ"'surveynow | [strftime("%H"), (surveyday($on) // "-"),
+    (if $on == "weekly" then "week \(strftime("%V") | tonumber) \(strftime("%G"))" else strftime("%B %Y") end)] | join(" ")') || return 1
+  [ "$((10#$h))" = "$hour" ] && [ "$period" != - ] || return 0
   { exec {lock}>>"$SURVEY.lock"; } 2>/dev/null && flock -n "$lock" || return 0
   # A survey.json from before the weekly survey keeps its period as month (a monthly one).
   [ "$(jq -r '.period // .month // ""' "$SURVEY" 2>/dev/null)" != "$period" ] || return 0
@@ -43,6 +47,24 @@ survey() ( # a subshell: the lock it takes ends with it, never held by the loop 
     || { rm -f "$SURVEY.new"; echo "conveyor: the test-speed survey's issue #$n was filed, but $SURVEY could not be written" >&2; return 1; }
   echo "conveyor: filed #$n, $title"
 )
+# The survey for the Board's Test settings (the snapshot's tests.settings.survey), as survey() reads it: {on: off,
+# weekly or monthly; hour: test.surveyHour; last: {period, issue, at} of $SURVEY (an older file's month as its
+# period), null with none; next: the local date (YYYY-MM-DD) survey() files the next one on, null when off}. The next
+# is the first Monday (weekly) or 1st (monthly), today while the hour has not ended, whose period is not the last one
+# filed. A test.survey or test.surveyHour survey() does not take fails, printing nothing.
+surveystate() {
+  local on hour
+  packget test.survey on test.surveyHour hour && on=$(surveyon "$on" 2>/dev/null) || return 1
+  [[ $hour =~ ^(1?[0-9]|2[0-3])$ ]] || return 1
+  jq -cn --arg on "$on" --argjson hour "$hour" --slurpfile s <(jq -c 'objects' "$SURVEY" 2>/dev/null) "$SURVEYJQ"'
+    ($s[0] | if . == null then null else {period: ((.period // .month | strings) // null), issue: ((.issue | numbers) // null), at: ((.at | strings) // null)} end) as $last
+    | surveynow as $t | ($t | strftime("%H") | tonumber) as $h
+    # Each day from today at noon UTC: its date, weekday and period are the calendar'"'"'s, with no clock change between.
+    | {on: $on, hour: $hour, last: $last, next: (if $on == "off" then null else
+        first(range(0; 40) as $i | ($t | strftime("%Y-%m-%dT12:00:00Z") | fromdate) + $i * 86400 | gmtime
+          | select(surveyday($on) != $last.period)
+          | select($i > 0 or $h <= $hour) | strftime("%Y-%m-%d")) end)}'
+}
 # Files one survey issue, <title>, of the pack's type and second priority (names() sets both) and the area label of the
 # file its body names (.conveyor/test-times.json, which its card writes; filearea(), lib/areas.sh), and prints its number.
 surveyfile() { # <title> <body>

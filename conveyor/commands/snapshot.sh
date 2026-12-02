@@ -30,7 +30,7 @@
 KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=300 SNAPGH=$ST/snapgh KEPTREAD=$ST/snapshot.json.records
 # The Foreman's notes on blocked cards (snapprint); NOTELEASE is the same as commands/foreman-note.sh's.
 NOTES=$ST/foreman-notes NOTELEASE=300
-SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug testfiles testrules lane run machine install setup'
+SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug testfiles testrules survey lane run machine install setup'
 case ${2-} in
   '') fresh='' ;;
   --fresh) fresh=1 ;;
@@ -58,9 +58,12 @@ snapghsum() { cat "${GITHUB:-$SNAPGH}"/* 2>/dev/null | sed 's/,"readAt":"[0-9T:Z
 # belt was built again every 30 s, up to 10 s of a core each on a long history (148 CPU s in 10 minutes, 2026-11-27).
 # Not when a --fresh call waits (its asked marker): it gets a build. Not when the plugin-bugs.md the build read
 # (KEPT.notes) changed after it: snapprint then leaves its notes out, and a newer KEPT would put them back.
+# Not when KEPT is dated in an earlier local hour (each keep dates it now): the test-speed survey's next date
+# (surveystate(), lib/survey.sh) moves at the end of its hour, with no input changed.
 snapsame() {
-  local pf
-  p_newer "$KEPT.gh" "$SNAPIDLE" && [ "$(snapghsum)" = "$(cat "$KEPT.gh" 2>/dev/null)" ] && ! compgen -G "$KEPT.*.asked" > /dev/null \
+  local pf k
+  read -r k _ < <(p_mtimes "$KEPT") && [ "$(printf '%(%Y%m%d%H)T' "$k")" = "$(printf '%(%Y%m%d%H)T' -1)" ] \
+    && p_newer "$KEPT.gh" "$SNAPIDLE" && [ "$(snapghsum)" = "$(cat "$KEPT.gh" 2>/dev/null)" ] && ! compgen -G "$KEPT.*.asked" > /dev/null \
     && { ! { read -r pf < "$KEPT.notes"; } 2>/dev/null || [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ]; } \
     && { [ ! -e "$ST/loop.json" ] || [ "$(jq -r '(.cards // []) | length' "$ST/loop.json" 2>/dev/null)" = 0 ]; }
 }

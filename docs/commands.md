@@ -309,7 +309,9 @@ Tests:
   is not tracked. It does not read the exempt file, so it also prints the files that the exempt file names. To make
   the exempt file, send its output to that file. It changes nothing.
 - `main-test` runs the whole test on main when one is due (the pack's `test.main`).
-- `survey` files the weekly or monthly test-speed survey's issue when one is due (the pack's `test.survey`).
+- `survey` files the weekly or monthly test-speed survey's issue when one is due (the pack's `test.survey`). The
+  survey is off by default. Turn it on in the Board's Test settings, Test-speed survey, or with
+  `test-settings survey weekly` or `test-settings survey monthly`.
 - `flaky add <case> <source> <note>` adds a flaky-test entry. `flaky off` adds one and files no issue.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
@@ -342,7 +344,7 @@ Tests:
   its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).
   `mutate ask <test file>...` puts files at the front of that queue and starts no check (the Board's Mutation check).
 - `test-settings` saves a test setting in the pack: a "slow on purpose" mark,
-  whether slow files file issues, the test-speed survey and its hour, the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
+  whether slow files file issues, the test-speed survey (`survey off|weekly|monthly`, off by default) and its hour (`survey-hour <0-23>`), the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
 - `preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] |
   save <name> | export [<id>] | import <file> [--save] | delete <id>` works with the Rules presets that every project on the machine shares. An
   apply writes the preset's rules to this project in one write, and `preset undo` puts them back

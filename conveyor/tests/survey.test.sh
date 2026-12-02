@@ -134,3 +134,26 @@ t_surveyoff() {
     && jq -e '.body | (contains("budget") | not) and contains("22:00 local time")' "$STUB/filed" > /dev/null \
     || fail "test.survey false or unset filed a survey issue, or test.surveyHour 22 filed at 03:10 or not at 22:30, or the issue names the pack's ignored test.fileBudget: $(kept) $(filed '[.title, .body]')"
 }
+# The Board's Test settings shows the survey's setting, its last filing and the date of the next (surveystate(), the
+# snapshot's tests.settings.survey): a wrong next date tells the owner a survey comes that survey() will not file.
+# Unset is off with no date; weekly is due on the Monday, today while its hour has not ended, else next Monday, and
+# not in a week already filed; monthly reads an older survey.json's month and is due on the next month's 1st; a
+# survey.json that is not JSON is no last filing.
+t_surveystate() {
+  survey_start
+  states() {
+    local t
+    tune 'del(.test.survey)' && CONVEYOR_NOW=$(sv_now 2026-12-01T03:10:00Z) surveystate && tune '.test.survey = "weekly"' || return 1
+    for t in 2026-11-30T03:59:00Z 2026-11-30T04:00:00Z; do CONVEYOR_NOW=$(sv_now "$t") surveystate || return 1; done
+    echo '{"period": "2026-W49", "issue": 7, "at": "2026-11-30T03:10:00Z"}' > "$ST/survey.json" && CONVEYOR_NOW=$(sv_now 2026-11-30T02:00:00Z) surveystate \
+      && tune '.test.survey = true' && echo '{"month": "2026-12", "issue": 8, "at": "2026-12-01T03:10:00Z"}' > "$ST/survey.json" \
+      && CONVEYOR_NOW=$(sv_now 2026-12-01T02:00:00Z) surveystate && echo 'not json' > "$ST/survey.json" && CONVEYOR_NOW=$(sv_now 2026-12-01T02:00:00Z) surveystate
+  }
+  local got; got=$(sv_engine states) || fail "surveystate failed: $got"
+  [ "$got" = '{"on":"off","hour":3,"last":null,"next":null}
+{"on":"weekly","hour":3,"last":null,"next":"2026-11-30"}
+{"on":"weekly","hour":3,"last":null,"next":"2026-12-07"}
+{"on":"weekly","hour":3,"last":{"period":"2026-W49","issue":7,"at":"2026-11-30T03:10:00Z"},"next":"2026-12-07"}
+{"on":"monthly","hour":3,"last":{"period":"2026-12","issue":8,"at":"2026-12-01T03:10:00Z"},"next":"2027-01-01"}
+{"on":"monthly","hour":3,"last":null,"next":"2026-12-01"}' ] || fail "the survey's state for the Board is wrong (unset; weekly at 03:59 and 04:00 of a Monday; that week filed; monthly with an older month; survey.json not JSON): $got"
+}

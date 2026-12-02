@@ -95,6 +95,20 @@ t_snappartspack() {
   snapparts_build B
   [ "$(jq '.tests.settings.slowIssues' "$T/$CASE/B.json")" = true ] || fail "a pack change did not compute the tests part again: $(jq -c .tests.settings "$T/$CASE/B.json")"
 }
+# Bug: the Board's Test-speed survey shows a stale last survey and next date, or none. Its settings.survey
+# (surveystate(), lib/survey.sh) is read on each build, so a survey filed (survey.json, which the part's key does
+# not name) shows at the next build, while the tests part itself is kept.
+t_snappartssurvey() {
+  local i
+  snapparts_setup
+  [ "$(jq -c '.tests.settings.survey' "$T/$CASE/A.json")" = '{"on":"off","hour":3,"last":null,"next":null}' ] \
+    || fail "the test pack's survey is not shown off: $(jq -c .tests.settings "$T/$CASE/A.json")"
+  i=$(snapparts_ino tests)
+  echo '{"period": "2026-11", "issue": 5, "at": "2026-11-01T03:10:00Z"}' > "$ST/survey.json"
+  snapparts_build B
+  [ "$(snapparts_ino tests)" = "$i" ] && [ "$(jq -c '.tests.settings.survey.last' "$T/$CASE/B.json")" = '{"period":"2026-11","issue":5,"at":"2026-11-01T03:10:00Z"}' ] \
+    || fail "a survey filed is not shown at the next build, or the kept tests part was computed again: tests $i to $(snapparts_ino tests), $(jq -c .tests.settings.survey "$T/$CASE/B.json")"
+}
 # Bug: a part keyed on the whole pack, and on main's diff with a tracked pack in it, was computed again at any pack
 # edit, though the parts read only its test and tests keys. With the pack committed in main, an edit of tunables.poll
 # (not committed: main's diff shows it) keeps all three parts.

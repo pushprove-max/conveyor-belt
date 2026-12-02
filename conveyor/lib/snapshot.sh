@@ -278,7 +278,8 @@
 #   one ask, TADEBUGMAX; limit, the seconds each may run, TADEBUGLIMIT; places, the test actions that run at once,
 #   TAMAX; each null in a shell that has not sourced its file).
 # tests: each test file's figures, the test settings of the pack and the totals of the card test steps
-#   (lib/testfiles.sh testspart() says what it holds); null when the pack cannot be read.
+#   (lib/testfiles.sh testspart() says what it holds), and settings.survey, the test-speed survey's setting, last
+#   filing and next date (lib/survey.sh surveystate()); null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
 #   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
@@ -1878,6 +1879,9 @@ snapshot() (
   # figures, settings and totals (testspart(), lib/testfiles.sh), null when the pack cannot be read. It and testMap are
   # kept while their inputs are unchanged (snappart()).
   snappart tests "$SK_TESTS" "$d/tests" testspart "$since" 2>/dev/null && [ -s "$d/tests" ] || echo null > "$d/tests"
+  # Its settings.survey (surveystate(), lib/survey.sh) is read on each build, not kept with the part: its next date
+  # moves with the clock and survey.json, which the part's key does not name. null when it cannot be read.
+  svy=$(surveystate 2>/dev/null) && [ -n "$svy" ] || svy=null
   # testMap: the Test map part (mapboard(), lib/testmap.sh).
   snappart testmap "$SK_MAP" "$d/testmap" mapboard "$MAIN" 2>/dev/null && [ -s "$d/testmap" ] || echo null > "$d/testmap"
   snappart serena "$(serenakey)" "$d/serena" serenastatus 2>/dev/null && [ -s "$d/serena" ] || echo null > "$d/serena"
@@ -1895,10 +1899,10 @@ snapshot() (
     bk=$(. "$HERE/bench/swe.sh" && swe_solokey "$(swe_solomodel)") || bk=''
     jq -c --arg bk "$bk" "$bf"' | if $bk == "" then . else .soloKey = $bk end' "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
   fi
-  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
+  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
     --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .reviewerRates = $rr[0] | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]
     | .cost.replay = ($rp[0] // null | if . == null then null else del(.calls) end)
-    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null), debug: {max: $tdx, limit: $tdl, places: $tam}} | .tests = $tp[0] | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
+    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null), debug: {max: $tdx, limit: $tdl, places: $tam}} | .tests = ($tp[0] | if . == null then null else .settings.survey = $svy end) | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
     if $mv == null then . else (.queue.order, .queue.holding, .queue.waiting) |= (if . == null then null else map(since) end) | .open.held |= map(since) end
     | .cost.unpriced |= (group_by(.time) | reverse | map(.[]))' "$d/out" > "$d/full" || exit 1
   # The lists whole go to HISTORY, by a file of their own beside it and one rename, so a reader never sees half of one;

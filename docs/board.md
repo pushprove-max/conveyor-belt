@@ -1744,7 +1744,7 @@ test that still covers each case of the file. Each file of an action on many fil
 its own answer. At most 3 test actions run at once. The others wait as queued and start in the order asked. Stop
 takes a queued one off before it starts.
 
-The Test settings panel, on the Tests tab after the Tests panel, has four sections. Each section says once where its
+The Test settings panel, on the Tests tab after the Tests panel, has five sections. Each section says once where its
 settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
@@ -1752,6 +1752,10 @@ settings are saved:
 - **Test limits**: the files slow on purpose, and "Take a file off card runs" when the pack has it. They are saved in
   the pack file.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).
+- **Test-speed survey**: Off, Weekly or Monthly, and the survey hour, 00 to 23 on the build machine's clock, saved in
+  the pack file as `test.survey` and `test.surveyHour`. The survey is off by default: pick Weekly or Monthly and
+  Save to turn it on. A line shows the last survey issue filed and the day the next one is due, or "Off: no survey is
+  filed" (`conveyor/README.md`, The test-speed survey).
 - **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
   Each is in a box of its own (`conveyor/README.md`, Test actions).

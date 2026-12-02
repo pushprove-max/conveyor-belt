@@ -4,7 +4,7 @@
 // on the Rules tab, and the heading names it ("Tests: sample").
 // The page, top to bottom (#73, #74, #178): the Test map part, the figures, the table with its search and filters, Test edits by cards (#76),
 // Removed by Optimize, the bar of the files selected and Recent actions. Its settings (#1088) are a panel of their own
-// on the tab, Test settings: Test actions (the Tests model), Test limits and Auto-file. Each section says once where
+// on the tab, Test settings: Test actions (the Tests model), Test limits, Test-speed survey and Auto-file. Each says once where
 // its rows save. One state S draws both panels; each panel has its own note, which says what its own controls did.
 // The figures: Timed files, files slower than usual, files that wait more than they work (their
 // last run took more than twice its CPU time on the clock: WAITS), and the card test steps of the 7 days: their slot
@@ -205,6 +205,7 @@
     const s = settings();
     if (key === 'slowIssues') return s.slowIssues === true ? 'true' : 'false';
     if (key === 'historyStart') return typeof s.historyStart === 'string' ? s.historyStart : '';
+    if (key === 'survey' || key === 'surveyHour') { const v = obj(s.survey) || {}; return String((key === 'survey' ? v.on : v.hour) ?? ''); }
     // Auto-file: rules-on (the switch), guard:<guard>, rule:<setting>:<rule name>.
     const said = (v) => (v === undefined || v === null ? '' : String(v));
     if (key === 'rules-on') return rules().on === true ? 'true' : 'false';

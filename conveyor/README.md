@@ -2151,7 +2151,9 @@ only on its own schedule.
 The settings, in the pack's `test`:
 
 - `survey`: `"weekly"` or `"monthly"` files the survey; `true` is the same as `"monthly"`. Unset or `false`, no
-  survey issue is filed: the survey is off until you set it.
+  survey issue is filed: the survey is off by default. Turn it on in the Board's Test settings, Test-speed survey
+  (which also shows the last survey filed and the next due date), or with `conveyor.sh test-settings survey weekly`
+  or `monthly`.
 - `surveyHour`: the hour, local time, 0 to 23 (default `3`: from 03:00 to 03:59), in which the issue is filed and
   the only hour in which its card is picked. The loop looks once a minute; one that is not running at any time in
   that hour of the Monday or the 1st files none that week or month.
