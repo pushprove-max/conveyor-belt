@@ -502,9 +502,10 @@ tn_settings() {
 TN_ZSHBUILTINS='autoload bindkey emulate noglob nocorrect print rehash setopt unsetopt where whence which zmodload zstyle'
 # A zsh line read from left to right into TN: quoted or escaped text is one word (`echo 'a; b'` and `echo \"; b` keep
 # their quotes' meaning), its quotes go and each ; & | ( ) < > or space in it becomes _. A redirect and its word go
-# (`>>/dev/null uname` runs uname). q is the open quote (' " or $ for $'...'); r is 1 before a redirect's word, 2 in it.
+# (`>>/dev/null uname` runs uname), and so does its fd number (`2>/dev/null uname`). q is the open quote (' " or $ for
+# $'...'); r is 1 before a redirect's word, 2 in it; s is where the word in o starts while it has only unquoted digits.
 tn_zshwords() { # <line>
-  local l=$1 ch q='' r=0 i=0 j n=${#1} o=''
+  local l=$1 ch q='' r=0 s=0 i=0 j n=${#1} o=''
   while ((i < n)); do
     ch=${l:i:1}; ((++i))
     if [ -n "$q" ]; then
@@ -519,19 +520,21 @@ tn_zshwords() { # <line>
       j=$((i - 1))
       while [[ ${l:i:1} == [\<\>\&\|] ]]; do ((++i)); done
       [[ ${l:j:i-j} != '<<' || ${l:i:1} != - ]] || ((++i))
-      o+=' ' r=1; continue
+      ((s < 0)) || o=${o:0:s}
+      o+=' ' r=1 s=-1; continue
     elif [[ $ch == [[:space:]] ]]; then
       ((r != 1)) || continue
-      r=0 o+=' '; continue
+      r=0 o+=' ' s=${#o}; continue
     elif [[ $ch == [\;\&\|\(\)] ]]; then
-      r=0 o+=$ch; continue
+      r=0 o+=$ch s=${#o}; continue
     else
       ((r == 0)) || { r=2; continue; }
+      [[ $ch == [0-9] ]] || s=-1
       o+=$ch; continue
     fi
     ((r == 0)) || { r=2; continue; }
     [[ $ch != [\;\&\|\(\)\<\>[:space:]] ]] || ch=_
-    o+=$ch
+    o+=$ch s=-1
   done
   TN=$o
 }

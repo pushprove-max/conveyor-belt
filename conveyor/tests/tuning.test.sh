@@ -211,7 +211,7 @@ t_tuningbare() {
 # 256 taken as fine), a macOS trade-off (App Nap, Developer Mode, sleep on power) checked by default, the Linux checks
 # run on macOS (the fixture is the one where each Linux check finds a change, so one that runs shows as an item), a zsh
 # startup line counted that starts no process (a comment, $(( )), a builtin, an array value, a file only a terminal
-# reads), a program started directly (`uname > /dev/null`, `>/dev/null uname`, `>>/dev/null uname`, or after an escaped
+# reads), a program started directly (`uname > /dev/null`, `>/dev/null uname`, `>>/dev/null uname`, `2>/dev/null uname` (the fd number taken as the command), or after an escaped
 # quote: `echo \"; uname; echo \"`) not counted, or a startup file (.zlogin) left out, a work folder left out, Bash 5 taken from the wrong place on PATH, a terminal app not in Developer Tools taken as on, a git
 # step that breaks on a checkout path with a space, and a file written by the scan.
 t_tuningmacos() {
@@ -220,7 +220,7 @@ t_tuningmacos() {
   F_OS=Darwin F_CARDS=$T/$CASE/cards
   tnput "$h/.zshenv" $'eval "$(/opt/homebrew/bin/brew shellenv)"\n# x=$(date)\nn=$((1 + 2))\npath=(/opt/x/bin $path)\nsetopt no_beep'
   tnput "$h/.zprofile" $'export A=`hostname`\nexport B=$(uname)'
-  tnput "$h/.zlogin" $'echo hi\nuname > /dev/null\n>/dev/null uname\n>>/dev/null uname\necho \\"; uname; echo \\"'
+  tnput "$h/.zlogin" $'echo hi\nuname > /dev/null\n>/dev/null uname\n>>/dev/null uname\n2>/dev/null uname\necho \\"; uname; echo \\"'
   tnput "$h/.zshrc" 'x=$(date)'
   F_NOFILE=256 F_MISSING=rg F_APPSLEEP='' F_DEVTOOLS=none F_ACSLEEP=1 F_ENV+=(__CFBundleIdentifier=com.example.term)
   F_BASHES=$'/bin/bash\t3\n/usr/local/bin/bash\t3\n/opt/homebrew/bin/bash\t5\n/x/bin/bash\t5'
@@ -238,7 +238,7 @@ t_tuningmacos() {
     and (.items[] | select(.id == "macos-ac-sleep") | .badges == ["needs sudo"])' 'the badges must be the ones of each change'
   TN_MAIN=$m TN_CARDS=$T/$CASE/cards tnhas '$ENV.TN_MAIN as $main | $ENV.TN_CARDS as $cards
     | [.items[] | {key: .id, value: .}] | from_entries
-    | (.["macos-zsh-startup"] | .metric == "7 lines" and .severity == "medium" and (.found | contains(": ~/.zshenv (1), ~/.zprofile (2), ~/.zlogin (4).")
+    | (.["macos-zsh-startup"] | .metric == "8 lines" and .severity == "medium" and (.found | contains(": ~/.zshenv (1), ~/.zprofile (2), ~/.zlogin (5).")
         and (contains("zshrc") | not)))
     and (.["macos-developer-mode"].found | startswith("com.example.term is not turned on"))
     and (.["macos-spotlight"].found | endswith(": \($main), \($cards)."))
