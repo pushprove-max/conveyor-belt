@@ -678,7 +678,8 @@ nochange() { # <card> <issue> <worktree> <brief>
   t=$(reviewed "$wt" "$4$ev"$'\n\n# The session changed nothing and ended its reply with this line\n'"$said" "$ins") \
     || { ncblock "$c" "$n" "$wt" "review of the session's ${said%%:*} line: $t" "$kept"; return; }
   res=$(verdict "$wt.review")
-  record "$c" "$n" review "$res" "$(grep -Ev "$UNRECORDED" "$wt.review" | jq -cRs --arg res "$res" --argjson t "$t" --argjson k "$(counts "$wt.review")" 'sub("\n+$"; "") as $r | $t + {reason:$r,counts:$k} + (if $res == "NO-GO" then {tail: $r} else {} end)')"
+  # The review line carries its bookSec (bookstamp(), lib/records.sh), as reviewlines() (lib/card.sh) writes it for a change's review.
+  record "$c" "$n" review "$res" "$(bookstamp "$(grep -Ev "$UNRECORDED" "$wt.review" | jq -cRs --arg res "$res" --argjson t "$t" --argjson k "$(counts "$wt.review")" 'sub("\n+$"; "") as $r | $t + {reason:$r,counts:$k} + (if $res == "NO-GO" then {tail: $r} else {} end)')")"
   case $res in
     GO) ;;
     NO-GO) t="main does not do what the issue asks"
