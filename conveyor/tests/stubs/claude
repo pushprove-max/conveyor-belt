@@ -30,9 +30,7 @@ STUB_BRIEF=$STUB/session-brief.$$; cat > "$STUB_BRIEF"
 # The one-word check (startcheck(), routecall()) has no tools too, but runs as a session, so a case sets its login in
 # $STUB/build. askmodel() sends the same prompt for doctor's askcheck(), but always with an --effort, which that check never gives.
 case " $* " in *" --tools  "*) { [ "$(cat "$STUB_BRIEF")" = "Reply with the one word OK." ] && [[ " $* " != *" --effort "* ]]; } || {
-  mv "$STUB_BRIEF" "$STUB/ask-brief"; printf 'memory:%s %s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-unset}" "$*" >> "$STUB/ask-args"
-# The one-word check (startcheck(), routecall()) has no tools too, but runs as a session, so a case sets its login in $STUB/build.
-case " $* " in *" --tools  "*) [ "$(cat "$STUB_BRIEF")" = "Reply with the one word OK." ] || { mv "$STUB_BRIEF" "$STUB/ask-brief"; printf -v q '%q ' "$@"; printf 'memory:%s %s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-unset}" "${q% }" >> "$STUB/ask-args"
+  mv "$STUB_BRIEF" "$STUB/ask-brief"; printf -v q '%q ' "$@"; printf 'memory:%s %s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-unset}" "${q% }" >> "$STUB/ask-args"
   [ ! -f "$STUB/claude-delay" ] || sleep "$(cat "$STUB/claude-delay")"
   a=$(cat "$STUB/claude-answer" 2>/dev/null || echo OK)
   if [ $fmt = text ]; then printf '%s\n' "$a"
