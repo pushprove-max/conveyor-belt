@@ -266,6 +266,29 @@ test('Rules views: Set up later with Rules hidden in Customize shows Presets and
   assert.equal(w.document.activeElement, head, `the focus is on ${w.document.activeElement.id || w.document.activeElement.className}`);
 });
 
+// Bug: a tile or a view button whose panel is hidden in Customize showed an empty view and said nothing (Active preset
+// with Presets hidden; each group tile with Rules hidden). The bar must say the panel is hidden and where to show it.
+const notes = (w) => Array.from(bar(w).querySelectorAll('.rules-subnav-note'), (p) => p.textContent);
+test('Rules views: Active preset with Presets hidden in Customize says Presets is not on the page', () => {
+  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules-presets'] } } }) } });
+  deliver(w, studio());
+  assert.deepEqual(notes(w), [], 'the Rules view shows its panel: no note');
+  act(bar(w), 'rules-tile-preset').click();
+  assert.equal(view(w), 'presets');
+  assert.deepEqual(notes(w), ['Presets is not on the page. Use Customize to show it again.']);
+  viewBtn(w, 'prices').click();
+  assert.deepEqual(notes(w), [], 'a view whose panel shows has no note');
+});
+test('Rules views: each group tile with Rules hidden in Customize says Rules is not on the page', () => {
+  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules'] } } }) } });
+  deliver(w, studio());
+  for (const k of ['belt', 'models', 'landing', 'spend']) {
+    viewBtn(w, 'prices').click();
+    act(bar(w), `rules-tile-${k}`).click();
+    assert.deepEqual([view(w), notes(w)], ['rules', ['Rules is not on the page. Use Customize to show it again.']], `the ${k} tile`);
+  }
+});
+
 // Bug: text in the bar under 4.5:1 on its own ground in either theme: the bar, a count, the picked view, the search's
 // prompt and the preset pill (Preset: or No preset). Its colours are read from app.css as the browser would apply
 // them (no layout is needed to read a colour); a rule that sets no colour or ground takes the one named beside it.

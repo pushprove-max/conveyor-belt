@@ -748,7 +748,8 @@ projects, the bar is not shown, and the tab shows all its panels with the projec
 Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
 **Landing & push** and **Spend & limits**. Each tile shows a value in force: the preset and how many rules differ from
 it, the cards at once, the Builder model, where landed cards go, and the weekly limit pause. Click **Active preset** to
-show the Presets view. Click another tile to show the Rules view at that group.
+show the Presets view. Click another tile to show the Rules view at that group. When the panel of a view is hidden in
+**Customize**, a line under the bar says so and tells you to use **Customize** to show it again.
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**. While that change has an **Undo**, the same line also shows in a bar at the
