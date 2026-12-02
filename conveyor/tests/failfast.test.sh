@@ -36,13 +36,20 @@ ffcard() {
   # The release's command names no file (a glob): a file a suite command names is its runner, on no card's list.
   tune '.test.fileCommand = "bash" | .test.full = "for f in *.test.sh; do echo \"== $f\"; bash \"$f\" || { r=1; [ \"${CONVEYOR_TEST_FAILFAST:-}\" != 1 ] || exit 1; }; done; exit ${r:-0}"'
 }
-# The card's Test step, tests() as card() calls it ([the pack's field]: test.full is the release's run), with the
-# engine as serve.sh loads it. Exits as the step; testfails()'s reading of its last run is in $T/$CASE/fails.
-ffrun() { # [test.full]
-  local w=$T/$CASE/wt
+# ffin: <code> [<arg>...] run in a shell with the engine as serve.sh loads it (the args are its "$@"), its output in
+# $T/$CASE/out. Exits as the code does, or 99 when the engine did not load.
+ffin() {
+  local code=$1; shift
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" && names || exit 99
-    tests "$w" "$@"; rc=$?; testfails "$w.test" "$rc" > "$T/$CASE/fails"; exit $rc ) > "$T/$CASE/out" 2>&1
+    eval "$code" ) > "$T/$CASE/out" 2>&1
+}
+# The card's Test step, tests() as card() calls it ([the pack's field]: test.full is the release's run). Exits as the
+# step; testfails()'s reading of its last run is in $T/$CASE/fails.
+ffrun() { # [test.full]
+  local w=$T/$CASE/wt
+  # shellcheck disable=SC2016 # expanded in ffin's shell
+  ffin 'tests "$w" "$@"; rc=$?; testfails "$w.test" "$rc" > "$T/$CASE/fails"; exit $rc' "$@"
 }
 
 # Bug it catches (#1616): a card's Test step went on after its first failed case, and waited for every other selected
@@ -80,6 +87,29 @@ t_failfastoff() {
   [ -e "$T/$CASE/late" ] || fail "with the rule off, the step did not run b.test.sh's later case: $(cat "$w.test")"
   [ "$(jq -c '[.notRun, (.files | map(.file))]' "$T/$CASE/fails")" = '[null,["a.test.sh"]]' ] \
     || fail "with the rule off, the step's result names a file not run, or not a.test.sh alone as failed: $(cat "$T/$CASE/fails")"
+}
+
+# Bug it catches (#2552): a card whose own new test failed in its Test step, with the rule on, ended "without a
+# result in its test step" (its process exited 1) and blocked, with no fix round. The card's run of its two new
+# files, a.test.sh failing at once and b.test.sh stopped there, through the step's real caller, cardlanding()
+# (lib/cardland.sh) on card()'s variables, as card() calls it: the step goes to a fix round (go next, cardfailed()),
+# the fix session's prompt names a.test.sh's case first, and the test line keeps b.test.sh as not run, with no block.
+# Stand-ins: settle() (the card's wait for its landing turn: it has the turn), redbrief(), the session and its check;
+# the Test step's hand-off to the fix session is under test, not the session.
+t_failfastfixround() {
+  local w=$T/$CASE/wt ffprompt=$T/$CASE/fixprompt # ffprompt: a name the engine sets nowhere (tests() sets its own p)
+  ffcard
+  # shellcheck disable=SC2016 # expanded in ffin's shell
+  ffin 'c=c7 n=7 wt=$w sprompt="Build the issue." issue="{\"number\": 7}" br=x mates=() own="" tfix="" tmain="" repaired="" voids=0 \
+      MUTLINE="[]" MUTWHY="" away="" caught="" lintfixed="" fixed=0 docpass="" trc="" tmut="" kept="" parsecheck=""
+    settle() { return 0; }; redbrief() { :; }
+    session() { printf "%s" "$2" > "$ffprompt"; echo "{}"; }; checked() { :; }
+    go=end; cardlanding; echo "go=$go"'
+  [ "$(tail -n 1 "$T/$CASE/out")" = go=next ] \
+    || fail "cardlanding() on the card's failed run of its new a.test.sh, stopped at that first failure, did not go to a fix round: $(tail -n 20 "$T/$CASE/out")"
+  grep -qF -- '- a.test.sh: FAIL [first]: broken' "$ffprompt" 2>/dev/null || fail "the fix session was not told a.test.sh's case first failed: $(cat "$ffprompt" 2>&1)"
+  [ "$(st 'select(.step == "test") | [.result, .failures.notRun] | tojson')" = '["fail",["b.test.sh"]]' ] && [ -z "$(st 'select(.step == "blocked") | .reason')" ] \
+    || fail "the card's test line is not one failure with b.test.sh not run, or the card blocked: $(st '"\(.step) \(.result) \(.reason)"')"
 }
 
 # Bug it catches: a main-red fix card's run stopped at its first failure, another entry's case, before its other
