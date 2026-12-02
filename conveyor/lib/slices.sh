@@ -42,7 +42,7 @@
 # is closed or landed, push on or off (or, when they could not be attached, once each slice has a card that landed or closed it as done). A slice that cannot be filed holds and withdraws the
 # others filed or kept (splitback()), and the issue is built whole, unless it was sent to GitHub and no open issue shows it (GitHub
 # may still save it), so the card is blocked (splitfile()). So is an issue with a slice open that an earlier card of it filed
-# for its grown change (growopen()), or whose open follow-ups cannot be read: nothing is filed, as a slice of this
+# for its grown change (growopen(), one you opened), or whose open follow-ups cannot be read: nothing is filed, as a slice of this
 # split could build that slice's work a second time.
 SPLIT_TIMEOUT=300 SPLIT_FILE=6000 SPLIT_FILES=10
 # The blocked cards of an issue (given back by `retry`) at which splitcheck() asks the judge again, whatever the hash
@@ -214,10 +214,11 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   [ -n "$res" ] || [ "$(jq -r '.rules.splitissues' <<<"$c" 2>/dev/null)" != false ] || sf=splitcards # Cards with no GitHub issue: Split parts On
   # On, a split is filed; one that cannot be filed is recorded as a split not filed, and the issue is built whole (the
   # card is blocked when a slice it filed may stay open). Not while a slice that an earlier card filed for its grown
-  # change is open (growopen()): a slice of this split could build its work twice. A plan this card was to finish is
-  # then ended (splitend()). Bugs: a second copy of an open grown slice; the plan's slices queued beside the issue.
+  # change is open (growopen(); one you opened, own, as for its other readers): a slice of this split could build its
+  # work twice. A plan this card was to finish is then ended (splitend()). Bugs: a second copy of an open grown slice;
+  # the plan's slices queued beside the issue; an issue someone else opened with a slice's note stopped the split.
   if [ "$rule" = on ] && [ "$(jq -r .verdict <<<"$split")" = split ]; then
-    if ! x=$(growopen "$2"); then x="the open follow-ups of #$2 could not be read"
+    if ! x=$(growopen "$2") || ! x=$(jq -ce 'map(select(.own))' <<<"$x"); then x="the open follow-ups of #$2 could not be read"
     elif [ "$x" != '[]' ]; then x="$(jq -r 'map("#\(.n)") | join(", ")' <<<"$x"), slices that earlier cards filed for its grown changes, are still open"
     else x=''; fi
     if [ -n "$x" ]; then
@@ -635,7 +636,7 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
 # (owner edits count; blank lines skipped), else its grown line's, else slice i of the k card by planned at its filing's
 # start (growcheck()). by: the card its slice line names ("Conveyor card <card>" after "slice <i> of <k>.", whatever
 # words the owner put after it), else null. own: true when the owner or a login of the pack's owners list opened it, as
-# for the engine's slices (openedby(), lib/paths.sh): growresume(), growprior() and growleft() take no other. Bugs: an
+# for the engine's slices (openedby(), lib/paths.sh): splitcheck(), growresume(), growprior() and growleft() take no other. Bugs: an
 # owner's edit hid an open slice, so it was filed again; a blank line or a renamed heading hid its files; a reworded
 # note left a real replacement unheld, also with its heading renamed; an issue anyone else opened with a slice's note
 # took its hold, blocked the card or was closed as a slice. Fails when the open issues or the records cannot be read.

@@ -924,7 +924,7 @@ cannot change them here: they are set in the `lint` field of `.conveyor/project.
 the Judge would split a large issue into, and builds the issue whole. The tab says "shadow: the verdict is recorded,
 and the issue is built whole". On files the slices as follow-ups and as sub-issues of the issue, and holds the issue
 as their umbrella until all its slices are closed. On files no slice, and builds the issue whole, when a slice of
-the issue's grown change is still open or when it cannot read the open follow-ups of the issue. Off checks no issue ([Split large issues](configuration.md#split-large-issues)).
+the issue's grown change that you opened is still open or when it cannot read the open follow-ups of the issue. Off checks no issue ([Split large issues](configuration.md#split-large-issues)).
 
 Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
 named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an

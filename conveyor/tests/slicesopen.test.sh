@@ -27,6 +27,15 @@ t_slicesopengrown() {
   [ "$(splitwhy)" = '["split",null,"two parts; #100101, slices that earlier cards filed for its grown changes, are still open, so no slice is filed and the issue is built whole"]' ] \
     || fail "the split line of splitcheck c1-7 7, with #100101 open, does not say why no slice was filed: $(cat "$ST/cards.jsonl")"
 }
+# An outside author opened #100101 with the note and file heading of a grown slice of #7. Bug caught (review): growopen()
+# found it, and splitcheck() took any issue it found as a real slice, so an outside issue stopped the split and the
+# issue was built whole. The split files its slices and ends the card (exit 1, a closed line naming them).
+t_slicesopenforged() {
+  splitopen 'jq -c "if .number == 100101 then . + {authorAssociation: \"NONE\", author: {login: \"someone\"}} else . end" "$STUB/filed" > "$STUB/filed.new" && mv "$STUB/filed.new" "$STUB/filed" || exit 8; '
+  [ "$RC" = 1 ] && [ "$(jq -s length "$STUB/filed")" = 3 ] && [ "$(st 'select(.step == "split") | .split.filed | length')" = 2 ] \
+    && [ "$(st 'select(.card == "c1-7" and .step == "closed") | .followups | length')" = 2 ] \
+    || fail "splitcheck c1-7 7, with only #100101 open (opened by an outside author, with a slice's note: $(jq -r 'select(.number == 100101) | .body | split("\n")[0]' "$STUB/filed")), did not file its two slices (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
 # GitHub's list of open issues fails: the open grown slices are not known, so nothing is filed. Bug caught: with them
 # unknown, the split filed its slices anyway.
 t_slicesopenunread() {
