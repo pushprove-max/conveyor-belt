@@ -3,7 +3,7 @@
 // why beside it, and the Proxy checks filter. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of
 // TESTS, with the Tests model and the actions).
 import assert from 'node:assert/strict';
-import { boot, deliver, cases, TA } from './dashboard-view.helpers.mjs';
+import { boot, cssAt, deliver, cases, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, snap, tp, rowOf } = TA;
@@ -30,4 +30,33 @@ test('Tests proxy: the Proxy checks chip names the lines and their why, and the 
     ['Line 12 runs another test file or the suite runner: why: only a whole run shows its exit status', 'Line 40 polls a real process: no comment says why']);
   chip.click();
   assert.deepEqual(Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file).sort(), [E2E, X].sort(), 'the Proxy checks filter shows the marked files alone');
+});
+
+// Bug it catches (#2637): each proxy line's why was a nowrap span in a flex row that did not wrap, so a row with
+// proxy lines made the Status cell one line as long as all its whys together, and the Tests table ran 3,400 to 12,000+
+// px wide at 1440px with its Status text cut at the panel's edge; the Proxy checks chip, nowrap too, listed all 37 line
+// numbers of a real file as one line of about 940px. jsdom lays nothing out, so the case reads what sets the cell's
+// least width: the chips of a row wrap, and no text in the cell is a run that cannot break longer than 40 characters
+// (about 270px at 12px), neither a nowrap text nor a word with no overflow-wrap.
+test('Tests proxy: at 1440px no text in the Status cell of a 37-line proxy row is too long to wrap', () => {
+  const d = snap();
+  const files = d.panels.tests.data.tests.files, of = (f) => files.find((x) => x.file === f);
+  const long = 'conveyor/tests/a-very-long-test-file-name-with-no-space-in-it.test.sh';
+  of(E2E).proxy = Array.from({ length: 37 }, (_, i) => ({ line: 100 + i * 7, kind: i % 2 ? 'polls' : 'runs', text: `bash ${long}`, why: `only a whole run of ${long} shows its exit status` }));
+  const w = boot({ tab: 'tests', width: 1440 });
+  deliver(w, d);
+  const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
+  const css = (el) => w.getComputedStyle(el);
+  const chip = rowOf(w, E2E).querySelector('.tests-proxy'), cell = chip.closest('td');
+  assert.equal(css(chip.parentElement).flexWrap, 'wrap', 'the Status chips of a row wrap to the next line, not past the panel');
+  assert.equal(rowOf(w, E2E).querySelectorAll('.tests-proxy-why').length, 37, 'each proxy line has its why');
+  const MAX = 40;
+  for (const el of [cell, ...cell.querySelectorAll('*')]) {
+    const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
+    if (!own) continue;
+    const s = css(el), runs = /^(nowrap|pre)$/.test(s.whiteSpace) ? [own]
+      : (/^(anywhere|break-word)$/.test(s.overflowWrap) ? [] : own.split(/\s+/));
+    const over = runs.find((r) => r.length > MAX);
+    assert.equal(over, undefined, `<${el.tagName.toLowerCase()} class="${el.className}"> has a run of ${over?.length} characters that cannot wrap: "${over}"`);
+  }
 });
