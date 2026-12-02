@@ -71,6 +71,51 @@ t_restartrelease() {
   grep -qF 'beta (a release run is under way)' "$T/$CASE/run.out" && ! grep -q alpha "$T/$CASE/run.out" || fail "the wait did not name beta alone, for its release run: $(cat "$T/$CASE/run.out")"
   [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "with the release run ended the service was not restarted once ($(kick)): $(cat "$T/$CASE/kicks" 2>&1)"
 }
+# No card runs, and beta's release record is a red run (not marked) in the cards folder its state folder keeps, its
+# release lock free. markred(), run in mrrun, marks it restarted as beta's loop on an older pin does (relfixes(),
+# lib/fulltest.sh), with no hold of the machine's lock and before release-run prep takes the release lock.
+MRRED=''
+mrred() {
+  mrsetup 0 0
+  MRRED=$T/$CASE/conveyor-cards-beta/release/run.json
+  echo conveyor-cards-beta > "$B/conveyor/state/cards-folder" && mkdir -p "${MRRED%/*}" \
+    && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-01T00:00:00Z", state: "failed", ended: "2026-11-01T01:00:00Z", restarted: null}' > "$MRRED" \
+    || fail "beta's red release record"
+}
+MARKRED='markred() { jq -c ".restarted = \"2026-11-01T02:00:00Z\"" "$MRRED" > "$MRRED.new" && mv -f "$MRRED.new" "$MRRED"; }'
+# Bug it catches: a loop on an older pin marks its red run restarted, and starts release-run prep, with no hold of the
+# machine's lock, so it can mark after the go's last look; the restart then ended the loop before the run started, the
+# mark stayed, and no loop starts a marked run again. The mark is made here as the service restarts (onkick), after
+# every look of the real machinerestart(): the record must come out of the restart with its mark taken off.
+t_restartmarklost() {
+  mrred
+  mrrun "$MARKRED"'
+    onkick() { markred; }
+    machinerestart'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart with no card did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  jq -e '.state == "failed" and .restarted == null' "$MRRED" > /dev/null || fail "beta's red run, marked restarted as the restart ended its loop on an older pin, kept the mark no loop starts again: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: the mark taken off a run that its release-run prep had already taken up would let the next loop
+# start that run a second time. Here the mark is made and the release lock taken as the service restarts: the record
+# keeps its mark.
+t_restartmarkrun() {
+  mrred
+  mrrun "$MARKRED"'
+    onkick() { markred; exec 7>>"${MRRED%/*}/lock"; flock -n 7; }
+    machinerestart'
+  [ "$RC" = 0 ] || fail "machine-restart with no card failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.restarted == "2026-11-01T02:00:00Z"' "$MRRED" > /dev/null || fail "the mark of beta's red run was taken off while its release-run prep held the release lock: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: install-service's restart (servicego()) had the same gap: an older pin's loop marked after its look
+# for a release run, and the restart of the service left the mark. The mark is made by the restart that servicego()
+# runs, through the machine's lock as installservice() calls it.
+t_servicegomarklost() {
+  mrred
+  mrrun "$MARKRED"'
+    mlocked servicego markred'
+  [ "$RC" = 0 ] || fail "servicego with no release run under way failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.state == "failed" and .restarted == null' "$MRRED" > /dev/null || fail "beta's red run, marked restarted as install-service restarted the service, kept the mark no loop starts again: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: --now waited for the cards like the plain command, or left the marker of a restart that waits,
 # which then held every project's picks. With alpha's 2 cards running and a waiting restart's marker, --now restarts
 # the service once at once and removes the marker. While it restarts, the marker is its own going one, so the
