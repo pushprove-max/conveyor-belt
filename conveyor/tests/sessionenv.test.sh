@@ -432,6 +432,31 @@ t_warmtestfixlost() {
   warmrecok
 }
 
+# A warm-resumed fix (warmfix, helpers/warmfix.sh) whose own first answer reads <read> and writes <write> cache tokens;
+# prints the fix step line's [resumedFix, cacheFirst] from the card records, after warmrecok checks the line.
+warmfirst() { # <read> <write>
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"; jq -cn "{type: \"system\", subtype: \"init\", session_id: \"b1-2\"},
+    {type: \"assistant\", session_id: \"b1-2\", message: {model: \"m\", usage: {input_tokens: 10, cache_read_input_tokens: '"$1"', cache_creation_input_tokens: '"$2"', output_tokens: 5}}},
+    {type: \"result\", is_error: false, session_id: \"b1-2\", num_turns: 1, usage: {input_tokens: 10, cache_read_input_tokens: '"$1"', cache_creation_input_tokens: '"$2"', output_tokens: 5}}" > "$STUB/claude-usage"'
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
+  warmrecok
+  jq -c '[.resumedFix, .cacheFirst]' "$T/$CASE/fixrec"
+}
+# Issue 2596 (D2): a resumed fix's step line keeps its first turn's cache read and write (cacheFirst), so a resume that
+# hit the warm cache and one that wrote it again are told apart; resumedFix is true on both. Two warm fixes run, each in
+# its own folder: the case compares their two lines, which no single run can show.
+# Bug it catches: the resumed fix's line, or its record in the card records, lost cacheFirst (or check.jq refused it),
+# so a cache hit and a cache rewrite both read only resumedFix true.
+t_warmfixcachefirst() {
+  local hit miss case=$CASE
+  hit=$(CASE=$case/hit warmfirst 59000 500) || exit 1
+  miss=$(CASE=$case/miss warmfirst 0 59500) || exit 1
+  [ "$hit" = '[true,{"read":59000,"write":500}]' ] || fail "the resumed fix that read 59000 cache tokens and wrote 500 on its first turn recorded $hit"
+  [ "$miss" = '[true,{"read":0,"write":59500}]' ] || fail "the resumed fix that read 0 cache tokens and wrote 59500 on its first turn recorded $miss"
+  [ "$(jq -c '.[0]' <<<"$hit")" = "$(jq -c '.[0]' <<<"$miss")" ] && [ "$hit" != "$miss" ] \
+    || fail "the cache hit ($hit) and the cache rewrite ($miss) are not told apart by cacheFirst alone"
+}
+
 # Issue 2570 (D3): a review fix that resumes a warm session that did not compact is told only its delta (session1()'s
 # <5>: What the review will check, the attempts record, FIX with FIXBACK and FIXCLASS, the findings), not the card
 # prompt again; a fresh fix, a fix of a compacted session and the fresh try after a lost resume (fixlost()) are told
