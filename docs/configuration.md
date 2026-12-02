@@ -443,8 +443,9 @@ The check of a bug card on main's code runs at most `test.cardFiles` test files 
 more are linked, the files that failed most recently in a test step run first. The same setting caps a card's
 Test step. Of the more test files that `test.command` names for the change, the cap chooses at most `test.cardFiles`. Of a
 list that `test.command` narrows, it chooses at most 3 times `test.cardFiles`. Each time, it chooses the files that failed most
-recently first. Another rule can still run a file that the cap did not choose: a link, its last pass,
-`CONVEYOR_TEST_ALSO` or a case of it that failed in the last run. The card's own test files always run. The list's
+recently first. Another rule can still run a file that the cap of the narrowed list did not choose: a link, its last
+pass, a case of it that failed in the last run, or the cap of the more test files. A file that the cap of the
+narrowed list did not choose, and that no other rule runs, does not run. The card's own test files always run. The list's
 `left` counts the files that did not run.
 
 The run before a push and the test map can run one test file with `test.command` when the pack has no
