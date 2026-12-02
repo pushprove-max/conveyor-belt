@@ -75,6 +75,17 @@ through() {
 }
 check through 'a woken push block that clears wakes once that the push went through; one never woken wakes nothing' through
 
+# A woken block of one check, then on the next poll a block of another check that never woke (its fix card queued
+# while the loop runs, so needsYou false): when that push goes through, nothing wakes. Bug it catches: the new block
+# kept the woken flag of the block it replaced, or took it from that block's push: key still in $SEEN, so the clear
+# named a block the Foreman was never told of.
+replaced() {
+  snap replaced "$S1" 12 typecheck-web apps/web/a.test.ts:4; poll replaced 0 || return 1
+  snap replaced "$S2" 13 lint-web apps/web/b.test.ts:9 false 900 queued; ! poll replaced 1 || return 1
+  snap replaced; ! poll replaced 2
+}
+check replaced 'a push block that replaces a woken one, and never woke, wakes nothing when it clears' replaced
+
 # Issue 2061. Bug it catches: a push block whose fix card was in its build step woke the Foreman only when health read
 # the card as gone, so the wake told the owner to act; with the card read in flight, no wake named it at all. The
 # card in flight (needsYou false) is named with its step, asking for nothing, once a card: its next step wakes nothing.

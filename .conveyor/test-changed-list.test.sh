@@ -93,14 +93,20 @@ grep -qx 'TESTRUN kept=1' "$T/log/test-changed.log" || no "the one case kept of 
 got=$(listwith ctwo)
 [ "$got" = "conveyor/tests/c.test.sh " ] || no "main's change to t_ctwo did not list the file the card runs t_ctwo of: '$got'"
 ! grep -q 'TESTRUN kept' "$T/log/test-changed.log" 2>/dev/null || no "a file the list names was counted as kept: $(cat "$T/log/test-changed.log")"
-# The list keeps only an `off` line of c.test.sh (t_ctwo, kept off as flaky), so main's change to t_ctwo selects no case of it
+# The list keeps only the `ok` and `off` lines of c.test.sh (t_ctwo, kept off as flaky), the pair flakyoff()
+# (conveyor/lib/flaky.sh) writes for a file with no result before, so main's change to t_ctwo selects no case of it
 # and the loop does not start the file (runfiles() reads `ok` and `off` lines as kept). Bug it catches: the list counted
 # kept cases only of a file with a `pass` line, so t_ctwo, which the file's own run counted as kept, was left out of the
-# test record's kept count.
-printf 'off\tconveyor/tests/c.test.sh\tctwo\nmain\tconveyor/tests/c.test.sh\nfrom\t%s\n' "$FROM" > "$T/rerun"
+# test record's kept count; or the pair, not the `off` line alone, was read as no kept case.
+printf 'ok\tconveyor/tests/c.test.sh\tctwo\noff\tconveyor/tests/c.test.sh\tctwo\nmain\tconveyor/tests/c.test.sh\nfrom\t%s\n' "$FROM" > "$T/rerun"
 got=$(listwith ctwo)
-[ -z "$got" ] || no "with rerun list 'off c.test.sh ctwo', main's change to t_ctwo listed the file: '$got'"
+[ -z "$got" ] || no "with rerun list 'ok c.test.sh ctwo' and 'off c.test.sh ctwo', main's change to t_ctwo listed the file: '$got'"
 grep -qx 'TESTRUN kept=1' "$T/log/test-changed.log" \
-  || no "with rerun list 'off c.test.sh ctwo' and card case ctwo, the off case of the file left out was not logged as kept: $(cat "$T/log/test-changed.log" 2>&1)"
+  || no "with rerun list 'ok c.test.sh ctwo' and 'off c.test.sh ctwo' and card case ctwo, the off case of the file left out was not logged as kept: $(cat "$T/log/test-changed.log" 2>&1)"
+# An `ok` line alone is a case that passed in a run stopped part-way: main's change to it runs it again. Bug it
+# catches: an `ok` line read as an `off` one, so a change to a case that only passed once was never run.
+printf 'ok\tconveyor/tests/c.test.sh\tctwo\nmain\tconveyor/tests/c.test.sh\nfrom\t%s\n' "$FROM" > "$T/rerun"
+got=$(listwith ctwo)
+[ "$got" = "conveyor/tests/c.test.sh " ] || no "with rerun list 'ok c.test.sh ctwo' alone, main's change to t_ctwo did not list the file: '$got'"
 
 [ $fails = 0 ] && echo "ok - test-changed list" || exit 1

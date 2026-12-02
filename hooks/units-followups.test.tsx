@@ -83,6 +83,23 @@ test('with 7 follow-up cards to build next QUEUE shows 5 rows and how many more'
   ])
 })
 
+// Bug it catches: in a 24-column pane the overflow row ` +10 more follow-up cards` (25 columns) was wider than the pane.
+test('in a 24-column pane the row of how many more follow-up cards wraps at its words', () => {
+  const cards = Array.from({ length: 15 }, (_, i) => fu(`n${i + 1}`, `[P2] x.sh:${i + 1} Finding ${i + 1}.`))
+  const l = pane(snapshot({ queue: { next: [], cards } }), 24)
+  const at = l.findIndex(x => x.startsWith(' +10'))
+  expect(l.slice(at, at + 2)).toEqual([' +10 more follow-up', '   cards'])
+  expect(l.filter(x => cols(x) > 24)).toEqual([])
+})
+
+// Bug it catches (#2004 review): `conveyor.sh snapshot` puts only the first ten queued issues in queue.next and the
+// whole pick order in queue.order, so a count read from queue.next alone stopped at ten follow-up issues.
+test('the follow-ups figure counts every queued follow-up issue of queue.order, not only the ten of queue.next', () => {
+  const issues = Array.from({ length: 12 }, (_, i) => ({ issue: 100 + i, title: `Follow-up ${i}`, priority: 'P2', followup: true }))
+  const l = lines(snapshot({ queue: { next: issues.slice(0, 10), order: issues } }), 160)
+  expect(l.find(x => x.startsWith('weekly limit'))?.match(/follow-ups \d+/)?.[0]).toBe('follow-ups 12')
+})
+
 // Bug it catches: in a narrow view the figures were cut, or spread() dropped them whole beside the weekly limit.
 test('in a narrow view the follow-ups figures go on a line of their own under the head, every figure whole', () => {
   const w = 50, l = lines(snapshot(FU), w)

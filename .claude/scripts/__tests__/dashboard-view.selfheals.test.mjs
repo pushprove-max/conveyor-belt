@@ -170,14 +170,20 @@ test('Self-heals: the sort line says when the sort ran, and a finding and a reas
 test('Self-heals: a finding that quotes two places keeps the second in its title, after the summary', () => {
   const two = 'R2 [P2] `conveyor/lib/a.sh:575, conveyor/tests/b.test.sh:116, conveyor/lib/a.sh:600`: the batch lands a card untested - How: `conveyor/lib/a.sh:575, conveyor/tests/b.test.sh:116` both skip the test - Raised on #12';
   const { w } = open({ entries: [entry('h0000000000c1', { time: iso(T0 - DAY), area: 'area:board', effect: 'self-heals', why: 'w', finding: two })],
+    docs: { areas: [], entries: [entry('d0000000000c3', { time: iso(T0 - DAY), area: 'area:docs', effect: 'docs drift', why: 'w', finding: two })] },
     dropped: [entry('h0000000000c2', { time: iso(T0 - 9 * DAY), area: 'area:board', effect: 'self-heals', why: 'w', finding: two, dropped: { time: iso(T0 - DAY), why: 'expired' } })] });
   const want = 'the batch lands a card untested (also at conveyor/tests/b.test.sh:116, conveyor/lib/a.sh:600)';
-  const title = (sel, what) => {
+  // Each title but the row's (a button, where a link would also open the row) links each restored place to its line.
+  // Bug it catches: a title that showed the restored places as code with no link to them.
+  const title = (sel, what, links = true) => {
     assert.equal(q(w, sel).textContent.trim(), want, `${what} of: ${two}`);
     assert.deepEqual(qa(w, `${sel} code.why-code`).map((c) => c.textContent), ['conveyor/tests/b.test.sh:116', 'conveyor/lib/a.sh:600'], `${what}'s code spans of: ${two}`);
+    assert.deepEqual(qa(w, `${sel} a`).map((a) => a.href), links ? [`${REPO}/blob/HEAD/conveyor/tests/b.test.sh#L116`, `${REPO}/blob/HEAD/conveyor/lib/a.sh#L600`] : [],
+      `${what}'s links of: ${two}`);
   };
   const row = '.sh-row[data-key="sample:h0000000000c1"]';
-  title(`${row} .sh-row-title`, 'the row title');
+  title(`${row} .sh-row-title`, 'the row title', false);
+  title('.sh-docs .sh-doc .sh-row-title', "a Docs entry's title");
   assert.equal(q(w, `${row} .sh-at`).textContent, 'conveyor/lib/a.sh:575', `the row's place of: ${two}`);
   q(w, `${row} .sh-row-title`).click();
   title('.sh-detail .sh-detail-title', 'the detail title');

@@ -525,8 +525,8 @@ rrheld() {
 # first block, so it does not read as a new one (issue 1683). The error is the reason's lines that say where the hook's
 # tests failed (lib/push.sh failat()), else the whole reason less the push's time limit, which push.sh sets by the
 # machine's load. $FD/conveyor-pushblock-<repo>.json holds the first block since the last push that went through
-# ({check, error, sha, name, since, woken}); a block with another check or error takes its place. woken is set once a
-# push: line of the record has a wake text or is in $SEEN, and it stays set until the push goes through: a poll while
+# ({check, error, sha, name, since, woken}); a block with another check or error takes its place, and does not keep its woken. woken is set once a
+# push: line of the record has a wake text or its push:<sha> key is in $SEEN, and it stays set until the push goes through: a poll while
 # the fix card is queued or landed (needsYou false) has no push: line, so $SEEN alone forgets the wake. A snapshot with no push failing
 # removes the file, and, when it is woken, adds one problem: the push went through. Called by watch-conveyor.sh
 # record() with its $rec, $repo, $SEEN and $cur, which it changes.
@@ -542,10 +542,10 @@ pushsame() {
       && cur+=$'\n'$(jq -r '["pushok:\(.sha):\(.since)", "push went through", "", "the push went through: the push block of \(.check) failed after \(.name) (since \(.since)) is cleared"] | join("\t")' "$f" 2>/dev/null)
     rm -f "$f"; return 0
   fi
-  { grep -q "^$repo/push:" "$SEEN" 2>/dev/null || awk -F'\t' '$1 ~ /^push:/ && $4 != ""' <<<"$cur" | grep -q .; } && w=true
+  { grep -qE "^$repo/push:$(jq -r '.sha' <<<"$e")(:|\$)" "$SEEN" 2>/dev/null || awk -F'\t' '$1 ~ /^push:/ && $4 != "" { f = 1 } END { exit !f }' <<<"$cur"; } && w=true
   first=$(jq -c --argjson e "$e" 'objects | select(.check == $e.check and .error == $e.error)' "$f" 2>/dev/null)
   jq -cn --argjson e "$e" --argjson f "${first:-null}" --argjson w "$w" --argjson was "$(jq -c '.woken == true' "$f" 2>/dev/null || echo false)" \
-    '($f // $e) + {woken: ($was or $w)}' > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"
+    '($f // $e) + {woken: (($f != null and $was) or $w)}' > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"
   [ -n "$first" ] || return 0
   cur=$(jq -rR --argjson e "$e" --argjson f "$first" 'split("\t") | if length == 4 and (.[0] | startswith("push:\($e.sha)")) and $f.sha != $e.sha and .[3] != ""
     then .[3] += "; the same check and error as the push block of \($f.sha[0:12]) after \($f.name) (since \($f.since)): a repeat of that block, not a new one" else . end | join("\t")' <<<"$cur")
