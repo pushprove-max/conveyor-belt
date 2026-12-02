@@ -371,6 +371,7 @@
 {"area": "opencode", "file": "conveyor/opencode/v2/server.mjs"}
 {"area": "opencode", "file": "conveyor/jq/opencoderead.jq"}
 {"area": "antigravity", "test": "antigravity.test.sh"}
+{"area": "antigravity", "test": "antigravity-opt.test.sh"}
 {"area": "antigravity", "file": "conveyor/lib/agy.sh"}
 {"area": "antigravity", "file": "conveyor/agy/guard.mjs"}
 {"area": "antigravity", "file": "conveyor/jq/agyread.jq"}

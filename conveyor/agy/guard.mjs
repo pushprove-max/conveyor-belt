@@ -16,7 +16,9 @@
 // With --readonly in place of the settings file (a review, a judge call, a test action or an ask: agyro(), lib/agy.sh),
 // no card hook runs: a read (read_file, view_file), a listing (list_dir) or a search (find_by_name, grep_search) that
 // names its path, inside the worktree or the folder <worktree>.rv beside it (noshell(), lib/review.sh) once its
-// symbolic links are followed, is {"decision": "auto_approve"}, and every other call is refused.
+// symbolic links are followed, is {"decision": "auto_approve"}, as is a command (run_command) that is one search the
+// read-only screen knows (readcmd()): rg, grep, find, ls, cb-ast run or git diff, show, status, log or grep, with only
+// the flags it lists and its paths and folder in the worktree or <worktree>.rv. Every other call is refused.
 // Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
 import { lstatSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
@@ -94,6 +96,126 @@ const lead = (base, p) => {
   }
   return out || "/"
 }
+// The words of the command line c as a shell splits them, or why it is refused (a string). It knows only plain words,
+// '...' and "..." with no $, ` or \ inside: any other shell syntax (a chain, a pipe, a redirect, a substitution, a
+// glob, an escape, a tilde, a comment, a newline) is refused, as the shell would then do more than run one command.
+const words = (c) => {
+  if (typeof c !== "string" || c.trim() === "") return "it is empty"
+  if (/[\n\r\0]/.test(c)) return "it holds a newline"
+  const out = []
+  let w = null, q = "", prev = ""
+  for (const ch of c) {
+    if (q === "'") { if (ch === "'") q = ""; else w += ch; continue }
+    if (q === '"') {
+      if ("$`\\!".includes(ch)) return `it holds ${ch} inside "..."`
+      if (ch === '"') q = ""; else w += ch
+      continue
+    }
+    if (ch === " " || ch === "\t") { if (w !== null) out.push(w); w = null; prev = ""; continue }
+    if (ch === "'" || ch === '"') { q = ch; w ??= ""; continue }
+    if (";&|".includes(ch)) return `it chains or pipes commands (${ch})`
+    if ("<>".includes(ch)) return `it redirects (${ch})`
+    if ("$`".includes(ch)) return `it substitutes or expands (${ch})`
+    if ("\\(){}*?[]!".includes(ch) || ("~#".includes(ch) && (w === null || prev === "" || "=:".includes(prev))))
+      return `it holds shell syntax (${ch})`
+    w = (w ?? "") + ch; prev = ch
+  }
+  if (q) return "a quote is not closed"
+  if (w !== null) out.push(w)
+  return out
+}
+// The commands a read-only session may run (--readonly), each by its flags: s, the short ones that take no value (in a
+// group, -rn); v, the short ones that take one (-e x, or -A3); long and lv, the long ones that take none and one
+// (--glob x or --glob=x); pat, a pattern first (none when -e gives it); rev, a revision may come before --. Only
+// these flags are known: any other is refused, among them the ones that write or run a command (find's -exec and
+// -delete, -o, -i, git's --output) and the ones that follow a link out of the folder (rg -L, grep -R).
+const SEARCHES = {
+  rg: { s: "SswxFlcvnNH", v: "egtTABCm", long: ["smart-case", "fixed-strings", "word-regexp", "line-number", "no-heading",
+    "files-with-matches", "count", "hidden", "no-ignore"], lv: ["regexp", "glob", "type", "max-count", "context"], pat: true },
+  grep: { s: "rnlcvwxFEHhs", v: "eABCm", long: ["recursive", "line-number", "files-with-matches", "count", "fixed-strings",
+    "word-regexp"], lv: ["regexp", "include", "exclude", "exclude-dir"], pat: true },
+  ls: { s: "laAhRtrS1dF", v: "", long: [], lv: [] },
+  "cb-ast run": { s: "", v: "plABC", long: ["json"], lv: ["pattern", "lang"] },
+  "git diff": { s: "", v: "U", long: ["stat", "name-only", "name-status", "cached", "staged", "no-color"], lv: [], rev: true },
+  "git show": { s: "s", v: "", long: ["stat", "name-only", "name-status", "oneline", "no-color", "patch"], lv: ["format", "pretty"], rev: true },
+  "git log": { s: "ps", v: "n", long: ["stat", "name-only", "name-status", "oneline", "no-color", "patch", "follow"],
+    lv: ["format", "pretty", "max-count", "since", "until", "author", "grep"], rev: true },
+  "git status": { s: "s", v: "", long: ["short", "porcelain"], lv: [] },
+  "git grep": { s: "nlcvwFE", v: "eABC", long: ["cached", "line-number"], lv: [], pat: true, rev: true },
+}
+// find's tests and their values (path: the value is a path); its paths come before the first test.
+const FIND = { "-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-type": 1, "-maxdepth": 1, "-mindepth": 1, "-size": 1,
+  "-mtime": 1, "-mmin": 1, "-newer": "path", "-print": 0, "-empty": 0, "-not": 0, "-a": 0, "-and": 0 }
+const RUNS = "rg, grep, find, ls, cb-ast run or git diff, show, status, log or grep, as one command with no chain, pipe, " +
+  "redirect or substitution and only the flags the guard knows"
+// A git revision as given before -- (HEAD~2, main..HEAD, a1b2c3, HEAD:a.txt).
+const REV = /^[A-Za-z0-9_@][A-Za-z0-9_./~^@:+-]*$/
+// Why the command c, run in the folder cwd, is refused for a read-only session, or "" when it is one search the session
+// may run: words() splits it, the command and its flags are among SEARCHES (or FIND), and each path it names, as given and
+// with its `..` taken off, leads into a folder of roots (through()). A path need not exist (a search of a gone file only
+// fails). git runs only in the worktree (root), and only when it is a git checkout: never in <worktree>.rv, where git
+// would look for a repository in the folders above it.
+const readcmd = (c, cwd, root, roots) => {
+  const ws = words(c)
+  if (typeof ws === "string") return ws
+  const inside = (x) => x !== "" && [abs(cwd, x), x].every((f) => through(cwd, f, roots) === true)
+  const name = ws[0] === "git" || ws[0] === "cb-ast" ? `${ws[0]} ${ws[1] ?? ""}` : ws[0]
+  const args = ws.slice(name.includes(" ") ? 2 : 1)
+  const paths = []
+  if (ws[0] === "git" && !SEARCHES[name]) return `${name} is not a read-only git command it knows`
+  if (name.startsWith("git ") && (id(root + "/.git") === null || through(cwd, cwd, new Set([id(root)])) !== true))
+    return `git runs only in ${root}, a git checkout`
+  if (name === "find") {
+    let i = 0
+    for (; i < args.length && !args[i].startsWith("-"); i++) paths.push(args[i])
+    for (; i < args.length; i++) {
+      const k = FIND[args[i]]
+      if (k === undefined) return `find's ${args[i]} is not one it knows`
+      if (k === 0) continue
+      if (++i >= args.length) return `find's ${args[i - 1]} has no value`
+      if (k === "path") paths.push(args[i])
+    }
+  } else {
+    const f = SEARCHES[name]
+    if (!f) return `${name} is not a search command it knows`
+    let pat = !f.pat, ended = false
+    const pos = []
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]
+      if (ended || !a.startsWith("-") || a === "-") { pos.push([a, ended]); continue }
+      if (a === "--") { ended = true; continue }
+      if (a.startsWith("--")) {
+        const [k, ...v] = a.slice(2).split("=")
+        if (f.long.includes(k) && !v.length) continue
+        if (!f.lv.includes(k)) return `the flag ${a} is not one it knows for ${name}`
+        if (!v.length && ++i >= args.length) return `the flag ${a} has no value`
+        if (k === "regexp") pat = true
+        continue
+      }
+      for (let j = 1; j < a.length; j++) {
+        if (f.s.includes(a[j])) continue
+        if (!f.v.includes(a[j])) return `the flag -${a[j]} (in ${a}) is not one it knows for ${name}`
+        if (j === a.length - 1 && ++i >= args.length) return `the flag -${a[j]} has no value`
+        if (a[j] === "e") pat = true
+        break
+      }
+    }
+    for (const [a, ended] of pos) {
+      if (!pat) { pat = true; continue }
+      if (f.rev && !ended) {
+        const w = lead(cwd, a)
+        if (w === null) return `the path ${a} cannot be walked (a link loop)`
+        if (id(w) === null) {
+          if (!REV.test(a)) return `${a} is neither a path in the folder nor a revision`
+          continue
+        }
+      }
+      paths.push(a)
+    }
+  }
+  const out = paths.find((p) => !inside(p))
+  return out === undefined ? "" : `the path ${out} is not in ${root} or ${root}.rv`
+}
 // Whether ../opencode/guard.sh could act on a call of Claude's tool t with this input, read from the card's settings
 // file as guard.sh reads it: a PreToolUse hook whose matcher matches t, or a permissions.deny rule t(<pattern>) whose
 // pattern matches the path the call names (as given, or relative to the worktree). It reads only the shapes it fully
@@ -140,11 +262,19 @@ try {
   const cwd = abs(dir, tool === "run_command" && typeof args.Cwd === "string" && args.Cwd !== "" ? args.Cwd : dir)
   const input = map[1](args, (p) => abs(cwd, p)), given = map[1](args, (p) => p)
   if (settings === "--readonly") {
-    if (!READS.has(tool)) no(`conveyor: this session only reads: the tool ${tool} is refused (it may use ${[...READS].join(", ")})`)
+    const root = resolve(dir), roots = new Set([root, root + ".rv"].map(id).filter((x) => x !== null))
+    // A command: one search (readcmd()), run in a folder (its Cwd, as given and with its `..` taken off) inside them.
+    if (tool === "run_command") {
+      const c = input.command, gc = typeof args.Cwd === "string" && args.Cwd !== "" ? args.Cwd : dir
+      const why = [cwd, gc].every((f) => through(dir, f, roots) === true) ? readcmd(c, cwd, root, roots)
+        : `its folder ${gc} is not in ${root} or ${root}.rv`
+      if (why) no(`conveyor: this session only reads: the tool run_command is refused for the command ${JSON.stringify(c)}: ${why}. It may run ${RUNS}, on paths in ${root} and ${root}.rv`)
+      yes()
+    }
+    if (!READS.has(tool)) no(`conveyor: this session only reads: the tool ${tool} is refused (it may use ${[...READS].join(", ")}, and run_command for a search)`)
     // Checked where the path leads (through()), both with its `..` taken off first and as the call gave it: either one
     // outside the worktree and the folder beside it is refused, as is a path that leads to no file.
-    const p = input.file_path ?? input.path, g = given.file_path ?? given.path, root = resolve(dir)
-    const roots = new Set([root, root + ".rv"].map(id).filter((x) => x !== null))
+    const p = input.file_path ?? input.path, g = given.file_path ?? given.path
     const forms = [p, g].filter((x) => typeof x === "string" && x !== "")
     const to = [...new Set(forms.map((x) => lead(cwd, x)).filter((x) => x !== null && x !== p))]
     if (forms.length < 2 || forms.some((x) => { const w = lead(cwd, x); return w === null || id(w) === null || through(cwd, x, roots) !== true }))

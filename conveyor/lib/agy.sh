@@ -38,9 +38,14 @@ agyrun() { # <worktree> <prompt> <model> [effort]
 # (lib/review.sh) runs an OpenCode one: in <folder>, under REVIEW_TIMEOUT, its prompt on stdin and its events on
 # stdout, the flags given after the effort passed on to agy (a review's and a judge's --add-dir <folder>.rv). The
 # caller has written its read-only hooks file first (agyready <folder> readonly): every call but a read, a search or a
-# listing in <folder> or <folder>.rv (noshell()) is refused.
+# listing in <folder> or <folder>.rv (noshell()), or a search command the guard screens (readcmd(), agy/guard.mjs), is
+# refused. agy runs its commands in its sandbox (--sandbox), with the plugin's bin/ first on PATH when ast-grep is
+# installed (bin/ast-grep runs), as reviewtools() (lib/review.sh) gives a Claude review REVIEW_BIN, for cb-ast. Each
+# caller runs it in a subshell: the cd and PATH stay there.
 agyro() { # <folder> <model> <effort> [flag ...]
-  cd "$1" && slot_keepwords && agyexec "$REVIEW_TIMEOUT" "${@:2}"
+  local b=${HERE%/*}/bin
+  ! "$b/ast-grep" --version >/dev/null 2>&1 || export PATH="$b:$PATH"
+  cd "$1" && slot_keepwords && agyexec "$REVIEW_TIMEOUT" "$2" "$3" --sandbox "${@:4}"
 }
 # An agy session starts only with every guard in place, else it prints why and fails: agy on PATH, node for the guard
 # hook, the guard hook and what it runs (AGY_GUARD, ../opencode/screen.mjs and guard.sh) and the card's settings file.

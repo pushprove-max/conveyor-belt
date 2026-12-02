@@ -2309,7 +2309,8 @@ its verdict (card, main, flaky, or none on record), its card, its failing cases 
 main as it is at the ask (a worktree under the cards folder, removed when the session ends), whose files it cannot
 write. It may not write to the repo, file an issue or change state: a Claude session has only Read, Grep and Glob, a
 Codex one its read-only sandbox, an OpenCode one the review's read-only agent, an Antigravity one only the tools that
-read, list and search its worktree, and the `gh` first on its PATH refuses
+read, list and search its worktree and a screened search command (`rg`, `grep`, `find`, `ls`, `cb-ast run`, read-only
+`git`) in the `agy` sandbox, and the `gh` first on its PATH refuses
 every call. The command returns the action's id once the session has started, or once it is queued.
 
 At most 3 test actions run at once: sessions and runs by hand (`testaction run`, below) together. The command takes
