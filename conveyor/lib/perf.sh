@@ -155,13 +155,13 @@ perf_trend() { # <file> <since> <now> <step>
 
 # One session's readings, as one JSON line, from its output: a Claude stream-json (its first line Claude's init), or a
 # Codex `exec --json` stream (its first line thread.started), read with the session file Codex keeps of it (<x>.session
-# beside a kept <x>.events, reviewkeep() of lib/review.sh, else rollout() of lib/session.sh) and with what it wrote to
+# beside a kept <x>.events, reviewkeep() of lib/review.sh, else rollout() of lib/claudelast.sh) and with what it wrote to
 # stderr (<x>.err beside <x>.out or <x>.events, <x>.err.first beside <x>.events.first). <since> and <mtime> are seconds
 # since 1970: the range's start and when the output was last written. Of the events from <since> on only: an event with
 # no time of its own (Claude's timestamp, or written_at) has that of the last one before it that has one, and a Codex
 # stream's events, which have none, the time its session file starts at (else <mtime>), so a session that began before
 # <since> gives no Codex retries. {cli, card (the output's name up to its first dot), kind (review for an events file,
-# else out), ttft, retries, refused, peak, compactions}:
+# else out), at (<mtime>: the time perf_series puts the session in), ttft, retries, refused, peak, compactions}:
 # - ttft: the seconds from each request to the first event of its answer, as the session's own file times them.
 #   Claude: from the session's start (its init's written_at: the request on stdin) or the last tool result (a user
 #   event) to the next assistant event, of the main session only (a subagent's events name their parent_tool_use_id).
@@ -189,7 +189,7 @@ PERF_STREAM='def n: numbers // 0;
   [inputs | fromjson? | objects] as $all
   | def tried($i): any($all[$i + 1:][]; .type != "turn.failed");
   ([range(0; $all | length) as $i | select($all[$i].type | IN("error", "turn.failed")) | $i] | last) as $le
-  | {cli: $cli, card: $card, kind: $kind,
+  | {cli: $cli, card: $card, kind: $kind, at: $mt,
      refused: (if ($end | IN("429", "529")) and ($cli == "claude" or $le == null or (tried($le) | not)) then $end else null end)} + if $cli == "claude"
     then [$all | carry[] | select(._at >= $since)] as $in | [$in[] | select(.parent_tool_use_id == null)] as $main
     | {ttft: [$main[] | (if .type == "user" or (.type == "system" and .subtype == "init") then "q" elif .type == "assistant" then "a" else empty end) as $k
@@ -247,7 +247,8 @@ perf_streams() { # <since>
 PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type) != "object" then null
   else [(.tokens.claude | numbers) // 0, (.tokens.codex | numbers) // 0] as [$a, $o]
     | if $a == 0 and $o == 0 then null elif $o > $a then "codex" else "claude" end end;
-  def r1: . * 10 | round / 10;'
+  def r1: . * 10 | round / 10;
+  def slotwait: (.slotWait | numbers) // (.wait | numbers);'
 
 # The AI CLIs' readings, of the card records on stdin from <since> (a UTC time, as the records write it) on and of the
 # session readings in the file <streams> (perf_streams' lines), as one JSON object {claude, codex}, each {sessions (the
@@ -257,41 +258,50 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
 # peakContextTokens (the median of their peaks), autoCompactions}. outputTokPerSec and cacheHitPct are of the session
 # steps' lines: their output tokens over their time with the model (Claude: the API time of their stats, apiSec;
 # Codex, which gives none: the step's seconds), and their cache reads as a share of all their input tokens. A reading
-# with nothing to read from is left out, and so is a CLI with none.
-perf_ai() { # <since> <streams> < card records
-  jq -cRn --arg since "$1" --slurpfile s "$2" "$PERF_DEFS"'
+# with nothing to read from is left out, and so is a CLI with none. The jq def perfai is that reading, of the records
+# given as its input array and of the session readings $ss, which perfretried has given their retries to: perf_series
+# takes it for each step of a range too, of the sessions all marked first, as a retry can be in a later step.
+PERF_DEFS+=$'\n''def perfretried: [.[] | objects | select(.cli | IN("claude", "codex"))] as $ss
+    | [range(0; $ss | length) as $i | $ss[$i] | . as $x
+      | if (.refused | IN("429", "529")) and any($ss[$i + 1:][]; .card == $x.card and .kind == $x.kind)
+        then .refused as $c | .retries[$c] = ((.retries[$c] | numbers) // 0) + 1 else . end];
+  def perfai($ss):
     def n: numbers // 0;
-    [inputs | fromjson? | objects | select((.time | type) == "string" and .time >= $since)
-      | {c: perfcli, u: .usage, sec, api: ((.stats | objects | .apiSec) // null)} | select(.c != null)] as $l
+    [.[] | {c: perfcli, u: .usage, sec, api: ((.stats | objects | .apiSec) // null)} | select(.c != null)] as $l
     | ([$l | group_by(.c)[] | {key: .[0].c, value: (
         [.[] | {o: (.u.output | n), t: ((if .c == "claude" then .api else .sec end | numbers) // 0)} | select(.t > 0)] as $tp
         | {outputTokPerSec: (if $tp == [] then null else ($tp | map(.o) | add) / ($tp | map(.t) | add) | r1 end),
            cacheHitPct: ((map(.u.read | n) | add) as $rd | (map((.u.input | n) + (.u.write | n) + (.u.read | n)) | add) as $a
              | if $a > 0 then $rd / $a * 100 | r1 else null end)})}] | from_entries) as $rec
-    | [$s[] | objects | select(.cli | IN("claude", "codex"))] as $ss
-    | ([range(0; $ss | length) as $i | $ss[$i] | . as $x
-        | if (.refused | IN("429", "529")) and any($ss[$i + 1:][]; .card == $x.card and .kind == $x.kind)
-          then .refused as $c | .retries[$c] = ((.retries[$c] | numbers) // 0) + 1 else . end]
+    | ($ss
       | group_by(.cli) | map({key: .[0].cli, value: {
         sessions: length,
         ttftSec: ([.[].ttft | arrays | .[] | numbers] | med | if . == null then null else . * 100 | round / 100 end),
         retries: {"429": (map(.retries."429"? | n) | add), "529": (map(.retries."529"? | n) | add)},
         peakContextTokens: (map(.peak | numbers) | med | if . == null then null else round end),
         autoCompactions: (map(.compactions | numbers) | if length == 0 then null else add end)}}) | from_entries) as $st
-    | [("claude", "codex") as $k | {key: $k, value: (($st[$k] // {}) + ($rec[$k] // {}) | kept)}] | from_entries | kept // {}'
+    | [("claude", "codex") as $k | {key: $k, value: (($st[$k] // {}) + ($rec[$k] // {}) | kept)}] | from_entries | kept // {};'
+perf_ai() { # <since> <streams> < card records
+  jq -cRn --arg since "$1" --slurpfile s "$2" "$PERF_DEFS"'
+    [inputs | fromjson? | objects | select((.time | type) == "string" and .time >= $since)] | perfai($s | perfretried)'
 }
 
 # The median run time in ms (ms_body, to one decimal place) of the hooks that ran from <since> (seconds since 1970)
 # on, null when none ran: of the rows of the hooks' fire log (.claude/hooks/lib/hook-fire-log.sh), one file for each
 # UTC day to <now>, $HOME/.claude/hook-fire-log/conveyor.<day>.jsonl, or the one file that CONVEYOR_HOOK_FIRE_LOG
-# names. A row with no number ms_body or no timestamp is left out.
-perf_hookms() { # <since> <now>
+# names. A row with no number ms_body or no timestamp is left out. perf_hookrows gives those files' rows as they are.
+perf_hookrows() { # <since> <now>
   local -x TZ=UTC0
-  local d f s fs=()
+  local d f fs=()
   if [ -n "${CONVEYOR_HOOK_FIRE_LOG:-}" ]; then fs=("$CONVEYOR_HOOK_FIRE_LOG")
   else for ((d = $1 - $1 % 86400; d <= $2; d += 86400)); do printf -v f '%(%F)T' "$d"; fs+=("$HOME/.claude/hook-fire-log/conveyor.$f.jsonl"); done; fi
+  cat -- "${fs[@]}" 2>/dev/null || :
+}
+perf_hookms() { # <since> <now>
+  local -x TZ=UTC0
+  local s
   printf -v s '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"
-  { cat -- "${fs[@]}" 2>/dev/null || :; } | jq -cRn --arg s "$s" "$PERF_DEFS"'[inputs | fromjson? | objects
+  perf_hookrows "$1" "$2" | jq -cRn --arg s "$s" "$PERF_DEFS"'[inputs | fromjson? | objects
     | select((.timestamp | type) == "string" and .timestamp >= $s) | .ms_body | numbers] | med | if . == null then null else r1 end'
 }
 
@@ -313,7 +323,6 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
     def n: numbers // 0;
     def ep: fromdate? // null;
     def sum: add // 0 | round;
-    def slotwait: (.slotWait | numbers) // (.wait | numbers);
     [inputs | fromjson? | objects | select((.time | type) == "string" and (.card | type) == "string")] as $all
     | [$all[] | select(.time >= $since)] as $in
     | ($in | map({key: .card, value: true}) | from_entries) as $cs
@@ -336,12 +345,35 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
     | kept // {}'
 }
 
+# The AI and the pipeline readings of each step of a range (perf_ai and perf_pipe give one of the whole range), as one
+# JSON object {stepSec (<step>), points}: one point for each step of <step> seconds from <since> to <now> (seconds since
+# 1970) that has a reading, oldest first, {t (the start of the step, as perf_trend's points), ai (perfai of the card
+# records on stdin whose time is in the step and of the session readings of the file <streams>, perf_streams' lines,
+# whose at is in it, each refused one that a try in any later step follows with its retry), pipeline {hookMs (the median ms_body of the hooks' rows of the step, perf_hookrows, to one decimal
+# place), slotWaitSec (the median wait for a slot of the step's test lines, as perf_pipe's)}}. A line with no time in
+# the range is left out, and so is a reading with nothing to read from, and a step left with none.
+perf_series() { # <since> <now> <step> <streams> < card records
+  jq -cRn --argjson s "$1" --argjson e "$2" --argjson k "$3" --slurpfile st "$4" --rawfile h <(perf_hookrows "$1" "$2") "$PERF_DEFS"'
+    def at: (. / $k | floor) * $k;
+    def inrange: type == "number" and . >= $s and . <= $e;
+    def m1: med | if . == null then null else r1 end;
+    def by(f): reduce .[] as $x ({}; .[$x | f | at | tostring] += [$x]);
+    ([inputs | fromjson? | objects | (.time | strings | fromdate?) as $t | select($t | inrange) | . + {_t: $t}] | by(._t)) as $rec
+    | ([$st | perfretried | .[] | select(.at | inrange)] | by(.at)) as $ses
+    | ([$h | split("\n")[] | fromjson? | objects | {t: (.timestamp | strings | fromdate?), ms: (.ms_body | numbers)} | select(.t | inrange)] | by(.t)) as $hk
+    | {stepSec: $k, points: [[$rec, $ses, $hk | keys[] | tonumber] | unique[] as $t | ($t | tostring) as $i
+      | {t: $t, ai: (($rec[$i] // []) | perfai($ses[$i] // [])),
+         pipeline: ({hookMs: ([($hk[$i] // [])[].ms] | m1), slotWaitSec: ([($rec[$i] // [])[] | select(.step == "test") | slotwait] | m1)} | kept // {})}
+      | select(.ai != {} or .pipeline != {})]}'
+}
+
 # conveyor.sh perf --range <range> --json: perf_json's object, with range, since (the UTC time the range starts at),
-# ai (perf_ai), pipeline (perf_pipe) and trend (perf_trend of the ring <ring>), each of the time from since to now. The
+# ai (perf_ai), pipeline (perf_pipe), trend (perf_trend of the ring <ring>) and series (perf_series, in the trend's
+# steps), each of the time from since to now. The
 # card records are recs()', the sample the loop's newest (stdb ask samples) when it is of the range, and the test slots
 # the pool's (slot_pool and slot_used, lib/slots.sh), null when it cannot be read.
 perf_rangejson() { # <range> <ring>
-  local rs now since iso h d smp slots hook ai pipe tr
+  local rs now since iso h d smp slots hook ai pipe tr ser
   rs=$(perf_range "$1") || return 2
   now=$EPOCHSECONDS; since=$((now - ${rs% *})); iso=$(jq -rn --argjson s "$since" '$s | todate') || return 1
   h=$(perf_json) && d=$(mktemp -d) || return 1
@@ -351,8 +383,9 @@ perf_rangejson() { # <range> <ring>
   slots=$(slot_pool > /dev/null 2>&1 && printf '{"active":%d,"max":%d}' "$(slot_used)" "$SLOT_N") || slots=null
   hook=$(perf_hookms "$since" "$now") && ai=$(perf_ai "$iso" "$d/streams" < "$d/recs") \
     && pipe=$(perf_pipe "$iso" "${smp:-null}" "$slots" "${hook:-null}" < "$d/recs") && tr=$(perf_trend "$2" "$since" "$now" "${rs#* }") \
+    && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") \
     || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
   rm -rf "$d"
-  jq -cn --argjson h "$h" --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" \
-    '$h + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t}'
+  jq -cn --argjson h "$h" --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" \
+    '$h + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se}'
 }

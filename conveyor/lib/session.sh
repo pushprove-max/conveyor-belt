@@ -100,11 +100,7 @@ testprogress() { # <output file> [log...]
 # moves) is when the run began, then when a case of its runner last began or ended (testcases(), testdone()); its
 # `list` is the list of tests the command was given (<worktree>.testlist, tests()); its `before` is the seconds of the
 # run before it in the same Test step (TEST_BEFORE: tests() runs the failed cases again at once), left out on a first.
-# A review's tokens are not in its stream before its turn ends: Codex writes the running total (`token_count`) to the session file it keeps under its home, named after the thread the stream opens with. rollout() finds that file.
-rollout() { # <a review's events file>; prints the session file of that review, nothing when there is none yet
-  local id
-  id=$(cxthread "$1") || return 0; cxroll "$id" # lib/claudelast.sh
-}
+# A review's tokens are not in its stream before its turn ends: Codex writes the running total (`token_count`) to the session file it keeps under its home, named after the thread the stream opens with. rollout() (lib/claudelast.sh) finds that file.
 liveusage() { { if [ $# = 0 ]; then printf '%s' "${WATCHED:-}"; else cat "$1"; fi; } 2>/dev/null | jq -c '.usage | objects | select((.input | type) == "number" and (.output | type) == "number") | {input_tokens: (.input + (.read // 0)), cached_input_tokens: (.read // 0), output_tokens: .output}' 2>/dev/null; } # [live file]: the running total watch() last gave a Codex review's live record from its session file (that live file's, else WATCHED: the last record of the live file watch() just removed), as that file writes it: what a review that ended before its turn did spent, when its session file then holds none; nothing when the record holds no usage
 # A build, fix, rebase or review that makes no progress for STUCK seconds is ended, on any CLI (an agy one too: in print mode it can stall with no output on a tool call that asks for a permission): no new output line (its live record's `last`), no file of its worktree changed and no new commit there (holds(), asked only once the output has been quiet that long, so a session's files cost nothing while it talks).
 # Output is a whole new line, and of a Codex review's session file a new token count read from it: bytes with no newline (a spinner, a line cut short) move the file's size and are no progress.

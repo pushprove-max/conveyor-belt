@@ -577,7 +577,19 @@ is.
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
   and the panel and the page are in view. **Pause** stops these reads, and **Resume** starts them again. The Board
-  reads the other time ranges one time, when you pick one. **Machine tuning** shows the settings of a
+  reads the other time ranges one time, when you pick one. When the host file names a build machine, pick
+  **Build machine** or **This machine** to read that machine. If a reading then says that the host file names no build
+  machine, the switcher goes and the tab reads the build machine. Under the tiles, **Card wall-clock time** shows the
+  time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
+  and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
+  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
+  time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
+  machine charts show the machine's samples. On **Live (5m)**, the AI and pipeline charts show the readings the tab
+  got since you picked the time range or the machine. On the other time ranges, they show one point for each step
+  of the range. **Top consumers now** lists the busy work: a row for each card and step, then a row for each process
+  that no card owns. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
+  last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
+  **Machine tuning** shows the settings of a
   machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
   when you open the tab, when you first pick a machine, and when you click **Check again**. When the host file names a
   build machine, pick **Build machine** or **This machine**. If the build machine gives no reading, you can still pick

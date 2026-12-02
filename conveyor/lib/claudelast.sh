@@ -53,6 +53,12 @@ cxthread() { # <events file>
 }
 # The session file Codex keeps for thread <id> under its home; nothing when there is none.
 cxroll() { [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] && find "${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name "rollout-*-$1.jsonl" -print -quit 2>/dev/null; } # <thread id>
+# The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
+# a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
+rollout() { # <events file>
+  local id
+  id=$(cxthread "$1") || return 0; cxroll "$id"
+}
 # Removes the session file of the Codex session <worktree>.claudelast names (none for a Claude or OpenCode record): before
 # the record goes or names another session (claudelast(), tidy() through claudepurge(), a block in lib/push.sh). Never fails.
 cxlastpurge() { # <worktree>

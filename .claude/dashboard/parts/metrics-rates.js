@@ -42,24 +42,9 @@
     return f;
   }
   function grid(cls, ...kids) { const g = h('div', `metric-charts${cls ? ` ${cls}` : ''}`); g.append(...kids); return g; }
-  function legend(items) {
-    const ul = h('ul', 'legend');
-    items.forEach(([cls, text]) => {
-      const li = h('li');
-      if (cls) { const sw = h('span', `swatch ${cls}`); sw.setAttribute('aria-hidden', 'true'); li.append(sw); }
-      li.append(h('span', null, text));
-      ul.append(li);
-    });
-    return ul;
-  }
-  // One bar of segments (HTML, each its share of the width), with its words for a screen reader.
-  function segbar(segs, label) {
-    const bar = h('div', 'segbar');
-    bar.setAttribute('role', 'img');
-    bar.setAttribute('aria-label', label);
-    segs.forEach(([cls, n, title]) => { if (n > 0) { const sp = h('span', cls); sp.style.flex = String(n); sp.title = title; bar.append(sp); } });
-    return bar;
-  }
+  // The legend and the bar of segments, shared with the Health panel's Performance tab (parts/metrics-spark.js).
+  const legend = (items) => window.DASH_APP.use('metrics-spark').legend(C, items);
+  const segbar = (segs, label) => window.DASH_APP.use('metrics-spark').segbar(C, segs, label);
   // The change on the period before: an arrow, its size and the percent of the figure before. better: 'up' or 'down'
   // (green when better, red when worse), or null for no colour (cost per running hour).
   function change(now, before, better, fmt, P) {

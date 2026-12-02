@@ -1,33 +1,39 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Health panel's Performance tab (parts/health-tuning.js draws the tab bar and asks for it by name: DASH_APP.use,
 // with its bar and button): the reading of GET perf?range=<range> (dashboard.sh --perf, `conveyor.sh perf --range
-// <range> --json`: perf_rangejson in conveyor/lib/perf.sh gives its fields) as six tiles, each with a sparkline. The
-// host tiles draw the reading's trend points; the AI, cache and hook tiles, which the trend does not keep, draw the
-// readings this tab got since its range was picked. Live (5m) starts each read EVERY ms after the one before started
+// <range> --json`: perf_rangejson in conveyor/lib/perf.sh gives its fields) as six tiles, each with a sparkline, the
+// cards' wall-clock bar, eight charts under a lens and the top consumers now; with &target=local, of the Board's own
+// machine, which the machine switcher picks when the host file names a build machine (localAvailable). The host tiles
+// and charts draw the reading's trend points; the AI, cache and hook ones, which the trend does not keep, draw on Live
+// the readings this tab got since its range or machine was picked, and on another range the reading's series. Live (5m) starts each read EVERY ms after the one before started
 // (the server's host sample, about a second, is part of that wait; a reply slower than EVERY is read again at once),
 // and only while the tab is open, the panel is on the page (on the Board tab in view, not hidden or collapsed: the
 // panel's element is connected and under no [hidden] or collapsed panel), the page is visible and Pause is off. A tab
 // switch, a hidden page, a collapse or Pause stops it at once: a read already waiting then does nothing. Another range is read once, when picked,
 // with the tab open, the panel on the page and the page visible. The panel's tick (wake) and a page shown again take
-// the next step when they may. The range, Pause and the readings are kept here through the panel's redraws.
+// the next step when they may. The machine, range, lens, Pause and the readings are kept here through the panel's
+// redraws.
 (() => {
   'use strict';
   const RANGES = [['5m', 'Live (5m)'], ['1h', '1 hour'], ['24h', '24 hours'], ['7d', '7 days']];
   const EVERY = 2500;
   const KEEP = 60; // the readings kept for the sparklines of the tiles with no trend
   const NONE = '—';
-  const S = { on: false, ctx: null, el: null, range: '5m', paused: false, busy: false, started: 0, data: null, error: null, got: [], timer: null, gen: 0 };
+  const S = { on: false, ctx: null, el: null, range: '5m', target: 'host', avail: false, lens: 'all', paused: false, busy: false, started: 0, data: null, error: null, got: [], timer: null, gen: 0 };
   const obj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
   const num = (x) => typeof x === 'number' && Number.isFinite(x);
   // A number as the reading rounds it (lib/perf.sh PERF_ROUND): whole from 100 up, else to one decimal place.
   const f = (x) => (!num(x) ? NONE : Math.abs(x) >= 100 ? String(Math.round(x)) : String(Math.round(x * 10) / 10));
   const u = (x, unit) => (num(x) ? `${f(x)}${unit}` : NONE); // a number with its unit, or — alone
   const sum = (...xs) => (xs.some(num) ? xs.filter(num).reduce((a, b) => a + b, 0) : null);
-  // The reply as the tiles draw it, or null for one of another shape or of another range: its trend's points keep only
-  // those with a number t.
-  function reading(x, range) {
-    if (!obj(x) || x.range !== range || typeof x.time !== 'string' || !obj(x.ai) || !obj(x.pipeline) || !obj(x.trend) || !Array.isArray(x.trend.points)) return null;
-    return { ...x, trend: { ...x.trend, points: x.trend.points.filter((p) => obj(p) && num(p.t)) } };
+  // The reply as the tiles draw it, or null for one of another shape, range or target (host or local): its trend's
+  // points keep only those with a number t, and its series' (perf_series: the AI and pipeline readings of each step)
+  // only those with a number t, an ai and a pipeline object.
+  function reading(x, range, target) {
+    if (!obj(x) || x.range !== range || x.target !== target || typeof x.time !== 'string' || !obj(x.ai) || !obj(x.pipeline) || !obj(x.trend) || !Array.isArray(x.trend.points)
+      || !obj(x.series) || !Array.isArray(x.series.points)) return null;
+    return { ...x, trend: { ...x.trend, points: x.trend.points.filter((p) => obj(p) && num(p.t)) },
+      series: { ...x.series, points: x.series.points.filter((p) => obj(p) && num(p.t) && obj(p.ai) && obj(p.pipeline)) } };
   }
   // The panel is in view as the layout says at once (parts/app-layout.js): connected, and under no [hidden] and no
   // data-collapsed="true", which is set on the click while the body still fades out.
@@ -51,20 +57,23 @@
       if (live()) read();
     }, Math.max(0, Math.min(EVERY, EVERY - (Date.now() - S.started))));
   }
-  // Reads the range picked; a reply for a range no longer picked is dropped. Then the tab is drawn again and the next
-  // step is taken (go).
+  // Reads the range and the machine picked (target=local: the Board's own); a reply for a range or a machine no longer
+  // picked is dropped. A reading says whether the host file names a build machine (localAvailable), which shows the
+  // machine switcher. Then the tab is drawn again and the next step is taken (go).
   function read() {
-    const range = S.range;
+    const range = S.range, target = S.target, still = () => range === S.range && target === S.target;
     S.busy = true;
     S.started = Date.now();
-    window.fetch(`perf?range=${encodeURIComponent(range)}`)
+    window.fetch(`perf?range=${encodeURIComponent(range)}${target === 'local' ? '&target=local' : ''}`)
       .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
       .then((x) => {
-        if (range !== S.range) return;
-        const d = reading(x, range);
+        if (!still()) return;
+        const d = reading(x, range, target);
         S.error = d ? null : 'the reply is not a performance reading';
-        if (d) { S.data = d; S.got = [...S.got, d].slice(-KEEP); }
-      }, (e) => { if (range === S.range) S.error = e && e.message ? e.message : 'no answer'; })
+        if (d) { S.data = d; S.got = [...S.got, d].slice(-KEEP); S.avail = d.localAvailable === true; }
+        // This machine is no longer there to pick: the switcher goes, and the tab reads the build machine again.
+        if (d && !S.avail && target === 'local') Object.assign(S, { target: 'host', data: null, error: null, got: [] });
+      }, (e) => { if (still()) S.error = e && e.message ? e.message : 'no answer'; })
       .then(() => { S.busy = false; if (S.on) { S.ctx.redraw(); go(); } });
   }
   // A range with no reading yet is read now, when a read may run; else Live waits for its next read.
@@ -73,10 +82,11 @@
     if (S.data || S.error) plan();
     else if (may()) read();
   }
-  function pick(range) {
-    if (range === S.range) return;
+  // A range or a machine picked: its readings start again from none.
+  function pick(range, target = S.target) {
+    if (range === S.range && target === S.target) return;
     stop();
-    Object.assign(S, { range, data: null, error: null, got: [] });
+    Object.assign(S, { range, target, data: null, error: null, got: [] });
     go();
     S.ctx.redraw();
   }
@@ -104,9 +114,12 @@
   const main = (d) => CLIS.map(([k]) => k).filter((k) => obj(d.ai[k])).sort((a, b) => (Number(d.ai[b].sessions) || 0) - (Number(d.ai[a].sessions) || 0))[0] || null;
   const ofMain = (d, key) => { const k = main(d); return k ? d.ai[k][key] : null; };
   const pair = (u) => (obj(u) && (num(u.used) || num(u.total)) ? `${f(u.used)} / ${f(u.total)} GB` : NONE);
+  // The AI and pipeline readings over time, each {ai, pipeline} with its time t (seconds since 1970): on Live, the
+  // readings this tab got; on another range, read once, the reading's series (one for each step of the range).
+  const got = (d) => (S.range === '5m' ? S.got.map((x) => ({ ...x, t: Date.parse(x.time) / 1000 })) : d.series.points);
   // The six tiles: [key, label, the figure, the lines under it, the sparkline's values].
   function tiles(d) {
-    const pts = d.trend.points, P = (fn) => pts.map(fn), G = (fn) => S.got.map(fn);
+    const pts = d.trend.points, P = (fn) => pts.map(fn), G = (fn) => got(d).map(fn);
     const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, pipe = d.pipeline;
     const tmp = obj(d.tmpfsGB), slots = obj(pipe.testSlots) ? pipe.testSlots : null;
     const ai = (fn) => CLIS.filter(([k]) => obj(d.ai[k])).map(([k, name]) => `${name}: ${fn(d.ai[k])}`);
@@ -130,8 +143,114 @@
       ...lines.map((l) => ctx.h('span', 'tile-sub', l)), spark(vals, label));
     return t;
   }
-  // The tab: its range and Pause, then the reading's tiles. el is the panel's element, which Live checks is in view.
-  function view(ctx, el, { bar, button }) {
+  // The cards' wall-clock time of the range (the reading's pipeline.wallSec, perf_pipe in lib/perf.sh, in seconds) as
+  // one bar of its five parts, each with its time and share in the legend.
+  const WALL = [['aiWait', 'AI wait'], ['tests', 'Tests'], ['hooksTools', 'Hooks & tools'], ['gitWorktree', 'Git/worktree'], ['slotLockWait', 'Slot/lock wait']];
+  function breakdown(ctx, d, name) {
+    const { segbar, legend } = window.DASH_APP.use('metrics-spark'), w = obj(d.pipeline.wallSec) ? d.pipeline.wallSec : {};
+    const segs = WALL.map(([k, said], i) => [`fill-s${i + 1}`, num(w[k]) && w[k] > 0 ? w[k] : 0, said]);
+    const total = segs.reduce((a, [, n]) => a + n, 0), box = ctx.h('div', 'perf-wall');
+    box.dataset.key = 'wall';
+    box.append(ctx.h('h3', 'group-title', 'Card wall-clock time'));
+    if (!total) { box.append(ctx.h('p', 'unknown', `No card step ran in this time range (${name}).`)); return box; }
+    const said = segs.map(([cls, n, label]) => [cls, n, `${label} ${ctx.took(n)} (${Math.round((n / total) * 100)}%)`]);
+    box.append(segbar(ctx, said, `Card wall-clock time: ${said.map(([, , t]) => t).join(', ')}`), legend(ctx, said.map(([cls, , t]) => [cls, t])));
+    return box;
+  }
+  const LENSES = [['all', 'All'], ['ai', 'AI & CLI'], ['pipe', 'Conveyor Pipeline'], ['os', 'Machine OS']];
+  // The eight charts: [key, lens, title, unit, of: the trend's points (the host's samples) or the AI and pipeline
+  // readings over time (got), the value of one]. The trend keeps no AI or pipeline reading.
+  const CHARTS = [
+    ['cpu', 'os', 'CPU', '%', 'trend', (p) => sum(p.usr, p.sys)],
+    ['mem', 'os', 'Memory used', ' GB', 'trend', (p) => p.ram],
+    ['disk', 'os', 'Disk I/O', ' MB/s', 'trend', (p) => sum(p.rd, p.wr)],
+    ['tok', 'ai', 'Output speed', ' tok/s', 'got', (x) => ofMain(x, 'outputTokPerSec')],
+    ['ttft', 'ai', 'Time to first token', ' s', 'got', (x) => ofMain(x, 'ttftSec')],
+    ['hit', 'ai', 'Cache hit', '%', 'got', (x) => ofMain(x, 'cacheHitPct')],
+    ['hook', 'pipe', 'Hook time', ' ms', 'got', (x) => x.pipeline.hookMs],
+    ['slotwait', 'pipe', 'Test slot wait', ' s', 'got', (x) => x.pipeline.slotWaitSec],
+  ];
+  // A time of a chart (seconds since 1970) as the Board writes times, with its date on the ranges of a day or more and
+  // its seconds on Live, whose readings are seconds apart.
+  const at = (ctx, t) => ctx.stamp(t * 1000, { date: S.range === '24h' || S.range === '7d', seconds: S.range === '5m' });
+  // One chart: a line of its readings over time, each a point with its hover text (an SVG title, as the Metrics charts'),
+  // and a dashed mark at each tuning change of the trend (trend.tuning) in its time, with the hover text Tuning applied.
+  // A chart whose points are each the start of a step (the trend's, a series') draws a mark at the start of its step
+  // too, so a mark in the newest step is drawn.
+  function chart(ctx, [key, lens, title, unit, of, val], d) {
+    const { s } = window.DASH_APP.use('metrics-spark'), h = ctx.h, fig = h('figure', 'chart perf-chart');
+    Object.assign(fig.dataset, { chart: key, lens });
+    const src = (of === 'trend' ? d.trend.points : got(d)).map((p) => [p.t, val(p)]);
+    const step = of === 'trend' ? d.trend.stepSec : S.range === '5m' ? null : d.series.stepSec;
+    const mark = (t) => (num(step) && step > 0 ? Math.floor(t / step) * step : t);
+    const pts = src.filter(([t, v]) => num(t) && num(v)).sort((a, b) => a[0] - b[0]);
+    const cap = h('figcaption', 'group-title', title);
+    fig.append(cap);
+    if (!pts.length) { fig.append(h('p', 'unknown', 'No readings yet')); return fig; }
+    // One reading is a point in the middle, with its hover text and the tuning marks of its step.
+    const vs = pts.map((p) => p[1]), lo = Math.min(0, ...vs), top = Math.max(...vs), hi = top > lo ? top : lo + 1;
+    const t0 = pts[0][0], span = pts[pts.length - 1][0] - t0 || 1, W = 300, H = 80, P = 6;
+    const x = (t) => (pts.length < 2 ? W / 2 : P + ((t - t0) * (W - 2 * P)) / span).toFixed(1), y = (v) => (H - P - ((v - lo) * (H - 2 * P)) / (hi - lo)).toFixed(1);
+    cap.append(' ', h('span', 'metrics-sum', `now ${u(vs[vs.length - 1], unit)}, high ${u(top, unit)}`));
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart-svg', role: 'img', 'aria-label': `${title}: ${pts.length} readings, now ${u(vs[vs.length - 1], unit)}, high ${u(top, unit)}` },
+      s('line', { x1: P, x2: W - P, y1: H - P, y2: H - P, class: 'axis' }));
+    (Array.isArray(d.trend.tuning) ? d.trend.tuning : []).filter((m) => obj(m) && num(m.t) && mark(m.t) >= t0 && mark(m.t) <= t0 + span)
+      .forEach((m) => svg.append(s('line', { x1: x(mark(m.t)), x2: x(mark(m.t)), y1: 0, y2: H - P, class: 'perf-tuning' }, s('title', null, `Tuning applied, ${at(ctx, m.t)}`))));
+    svg.append(s('path', { d: pts.map(([t, v], i) => `${i ? 'L' : 'M'}${x(t)} ${y(v)}`).join(''), class: 'perf-line' }),
+      ...pts.map(([t, v]) => s('circle', { cx: x(t), cy: y(v), r: 3, class: 'perf-pt' }, s('title', null, `${at(ctx, t)}: ${u(v, unit)}`))));
+    fig.append(svg);
+    return fig;
+  }
+  // The lens (All, or one of the three kinds) and the charts it shows, with the legend of the tuning marks when one is
+  // drawn.
+  function charts(ctx, d, bar) {
+    const box = ctx.h('div', 'perf-lens'), grid = ctx.h('div', 'metric-charts three perf-charts');
+    box.dataset.key = 'charts';
+    const lens = bar(ctx, 'Lens', LENSES, S.lens, (id) => { S.lens = id; ctx.redraw(); });
+    grid.append(...CHARTS.filter((c) => S.lens === 'all' || c[1] === S.lens).map((c) => chart(ctx, c, d)));
+    box.append(lens, grid);
+    if (grid.querySelector('.perf-tuning')) box.append(window.DASH_APP.use('metrics-spark').legend(ctx, [['dash dash-tuning', 'Tuning applied']]));
+    return box;
+  }
+  const CMD = 200; // the characters of a process's command shown, as Work now's (dashboard.sh --work)
+  // The busy work now (the reading's top: busy_work --json, lib/busy.sh), the heaviest first: a row of each card and
+  // step, then of each process no card owns, with its CPU, RAM and disk I/O (a card's: the sums of its busy processes)
+  // and a card's context and cache hit (its session's last request); — where the reading gives none.
+  const ctxOf = (c) => (obj(c) && num(c.tokens) ? `${f(c.tokens / 1000)}k / ${u(c.cacheHitPct, '% hit')}` : NONE);
+  function consumers(ctx, d) {
+    const h = ctx.h, box = h('div', 'perf-top'), top = obj(d.top) ? d.top : null;
+    box.dataset.key = 'top';
+    box.append(h('h3', 'group-title', 'Top consumers now'));
+    const list = (k) => (top && Array.isArray(top[k]) ? top[k].filter(obj) : []), groups = list('groups'), other = list('other');
+    if (!top) { box.append(h('p', 'unknown', 'The machine could not list its processes.')); return box; }
+    if (!groups.length && !other.length) { box.append(h('p', 'unknown', 'Nothing is busy.')); return box; }
+    const t = h('table', 'metrics-table perf-top-table'), head = h('tr'), body = h('tbody');
+    ['Card and step, or process', 'CPU %', 'RAM', 'Disk I/O', 'Context/Cache'].forEach((c, i) => { const th = h('th', i ? 'r' : null, c); th.scope = 'col'; head.append(th); });
+    // A row: its name (nodes or texts) and its readings (a group or a process of the reading's top).
+    const row = (name, x) => {
+      const tr = h('tr'), th = h('th');
+      th.scope = 'row';
+      th.append(...name);
+      tr.append(th, ...[u(x.cpu, '%'), u(x.ramMB, ' MB'), u(x.ioMBps, ' MB/s'), ctxOf(x.context)].map((v) => h('td', `r${v === NONE ? ' unknown' : ''}`, v)));
+      body.append(tr);
+    };
+    const said = (v) => (typeof v === 'string' && v ? v : null);
+    // A card as Work now names it: its issue, else its id; its project; its step, or left over when it is closed.
+    groups.forEach((g) => row([`Card ${g.issue ? `#${g.issue}` : said(g.card) || '?'}${said(g.project) ? ` (${g.project})` : ''}, ${g.closed === true ? 'closed: left over' : `${said(g.step) || 'unknown'} step`}`], g));
+    other.forEach((p) => {
+      const cmd = String(p.command || '');
+      row([h('code', 'why-code', cmd.length > CMD ? `${cmd.slice(0, CMD)}…` : cmd), ` (pid ${num(p.pid) ? p.pid : '?'})`], p);
+    });
+    const thead = h('thead');
+    thead.append(head);
+    t.append(thead, body);
+    box.append(t, h('p', 'row-meta', 'CPU is the share of one core and disk I/O the MB read and written a second, over the last second. Context is the tokens of a card session\'s last request, with the share read from the cache.'));
+    return box;
+  }
+  // The tab: the machine (when the host file names a build machine), its range and Pause, then the reading's tiles,
+  // the wall-clock bar, the charts of the lens picked and the top consumers. el is the panel's element, which Live
+  // checks is in view.
+  function view(ctx, el, { bar, button, targets }) {
     Object.assign(S, { on: true, ctx, el });
     go();
     const h = ctx.h, box = h('div', 'perf'), head = h('div', 'perf-head');
@@ -140,6 +259,13 @@
     const p = button(ctx, S.paused ? 'Resume' : 'Pause', pause, S.range !== '5m');
     p.setAttribute('aria-pressed', String(S.paused));
     p.classList.add('perf-pause');
+    // Shown only while the last reading says the host file names a build machine (a reading of this machine that says
+    // no more takes the tab back to the build machine: read).
+    if (S.avail) {
+      const m = bar(ctx, 'Machine', targets, S.target, (id) => pick(S.range, id));
+      m.dataset.key = 'targets';
+      head.append(m);
+    }
     head.append(ranges, p);
     box.append(head);
     const name = RANGES.find(([id]) => id === S.range)[1];
@@ -151,7 +277,7 @@
     const grid = h('div', 'figures metric-tiles perf-tiles');
     grid.dataset.key = 'perf-tiles';
     grid.append(...tiles(S.data).map((t) => tile(ctx, t)));
-    box.append(grid);
+    box.append(grid, breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
   window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, wake }));

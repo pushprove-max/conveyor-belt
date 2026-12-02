@@ -723,7 +723,7 @@ date.
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `lib/control.sh`: `climodels()`; `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
-| `thread.started` with `thread_id` | `lib/session.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
+| `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
 | `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD`, `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
@@ -836,7 +836,12 @@ machine, and the card worktrees and card records of every project in the host fi
 - `conveyor.sh work` lists the processes that used 5% of one core or more over one second. The processes of each
   card and step come first, as a group, the heaviest group first. Then come the busy processes that no card owns. A
   group of a closed card says "closed: left over" and gives the command that stops all of the card's processes.
-  The Board's Health panel shows the same list under **Work now** (docs/board.md).
+  The Board's Health panel shows the same list under **Work now** (docs/board.md). With `--json`, each process
+  also has `ramMB` (its resident memory in MB) and `ioMBps` (the MB a second that it read from and wrote to disk over
+  the same second). Each group has the sums of its processes' readings and `context`: the open card's `tokens` of its
+  session's last request and their `cacheHitPct` (the percent read from the cache). A reading that the machine does
+  not give is null. On Linux, the disk I/O of a process is only there when the user can read its counters: the
+  user's own processes, or all of them as root. macOS gives no disk I/O of a process.
 
 Both take `--json`.
 
@@ -888,6 +893,10 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   and `1h`, 15 minutes for `24h` and 1 hour for `7d`. `points` has one entry for each step with samples, the oldest
   first: `t` (the start of the step), `n` (its samples), and the mean of each reading of the samples. `thr` is true
   when a sample of the step was throttled. `tuning` lists the tuning markers of the range.
+- `series` gives the `ai` and `pipeline` readings for each step of the range, in the steps of `trend`. `stepSec` is
+  the length of a step. `points` has one entry for each step that has a reading, the oldest first: `t` (the start of
+  the step), `ai` (the `ai` readings of the card records of that step and of the session outputs last written in
+  it) and `pipeline` (`hookMs` and `slotWaitSec` of that step).
 
 ## The test step
 

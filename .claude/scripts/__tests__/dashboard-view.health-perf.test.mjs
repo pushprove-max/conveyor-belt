@@ -3,7 +3,7 @@
 // sparklines, read again every 2.5 s on Live (5m) only while the tab is open, the panel in view, the page visible and
 // Pause off. Shared setup: dashboard-view.helpers.mjs (its timers run only when a case says so: later, tick).
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, settle, cases, later, seen, tick } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, full, settle, cases, later, seen, tick, css, cssRule } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const EVERY = 2500; // health-perf.js EVERY: the wait between two Live reads
@@ -14,7 +14,7 @@ const PERF = (range, more = {}) => ({ target: 'host', localAvailable: false, hos
   tmpfsGB: { used: 1.5, total: 16 }, disk: { readMBps: 3, writeMBps: 7, freePct: 41 },
   ai: { claude: { sessions: 3, ttftSec: 1.25, outputTokPerSec: 55.5, retries: { 429: 2, 529: 0 }, cacheHitPct: 91.2, peakContextTokens: 120000, autoCompactions: 1 } },
   pipeline: { activeCards: 2, cardCap: 4, testSlots: { active: 1, max: 3 }, slotWaitSec: 4, hookMs: 35.5 },
-  trend: { stepSec: 60, points: [point(60, 10, 11, 2), point(120, 20, 12, 5), point(180, 15, 12.5, 4)], tuning: [] }, ...more });
+  trend: { stepSec: 60, points: [point(60, 10, 11, 2), point(120, 20, 12, 5), point(180, 15, 12.5, 4)], tuning: [] }, series: { stepSec: 60, points: [] }, ...more });
 const reply = (body) => ({ ok: true, status: 200, json: () => Promise.resolve(body) });
 function page(replies) {
   const w = boot({ list: ['health'] });
@@ -171,3 +171,147 @@ test('Health Performance: another range is read once; a reply that is no reading
   tick(w, 1000);
   await due(w);
   assert.equal(asks(w).length, 5, 'the panel opened again reads Live again');});
+
+const texts = (w, sel) => Array.from(el(w).querySelectorAll(sel)).map((x) => x.textContent);
+const charts = (w) => Array.from(el(w).querySelectorAll('.perf-chart')).map((f) => f.dataset.chart);
+const chart = (w, key) => el(w).querySelector(`.perf-chart[data-chart="${key}"]`);
+const hovers = (f) => Array.from(f.querySelectorAll('circle.perf-pt > title')).map((t) => t.textContent);
+
+// Bugs: the wall-clock bar drew a part of no time, or a share or a time that is not the part's; a lens showed charts
+// of another kind, or not all eight under All; a chart point had no hover text, or the value of another reading; a
+// tuning change was not marked, or one out of the chart's time was; a consumer row named the wrong card or step, or a
+// long command ran on with no cut; the table showed — for RAM, disk I/O and context though the reading gives them
+// (busy_work --json: ramMB, ioMBps, a card's context), or a number for one it does not give; Live points read seconds
+// apart had the same hover time.
+test('Health Performance: the wall-clock bar, eight charts under a lens with hover texts and tuning marks, and the top consumers', async () => {
+  const top = { groups: [{ card: 'c1', issue: 12, project: 'demo', step: 'build', cpu: 150.5, ramMB: 812.4, ioMBps: 3.25, context: { tokens: 120500, cacheHitPct: 91.5 }, processes: [] },
+    { card: 'c2', project: 'demo', step: 'test', closed: true, cpu: 5, ramMB: null, ioMBps: null, context: null }],
+    other: [{ pid: 42, cpu: 20, ramMB: 64, ioMBps: 0, command: 'x'.repeat(250) }, { pid: 43, cpu: 1, command: 'sleep 9' }] };
+  const wallSec = { aiWait: 600, tests: 300, hooksTools: 60, gitWorktree: 40, slotLockWait: 0 };
+  const base = PERF('5m');
+  const at = (time, hookMs) => PERF('5m', { time, top, pipeline: { ...base.pipeline, hookMs, wallSec },
+    trend: { ...base.trend, tuning: [{ t: 120, tuning: '1' }, { t: 9999, tuning: '2' }, 'not a mark'] } });
+  const w = page({ 'perf?range=5m': reply(at('2026-12-02T06:00:00Z', 35.5)) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.equal(el(w).querySelectorAll('.perf-wall .segbar > span').length, 4, 'a part of no time draws no segment');
+  assert.deepEqual(texts(w, '.perf-wall .legend li'), ['AI wait 10 min (60%)', 'Tests 5 min (30%)', 'Hooks & tools 1 min (6%)', 'Git/worktree 40 s (4%)', 'Slot/lock wait 0 s (0%)']);
+  assert.deepEqual(tabs(w, 'Lens').map((b) => b.textContent), ['All', 'AI & CLI', 'Conveyor Pipeline', 'Machine OS']);
+  assert.deepEqual(charts(w), ['cpu', 'mem', 'disk', 'tok', 'ttft', 'hit', 'hook', 'slotwait']);
+  assert.ok(chart(w, 'cpu').querySelector('svg.chart-svg path.perf-line'), 'the CPU chart is an inline SVG line');
+  assert.deepEqual(hovers(chart(w, 'cpu')).map((t) => t.replace(/^.*: /, '')), ['12%', '22%', '17%'], 'each point has its reading as hover text');
+  assert.deepEqual(Array.from(chart(w, 'cpu').querySelectorAll('.perf-tuning > title')).map((t) => t.textContent.split(',')[0]), ['Tuning applied'],
+    'the tuning change in the chart\'s time is marked; the one after it and one that is no mark are not');
+  assert.deepEqual(texts(w, '.perf-lens > .legend li'), ['Tuning applied']);
+  // Bug: a chart of one reading drew no SVG, only a text, so it had no point to hover.
+  assert.deepEqual(hovers(chart(w, 'hook')).map((t) => t.replace(/^.*: /, '')), ['35.5 ms'], 'the first Live reading is an SVG point with its hover text');
+  w.perfReplies['perf?range=5m'] = reply(at('2026-12-02T06:00:03Z', 40));
+  await due(w);
+  assert.deepEqual(hovers(chart(w, 'hook')).map((t) => t.replace(/^.*: /, '')), ['35.5 ms', '40 ms'], 'the second Live reading adds a point');
+  assert.match(hovers(chart(w, 'hook'))[1], /:03\b/, 'a Live hover time has its seconds, so readings 3 s apart differ');
+  await click(tab(w, 'Lens', 'AI & CLI'));
+  assert.deepEqual(charts(w), ['tok', 'ttft', 'hit']);
+  await click(tab(w, 'Lens', 'Conveyor Pipeline'));
+  assert.deepEqual(charts(w), ['hook', 'slotwait']);
+  await click(tab(w, 'Lens', 'Machine OS'));
+  assert.deepEqual(charts(w), ['cpu', 'mem', 'disk']);
+  assert.deepEqual(texts(w, '.perf-top-table thead th'), ['Card and step, or process', 'CPU %', 'RAM', 'Disk I/O', 'Context/Cache']);
+  const rows = Array.from(el(w).querySelectorAll('.perf-top-table tbody tr')).map((r) => Array.from(r.children).map((c) => c.textContent));
+  assert.deepEqual(rows, [['Card #12 (demo), build step', '151%', '812 MB', '3.3 MB/s', '121k / 91.5% hit'], ['Card c2 (demo), closed: left over', '5%', '—', '—', '—'],
+    [`${'x'.repeat(200)}… (pid 42)`, '20%', '64 MB', '0 MB/s', '—'], ['sleep 9 (pid 43)', '1%', '—', '—', '—']], 'a command over 200 characters is cut; one under is not');
+  assert.ok(el(w).querySelector('.perf-top-table tbody th code.why-code'), 'a command is a code span');
+});
+
+// Bugs: on a range read once (1 hour), the AI and pipeline charts and tile sparklines had one reading only, as they
+// drew the readings the tab got, not the reading's series (perf_series: one point for each step); a tuning change in
+// the newest step was not marked, as the step's point is at its start; a reply with no series was drawn.
+test('Health Performance: on a range read once, the AI and pipeline charts draw the series, with the newest step\'s tuning mark', async () => {
+  const ai = (tok) => ({ claude: { sessions: 1, outputTokPerSec: tok, ttftSec: 1, cacheHitPct: 80 } });
+  const series = { stepSec: 60, points: [{ t: 60, ai: ai(40), pipeline: { hookMs: 20 } }, { t: 120, ai: {}, pipeline: { hookMs: 30, slotWaitSec: 2 } },
+    { t: 180, ai: ai(50), pipeline: {} }, { t: 'x', ai: ai(99), pipeline: {} }, { t: 240, pipeline: {} }] };
+  const base = PERF('1h');
+  const w = page({ 'perf?range=1h': reply({ ...base, series, trend: { ...base.trend, tuning: [{ t: 130, tuning: '2' }, { t: 200, tuning: '3' }] } }) });
+  await click(tab(w, 'Health', 'Performance'));
+  await click(tab(w, 'Time range', '1 hour'));
+  assert.deepEqual(hovers(chart(w, 'tok')).map((t) => t.replace(/^.*: /, '')), ['40 tok/s', '50 tok/s'], 'the AI chart draws each step of the series; a step of no number t or no ai is left out');
+  assert.deepEqual(hovers(chart(w, 'hook')).map((t) => t.replace(/^.*: /, '')), ['20 ms', '30 ms']);
+  // Bug: a chart of one step's reading drew no SVG, so it had no hover text and no mark of the tuning in that step.
+  assert.deepEqual(hovers(chart(w, 'slotwait')).map((t) => t.replace(/^.*: /, '')), ['2 s'], 'one step\'s reading is an SVG point with its hover text');
+  assert.equal(chart(w, 'slotwait').querySelectorAll('.perf-tuning').length, 1, 'the tuning change at 130 s is marked in the one step, of 120 s; the one at 200 s is not');
+  assert.equal(tile(w, 'ai').querySelectorAll('svg.spark path').length, 1, 'the AI tile\'s sparkline draws the series');
+  assert.equal(chart(w, 'tok').querySelectorAll('.perf-tuning').length, 2, 'tuning changes at 130 s and at 200 s are marked in the steps of 120 s and of 180 s, the newest');
+  assert.equal(chart(w, 'cpu').querySelectorAll('.perf-tuning').length, 2, 'and in the trend\'s chart too');
+  w.perfReplies['perf?range=24h'] = reply({ ...PERF('24h'), series: undefined });
+  await click(tab(w, 'Time range', '24 hours'));
+  assert.match(el(w).querySelector('.perf .work-state').textContent, /not a performance reading/, 'a reply with no series is no reading');
+});
+
+// Bugs: a reading with no card time, no process list or no samples drew an empty bar, table or chart, or broke the tab.
+test('Health Performance: a reading with no card time, no processes and no samples says so', async () => {
+  const w = page({ 'perf?range=5m': reply(PERF('5m', { trend: { stepSec: 60, points: [], tuning: [] } })) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.equal(el(w).querySelector('.perf-wall .unknown').textContent, 'No card step ran in this time range (Live (5m)).');
+  assert.equal(el(w).querySelector('.perf-wall .segbar'), null);
+  assert.equal(el(w).querySelector('.perf-top .unknown').textContent, 'The machine could not list its processes.');
+  assert.equal(chart(w, 'cpu').querySelector('.unknown').textContent, 'No readings yet');
+  assert.equal(el(w).querySelector('.perf-lens > .legend'), null, 'no tuning legend with no mark');
+  const base = PERF('5m');
+  w.perfReplies['perf?range=5m'] = reply(PERF('5m', { top: { groups: [], other: [] }, pipeline: { ...base.pipeline, wallSec: { aiWait: 0, tests: 0, hooksTools: 0, gitWorktree: 0, slotLockWait: 0 } } }));
+  await due(w);
+  assert.equal(el(w).querySelector('.perf-wall .unknown').textContent, 'No card step ran in this time range (Live (5m)).', 'all parts at 0 s draw no bar');
+  assert.equal(el(w).querySelector('.perf-top .unknown').textContent, 'Nothing is busy.');
+});
+
+// Bugs: the machine switcher showed with no build machine named, or did not change the machine read: Live and another
+// range still read the build machine, or a build machine's reply that came back late was drawn as this machine's.
+test('Health Performance: the machine switcher shows only when localAvailable is true and changes the machine read', async () => {
+  const w = page({ 'perf?range=5m': reply(PERF('5m')) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.deepEqual(tabs(w, 'Machine'), [], 'no switcher when the host file names no build machine');
+  w.perfReplies = { 'perf?range=5m': reply(PERF('5m', { localAvailable: true })), 'perf?range=1h': reply(PERF('1h', { localAvailable: true })),
+    'perf?range=5m&target=local': reply(PERF('5m', { target: 'local', localAvailable: true, host: 'this machine', cpu: { user: 1, sys: 1, iowait: 0 } })),
+    'perf?range=1h&target=local': reply(PERF('1h', { target: 'local', localAvailable: true, host: 'this machine' })) };
+  await due(w);
+  assert.deepEqual(tabs(w, 'Machine').map((b) => [b.textContent, b.getAttribute('aria-selected')]), [['Build machine', 'true'], ['This machine', 'false']]);
+  later(w); // the next Live read of the build machine is out when this machine is picked
+  await click(tab(w, 'Machine', 'This machine'));
+  assert.deepEqual(asks(w).slice(-2), ['perf?range=5m', 'perf?range=5m&target=local'], 'the late build machine reply is dropped and this machine is read at once');
+  assert.equal(tile(w, 'cpu').querySelector('.num').textContent, '2%', 'this machine\'s reading is drawn');
+  await due(w);
+  assert.equal(asks(w).at(-1), 'perf?range=5m&target=local', 'Live reads this machine');
+  await click(tab(w, 'Time range', '1 hour'));
+  assert.equal(asks(w).at(-1), 'perf?range=1h&target=local');
+  await click(tab(w, 'Machine', 'Build machine'));
+  assert.equal(asks(w).at(-1), 'perf?range=1h');
+  // A reply that names the other machine is no reading of the one picked.
+  w.perfReplies['perf?range=1h&target=local'] = reply(PERF('1h', { localAvailable: true }));
+  await click(tab(w, 'Machine', 'This machine'));
+  assert.match(el(w).querySelector('.perf .work-state').textContent, /not a performance reading/);
+  assert.ok(tab(w, 'Machine', 'Build machine'), 'the switcher stays while this machine is picked, so the owner can go back');
+  // Bug: a reading of this machine that said the host file names no build machine left the switcher shown, on a
+  // target that can no longer be picked.
+  await click(tab(w, 'Machine', 'Build machine'));
+  w.perfReplies['perf?range=1h&target=local'] = reply(PERF('1h', { target: 'local', localAvailable: false }));
+  w.perfReplies['perf?range=1h'] = reply(PERF('1h'));
+  await click(tab(w, 'Machine', 'This machine'));
+  assert.deepEqual(asks(w).slice(-2), ['perf?range=1h&target=local', 'perf?range=1h'], 'a reading with localAvailable false takes the tab back to the build machine');
+  assert.deepEqual(tabs(w, 'Machine'), [], 'and the switcher goes');
+});
+
+// jsdom draws no layout or theme, so only the stylesheet can show that the new parts take each colour from the theme:
+// each colour that draws them (a line's stroke, a point's fill, a segment's background) is in their rule, and is a
+// theme variable that the light and the dark theme both set. Bug: a rule that lost its stroke or fill drew nothing.
+test('Health Performance: the bar, charts, marks and table take their colours from variables both themes set', () => {
+  const block = (sel) => css.slice(css.indexOf(`${sel} {`)).split('}')[0];
+  const light = block(':root'), dark = block(':root[data-theme="dark"]');
+  const need = { '.perf-chart': ['--perf'], '.perf-chart[data-lens="ai"]': ['--perf'], '.perf-chart[data-lens="pipe"]': ['--perf'],
+    '.chart-svg .perf-line': ['stroke'], '.chart-svg .perf-pt': ['fill', 'stroke'], '.chart-svg .perf-tuning': ['stroke'], '.legend .swatch.dash-tuning': ['border-top-color'],
+    ...Object.fromEntries([1, 2, 3, 4, 5].map((i) => [`.fill-s${i}`, ['background']])) };
+  for (const [sel, props] of Object.entries(need)) {
+    const rule = cssRule(sel);
+    props.forEach((k) => {
+      const name = /^var\((--[\w-]+)\)$/.exec(rule[k] || '');
+      assert.ok(name, `${sel} ${k}: '${rule[k]}' is a theme variable`);
+      if (name[1] !== '--perf') assert.ok(light.includes(`${name[1]}:`) && dark.includes(`${name[1]}:`), `${sel} ${k}: ${name[1]} is set in both themes`);
+    });
+  }
+});

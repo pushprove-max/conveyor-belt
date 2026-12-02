@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// An inline SVG builder and sparkline in the Metrics tiles' style (app.css .spark), for the Metrics tiles
-// (panels/metrics.js, which passes it on to parts/metrics-rates.js) and the Health panel's Performance tiles
+// An inline SVG builder and sparkline in the Metrics tiles' style (app.css .spark), and the Metrics charts' legend and
+// bar of segments, for the Metrics tiles (panels/metrics.js, which passes the builder on to parts/metrics-rates.js),
+// the Metrics sections (parts/metrics-rates.js) and the Health panel's Performance tab
 // (parts/health-perf.js), which ask for it by name (DASH_APP.use('metrics-spark')). boot.js loads it before the panels.
 (() => {
   'use strict';
@@ -27,5 +28,25 @@
     return s('svg', { viewBox: `0 0 ${W} ${H}`, class: `spark${cls ? ` ${cls}` : ''}`, role: 'img', ...rest },
       s('path', { d, class: 'spark-line' }), s('circle', { cx: x(last[0]).toFixed(1), cy: y(last[1]).toFixed(1), r: 2.5, class: 'spark-dot' }));
   }
-  window.DASH_APP.part('metrics-spark', () => ({ s, spark }));
+  // A chart's legend (.legend): items are [the swatch's class, or null for none, its text], drawn with ctx.h.
+  function legend(ctx, items) {
+    const h = ctx.h, ul = h('ul', 'legend');
+    items.forEach(([cls, text]) => {
+      const li = h('li');
+      if (cls) { const sw = h('span', `swatch ${cls}`); sw.setAttribute('aria-hidden', 'true'); li.append(sw); }
+      li.append(h('span', null, text));
+      ul.append(li);
+    });
+    return ul;
+  }
+  // One bar of segments (HTML, each its share of the width), with its words for a screen reader: segs are [class,
+  // size, hover text]; a segment of no size is left out.
+  function segbar(ctx, segs, label) {
+    const bar = ctx.h('div', 'segbar');
+    bar.setAttribute('role', 'img');
+    bar.setAttribute('aria-label', label);
+    segs.forEach(([cls, n, title]) => { if (n > 0) { const sp = ctx.h('span', cls); sp.style.flex = String(n); sp.title = title; bar.append(sp); } });
+    return bar;
+  }
+  window.DASH_APP.part('metrics-spark', () => ({ s, spark, legend, segbar }));
 })();

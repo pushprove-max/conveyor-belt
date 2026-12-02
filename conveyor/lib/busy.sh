@@ -9,54 +9,66 @@
 # there. A worktree removed under a process still names it (Linux reads it as
 # "<folder> (deleted)"). An open card's process is in its card's live step. The card is open while its records name no end (landed, closed, blocked) and the loop
 # that made its worktree runs (as health's gone); else it is closed, and what it still runs is left over.
+. "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # rollout(): a Codex card's session file (busy_context)
 
 # The busy line: a process that used at least this share of one core (in percent) over the look is busy.
 BUSY_MIN=5
 
 # Every process now, one a line, tab-separated: pid, parent, CPU (percent of one core over the last <seconds>, - with
-# none), folder it works in, command. Linux reads /proc twice, <seconds> apart, and
-# the folders all at once (find); macOS asks ps (its %CPU, a recent average, whatever <seconds>) and lsof.
+# none), folder it works in, command, RAM (its resident memory in MB, - with none) and disk I/O (the MB a second it read
+# and wrote over the last <seconds>, - with none). Linux reads /proc twice, <seconds> apart (a process's I/O only when
+# /proc lets this user read it: its own, or all as root), and the folders all at once (find); macOS asks ps (its %CPU,
+# a recent average, whatever <seconds>, and its RSS; it gives no disk I/O of a process) and lsof.
 busy_table() { # <seconds>
-  local a b hz
+  local a b hz pg ia='' ib=''
   if [ -r /proc/self/stat ]; then
     hz=$(getconf CLK_TCK 2>/dev/null) && [ "${hz:-0}" -gt 0 ] || hz=100
+    pg=$(getconf PAGESIZE 2>/dev/null) && [ "${pg:-0}" -gt 0 ] || pg=4096
+    # The I/O scans are outside the two CPU reads, so the CPU's time is the look's alone, as it is divided by.
+    a=''; [ "$1" = 0 ] || { ia=$(grep -sH -E '^(read|write)_bytes:' /proc/[0-9]*/io); a=$(cat /proc/[0-9]*/stat 2>/dev/null); sleep "$1"; }
     b=$(cat /proc/[0-9]*/stat 2>/dev/null)
-    a=''; [ "$1" = 0 ] || { a=$b; sleep "$1"; b=$(cat /proc/[0-9]*/stat 2>/dev/null); }
+    [ "$1" = 0 ] || ib=$(grep -sH -E '^(read|write)_bytes:' /proc/[0-9]*/io)
     { echo @a; [ -z "$a" ] || printf '%s\n' "$a"
       echo @b; printf '%s\n' "$b"
+      echo @ia; [ -z "$ia" ] || printf '%s\n' "$ia"
+      echo @ib; [ -z "$ib" ] || printf '%s\n' "$ib"
       echo @d; find /proc/[0-9]*/cwd -maxdepth 0 -printf '%h\t%l\n' 2>/dev/null
       echo @p; ps -A -o pid= -o args= 2>/dev/null
-    } | awk -v look="$1" -v hz="$hz" '
+    } | awk -v look="$1" -v hz="$hz" -v pg="$pg" '
       /^@/ { s = $0; next }
       s == "@a" || s == "@b" { p = $1; r = $0; i = index(r, " ("); j = length(r); while (j > 0 && substr(r, j, 1) != ")") j--
         c = substr(r, i + 2, j - i - 2); n = split(substr(r, j + 2), f, " ")
         if (s == "@a") { t1[p] = f[12] + f[13]; next }
-        t2[p] = f[12] + f[13]; pp[p] = f[2]; cmd[p] = c; next }
+        t2[p] = f[12] + f[13]; pp[p] = f[2]; cmd[p] = c; rss[p] = f[22]; next }
+      s == "@ia" || s == "@ib" { split($0, q, ":"); p = q[1]; sub(/^\/proc\//, "", p); sub(/\/io$/, "", p)
+        if (s == "@ia") io1[p] += q[3]; else io2[p] += q[3]; next }
       s == "@d" { i = index($0, "\t"); p = substr($0, 7, i - 7); cwd[p] = substr($0, i + 1); next }
       s == "@p" { p = $1; r = $0; sub(/^ *[0-9]+ /, "", r); if (r != "") cmd[p] = r }
       END { for (p in t2) { u = "-"; if (look > 0 && (p in t1)) u = sprintf("%.1f", (t2[p] - t1[p]) * 100 / hz / look)
-        x = cmd[p]; gsub(/\t/, " ", x); y = cwd[p]; gsub(/\t/, " ", y); printf "%s\t%s\t%s\t%s\t%s\n", p, pp[p], u, y, x } }'
+        m = (rss[p] ~ /^[0-9]+$/) ? sprintf("%.1f", rss[p] * pg / 1048576) : "-"
+        o = (look > 0 && (p in io1) && (p in io2) && io2[p] >= io1[p]) ? sprintf("%.1f", (io2[p] - io1[p]) / 1048576 / look) : "-"
+        x = cmd[p]; gsub(/\t/, " ", x); y = cwd[p]; gsub(/\t/, " ", y); printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p, pp[p], u, y, x, m, o } }'
     return 0
   fi
   { echo @d; lsof -nP -d cwd -Fpn 2>/dev/null
-    echo @p; LC_ALL=C ps -A -o pid= -o ppid= -o pcpu= -o args= 2>/dev/null
+    echo @p; LC_ALL=C ps -A -o pid= -o ppid= -o pcpu= -o rss= -o args= 2>/dev/null
   } | awk '
     /^@/ { s = $0; next }
     s == "@d" && /^p/ { p = substr($0, 2); next }
     s == "@d" && /^n/ { cwd[p] = substr($0, 2); next }
-    s == "@p" { r = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9.]+ ?/, "", r); gsub(/\t/, " ", r); y = cwd[$1]; gsub(/\t/, " ", y)
-      printf "%s\t%s\t%s\t%s\t%s\n", $1, $2, $3, y, r }'
+    s == "@p" { r = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9.]+ +[0-9]+ ?/, "", r); gsub(/\t/, " ", r); y = cwd[$1]; gsub(/\t/, " ", y)
+      printf "%s\t%s\t%s\t%s\t%s\t%.1f\t-\n", $1, $2, $3, y, r, $4 / 1024 }'
 }
 
 # The processes of the table on stdin (busy_table's lines) as one JSON array, each {pid, ppid, cpu (null with no look),
-# command, parents (the pids above it, nearest first), card (its owner's id, else null), project (its owner's repo,
-# else null)}, read with the projects <records> (busy_recs: [{repo, cards, pids}]).
+# ramMB and ioMBps (null with none), command, parents (the pids above it, nearest first), card (its owner's id, else
+# null), project (its owner's repo, else null)}, read with the projects <records> (busy_recs: [{repo, cards, pids}]).
 # The processes of this command (the shell <self> and all under it) are left out.
 busy_procs() { # <records> <self>
   jq -Rn --argjson rs "$1" --argjson me "$2" '
     [inputs | split("\t") | select(length >= 5 and (.[0] | test("^[0-9]+$")))
       | {pid: (.[0] | tonumber), ppid: (.[1] | tonumber? // 0), cpu: (.[2] | tonumber? // null), cwd: .[3],
-         command: (.[4:] | join(" "))}] as $all
+         command: .[4], ramMB: (.[5] | tonumber? // null), ioMBps: (.[6] | tonumber? // null)}] as $all
     | ($all | map({key: (.pid | tostring), value: .}) | from_entries) as $by
     | def up: [limit(64; recurse($by[(.ppid | tostring)] // empty; .pid > 1)) | .pid] | .[1:];
       def card: (.pid | tostring) as $p | (.cwd as $w | first($rs[] | .cards as $c | select($w | startswith($c + "/")) | .repo as $r | $w[($c | length) + 1:]
@@ -66,25 +78,45 @@ busy_procs() { # <records> <self>
     [$all[] | . + {parents: up} | select(.pid != $me and (.parents | index($me) | not))
       | ([.] + [.parents[] | $by[tostring] // empty]) as $line
       | (first($line[] | card) // {card: null, project: null}) as $o
-      | {pid, ppid, cpu, command, parents, card: $o.card, project: $o.project}]'
+      | {pid, ppid, cpu, ramMB, ioMBps, command, parents, card: $o.card, project: $o.project}]'
 }
 
 # The cards <ids...> of the project whose cards folder is <cards> and card records <records file>, as one JSON object
-# by id: {issue (null for a main-red fix card, issue 0), step (the live record's, while open), closed}. A card the
-# records do not name is closed.
+# by id: {issue (null for a main-red fix card, issue 0), step (the live record's, while open), closed, context (an open
+# card's, busy_context; null for a closed one)}. A card the records do not name is closed.
 busy_cards() { # <cards> <records file> <id>...
-  local id e p t o='{}' s c=$1 rd=$2
+  local id e p t o='{}' s x c=$1 rd=$2
   shift 2
   [ $# -gt 0 ] || { echo '{}'; return 0; }
   while IFS=$'\t' read -r id e p t; do
-    s=null; [ "$e" = false ] && [ -n "$p" ] && p_alive "$p" "$t" && { s=$(jq -c '.step | strings' "$c/$id.live" 2>/dev/null); s=${s:-null}; e=false; } || e=true
-    o=$(jq -c --arg k "$id" --argjson s "$s" --argjson e "$e" '.[$k] = {issue: ($k | capture("-(?<n>[0-9]+)$").n | tonumber | if . == 0 then null else . end), step: $s, closed: $e}' <<<"$o")
+    s=null x=null; [ "$e" = false ] && [ -n "$p" ] && p_alive "$p" "$t" && { s=$(jq -c '.step | strings' "$c/$id.live" 2>/dev/null); s=${s:-null}; x=$(busy_context "$c" "$id"); e=false; } || e=true
+    o=$(jq -c --arg k "$id" --argjson s "$s" --argjson e "$e" --argjson x "$x" '.[$k] = {issue: ($k | capture("-(?<n>[0-9]+)$").n | tonumber | if . == 0 then null else . end), step: $s, closed: $e, context: $x}' <<<"$o")
   done < <(jq -rn '$ARGS.positional as $ids
       | reduce (inputs | objects | select((.card | type) == "string" and (.card as $c | $ids | index($c)))) as $r ({};
           .[$r.card] |= ((. // {ended: false}) | if ($r.step | IN("landed", "closed", "blocked")) then .ended = true else . end
             | if $r.step == "worktree" and ($r.pid | type) == "number" then .pid = $r.pid | .started = ($r.started // "") else . end))
       | . as $k | $ids[] | [., (if $k[.] then $k[.].ended else true end), ($k[.].pid // ""), ($k[.].started // "")] | @tsv' --args "$@" < "$rd" 2>/dev/null)
   echo "$o"
+}
+
+# The context of card <id>'s newest session output in the cards folder <cards> (<id>.out, <id>.events or a review's
+# <id>.<name>.events), as one JSON object {tokens, cacheHitPct (the cached tokens' share of them, to one decimal
+# place)}: of a Claude output, its main session's last answer (its input, cache read and cache write tokens, as
+# claudelast() reads ctx, lib/claudelast.sh); of a Codex output, the last request of the session file Codex keeps of it
+# (rollout(): its input tokens, of which cached_input_tokens are cached). null when it has none.
+busy_context() { # <cards> <id>
+  local f cli u='' roll
+  f=$({ p_mtimes "$1/$2.out" "$1/$2.events" "$1/$2".*.events || :; } | sort -n | tail -n 1); f=${f#* }
+  [ -n "$f" ] && [ -f "$f" ] || { echo null; return 0; }
+  cli=$(head -n 1 -- "$f" 2>/dev/null | jq -r 'if .type == "system" and .subtype == "init" then "claude" elif .type == "thread.started" then "codex" else empty end' 2>/dev/null)
+  case $cli in
+    claude) u=$({ grep -E '"type" ?: ?"assistant"' "$f" || :; } | jq -cRn '[inputs | fromjson? | objects | select(.type == "assistant" and .parent_tool_use_id == null)
+        | .message.usage? | objects] | last | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens]
+        | select(all(type == "number")) | {t: add, r: .[1]}' 2>/dev/null) ;;
+    codex) roll=$(rollout "$f") && [ -n "$roll" ] && u=$({ grep '"token_count"' "$roll" || :; } | tail -n 1 \
+        | jq -c '.payload.info.last_token_usage | {t: (.input_tokens | numbers), r: ((.cached_input_tokens | numbers) // 0)}' 2>/dev/null) ;;
+  esac
+  jq -cn --argjson u "${u:-null}" 'if $u == null then null else {tokens: $u.t, cacheHitPct: (if $u.t > 0 then $u.r / $u.t * 1000 | round / 10 else null end)} end' 2>/dev/null || echo null
 }
 
 # The engine processes of the open cards of <records file> (a card's last worktree record's pid, while its records name
@@ -126,7 +158,8 @@ busy_engine() { # <loop.json>
 }
 
 # The processes of the table on stdin (busy_procs) with their card's facts laid in: step (an open card's live step;
-# none for a closed card's or no card's), issue, closed (null for a process no card owns), stopped (true when a stop
+# none for a closed card's or no card's), issue, closed (null for a process no card owns), context (an open card's,
+# busy_cards; null for others), stopped (true when a stop
 # signal holds it, state T: p_stoppedpids), engine (the repo whose loop it is, busy_recs's engine, else null). Its project is busy_procs's: the repo of the record whose cards folder holds the card. This command's processes are
 # those under its own shell ($$).
 busy_read() {
@@ -139,7 +172,7 @@ busy_read() {
     c=$(jq -c --argjson n "$(busy_cards "$(jq -r .cards <<<"$r")" "$(jq -r .read <<<"$r")" "${ids[@]}")" '. + $n' <<<"$c") || return 1
   done
   jq -c --argjson c "$c" --argjson rs "$recs" --argjson t "$(p_stoppedpids | jq -Rcs 'split("\n") | map(select(. != ""))')" 'map(. as $p | ($c[$p.card // ""] // null) as $k
-    | . + {issue: $k.issue, closed: $k.closed, step: (if $k == null or $k.closed then null else $k.step end), stopped: (.pid | tostring | IN($t[])),
+    | . + {issue: $k.issue, closed: $k.closed, step: (if $k == null or $k.closed then null else $k.step end), context: $k.context, stopped: (.pid | tostring | IN($t[])),
         engine: first($rs[] | select(.engine == $p.pid) | .repo) // null})' <<<"$p"
 }
 
@@ -153,7 +186,7 @@ busy_why() { # <pid | name> [--json]
   m=$(jq -c --arg w "$1" '. as $all | ($all | map({key: (.pid | tostring), value: .}) | from_entries) as $by
     | [.[] | select(if ($w | test("^[0-9]+$")) then .pid == ($w | tonumber) else (.command | split(" ")[0] | split("/")[-1]) == $w end)]
     | map(.card as $k | . + {parents: [.parents[] | {pid: ., command: ($by[tostring].command // "")}],
-        stop: (if .closed == true then "kill \([$all[] | select(.card == $k) | .pid] | sort | map(tostring) | join(" "))" else null end)} | del(.cpu))' <<<"$all") || return 1
+        stop: (if .closed == true then "kill \([$all[] | select(.card == $k) | .pid] | sort | map(tostring) | join(" "))" else null end)} | del(.cpu, .ramMB, .ioMBps, .context))' <<<"$all") || return 1
   [ "$m" != '[]' ] || { echo "conveyor: no process is $1" >&2; return 1; }
   [ "${2:-}" != --json ] || { echo "$m"; return 0; }
   jq -r '.[] | "\(.pid) \(.command[:120])",
@@ -170,16 +203,19 @@ busy_why() { # <pid | name> [--json]
 # owns. A closed card's group is left over, and names the command that stops every process of the card. A card's
 # process held by a stop signal (state T) uses no CPU, yet is listed with its card, named as stopped with the command
 # that resumes it: nothing of the card moves until then. So is a stopped engine (a project's `run` or `serve`, which no
-# card owns), with those no card owns.
+# card owns), with those no card owns. With --json, each process has its ramMB and ioMBps (busy_table's, null with
+# none), and each group the sums of its processes' (null when none has one) and its card's context (busy_context).
 busy_work() { # [--json]
   local all w
   all=$(busy_read) || return 1
-  w=$(jq -c --argjson min "$BUSY_MIN" '. as $all | map(select((.cpu != null and .cpu >= $min) or (.stopped and (.card or .engine))) | .cpu //= 0 | del(.parents)) as $b
+  w=$(jq -c --argjson min "$BUSY_MIN" 'def total(f): map(f | numbers) | if length == 0 then null else add * 10 | round / 10 end;
+    . as $all | map(select((.cpu != null and .cpu >= $min) or (.stopped and (.card or .engine))) | .cpu //= 0 | del(.parents)) as $b
     | {groups: ([$b[] | select(.card)] | group_by([.card, .step]) | map({card: .[0].card, issue: .[0].issue, project: .[0].project,
         step: .[0].step, closed: .[0].closed, cpu: (map(.cpu) | add * 10 | round / 10),
+        ramMB: total(.ramMB), ioMBps: total(.ioMBps), context: .[0].context,
         stop: (.[0].card as $k | if .[0].closed then "kill \([$all[] | select(.card == $k) | .pid] | sort | map(tostring) | join(" "))" else null end),
-        processes: (sort_by(-.cpu) | map({pid, cpu, command, stopped}))}) | sort_by(-.cpu)),
-       other: ([$b[] | select(.card == null) | {pid, cpu, command, stopped, engine}] | sort_by(-.cpu))}' <<<"$all") || return 1
+        processes: (sort_by(-.cpu) | map({pid, cpu, ramMB, ioMBps, command, stopped}))}) | sort_by(-.cpu)),
+       other: ([$b[] | select(.card == null) | {pid, cpu, ramMB, ioMBps, command, stopped, engine}] | sort_by(-.cpu))}' <<<"$all") || return 1
   [ "${1:-}" != --json ] || { echo "$w"; return 0; }
   jq -r --argjson min "$BUSY_MIN" '"conveyor: busy now (\($min)% of one core or more over the last second), heaviest first",
     (.groups[] | "card \(.card)" + (if .issue then " (issue #\(.issue))" else "" end) + " of \(.project), "
