@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: a card in flight that meets a new Conveyor commit which changes no engine file (switchcode(),
-# lib/card.sh). Its cases call serveeng(), from helpers/serve.sh, and coderepo(), from helpers/install.sh. A card
-# that meets a commit which changes an engine file, and loads it: t_switchcode, t_switchstale and t_switchback
-# (adopt.test.sh).
+# lib/card.sh), and the engine folders of commits that cards share when they load code (codecache(), lib/install.sh)
+# and that a loop start sweeps (codesweep()). Its cases call serveeng(), from helpers/serve.sh, and coderepo(), from
+# helpers/install.sh. A card that meets a commit which changes an engine file, and loads it: t_switchcode,
+# t_switchstale and t_switchback (adopt.test.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -41,4 +42,51 @@ t_switchlight() {
   [ ! -e "$STUB/calls" ] || fail "c-5's move to $l, a commit with no engine file, reloaded the engine: $(cat "$STUB/calls") $out"
   [ "$(st 'select(.step == "start" and .of == "build") | .engine // ""')" = "$l" ] \
     || fail "c-5's build start line does not name $l, the commit it moved to: $(st 'select(.step == "start")' 2>&1) $out"
+}
+
+# Bug it catches: each card that meets a new commit between two steps (switchcode()) made its own git archive of the
+# engine at the commit it ran, and cards on the same commits made the same archive once each. Here c-5 and c-6, on $A,
+# both take $B, the checkout's new commit, at their build step: each must switch, and the engine must be archived once
+# for $A and once for $B, into $ST/codecache, with no conveyor/tests ($B adds a test file to see it). c-7, which a
+# loop on $A then starts on $B (cardload()), must archive neither again. Bug it catches too: with the cache inside the
+# checkout (the state folder's default place, here by a link), both copies read the checkout's HEAD as their RAN, so the
+# load set no RAN and the card's build start line named no commit. Odd data: a part folder a killed maker left goes at
+# the next make, and a name that is no commit id makes no folder.
+t_codecache() {
+  local out c k
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  mkdir -p "$D/conveyor/tests" && echo : > "$D/conveyor/tests/x.test.sh" && git -C "$D" add conveyor/tests && git -C "$D" commit -qm B2 \
+    && B=$(git -C "$D" rev-parse HEAD) && mkdir -p "$D/conveyor/state/codecache/.part.left" "$ST" && ln -s "$D/conveyor/state/codecache" "$c" \
+    || fail "commit B2 with a test file, or the cache in the checkout, was not made"
+  out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
+    git() { [ "${3:-}" != archive ] || echo "git $*" >> "$STUB/archives"; command git "$@" 8>&-; }
+    for k in c-5 c-6; do ( began "$k" 5 build && echo "$k on $RAN" ); done
+    ( cardload "$B" c-7 && echo "c-7 on $RAN" ); codecache "" || echo "no name refused"' 2>&1)
+  for k in c-5 c-6; do
+    grep -qxF "conveyor: card $k: Conveyor took commit $B; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
+      && grep -qxF "$k on $B" <<<"$out" || fail "$k on $A did not take $B at its build step: $out"
+    [ "$(st "select(.card == \"$k\" and .step == \"start\") | .engine // \"\"")" = "$B" ] || fail "$k's build start line does not name $B, the commit it took: $(st "select(.card == \"$k\")" 2>&1) $out"
+  done
+  grep -qxF "c-7 on $B" <<<"$out" || fail "c-7 was not loaded on $B: $out"
+  [ "$(grep -c " archive .* $A " "$STUB/archives")" = 1 ] && [ "$(grep -c " archive .* $B " "$STUB/archives")" = 1 ] && [ "$(wc -l < "$STUB/archives")" = 2 ] \
+    || fail "two cards that take $B from $A, and a third loaded on $B, did not archive each engine commit once: $(cat "$STUB/archives" 2>&1) $out"
+  [ "$(ls -A "$c/" | paste -sd,)" = "$(printf '%s\n' .lock "$A" "$B" | sort | paste -sd,)" ] || fail "the cache holds other than $A and $B: $(ls -A "$c/" | paste -sd,) $out"
+  [ -f "$c/$B/lib/card.sh" ] && [ ! -e "$c/$B/tests" ] || fail "the cache's $B is not the engine without its tests: $(ls "$c/$B" | paste -sd,)"
+  grep -qxF "no name refused" <<<"$out" || fail "codecache made a folder for an empty commit name: $out"
+}
+
+# Bug it catches: the cache of engine commits (codecache()) grew by a folder for each commit cards ran, none ever
+# removed. A loop start (codesweep()) keeps the 20 newest commits by their folder's time (the commit's, which tar
+# keeps), not by name: here 22 folders named in the reverse order of their times, so the two oldest have the highest
+# names and must go. A cache that is not there, or is empty, is swept with no error.
+t_codesweep() {
+  local out c i n=() keep=()
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; c=$ST/codecache
+  out=$(serveeng "$SRC" 'codesweep && echo "none swept"; mkdir -p "$ST/codecache" && codesweep && echo "empty swept"' 2>&1)
+  grep -qxF "none swept" <<<"$out" && grep -qxF "empty swept" <<<"$out" || fail "codesweep failed on a missing or empty cache: $out"
+  for i in $(seq 1 22); do n[i]=$(printf '%040x' $((100 - i))); mkdir "$c/${n[i]}" && touch -t "2026010100$(printf %02d "$i")" "$c/${n[i]}" || fail "folder $i was not made"
+    [ "$i" -le 2 ] || keep+=("${n[i]}"); done
+  out=$(serveeng "$SRC" 'codesweep && echo swept' 2>&1)
+  [ "$(ls "$c" | sort | paste -sd,)" = "$(printf '%s\n' "${keep[@]}" | sort | paste -sd,)" ] \
+    || fail "the sweep did not keep the 20 newest commits, ${n[3]} to ${n[22]}, alone: $(ls "$c" | paste -sd,) $out"
 }
