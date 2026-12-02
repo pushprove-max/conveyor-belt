@@ -5,7 +5,8 @@
 service of its own. It reads:
   the engine (conveyor.sh beside this folder, run in <repo>): the state folder (`conveyor.sh state-dir`, when --state
       is not given), and from the Board's snapshot (`conveyor.sh snapshot`) the project's test files (tests.files, those
-      not removed) and the control record (control: suiteMode and suiteAtOnce, a release suite's files at once);
+      not removed), the cases of each (cases: as lib/testfiles.sh testspart() finds them, a shell file's by the case
+      scan CASESCAN; null for a file of a runner the engine reads no cases of) and the control record (control: suiteMode and suiteAtOnce, a release suite's files at once);
   the machine: its cores (less the host file's reserveCores, as lib/slots.sh slot_reserved() keeps them: only where
       taskset is there), its RAM and the free space of <folder> (--shm, default /dev/shm: the RAM disk of the host
       file's testTmpfs);
@@ -15,7 +16,7 @@ service of its own. It reads:
       timed, the newest such line; a file the line names carried or partial is not this step's time;
   <repo>/.conveyor/project.json: the pack's test settings; the host file (default
       $XDG_CONFIG_HOME/conveyor/host.json): testTmpfs, testTmpMB, reserveCores and testSlots;
-  each test file of the suite in <repo>: its cases and the anti-patterns of its language (PATTERNS);
+  each test file of the suite in <repo>: the anti-patterns of its language (PATTERNS);
   for poolAdvice: the runner a card runs the test files with, and its folder (filekind()): the pack's
       test.fileCommand as lib/setup.sh progresstexts() reads it (with the package.json scripts and shell scripts it
       runs), else the command lib/filerun.sh --which gives one file of each folder and language.
@@ -59,9 +60,6 @@ WAITSEC = 1.0
 WAITRATIO = 3.0
 RUNNERS = (('shell', ('.sh', '.bats')), ('node', ('.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.jsx', '.tsx')),
            ('python', ('.py',)), ('go', ('.go',)), ('rust', ('.rs',)), ('ruby', ('.rb',)))
-# The cases of a test file, by its runner: a file with none of these has no count (None), so it is no floor.
-CASES = {'shell': r'^(t_\w+\s*\(\)|@test\s)', 'node': r'\b(test|it)\s*\(\s*[\'"`]', 'python': r'^\s*(async\s+)?def test\w*\(',
-         'go': r'^func Test\w*\(', 'rust': r'#\[(\w+::)?test\]', 'ruby': r'^\s*(it|test)\s+[\'"]|^\s*def test_'}
 # Anti-patterns of each language, a line at a time (comment lines left out): a wait for a fixed time, and a test that
 # starts a process (a runner's cold start in each case, or a shell file that runs another runner's tests).
 PATTERNS = {
@@ -233,19 +231,18 @@ def reserved(v, n, taskset=True):
 
 
 def scan(path, run):
-    """The cases (None when no line is one) and {pattern: [lines]} of the test file at <path>; None when unreadable."""
+    """{pattern: [lines]} of the test file at <path>; {} when unreadable."""
     try:
         with open(path, encoding='utf-8', errors='replace') as fh:
             lines = fh.read().splitlines()
     except OSError:
-        return None
-    cases = len([ln for ln in lines if CASES.get(run) and re.search(CASES[run], ln)]) or None
+        return {}
     hits = {}
     for name, rx in PATTERNS.get(run, {}).items():
         at = [n for n, ln in enumerate(lines, 1) if not COMMENT.match(ln) and re.search(rx, ln)]
         if at:
             hits[name] = at
-    return cases, hits
+    return hits
 
 
 def total(vals):
@@ -448,8 +445,9 @@ def statefolder(repo):
 
 
 def fromsnapshot(text):
-    """The project's test files (tests.files, less those removed) and the control record of the Board's snapshot
-    <text>; ValueError or TypeError, naming the part, for a snapshot of any other shape."""
+    """The project's test files (tests.files, less those removed), as {file: its cases (a list of names) or None}, and
+    the control record of the Board's snapshot <text>; ValueError or TypeError, naming the part, for a snapshot of any
+    other shape."""
     try:
         snap = json.loads(text)
     except ValueError as e:
@@ -459,13 +457,14 @@ def fromsnapshot(text):
     tests = snap.get('tests')
     if not isinstance(tests, dict) or not isinstance(tests.get('files'), list):
         raise TypeError('the snapshot has no list of test files (tests.files)')
-    files = []
+    files = {}
     for n, e in enumerate(tests['files']):
         if not isinstance(e, dict) or not isinstance(e.get('file'), str) or not e['file'] \
-                or not isinstance(e.get('removed', False), bool):
+                or not isinstance(e.get('removed', False), bool) or 'cases' not in e \
+                or not (e['cases'] is None or isinstance(e['cases'], list) and all(isinstance(c, str) for c in e['cases'])):
             raise ValueError(f'tests.files[{n}] of the snapshot is not a test file entry: {json.dumps(e)[:200]}')
         if not e.get('removed'):
-            files.append(e['file'])
+            files[e['file']] = e['cases']
     return files, snap['control']
 
 
@@ -489,10 +488,10 @@ def audit(repo, state, hostfile, target, mach, suite, control):
         if os.path.isabs(f) or '..' in f.split('/') or not os.path.isfile(os.path.join(repo, f)):
             gone.append(f)
             continue
-        got = scan(os.path.join(repo, f), run)
-        cases, hits = got if got else (None, {})
+        hits = scan(os.path.join(repo, f), run)
+        # The engine's case count (fromsnapshot()): a file with no case, or none the engine reads, has none, so no floor.
         rows.append({'file': f, 'runner': run, 'folder': os.path.dirname(f) or '.', 'wall': t['wall'], 'cpu': t['cpu'],
-                     'cases': cases, 'source': t['source']})
+                     'cases': len(suite[f] or []) or None, 'source': t['source']})
         for name, at in hits.items():
             anti.append({'file': f, 'lang': run, 'pattern': name, 'lines': at})
             counts.setdefault(run, {}).setdefault(name, 0)
