@@ -40,13 +40,15 @@ test('Tests caught: the Caught column sorts, shows the edits until it passed on 
 test('Tests caught: the Status text says "caught N card changes" with the Caught column\'s N, and names card failures that Caught does not count apart', () => {
   const w = boot({ tab: 'tests' });
   const d = full(), part = clone(TESTS), card = (n) => ({ time: iso(Date.now() - n * 3600000), card: `c${n}`, issue: 700 + n, verdict: 'card', cases: ['one'] });
-  // merge: 2 caught, the same 2 card failures; x: 0 caught (its 2 cards did not land), 2 card failures.
-  const more = { [MERGE]: { caught: 2, failures: [card(1), card(2)] }, [X]: { caught: 0, failures: [card(3), card(4)] } };
+  // merge: 1 caught, 2 card failures (one card landed and left the file as it was, one never landed): a "caught" text
+  // that counts the card failures says "caught 2" beside Caught 1. x: 0 caught (its 2 cards did not land), 2 card failures.
+  const more = { [MERGE]: { caught: 1, failures: [card(1), card(2)] }, [X]: { caught: 0, failures: [card(3), card(4)] } };
   part.files = part.files.map((f) => ({ ...f, ...COUNTS[f.file], ...more[f.file] }));
   d.panels.tests.data.tests = part;
   deliver(w, d);
   const said = (f) => rowOf(w, f).querySelector('.tests-caught-cards')?.textContent ?? null;
-  assert.deepEqual([caughtCell(w, MERGE).textContent, said(MERGE)], ['2', 'caught 2 card changes'], 'merge: caught 2, failures [701 card, 702 card]');
+  assert.deepEqual([caughtCell(w, MERGE).textContent, said(MERGE)], ['1', 'caught 1 card change'], 'merge: caught 1, failures [701 card, 702 card]');
+  assert.equal(rowOf(w, MERGE).querySelector('.tests-card-fails').textContent, 'failed on 2 card changes', 'merge: caught 1, failures [701 card, 702 card]');
   assert.deepEqual([caughtCell(w, X).textContent, said(X)], ['0', null], 'x: caught 0, failures [703 card, 704 card]: no "caught" text beside 0');
   const fails = rowOf(w, X).querySelector('.tests-card-fails');
   assert.equal(fails.textContent, 'failed on 2 card changes', 'x: caught 0, failures [703 card, 704 card]');
