@@ -63,3 +63,38 @@ t_fullbatchagain() {
     && [ "$(jq -c '[group_by(.issue)[] | [.[0].area, .[0].issue, .[0].reused, length]]' "$T/$CASE/run.out")" = '[["alpha",100050,true,12],["other",100052,true,1],["gamma",100101,false,1]]' ] \
     || fail "fullfix filed for an area with an open issue, or not for gamma, whose issue is closed: $(cat "$STUB/filed" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Bug this guards (#2524 review F1): an issue GitHub cannot find (deleted) gave no state, and the judge stopped there:
+# it never reached the area's older open issue, so the area got no comment and no new issue. A 12-case run filed
+# #100101 and #100102 for alpha; #100102 is deleted, #100101 is open. The next alpha case goes to #100101 as a comment.
+t_fullbatchgone() {
+  setup '[]'
+  local s
+  s=$(fbmap)
+  jq -cn '{kind: "run", sha: "0123456789ab", state: "failed", cases: [range(1; 13) | {case: "lib/tests/al.test.sh: c\(.)", verdict: "fix", area: "alpha",
+    issue: (if . <= 10 then 100101 else 100102 end)}]}' >> "$ST/fulltest.jsonl"
+  echo OPEN > "$STUB/state.100101"
+  # stub: gh issue view of the deleted #100102 fails, as GitHub's does for an issue it cannot find.
+  echo '[ "$3" != 100102 ] || { echo "GraphQL: Could not resolve to an issue with the number of 100102." >&2; exit 1; }' > "$STUB/view-cmd"
+  fbcase "lib/tests/al.test.sh: c13" > "$STUB/fix"
+  fx_in "fullfix $s \"\$STUB/fix\""
+  [ ! -e "$STUB/filed" ] && [ "$(grep -c '^100101 --body It fails again' "$STUB/comments" 2>/dev/null)" = 1 ] && [ "$(grep -c '^10010[0-9] --body' "$STUB/comments")" = 1 ] \
+    && [ "$(jq -c '[.[] | [.area, .issue, .reused, .why]]' "$T/$CASE/run.out")" = '[["alpha",100101,true,null]]' ] \
+    || fail "fullfix of an alpha case, whose newer issue 100102 is deleted and older 100101 open, did not comment on 100101 alone: $(cat "$STUB/comments" "$STUB/filed" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug this guards (#2524 review F2): a test file took the area that came first in the map as a whole among those that
+# name it, not the area of the first line that names it. control comes first (with c.test.sh), but views names
+# l.test.sh first: l.test.sh is of views.
+t_fullbatchfirstrow() {
+  setup '[]'
+  local s
+  mkdir -p "$R/lib/tests" && : > "$R/lib/tests/c.test.sh" && : > "$R/lib/tests/l.test.sh"
+  printf '%s\n' '{"area": "control", "test": "c.test.sh"}' '{"area": "views", "test": "l.test.sh"}' '{"area": "control", "test": "l.test.sh"}' > "$R/areas.jsonl"
+  git -C "$R" add areas.jsonl lib/tests && git -C "$R" commit -qm map || fail "main's test map could not be committed"
+  tune '.test.map = "areas.jsonl"'
+  s=$(git -C "$R" rev-parse HEAD)
+  fx_in "fullarea $s lib/tests/l.test.sh; fullarea $s lib/tests/c.test.sh"
+  [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'views control' ] \
+    || fail "fullarea of l.test.sh (first named by views, after a control line) and c.test.sh did not give views and control: $(cat "$T/$CASE/run.out")"
+}

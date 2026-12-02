@@ -550,9 +550,9 @@ fullarea() { # <commit> <test file>
 # runs, cause}). The cases are grouped by area (fullarea()), and each FULL_BATCH cases of an area go to one issue titled
 # "Full test suite fails: <n> cases in <area> at <sha12>", whose body gives each case's failure line, runs alone and
 # cause, then a Done-when line for each. The issues $FULLTEST records for an area's cases (a case recorded with no area
-# takes its file's area now) are asked of GitHub, newest first, past closed ones: the first open one takes each batch of
-# the area as a comment ("It fails again." and the batch's body), and no issue is filed for the area; when GitHub does
-# not say, none is filed either. An issue's labels are the pack's type, its second priority and the area label of its
+# takes its file's area now) are asked of GitHub, newest first, past closed ones and those GitHub gives no state of (a
+# deleted one): the first open one takes each batch of the area as a comment ("It fails again." and the batch's body),
+# and no issue is filed for the area; when none is open and GitHub did not say of one, none is filed either. An issue's labels are the pack's type, its second priority and the area label of its
 # first case's file (filearea(), lib/areas.sh). Prints [{case, area, issue, reused, why}], one a case.
 fullfix() { # <commit> <file>
   local sha=$1 c f b a n x state out prio body r open hold; local -A at=()
@@ -575,7 +575,7 @@ fullfix() { # <commit> <file>
     if [ "$(jq -r .first <<<"$b")" = true ]; then open='' hold=''
       while IFS=$'\t' read -r x n; do
         [ "$x" = "$a" ] || continue; state=$(timeout 20 gh issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
-        case $state in OPEN) open=$n; break ;; CLOSED) ;; *) hold=$n; break ;; esac
+        case $state in OPEN) open=$n; break ;; CLOSED) ;; *) hold=${hold:-$n} ;; esac
       done < "$2.past"
     fi
     if [ -n "$open" ]; then
