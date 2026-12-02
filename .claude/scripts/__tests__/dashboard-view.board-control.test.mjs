@@ -413,6 +413,29 @@ for (const [name, over, said] of [
   });
 }
 
+// Bug it catches: a project paused while already over its daily dollar limit (or its weekly-limit guard), resumed and
+// sent Start now before the next snapshot: the host's record says run, so the line said the issue starts at the next
+// pick, while state() in lib/control.sh still gives the picker "paused by daily limit" (or "paused by guard").
+for (const [name, over, said] of [
+  ['daily limit', { todayUsd: 9.5, rules: { dayusd: 10 } }, /^#20 does not start yet\. Paused: today's spend .* daily limit\./],
+  ['weekly-limit guard', { reading: 95 }, /^#20 does not start yet\. .*Then #20 starts at the next pick/],
+]) {
+  test(`the Board: Start now's line on a project resumed while over its ${name}, before a snapshot shows the resume`, async () => {
+    const w = boot({ tab: 'control' }), d = full(), b = d.panels.board.data;
+    Object.assign(b, { state: 'paused', todayUsd: over.todayUsd ?? 0, todayEstimate: 0 });
+    b.guard.reading = over.reading ?? 44;
+    b.control.mode = 'pause';
+    if (over.rules) Object.assign(b.control.rules, over.rules);
+    deliver(w, d);
+    w.reply = record({ held: [], mode: 'run', rules: { ...CONTROL.rules, ...over.rules } });
+    act(bcard(w, 20), 'now').click();
+    act(bcard(w, 20), 'now').click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['now']);
+    assert.match(note(w), said, `snapshot paused, today's spend ${b.todayUsd}, reading ${b.guard.reading}, record ${JSON.stringify(b.control.rules)} answered with mode run`);
+  });
+}
+
 // Bug it catches: after Pause all projects in the machine head, before a snapshot shows it, Start now said the issue
 // starts at the next pick (machineState read the snapshot alone) while the picker refused every card. An Undo the host
 // took (Resume all projects) puts the line back to the start.

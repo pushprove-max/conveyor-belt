@@ -267,6 +267,18 @@ t_depguard() {
   [ "$(jq -c .forced "$C")" = '[3,4,5]' ] && readopen && [ "$(jq -c .forced "$C")" = '[]' ] \
     || fail "a forced issue that landed, or whose issue closed, is still forced: $(cat "$C")"
 }
+# Bug: the snapshot's Held list (queue.holding) dropped forced, so the Board hid Start now on a held issue that
+# `control force` sent past its open dependency, while `control now` takes it. One held and not forced has no forced.
+t_depguardheld() {
+  setup "$(jq -cs . <(issue 2 2026-01-01 P2) <(dep "$(issue 3 2026-01-02 P1)" 'Depends on: #2') <(dep "$(issue 4 2026-01-03 P1)" 'Depends on: #2'))"
+  local out
+  ctl() { loop control "$@" 2>&1; }
+  ctl dep-guard off >/dev/null && ctl hold 3 4 >/dev/null && [ "$(ctl force 3 | jq -c '[.forced, .held]')" = '[[3],[3,4]]' ] \
+    || fail "the guard off, #3 and #4 held and #3 forced: $(cat "$ST/control.json")"
+  out=$(loop snapshot --fresh)
+  [ "$(jq -c '.queue.holding | map([.issue, .forced, .waitsFor])' <<<"$out")" = '[[3,true,[2]],[4,null,[2]]]' ] \
+    || fail "the held issue forced past #2 is not forced in the snapshot's holding, or the one not forced is: $(jq -c .queue.holding <<<"$out")"
+}
 # Bug (#1359): a pinned issue (control order) stayed in the record's order for ever after its issue closed or its card
 # landed, so the Rules tab listed a finished issue as pinned. adopt() takes it out, as it does a forced one, and changes
 # nothing when the open issues could not be listed (no text at all is what a failed gh read gives). A closed issue

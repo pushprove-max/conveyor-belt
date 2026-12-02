@@ -136,7 +136,7 @@
 #   createdAt, areas: its area: labels, so the Rules tab can say what a Never build label would skip, cardKind: its kind,
 #   so the Rules tab's lanes can show where it would start, cardkind(), lib/cardlanes.sh), holding (issue, title, priority, followup, retried, created, cardKind: the issues the record holds; the Board
 #   places one released before the snapshot catches up by them, as pick sorts; waitsFor: the open issues it waits on, [] for
-#   none) and skipped (issue, title, rule: those its rules exclude; rule is the area
+#   none; forced: true on one `control force` sent past them, so the Board offers it Start now) and skipped (issue, title, rule: those its rules exclude; rule is the area
 #   label never built, "follow-ups", or the priority); and waiting (every open issue with no card that waits on
 #   an open issue it depends on and that pick would take once those land: none held, skipped or waiting for the
 #   owner's yes before its build, which open.held gives with their wait; in pick order: issue, title, priority, followup, retried,
@@ -1174,7 +1174,7 @@ snapshot() (
     queue=$(jq -c --arg area "$AREA" --argjson rw "$rw" --arg fu "$FOLLOWUP" "$CARDKIND$relwait"'map({issue: .number, title: (.title // "")[0:200], priority: .p, followup: (.later | not), retried: .again, created: .createdAt,
           areas: ([.labels[].name | select(startswith($area))] | sort), cardKind: cardkind($fu), hold, rule, waits, before, forced})
         | {order: map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not)) | (if .forced then .waitsFor = .waits else del(.forced) end) | del(.hold, .rule, .waits, .before) | relwait),
-           holding: map(select(.hold) | .waitsFor = .waits | del(.hold, .rule, .waits, .areas, .before, .forced)),
+           holding: map(select(.hold) | .waitsFor = .waits | (if .forced then . else del(.forced) end) | del(.hold, .rule, .waits, .areas, .before)),
            skipped: map(select(.rule != null) | {issue, title, rule}),
            waiting: map(select(.waits != [] and (.hold | not) and .rule == null and (.before | not)) | del(.hold, .rule, .areas, .before) | .waitsFor = .waits | del(.waits))}' "$d/upall") && [ -n "$queue" ] && [ "$queue" != null ] || queue=null
     # The pick order is that whole list less what a pick leaves out (upnext.jq), not a second reading of the records.
