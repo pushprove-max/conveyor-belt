@@ -290,6 +290,9 @@ holds the lock, no card can write its records, but no card waits for a GitHub re
 or a card that was held, shut or picked by another process during the plan, and it obeys a cap, a rule, a pause or a
 release run that changed during the plan. If the second choice needs a GitHub answer that the plan did not get, the
 pick takes nothing and makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends.
+The picks of one turn share the plan of the first pick: a further pick makes a new plan only when its second choice
+needs a GitHub answer that the plan did not get. A pick of the `control now` list, and each pick of a turn that starts
+while a release run is under way, makes its own plan.
 The pick counts a card with no GitHub issue that is due to be tried again as given back, so it can take that card at
 once. The card's old records move to the retried file after the pick. A pick while the loop is paused, and a pick for
 the slot past the cap, make a plan in the same way. A pick can hold the

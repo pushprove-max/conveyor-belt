@@ -16,21 +16,34 @@
 # card back under the lock: it reads each card due to be given back as given back (testpick(), lib/testaction.sh), and
 # their lines move out after it, in a lockedfor step of their own (tcback()). A caller that holds the lock (LOCKHELD:
 # `locked pick`) runs the pick whole, there.
+# The picks of one loop turn share a plan (PICKTURN, the turn's folder: turnpicks(), lib/pick.sh): a pick given the
+# same arguments and ONLY as the plan kept there commits on it at once, with no plan of its own; a commit that lacked a
+# read plans again, as above. The open issues count by their numbers only: the same-file check's `Depends on` line
+# (overlap(), lib/pick.sh) changes a body during the turn, and the commit reads that body from its own arguments (its
+# released sum moved with it: relkeep()). A pick of the now list (NOWONLY) or beyond the cap (BEYOND) plans its own.
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   [ -z "${LOCKHELD:-}" ] || { pickrun "$@"; return; }
-  local d r rc
+  local d r rc t=2 k='' kept=''
   : >> "$STATE" || return 1 # the card records, made as the lock makes them (lockedfor): the plan's check() reads them first
-  d=$(mktemp -d) && ghplan "$d" || { rm -rf "${d:-}"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
-  for _ in 1 2; do
-    rm -rf "$d/reads" "$d/missed" "$d/back" "$d/day" && mkdir "$d/reads" || break
-    r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=record PICKPASS=plan pickrun "$@") || { rm -rf "$d"; return 1; }
+  if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && [ -z "${NOWONLY:-}${BEYOND:-}" ] && k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${1:-}" "${2:-}" "${4:-}" "$k" | p_sha256) && [ -n "$k" ]; then
+    d=$PICKTURN/plan; [ ! -e "$d/key" ] || [ "$(cat "$d/key" 2>/dev/null)" != "$k" ] || kept=1
+    [ -n "$kept" ] || { rm -rf "$d" && mkdir "$d" && ghplan "$d"; } || { rm -rf "$d"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
+  else k=''; d=$(mktemp -d) && ghplan "$d" || { rm -rf "${d:-}"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }; fi
+  while [ "$t" -gt 0 ]; do
+    rm -rf "$d/missed" "$d/back" "$d/day" || break
+    if [ -n "$kept" ]; then kept='' r=plan # the turn's plan: this pick plans only when its commit lacks a read
+    else
+      t=$((t - 1)); rm -rf "$d/key" "$d/reads" && mkdir "$d/reads" || break
+      r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=record PICKPASS=plan pickrun "$@") || { rm -rf "$d"; return 1; }
+      [ -z "$k" ] || [ "$r" != plan ] || printf '%s\n' "$k" > "$d/key" || :
+    fi
     if [ "$r" = plan ]; then # DAYSPENT: the commit prices the day once, under the lock, not from the turn's reading (dayspent(), lib/records.sh)
       r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=replay PICKPASS=commit PICKBACKF=$d/back DAYSPENT=$d/day lockedfor pick fresh pickrun "$@"); rc=$?
       [ ! -e "$d/missed" ] || { [ "$rc" = 0 ] && [ -n "$r" ] && [ "$r" != wait ]; } || { r=again rc=0; } # a read it lacked: what the commit chose without it is not the pick's
       [ ! -s "$d/back" ] || [ "$r" = stale ] || [ "$r" = again ] || lockedfor "the pick's give-backs" tcback "$(cat "$d/back")" > /dev/null || : # only after a commit that asked for a card with no GitHub issue (testpick())
       [ "$r" != again ] || continue
     else rc=0; fi
-    rm -rf "$d"; [ -z "$r" ] || printf '%s\n' "$r"; return "$rc"
+    [ -n "$k" ] || rm -rf "$d"; [ -z "$r" ] || printf '%s\n' "$r"; return "$rc"
   done
   rm -rf "$d"; echo "conveyor: the pick's commit needed a GitHub read its plan had not made, twice (its candidates changed during each plan); nothing is picked, and the next turn plans again" >&2; echo wait
 }

@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the picks of one turn of the loop (turnpicks(), lib/pick.sh), a card in every free slot, and the
 # queue that one pick reads once (pick() and upnext(), lib/pick.sh).
-# t_turnsamefile calls ghedits(), from helpers/deps.sh; turnsetup, turnissues, turnrun and started are in
+# t_turnsamefile and t_turndepplan call ghedits(), from helpers/deps.sh; turnsetup, turnissues, turnrun and started are in
 # helpers/turnstarts.sh, as machinerestart.test.sh calls them too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -275,9 +275,10 @@ fulanes() {
 # furun: one turn of the loop for the follow-up lanes cases. The follow-up's card stays live while the turn picks, as a
 # card that builds does (lanestaken() asks kill -0), and ends with the turn: it is killed as the turn's picks return,
 # not waited on.
-furun() {
+furun() { # [<commands>]
   local live='exec sleep 30' # sleep: the follow-up still builds while the turn picks
-  turnrun 'cardrun() { echo "$2" >> "$T/$CASE/started"; [ "$2" != 0 ] || '"$live"'; }
+  turnrun "${1:-}"'
+    cardrun() { echo "$2" >> "$T/$CASE/started"; [ "$2" != 0 ] || '"$live"'; }
     eval "$(declare -f turnpicks | sed "1s/^turnpicks /realturnpicks /")"
     turnpicks() { local r; realturnpicks; r=$?; kill $(jobs -p) 2>/dev/null; return $r; }'
 }
@@ -302,4 +303,91 @@ t_pickupnext() {
     LANESHELD="[]" pick "" "" "$(cat "$STUB/issues.json")"'
   [ "$RC" = 0 ] && [ "$(st 'select(.step == "picked") | .issue')" = 5 ] || fail "the pick with a lane of kinds did not pick #5 (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(wc -l < "$T/$CASE/reads")" = 1 ] || fail "one pick read the queue $(wc -l < "$T/$CASE/reads") times, not once: $(cat "$T/$CASE/run.out")"
+}
+# turnnoissue <n>: <n> ready review follow-ups of #1 (cards with no GitHub issue, c20261101T00000<i>-p-0 queued in that
+# order) in the Tests page's record, for the real testpick() to pick, one a pick.
+turnnoissue() {
+  mkdir -p "$ST/testactions" && jq -cn --argjson n "$1" '{cards: [range(1; $n + 1) | {title: "Review follow-up \(.) of #1", body: "Fix it.",
+    label: "Review follow-up of #1", labels: ["conveyor-followup"], time: "2026-11-01T00:00:0\(.)Z", id: "c20261101T00000\(.)-p-0", card: null}]}' > "$ST/testactions/cards.json" \
+    || fail "the follow-ups' entries could not be written"
+}
+# The shared plan cases' counters: pickrun() writes each plan it makes (PICKPASS plan) to plans, and overlap() writes
+# check to started at each run, beside the cards cardrun starts.
+turncount='eval "$(declare -f pickrun | sed "1s/^pickrun /realpickrun /")"; pickrun() { [ "${PICKPASS:-}" != plan ] || echo plan >> "$T/$CASE/plans"; realpickrun "$@"; }
+  eval "$(declare -f overlap | sed "1s/^overlap /realoverlap /")"; overlap() { echo check >> "$T/$CASE/started"; realoverlap "$@"; }'
+plans() { wc -l < "$T/$CASE/plans" 2>/dev/null || echo 0; }
+fupicked() { st 'select(.step == "picked" and .issue == 0) | .card' | tr '\n' ' '; } # the picked cards with no GitHub issue, in order
+# Bug it catches: each pick of a turn made its own plan (all its GitHub reads, outside the lock), so each card of a
+# burst waited a whole plan. With 4 free slots (cap 5, #1 in flight) and 4 ready cards with no GitHub issue, the turn
+# plans once and starts all 4, and runs the same-file check once, before the first.
+t_turnoneplan() {
+  turnsetup "$(turnissues 'Change a() in a.sh')"
+  turnnoissue 4
+  turnrun "$turncount"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 0 0 0 " ] \
+    || fail "one turn with 4 free slots and 4 ready cards with no GitHub issue did not check once and start all 4: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(fupicked)" = "c20261101T000001-p-0 c20261101T000002-p-0 c20261101T000003-p-0 c20261101T000004-p-0 " ] \
+    || fail "the turn's picked lines are not those of the 4 follow-ups in queue order: $(fupicked)"
+  [ "$(plans)" = 1 ] || fail "the turn that started 4 cards with no GitHub issue made $(plans) plans, not 1: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: after a card with no GitHub issue started, a pick with no next card at all (no such card, no issue
+# queued) still ran the same-file check. Cap 3 (room for 2), #1 in flight, one ready follow-up and no queued issue:
+# the turn checks once, starts the follow-up, and ends with no second check.
+t_turnnonenext() {
+  turnsetup "$(turnissues 'Change a() in a.sh')" 3
+  turnnoissue 1
+  turnrun "$turncount"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 " ] \
+    || fail "one turn with room for 2, one ready follow-up and no queued issue did not check once and start the follow-up alone: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the same-file check's `Depends on` line, written during the turn, changed the open issues the pick
+# was given, so the next pick threw the turn's plan away and planned again. The lanes of t_turnfollowuplanes with #2
+# and #3 on the same file: after the follow-up takes Card 2, the check judges #2 with #3 and gives #3 `Depends on: #2`;
+# #2 then starts on the turn's one plan.
+t_turndepplan() {
+  fulanes "$(turnissues 'Change a() in a.sh' 'Change f() in x.sh' 'Change f() in x.sh too')" 4 '[["issue"], ["followup", "test"], ["followup", "test"], ["issue"]]'
+  ghedits
+  export CONVEYOR_OVERLAP_CMD='p=$(cat); if sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -q "^#2 "; then echo "#3 DEPENDS #2: x.sh"; else echo NONE; fi'
+  furun "$turncount"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 check 2 " ] \
+    || fail "one turn with lanes, a ready follow-up and #2 and #3 on the same file did not check, start the follow-up, check, then start #2 alone: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r '.[] | select(.number == 3) | .body' "$STUB/issues.json")" = $'Change f() in x.sh too\nDepends on: #2' ] \
+    || fail "#3 did not get Depends on: #2: $(jq -c '.[] | select(.number == 3)' "$STUB/issues.json")"
+  [ "$(plans)" = 1 ] || fail "the turn whose check added Depends on: #2 to #3 made $(plans) plans, not 1: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: after a card with no GitHub issue started, the next pick ran the same-file check again (overlap())
+# even when the next card had no GitHub issue either. Cap 4, #1 in flight, 2 ready cards with no GitHub issue and #2
+# queued: the check runs before the first card, not before the second (no issue next), and again before #2 (an issue).
+t_turnnoissuecheck() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')" 4
+  turnnoissue 2
+  turnrun "$turncount"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 0 check 2 " ] \
+    || fail "one turn with room for 3, 2 ready cards with no GitHub issue and #2 queued did not check, start both cards, check, then start #2: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a turn that began while a release run was under way (the release lock held) shared one plan and
+# skipped the same-file check after a card with no GitHub issue, against the release turn's own rules. The setup of
+# t_turnnoissuecheck, with the lock held: each pick plans its own, and the check runs again after each such card.
+t_turnrelplan() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')" 4
+  turnnoissue 2
+  turnrun "$turncount"'
+    mkdir -p "$CARDS/release" && exec 7>>"$CARDS/release/lock" && flock 7 || exit 1'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 check 0 check 2 " ] \
+    || fail "a release-run turn with room for 3, 2 ready cards with no GitHub issue and #2 queued did not check before each start: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(plans)" = 3 ] || fail "a release-run turn that started 3 cards made $(plans) plans, not one a pick: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a pick of the now list (NOWONLY) committed on the plan a regular pick of the turn kept (PICKTURN),
+# not on its own reads, or put its plan in that one's place. #3 in now; in one turn's folder, as turnpick() makes the
+# picks: a regular pick (it plans, and starts #2), the now pick (it plans its own, and starts #3), and a regular pick
+# again (it commits on the first plan, kept): 2 plans.
+t_picknowplan() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')"
+  jq -c '.now = [3]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
+  fx_in "$turncount"'
+    PICKTURN=$(mktemp -d) && issues=$(cat "$STUB/issues.json") && c=$(ctl) || exit 1
+    pick "" "" "$issues" "$c"; NOWONLY=1 pick "" "" "$issues" "$c"; pick "" "" "$issues" "$c"; rm -rf "$PICKTURN"'
+  [ "$(st 'select(.step == "picked" and .issue != 1) | .issue' | tr '\n' ' ')" = "2 3 " ] \
+    || fail "the regular pick and the now pick (#3 in now) did not pick #2, then #3: $(st 'select(.step == "picked") | .issue' | tr '\n' ' '); $(cat "$T/$CASE/run.out")"
+  [ "$(plans)" = 2 ] || fail "a regular pick, a now pick (NOWONLY) and a regular pick in one turn made $(plans) plans, not 2 (the now pick's own, and one the regular picks share): $(cat "$T/$CASE/run.out")"
 }
