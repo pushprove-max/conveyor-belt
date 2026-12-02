@@ -636,7 +636,7 @@ the Rules tab, with the same name and the rules of that group:
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
 4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release
    suite runs on, Stop a card's tests at the first failure, Only the Test step runs tests, Run the Test step (the rule
-   Skip the Test step) and Test step.
+   Skip the Test step), Test step and Mutation checks.
 5. **Done without asking**: the rules of Done without asking, the switches of Cards with no GitHub issue and
    Flaky-test issues start held.
 6. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
@@ -795,6 +795,13 @@ one control, and the value in force is the selected part.
    **Run the Test step** is Off, the **On** button of **Only the Test step runs tests** is off. Hold the pointer on such a
    button to see the reason. A project whose Conveyor does not have the rule shows the row with no choice selected and
    both buttons off, with "needs a newer Conveyor".
+   **Mutation checks** sets the rule Mutation checks
+   ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer** or
+   **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
+   **Off**, the row also shows the minimum score: **50%**, **60%**, **70%**, **80%** or **90%**, and the project's own
+   minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
+   `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does not
+   have the rule shows no row.
    **Reserved cores**
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test

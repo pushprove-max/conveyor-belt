@@ -174,13 +174,14 @@
       if (key === 'healsdays' || key === 'followupdepth') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; the follow-up depth cap
       if (key === 'cardusd' || key === 'issueusd' || key === 'dayusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
-      if (key === 'pushbatchtests' || key === 'teststep') { r.rules[key] = o; return; } // linked or all; on or solo
+      if (key === 'pushbatchtests' || key === 'teststep' || key === 'mutwhen') { r.rules[key] = o; return; } // linked or all; on or solo; off, test, build or both
+      if (key === 'mutmin') { r.rules[key] = Number(o); return; } // the minimum score of Mutation checks, 1 to 100
       if (key === 'serena') { r.rules[key] = o === 'off' ? [] : o.split(',').sort(); return; } // the roles, sorted as the record keeps them
       if (!isArea(key)) { r.rules[key] = o === 'on'; return; }
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'dayusd', 'serena'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : k === 'mutwhen' || k === 'mutmin' ? 'mutation' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'dayusd', 'serena'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -308,7 +309,7 @@
   const ROWKEYS = {
     build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], guard: ['guard'],
     atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
-    teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
+    teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
     split: R('split'), pick: R('pick'), healsdays: R('healsdays'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),

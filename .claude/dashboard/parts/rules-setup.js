@@ -43,8 +43,6 @@
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
-    'rules.mutwhen': 'no row sets it: conveyor.sh control rules mutwhen=<off|test|build|both> sets which steps run a mutation check of the card\'s changed test files',
-    'rules.mutmin': 'no row sets it: conveyor.sh control rules mutmin=<1-100> sets the lowest score a changed test file can have in that check',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
