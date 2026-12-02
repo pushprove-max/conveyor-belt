@@ -409,6 +409,7 @@ t_trustpaths() {
 # file outside it; a change git could not read was taken as safe; instructions with no checks list got the checklist.
 # E2: a path git quotes (a tab in its name) missed a glob tied to the root. E3: a file moved with no edit read all its
 # old lines as added ones. E1: a file .gitattributes marks -diff showed git's binary note, not the lines it adds.
+# A glob's ** (globrx(), lib/prompts.sh) did not match a newline in a path, so /hooks/**.txt missed hooks/a(newline)b.txt.
 t_trusted() {
   local w=$T/$CASE/w rc ins TRUSTPATHS
   mkdir -p "$w/docs" && git -C "$w" init -q && printf '%s\n' 'import subprocess' 'subprocess.run(x)' > "$w/old.py" \
@@ -428,6 +429,10 @@ t_trusted() {
   mkdir -p "$w/hooks" && echo plain > "$w/hooks/a"$'\t'"b.txt" && git -C "$w" add hooks || fail "hooks/a(tab)b.txt could not be staged"
   TRUSTPATHS='["/hooks/"]'; trustis 0 'adds hooks/a(tab)b.txt, a path git quotes, under the root-tied glob /hooks/'
   git -C "$w" rm -rq --cached hooks || fail "hooks/a(tab)b.txt could not be unstaged"
+  echo plain > "$w/hooks/a"$'\n'"b.txt" && git -C "$w" add "hooks/a"$'\n'"b.txt" || fail "hooks/a(newline)b.txt could not be staged"
+  TRUSTPATHS='["/hooks/**.txt"]'; trustis 0 'adds hooks/a(newline)b.txt, which the glob /hooks/**.txt matches across the newline'
+  TRUSTPATHS='["/hooks/**.md"]'; trustis 1 'adds hooks/a(newline)b.txt alone, outside the glob /hooks/**.md'
+  git -C "$w" rm -rq --cached hooks || fail "hooks/a(newline)b.txt could not be unstaged"
   TRUSTPATHS='["a/", "b/*.txt"]'
   echo plain > "$w/b/x.txt" && git -C "$w" add b/x.txt || fail "b/x.txt could not be staged"
   trustis 0 'changes b/x.txt, which the glob b/*.txt matches'
