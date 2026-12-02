@@ -89,6 +89,46 @@ EOF
     || fail "the judge left its stall file, its .rv folder or its live action file: $(ls "$T/$CASE/cards")"
 }
 
+# A judge whose CLI's help read hangs (<cli> --help, written as a stand-in in bin/ before the case calls this) is run
+# by <seat>: each of its two tries hung in that read ($STUB/helps, a pid a line), the watch ended each, and the call
+# fails with the no-progress reason well before the read's own 60 s limit. Bug: the read ran before judgerun(),
+# outside the watch: then the judge waits out each read's 60 s and runs on, and no stall is seen.
+jcaps() { # <seat> <the read>
+  local out lim
+  chmod +x "$T/$CASE/bin/"* || fail "the stand-in could not be made to run"
+  fx_in 'git -C "$MAIN" worktree add -q --detach "$CARDS/c7-7" && { unset CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS; CALLSEAT='"'$1'"' judgecall "$CARDS/c7-7" instructions findings; echo "rc=$?"; }'
+  [ "$(wc -l < "$STUB/helps" 2>/dev/null)" = 2 ] || fail "the judge did not hang in $2 on each of its two tries: $(tr '\n' ' ' < "$STUB/helps" 2>&1) $(cat "$T/$CASE/run.out")"
+  jgone "$STUB/helps" "the judge's hung $2"
+  out=$(grep '^{' "$T/$CASE/run.out" | tail -n 1); lim=$(loadlimit 20)
+  grep -qx 'rc=1' "$T/$CASE/run.out" && jq -e --argjson l "$lim" '(.failed | test("^the judge stalled twice at review: no progress since ")) and .sec < $l' <<<"$out" > /dev/null \
+    || fail "the judge that hung in $2 was not ended by the watch and failed with the no-progress reason in $lim s (20 s times the load factor $CASE_LOAD): $(cat "$T/$CASE/run.out")"
+}
+# Bug: codexcaps() (its `codex exec --help`) ran before judgerun(), outside the watch.
+t_judgestallcodexcaps() {
+  jstall 2
+  # stub: a codex whose `exec --help` never ends, which the shared stub answers at once
+  cat > "$T/$CASE/bin/codex" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = exec ] && [ "${2:-}" = --help ] || exec "$STUB/codex" "$@"
+echo $$ >> "$STUB/helps"
+exec sleep 300 # sleep: a help read that never ends, ended by the watch
+EOF
+  jcaps '{"agent":"codex","model":"x","effort":"low"}' 'codex exec --help'
+}
+# Bug: claudedyn() (its `claude --help`) ran before judgerun(), outside the watch. The case clears the capability
+# values lib.sh presets, so the judge reads the help.
+t_judgestallclaudecaps() {
+  jstall 2
+  # stub: a claude whose `--help` never ends, which the shared stub answers at once
+  cat > "$T/$CASE/bin/claude" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = --help ] || exec "$STUB/claude" "$@"
+echo $$ >> "$STUB/helps"
+exec sleep 300 # sleep: a help read that never ends, ended by the watch
+EOF
+  jcaps '{"agent":"claude","model":"x","effort":"low"}' 'claude --help'
+}
+
 # The judge that answers, under the watch: its answer, its usage and sec are read as before, the model id is the one
 # Codex resolved, and with no Codex sandbox the worktree is put back from the tree the judge's subshell read (bug: a
 # tree that did not come back from the subshell left a file the judge wrote in the change). Bug too: the watch put
