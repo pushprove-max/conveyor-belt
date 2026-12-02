@@ -388,6 +388,11 @@ NEEDS YOU
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
   its version is higher than the newest tag and its release step does not run.
   It sends `conveyor.sh release-run skip <version>`, as the Board's Release panel does.
+  Then `Release notes <version>` with a Board address after it, while the state folder has a release notes draft of
+  a version higher than the newest tag. The line names the highest such version. The address is
+  `https://localhost:<port>/?notesOf=<project>&notes=<version>#release-notes`, which this machine's browser opens.
+  Open it to read and edit the notes on the Board's Release panel ([The Board](board.md#release)): the page goes
+  to the notes under step 1. After the release, the line is gone.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
   its reason), `[ Hold ]` and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.

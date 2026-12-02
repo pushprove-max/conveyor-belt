@@ -44,13 +44,13 @@ const NO_STAMP = '#!/usr/bin/env bash'
 const KNOWS_ACT = 'if [ "$mode" = act ]; then'
 
 // writes: the key of each of the mod's atoms written, in order.
-type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string }
+type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; boardUrl: string; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string }
 
 // env: the session's environment variables the mod reads (none set unless given).
 const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<string, string> = {}, installed = true, env: Record<string, string> = {}): World => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, env)
-  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined, actions: ACTIONS, needsJs: NEEDS_FIXES }
+  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, boardUrl: 'https://localhost:8790/', runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined, actions: ACTIONS, needsJs: NEEDS_FIXES }
   for (const [p, text] of Object.entries(files)) w.files.set(p, { text, at: NOW - 1000 })
   if (installed) w.files.set(`${MAIN}/.conveyor/project.json`, { text: '', at: 0 })
   const [gitDir, top] = SEATS[seat]
@@ -62,6 +62,8 @@ const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<st
     if (argv[0] === 'git') return out(`${gitDir}\n${MAIN}/.git\n${top}\n`)
     // FEED_DIR: the Board's folder, or the exit of a state folder that cannot be named (w.boardDir null).
     if (argv[0] === 'bash' && argv[3] === 'units-feed') return w.boardDir ? out(`${w.boardDir}\n`) : out('', 4)
+    // board_url of the plugin's .claude/hooks/lib/board-open.sh (units.tsx BOARD_URL): the Board's address, w.boardUrl.
+    if (argv[0] === 'bash' && argv[3] === 'board-url') return argv[4]?.endsWith('/.claude/hooks/lib/board-open.sh') ? out(`${w.boardUrl}\n`) : out('', 1)
     // w.hold: a fetch that does not answer until it resolves (a slow host). w.fetchCut: its output cut at the engine's cap.
     if (argv[0] === 'bash') { const [text, rc, cut] = [w.fetch, w.fetchRc, !!w.fetchCut]; return w.hold ? w.hold.then(() => out(text, rc, cut)) : out(text, rc, cut) }
     return out('', 127)
@@ -1908,6 +1910,29 @@ test('Release without tests is not offered for a version tagged already, nor whi
   await w.clock.advance(60_000)
   await w.clock.settle()
   expect(await keys(), 'the buttons for release 1.3.0 refused, with v1.2.0 the newest tag').toContain('release-skip:1.3.0')
+})
+
+// Bug it catches (#2148): the Actions tab gave no way to the release notes drafted in the state folder, which only the
+// Board's Release panel shows and edits; or it linked to a Board address of its own, not the one board_url in
+// .claude/hooks/lib/board-open.sh gives (the session's port), named a draft already released (release keeps the draft
+// in the state folder) or an older draft (the first unreleased one listed, or the highest by text), or showed a line
+// for each draft; or its link did not name the project and the version, so the Board opened the notes of its next
+// version (or of another project). Three drafts, 1.3.0, 1.10.0 and 1.2.0 (released: v1.2.0 is the tag), give one line
+// for 1.10.0; after the release of 1.10.0 none.
+test('Release notes <version> links to the Board\'s #release-notes for the newest unreleased draft, one line, and is gone after its release', async ($, on) => {
+  const rel = (tag: string) => answer(JSON.stringify({ ...JSON.parse(ACTING), release: { tag, drafts: ['1.3.0', '1.10.0', '1.2.0'] } }))
+  const w = world(on, 'main', rel('v1.2.0'))
+  w.boardUrl = 'https://localhost:09443/'
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const pane = await draw($, 'Pane', PANE)
+  expect(pane.match(/Release notes/g), `the Release notes lines with drafts 1.3.0, 1.10.0 and 1.2.0 and the tag v1.2.0: ${pane}`).toEqual(['Release notes'])
+  expect(pane, 'the line of draft 1.10.0 and its link, with the project and the version').toMatch(/Release notes 1\.10\.0 +https:\/\/localhost:09443\/\?notesOf=bookstore&notes=1\.10\.0#release-notes/)
+  w.fetch = rel('v1.10.0')
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  expect(await draw($, 'Pane', PANE), 'the Actions tab once v1.10.0 is the tag, all drafts still in the state folder').not.toContain('Release notes')
 })
 
 // Bug it catches (#2011, review E1): a first g for #2011 armed Merge for any pull request, so when the 5 s check

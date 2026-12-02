@@ -34,5 +34,6 @@
       : rec && rec.ended === null && rec.step === 'release' ? `waits for the release of ${version} under way to end` : '';
     return { version, why };
   }
-  globalThis.DASH_RELEASE_SKIP = { VERSION, skipOf };
+  // notAbove: also /units' test of a release notes draft already released (hooks/actions.ts).
+  globalThis.DASH_RELEASE_SKIP = { VERSION, skipOf, notAbove };
 })();

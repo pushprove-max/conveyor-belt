@@ -154,13 +154,22 @@ def figures_only(old, new):
 # is the Board's alone and grows with the Tests page's history. `declined` and `declinedRest` are cut to the judge's
 # lines, by id, who and time; `open` to the two lists /units reads; `control` to its order, the pins that put the
 # follow-up cards to build next in pick order, and its mode, which gives the pane's Actions tab Pause, Resume and Stop
-# now; `fullTest` to its command and running, which give it Push landed and Run full test suite; `recordsNow` to its building and waitingCount, the
+# now; `fullTest` to its command and running, which give it Push landed and Run full test suite; `release` to its tag, for
+# Release without tests, and drafts, the release notes drafts that give it Release notes <version>; `recordsNow` to its building and waitingCount, the
 # loop's counts now that /units gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
 # state (conveyor/lib/testmap.sh mapstate()), which /units shows from the feed while its stream is live and has a
 # record of the checkout (by its main), and asks the fetch for otherwise. `metrics` is cut to units_metrics, what the
 # METRICS lines draw.
-UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip', 'pushedCards')
+UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip', 'pushedCards', 'release')
 TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', 'age')
+# Each part units_snap cuts to the keys named here (testMap less its notMapped list, which grows with the project's tests).
+UNITS_SUBPARTS = {
+    'testMap': TEST_MAP_PARTS,
+    'open': ('umbrellas', 'held'),
+    'control': ('order', 'mode'),
+    'fullTest': ('command', 'running'),
+    'release': ('tag', 'drafts'),
+}
 
 
 def rate_window(w):
@@ -188,14 +197,9 @@ def units_snap(snap):
     if not isinstance(snap, dict):
         return snap
     out = {k: snap[k] for k in UNITS_PARTS if k in snap}
-    if isinstance(snap.get('testMap'), dict):  # less its notMapped list, which grows with the project's tests
-        out['testMap'] = {k: snap['testMap'][k] for k in TEST_MAP_PARTS if k in snap['testMap']}
-    if isinstance(snap.get('open'), dict):
-        out['open'] = {k: snap['open'][k] for k in ('umbrellas', 'held') if k in snap['open']}
-    if isinstance(snap.get('control'), dict):
-        out['control'] = {k: snap['control'][k] for k in ('order', 'mode') if k in snap['control']}
-    if isinstance(snap.get('fullTest'), dict):
-        out['fullTest'] = {k: snap['fullTest'][k] for k in ('command', 'running') if k in snap['fullTest']}
+    for part, keys in UNITS_SUBPARTS.items():
+        if isinstance(snap.get(part), dict):
+            out[part] = {k: snap[part][k] for k in keys if k in snap[part]}
     if isinstance(snap.get('recordsNow'), dict):
         out['recordsNow'] = {k: snap['recordsNow'].get(k) for k in ('building', 'waitingCount')}
     if isinstance(snap.get('metrics'), dict):

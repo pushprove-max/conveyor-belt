@@ -34,12 +34,17 @@ DRAWN = {'health': {'state': 'ok'}, 'needsYou': {'waiting': [], 'blocked': []}, 
          # the others. Bug (#2011, review): the feed dropped control's mode and fullTest, so the pane's Actions tab
          # offered no Pause, Resume, Stop now, Push landed or Run full test suite. Of control the feed keeps order and
          # mode, of fullTest command and running: /units reads no more of them (SNAP's start, why and last).
-         'control': {'order': ['c9-y', 3], 'mode': 'run'}, 'fullTest': {'command': True, 'running': None}}
+         'control': {'order': ['c9-y', 3], 'mode': 'run'}, 'fullTest': {'command': True, 'running': None},
+         # Bug (#2148): the feed dropped release, so the pane's Actions tab showed no Release notes <version> line
+         # (and Release without tests read no tag). Of release the feed keeps tag and drafts (SNAP's commits and the
+         # rest are the Board's alone).
+         'release': {'tag': 'v1.2.0', 'drafts': ['1.2.0', '1.3.0']}}
 SNAP = dict(DRAWN, testMap=dict(DRAWN['testMap'], tool='c8', notMapped=[{'file': f'n{i}', 'why': 'z' * 200} for i in range(50)]), recordsNow={'building': 1, 'waitingCount': 3, 'running': 2, 'landed': 1, 'blocked': [{'card': 'c1'}], 'waiting': [], 'started': [{'card': 'c2'}]},
             tests=[{'file': f'f{i}', 'log': 'x' * 1000} for i in range(4200)], testActions=[{'a': 'y' * 1000}] * 300,
             declined=[{'id': 'a', 'by': 'judge', 'time': 't1', 'why': 'long'}, {'id': 'b', 'by': 'owner', 'time': 't2'}], declinedRest=[],
             open={'umbrellas': [{'issue': 2}], 'held': [], 'issues': list(range(500))}, control={'mode': 'run', 'start': 'top', 'order': ['c9-y', 3]},
-            fullTest={'command': True, 'why': None, 'running': None, 'last': {'log': 'x' * 1000}})
+            fullTest={'command': True, 'why': None, 'running': None, 'last': {'log': 'x' * 1000}},
+            release={'tag': 'v1.2.0', 'count': 4, 'commits': [{'sha': 'a' * 40, 'subject': 's'}], 'next': '1.3.0', 'drafts': ['1.2.0', '1.3.0'], 'written': ['1.2.0']})
 
 
 def read(out, name):
