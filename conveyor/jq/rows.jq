@@ -80,7 +80,7 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              pick: $s.pk,
              log: $s.log}};
 # The log entry of a line: $i its place in the card's lines, $pt the time of the line before it.
-def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step | IN("pushed", "judge") then .sec else null end), pr: (if .step == "pushed" then .pr else null end), flaky: (if .step == "pushed" then .flaky else null end), failed: (if .step == "blocked" then .spent.step else null end), n: (if .step == "filed" then .followups | length else null end),
+def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step | IN("pushed", "judge", "warm") then .sec else null end), pr: (if .step == "pushed" then .pr else null end), flaky: (if .step == "pushed" then .flaky else null end), failed: (if .step == "blocked" then .spent.step else null end), n: (if .step == "filed" then .followups | length else null end),
                # An issue line, a test line and a review that failed, a blocked line (its sentence), a fix line (what started it), a worktree line (how it took up a kept patch) and a lint line (its commands' results) keep their reason; a blocked line and a failed test line their output and a NO-GO review its findings (tail); a failed test line its failing files (failures).
                reason: (if (.step == "issue" and .result != "ok") or (.step == "test" and .result != "pass") or (.step == "review" and (.result | IN("fail", "stopped"))) or (.step == "judge" and .result == "failed")
                  or .step == "blocked" or .step == "fix" or .step == "worktree" or .step == "lint" then .reason else null end),
@@ -160,8 +160,8 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                grown: (if .step == "grown" then {files: .grown.files, after: (.grown.after // null), mode: .grown.mode, filed: .grown.filed, why: .grown.why}
                  + (if (.grown.cards | type) == "array" then {cards: .grown.cards} else {} end) else null end),
                # A judge line takes no time between lines: the judge's seconds are part of its review line's (see fold()); its
-               # own seconds are its sec (reviewlines(), lib/card.sh), which its record on the track shows.
-               took: (if $i == 0 or .step == "judge" then null else (.time | fromdate) - ($pt | fromdate) end)} | with_entries(select(.value != null));
+               # own seconds are its sec (reviewlines(), lib/card.sh), which its record on the track shows. A warm line too.
+               took: (if $i == 0 or (.step | IN("judge", "warm")) then null else (.time | fromdate) - ($pt | fromdate) end)} | with_entries(select(.value != null));
 # A review record of a line written before BOTHTRIES kept what a failed first try counted: that try's usage was only in
 # firstTry.spent when it ran on another model or the retry read none. It is taken from there as BOTHTRIES now keeps it
 # (alsoUsed, or the usage), so the step's estimate holds it. A record BOTHTRIES now writes has it already: left as it is.
@@ -174,9 +174,9 @@ def firstused: (.firstTry.spent // {}) as $f
           | if .stats == null and $s == {} then . else .stats = ((.stats // {}) | del(.byModel, .models)) + $s end
         else . end;
 # A step of a line that is no mark and not the card's first such line: $pt is the time of the one before it. A judge
-# line moves no clock (see fold()): its seconds are its own call's sec (reviewlines(), lib/card.sh), not the time since
+# (or warm) line moves no clock (see fold()): its seconds are its own call's sec (reviewlines(), lib/card.sh), not the time since
 # $pt, null when the judge call ran none.
-def stepline($pt): firstused | {step, time, sec: (if .step == "judge" then .sec else (.time | fromdate) - ($pt | fromdate) end), tokens, usage} + (if .model then {model} else {} end)
+def stepline($pt): firstused | {step, time, sec: (if .step | IN("judge", "warm") then .sec else (.time | fromdate) - ($pt | fromdate) end), tokens, usage} + (if .model then {model} else {} end)
       # judgeWrites: the cache writes of a review's judge session (the review line's judge), {model, write, write1h},
       # when it wrote any. A Claude judge keeps no transcript (--no-session-persistence), so its line is their one record.
       # alsoUsed: the usage an earlier try on another model counted (BOTHTRIES, APIFOLD), priced at its own model.
@@ -204,7 +204,8 @@ def start($k): {k: $k, an: 0, at: null, log: [], le: null, lc: null, lb: null, n
 def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "filed", "pushed", "issue")) as $mark
       # A judge line (reviewlines(), lib/card.sh) is written right before its review line: it moves no clock, so the review line
       # takes the time since the line before the pass (a judge's seconds count as review seconds, as the review's own do).
-      | .log += [$x | logline($i; $pt)] | .an += 1 | .at = (if $x.step == "judge" then $pt else $x.time end)
+      # A warm line (warmstop(), lib/claudelast.sh), a ping that ran while the review ran, is written before them and moves none either.
+      | .log += [$x | logline($i; $pt)] | .an += 1 | .at = (if $x.step | IN("judge", "warm") then $pt else $x.time end)
       | if $x.step | IN("landed", "closed", "blocked", "pushed") then .le = ($x | endline) else . end
       | if $x.step | IN("landed", "closed") then .lc = ($x | endline) else . end
       | if $x.step == "blocked" then .lb = $x.time else . end
@@ -214,11 +215,13 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
            # and costs nothing (spent(), lib/records.sh), so it is no step. So is a split line with no sec: its judge was
            # not asked (splitcall(), lib/slices.sh); one with sec holds that call's tokens and usage, which the Board prices.
+           # A warm line is priced as a judge line is; one with no usage reached no model, so it is no step either (spent()).
            elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase")) or (($x.step | IN("judge", "split")) and ($x | has("sec")))
+             or ($x.step == "warm" and ($x.usage | type) == "object")
              then .s1 += [$x | stepline($gt)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
-          | .n += 1 | .gt = (if $x.step == "judge" then $gt else $x.time end)
-          | if $x.step | IN("landed", "closed", "blocked", "judge") then . else .l = ($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
+          | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)
+          | if $x.step | IN("landed", "closed", "blocked", "judge", "warm") then . else .l = ($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
           | .tc += $x.tokens.claude | .tx += $x.tokens.codex | .st += ($x.stalls // 0)
           # A failed run before the first review (before: "review", pretest(), lib/cardland.sh) is no failed Test step: the
           # review fixes after it are the review loop's, not the landing's.

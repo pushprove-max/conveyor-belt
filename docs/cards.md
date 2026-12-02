@@ -650,6 +650,14 @@ session, with the whole brief, and its line shows `resumeLost: true`. A continue
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
 
+While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
+the fix. When a fix could continue that session, and the session has had no request for the time that the pack's
+`tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1 --tools ""`).
+It sends two at most in one review. Each request shows in the card's steps as a `warm` line. The card's records keep its tokens.
+After an answer, the time limit for a fix that continues the session starts again. A request that gets no answer
+shows `failed`, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
+OpenCode, Codex or Antigravity session gets no such request.
+
 A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same
 sandbox, folders, hooks, model, effort and settings as a new session. It continues it in the same cases: the same
 model, the same time limit and a context under the same limit. When Codex cannot find that session and completes no

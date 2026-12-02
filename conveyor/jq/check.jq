@@ -23,7 +23,7 @@ def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"]
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
   "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
-def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
+def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
   elif $k == "tokens" then .tokens | type == "object" and keys == ["claude", "codex"] and all(type == "number")
@@ -44,6 +44,8 @@ def ok: . as $r | (keys - known) == need
         and (.step != "start" or (.of | IN("build", "review", "fix", "test", "file", "land", "rebase", "split")))
         # A judge line (reviewlines(), lib/card.sh): the judge of a review, result failed with its reason when it failed.
         and (.step != "judge" or (.of == "review" and (.result | IN("ok", "failed"))))
+        # A warm line (warmstop(), lib/claudelast.sh): one keep-warm ping of a review pass, result failed when it got no answer.
+        and (.step != "warm" or (.result | IN("ok", "failed")))
         # port: the rebase line of a card's automatic port (landconflict(), lib/cardland.sh).
         and (.port == null or (.step == "rebase" and .port == true))
         # A land step's start line that opens a card's wait for a release run (releasewait(), lib/push.sh) or for

@@ -450,7 +450,7 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision"]
+               "amend", "decision", "warm"]
 STEPS = get_args(Step)
 
 
@@ -625,6 +625,7 @@ def card_rules(r):
         g("speed") is None or step == "bugproof",
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split"),
         step != "judge" or (of == "review" and result in ("ok", "failed")),
+        step != "warm" or result in ("ok", "failed"),
         g("port") is None or step == "rebase",
         g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
         # A split part shut as done on main lands with done "main", no commit and no product.

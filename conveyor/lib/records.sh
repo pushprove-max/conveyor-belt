@@ -525,9 +525,9 @@ stepsusd() {
   local u; u=$(stepswork | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''
   printf '%s\n' "${u:-null}"
 }
-# What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions and reviews
-# their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or
-# that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
+# What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions, reviews
+# and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
+# nothing, so it leaves no total unpriced) their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
 # bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at
 # the rate of the day of its line (its time, which a blocked line's step and a judge call take from it). The issue's
 # are from the card records and the retried lines of the issue (this repository's). A total is null when one of its steps
@@ -536,7 +536,7 @@ stepsusd() {
 # one step line of the card not yet in the records (a build session that asked the owner: askowner(), lib/decision.sh),
 # counted in both.
 SPENTSTEPS='[.[] | objects | .time as $t
-  | (if .step | IN("seats", "build", "review", "fix", "rebase") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+  | (if (.step | IN("seats", "build", "review", "fix", "rebase")) or (.step == "warm" and (.usage | type) == "object") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
   | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: $t})]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the
 # card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the

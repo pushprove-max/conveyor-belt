@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the keep-warm ping of a review pass (keepwarm(), warmping() and warmstop(), lib/claudelast.sh): while a
+# card's review and judge run, the card's last Claude session, one a fix would resume, gets one short --resume request
+# once it has been idle FIXWARMPING seconds, at most twice a review, so the fix after the review still resumes it.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
+
+# Puts a claude before the shared stub (moved to $STUB/claude.shared, which answers every other call) that answers a
+# keep-warm ping, a call with no tools that resumes a session (warmping()): its arguments are added to $STUB/pings (its
+# --settings value to $STUB/pingsettings), it
+# signals the case's event pinged when that pipe is made (ev_pipe, tests/lib.sh), and it answers as that session, in a
+# stream: one answer of context 60043 and its result; with $STUB/claude-ping-lost, the error of a session the CLI does
+# not find (no turns).
+pingstub() {
+  mv "$STUB/claude" "$STUB/claude.shared" || return 1
+  # stub: the shared claude answers a call with no tools as no session (no session id, no usage); a ping resumes one
+  cat > "$STUB/claude" <<'EOF' || return 1
+#!/usr/bin/env bash
+[[ " $* " == *" --tools  "* && " $* " == *" --resume "* ]] || exec "$STUB/claude.shared" "$@"
+cat > /dev/null; echo "$*" >> "$STUB/pings"; ev=${STUB%/*}/ev/pinged; [ ! -p "$ev" ] || echo pinged > "$ev"
+id='' p=''; for a in "$@"; do [ "$p" != --resume ] || id=$a; [ "$p" != --settings ] || printf '%s\n' "$a" >> "$STUB/pingsettings"; p=$a; done
+[ ! -f "$STUB/claude-ping-lost" ] || { jq -cn --arg id "$id" '{type: "result", is_error: true, subtype: "error_during_execution", num_turns: 0, session_id: $id}'; exit 1; }
+jq -cn --arg id "$id" '{input_tokens: 3, cache_read_input_tokens: 60000, cache_creation_input_tokens: 40, output_tokens: 1} as $u
+  | {type: "system", subtype: "init", session_id: $id}, {type: "assistant", session_id: $id, message: {id: "msg-ping", model: "m", usage: $u}},
+    {type: "result", is_error: false, subtype: "success", result: "OK", num_turns: 1, session_id: $id, usage: $u}'
+EOF
+  chmod +x "$STUB/claude"
+}
+
+# Bug it catches: a review that ran past FIXWARMPING left the build's session to go cold, so the fix after the review
+# started fresh (no ping, or a ping that did not move .end); or the ping was not one --resume of that session with
+# --max-turns 1 and no tools, ran more than once, left its files, or its usage was not on the card's records; or
+# cardreview() did not start the ping while its review ran, or did not end and record it before the next step; or the
+# ping loaded the card's hooks (a Stop hook that runs the project's lint again); or spent() (cardsteps(), both its
+# Python and its jq form: CONVEYOR_PY_VERIFY) left the warm line out of the card's dollars. The build ended 250 s
+# before the review (FIXWARMPING 240: the ping is due at once). The real cardreview() runs one review pass on a staged
+# change; its review session waits until the ping has begun (the event pinged, which the claude stub signals), and
+# the pass stops after the judge (minor(), the next call): only cardreview() itself starts and ends the ping. The fix
+# starts 50 s after the ping, 300 s after the build, past FIXRESUMEAGE: only the end the ping wrote lets it resume
+# (t_warmfixlate in stall.test.sh: a fix 300 s after the build starts fresh).
+t_warmpingresume() {
+  WARMREC=1 warmfix 60000 "$(declare -f ev_pipe ev_wait pingstub); declare -gA EV_FD=()"'
+    pingstub || exit 8
+    jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}}" > "$w.settings" || exit 8
+    FIXWARMPING=240; cl ".end -= 250"; jq .end "$w.claudelast" > "$T/$CASE/end0"; ev_pipe pinged || exit 8
+    echo warm > "$w/a.txt" && git -C "$w" add -A || exit 8
+    ( c=c7 n=7 wt=$w br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" pass=1 go=end
+      issue=$(jq -c ".[0]" "$STUB/issues.json")
+      redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }
+      reviewed() { ev_wait pinged || return 9; echo "{\"model\":\"m\",\"usage\":{\"input\":7,\"output\":1},\"sec\":9}"; }
+      judged() { printf "%s\n" "$5"; }
+      minor() { exit 0; }
+      cardreview; echo "cardreview ended before its judge" >&2; exit 9 ) || exit 9
+    jq -c "{end, ctx}" "$w.claudelast" > "$T/$CASE/after"; ls -d "$w".warm* > "$T/$CASE/left" 2>/dev/null
+    CONVEYOR_PY_VERIFY=1 cardsteps c7 > "$T/$CASE/steps" || exit 10
+    cl ".end -= 50"'
+  jq -e 'map(.step) == ["warm"]' "$T/$CASE/steps" > /dev/null || fail "cardsteps c7 (CONVEYOR_PY_VERIFY=1) does not price the warm line: $(cat "$T/$CASE/steps")"
+  jq -e '.disableAllHooks == true' "$STUB/pingsettings" > /dev/null \
+    || fail "the ping on a card whose settings hold a Stop hook did not turn all hooks off (disableAllHooks): $(cat "$STUB/pingsettings" 2>&1)"
+  [ -s "$STUB/pings" ] && [ "$(wc -l < "$STUB/pings")" = 1 ] && [[ " $(cat "$STUB/pings") " == *" --resume b1-2 "* ]] \
+    && [[ " $(cat "$STUB/pings") " == *" --max-turns 1 "* ]] && [[ " $(cat "$STUB/pings") " == *" --tools  "* ]] \
+    || fail "a review past FIXWARMPING 240 on a build session ended 250 s before did not run one ping claude --resume b1-2 --max-turns 1 --tools \"\": $(cat "$STUB/pings" 2>&1)"
+  jq -e --argjson e0 "$(cat "$T/$CASE/end0")" '.end >= $e0 + 250 and .ctx == 60043' "$T/$CASE/after" > /dev/null \
+    || fail "after the ping, <worktree>.claudelast's end (before: $(cat "$T/$CASE/end0")) did not move to the ping's time, or its ctx to the ping's answer's 60043: $(cat "$T/$CASE/after")"
+  [ ! -s "$T/$CASE/left" ] || fail "warmstop() left the ping's files: $(cat "$T/$CASE/left")"
+  jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
+  [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "ok" and (.model | type == "string" and . != "") and .tokens.claude > 0 and (.usage | type) == "object"' "$T/$CASE/warmrec" > /dev/null \
+    || fail "warmstop c7 7 <worktree> <pid> did not record one warm line, result ok, with the ping's model, tokens and usage: $(cat "$T/$CASE/warmrec")"
+  recok "$T/$CASE/warmrec" "warmstop()"
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "the fix 50 s after the ping (300 s after the build) did not resume the pinged session: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix after the ping has no resumedFix true: $(cat "$T/$CASE/fix")"
+  warmrecok
+}
+
+# Bug it catches: keepwarm() pinged a session no fix resumes, or pinged with the pings off: a context at FIXRESUMECTX
+# (or over it, or not read), an OpenCode, Codex or agy session, FIXWARMPING 0 (or not set), a session past
+# FIXRESUMEAGE, a missing record or a file of two records. Each record ended 250 s ago, so a ping would be due at once
+# (FIXWARMPING 240): a keepwarm() that is wrong pings before any wait. The last try, an eligible record, must ping once
+# and then stop, as the context its ping answered with is at FIXRESUMECTX: a stub that took no ping would pass the others.
+t_warmpingnone() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    r() { jq -cn --argjson e "$((EPOCHSECONDS - 250))" "{id: \"b1-2\", agent: \"claude\", end: \$e, ctx: 60000, compacted: false, model: \"m\", account: \"\", step: \"build\", told: \"\"} | $1"; }
+    try() { # <label> <FIXWARMPING> <the record file's text, - for none>
+      rm -f "$w.claudelast" "$STUB/pings"; [ "$3" = - ] || printf '%s\n' "$3" > "$w.claudelast"
+      FIXWARMPING=$2 keepwarm "$w"; echo "$1: $(cat "$STUB/pings" 2>/dev/null | wc -l)"
+    }
+    try "ctx at FIXRESUMECTX" 240 "$(r '.ctx = 120000')"
+    try "ctx over FIXRESUMECTX" 240 "$(r '.ctx = 500000')"
+    try "ctx null" 240 "$(r '.ctx = null')"
+    try opencode 240 "$(r '.agent = "opencode"')"
+    try codex 240 "$(r '.agent = "codex"')"
+    try antigravity 240 "$(r '.agent = "antigravity"')"
+    try "FIXWARMPING 0" 0 "$(r .)"
+    try "FIXWARMPING empty" "" "$(r .)"
+    try "past FIXRESUMEAGE" 240 "$(r '.end -= 50')"
+    try "no record" 240 -
+    try "two records" 240 "$(r .)"$'\n'"$(r .)"
+    # The ping's answer (context 60043) leaves the session at FIXRESUMECTX 60001, so keepwarm() ends after it, not 240 s on.
+    FIXRESUMECTX=60001 try eligible 240 "$(r .)"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "the keepwarm() tries exited $RC: $(cat "$T/$CASE/run.out")"
+  local want
+  want=$(printf '%s: 0\n' "ctx at FIXRESUMECTX" "ctx over FIXRESUMECTX" "ctx null" opencode codex antigravity "FIXWARMPING 0" "FIXWARMPING empty" \
+    "past FIXRESUMEAGE" "no record" "two records"; echo "eligible: 1")
+  [ "$(grep -E '^[a-zA-Z].*: [0-9]+$' "$T/$CASE/run.out")" = "$want" ] \
+    || fail "keepwarm <worktree> pinged where no fix resumes, or did not ping an eligible session (each try: its pings): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: keepwarm() pinged more than twice in one review, or only once: with FIXWARMPING 1, the second ping is
+# due 1 s after the first, and a third would be due 1 s after that. Each ping is recorded as its own warm line.
+t_warmpingtwice() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: ""}' > "$w.claudelast"
+    FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "keepwarm() exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/pings")" = 2 ] || fail "keepwarm <worktree> with FIXWARMPING 1 did not ping exactly twice: $(cat "$STUB/pings")"
+  jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
+  [ "$(jq -r .result "$T/$CASE/warmrec" | tr '\n' ' ')" = 'ok ok ' ] || fail "the two pings were not recorded as two warm lines, result ok: $(cat "$T/$CASE/warmrec")"
+  recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: a ping the CLI found no session for moved .end (the fix would then resume a lost session), was not
+# recorded as a failed warm line with its reason, or was tried again in the same review.
+t_warmpinglost() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"; : > "$STUB/claude-ping-lost"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: ""}' > "$w.claudelast"
+    cp "$w.claudelast" "$T/$CASE/before"
+    FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
+    CONVEYOR_PY_VERIFY=1 spent c7 7 > "$T/$CASE/spent" || exit 3
+EOF
+)"
+  [ "$RC" = 0 ] || fail "keepwarm() exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/pings")" = 1 ] || fail "keepwarm <worktree> pinged again after a ping that found no session: $(cat "$STUB/pings")"
+  # A failed ping with no usage reached no model: a total it left unpriced (null) would turn the dollar limits off (usdstop()).
+  jq -e '.card == 0' "$T/$CASE/spent" > /dev/null || fail "spent c7 7, after one ping that found no session (no usage), is no priced 0: $(cat "$T/$CASE/spent")"
+  cmp -s "$T/$CASE/before" "$T/$CASE/wt.claudelast" || fail "a ping that found no session changed <worktree>.claudelast: $(cat "$T/$CASE/wt.claudelast")"
+  jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
+  [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | length > 0)' "$T/$CASE/warmrec" > /dev/null \
+    || fail "a ping that found no session was not recorded as one warm line, result failed, with its reason: $(cat "$T/$CASE/warmrec")"
+  recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: the Board's rows (rows(): pylib/rowsview.py, and jq/rows.jq, which CONVEYOR_PY_VERIFY holds it to)
+# took a warm line, written right before the judge and review lines, as the end of the step before the review: the
+# review's time read 0 s and the ping's took the review's 30 s; or the ping's cost was no step of the card; or a failed
+# ping with no usage (it reached no model) was a step with no price, which leaves the Board's cost of the card unknown;
+# or the card's track (jq/track.jq, and its port pylib/snapshot/track.py) drew a ping with no seconds, as it read the
+# took a warm line has none of, not its sec.
+t_warmpingrows() {
+  setup "[$(issue 7 2026-01-01)]"
+  jq -nc 'def g($s; $t; $x): {card: "c1", issue: 7, step: $s, time: "2026-11-01T00:00:\($t)Z", result: "ok", tokens: {claude: 0, codex: 0}, sha: "", reason: "", repo: "r"} + $x;
+    g("picked"; "00"; {}), g("build"; "20"; {}), g("warm"; "50"; {result: "failed", model: "m", sec: 2, reason: "the ping got no answer"}),
+    g("warm"; "50"; {model: "m", sec: 3, usage: {input: 3, output: 1}}),
+    g("judge"; "50"; {of: "review", model: "m", sec: 25}), g("review"; "50"; {result: "NO-GO"})' > "$T/$CASE/rec" || fail "the fixture could not be written"
+  fx_in 'CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/rec" > "$T/$CASE/rows"'
+  [ "$RC" = 0 ] || fail "CONVEYOR_PY_VERIFY=1 rows <picked, build, failed warm, warm, judge, review> exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c '.[0].steps | map([.step, .sec])' "$T/$CASE/rows")" = '[["build",20],["warm",3],["judge",25],["review",30]]' ] \
+    || fail "rows <build at :20, a failed warm with no usage, warm sec 3, judge sec 25 and review at :50> did not give the review its 30 s, the warm step its own 3 s and the failed ping no step: $(jq -c '.[0].steps' "$T/$CASE/rows")"
+  local jt pt
+  jt=$(jq -c "$(<"$SRC/jq/track.jq")"' .[0] | track(null; null) | [.records[] | select(.name | test("^warm")) | .sec]' "$T/$CASE/rows") \
+    || fail "jq/track.jq could not draw the track of the rows: $jt"
+  pt=$(python3 -S -c 'import json, sys; sys.path.insert(0, sys.argv[1]); from pylib.snapshot import track
+print(json.dumps([r.get("sec") for r in track.track(json.load(open(sys.argv[2]))[0], None, None)["records"] if r["name"].startswith("warm")], separators=(",", ":")))' "$SRC" "$T/$CASE/rows") \
+    || fail "pylib/snapshot/track.py could not draw the track of the rows: $pt"
+  [ "$jt" = '[2,3]' ] && [ "$pt" = '[2,3]' ] \
+    || fail "the track of the rows <a failed warm sec 2, a warm sec 3> did not show each ping's own seconds: jq $jt, Python $pt"
+}

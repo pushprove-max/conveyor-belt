@@ -123,6 +123,9 @@ Some pack settings that this site names:
   themselves. When the free space cannot be read, the loop picks as usual. Set it to 0 to turn the floor off.
 - `tunables.sessionTestSlots`: the most test slots that a test run in a card's build, fix or rebase session holds at
   one time. The default is 2. The loop's own test step keeps its full share.
+- `tunables.fixWarmPing`: the seconds without a request after which Conveyor sends the card's last Claude session one
+  short request while the card's review runs, so that the fix can continue that session from the prompt cache. The
+  default is 240. Conveyor sends two at most in one review. Set it to 0 to send none ([Cards](cards.md#review-and-the-judge)).
 - `push.landAs`: the rule Land as, `main` (the default) or `pr`, until the control record sets it ([Land
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it

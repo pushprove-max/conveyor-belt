@@ -17,7 +17,9 @@ from .cardruns import epoch, isnum
 MARKS = ("start", "filed", "pushed", "issue")
 SESSIONS = ("seats", "build", "review", "test", "fix", "rebase")
 ENDS = ("landed", "closed", "blocked", "pushed")
-NOTL = ("landed", "closed", "blocked", "judge")
+NOTL = ("landed", "closed", "blocked", "judge", "warm")
+# The lines of a call that ran beside the review (a judge, a keep-warm ping): they move no clock, their seconds are their sec.
+CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin")
 ENDLINE = ("step", "result", "sha", "reason", "retriedWhy", "tail", "kept", "time", "retriedAt", "followups", "rollout",
            "diff", "paths", "batch", "limit", "waitsOn")
@@ -268,7 +270,7 @@ def _grown(x):
 
 
 def _took(x, c):
-    return None if c["i"] == 0 or _step(x) == "judge" else fromdate(x.get("time")) - fromdate(c["pt"])
+    return None if c["i"] == 0 or _step(x) in CALLS else fromdate(x.get("time")) - fromdate(c["pt"])
 
 
 def _when(cond, key):
@@ -280,7 +282,7 @@ def _is(*steps):
 
 
 LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time", "counts", "created")] + [
-    ("sec", _when(_is("pushed", "judge"), "sec")),
+    ("sec", _when(_is("pushed", *CALLS), "sec")),
     ("pr", _when(_is("pushed"), "pr")),
     ("flaky", _when(_is("pushed"), "flaky")),
     ("failed", lambda x, c: g(x.get("spent"), "step") if _step(x) == "blocked" else None),
@@ -354,7 +356,7 @@ def _writes(j):
 
 def stepline(x, pt):
     x = firstused(x)
-    sec = x.get("sec") if _step(x) == "judge" else fromdate(x.get("time")) - fromdate(pt)
+    sec = x.get("sec") if _step(x) in CALLS else fromdate(x.get("time")) - fromdate(pt)
     out = {"step": _step(x), "time": x.get("time"), "sec": sec, "tokens": x.get("tokens"), "usage": x.get("usage")}
     if truth(x.get("model")):
         out["model"] = x["model"]
@@ -405,11 +407,11 @@ def _nomark(s, x, gt):
     step = _step(x)
     if s.get("n") == 0 and isnum(s.get("n")):
         s["first"] = {k: x.get(k) for k in FIRST}
-    elif _is(*SESSIONS)(x) or (step in ("judge", "split") and "sec" in x):
+    elif _is(*SESSIONS)(x) or (step in ("judge", "split") and "sec" in x) or (step == "warm" and isinstance(x.get("usage"), dict)):
         s["s1"] = jadd(s.get("s1"), [stepline(x, gt)])
     elif step == "blocked" and isinstance(x.get("spent"), dict):
         s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])
-    s["n"], s["gt"] = jadd(s.get("n"), 1), gt if step == "judge" else x.get("time")
+    s["n"], s["gt"] = jadd(s.get("n"), 1), gt if step in CALLS else x.get("time")
     if not _is(*NOTL)(x):
         s["l"] = {"step": step, "result": x.get("result"), **({"before": x["before"]} if truth(x.get("before")) else {}),
                   **({"decision": x.get("decision")} if step == "decision" else {})}
@@ -430,7 +432,7 @@ def fold(s, x, consts):
         s["log"].append(logline(x, i, pt, consts))
     else:
         s["log"] = jadd(s.get("log"), [logline(x, i, pt, consts)])
-    s["an"], s["at"] = jadd(i, 1), pt if step == "judge" else x.get("time")
+    s["an"], s["at"] = jadd(i, 1), pt if step in CALLS else x.get("time")
     if _is(*ENDS)(x):
         s["le"] = {k: x.get(k) for k in ENDLINE}
     if _is("landed", "closed")(x):

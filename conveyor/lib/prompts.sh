@@ -169,15 +169,15 @@ runnerfiles() {
 # limit reading is asked for again once the last asking is this old. LIMIT_OLD: a reading older than this is no reading.
 # REVIEW_PAUSE: a review that ended with no verdict, and a session or review ended for no progress, runs once more after this pause (reviewed(), session1()).
 # API_PAUSE: a session the model API refused runs again after 1, 2, 4 and 8 times this, and the loop picks no card
-# for 5 times this after such an error (session(), apifresh()). A card blocked by a session that never began its work
-# gets a check session at most this often (startagain()).
-# TESTACTION_TIMEOUT (testActionTimeout): a test action's session (testaction()) is ended once it has run this long.
-TUNABLES='poll idle stuck sessionStuck caseStuck waitLimitMin sample live closeWait pushRetry pushTimeout buildTimeout reviewTimeout testTimeout limitTtl limitOld reviewPause apiPause testActionTimeout'
+# for 5 times this after such an error (session(), apifresh()). A card blocked by a session that never began its work gets a check session at most this often (startagain()).
+# TESTACTION_TIMEOUT (testActionTimeout): a test action's session (testaction()) is ended once it has run this long. FIXWARMPING (fixWarmPing): keepwarm()'s idle seconds (lib/claudelast.sh).
+TUNABLES='poll idle stuck sessionStuck caseStuck waitLimitMin sample live closeWait pushRetry pushTimeout buildTimeout reviewTimeout testTimeout limitTtl limitOld reviewPause apiPause testActionTimeout fixWarmPing'
 tunables() {
   local t
+  # shellcheck disable=SC2034 # each tunable is read by the libs that use it (FIXWARMPING: lib/claudelast.sh)
   packget tunables TUNED && t=$(jq -r --slurpfile s "$CODE/schema/pack.schema.json" --arg k "$TUNABLES" \
       '(($s[0].properties.tunables.properties | map_values(.default)) + .) as $t | $k | split(" ") | map($t[.] | tostring) | join(" ")' <<<"$TUNED") \
-    && read -r POLL IDLE STUCK SESSION_STUCK CASE_STUCK WAIT_LIMIT SAMPLE LIVE CLOSE_WAIT PUSH_RETRY PUSH_TIMEOUT BUILD_TIMEOUT REVIEW_TIMEOUT TEST_TIMEOUT LIMIT_TTL LIMIT_OLD REVIEW_PAUSE API_PAUSE TESTACTION_TIMEOUT <<<"$t"
+    && read -r POLL IDLE STUCK SESSION_STUCK CASE_STUCK WAIT_LIMIT SAMPLE LIVE CLOSE_WAIT PUSH_RETRY PUSH_TIMEOUT BUILD_TIMEOUT REVIEW_TIMEOUT TEST_TIMEOUT LIMIT_TTL LIMIT_OLD REVIEW_PAUSE API_PAUSE TESTACTION_TIMEOUT FIXWARMPING <<<"$t"
 }
 # Does a visible change need the owner's yes? The control record's rule (rules.visible), off by default
 # (lib/control-defaults.json), and on when the record cannot be read. Off, no card or issue waits for a `Visible change approved:` line, and no brief or review
