@@ -17,9 +17,9 @@
 set -uo pipefail
 . "$(dirname "$0")/tests/lib.sh"
 CASEFILES=("$SRC"/tests/*.test.sh)
-# <path> as a case file of tests/, or an error that names it (after <what>) and the run's exit 2.
+# <path> as a case file of tests/ (a name of lowercase words and digits, one hyphen between two), or an error that names it (after <what>) and the run's exit 2.
 pfr_casefile() { # <what> <path>
-  [[ ${2##*/} =~ ^[a-z0-9]+\.test\.sh$ ]] && [ -f "$2" ] && [ "$(cd "$(dirname "$2")" && pwd -P)" = "$SRC/tests" ] \
+  [[ ${2##*/} =~ ^[a-z0-9]+(-[a-z0-9]+)*\.test\.sh$ ]] && [ -f "$2" ] && [ "$(cd "$(dirname "$2")" && pwd -P)" = "$SRC/tests" ] \
     || { echo "$1$2: not a case file of $SRC/tests" >&2; exit 2; }
 }
 # ONE: the run is kept to one file, so it is never a whole-suite run (slot_whole, below), though it runs all ALL names.

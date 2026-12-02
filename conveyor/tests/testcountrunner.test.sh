@@ -175,10 +175,14 @@ runnerfx() {
 # every case file of tests/, so the file could call another file's helpers and pass alone, and a whole run of the
 # files that define them hid it. Run alone, the file names itself (CONVEYOR_SHELL_TEST_FILE), and the runner sources
 # tests/lib.sh and that one file. A value that is not a case file of the runner's tests/ exits 2 and names the value.
+# Also catches: a case file named with a hyphen (antigravity-opt.test.sh) could not run alone, as the runner refused it.
 t_runnerfileonly() {
   local d=$T/$CASE f out rc
   runnerfx
-  for f in "$d/fx.test.sh" "$d/src/tests/lib.sh" "$d/src/tests/none.test.sh" "$d/src/tests/../tests/Fx.test.sh"; do
+  # A name with a hyphen at an end or two together is refused by its name alone: the files exist.
+  for f in fx- -fx fx--a; do printf '%s\n' '# timeout: 30' > "$d/src/tests/$f.test.sh" || fail "the fixture could not be made"; done
+  for f in "$d/fx.test.sh" "$d/src/tests/lib.sh" "$d/src/tests/none.test.sh" "$d/src/tests/../tests/Fx.test.sh" \
+    "$d/src/tests/fx-.test.sh" "$d/src/tests/-fx.test.sh" "$d/src/tests/fx--a.test.sh"; do
     out=$(CONVEYOR_SHELL_TEST_FILE=$f timeout "$(loadlimit 60)" bash "$d/src/conveyor.test.sh" 2>&1); rc=$?
     [ "$rc" = 2 ] && [[ $out == *"CONVEYOR_SHELL_TEST_FILE=$f: not a case file of "* ]] \
       || fail "CONVEYOR_SHELL_TEST_FILE=$f did not exit 2 naming it (exit $rc): $out"
@@ -192,6 +196,13 @@ t_runnerfileonly() {
   [ ! -e "$d/other" ] || fail "bash tests/testcases.test.sh sourced fx.test.sh, an unrelated case file: $(cat "$d/run.out")"
   grep -qx 'ok tfcasenames' "$d/run.out" && ! grep -q 'fxother' "$d/run.out" \
     || fail "bash tests/testcases.test.sh did not run its own cases alone: $(cat "$d/run.out")"
+  # A case file with a hyphen in its name (antigravity-opt.test.sh) run alone: the runner refused the name, exit 2.
+  printf '%s\n' '# timeout: 30' "$(sed -n '/^\[ "${BASH_SOURCE\[0\]}" != "\$0" \]/,/exec bash/p' "$SRC/tests/testcases.test.sh")" \
+    't_fxhyphen() { :; }' > "$d/src/tests/fx-opt.test.sh" || fail "the fixture could not be made"
+  timeout "$(loadlimit 60)" bash "$d/src/tests/fx-opt.test.sh" > "$d/hyphen.out" 2>&1 \
+    || fail "bash tests/fx-opt.test.sh failed: $(cat "$d/hyphen.out")"
+  grep -qx 'ok fxhyphen' "$d/hyphen.out" && [ ! -e "$d/other" ] \
+    || fail "bash tests/fx-opt.test.sh did not run its own case alone: $(cat "$d/hyphen.out")"
 }
 # Bug it catches (#2054): a run of named cases (conveyor.test.sh <case>, no file named) sourced every case file. It
 # sources the files that define the cases named, and still finds the one file that defines each: named cases of two
