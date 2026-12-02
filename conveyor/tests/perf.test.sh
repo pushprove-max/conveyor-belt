@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine cases: the host's load (`conveyor.sh perf --json`, lib/perf.sh and the p_host* helpers of lib/portable.sh),
-# from Linux /proc and /sys fixtures and from a macOS stood in for by stubs on PATH. The run on this host is
+# from Linux /proc and /sys fixtures and from a macOS stood in for by stubs on PATH, and the ring of samples with its
+# tuning markers (`conveyor.sh perf --sample`). The run on this host is
 # perfhost.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -11,11 +12,12 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# <command> [<argument>...] with lib/perf.sh's functions, in a subshell, as on <os> (Linux or Darwin) with the host's
-# /proc and /sys under <root> and the case's stubs ($T/$CASE/bin) first on PATH.
+# <command> [<argument>...] with lib/perf.sh's functions (and lib/tuning.sh's, which perf_tuning reads), in a subshell,
+# as on <os> (Linux or Darwin) with the host's /proc and /sys under <root> and the case's stubs ($T/$CASE/bin) first on
+# PATH.
 perffn() { # <os> <root> <command> [<argument>...]
   local os=$1 root=$2; shift 2
-  ( export P_OS=$os P_HOSTROOT=$root PATH=$T/$CASE/bin:$PATH; . "$SRC/lib/perf.sh" && "$@" )
+  ( export P_OS=$os P_HOSTROOT=$root PATH=$T/$CASE/bin:$PATH; . "$SRC/lib/tuning.sh" && . "$SRC/lib/perf.sh" && "$@" )
 }
 # Writes <text> to the file <path>, making its folder.
 put() { mkdir -p "$(dirname "$1")" && printf '%b' "$2" > "$1"; } # <path> <text>
@@ -148,4 +150,127 @@ t_perfmacnoheat() {
     || fail "a Mac with no speed limit failed: $out"
   jq -e '(has("thermal") | not) and .ramGB.total == 16 and .disk.freePct == 40' <<<"$out" > /dev/null \
     || fail "a Mac with no speed limit: want no thermal key and its memory and disk readings, got $out"
+}
+
+# A small Linux host under <root>: one disk, 16 GB of RAM, swappiness <n>, a card volume on ext4 with relatime, and
+# the df of the case's stub.
+sampleroot() { # <root> <swappiness>
+  mkdir -p "$1/sys/block/sda"
+  put "$1/proc/stat" 'cpu  100 0 100 700 100 0 0 0 0 0\nprocesses 10\n'
+  put "$1/proc/diskstats" '   8 0 sda 1 0 1000 0 1 0 1000 0 0 0 0\n'
+  put "$1/proc/meminfo" 'MemTotal:       16777216 kB\nMemAvailable:    4194304 kB\n'
+  put "$1/proc/mounts" '/dev/sda1 / ext4 rw,noatime 0 0\n/dev/nvme0n1 /mnt/cards ext4 rw,relatime 0 0\n'
+  put "$1/proc/sys/vm/swappiness" "$2\n"
+  dfstub '-' '/dev/sda1 1000 500 500 50% /'
+}
+# perf_sample of the ring <file>, with no wait for the look, and no systemd to ask (tuning's probes of the host's
+# services, which a test defines again: lib/tuning.sh).
+psample() { # <file>
+  tn_unitnofile() { :; }; tn_active() { :; }
+  PERF_LOOK=0 CARDS=$T/$CASE perf_sample "$1"
+}
+# perf_ringadd with the ring capped at <max> bytes and trimmed to <keep> (in perffn's subshell).
+ringcap() { PERF_RINGMAX=$1 PERF_RINGKEEP=$2 perf_ringadd "${@:3}"; } # <max> <keep> <file> <line>...
+
+# Bugs: `perf --sample` kept no sample, or a sample with no time or no readings, or wrote a second line for one
+# sample; a sample with no tuning kept before it wrote a tuning marker (no tuning change had been seen); a sample after
+# the host's tuning changed (swappiness) wrote no marker, or one after its sample, or the next sample wrote it again; a
+# card volume remounted with noatime (`tuning` checks each ext4 mount, not / alone) wrote no marker; a kept tuning that
+# is empty or not a checksum (a file cut short) was taken as the same tuning.
+t_perfsample() {
+  local r=$T/$CASE/root f=$T/$CASE/state/perf.jsonl out k
+  sampleroot "$r" 60
+  perffn Linux "$r" psample "$f" && perffn Linux "$r" psample "$f" || fail "two samples failed"
+  out=$(cat "$f")
+  jq -se 'length == 2 and all(.[]; (.t | type) == "number" and .ramT == 16 and .ram == 12 and .free == 50 and (has("tuning") | not))' \
+    <<<"$out" > /dev/null || fail "two samples on an unchanged host: want two sample lines with t, ram and free and no marker, got $out"
+  k=$(cat "$f.tuning") && [[ $k =~ ^[0-9]+$ ]] || fail "the first sample kept no tuning checksum: '$k'"
+  put "$r/proc/sys/vm/swappiness" '10\n'
+  perffn Linux "$r" psample "$f" && perffn Linux "$r" psample "$f" || fail "the samples after a tuning change failed"
+  out=$(tail -n +3 "$f")
+  jq -se --arg was "$k" 'length == 3 and (.[0].tuning | type) == "string" and .[0].tuning != $was and .[0].t == .[1].t
+    and (.[1] | has("tuning") | not) and .[1].ram == 12 and (.[2] | has("tuning") | not)' <<<"$out" > /dev/null \
+    || fail "two samples after swappiness went from 60 to 10: want a marker with a new checksum before the first sample alone, got $out"
+  [ "$(cat "$f.tuning")" = "$(jq -r 'select(.tuning) | .tuning' <<<"$out")" ] || fail "the new tuning was not kept: $(cat "$f.tuning")"
+  put "$r/proc/mounts" '/dev/sda1 / ext4 rw,noatime 0 0\n/dev/nvme0n1 /mnt/cards ext4 rw,noatime 0 0\n'
+  perffn Linux "$r" psample "$f" || fail "the sample after /mnt/cards was remounted with noatime failed"
+  out=$(tail -n 2 "$f")
+  jq -se 'length == 2 and (.[0].tuning | type) == "string" and (.[1] | has("tuning") | not)' <<<"$out" > /dev/null \
+    || fail "a sample after /mnt/cards went from relatime to noatime: want a marker, then the sample, got $out"
+  for k in '' 'cut'; do
+    printf '%s' "$k" > "$f.tuning"
+    perffn Linux "$r" psample "$f" || fail "a sample with the kept tuning '$k' failed"
+    out=$(tail -n 2 "$f")
+    jq -se 'length == 2 and (.[0].tuning | type) == "string" and (.[1] | has("tuning") | not)' <<<"$out" > /dev/null \
+      || fail "a sample with the kept tuning '$k' (not a checksum): want a marker, then the sample, got $out"
+  done
+}
+
+# Bugs: the ring grew with no bound; a trim kept a cut first line, or lines that are not samples, or dropped the newest
+# sample, or left its temporary file; at its real caps it held less than 7 days of 1-minute samples (10080) of the
+# longest Linux line (6 figures of forks and disk MB a second, 4 of GB), or more than 2 MB; the trim wrote over the
+# ring in place, so a reader that had it open read a part of the new ring in place of the old one.
+t_perfring() {
+  local f=$T/$CASE/perf.jsonl line out n i rd
+  line=$(jq -n '{cpu: {user: 99.94, sys: 99.94, iowait: 99.94}, forksPerSec: 999999.4, ramGB: {used: 9999.4, total: 9999.4},
+    swapGB: {used: 9999.4, total: 9999.4}, tmpfsGB: {used: 9999.4, total: 9999.4}, disk: {readMBps: 999999.4,
+    writeMBps: 999999.4, freePct: 99.94}, thermal: {cpuC: 99.94, throttled: false}}' | perffn Linux "$T/$CASE" perf_sampleline 1796186500) \
+    && [ "${#line}" -lt 200 ] || fail "the longest Linux sample: want a line under 200 bytes with its newline, got ${#line}: $line"
+  for ((i = 0; i < 11000; i++)); do printf '%s\n' "$line"; done > "$f"
+  echo 'not a sample' >> "$f"
+  cp "$f" "$T/$CASE/before"; exec {rd}< "$f"
+  perffn Linux "$T/$CASE" perf_ringadd "$f" '{"t":1796186560,"usr":1}' || fail "the trim at the real caps failed"
+  cmp -s <(cat <&"$rd") "$T/$CASE/before" || { exec {rd}<&-; fail "a reader with the ring open before the trim did not read the old ring whole: the trim wrote over it in place"; }
+  exec {rd}<&-
+  n=$(wc -l < "$f"); out=$(tail -n 1 "$f")
+  [ "$(wc -c < "$f")" -le 2097152 ] && [ "$n" -ge 10080 ] && [ "$out" = '{"t":1796186560,"usr":1}' ] \
+    || fail "a ring of 11000 samples of ${#line} bytes trimmed: want 10080 or more lines in 2 MiB, the newest last, got $n lines, $(wc -c < "$f") bytes, last $out"
+  jq -e . "$f" > /dev/null && ! grep -q 'not a sample' "$f" && [ ! -e "$f.trim" ] \
+    || fail "the trimmed ring: want whole sample lines alone and no temporary file left, got $(head -c 300 "$f"); $(ls "$T/$CASE")"
+  : > "$f"
+  for ((i = 1; i <= 30; i++)); do
+    perffn Linux "$T/$CASE" ringcap 200 120 "$f" "{\"t\":$((1000 + i))}" || fail "sample $i of a ring capped at 200 bytes failed"
+    [ "$(wc -c < "$f")" -le 200 ] || fail "after sample $i, a ring capped at 200 bytes grew to $(wc -c < "$f")"
+  done
+  out=$(jq -sc 'map(.t)' "$f")
+  # 11 bytes a line: 18 lines fit in 200; the 27th line would go over, so the trim before it keeps the 10 whole lines in
+  # the last 120 bytes (1017 to 1026), and 1027 to 1030 follow.
+  [ "$out" = '[1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030]' ] \
+    || fail "a ring capped at 200 bytes, kept to 120: want t 1017 to 1030 in order, got $out"
+}
+
+# Bugs: a trim that failed (its jq stopped: no room on the disk) left a cut ring, an empty one or its temporary file;
+# the sample went in before the trim failed, so each later sample grew the ring past its cap until the disk filled.
+t_perfringfail() {
+  local f=$T/$CASE/perf.jsonl want i
+  printf '{"t":%s}\n' 1 2 3 4 5 > "$f"; want=$(cat "$f")
+  perfstub jq 'cat > /dev/null; echo "{\\"t\\":"; exit 1'
+  for i in 6 7; do
+    perffn Linux "$T/$CASE" ringcap 40 10 "$f" "{\"t\":$i}" 2> "$T/$CASE/err" && fail "sample $i, whose trim's jq failed, did not fail"
+    [ "$(cat "$f")" = "$want" ] && [ ! -e "$f.trim" ] \
+      || fail "sample $i, whose trim's jq failed: want the ring as it was (40 bytes, its cap), no new sample and no temporary file, got $(cat "$f"); $(ls "$T/$CASE")"
+    grep -q 'could not be trimmed' "$T/$CASE/err" || fail "sample $i, whose trim's jq failed, said nothing: $(cat "$T/$CASE/err")"
+  done
+}
+
+# Bug: a sample wrote while another held the ring's lock (a trim that replaces the ring), so its line was lost in the
+# old ring or cut the new one. The case holds the lock, lets the sample reach its flock (a stub that says so on a FIFO,
+# then runs the real one), trims the ring with perf_ringadd as the lock's holder does, and then lets the sample go on.
+t_perfringlock() {
+  local r=$T/$CASE/root f=$T/$CASE/state/perf.jsonl real fd pid out
+  real=$(command -v flock) || fail "no flock on PATH"
+  sampleroot "$r" 60; mkdir -p "$T/$CASE/state"; mkfifo "$T/$CASE/at"
+  perfstub flock "echo at > '$T/$CASE/at'; exec '$real' \"\$@\""
+  exec {fd}>> "$f.lock"; "$real" "$fd" || fail "the case could not take the ring's lock"
+  echo '{"t":1}' > "$f"
+  perffn Linux "$r" psample "$f" 2> "$T/$CASE/err" {fd}>&- & pid=$! # the lock's fd closed: a copy would hold the lock
+  read -r _ < "$T/$CASE/at"
+  out=$(cat "$f")
+  [ "$out" = '{"t":1}' ] || { exec {fd}>&-; wait "$pid"; fail "a sample wrote while the ring's lock was held: $out"; }
+  perffn Linux "$r" ringcap 10 1 "$f" '{"t":2}' || { exec {fd}>&-; wait "$pid"; fail "the trim under the held lock failed"; }
+  exec {fd}>&-
+  wait "$pid" || fail "the sample that waited for the lock failed: $(cat "$T/$CASE/err")"
+  out=$(cat "$f")
+  jq -se 'length == 2 and .[0].t == 2 and .[1].ram == 12' <<<"$out" > /dev/null \
+    || fail "a sample that waited for the lock while the ring was replaced: want the new ring and the sample, got $out"
 }

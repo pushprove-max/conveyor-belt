@@ -10,7 +10,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # Bugs: `perf --json` was not a command, or printed no JSON, or left out the busy processes by card and step (top) or
-# the host's memory. A smoke run on this host: a fixture cannot show that the command, the real /proc or macOS tools
+# the host's memory; `perf --sample` was not a command, or kept no sample in the state folder. A smoke run on this host: a fixture cannot show that the command, the real /proc or macOS tools
 # and busy_work come together. Its readings vary, so it checks only what any host gives.
 t_perfcli() {
   setup '[]'
@@ -20,5 +20,9 @@ t_perfcli() {
     and (.cpu.user | type) == "number" and (.top.groups | type) == "array" and (.top.other | type) == "array"' <<<"$out" > /dev/null \
     || fail "conveyor.sh perf --json: want os, lookSec, time, ramGB, cpu and top, got $out"
   out=$(loop perf 2>&1) && fail "conveyor.sh perf with no --json did not fail: $out"
-  grep -q 'usage: conveyor.sh perf --json' <<<"$out" || fail "conveyor.sh perf with no --json does not give its usage: $out"
+  grep -q 'usage: conveyor.sh perf --json | --sample' <<<"$out" || fail "conveyor.sh perf with no --json does not give its usage: $out"
+  out=$(loop perf --sample 2>&1) || fail "conveyor.sh perf --sample failed: $out"
+  out=$(cat "$ST/perf.jsonl" 2>&1)
+  jq -se 'length == 1 and (.[0].t | type) == "number" and .[0].ramT > 0' <<<"$out" > /dev/null \
+    || fail "conveyor.sh perf --sample: want one sample with t and ramT in the state folder's perf.jsonl, got $out"
 }

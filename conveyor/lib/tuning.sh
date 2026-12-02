@@ -486,7 +486,12 @@ tn_services() { # unused device services and systemd-oomd, from one systemctl ca
   else tn_fine linux-systemd-oomd linux "$t2" 'not active'; fi
 }
 tn_linux() { # <fd of the bash -ic timing>
-  tn_bashic "$1"; tn_governor; tn_atime; tn_tcp; tn_swappiness; tn_autogroup; tn_inotify; tn_nofile; tn_nvme
+  tn_bashic "$1"; tn_settings
+}
+# The Linux checks of a setting, with no timing in them: their rows change only when a setting changes, so
+# `conveyor.sh perf --sample` reads them for its tuning markers (perf_tuning, lib/perf.sh).
+tn_settings() {
+  tn_governor; tn_atime; tn_tcp; tn_swappiness; tn_autogroup; tn_inotify; tn_nofile; tn_nvme
   tn_tmpfs; tn_mitigations; tn_crashkernel; tn_services
 }
 

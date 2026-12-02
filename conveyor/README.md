@@ -821,6 +821,15 @@ reads only the system's own counters. It asks no model and reads no database. Wh
 reading, the key is not in the object. For example, a virtual machine often has no temperature sensor. macOS gives
 no iowait, no count of new processes and no tmpfs. It gives the CPU temperature only to root.
 
+`conveyor.sh perf --sample` takes the same readings, without the busy processes, and adds them as one short line to
+`perf.jsonl` in the state folder. Run it once a minute to keep a history. The file keeps about the last 7 days of
+samples and stays at about 2 MB or less: before it grows past that, the oldest lines go. The trim writes a new file
+and then puts it in place of the old one, so a reader never sees half a file. If the trim fails, for example on a
+full disk, the command fails and keeps no new sample, so the file does not grow. On Linux, when a setting that the
+Linux checks of `conveyor.sh tuning` read changes, the next sample first adds a marker line, `{"t": <time>, "tuning":
+"<checksum>"}`, so you can see when the tuning changed. macOS has no such checks and gets no markers. The time `t` of
+each line is in seconds since 1970 (UTC).
+
 ## The test step
 
 The engine runs the test step from `lib/testrun.sh`. These files hold its parts:
