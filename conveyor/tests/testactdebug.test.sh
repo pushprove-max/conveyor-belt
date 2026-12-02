@@ -19,7 +19,7 @@
 # an apostrophe, "Plan: ${k} works", whose k comes from Object.entries() of a PLANS it never defines, "Row: ${words}
 # shows" of a loop over a const ROW of two rows and a comment line, "Kind: ${kind} plan" of Object.entries() of a
 # const KINDS, "More: ${m} runs" of a const MORE that a push() changes, "${A.name}: partial_line_waits" of a loop over
-# ADAPTERS, two consts that adapter() makes, "${p.id}: refresh" of a const PANELS of objects, and three templates of
+# ADAPTERS, two consts that adapter() makes, each call on three lines as the real Board test files write them, "${p.id}: refresh" of a const PANELS of objects, and three templates of
 # objects whose member cannot be read: "${o.id}: spread" (a ...spread), "${s.id}: set" (SET[0].id is set) and
 # "${M.name}: made" (a method of maker()'s object sets this.name); and the pack's test.fileCommand $STUB/td-file, a
 # runner that runs the cases its run list
@@ -51,7 +51,8 @@ tdsetup() {
       '  test(`Kind: ${kind} plan`, () => {});' '}' \
       "const MORE = ['a'];" "MORE.push('b');" 'for (const m of MORE) {' '  test(`More: ${m} runs`, () => {});' '}' \
       'function adapter(name, dir) {' '  return {' '    name, dir: dir,' '    setup(t) { return this.dir + t; },' '  };' '}' \
-      "const claude = adapter('claude', 'p');" "const codex = adapter('codex', 'q');" 'const ADAPTERS = [claude, codex];' \
+      "const claude = adapter('claude', 'p', (id) => JSON.stringify({" '  type: id,' '}));' \
+      "const codex = adapter('codex', 'q', (id) => JSON.stringify({" '  type: id,' "}) + 'x');" 'const ADAPTERS = [claude, codex];' \
       'for (const A of ADAPTERS) {' '  test(`${A.name}: partial_line_waits`, () => {});' '}' \
       "const PANELS = [" "  { id: 'belt', rows: (b) => b.x }," "  { id: 'needs', opts: {} }," '];' \
       'for (const p of PANELS) {' '  test(`${p.id}: refresh`, () => {});' '}' \
@@ -207,9 +208,9 @@ t_tadebugrefuse() {
   tdrefused 'has no case "gemini: partial_line_waits"' tests/y.test.mjs 'gemini: partial_line_waits' claude:m:low
   tdrefused 'runs on claude or codex, not opencode' tests/y.test.mjs 'needs: refresh' opencode:m:low
   tdrefused 'has no case "side: refresh"' tests/y.test.mjs 'side: refresh' claude:m:low
-  tdrefused 'fits the case template at tests/y.test.mjs:49, whose names cannot be read' tests/y.test.mjs 'one: spread' claude:m:low
-  tdrefused 'fits the case template at tests/y.test.mjs:54, whose names cannot be read' tests/y.test.mjs 'a: set' claude:m:low
-  tdrefused 'fits the case template at tests/y.test.mjs:63, whose names cannot be read' tests/y.test.mjs 'made: made' claude:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:53, whose names cannot be read' tests/y.test.mjs 'one: spread' claude:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:58, whose names cannot be read' tests/y.test.mjs 'a: set' claude:m:low
+  tdrefused 'fits the case template at tests/y.test.mjs:67, whose names cannot be read' tests/y.test.mjs 'made: made' claude:m:low
 }
 
 # Bug it catches: a debugger whose diff could not be written (a full disk) marked done and its worktree, the one copy

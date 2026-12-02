@@ -115,8 +115,6 @@ t_tajudge() {
   [ "$out" = "[[\"$id\",\"string\"]]" ] || fail "past the newest, not the judge alone with its text: $out"
 }
 
-# The newest run the judge is told of (testfacts(), called as the session's start calls it).
-tanewest() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/testaction.sh")" && testfacts tests/x.test.sh | jq -c .newest ); }
 # Bugs it catches (#335): a card's test step where this file and another failed and this one alone passed when run
 # again was told to the judge as a failed run of this file; and a run of the file on its own (Run this file now), newer
 # than every card and suite run, was not read at all.

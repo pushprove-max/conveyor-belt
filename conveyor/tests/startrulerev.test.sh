@@ -200,3 +200,18 @@ t_startrulerevgrow() {
   grep -qF '#5: its edit history could not be read whole, so no line added since your yes counts' "$T/$CASE/run.out" \
     || fail "cardissueof c1-5 5, the history's first version not saved by the author, did not say why o's yes is not counted: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: `control hold 5` after the pick took the released outside issue #5, before its card read it:
+# relbody() refused it and said to release it again, but the card's block reason blamed gh, the pack or the rulings
+# log. The pick, the hold and card() run as the loop's turn and the owner run them; the block now gives that reason.
+t_startrulerevheld() {
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen
+  edits5 '[["n5","body of 5"]]'; release5
+  fx_in 'read -r c n _ < <(locked pick "" "" "$(jq -c "map(select(.number == 5))" "$STUB/issues.json")") && [ "$n" = 5 ] && echo "$c" > "$STUB/card"'
+  [ "$RC" = 0 ] || fail "the pick did not take the released #5 (exit $RC): $(cat "$T/$CASE/run.out")"
+  ctl hold 5 > /dev/null || fail "control hold 5 was refused"
+  fx_in 'card "$(cat "$STUB/card")" 5'
+  [ "$(st 'select(.step == "blocked") | .reason')" = 'brief: #5 was held after your yes, so its text is not read; release it again' ] \
+    || fail "card of #5, held after the pick, did not block naming the hold and the release again (exit $RC): $(st 'select(.step == "blocked") | .reason'); $(cat "$T/$CASE/run.out")"
+}

@@ -36,9 +36,11 @@ t_toownlink() {
 # Bug it catches: testowners checked main's paths for a link and then opened them again (grep, then git add -u),
 # and that open follows a link. A card landed into main's checkout (landone(), lib/claim.sh) in between, replacing
 # tests/linked.test.sh with a link to a file outside, or the folder deep with a link to a folder outside, made that
-# open read the outside file: its private() went into defs. The stub of the reader (pylib/nofollow.py) lands that change
-# (a commit of the links, as landone writes it) at the read, after the listing and every other step, and then runs the
-# real reader: its open of each path part is the one check, so no later point is left to swap a link in at.
+# open read the outside file: its private() went into defs. The real reader (pylib/nofollow.py) runs with a hook that
+# lands that change (each link, a commit as landone writes it) inside the reader itself: right after any stat of the
+# path part (tests/linked.test.sh, or deep), else just before its first open. A reader that checks a path for a link
+# and then opens it sees the regular file at the check and opens the link (bug: the links were landed before the
+# reader started, so such a reader refused them at its check and passed); this one's open is its one check.
 t_toownlinklate() {
   setup '[]'
   mkdir -p "$R/tests" "$R/deep" "$T/$CASE/outside/deep"
@@ -47,10 +49,29 @@ t_toownlinklate() {
   printf 't_kept() { bash run.test.sh; }\n' > "$R/tests/linked.test.sh"
   printf 't_deepkept() { bash run.test.sh; }\n' > "$R/deep/deep.test.sh"
   git -C "$R" add -A && git -C "$R" commit -qm 'tests' || fail "main's files"
-  got=$(python3() { if [ "${3:-}" = pylib.nofollow ] && [ ! -L "$R/tests/linked.test.sh" ]; then
-      rm "$R/tests/linked.test.sh" && ln -s "$T/$CASE/outside/secret.sh" "$R/tests/linked.test.sh" \
-        && rm -r "$R/deep" && ln -s "$T/$CASE/outside/deep" "$R/deep" \
-        && git -C "$R" add -A && git -C "$R" commit -qm 'the card: links' || return 2; fi; command python3 "$@"; }
+  local hook='import sys
+if sys.path[:1] == [""]: del sys.path[0]
+import builtins, os, subprocess
+def land(p):
+    q = [] if isinstance(p, int) else os.fsencode(p).split(b"/")
+    for k, hit, at, to in (("F", q[-1:] == [b"linked.test.sh"], "tests/linked.test.sh", "secret.sh"), ("D", b"deep" in q[:-1] or q[-1:] == [b"deep"], "deep", "deep")):
+        if hit and os.environ.pop("TOSWAP" + k, None):
+            subprocess.run(["bash", "-c", "rm -r \"$1/$2\" && ln -s \"$3/$4\" \"$1/$2\" && git -C \"$1\" add -A && git -C \"$1\" commit -qm \"the card: $2\"", "_", os.environ["TOR"], at, os.environ["TOO"], to], check=True)
+def pre(f):
+    def g(p, *a, **k):
+        land(p)
+        return f(p, *a, **k)
+    return g
+def post(f):
+    def g(p, *a, **k):
+        try:
+            return f(p, *a, **k)
+        finally:
+            land(p)
+    return g
+os.open, builtins.open, os.lstat, os.stat = pre(os.open), pre(builtins.open), post(os.lstat), post(os.stat)'
+  # python3 -S -c "$PYMOD" pylib.nofollow <checkout> <folder>: the hook goes ahead of PYMOD's code.
+  got=$(python3() { if [ "${2:-}" = -c ] && [ "${4:-}" = pylib.nofollow ]; then TOSWAPF=1 TOSWAPD=1 TOR=$R TOO=$T/$CASE/outside command python3 "$1" -c "$hook"$'\n'"$3" "${@:4}"; else command python3 "$@"; fi; }
     to_owners) || fail "testowners failed: $got"
   [ -L "$R/tests/linked.test.sh" ] && [ -L "$R/deep" ] || fail "the links were not landed at the read; the case proves nothing: $got"
   [ "$(jq -c '[.[0].private, .[0].deepprivate, (.[1] | [.["tests/linked.test.sh"], .["deep/deep.test.sh"]] | map(. // [] | index("other.test.sh")))]' <<<"$got")" = '[null,null,[null,null]]' ] \

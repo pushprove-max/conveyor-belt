@@ -82,11 +82,13 @@ t_relcovanyway() {
 # record names the step (coverage: "running") and holds the suite's result (suiteResult) and its counts.
 # Bug (review of the slice that keeps the suite's result): the end written before the map still made the state refused
 # when the post failed, so the record read refused while the map ran. The state stays passed until the map is made, and
-# the run still ends refused.
+# the run still ends refused. Bug it catches too: the counts kept no files done (suiteprog()'s .files.done, here the
+# two files the suite's log names as passed), or the wrong number, and the assertion did not see it.
 t_relcovposted() {
   local out rr=$T/$CASE/cards/release/run.json
-  covsetup 'echo map > cov.jsonl' \
-    "jq -e '.state == \"passed\" and .coverage == \"running\" and .suiteResult == \"passed\" and (.done | type) == \"number\" and .failed == 0 and .cases == [] and .files.failed == []' '$rr' > /dev/null || cat '$rr' >> \"\$STUB/cov-bad\""
+  runsetup 'mkdir -p "$CONVEYOR_TEST_LOG" && printf "%s\n" "TESTRUN files=2" "-- ok a.test" "-- ok b.test" > "$CONVEYOR_TEST_LOG/run.log"'
+  covcmd 'echo map > cov.jsonl' \
+    "jq -e '.state == \"passed\" and .coverage == \"running\" and .suiteResult == \"passed\" and (.done | type) == \"number\" and .failed == 0 and .cases == [] and .files == {done: 2, of: 2, failed: []}' '$rr' > /dev/null || cat '$rr' >> \"\$STUB/cov-bad\""
   # stub: gh whose status post fails while the suite passed
   printf '%s\n' '#!/usr/bin/env bash' 'if [[ " $* " == *" -X POST "* ]] && [[ " $* " == *statuses* ]]; then exit 1; fi' 'echo "[]"' > "$STUB/gh" \
     || fail "the fixture could not be made"

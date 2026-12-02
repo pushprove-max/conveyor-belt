@@ -188,7 +188,8 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
     BACKKEPT=$k; made=1
   fi
   # A card with an entry already (its yes given, or given back before) whose patch is made again from the branch's tip
-  # now (--fresh, or no kept patch) gets that tip's body, so a `Depends on:` the new patch carries holds its next card.
+  # now (--fresh, or no kept patch) gets that tip's body, so a `Depends on:` the new patch carries holds its next card,
+  # and that tip's area label, not the one of the patch it drops.
   # A body that could not be written takes the new patch out again and puts back the kept work --fresh moved: the
   # entry keeps its old body with the patch that body was of (or no patch, which a later plain `retry` makes again with
   # its body), never the new patch under the old body's `Depends on:` lines. A card given back already (the fourth
@@ -205,7 +206,7 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
         || { echo "conveyor: the commit messages of branch $br could not be read for the entry of card $1; nothing changed" >&2; return 1; }
       branchrebody "$1" "$br" "$bi"; return
     fi
-    if ! branchrebody "$1" "$br" "$bi"; then
+    if ! branchrebody "$1" "$br" "$bi" made; then
       if [ -n "$old" ]; then rm -rf "${ST:?}/$k" && mv "$old" "$ST/kept/" \
           || { echo "conveyor: the new patch of card $1 is taken out again, but its kept work could not be moved back from $old" >&2; return 1; }
       else rm -f "$ST/$k/$1.patch"; fi
@@ -254,17 +255,18 @@ branchkepttip() { # <card> <its lines> <tip now>
 # (DECIDEJQ, lib/testcardact.sh), which `retry` reads (ownerdecided(), commands/retry.sh).
 # shellcheck disable=SC2034 # DECIDEAT is read in lib/testcardact.sh and commands/retry.sh
 DECIDEHEAD='## Owner decisions' DECIDEAT="### The owner's decision of "
-branchrebody() { # <card> <branch> <issue>
+branchrebody() { # <card> <branch> <issue> [non-empty: the patch was made again from <issue>'s tip: its labels too]
   local lock='' rec
   if [ -z "${TACARDSHELD:-}" ]; then
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; the entry of card $1 is unchanged" >&2; return 1; }
   fi
   # The record and the body go to jq on its input: Linux refuses an argument over 128 KiB.
-  rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" --arg h "$DECIDEHEAD" 'input as $r | input.body as $b | {cards: $r | map(if .card == $c and .label == $l
+  rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" --arg h "$DECIDEHEAD" --arg nl "${4:-}" 'input as $r | input as $n | $n.body as $b | {cards: $r | map(if .card == $c and .label == $l
       then (.body // "" | split("\n")) as $o | ($o | index([$h])) as $d
         | .body = ([$o[] | select(test("^Visible change (approved|declined): "))] | reduce .[] as $y ({b: $b, g: [$b | split("\n")[] | sub("\r\\z"; "")]};
         ([.g | indices([$y | sub("\r\\z"; "")])[]] | first) as $i | if $i == null then .b |= sub("\n+\\z"; "") + "\n\n" + $y + "\n" else .g |= del(.[$i]) end) | .b
         | if $d == null then . else sub("\n+\\z"; "") + "\n\n" + ($o[$d:] | map(select(test("^Visible change (approved|declined): ") | not)) | join("\n") | sub("\n+\\z"; "")) + "\n" end)
+        | if $nl == "" then . else .labels = [$n.labels[]? | .name | strings] end
       else . end)}' > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue could not be written; the entry of card $1 is unchanged" >&2; return 1; }
   [ -z "$lock" ] || exec {lock}>&-

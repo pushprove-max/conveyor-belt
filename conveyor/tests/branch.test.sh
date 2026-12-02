@@ -261,6 +261,20 @@ t_branchbigbody() {
     || fail "with branch dep's first subject over 128 KiB and its messages ending in Depends on: #7: the title's length, branchback c1-0 (no entry), branchback c2-0 --fresh (its entry Branch: dep, old kept patch), the same for c3-0 with branchrebody() failing and c4-0 with branchissue() failing gave (want $(tr '\n' ',' <<<"$want"); exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: `retry <card id> --fresh` of a card whose entry was made already (a retry before, or cardyes()) from a
+# kept patch of README.md dropped that patch for the tip's, of lib/lane.sh only, but its entry kept area:docs, so the
+# next card was filed and reviewed in the wrong area. The entry now carries the tip's area, area:engine.
+t_branchfreshlabel() {
+  branchsetup; lane dep lib/lane.sh x
+  tune '.labels.areaPaths = {paths: {"README.md": "area:docs", "lib/": "area:engine"}, other: "area:plugin"}'
+  fx_in 'mkdir -p "$TESTACTS" "$ST/kept/c1-0" && echo "{\"cards\": [{\"id\": \"e1\", \"card\": \"c1-0\", \"label\": \"Branch: dep\", \"body\": \"old\", \"labels\": [\"area:docs\"]}]}" > "$TACARDS" \
+      && echo readme-patch > "$ST/kept/c1-0/c1-0.patch" || exit 3
+    branchback c1-0 "$(line c1-0 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"}"; line c1-0 0 blocked fail "{\"reason\": \"x\", \"kept\": \"kept/c1-0\"}")" "$ST/drop1" \
+      && jq -c ".cards[0].labels" "$TACARDS"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["area:engine"]' ] \
+    || fail "branchback c1-0 --fresh (entry Branch: dep labelled area:docs, the tip changing lib/lane.sh only) left the entry's labels (want [\"area:engine\"]; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Review F1 of #1853's second follow-up. Bug it catches: with the owner's yes in a commit message (as t_branchvisible),
 # the entry's body already holds that `Visible change approved:` line from git. `retry <card id> --fresh`
 # (branchrebody()) kept it from the old body and added it after the new body, which holds it from git again, so each

@@ -475,6 +475,15 @@ t_tcretryasked() {
     || fail "retry $TKB --no-decision --no-decision was not refused with the usage, or gave the card back: exit $rc: $out"
   out=$(loop retry "$TKB" --no-decision 2>&1) && tkgone "$TKB" || fail "retry $TKB --no-decision of a card blocked with NEEDSOWNER and no decision did not give it back: $out"
 }
+# Bug it catches: `retry --no-decision --fresh` of a card whose session asked the owner (ASKSOWNER), with no decision,
+# stopped giving it back, and no case ran the two flags together. retry --fresh alone refuses it, naming --no-decision.
+t_tcretryaskfresh() {
+  local TKA='' TKB='' out rc
+  tkplans "build: the session changed nothing and asks the owner: Which fixture?" "test: 2 cases fail"
+  out=$(loop retry "$TKA" --fresh 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"\`conveyor.sh retry $TKA --no-decision\`"* ]] && ! tkgone "$TKA" || fail "retry $TKA --fresh of a card blocked with ASKSOWNER and no decision did not refuse naming --no-decision: exit $rc: $out"
+  out=$(loop retry "$TKA" --no-decision --fresh 2>&1) && tkgone "$TKA" || fail "retry $TKA --no-decision --fresh of a card blocked with ASKSOWNER and no decision did not give it back: $out"
+}
 
 # Review E1. Bug it catches: `retry <umbrella>` gave back a slice blocked on the owner's decision with no decision kept,
 # which `retry <slice card>` refuses. It gives back the slice blocked for another reason, refuses the other naming
@@ -493,16 +502,21 @@ t_tcretryumbrella() {
 }
 
 # Review E2. Bug it catches: `retry <issue> --usd <dollars>` gave back a card blocked on the owner's decision with no
-# decision kept, as the raise skipped the check. It refuses, keeps no raise, and the card stays blocked.
+# decision kept, as the raise skipped the check. It refuses, keeps no raise, and the card stays blocked. Issue #9 is
+# open and read, with no comment of the owner (exit 2, not the unread issue's 1); once the owner comments after the
+# block, the same retry gives the card back with the raise (bug: --usd refused after the owner answered).
 t_tcretryusd() {
   local out rc c=c20261101T000000-main-0
-  tcsetup
+  tcsetup; issue 9 2026-01-01 | jq -cs 'map(.comments = [])' > "$STUB/issues.json"
   jq -cn --arg c "$c" '{card: $c, issue: 9, tokens: {claude: 0, codex: 0}, sha: "", reason: ""} | (. + {step: "picked", time: "2026-11-01T00:00:00Z", result: "ok"}),
     (. + {step: "blocked", time: "2026-11-01T00:01:00Z", result: "blocked", reason: "build: the session changed nothing and waits for the owner'"'"'s decision: a or b"})' >> "$ST/cards.jsonl"
   out=$(loop retry 9 --usd 100 2>&1); rc=$?
-  [ "$rc" != 0 ] && [[ $out == *"card $c of issue #9 waits for the owner's decision"*"\`conveyor.sh retry 9 --no-decision\`"* ]] && ! tkgone "$c" \
+  [ "$rc" = 2 ] && [[ $out == *"card $c of issue #9 waits for the owner's decision, and no edit of the issue's body and no comment of the owner on it came after"*"\`conveyor.sh retry 9 --no-decision\`"* ]] && ! tkgone "$c" \
     && [ "$(jq -c '.usdraise // {}' "$ST/control.json" 2>/dev/null)" = '{}' ] \
     || fail "retry 9 --usd 100 of a card blocked with NEEDSOWNER and no decision did not refuse, gave it back or kept the raise: exit $rc: $out $(cat "$ST/control.json" 2>&1)"
+  jq -c '.[0].comments = [{authorAssociation: "OWNER", author: {login: "o"}, body: "Take a.", createdAt: "2026-11-01T00:02:00Z"}]' "$STUB/issues.json" > "$STUB/i9" && mv "$STUB/i9" "$STUB/issues.json"
+  out=$(loop retry 9 --usd 100 2>&1) && tkgone "$c" && [ "$(jq -c '.usdraise | keys' "$ST/control.json" 2>/dev/null)" = '["9"]' ] \
+    || fail "retry 9 --usd 100 after the owner's comment on #9 did not give the card back with the raise: $out $(cat "$ST/control.json" 2>&1)"
 }
 
 # D4 of #2586. Bug it catches: the check of a decision held back a card blocked for another reason, among them one

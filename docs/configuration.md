@@ -1646,7 +1646,8 @@ check adds is not a change by someone else: if no one else changed the text, Con
 as the text you released, and does not hold the issue again. A card that is on the belt already is not
 stopped, but its builder gets the text that you released, not the changed text. The builder also gets the title that
 you released, not a changed title. A changed title does not hold the issue again. If Conveyor kept no title when you
-released the issue, the card cannot read the issue: release it again. The card also gets each
+released the issue, the card cannot read the issue: release it again. If you hold the issue after Conveyor takes it
+and before its card reads it, the card stops, and its reason tells you to release the issue again. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
 of the issue. At your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit
