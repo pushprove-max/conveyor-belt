@@ -485,6 +485,12 @@ CX_GUARD=${CONVEYOR_CODEX_GUARD:-$HERE/codex/guard.mjs}
 # shellcheck disable=SC2034 # read by lib/agy.sh, which conveyor.sh sources beside this file
 AGY_GUARD=${CONVEYOR_AGY_GUARD:-$HERE/agy/guard.mjs}
 MAX_REVIEWS=3 # the review rule in README.md
+# The least time, in seconds, a `serve` run from its checkout runs before it restarts on the checkout's new engine code
+# (turnopen(), lib/run.sh): it picks cards meanwhile, each on the checkout's new code (cardon(), lib/install.sh), so a
+# belt that lands engine code every few minutes does not stop its picks to restart at each landing (issue 2213).
+# CONVEYOR_RESTARTGAP sets another; a value that is not a whole number reads as the default.
+# shellcheck disable=SC2034 # read by lib/run.sh, which conveyor.sh sources beside this file
+RESTARTGAP=${CONVEYOR_RESTARTGAP:-600}; [[ $RESTARTGAP =~ ^[0-9]+$ ]] || RESTARTGAP=600
 # shellcheck disable=SC2034 # read by lib/mainred.sh testroute(), which conveyor.sh sources beside this file
 TESTFIXES=3   # the fix rounds a card's failing changed tests get before the card blocks (cardfailed(), lib/cardland.sh; issue 1695)
 # shellcheck disable=SC2034 # read by lib/card.sh, which conveyor.sh sources beside this file

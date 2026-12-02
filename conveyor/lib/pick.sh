@@ -312,7 +312,7 @@ relunder() { [ -e "$CARDS/release/lock" ] && ! ( flock -n 9 ) 9>>"$CARDS/release
 RELWAITED=''
 relwait() {
   relunder || { RELWAITED=''; return 1; }
-  [ -n "$RELWAITED" ] || { RELWAITED=1; echo "conveyor: the loop's code is stale, but a release run is under way: the loop goes on on its code, and restarts on the new code once the run ends" >&2; }
+  [ -n "$RELWAITED" ] || { RELWAITED=1; echo "conveyor: the loop's code is stale, but a release run is under way: the loop goes on on its code, and restarts on the new code once the run ends$([ -z "$FOLLOW" ] || [ "$SECONDS" -ge "$RESTARTGAP" ] || echo " and it has run $RESTARTGAP seconds")" >&2; } # RESTARTGAP: a loop from its checkout (turnopen(), lib/run.sh)
 }
 # <the record's pid>: the record of a release run whose process is gone, with no end written (killed with the loop
 # that ran it, or by the system), is written as ended: stopped, ended now, with why in its reasons, as releasestop()
@@ -613,7 +613,7 @@ drypick() { # <open issues file> <state folder>
 # same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
 # slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it.
-# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no more picks this turn; the next one restarts).
+# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no more picks this turn; the next one picks on while the loop may pick on its stale code, and restarts once its restart is due: due and new, turnopen() and turncount(), lib/run.sh).
 # No pick after the first is made once a wake came after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read; checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads the issues again
 turnpicks() {
   # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh

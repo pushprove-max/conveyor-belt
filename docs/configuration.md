@@ -58,8 +58,11 @@ Some pack settings that this site names:
   it. A loop that runs from a checkout starts each of these cards on the checkout's new code. Such a card keeps a copy
   of that commit's engine files beside its worktree, `<card>.code` in the cards folder, and runs its Python files from
   it, so a later commit of the checkout does not change them. The copy goes when the card ends or takes newer code. While a release run is in progress, the loop does not restart:
-  it goes on with its current code and restarts on the new commit when the run ends. A loop that you start with `serve` from a checkout of the plugin
-  uses the same rule for each new commit of that checkout. When you change the pin (`plugin.commit`), a loop that
+  it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
+  checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
+  uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,
+  and it restarts at most one time in the period that the environment variable `CONVEYOR_RESTARTGAP` sets, in seconds
+  (10 minutes when it is not set): it restarts only after it has run for that period. When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
   changes.
 - `auto.reserved`: what `/conveyor-belt:auto` never decides ([Foreman](foreman.md)).
