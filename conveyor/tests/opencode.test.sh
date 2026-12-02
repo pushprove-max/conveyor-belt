@@ -262,6 +262,57 @@ t_opencodeguardrules() {
   g Glob '{"pattern":"*"}' "$d/nosuch.json" | grep -qz 'cannot be read, so no guard can run on this call: it is refused.*rc=2' || fail "with no settings file a call was allowed"
 }
 
+# The 1.x plugin's fast path (unguarded, screen.mjs): a read, search or todo call no hook and no deny rule covers runs
+# with no spawn of guard.sh. Bugs: such a call still spawns guard.sh (no fast path); a read the deny rules cover, or a
+# tool a hook's matcher names, runs on the fast path unrefused; a settings shape the fast path does not know (a regex
+# matcher, a bracket glob, hooks that are no object, a missing file) runs on it in place of guard.sh's refusal. The
+# plugin is called directly, as OpenCode calls it; a `bash` first on PATH counts each spawn of guard.sh.
+t_opencodefastread() {
+  command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
+  d=$T/$CASE; w=$d/wt; mkdir -p "$w/sub" "$d/bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hooked\"}}"' > "$d/deny.sh"
+  # A bash that counts each run of guard.sh, then runs the real one.
+  printf '#!/bin/sh\ncase "$1" in */guard.sh) echo x >> %q;; esac\nexec %q "$@"\n' "$d/spawns" "$(command -v bash)" > "$d/bin/bash"
+  chmod +x "$d/deny.sh" "$d/bin/bash"; : > "$d/spawns"
+  hook() { jq -n --arg m "$1" --arg c "$d/deny.sh" '{matcher: $m, hooks: [{type: "command", command: $c}]}'; }
+  jq -n --argjson e "$(hook 'Edit|Write')" --argjson b "$(hook Bash)" \
+    '{permissions: {deny: ["Read(**/secret.txt)", "Grep(**/private)"]}, hooks: {PreToolUse: [$e, $b]}}' > "$d/s.json"
+  jq -n --argjson r "$(hook 'Edit|Read')" '{hooks: {PreToolUse: [$r]}}' > "$d/read.json"
+  jq -n --argjson r "$(hook '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
+  jq -n '{permissions: {deny: ["Read(**/[s]ecret.txt)"]}}' > "$d/bracket.json"
+  jq -n '{hooks: []}' > "$d/list.json"
+  out=$(cd "$w" && PATH=$d/bin:$PATH CLAUDE_PROJECT_DIR=$w node --input-type=module -e '
+import { readFileSync } from "node:fs"
+const [p, d] = process.argv.slice(1)
+const h = await (await import(p)).default.server({ directory: process.cwd() })
+const spawns = () => readFileSync(d + "/spawns", "utf8").split("\n").length - 1
+const calls = [["s", "read", { filePath: "a.txt" }], ["s", "glob", { pattern: "*" }], ["s", "list", { path: "sub" }],
+  ["s", "grep", { pattern: "x", path: "sub" }], ["s", "todowrite", { todos: [] }], ["s", "todoread", {}],
+  ["s", "read", { filePath: "sub/secret.txt" }], ["s", "grep", { pattern: "x", path: "private" }], ["s", "bash", { command: "ls" }],
+  ["read", "read", { filePath: "a.txt" }], ["regex", "glob", { pattern: "*" }], ["bracket", "read", { filePath: "sub/secret.txt" }],
+  ["list", "read", { filePath: "a.txt" }], ["nosuch", "read", { filePath: "a.txt" }]]
+for (const [s, tool, args] of calls) {
+  process.env.CONVEYOR_GUARD_SETTINGS = d + "/" + s + ".json"
+  const n = spawns(); let r = "allowed"
+  try { await h["tool.execute.before"]({ tool, sessionID: "s1", callID: "c1" }, { args }) } catch (e) { r = "refused: " + e.message.split("\n")[0] }
+  console.log(s + " " + tool + " " + JSON.stringify(args) + " spawns " + (spawns() - n) + " " + r)
+}' "$SRC/opencode/guard.mjs" "$d" 2>&1) || fail "node failed: $out"
+  for c in 'read {"filePath":"a.txt"}' 'glob {"pattern":"*"}' 'list {"path":"sub"}' 'grep {"pattern":"x","path":"sub"}' 'todowrite {"todos":[]}' 'todoread {}'; do
+    grep -qxF "s $c spawns 0 allowed" <<<"$out" || fail "the call $c, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
+  done
+  grep -qxF "s read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
+    && grep -qxF "s grep {\"pattern\":\"x\",\"path\":\"private\"} spawns 1 refused: conveyor: the card's settings deny Grep(**/private): $w/private is not to be read or written in a card session" <<<"$out" \
+    || fail "read {filePath: sub/secret.txt} or grep {path: private}, which s.json denies, was not refused through guard.sh: $out"
+  grep -qxF 's bash {"command":"ls"} spawns 1 refused: hooked' <<<"$out" \
+    && grep -qxF 'read read {"filePath":"a.txt"} spawns 1 refused: hooked' <<<"$out" \
+    || fail "bash {command: ls} under s.json, or read {filePath: a.txt} under read.json's Edit|Read hook, was not refused by the hook through guard.sh: $out"
+  grep -qxF 'regex glob {"pattern":"*"} spawns 1 refused: hooked' <<<"$out" \
+    && grep -qxF "bracket read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/[s]ecret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
+    && grep -qF 'list read {"filePath":"a.txt"} spawns 1 refused: conveyor: the PreToolUse hooks of the card' <<<"$out" \
+    && grep -qF 'nosuch read {"filePath":"a.txt"} spawns 1 refused: conveyor: the card'"'"'s settings file '"$d"'/nosuch.json cannot be read' <<<"$out" \
+    || fail "glob under the .* matcher, read sub/secret.txt under Read(**/[s]ecret.txt), or read a.txt under hooks [] or no settings file, ran on the fast path: $out"
+}
+
 # Bugs: an OpenCode build starts with the guard plugin missing and runs unguarded; the card is blocked without saying
 # why. It runs the loop: a direct ocready() call shows the refusal text, but not that the loop starts no OpenCode
 # session and records that text as the card's block reason.

@@ -512,7 +512,9 @@ the card's settings file (`<worktree>.settings`: `card-settings.json` and the pa
 session loads the guard plugin (on 1.x `opencode/guard.mjs`, with OpenCode's `tool.execute.before`; on 2.x the
 plugin folder `opencode/v2/`, with OpenCode's `execute.before` tool hook), which before each tool call gives the call,
 in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the same hooks of the same file and
-refuses the call as Claude Code does, with the hook's message:
+refuses the call as Claude Code does, with the hook's message, as the table shows. On 1.x, a `read`, `grep`, `glob`,
+`list`, `todowrite` or `todoread` call that no hook of the file and no deny rule of that tool covers runs without
+`opencode/guard.sh`.
 
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |

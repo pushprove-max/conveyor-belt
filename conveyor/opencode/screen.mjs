@@ -3,6 +3,7 @@
 // OpenCode guard plugin (guard.mjs) and the Codex guard hook (../codex/guard.mjs) each give a call here, in the shape
 // Claude Code gives a PreToolUse hook, and guard.sh beside this file runs the card's guards on it.
 import { spawnSync } from "node:child_process"
+import { readFileSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -71,6 +72,49 @@ export function patchcalls(text, d) {
   for (let j = i + 1; j < e; j++) if (lines[j].trim() !== "") refuse(j, "comes after *** End Patch")
   if (!calls.length) throw new Error("conveyor: this apply_patch call names no file, so it cannot be screened: refused")
   return calls
+}
+
+// The tools a call of which can run with no guard.sh (unguarded below): Claude's names for OpenCode's read, search and
+// todo tools.
+const QUIET = new Set(["Read", "Grep", "Glob", "LS", "TodoWrite", "TodoRead"])
+// A PreToolUse matcher this reader understands: one tool name, or names joined by `|`. A deny glob it understands has
+// no character of a bash pattern but `*` (which matches any text, `/` too, as in guard.sh's [[ == ]]).
+const NAMES = /^[A-Za-z0-9_]+(\|[A-Za-z0-9_]+)*$/
+const PLAIN = /^[^?[\]\\()|\n\r]+$/
+const plainobj = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
+const list = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : null)
+
+// Whether a call of a read, search or todo tool runs with no spawn of guard.sh, as guard.sh would allow it: true only
+// when the card's settings file reads whole in shapes this reader fully understands, no PreToolUse matcher can match
+// the tool and no deny rule of the tool matches the path it names, each as guard.sh reads them. Any other tool or
+// shape, or a match, is false: the call goes through guard.sh, which refuses it or runs its hooks.
+export function unguarded(settings, dir, tool, input) {
+  if (!QUIET.has(tool)) return false
+  let s
+  try {
+    if (!statSync(settings).isFile() || !statSync(dir).isDirectory()) return false
+    s = JSON.parse(readFileSync(settings, "utf8"))
+  } catch { return false }
+  if (!plainobj(s) || ![undefined, null].includes(s.hooks) && !plainobj(s.hooks)) return false
+  if (![undefined, null].includes(s.permissions) && !plainobj(s.permissions)) return false
+  const hooks = list(s.hooks && s.hooks.PreToolUse), deny = list(s.permissions && s.permissions.deny)
+  if (!hooks || !deny) return false
+  for (const h of hooks)
+    if (!plainobj(h) || typeof h.matcher !== "string" || !NAMES.test(h.matcher) || h.matcher.split("|").includes(tool)) return false
+  // guard.sh reads the path as jq's `.file_path // .path`: a null or false file_path gives way to path.
+  const v = input.file_path === undefined || input.file_path === null || input.file_path === false ? input.path : input.file_path
+  const p = typeof v === "string" ? v : ""
+  // A control character in the path (bash drops a NUL and trailing newlines from it) is left to guard.sh.
+  if (/[\x00-\x1f]/.test(p)) return false
+  for (const d of deny) {
+    if (typeof d !== "string" || /[\n\r]/.test(d)) return false
+    const m = /^([A-Za-z]+)\((.+)\)$/.exec(d)
+    if (!m || m[1] !== tool || p === "") continue
+    if (!PLAIN.test(m[2])) return false
+    const g = new RegExp("^" + m[2].split("*").map((x) => x.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")).join("[\\s\\S]*") + "$")
+    if (g.test(p) || (p.startsWith(dir + "/") && g.test(p.slice(dir.length + 1)))) return false
+  }
+  return true
 }
 
 // One call through guard.sh: nothing when the guards allow it, the rewritten input when a hook rewrote it; a throw

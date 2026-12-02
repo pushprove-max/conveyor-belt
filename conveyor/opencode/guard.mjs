@@ -6,9 +6,11 @@
 // Claude Code gives a PreToolUse hook (tool_name, tool_input), and guard.sh runs the card's guards on it: the hooks of
 // the card's settings file, the one a Claude session of the card runs with. A call they refuse is refused here with
 // their message (a throw: OpenCode runs no tool whose before hook throws, and the model is told the message); a call
-// a hook rewrote runs as rewritten. A tool this file does not map to one of Claude's is refused, as is any call
+// a hook rewrote runs as rewritten. A read, search or todo call that no hook's matcher and no deny rule of the settings
+// covers runs with no spawn of guard.sh (unguarded, screen.mjs); a settings shape that reader does not know goes to
+// guard.sh. A tool this file does not map to one of Claude's is refused, as is any call
 // when the guards cannot run: never run unguarded.
-import { abs, patchcalls, screen } from "./screen.mjs"
+import { abs, patchcalls, screen, unguarded } from "./screen.mjs"
 
 // OpenCode's tools by Claude's name for them, each with the input a Claude hook reads (camelCase to snake_case, a
 // path made absolute from the worktree). apply_patch (the file tool OpenCode gives GPT models in place of edit and
@@ -50,7 +52,10 @@ async function server(input) {
       }
       // A command run in another folder (bash's workdir) is screened from that folder, as Claude Code's cwd.
       const cwd = map[0] === "Bash" && typeof args.workdir === "string" && args.workdir !== "" ? abs(dir, args.workdir) : dir
-      const rewrite = screen(settings, dir, cwd, call.sessionID, map[0], map[1](args, dir))
+      const input = map[1](args, dir)
+      // A read, search or todo call no hook and no deny rule of the settings can touch runs with no spawn of guard.sh.
+      if (unguarded(settings, dir, map[0], input)) return
+      const rewrite = screen(settings, dir, cwd, call.sessionID, map[0], input)
       if (!rewrite) return
       // Only a command's rewrite can be put back into OpenCode's call as it was meant; any other is refused.
       if (map[0] === "Bash" && rewrite && typeof rewrite.command === "string") output.args.command = rewrite.command
