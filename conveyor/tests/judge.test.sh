@@ -302,8 +302,7 @@ t_judgemarks() {
 
 # Bug: a finding is marked inside the diff by its first file:line alone, so one whose second citation is a changed line
 # (the caller the change breaks, cited after the line it reads from) is marked outside and the judge declines it. It
-# calls judgemarks() alone: no card runs. Bug too: a LIMIT CONFLICT line took its anchor from the listed decline it quotes
-# (an unchanged b.txt:1), not from its own changed a.txt:3, so judged() did not take its docs drift as the card's own.
+# calls judgemarks() alone: no card runs.
 t_judgemarksany() {
   local w=$T/$CASE/w m; mkdir -p "$w" && git -C "$w" init -q || fail "the worktree could not be made"
   printf '1\n2\n3\n' > "$w/a.txt"; printf 'x\n' > "$w/b.txt"; git -C "$w" add . && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base || fail "the base commit failed"
@@ -311,7 +310,7 @@ t_judgemarksany() {
   printf '%s\n' '[P1] b.txt:1 reads a.txt:3 that the change broke' '[P1] b.txt:1 and a.txt:1 two unchanged lines' '[P1] b.txt:1 alone' '[P1] no place' '[P2] LIMIT CONFLICT: - rare case (the finding: [P2] b.txt:1 slow | x. Proof: At b.txt:1: `x`) | empty queue -> wrong count. Proof: At a.txt:3: `changed`' > "$w.review"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
   m=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING|RX)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; . "$SRC/lib/donewhen.sh"; judgemarks "$w" '[]')
-  [ "$(jq -c 'map([.place, .anchor])' <<<"$m")" = '[["inside","outside"],["outside","outside"],["outside","outside"],["none","none"],["inside","inside"]]' ] || fail "a finding whose second citation is a changed line was not marked inside, or a LIMIT CONFLICT took its anchor from the decline it quotes, for the review: $(cat "$w.review"): $m"
+  [ "$(jq -c 'map(.place)' <<<"$m")" = '["inside","outside","outside","none","inside"]' ] || fail "a finding whose second citation is a changed line was not marked inside, for the review: $(cat "$w.review"): $m"
 }
 
 # Bug: a finding that came back carries its id mark ([E2], REREVIEW) beside its kind mark, and the judge no longer

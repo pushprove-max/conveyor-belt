@@ -398,7 +398,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 [Harm or self-heals](docs/cards.md#harm-or-self-heals) · [Self-heals tab](docs/board.md#self-heals-tab)
 
 - **Self-heals list.** Non-harm findings and lower-priority follow-ups park here instead of spawning cards, and unseen entries expire.
-- **Docs sweeps.** Docs drift outside edited lines collects on the docs list, with optional automatic sweeps and harm batches.
+- **Docs sweeps.** Docs drift collects on the docs list, with optional automatic sweeps and harm batches.
 - **Batch triage.** On the Self-heals tab, inspect proof, bundle entries into a batch card, promote hits to harm, or drop them.
 - **Backlog sorting.** The judge sorts your existing follow-up and audit issues onto the self-heals list or into the queue.
 

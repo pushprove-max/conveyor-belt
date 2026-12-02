@@ -371,9 +371,9 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # of such a kind, at any review (HEALSEVERY); with a harm finding, or one with no kind, beside them, each accepted
 # finding of a kind kept off the belt is fixed in the card's fix rounds as before; its effect goes to
 # <worktree>.effects ({finding, effect, reason} a line, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
-# card (save an own one, below), and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
+# card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and it blocks a card at its last review as any harm finding
-# does. So is a docs drift finding, accepted or ruled outside, whose first file:line (anchor, judgemarks(); never a line only its proof cites) is inside the card's own diff, on any card (judged()): it is accepted, marked own in <worktree>.effects, and gets the card's fix rounds; still open at the last review, a P0, P1 or P2 one blocks the card and a P3 one is dropped (afterreview()), so it never goes to the docs list to file a later sweep (issues 1876, 1881). The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
+# does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
 HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
@@ -460,8 +460,7 @@ is minor by its level: do not decline it because it causes no wrong result."
 KINDS='The project always accepts a finding of one of these kinds: <kinds>. A finding of one of them names its kind in
 square brackets right after its level, as `[P1][<kind>] file:line what. Proof: <proof>`. Tag no other finding.'
 # The findings of the review beside the worktree as the judge is given them, one JSON array: {n, finding, place:
-# "inside", "outside" or "none" (inside when any file:line it cites is a changed line), anchor: the same for its first file:line alone (the line it is about, never one
-# its proof cites: judged() takes a card's own lines by it; a `LIMIT CONFLICT:` one's citations are read after the listed line it quotes, LIMITCUT), kind: the always-accepted kind it is tagged with, or null; an id mark of a finding that came back ([E2], REREVIEW) before or after its kind mark leaves it tagged}.
+# "inside", "outside" or "none" (inside when any file:line it cites is a changed line; a `LIMIT CONFLICT:` one's citations are read after the listed line it quotes, LIMITCUT), kind: the always-accepted kind it is tagged with, or null; an id mark of a finding that came back ([E2], REREVIEW) before or after its kind mark leaves it tagged}.
 judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
   grep -Ev "$NOTFINDING" "$1.review" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' \
     | jq -cRn --argjson always "$2" --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --rawfile names <(git -C "$1" diff --cached --no-renames --name-only) --rawfile pl <(proofline "$1") \
@@ -473,7 +472,6 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
         [inputs] | to_entries | map(.value as $l | ($l | split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
         | {n: (.key + 1), finding: $l, proof: ($pw[.key] // "none"),
            place: (if ($ws | length) == 0 then "none" elif any($ws[]; changed) then "inside" else "outside" end),
-           anchor: (if ($ws | length) == 0 then "none" elif $ws[0] | changed then "inside" else "outside" end),
            kind: ([$always[] | select(. as $k | $l | gsub("\\s*\\[E[0-9]+\\]"; "") | test("^\\[P[0-3]\\]\\[" + ($k | rx) + "\\]"; "i"))] | first)})'
 }
 # The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
@@ -719,13 +717,13 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
             | capture("^(?<e>harm|self-heals|cleanup|already[ -]guarded|docs[ -]drift)[[:space:]]*:[[:space:]]*(?<r>.*[^[:space:]].*)$"; "i") // null
             | if . == null then null else .e |= (ascii_downcase | sub("^already-"; "already ") | sub("^docs-"; "docs ")) end) as $ek
           | ($ek != null and $ek.e != "harm" and ($x.finding | test($seen; "i"))) as $seenit
-          | ($ek != null and $ek.e != "harm" and $x.kind != null) as $always | (($d.d == "ACCEPT" or $d.d == "OUTSIDE") and $x.anchor == "inside" and $ek != null and $ek.e == "docs drift") as $own
-          | (if $ek == null then null elif $seenit or $always or $own then "harm" else $ek.e end) as $e
+          | ($ek != null and $ek.e != "harm" and $x.kind != null) as $always
+          | (if $ek == null then null elif $seenit or $always then "harm" else $ek.e end) as $e
           | (if $ek == null then null elif $seenit then $ek.r + " (its Proof says it was seen in real logs or records, so it is harm)"
-             elif $always then $ek.r + " (it is a \($x.kind) finding, a kind the project always accepts, so it is harm)" elif $own then $ek.r + " (it is on a line this card changed, so this card fixes it: harm)" else $ek.r end) as $er
+             elif $always then $ek.r + " (it is a \($x.kind) finding, a kind the project always accepts, so it is harm)" else $ek.r end) as $er
           | if ($d.d == "ACCEPT" or $x.kind != null) and ($rc.c == null or $rc.r == "") then null
             else {n: $x.n, finding: $x.finding, place: $x.place}
-              + (if $d.d == "ACCEPT" or $own then {accept: true, reason: ($er // $rc.r), cost: $rc.c} + (if $own then {own: true} else {} end)
+              + (if $d.d == "ACCEPT" then {accept: true, reason: ($er // $rc.r), cost: $rc.c}
                  elif $x.kind != null then {accept: true, reason: "always accepted: a \($x.kind) finding (the judge \(if $d.d == "OUTSIDE" then "found it outside the change" else "declined it" end): \($rc.r))", cost: $rc.c}
                  elif $d.d == "OUTSIDE" then {accept: false, outside: true, reason: ($er // $d.r)}
                  else {accept: false, outside: false, reason: $d.r} + (if $x.finding | test("^[[:space:]]*(\\[[^\\]]*\\][[:space:]]*)*LIMIT CONFLICT:") then {kind: "claim wrong"} else (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end) end)
@@ -768,7 +766,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     # Each accepted finding's effect, the last ruling of a finding kept, for followups(); each self-heals one for the list, to the list.
     # A later ruling with no kind (or no longer accepted) removes the earlier one's effect: with no kind it is harm.
     { [ ! -s "$wt.effects" ] && ! jq -e 'any(.d[]; .accept and .effect and (.heals | not))' "$wt.judge.said" >/dev/null 2>&1; } \
-      || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason} + (if .own and .accept then {own} else {} end)' "$wt.judge.said"; } \
+      || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason}' "$wt.judge.said"; } \
         | jq -cs 'reduce .[] as $x ({}; .[$x.finding] = $x) | .[] | select(.effect)' > "$wt.effects.new" && mv -f "$wt.effects.new" "$wt.effects"; } \
       || echo "conveyor: cannot write the kinds of the findings of $1 to $wt.effects; a finding with no kind is filed as harm" >&2
     j=$(jq -c --slurpfile d "$wt.judge.said" --rawfile r "$wt.judge" '$d[0] as $s | $s.d as $d | . + {accepted: ($d | map(select(.accept and (.heals | not)) | del(.accept, .outside, .undecided))), declined: ($d | map(select((.accept or .outside) | not) | del(.accept, .outside))),
@@ -786,8 +784,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
-# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, or the finding is drift on the card's own lines (judged()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
-# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()), save drift on the card's own lines, which becomes a MINOR line (afterreview()). Off, each becomes a line
+# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
+# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the
 # first [P<n>] it names, as donewhen.sh counts() reads it. A review with no verdict is left as it is.

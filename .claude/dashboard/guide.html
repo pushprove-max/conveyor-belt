@@ -1172,13 +1172,13 @@ footer {
     <p>The review-and-fix loop ends at the first matching condition:</p>
     <ul>
       <li><code>go</code>: the review returns <code>GO</code>.</li>
-      <li><code>new-p2</code>: every open finding is new and is P2 or P3, with no P0, P1, repeated finding, or changed-line <code>docs drift</code>, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry.</li>
+      <li><code>new-p2</code>: every open finding is new and is P2 or P3, with no P0, P1 or repeated finding, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry.</li>
       <li><code>repeat</code>: a finding returns after its fix and every P0/P1 returned, or a <code>harm</code> P0/P1 returned.</li>
       <li><code>max-reviews</code>: the card reached three reviews plus any allowed final extra round.</li>
       <li><code>rebased</code>, <code>test-fix</code>, <code>lint-fix</code>, or <code>land</code>: single verification reviews after conflict resolution, test fixes, landing-gate lint fixes, or kept-review landings.</li>
     </ul>
 
-    <p>Only one review finding blocks a card at its last review: a <code>docs drift</code> finding of P0, P1 or P2 on a line that the card itself changed. Every other open <code>harm</code> finding becomes a follow-up card when the card lands, and every non-harm finding goes to the self-heals list or docs list.</p>
+    <p>No review finding blocks a card at its last review, except a privacy hit in the card's own change, which shuts the card with its work kept. Every open <code>harm</code> finding becomes a follow-up card when the card lands, and every non-harm finding goes to the self-heals list or docs list.</p>
 
     <h3>The judge</h3>
     <p>The judge is On by default and reads every review with findings before the card acts on them. It runs as its own step (with its own cost line) and classifies each finding as <strong>accepted</strong>, <strong>declined</strong> or <strong>outside</strong>.</p>
@@ -1233,7 +1233,7 @@ footer {
           <tr>
             <td><code>docs drift</code></td>
             <td>A guide or README omits or misstates what the code actually does.</td>
-            <td>Fixed in the card if on a line the card changed (P0 to P2 blocks if left open). Otherwise goes to the Docs list.</td>
+            <td>Goes to the Docs list, also on a line the card changed.</td>
           </tr>
         </tbody>
       </table>

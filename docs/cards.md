@@ -628,18 +628,14 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
-  follow-up at the follow-up depth cap, as it files no follow-up, and for a card whose review holds a
-  `docs drift` finding on a line that the card changed. This does not occur if one of the reasons above ends the loop
+  follow-up at the follow-up depth cap, as it files no follow-up. This does not occur if one of the reasons above ends the loop
   at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`.
 
 A `NO-GO` with no finding to fix, such as one that holds only an `UNPROVEN` line, blocks the card when none of the
 reasons above ends the loop at that review. The reason is
 `review <n> is NO-GO with no finding to fix:` and the reviewer's first `UNPROVEN` line, else its `VERDICT` line.
 
-A review finding blocks a card in one case only: a card whose last review still holds a `docs drift`
-finding of P0, P1 or P2 on a line that the card changed (Harm or self-heals, below). The reason is `review <n> is NO-GO and still
-holds docs drift on the lines this card changed:` and that finding. When all such findings are P3, the
-card lands and drops them: they stay in the review's line, and none becomes a follow-up card or goes to a list. In all other cases, when the loop
+A review finding never blocks a card, except a privacy hit in the card's own change (below). When the loop
 ends, the card goes on to its tests and its landing gate, and lands. Each `harm` finding that is still open, at any level from P0 to P3, becomes a follow-up card, except as a
 follow-up card files them (below). A finding of
 another kind goes to its list (Harm or self-heals, below). A finding that the judge declined is not filed.
@@ -741,21 +737,15 @@ whatever kind the judge gives it.
   findings and follow-ups, below). At the cap, a P0 or P1 gets a card of its own, and a P2 or P3 goes to the self-heals list. Such a finding keeps the
   kind `harm` on the list: the Self-heals page shows it under the Real bugs chip.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
-  finding goes to the docs list, except on a line that the card changed (below). No follow-up is filed for them. On a follow-up card, they also get no fix round. The
+  finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
-- On any card, a `docs drift` finding on a line that the card changed does not go to the docs list, also
-  when the judge finds it outside the change. Its line is the first `file:line` that the finding names, not a line
-  that its proof cites. It is `harm`, and the card's fix rounds fix it. If it is still open
-  after the last review, the card blocks, except when each such finding is P3: then the card lands and drops them.
-  No follow-up and no docs sweep card is filed for it.
 - On a card that is not a follow-up, a finding in the card's own change that is not `harm` never stops a review. At
-  any review, when each accepted finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`
-  that is not on a line that the card changed, the review gives GO and each finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
+  any review, when each accepted finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`,
+  the review gives GO and each finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
   them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to
   its list.
-- At the last review, no finding stops the card, except `docs drift` of P0, P1 or P2 on a line that the
-  card changed (above). A `harm` P0 or P1 in the card's own change becomes a follow-up as the
+- At the last review, no finding stops the card, except a privacy hit in the card's own change (above). A `harm` P0 or P1 in the card's own change becomes a follow-up as the
   card lands. A P0 or P1 of another kind goes to its list with that card. A finding with no kind is `harm`.
 
 A follow-up's body has a `Kind:` line, with the kind and the judge's reason. In a card's steps on the Board, each
@@ -864,7 +854,6 @@ starts a new line, code shows in a code font, and a file and line in it opens th
 own. This includes the first review: when it is a `NO-GO` whose findings are all P2 or P3, the loop ends there
 (`new-p2`, above), and the card gets no fix session for them. A card whose issue is at the follow-up depth cap gets a
 fix round for them instead, as it files no follow-up, also for a finding that names one of the pack's `pipelineFiles`.
-So does any card for `docs drift` on a line that it changed.
 It gets no fix round when another reason above ends the loop at that review, such as `max-reviews` at its last
 review or `test-fix` after a fix of failed tests. A finding that the
 judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). Each follow-up's

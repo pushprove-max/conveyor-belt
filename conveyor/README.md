@@ -350,11 +350,8 @@ The card gets no fix session for them. It lands, and each harm finding is filed 
 way; a finding of another kind goes to its list. The review's line says `new-p2` as the reason that the loop ended. A
 review with a new P0 or P1, or with a finding that comes back, does not end the loop this way: the other reasons
 apply to it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card at the
-follow-up depth cap, as it files no follow-up, and for a card whose review holds a `docs drift` finding
-on a line that the card changed (the finding's first `file:line`). This does not occur if another reason ends the loop at that review: `max-reviews` at
-its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. Such a finding of P0, P1 or P2 is the one finding that
-blocks a card: if it is still open after the last review, the card blocks. When each such finding is P3, the card
-lands and drops them. No follow-up and no docs list entry is filed for it. One scope rule holds at every level, P0 to P3: a finding is accepted
+follow-up depth cap, as it files no follow-up. This does not occur if another reason ends the loop at that review: `max-reviews` at
+its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`. One scope rule holds at every level, P0 to P3: a finding is accepted
 when it is inside the diff (any file and line it names is a changed line, or one of the two lines a removal sits between), or outside it because the card's change
 causes it, such as a caller the change breaks; the judge's reason names the changed line. A finding is declined only when
 its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed
@@ -395,14 +392,13 @@ code. The record line keeps the kind of each finding as `effect`. A `harm` findi
 follow-up as before, and the follow-up's body names its kind and the judge's reason in a `Kind:` line. A finding of
 another kind outside the change, and on a follow-up card such a finding in the change, goes to the self-heals list
 (`selfheals.jsonl` of the state folder), or to the docs list for `docs drift` (`docsdrift.jsonl`, whose entries never
-expire), except `docs drift` on a line that the card changed, which the card's fix rounds fix (above): it becomes a `SELFHEALS:` line of the review, with no fix round and no
+expire), also `docs drift` on a line that the card changed: it becomes a `SELFHEALS:` line of the review, with no fix round and no
 follow-up, and the review's record line holds it in `judge.selfheals`. On a card that is not a follow-up, a finding
 in the change that is not `harm` never blocks a review: at any review whose accepted findings in the change are each
 of another kind, the findings go to their lists in the same way and the review gives GO. When a `harm` finding, or
 a finding with no kind, is beside them, the review gives NO-GO and the fix round fixes all of them, with none on a
 list. A finding that cannot be written to its list has no kind. One still open after the last review goes to its
-list, and at that review no finding blocks the card, except `docs drift` of P0, P1 or P2 on a line that the card
-changed (above): a `harm` one (or one with no kind) is filed as a follow-up as
+list, and at that review no finding blocks the card, except a privacy hit in its own change: a `harm` one (or one with no kind) is filed as a follow-up as
 the card lands, at any level. A line that
 the reviewer itself starts with `SELFHEALS:` is a finding. `conveyor.sh heals batch <area>` (the Board's "File a batch
 card", `-` for the entries with no area) files one card that holds an area's open entries as its scope, and marks them
