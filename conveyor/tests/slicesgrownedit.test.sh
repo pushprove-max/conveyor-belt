@@ -200,13 +200,13 @@ t_slicesgrownstopreworded() {
 # hold. c9 hands #100101's hold for src/s2.sh to #100102.
 t_slicesgrownstopmoved() {
   grownagain '' 'locked control hold 100101 > /dev/null || exit 8; echo "$BASHPID" > "$STUB/cardpid"; growclose() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh"]' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
-  [ "$RC" = 137 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s1.sh"]}]' ] \
+  [ "$RC" = 137 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s1.sh"],"open":true}]' ] \
     || fail "c7 was not killed after its start line named #100101 with src/s1.sh and before it closed it (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   editfiled 100101 'sub("- src/s1.sh"; "- src/s2.sh")'; : > "$STUB/closed"; openonly
   jq -c '.core += ["src/s1.sh"] | .slices[0].files = ["src/s2.sh"]' <<<"$GROWN" > "$STUB/answer"
   fx_in 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
   [ "$RC" = 137 ] && [ "$(cat "$STUB/closed")" = 100101 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
-    && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s2.sh"]}]' ] \
+    && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s2.sh"],"open":true}]' ] \
     || fail "c8 was not killed after it closed #100101 (edited to src/s2.sh) and filed #100102 for it (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   fx_in 'splitcheck c9 7'
   [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s2.sh"],"to":[100102]}]' ] \
