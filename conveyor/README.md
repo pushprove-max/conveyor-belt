@@ -2982,7 +2982,8 @@ commit, and the whole report and diff of each debugger, with each `path:line` of
 `same` (the line has the same text on main now), `changed`, or null (the commit has no such line). The Tests page asks
 the page server for it (`GET /debug`) when it shows that run.
 `conveyor.sh history reviews <card>` prints each review of one card in order: its round, time and verdict, its
-findings, its answers on the findings that fix rounds had to fix, and why the fix loop stopped on it. Each finding has
+findings, its answers on the findings that fix rounds had to fix, and why the fix loop stopped on it. It also prints
+`bookSec`: the seconds of the review step outside the reviewer and judge calls, or null on an older review line. Each finding has
 the judge's sort (`accepted`, `declined`, `outside` or `selfheals`), effect and reason. A review that reuses an
 earlier review of the card gets the findings of that earlier review's judge. When no judge read the review, the
 findings are the review's `[P<n>]` lines, with no sort. The page server gives the same to a logged-in

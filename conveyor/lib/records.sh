@@ -57,10 +57,24 @@ lockedfor() { # <step> <command> [args]
 # taken as its last write before the lock is free (pickedput(), lib/control.sh; testpick(), lib/testaction.sh; the red
 # pick, lib/mainred.sh), so the seconds run to the release. With no lock clock (land-branch's pick takes the lock with
 # locked), a clock that is not a number or one later than now, or a line that is not one JSON object, <line> as it is.
-lockstamp() { # <line>
+lockstamp() { clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)' "$1"; } # <line>
+# The review step's clock, in microseconds (REVIEWAT): began() (lib/card.sh) starts it as the review step begins.
+reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
+# <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
+# reviewer's calls (its sec, and its failed first attempt's, firstTry.spent.sec: reviewed(), lib/review.sh) and its
+# judge's call (judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
+# line that reviewlines() (lib/card.sh) writes, which `conveyor.sh history reviews` gives. With no review clock, a clock that is not a
+# number or one later than now, or a line that is not one JSON object, <review line> as it is.
+bookstamp() { # <review line>
+  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.firstTry | objects | .spent | objects | .sec), (.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
+}
+# <line> with what <jq program> sets from $us, the microseconds since <clock> (an EPOCHREALTIME without its point):
+# lockstamp() and bookstamp(). With an empty clock, one that is not a number or one later than now, or a line that is
+# not one JSON object, <line> as it is.
+clockstamp() { # <clock> <jq program> <line>
   local us
-  [[ ${LOCKAT:-} =~ ^[0-9]+$ ]] && us=$((${EPOCHREALTIME//[!0-9]/} - 10#$LOCKAT)) && [ "$us" -ge 0 ] \
-    && jq -ces --argjson us "$us" 'select(length == 1) | .[0] | objects | .lockSec = (($us / 1000 | round) / 1000)' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
+  [[ $1 =~ ^[0-9]+$ ]] && us=$((${EPOCHREALTIME//[!0-9]/} - 10#$1)) && [ "$us" -ge 0 ] \
+    && jq -ces --argjson us "$us" "select(length == 1) | .[0] | objects | $2" <<<"$3" 2>/dev/null || printf '%s\n' "$3"
 }
 # How the engine runs its Python module pylib/<module>.py: `PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.<module>
 # <arg>...`, as `python3 -S -m pylib.<module>` runs it (the same sys.argv), but never from the folder the call runs in:

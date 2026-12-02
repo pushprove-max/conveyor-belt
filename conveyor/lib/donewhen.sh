@@ -366,7 +366,7 @@ exdetail() { # <card>
 }
 # A card's reviews with their findings and answers, which the snapshot leaves out: each review line of the card, oldest
 # first, as {round (1 for its first review line, as the track counts them), time, verdict (its result), findings,
-# answers, loopEnd}. findings are the judge's record (judged(), lib/review.sh) when the line has one, or else that of
+# answers, loopEnd, bookSec}. findings are the judge's record (judged(), lib/review.sh) when the line has one, or else that of
 # the review it reuses (reused, below): its accepted,
 # declined, outside and selfheals entries in the review's order (their n), each {text, sort: the list it is on, effect,
 # reason}; with no judge record on either, the review's [P<n>] lines (its tail, else its reason) with sort, effect and reason
@@ -389,7 +389,7 @@ revdetail() { # <card>
            | .value | arrays[] | objects | {n, text: .finding, sort: $k, effect, reason}] | sort_by(.n) | map(del(.n))
          else [(.tail // .reason) | strings | splits("\n") | select(test("^\\s*\\[P[0-9]+\\]")) | {text: ., sort: null, effect: null, reason: null}] end),
        answers: [.answers | arrays[] | objects | {id, answer, first: (.first | if type == "object" then {round, line} else null end)}],
-       loopEnd: loopend}])}'
+       loopEnd: loopend, bookSec: (.bookSec | if type == "number" then . else null end)}])}'
 }
 # The reply's D<n> lines as donewhen() kept them in <worktree>.donewhen, each with its state (met or not met), cut to
 # 300 characters: a JSON array, for the session's line (doneLines; the pull request of Land as pr lists them). With no

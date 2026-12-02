@@ -555,6 +555,7 @@ class CardRecord(Shape):
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
+    bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
     entry: AStr = ABSENT
     speed: Speed | None = ABSENT
     testedits: Annotated[list[TestEdit], ALT] = ABSENT
@@ -632,6 +633,7 @@ def card_rules(r):
         "waits" not in r or step != "start",
         "lockSec" not in r or step == "picked",
         "reloadSec" not in r or step == "start",
+        "bookSec" not in r or step == "review",
         g("brokeMain") is None or step == "test",
         g("class") is None or step == "blocked",
         g("waitsOn") is None or step == "blocked",

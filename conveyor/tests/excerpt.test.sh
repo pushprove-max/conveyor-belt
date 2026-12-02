@@ -152,12 +152,12 @@ EOF
 
 # #2032 D4. Bugs: history reviews gives another card's reviews, numbers them other than the track does, loses the
 # judge's sort, effect or reason of a finding (or its order in the review), gives a review the judge did not read no
-# findings (its [P<n>] lines are them), or drops an answer's id or its first round and line. The reader is called on
+# findings (its [P<n>] lines are them), drops an answer's id or its first round and line, or drops bookSec. The reader is called on
 # record lines alone: three reviews of c1, one of another card between them.
 t_revdetail() {
   setup '[]'
   jq -c . >> "$ST/cards.jsonl" <<'EOF'
-{"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:01:00Z","result":"NO-GO","reason":"[P1] a.sh:2 x is lost\n[P3] b.sh:1 a name","judge":{"accepted":[{"n":1,"finding":"[P1] a.sh:2 x is lost","reason":"real","cost":"small","effect":"harm"}],"declined":[{"n":2,"finding":"[P3] b.sh:1 a name","reason":"claim wrong: it is used"}]}}
+{"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:01:00Z","result":"NO-GO","bookSec":2.5,"reason":"[P1] a.sh:2 x is lost\n[P3] b.sh:1 a name","judge":{"accepted":[{"n":1,"finding":"[P1] a.sh:2 x is lost","reason":"real","cost":"small","effect":"harm"}],"declined":[{"n":2,"finding":"[P3] b.sh:1 a name","reason":"claim wrong: it is used"}]}}
 {"card":"c2","issue":6,"step":"review","time":"2026-01-01T00:01:30Z","result":"NO-GO","reason":"[P0] z.sh:1 other card"}
 {"card":"c1","issue":5,"step":"fix","reason":""}
 {"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:02:00Z","result":"NO-GO","reason":"[P2] c.sh:4 a leak","tail":"[P2] c.sh:4 a leak\nOUTSIDE: [P2] d.sh:9 old bug (judge: not this change)","judge":{"accepted":[{"n":2,"finding":"[P2] c.sh:4 a leak","reason":"leaks","cost":"small","effect":"cleanup"}],"declined":[],"outside":[{"n":1,"finding":"[P2] d.sh:9 old bug","reason":"not this change","effect":"harm"}],"selfheals":[{"n":3,"finding":"[P3] e.sh:1 a doc","reason":"drift","effect":"docs drift","outside":true}]},"answers":[{"id":"E1","answer":"[P1] a.sh:2 x is lost","first":{"round":1,"at":"a.sh:2","line":"[P1] a.sh:2 x is lost"}}]}
@@ -178,6 +178,9 @@ EOF
     || fail "history reviews c1 does not give each review's answers with their id, answer and first round and line: $r"
   [ "$(jq -c '.reviews | map(.loopEnd)' <<<"$r")" = '[null,null,{"stop":"max-reviews","own":3,"rounds":2}]' ] \
     || fail "history reviews c1 does not give the loop's end on the review that ended it alone: $r"
+  # Bug: history reviews dropped the review line's bookSec (bookstamp(), lib/records.sh), or gave one to a line with none.
+  [ "$(jq -c '.reviews | map(.bookSec)' <<<"$r")" = '[2.5,null,null]' ] \
+    || fail "history reviews c1 does not give review 1's bookSec 2.5, and null on the reviews whose line has none: $r"
   [ "$(loop history reviews c9)" = '{"card":"c9","reviews":[]}' ] || fail "history reviews c9, a card with no review, is not an empty list: $(loop history reviews c9)"
 }
 
