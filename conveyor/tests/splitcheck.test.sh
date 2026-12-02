@@ -6,11 +6,36 @@
 # the load factor: 204 s, with 242 s on the clock) with no case failed: all 3 flaky sightings were a time-out (#1778).
 # Engine cases: the check of an Optimize card's split (speedproof.sh speedproof()): its files' CPU seconds summed against the old
 # file's on record and a start-up allowance for each file a split adds. No file is held to a CPU budget (#349). And
-# whose failure the check's reason names when its run fails (#602).
+# whose failure the check's reason names when its run fails (#602). And the split line of the rule Split large issues
+# (splitcheck(), lib/slices.sh) with the usage of its judge's call (splitcall()). The helpers slices, big and SPLIT2
+# (slices.test.sh) are shared: helpers/slices.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+
+# Bug it catches: splitcall() read only the judge's answer, so the split line of issue 7 (three Done-when items: the
+# judge is asked) held no tokens, no usage and no sec, and the Board priced the judge's call at $0. The judge is the
+# real askmodel() call of the judge's seat on the claude stub below, whose JSON output counts 100 input, 20 cache
+# write, 300 cache read and 40 output tokens.
+t_splitjudgeuse() {
+  slices shadow "$SPLIT2" "[$(big 7)]"
+  # This judge answers SPLIT2 with a usage, as Claude Code's JSON output has it.
+  # stub: the shared stub's call with no tools prints no token usage
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null; sleep 1 # sleep: SECONDS counts whole seconds, so a call under one second has sec 0
+jq -cn --rawfile r "$STUB/answer" '{type: "result", is_error: false, result: $r, num_turns: 1,
+  usage: {input_tokens: 100, cache_creation_input_tokens: 20, cache_read_input_tokens: 300, output_tokens: 40}}'
+EOF
+  # CONVEYOR_SPLIT_CMD: the cases' stand-in for the judge (lib.sh, slices()), unset so the split check asks the judge's seat.
+  fx_in 'unset CONVEYOR_SPLIT_CMD; splitcheck c1-7 7'
+  local l; l=$(st 'select(.step == "split")')
+  [ "$(jq -c '[.result, .split.verdict, .tokens, .usage, (.sec >= 1), (.model | type == "string" and . != "")]' <<<"$l")" \
+    = '["split","split",{"claude":160,"codex":0},{"input":100,"write":20,"write1h":0,"read":300,"output":40},true,true]' ] \
+    || fail "splitcheck c1-7 7 (rule Shadow, the judge asked) wrote no tokens, usage, sec or model on its split line: $l $(cat "$T/$CASE/run.out")"
+}
 # A page of the repository says <text> (lines joined, spaces folded). Each case file that calls it defines its own, named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing, and the runner sources the case files into one shell, where one name cannot be defined twice.
 pagesays_splitcheck() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 

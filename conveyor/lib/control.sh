@@ -1427,6 +1427,33 @@ cardpick() { # <issue>
   done
   jq -c --argjson n "$n" --arg m "$PICKMODEL" '{issue: $n} + . + {model: $m}' <<<"$out"
 }
+# The usage of one askmodel() call (lib/pick.sh) on <agent>, read from its <folder> before the caller removes it, as the
+# fields of the call's own card line: {model, effort, sec} and {tokens, usage} as a session's line on its program has
+# them, or unread when its output holds no token usage. A Claude call's from its JSON output (askmodel() keeps it in
+# raw), split as sessionread.jq splits a session's; a Codex call's from its events (err), as codexread.jq reads a
+# session's; an OpenCode call's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy call's
+# from its events, as agyread.jq reads them. A Codex call cut off before its turn completed (the timeout) has its
+# running total read from the session file Codex kept (rollout()), as judgecall() (lib/review.sh) reads a review
+# judge's. The file is kept: the Board reads Codex's session files for its usage reading and API spend. Its callers:
+# pickcall() (below) and splitcall() (lib/slices.sh).
+askuse() { # <agent> <folder> <model> <effort> <seconds>
+  local s run u=''
+  case $1 in
+    codex) run=''; s=$(rollout "$2/err"); [ -z "$s" ] || run=$(grep '"token_count"' "$s" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null)
+      u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/err" 2>/dev/null) ;;
+    opencode) u=$(jq -Rcn --arg m "$3" --argjson s "$5" "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
+    antigravity) u=$(jq -Rcn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
+    *) u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" '{model: $m, effort: $e, sec: $s}
+    + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
+       | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
+          h: ((.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0)}
+       | select(.i != null and .w != null and .r != null and .o != null)
+       | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
+       // {unread: "the judge'"'"'s answer holds no token usage"})' "$2/raw" 2>/dev/null) ;;
+  esac
+  [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg e "$4" --argjson s "$5" '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
+  printf '%s\n' "$u"
+}
 # The judge's call of Pick for me (cardpick()) and of the rule Pick settings (pickjudge(), lib/modelpick.sh), on the
 # issue <issue json> ({number, title, body, labels}). Sets the caller's PICKANS, the answer: {builder, reviewer,
 # judge}, each {model (null for a blank one), effort (null for none), why} as the judge gave them (nothing else
@@ -1438,7 +1465,7 @@ cardpick() { # <issue>
 # for each seat; else each model the pack allows the seat, at every effort its program takes.
 # shellcheck disable=SC2034 # PICKANS, PICKMODEL, PICKUSE, PICKPRICES and PICKWHY are the caller's, read by cardpick() and pickjudge()
 pickcall() { # <issue json> <control record> [<seats' models>]
-  local c=$2 issue=$1 k=${3:-null} a s x run size prices pp p d rc ans out effort model agent t0
+  local c=$2 issue=$1 k=${3:-null} a s x size prices pp p d rc ans out effort model agent t0
   PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
   modelsallowed a || { PICKWHY="the pack's models.allowed cannot be read"; return 1; }
   size=$(jq -c --arg area "$AREA" "$SPLITSIZE"' | .doneWhen |= length | .files |= length' <<<"$issue") || { PICKWHY="the issue's size cannot be read"; return 1; }
@@ -1479,27 +1506,8 @@ pickcall() { # <issue json> <control record> [<seats' models>]
   # A Codex judge set by family name runs on the model id askmodel() resolved it to: the line names that one, which
   # the Board has a price for.
   [ ! -s "$d/model" ] || { model=$(head -n 1 "$d/model"); PICKMODEL=$model; }
-  # The call's usage, as a session's line has it: a Claude judge's from its JSON output (askmodel() keeps it in raw),
-  # split as sessionread.jq splits a session's; a Codex judge's from its events (err), as codexread.jq reads a
-  # session's; an OpenCode judge's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy judge's
-  # from its events, as agyread.jq reads them. A Codex
-  # judge cut off before its turn completed (the timeout) has its running total read from the session file Codex
-  # kept (rollout()), as judgecall() (lib/review.sh) reads a review judge's. The file is kept: the Board reads Codex's
-  # session files for its usage reading and API spend.
-  case $agent in
-    codex) run=''; s=$(rollout "$d/err"); [ -z "$s" ] || run=$(grep '"token_count"' "$s" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null)
-      PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/err" 2>/dev/null) ;;
-    opencode) PICKUSE=$(jq -Rcn --arg m "$model" --argjson s $((SECONDS - t0)) "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
-    antigravity) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
-    *) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s}
-    + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
-       | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
-          h: ((.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0)}
-       | select(.i != null and .w != null and .r != null and .o != null)
-       | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
-       // {unread: "the judge'"'"'s answer holds no token usage"})' "$d/raw" 2>/dev/null) ;;
-  esac
-  [ -n "$PICKUSE" ] || PICKUSE=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
+  # The call's usage, as a session's line has it (askuse(), above).
+  PICKUSE=$(askuse "$agent" "$d" "$model" "$effort" $((SECONDS - t0)))
   rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$out" ] || { PICKWHY="the judge ($model) did not answer: ${out:-exit $rc; 124 is the ${PICK_TIMEOUT}s timeout}"; return 1; }
   # The answer's JSON object: from its first { to its last }.

@@ -212,8 +212,9 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
           (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin})
            # A judge line is a step of its own: its tokens and usage are the judge's, which the review line's do not hold. It is
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
-           # and costs nothing (spent(), lib/records.sh), so it is no step.
-           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase")) or ($x.step == "judge" and ($x | has("sec")))
+           # and costs nothing (spent(), lib/records.sh), so it is no step. So is a split line with no sec: its judge was
+           # not asked (splitcall(), lib/slices.sh); one with sec holds that call's tokens and usage, which the Board prices.
+           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase")) or (($x.step | IN("judge", "split")) and ($x | has("sec")))
              then .s1 += [$x | stepline($gt)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step == "judge" then $gt else $x.time end)
