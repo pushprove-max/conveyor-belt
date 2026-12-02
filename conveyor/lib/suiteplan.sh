@@ -66,7 +66,7 @@ spfacts() { # <id>
 # accelerator of the record (its facts') and it has a value and a reason; a second one of a setting does not. A CARD
 # block (numbered from 1 in the order of its CARD lines) reads when it ends with END CARD and has a title, one WAVE (a
 # whole number from 1), one DEPENDS (none, or card numbers), one SAVES (CPU seconds, a number) and a text with a
-# `## Done when` section that has an item (issueform()), and each card it depends on read and is of an earlier wave. Each line or block that does not read is left out and named in
+# `## Done when` section that has an item and one Done-when heading (issueform(), whose reason skipped names), and each card it depends on read and is of an earlier wave. Each line or block that does not read is left out and named in
 # skipped by its line in the text, with why. A line may start with the marks of a list, quote, heading or emphasis.
 SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
   def skip($l; $w): .skipped += [{line: $l, why: $w}];
@@ -80,7 +80,7 @@ SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
       elif $c.depends == null then skip($c.line; "CARD \($c.n) has no DEPENDS line")
       elif $c.saves == null then skip($c.line; "CARD \($c.n) has no SAVES line")
       elif ($c.body | trimmed) == [] then skip($c.line; "CARD \($c.n) has no text")
-      elif ($nodw | index($c.n)) != null then skip($c.line; "CARD \($c.n) has no ## Done when section with an item")
+      elif $nodw[$c.n | tostring] != null then skip($c.line; $nodw[$c.n | tostring])
       else .cards += [$c | {n, line, title, wave, depends, saves, body: (.body | trimmed | join("\n"))}] end;
   def field($s; $l; $raw):
     if ($s | startswith("WAVE:")) then
@@ -121,15 +121,18 @@ SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
         else skip($c.line; "CARD \($c.n) depends on \($miss | map(tostring) | join(", ")): no card of an earlier wave") end)
   | {toggles, cards: (.cards | sort_by(.n) | map(del(.line))), skipped: (.skipped | sort_by(.line))}'
 spparse() { # <text file> <the record>
-  local names plan nodw='[]' n b
+  local names plan nodw='{}' n b why
   names=$(jq -c '.accelerators | if type == "object" then keys else [] end' <<<"$2" 2>/dev/null) || names='[]'
-  plan=$(jq -Rnc --argjson names "$names" --argjson nodw '[]' "$SPPARSE" "$1") || return
-  # A card whose text has no `## Done when` section with an item (issueform(): gh_write() files no such issue) is left
-  # out on a second read, which leaves out the cards that depend on it too.
+  plan=$(jq -Rnc --argjson names "$names" --argjson nodw '{}' "$SPPARSE" "$1") || return
+  # A card whose text issueform() refuses (gh_write() files no such issue) is left out on a second read, which leaves
+  # out the cards that depend on it too. Its why in skipped ({"<n>": "<why>"}) is issueform()'s own reason: no
+  # `## Done when` section with an item, or more than one Done-when heading (ISSUEFORM_TWICE, with their lines).
   while IFS=$'\t' read -r n b; do
-    issueform "$(jq -r . <<<"$b")" > /dev/null || nodw=$(jq -c --argjson n "$n" '. + [$n]' <<<"$nodw")
+    why=$(issueform "$(jq -r . <<<"$b")") && continue
+    [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
+    nodw=$(jq -c --arg n "$n" --arg w "$why" '.[$n] = $w' <<<"$nodw")
   done < <(jq -r '.cards[] | "\(.n)\t\(.body | tojson)"' <<<"$plan")
-  [ "$nodw" = '[]' ] && printf '%s\n' "$plan" || jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1"
+  [ "$nodw" = '{}' ] && printf '%s\n' "$plan" || jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1"
 }
 
 # `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` (README.md, Test actions): files the cards <n> (each, with
@@ -142,8 +145,8 @@ spparse() { # <text file> <the record>
 # or "<card id>"}), so a card is never filed twice and a later run links to the ones filed before; a lock of its own
 # ($TESTACTS/<id>.filing) refuses a second run while one files (exit 1). Refused, with nothing filed (exit 2): another
 # shape of the command; a record that is no suite plan, has not ended done or has no cards; a card number the plan lacks;
-# a card whose text has no `## Done when` section with an item (issueform(), lib/issueform.sh: a record kept before
-# spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
+# a card whose text issueform() refuses, named with its reason (no `## Done when` section with an item, or more than one
+# Done-when heading; lib/issueform.sh: a record kept before spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
 # the ones filed before it stay filed and in the record.
 spfile() { # file <id> [--cards <n>[,<n>...]]
@@ -179,9 +182,16 @@ spfile() { # file <id> [--cards <n>[,<n>...]]
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
   # gh_write() files no issue whose text has no Done-when item: a card that cannot be filed is found before any is.
   if [ "$nocard" != true ]; then
-    out=''
-    for k in "${todo[@]}"; do issueform "$(jq -r .body <<<"$k")" > /dev/null || out+="${out:+, }$(jq -r .n <<<"$k")"; done
-    [ -z "$out" ] || { echo "conveyor: the text of card $out of the suite plan $id has no ## Done when section with an item, which an issue needs; nothing filed" >&2; exec {lock}>&-; return 2; }
+    out='' u=''
+    for k in "${todo[@]}"; do
+      why=$(issueform "$(jq -r .body <<<"$k")") && continue
+      # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading (a line a card).
+      [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="conveyor: the text of card $(jq -r .n <<<"$k") of the suite plan $id: ${why#Not run: }"$'\n'
+    done
+    [ -z "$out$u" ] || {
+      [ -z "$out" ] || echo "conveyor: the text of card $out of the suite plan $id has no ## Done when section with an item, which an issue needs; nothing filed" >&2
+      [ -z "$u" ] || printf '%snothing filed\n' "$u" >&2
+      exec {lock}>&-; return 2; }
   fi
   jq -r '.before[]' <<<"$plan"
   taheld "$c"

@@ -42,6 +42,12 @@ t_spparse() {
   out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/plan.txt" '{}' | jq -c '[.toggles, (.skipped[0:2] | map(.why))]')
   [ "$out" = '[[],["TOGGLE names testTmpfs, no accelerator of the facts","TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>"]]' ] \
     || fail "a record with no accelerators kept a toggle of $d/plan.txt: $out"
+  # Bug caught: a card with two Done-when headings, each with a bullet, was skipped as having no Done-when section,
+  # which drops issueform()'s reason and tells the owner to add a section that is there.
+  printf '%s\n' 'CARD: Two' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 5' 't' '## Done when' '- a' '## Done when' '- b' 'END CARD' > "$d/two.txt"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/two.txt" "$rec" | jq -c '[.cards, .skipped]')
+  [ "$out" = '[[],[{"line":1,"why":"CARD 1: this issue has more than one \"Done when\" heading, at lines 2, 4 of its body (a heading in a fenced code block counts too when it is before the section or before one of its bullets). Keep one \"## Done when\" section with all its bullets, take out each other \"Done when\" heading and file it again."}]]' ] \
+    || fail "a card of $d/two.txt with two Done-when headings was not skipped with issueform()'s reason, naming both lines: $out"
 }
 
 # Bugs caught: a suite plan started with no Tests seat, or on a target that is no number of minutes; a session not
@@ -108,6 +114,11 @@ t_spfile() {
   jq -c '.cards[3].body = "Drop it."' "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
   out=$(loop suite-plan file $id --cards 2,4 2>&1); [ $? = 2 ] && grep -qF 'the text of card 4 of the suite plan 0000000000c1 has no ## Done when section with an item, which an issue needs; nothing filed' <<<"$out" \
     || fail "suite-plan file $id --cards 2,4, whose card 4 has no Done when section, was not refused: $out"
+  # Bug caught: a kept card with two Done-when headings was refused as having no Done-when section.
+  jq -c '.cards[3].body = "Drop it.\n\n## Done when\n- a\n\n## Done when\n- b"' "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
+  out=$(loop suite-plan file $id --cards 2,4 2>&1); [ $? = 2 ] && grep -qF 'the text of card 4 of the suite plan 0000000000c1: this issue has more than one "Done when" heading, at lines 3, 6 of its body' <<<"$out" \
+    && grep -qxF 'nothing filed' <<<"$out" && ! grep -qF 'has no ## Done when section' <<<"$out" \
+    || fail "suite-plan file $id --cards 2,4, whose card 4 has two Done when headings, was not refused with issueform()'s reason: $out"
   # An issue cannot wait on a card filed with no GitHub issue.
   spplan '{"2": "c20261103T000000-alpha-1"}'
   out=$(loop suite-plan file $id --cards 1 2>&1); [ $? = 2 ] && grep -qF 'card 1 depends on card 2, filed as c20261103T000000-alpha-1 with no GitHub issue: an issue waits only on issues' <<<"$out" \
