@@ -579,7 +579,7 @@ CFN=; RULES=; declare -A COVLINES=() COVBRANCH=() COVSAME=()
 # RANKED: the test files hooklibtests gave, one a line, most of the library's users first, and the TESTS_OF of an
 # outside file or an engine case file TESTS_OF lists (pick): the list (CONVEYOR_TEST_LIST, below) names them first, in this order.
 RANKED=
-all=
+all=; wcases=
 # A source file's test files that are not named after it (pick), space-separated: Rules' Undo is tested in
 # dashboard-view.needs; dashboard.sh, the collector, is run by dashboard-limit and dashboard-limit-wait (through the
 # collector), dashboard-server (the standalone Board) and dashboard-handlers (--restart and --history, through
@@ -1841,13 +1841,18 @@ local f t s
 # the areas' files and the changed cases of a case file (casesof), in a session and in the loop's test step alike
 # (owner, 2026-11-13: a card tests what it touched). Not in the pick textonly calls (NOTEXT): run[the runner] would read
 # as a change to the runner, and the pick it is in sets cases.
+# With the runner whole, the cases the areas and links chose are kept in wcases: a whole-only runner, which does not
+# run whole on a card, still runs them (below). Bug (#2141 review): a deleted engine case file chose the runner whole,
+# and the case its link chose did not run.
 [ -z "$NOTEXT" ] || return 0
-cases=
+cases=; wcases=
+[ ${#area[@]} = 0 ] && [ ${#ccase[@]} = 0 ] \
+  || wcases=$({ [ ${#area[@]} = 0 ] || sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "${!area[@]}"
+    [ ${#ccase[@]} = 0 ] || printf '%s\n' "${!ccase[@]}"; } | sort -u | tr '\n' ' ')
 if [ -n "$all" ] || [ -n "${run[conveyor/conveyor.test.sh]:-}" ]; then
   run[conveyor/conveyor.test.sh]=1
 elif [ ${#area[@]} -gt 0 ] || [ ${#ccase[@]} -gt 0 ]; then
-  cases=$({ [ ${#area[@]} = 0 ] || sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "${!area[@]}"
-    [ ${#ccase[@]} = 0 ] || printf '%s\n' "${!ccase[@]}"; } | sort -u | tr '\n' ' ')
+  cases=$wcases; wcases=
   run[conveyor/conveyor.test.sh]=1
 fi
 }
@@ -1978,7 +1983,8 @@ for t in "${!run[@]}"; do full[$t]=1; done; fullcases=$cases
 declare -A fresh=() why=() cwhy=() only=() nocase=()
 fcases=
 freshen() { # <reason> <only within the change's selection: 1, or empty> <file>...
-  local w=$1 o=$2 f t c a PICKALL
+  # wcases is local: the whole-only runner's cases are the change's selection's (selmake), not a file's picked here.
+  local w=$1 o=$2 f t c a PICKALL wcases
   shift 2
   # Each file is picked alone, but as one file of the change it is in (PICKALL: the card's change, or what main
   # changed). A function the change adds that only a new line of another file of the change calls (callersof's
@@ -2193,10 +2199,11 @@ for t in "${!run[@]}"; do
   echo "== $t: not run: whole-only (test.files.\"$t\".wholeOnly in .conveyor/project.json), the nightly whole test runs it"
   # The whole engine left to the nightly run still runs the engine case files this change adds or changes, each
   # whole: else a change to conveyor/tests/lib.sh with a new case ran no engine case at all, and the bug-card check
-  # read that as the new case passing without the fix (#229).
+  # read that as the new case passing without the fix (#229). So do the cases the areas and links chose (wcases).
   if [ "$t" = conveyor/conveyor.test.sh ]; then
-    own=$(for f in "${changed[@]}"; do case $f in conveyor/tests/*.test.sh) [ -f "$f" ] && sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$f";; esac; done | sort -u | paste -sd' ' -)
-    [ -z "$own" ] || { cases=$own; run[conveyor/conveyor.test.sh]=1; echo "== the engine case files this change touches run whole: $own"; }
+    own=$({ for f in "${changed[@]}"; do case $f in conveyor/tests/*.test.sh) [ -f "$f" ] && sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$f";; esac; done
+      tr ' ' '\n' <<<"$wcases"; } | grep . | sort -u | paste -sd' ' -)
+    [ -z "$own" ] || { cases=$own; run[conveyor/conveyor.test.sh]=1; echo "== the engine case files this change touches run whole, and the cases its areas and links chose: $own"; }
   fi
 done
 # Each engine case file is a test file of its own (the owner, 2026-11-17; issue 214): the runner's chosen cases run as

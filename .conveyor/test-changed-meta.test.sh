@@ -102,8 +102,10 @@ p_root() {
 
 # The engine runner sources its case files (no bash start the hook sees). erun [pack test.files] <file>: the card's test
 # step on a copy with a runner stub (conveyor/conveyor.test.sh, recording the cases it was asked for, ALL for every
-# case file) and two areas' case files, after a change to <file>; prints what ran.
-erun() {
+# case file) and two areas' case files, after a change to <file>; prints what ran. esetup [pack test.files] commits that
+# copy, and estep runs the step on the change made after it and prints what ran.
+erun() { esetup "$1"; echo ': changed' >> "$R/$2"; estep; }
+esetup() {
   mkdir -p "$R/conveyor/tests"
   printf '%s\n' '{"outside": "conveyor/README.md"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/x.sh"}' '{"area": "a", "test": "a.test.sh"}' \
     '{"area": "b", "file": "conveyor/y.sh"}' '{"area": "b", "test": "b.test.sh"}' > "$R/.conveyor/engine-areas.json"
@@ -114,7 +116,9 @@ erun() {
   echo one > "$R/conveyor/x.sh"; echo one > "$R/conveyor/y.sh"
   jq -n --argjson f "$1" '{test: {files: $f}}' > "$R/.conveyor/project.json"
   git -C "$R" add -A && git -C "$R" commit -qm engine
-  echo ': changed' >> "$R/$2"; rm -rf "$R/ran" "$R/log"; mkdir "$R/log"
+}
+estep() {
+  rm -rf "$R/ran" "$R/log"; mkdir "$R/log"
   (cd "$R" && CONVEYOR_TEST_LOG=$R/log bash .conveyor/test-changed.sh) > "$T/out" 2>&1; echo $? > "$T/rc"
   paste -sd' ' "$R/ran" 2>/dev/null
 }
@@ -146,6 +150,20 @@ p_enginecases() {
   [ "$got" = "runner:aone" ] && [ "$(cat "$T/rc")" = 0 ] && ! grep -q 'TESTRUN nested\|TESTRUN whole-only' "$R/log/test-changed.log" \
     && ok "a whole-only engine runner still runs a card's chosen cases" || no "engine, wholeOnly, x.sh changed: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
 }
+# A deleted engine case file chooses the runner whole (every case may have used it), and the links file links each case
+# file to b.test.sh's case bone, as this repository links each one to testcountrunner.test.sh#casefnclash. Bug (#2141
+# review): with the runner whole-only, the whole run dropped the linked case too, and no case ran on the card.
+p_enginedeleted() {
+  esetup '{"conveyor/conveyor.test.sh": {"wholeOnly": true}}'
+  printf 't_cone() {\n  :\n}\n' > "$R/conveyor/tests/c.test.sh"; echo '{"area": "b", "test": "c.test.sh"}' >> "$R/.conveyor/engine-areas.json"
+  echo '{"conveyor/tests/*.test.sh": ["conveyor/tests/b.test.sh#bone"]}' > "$R/.conveyor/test-links.json"
+  git -C "$R" add -A && git -C "$R" commit -qm c
+  rm "$R/conveyor/tests/c.test.sh"; grep -v c.test.sh "$R/.conveyor/engine-areas.json" > "$T/map" && cp "$T/map" "$R/.conveyor/engine-areas.json"
+  got=$(estep)
+  [ "$got" = "runner:bone" ] && [ "$(cat "$T/rc")" = 0 ] && grep -qxF "$(printf 'TESTRUN whole-only\tconveyor/conveyor.test.sh')" "$R/log/test-changed.log" \
+    && ok "a deleted engine case file still runs the case a link chose under a whole-only runner" \
+    || no "engine, wholeOnly, c.test.sh deleted: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
+}
 
 # Bug (issue 642): the pack marked the case file conveyor/tests/wait.test.sh whole-only, a mark that controls nothing:
 # a card runs a case file's chosen cases through the engine runner, as a test file of its own (issue 214), never
@@ -156,6 +174,6 @@ p_packmarks() {
   [ -z "$got" ] && ok "the pack marks no engine case file, which the engine runner runs" || no "pack marks engine case files: $got"
 }
 
-for p in nomark cardmode badmode wholeonly notmeta root enginenomark enginewhole enginecases packmarks; do part "$p"; done
+for p in nomark cardmode badmode wholeonly notmeta root enginenomark enginewhole enginecases enginedeleted packmarks; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do cat "$T/$p.res"; grep -q '^ok' "$T/$p.res" || echo "not ok - part $p checked nothing"; done | awk '{ sub(/^ok -/, "ok " NR " -"); sub(/^not ok -/, "not ok " NR " -"); print } /^not ok/ { f = 1 } END { exit f }'
