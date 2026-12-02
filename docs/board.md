@@ -1472,7 +1472,7 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
-The Tests tab shows, from top to bottom: the Test map, the
+The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the
 figures, the table of test files, Test edits by cards, Removed by Optimize, and Recent actions. The settings of the
 tests are in the Test settings panel, after the Tests panel on the same tab.
 
@@ -1484,6 +1484,29 @@ make the map now. Before you click, the part names the coverage tool and the tim
 build runs your whole suite once on the build machine, on a test slot. While it runs, a bar shows how many test files
 have run, and **Stop** ends the build. When the build ends, the part shows its result. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
+
+The Suite speed box shows the newest full-suite run that ran every file: the time it took from start to end, its CPU
+seconds and its number of files. A run again of only some files does not count. With no such run, it shows "No
+full-suite run timed yet." Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
+that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
+minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
+shows in its chip at once.
+
+**Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
+change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
+[commands](commands.md)). It changes nothing. With no Tests model, the button is off and says "Set the Tests model
+first." While the plan runs, the box shows a bar of the time used, the text of the session as it comes, **Stop** and
+**Copy**. Only an admin can start or stop a plan.
+
+When a plan is done, its drawer opens in the box. Each setting that the plan switches has a checkbox, with its value
+and the reason. **Apply N settings** sets the settings that you checked (`conveyor.sh suite-plan apply`). The cards are
+in groups by wave. Each card has a checkbox, the CPU seconds that it saves, and a fold where you can edit its title and
+text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). A
+card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
+only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
+wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one after the cards. The
+times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
+are no times to compare.
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the

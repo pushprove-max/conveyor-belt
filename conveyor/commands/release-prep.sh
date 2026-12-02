@@ -464,7 +464,7 @@ relatonce() { # <command name>
 }
 # 0: passed and posted; 1: failed (failure posted), or a step could not be done; 2: the pack names no test.full.
 relsuite() { # <command name> <commit>
-  local n=$1 sha=$2 cmd wt=$CARDS/release/wt rc sr sp state desc m0 m1 p l='' u=null f al='[]' fl='' at
+  local n=$1 sha=$2 cmd wt=$CARDS/release/wt rc sr sp state desc m0 m1 p l='' u=null f al='[]' fl='' at t0 wall=''
   packget test.full cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: $n: the pack names no full test suite (test.full); nothing run" >&2; return 2; }
   # The mod on its oldest Claude Code first: its failure stops the release, as a red test file does.
@@ -491,9 +491,9 @@ relsuite() { # <command name> <commit>
       echo "conveyor: $n: reruns the files that failed or changed since the suite run on $(jq -r '.sha[0:12]' <<<"$l") ($(wc -l < "$wt.files") listed) and reuses its other passes"
       CONVEYOR_SUITE_FILES=$wt.files hosttests "$wt" test.full; rc=$?
     # A whole run here (not a rerun of some files) makes a test map that is due again from its coverage (lib/testmap.sh
-    # mapcovon(), maprefresh()); a run on another machine collects none.
-    else l=''; [ "$SH_KIND" != local ] || mapcovon "$wt" || :; hosttests "$wt" test.full; rc=$?; mapcovoff; fi
-    suiterec "$wt" release "$sha"
+    # mapcovon(), maprefresh()); a run on another machine collects none. Its wall seconds are the Suite speed box's (suiterec()).
+    else l=''; [ "$SH_KIND" != local ] || mapcovon "$wt" || :; t0=$EPOCHSECONDS; hosttests "$wt" test.full; rc=$?; wall=$((EPOCHSECONDS - t0)); mapcovoff; fi
+    suiterec "$wt" release "$sha" "$wall"
     u=$(suitekeep "$wt" "$sha" "$rc" "$n" "$l") && [ -n "$u" ] || u=null
     # A run with some files only whose results could not be kept proves nothing of the others: it is no pass.
     [ -z "$l" ] || [ "$u" != null ] || [ $rc != 0 ] || { rc=1; echo "conveyor: $n: the rerun's results could not be read, so the passes of $(jq -r '.sha[0:12]' <<<"$l") are not reused" >&2; }

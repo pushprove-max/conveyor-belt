@@ -2,7 +2,7 @@
 // The Tests page (#520; the owner chose mockup A, with mockup B's column "against its own median"): a tab of its own,
 // after Rules. It shows one project at a time: with more than one on the host, the machine head's Show picks it, as
 // on the Rules tab, and the heading names it ("Tests: sample").
-// The page, top to bottom (#73, #74, #178): the Test map part, the figures, the table with its search and filters, Test edits by cards (#76),
+// The page, top to bottom (#73, #74, #178): the Test map part with the Suite speed box beside it (parts/tests-suite.js), the figures, the table with its search and filters, Test edits by cards (#76),
 // Removed by Optimize, the bar of the files selected and Recent actions. Its settings (#1088) are a panel of their own
 // on the tab, Test settings: Test actions (the Tests model), Test limits, Test-speed survey and Auto-file. Each says once where
 // its rows save. One state S draws both panels; each panel has its own note, which says what its own controls did.
@@ -753,10 +753,7 @@
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
     causeSaid, failsOf, caughtOf, partsOf, notCard, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, draw };
-  Object.assign(shared, window.DASH_APP.use('tests-mutation', shared));
-  Object.assign(shared, window.DASH_APP.use('tests-actions', shared));
-  Object.assign(shared, window.DASH_APP.use('tests-debug', shared));
-  Object.assign(shared, window.DASH_APP.use('tests-rows', shared));
+  ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
     noIssue, askIssue, redraft, optsOf, fromAddress, ISSUE_URL, drawSet, drawTests, debugBtn, debugBox } = shared;

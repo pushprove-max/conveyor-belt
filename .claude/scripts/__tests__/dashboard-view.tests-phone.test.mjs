@@ -87,6 +87,9 @@ const HOLDS = {
   '.tests-debug-cols': 'a debug run\'s reports, each a .tests-box with its diff in a <pre>',
   '.tests-preview': 'the text fields of an issue, a close or a case kept off',
   '.tests-rule': 'the fields of one auto-file rule',
+  '.tests-speed': 'the Suite speed box: a running plan\'s .tests-box with its <pre>, and the plan\'s drawer',
+  '.tests-speed-plan': 'the drawer of a plan: its settings and .tests-speed-cards',
+  '.tests-speed-cards': 'the cards of a plan, each with its title and text fields',
 };
 const TEXT_ONLY = {
   '.tests-results-list': 'one line of text an action or an Optimize issue',

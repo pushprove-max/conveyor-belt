@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Tests panel's Suite speed box (#2067), beside the Test map part. Part of panels/tests.js, which asks for it by
+// name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
+// The box shows the newest full-suite run timed start to end (the snapshot's tests.suiteNow.run: its wall and CPU
+// seconds and its files), the CPU budget of the Target (min) typed (the machine's cores now, tests.suiteNow.cores, x
+// the minutes x 60, as conveyor/tools/suiteaudit.py counts it), and the tmpfs, worker pool and manifest cache chips
+// (the accelerators now, tests.suiteNow.accelerators, so a setting applied shows at once). Plan suite speedup sends POST control {action: suite-plan, args:
+// [--target, <min>]} (`conveyor.sh testaction suite-plan`); with no Tests model it is disabled and says so. While a plan
+// runs, the box shows a bar of its time used, its text as it comes, Stop (suite-plan [stop, <id>]) and Copy. The newest
+// plan that ended done (tests.suitePlan) opens in a drawer: a checkbox for each TOGGLE line with Apply N settings
+// (suite-plan-apply [<id>, <setting>...]: the values are the plan's), and its cards by wave, each with a checkbox, the
+// CPU seconds it saves and a fold to edit its title and text, with File N selected cards (suite-plan-file [<id>,
+// --cards <n>,..., --edit <n> <title> <text>...]: an edit only for a card whose title or text was changed). A box
+// ticked or a text typed sends nothing: only those two buttons change a setting or file a card. Once each filed card
+// landed (the plan's landed), it shows the newest timed full-suite run at the plan's start (the plan's before)
+// against the newest one since; until that run, it says it waits for one.
+(function () {
+  'use strict';
+  let S, num, list, obj, one, tests, button, say, send, progress, copy, mmss, used, limitOf, actions, live, tmodel,
+    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw;
+  const TARGET = '10';  // the target's minutes until one is typed: suiteaudit.py's default (--target)
+  const MINUTES = /^[1-9][0-9]{0,3}$/, MINUTES_MAX = 1440;  // a target, as dashboard_server.py's suite_plan_ok and lib/suiteplan.sh take it
+  const FILE_MAX = 4 * 8192;  // the most a filing's texts may be, as dashboard_server.py's SUITE_FILE_BODY
+  // The accelerators the box shows, by the name the plan's facts give each: [name, words].
+  const CHIPS = [['testTmpfs', 'tmpfs'], ['test.poolCommand', 'Worker pool'], ['test.cache', 'Manifest cache']];
+  const NAME = 'Suite speed plan';
+  const now = () => obj(tests() && tests().suiteNow);
+  const suite = () => obj(now() && now().run);
+  const plan = () => { const p = obj(tests() && tests().suitePlan); return p && typeof p.id === 'string' ? p : null; };
+  const cardsOf = (p) => list(p.cards).filter((c) => obj(c) && num(c.n) !== null && typeof c.title === 'string' && typeof c.body === 'string');
+  const togglesOf = (p) => list(p.toggles).filter((t) => obj(t) && typeof t.setting === 'string');
+  const filedOf = (p, n) => { const f = obj(p.filed); return f && typeof f[String(n)] === 'string' ? f[String(n)] : null; };
+  // The choices made in the drawer of plan p: the settings and cards checked (all but the cards filed, at first), the
+  // cards whose editor is open and the texts typed, kept until another plan is the newest.
+  function picks(p) {
+    if (!S.spPick || S.spPick.id !== p.id) {
+      S.spPick = { id: p.id, toggles: new Set(togglesOf(p).map((t) => t.setting)),
+        cards: new Set(cardsOf(p).filter((c) => !filedOf(p, c.n)).map((c) => c.n)), edits: new Map() };
+    }
+    return S.spPick;
+  }
+  const running = () => actions().find((a) => a.action === 'suite-plan' && live(a)) || null;
+
+  // The newest whole-suite run, in words.
+  function runLine() {
+    const s = suite(), h = S.ctx.h;
+    if (!s || (num(s.wall) === null && num(s.cpu) === null)) return h('p', 'tests-fact tests-speed-run', 'No full-suite run timed yet.');
+    const files = num(s.files) === null ? null : plural(s.files, 'file', 'files');
+    return h('p', 'tests-fact tests-speed-run', [`Latest full-suite run: ${clockTook(s.wall)} wall`, `${one(s.cpu)} CPU s`, files,
+      typeof s.time === 'string' ? S.ctx.when(s.time) : null].filter(Boolean).join(' · '));
+  }
+  // Target (min), typed and kept here, and the CPU budget it gives with the machine's cores now.
+  function targetRow() {
+    const h = S.ctx.h, row = h('div', 'tests-act-row tests-speed-target'), n = now(), cores = n && num(n.cores) > 0 ? num(n.cores) : null;
+    const input = h('input', 'field rules-field tests-field rules-load');
+    input.type = 'number'; input.min = '1'; input.max = String(MINUTES_MAX); input.step = '1';
+    input.value = S.spTarget; input.dataset.act = 'suite-target'; input.setAttribute('aria-label', 'Target (min)');
+    const budget = h('span', 'board-from tests-speed-budget');
+    const said = () => {
+      const m = S.spTarget.trim();
+      budget.textContent = !MINUTES.test(m) || Number(m) > MINUTES_MAX ? `The target is a whole number of minutes from 1 to ${MINUTES_MAX}.`
+        : cores === null ? 'CPU budget: not known: the cores of this machine could not be read.'
+          : `CPU budget: ${Math.round(cores * Number(m) * 60)} CPU s (${plural(cores, 'core', 'cores')} × ${m} min).`;
+    };
+    input.addEventListener('input', () => { S.spTarget = input.value; said(); });
+    said();
+    row.append(h('span', 'board-label', 'Target (min)'), input, budget);
+    return row;
+  }
+  // The accelerators' chips, as this machine has them now; "not known" for one that could not be read.
+  function chipsRow() {
+    const h = S.ctx.h, row = h('p', 'tests-act-row tests-speed-chips'), acc = obj(now() && now().accelerators);
+    CHIPS.forEach(([k, words]) => {
+      const a = acc && obj(acc[k]), on = a && typeof a.on === 'boolean' ? a.on : null;
+      const c = S.ctx.chip(`${words}: ${on === null ? 'not known' : on ? 'on' : 'off'}`, on ? 'ok' : 'quiet');
+      c.dataset.item = k;
+      c.title = on === null ? `${k} could not be read on this machine.` : `${k} now: ${JSON.stringify(a.value ?? null)}`;
+      row.append(c);
+    });
+    return row;
+  }
+  // A plan that runs or waits: a bar of its time used, its text as it comes, Stop and Copy.
+  function runBox(a) {
+    const h = S.ctx.h, el = h('div', 'tests-box tests-speed-live'), head = h('div', 'tests-box-head'), btns = h('div', 'tests-box-btns');
+    const text = S.texts.get(a.id) || '';
+    el.dataset.id = a.id;
+    head.append(h('span', 'board-label', NAME));
+    if (a.state === 'queued') head.append(progress(`Waiting: ${NAME}`), h('span', 'board-from', 'Queued.'));
+    else {
+      const lim = limitOf(a), u = used(a);
+      head.append(progress(`Time used: ${NAME}`, u, lim), h('span', 'board-from', lim ? `Running: ${mmss(u)} of the ${mmss(lim)} time limit` : `Running: ${mmss(u)} used`));
+    }
+    const out = h('pre', 'tests-out', text || 'Started. Its text shows here as it comes.');
+    out.setAttribute('aria-live', 'polite');
+    btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'suite-stop', `Stop: ${NAME}`,
+      () => send('suite-plan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id))),
+    button('Copy', 'btn-quiet', 'suite-copy', `Copy the text: ${NAME}`, () => copy(text)));
+    el.append(head, out, btns);
+    return el;
+  }
+  // Plan suite speedup, or why it cannot start.
+  function planRow() {
+    const h = S.ctx.h, row = h('div', 'tests-act-row'), seat = !!tmodel();
+    const b = button('Plan suite speedup', 'btn-primary', 'suite-plan', 'Plan suite speedup', () => {
+      const m = S.spTarget.trim();
+      if (!MINUTES.test(m) || Number(m) > MINUTES_MAX) { say(`Not started: the target is a whole number of minutes from 1 to ${MINUTES_MAX}.`); return; }
+      send('suite-plan', ['--target', m], (t) => `Started: ${NAME}, target ${m} min. ${t.replace(/^conveyor: /, '')}`.trim());
+    });
+    b.disabled = !seat;
+    row.append(b, h('span', 'board-from', seat ? 'A session on the Tests model reads the suite and plans settings and cards. It changes nothing. Admins only.' : NO_SEAT));
+    return row;
+  }
+
+  // ---- the drawer of the newest plan that ended done ----
+  function toggleList(p, pk) {
+    const h = S.ctx.h, el = h('div', 'tests-speed-toggles'), ts = togglesOf(p);
+    el.append(h('h4', 'board-head', 'Settings to switch'));
+    if (!ts.length) { el.append(h('p', 'board-from', 'The plan names no setting to switch.')); return el; }
+    const ul = h('ul', 'tests-list');
+    ts.forEach((t) => {
+      const li = h('li', 'tests-speed-toggle'), box = h('input');
+      li.dataset.item = `toggle:${t.setting}`;
+      box.type = 'checkbox'; box.checked = pk.toggles.has(t.setting); box.dataset.act = 'suite-toggle';
+      box.setAttribute('aria-label', `Apply ${t.setting}`);
+      box.addEventListener('change', () => { if (box.checked) pk.toggles.add(t.setting); else pk.toggles.delete(t.setting); draw(); });
+      const why = S.ctx.h('span', 'tests-speed-why');
+      S.ctx.text.fill(why, `\`${t.setting}\` to \`${String(t.value)}\`: ${typeof t.reason === 'string' ? t.reason : ''}`, null, new Set(), 'notes');
+      li.append(box, ' ', why);
+      ul.append(li);
+    });
+    const sel = ts.filter((t) => pk.toggles.has(t.setting)).map((t) => t.setting);
+    const apply = button(`Apply ${sel.length} ${sel.length === 1 ? 'setting' : 'settings'}`, 'btn-primary', 'suite-apply', `Apply the ${sel.length} settings checked`,
+      () => send('suite-plan-apply', [p.id, ...sel], (t) => `Applied: ${t.replace(/\n/g, ' ')}`));
+    apply.disabled = !sel.length;
+    el.append(ul, apply);
+    return el;
+  }
+  // A card's editor (a fold): its title and its text, as typed here, else the plan's.
+  function editor(c, pk) {
+    const h = S.ctx.h, d = h('details', 'tests-speed-edit'), was = S.el && S.el.querySelector(`.tests-speed-card[data-item="card:${c.n}"] .tests-speed-edit`);
+    d.open = !!(was && was.open);
+    const e = () => { if (!pk.edits.has(c.n)) pk.edits.set(c.n, { title: c.title, body: c.body }); return pk.edits.get(c.n); };
+    const cur = pk.edits.get(c.n) || c;
+    d.append(h('summary', null, 'Edit the title and text'),
+      field('suite-card-title', `Title of card ${c.n}`, cur.title, (v) => { e().title = v; }, { max: TITLE_MAX }),
+      field('suite-card-body', `Text of card ${c.n}`, cur.body, (v) => { e().body = v; }, { area: true, max: FILE_MAX }));
+    return d;
+  }
+  function cardList(p, pk) {
+    const h = S.ctx.h, el = h('div', 'tests-speed-cards'), cs = cardsOf(p);
+    el.append(h('h4', 'board-head', 'Cards'));
+    if (!cs.length) { el.append(h('p', 'board-from', 'The plan has no card.')); return el; }
+    [...new Set(cs.map((c) => num(c.wave)))].sort((a, b) => (a ?? Infinity) - (b ?? Infinity)).forEach((w) => {
+      const ul = h('ul', 'tests-list tests-speed-wave');
+      ul.dataset.item = `wave:${w}`;
+      ul.append(h('li', 'board-label', w === null ? 'No wave' : `Wave ${w}`));
+      cs.filter((c) => num(c.wave) === w).sort((a, b) => a.n - b.n).forEach((c) => {
+        const li = h('li', 'tests-speed-card'), box = h('input'), filed = filedOf(p, c.n);
+        li.dataset.item = `card:${c.n}`;
+        box.type = 'checkbox'; box.dataset.act = 'suite-card'; box.setAttribute('aria-label', `File card ${c.n}`);
+        box.checked = !filed && pk.cards.has(c.n); box.disabled = !!filed;
+        box.addEventListener('change', () => { if (box.checked) pk.cards.add(c.n); else pk.cards.delete(c.n); draw(); });
+        const title = h('span', 'tests-speed-title');
+        S.ctx.text.fill(title, `${c.n}. ${(pk.edits.get(c.n) || c).title}`, null, new Set(), 'notes');
+        const deps = list(c.depends).filter((x) => num(x) !== null);
+        li.append(box, ' ', title, ' ', S.ctx.chip(`${num(c.saves) === null ? '—' : one(c.saves)} CPU s saved`, 'info'));
+        if (filed) li.append(' ', S.ctx.chip(`Filed as ${filed}`, 'ok'));
+        if (deps.length) li.append(h('span', 'board-from', ` Needs card ${deps.join(', ')}.`));
+        if (!filed) li.append(editor(c, pk));
+        ul.append(li);
+      });
+      el.append(ul);
+    });
+    const sel = cs.filter((c) => !filedOf(p, c.n) && pk.cards.has(c.n));
+    const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'suite-file', `File the ${sel.length} cards selected`, () => fileCards(p, pk, sel));
+    file.disabled = !sel.length;
+    el.append(file);
+    return el;
+  }
+  // File the cards selected: each one edited here goes with its title and text; one with a title of more than one line
+  // or none, or with no text, is said and nothing is sent.
+  function fileCards(p, pk, sel) {
+    const args = [p.id, '--cards', sel.map((c) => c.n).join(',')];
+    for (const c of sel) {
+      const e = pk.edits.get(c.n);
+      if (!e || (e.title === c.title && e.body === c.body)) continue;
+      const t = e.title.trim(), b = e.body.trim();
+      if (!t || /[\r\n]/.test(t)) { say(`Not filed: the title of card ${c.n} is one line, not empty.`); return; }
+      if (!b) { say(`Not filed: the text of card ${c.n} is empty.`); return; }
+      args.push('--edit', String(c.n), t, b);
+    }
+    send('suite-plan-file', args, (t) => `Filed: ${t.replace(/\n/g, ' ')}`);
+  }
+  // Once the filed cards landed: the newest timed full-suite run at the plan's start against the newest one since.
+  function afterLine(p) {
+    if (typeof p.landed !== 'string') return null;
+    const h = S.ctx.h, s = suite(), b = obj(p.before);
+    if (!b) return h('p', 'tests-fact tests-speed-after', 'Its filed cards landed. No full-suite run was timed before the plan, so there are no times to compare.');
+    if (!s || typeof s.time !== 'string' || !(s.time > p.landed)) return h('p', 'tests-fact tests-speed-after', 'Its filed cards landed. The times after show once a full-suite run has run since.');
+    return h('p', 'tests-fact tests-speed-after', `Full suite, before → after its cards: wall ${clockTook(b.wall)} → ${clockTook(s.wall)} · CPU ${one(b.cpu)} → ${one(s.cpu)} CPU s.`);
+  }
+  function drawer(p) {
+    const h = S.ctx.h, d = h('details', 'tests-speed-plan'), was = S.el && S.el.querySelector('.tests-speed-plan'), pk = picks(p);
+    d.open = was ? was.open : true;
+    d.append(h('summary', null, `Plan of ${S.ctx.when(p.end || p.start)}: ${plural(togglesOf(p).length, 'setting', 'settings')}, ${plural(cardsOf(p).length, 'card', 'cards')}`));
+    const after = afterLine(p);
+    if (after) d.append(after);
+    d.append(toggleList(p, pk), cardList(p, pk));
+    return d;
+  }
+
+  function suitePart() {
+    const h = S.ctx.h, el = h('section', 'tests-speed'), a = running(), p = plan();
+    el.append(h('h3', 'board-head', 'Suite speed'), runLine(), targetRow(), chipsRow());
+    el.append(a ? runBox(a) : planRow());
+    if (p) el.append(drawer(p));
+    return el;
+  }
+
+  window.DASH_APP.part('tests-suite', function (shared) {
+    ({ S, num, list, obj, one, tests, button, say, send, progress, copy, mmss, used, limitOf, actions, live, tmodel,
+      clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
+    Object.assign(S, { spTarget: TARGET, spPick: null });
+    return { suitePart };
+  });
+})();

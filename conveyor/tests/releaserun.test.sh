@@ -35,7 +35,8 @@ wait_poll [ -e "$STUB/go2" ]'
   jq -e --arg o "$O" '.suites[] | select(.kind == "release") | .state == "passed" and .sha == $o and .done == 2 and .failed == 0 and .ended != null' <<<"$s" > /dev/null \
     || fail "the snapshot does not show the passed run on $O once it ended: $(jq -c .suites <<<"$s")"
   # Bug (issue 34): a release's suite kept no file's result, so the Tests page never showed a whole-suite run.
-  [ "$(jq -sc --arg o "$O" 'map([.how, .sha == $o, .files])' "$ST/suiteruns.jsonl" 2>&1)" = '[["release",true,{"a.test":{"result":"fail","sec":null,"cpu":null}}]]' ] \
+  # Its wall (the Suite speed box's full-suite wall time) is the whole run's own seconds, a number.
+  [ "$(jq -sc --arg o "$O" 'map([.how, .sha == $o, (.wall | type), .files])' "$ST/suiteruns.jsonl" 2>&1)" = '[["release",true,"number",{"a.test":{"result":"fail","sec":null,"cpu":null}}]]' ] \
     || fail "the release's suite run is not kept for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
   # Bug: the Release panel cannot say what a release would hold: main's newest tag (the one release-prep fetched), the
   # commits since it, the next version and whether main holds its notes.

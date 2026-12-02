@@ -1253,6 +1253,13 @@ strong.text-pill { font-weight: 700; }
    <pre> or a block that scrolls sideways has one column of minmax(0, 1fr): a plain grid column takes the min-content
    width of its widest item, so on a phone the page ran past the panel and .tests-scroll did not scroll (issue 556). */
 .tests { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+/* The Suite speed box (parts/tests-suite.js) beside the Test map on a wide panel; each part under the other on a phone. */
+@media (min-width: 900px) {
+  .tests:has(> .tests-map + .tests-speed) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tests:has(> .tests-map + .tests-speed) > :not(.tests-map):not(.tests-speed) { grid-column: 1 / -1; }
+}
+.tests-speed, .tests-speed-plan, .tests-speed-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.tests-speed-edit { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }

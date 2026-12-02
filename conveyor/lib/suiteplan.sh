@@ -298,12 +298,60 @@ sphost() { # <value, JSON>
 }
 
 # The snapshot's tests.suitePlan (lib/snapshot.sh): the newest suite plan that ended done, {id, start, end, commit,
-# target, toggles, cards, skipped, accelerators: the accelerators' status at its start}; null with none, or when the
-# records do not read (as testacts() lists none then).
+# target, toggles, cards, skipped, accelerators: the accelerators' status at its start, filed: the cards filed of it
+# ({"<n>": "#<issue>" or "<card id>"}, spfile()), before: the newest full-suite run timed whole at or before its start
+# ($SUITERUNS, SPTIMED: {time, wall, cpu}; null with none), landed: the time the last of its
+# filed cards landed, once each has a landed line in the card records (recs()) or the landed list (landedall()), else
+# null (also with none filed); a card filed with no GitHub issue counts as landed by its own landed line or by that of
+# a card that picked its entry again after a retry (the entry on the new card's picked line, testpick())}; null with
+# none, or when the records do not read (as testacts() lists none then).
+# SPTIMED, a jq def on the lines of $SUITERUNS (testlist.sh suiterec()): suitetimed, the newest that ran every file and
+# so has a wall (start to end, not its files' seconds summed: files run at once overlap), {time, wall, cpu: its files'
+# CPU seconds summed (null with none), files: how many it timed}, else null.
+SPTIMED='def suitetimed: map(objects | select(.wall | numbers)) | max_by(.time // "") | if . == null then null else {time, wall,
+  cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
 spsnap() {
-  local fs=()
+  local fs=() p l='[]'
   [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
   [ -e "${fs[0]:-}" ] || { echo null; return; }
-  jq -cs 'map(objects | select(.action == "suite-plan" and .state == "done")) | sort_by(.start, .asked) | last | if . == null then null
-    else {id, start, end, commit, target, toggles: (.toggles // []), cards: (.cards // []), skipped: (.skipped // []), accelerators: (.accelerators // {})} end' "${fs[@]}" 2>/dev/null || echo null
+  p=$(jq -cs 'map(objects | select(.action == "suite-plan" and .state == "done")) | sort_by(.start, .asked) | last | if . == null then null
+    else {id, start, end, commit, target, toggles: (.toggles // []), cards: (.cards // []), skipped: (.skipped // []), accelerators: (.accelerators // {}),
+      filed: ((.filed | objects | with_entries(select(.value | strings))) // {})} end' "${fs[@]}" 2>/dev/null) && [ -n "$p" ] && [ "$p" != null ] || { echo null; return; }
+  # The landed and picked lines are read only for a plan with cards filed: each {step, card, entry, issue, time}.
+  if jq -e '.filed != {}' <<<"$p" > /dev/null; then
+    l=$({ { recs 2>/dev/null || :; } | grep -F -e '"landed"' -e '"picked"' | jq -cR 'fromjson? | objects | select(.step == "landed" or .step == "picked") | {step, card, entry, issue, time}'
+      { landedall 2>/dev/null || :; } | jq -cR 'split("\t") | select(length >= 4) | {step: "landed", card: .[0], entry: null, issue: (.[1] | tonumber? // null), time: .[3]}'
+    } | jq -cs .) || l='[]'
+  fi
+  jq -c --argjson l "${l:-[]}" --slurpfile su <(jq -cR 'fromjson? | objects' "${SUITERUNS:-/nonexistent}" 2>/dev/null) "$SPTIMED"'
+    (.start // "") as $s | .before = ($su | map(select((.time | strings) <= $s)) | suitetimed | if . == null then null else {time, wall, cpu} end)
+    | ($l | map(select(.step == "landed"))) as $ld
+    | .landed = ([.filed[] | . as $v | ($v | ltrimstr("#") | tonumber? // null) as $n
+        | ([$v] + [$l[] | select(.step == "picked" and .entry == $v) | .card]) as $cs
+        | [$ld[] | select(if ($v | startswith("#")) then $n != null and .issue == $n else (.card | IN($cs[])) or .entry == $v end) | .time | strings] | max]
+      | if length > 0 and all(. != null) then max else null end)' <<<"$p" 2>/dev/null || echo null
+}
+
+# The snapshot's tests.suiteNow (lib/snapshot.sh): what the Suite speed box shows of this machine now, with or before
+# any plan, as tools/suiteaudit.py reads it for one: {run: the newest full-suite run that ran every file ($SUITERUNS,
+# SPTIMED: {time, wall, cpu, files}; null with none), cores: the machine's cores (p_ncpu) less those the host file keeps
+# for the user (slot_reserved(), lib/slots.sh), the CPU budget of a target; accelerators: {testTmpfs: the host file's
+# value ("auto" when unset), on when testtmpfs() (lib/testtmpfs.sh) gives a test run a folder other than /tmp;
+# test.poolCommand, on when it is a command; test.cache, on when it is manifest}, each {value, on}}. A value that
+# cannot be read (no such function in this shell, a pack or host file that does not read) is null, its on null.
+spnow() {
+  local n c=null k=() tv=null on=null d pc='' cm='' pk=false
+  if [ "$(type -t slot_reserved)" = function ] && n=$(p_ncpu) && [[ $n =~ ^[1-9][0-9]*$ ]]; then
+    mapfile -t k < <(slot_reserved "$n" 2>/dev/null | grep -E '^[0-9]+$'); c=$((n - ${#k[@]}))
+  fi
+  if [ ! -e "$HOST" ]; then tv='"auto"'; else tv=$(jq -c 'objects | .testTmpfs | if . == null then "auto" else . end' "$HOST" 2>/dev/null) && [ -n "$tv" ] || tv=null; fi
+  if [ "$(type -t testtmpfs)" = function ] && [ "$tv" != null ]; then
+    if d=$(testtmpfs 2>/dev/null) && [ -n "$d" ] && [ "$d" != /tmp ]; then on=true; else on=false; fi
+  fi
+  ! packget test.poolCommand pc test.cache cm 2>/dev/null || pk=true
+  jq -cn --argjson c "$c" --argjson tv "$tv" --argjson on "$on" --argjson pk "$pk" --arg pc "$pc" --arg cm "$cm" \
+    --slurpfile su <(jq -cR 'fromjson? | objects' "${SUITERUNS:-/nonexistent}" 2>/dev/null) "$SPTIMED"'{run: ($su | suitetimed), cores: $c, accelerators: {
+    testTmpfs: {value: $tv, on: $on},
+    "test.poolCommand": (if $pk then {value: (if $pc == "" then null else $pc end), on: ($pc | test("\\S"))} else {value: null, on: null} end),
+    "test.cache": (if $pk then {value: (if $cm == "" then "off" else $cm end), on: ($cm == "manifest")} else {value: null, on: null} end)}}'
 }

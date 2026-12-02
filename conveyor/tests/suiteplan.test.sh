@@ -280,3 +280,72 @@ t_spapply() {
   [ "$(loop control | jq -c .suiteAtOnce)" = 6 ] || fail "suite-plan apply did not set the control record's suiteAtOnce to 6: $(loop control | jq -c .suiteAtOnce)"
   grep -qxF 'Set suiteAtOnce to 6 in the control record' <<<"$out" || fail "suite-plan apply did not say what it set: $out"
 }
+
+# The snapshot's tests.suitePlan as the snapshot reads it (spsnap()): [filed, before, landed].
+spsnapped() {
+  fx_in '. "$HERE/lib/testaction.sh" && . "$HERE/lib/suiteplan.sh" && spsnap | jq -c "[.filed, .before, .landed]"'
+  cat "$T/$CASE/run.out"
+}
+# Bugs caught: the Suite speed box could not show a plan's times before and after its cards: tests.suitePlan had no
+# cards filed; its before times were the plan's estimates from mixed runs (card test steps too), not a full-suite run
+# timed start to end at or before its start (a rerun of some files has no wall, a run after the start is not before);
+# it said the cards landed while one filed card had no landed line, or by the landed line of a card it did not file (an
+# issue number taken for another card's); a card filed with no GitHub issue and retried never counted as landed, as the
+# card that landed has another id (only its picked line names the entry); a card whose lines went to the archive (only
+# in the landed list) never counted as landed.
+t_spsnap() {
+  setup '[]'; local out
+  spplan '{"2": "#100", "4": "c-sp-4"}'
+  { jq -cn '{time: "2026-11-01T00:00:00Z", how: "full", sha: "a", wall: 300, files: {"a.test.sh": {result: "ok", sec: 250, cpu: 400}, "b.test.sh": {result: "ok", sec: 50, cpu: null}}}'
+    jq -cn '{time: "2026-11-02T00:00:00Z", how: "full", sha: "b", wall: null, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 9}}}'
+    jq -cn '{time: "2026-11-04T00:00:00Z", how: "release", sha: "c", wall: 100, files: {"a.test.sh": {result: "ok", sec: 90, cpu: 90}}}'; } > "$ST/suiteruns.jsonl"
+  { jq -cn '{card: "c-sp-2", issue: 100, step: "landed", time: "2026-11-05T00:00:00Z"}'
+    jq -cn '{card: "c-other", issue: 4, step: "landed", time: "2026-11-09T00:00:00Z"}'; } >> "$ST/cards.jsonl"
+  cp "$ST/cards.jsonl" "$T/$CASE.cards" || fail "the records could not be kept"
+  out=$(spsnapped)
+  [ "$out" = '[{"2":"#100","4":"c-sp-4"},{"time":"2026-11-01T00:00:00Z","wall":300,"cpu":400},null]' ] \
+    || fail "with filed card 4 (c-sp-4) not landed, the plan's filed cards, the timed full-suite run before its start or landed time are wrong: $out"
+  { jq -cn '{card: "c-sp-4b", issue: 0, step: "picked", entry: "c-sp-4", time: "2026-11-06T00:00:00Z"}'
+    jq -cn '{card: "c-sp-4b", issue: 0, step: "landed", time: "2026-11-08T00:00:00Z"}'; } >> "$ST/cards.jsonl"
+  out=$(spsnapped)
+  [ "${out##*,}" = '"2026-11-08T00:00:00Z"]' ] || fail "card 4 retried as c-sp-4b (its picked line's entry c-sp-4) and landed, the plan's landed time is not its: $out"
+  cp "$T/$CASE.cards" "$ST/cards.jsonl" || fail "the records could not be put back"
+  printf 'c-sp-4\tnull\t%s\t2026-11-07T00:00:00Z\n' "$(printf 'ab%.0s' {1..20})" >> "$ST/landed.tsv"
+  out=$(spsnapped)
+  [ "${out##*,}" = '"2026-11-07T00:00:00Z"]' ] || fail "with card 4 in the landed list, the plan's landed time is not the later of its two filed cards': $out"
+  rm -f "$ST/suiteruns.jsonl"; spplan
+  out=$(spsnapped)
+  [ "$out" = '[{},null,null]' ] || fail "a plan with no card filed and no full-suite run does not have none of each: $out"
+}
+
+# The snapshot's tests.suiteNow as spnow() gives it, with 8 cores and a taskset on the PATH (slot_reserved() keeps
+# cores only with one): [run, cores, each accelerator's [value, on]], else the engine's output; [<host file>]: the one
+# spnow() reads, set after the engine's load (which stops on a host file that does not read).
+spnowed() {
+  rm -f "$T/$CASE/now"
+  fx_in '. "$HERE/lib/testaction.sh" && . "$HERE/lib/suiteplan.sh" && p_ncpu() { echo 8; } && PATH=$T/$CASE/bin:$PATH '"${1:+&& HOST=$1}"' && spnow | jq -c "[.run, .cores, (.accelerators | [.testTmpfs, .\"test.poolCommand\", .\"test.cache\"] | map([.value, .on]))]" > "$T/$CASE/now"'
+  cat "$T/$CASE/now" 2>/dev/null || cat "$T/$CASE/run.out"
+}
+# Bugs caught: with no suite plan yet (a fresh install) the Suite speed box had no CPU budget and no accelerator state,
+# and after Apply its chips kept the state from before it: both were read only from the newest plan's facts. The
+# cores the host file keeps for the user are not the suite's; a host file that does not read gives no made-up state.
+# The box's full-suite wall time was its files' seconds summed (files run at once overlap), or a newer rerun of some
+# files (no wall) was taken for a full run.
+t_spnow() {
+  setup '[]'; local out h=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "$T/$CASE/bin" "$T/$CASE/tmpfs" "${h%/*}" && printf '#!/bin/sh\n' > "$T/$CASE/bin/taskset" && chmod +x "$T/$CASE/bin/taskset" \
+    && jq -cn --arg d "$T/$CASE/tmpfs" '{reserveCores: [0, 1], testTmpfs: $d}' > "$h" || fail "the fixture"
+  out=$(spnowed)
+  [ "$out" = "[null,6,[[\"$T/$CASE/tmpfs\",true],[null,false],[\"off\",false]]]" ] \
+    || fail "8 cores, 2 kept, testTmpfs a writable folder, no pool or cache in the pack, no suite run: the run, cores or accelerators now are wrong: $out"
+  tune '.test.cache = "manifest" | .test.poolCommand = "node pool.js"'; echo '{"testTmpfs": false}' > "$h"
+  { jq -cn '{time: "2026-11-10T00:00:00Z", how: "full", sha: "a", wall: 50, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 99}}}'
+    jq -cn '{time: "2026-11-11T00:00:00Z", how: "release", sha: "b", wall: 7, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 6}, "b.test.sh": {result: "ok", sec: 3, cpu: null}}}'
+    jq -cn '{time: "2026-11-12T00:00:00Z", how: "full", sha: "c", wall: null, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 6.25}}}'; } > "$ST/suiteruns.jsonl"
+  out=$(spnowed)
+  [ "$out" = '[{"time":"2026-11-11T00:00:00Z","wall":7,"cpu":6,"files":2},8,[[false,false],["node pool.js",true],["manifest",true]]]' ] \
+    || fail "after test.cache manifest, a pool command and testTmpfs false were set, the accelerators now do not say so, or the run is not the newest timed whole (2026-11-11, wall 7 s, its 2 files' 12 s overlapping): $out"
+  echo '{' > "$T/$CASE/bad.json"
+  out=$(spnowed "$T/$CASE/bad.json")
+  [ "$out" = '[{"time":"2026-11-11T00:00:00Z","wall":7,"cpu":6,"files":2},8,[[null,null],["node pool.js",true],["manifest",true]]]' ] || fail "a host file that does not read ({) gave a testTmpfs state: $out"
+}

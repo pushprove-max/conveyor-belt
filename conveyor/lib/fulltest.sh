@@ -300,7 +300,7 @@ fullpush() { # <commit> <card> <issue>
   else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
 }
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
-  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm=''
+  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall=''
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
     pushed=$(fullpush "$sha" "$c" "$n")
@@ -329,8 +329,9 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     if [ $rc = 0 ]; then
       echo "conveyor: full-test: reruns the files that failed or changed since the suite run on $(jq -r '.sha[0:12]' <<<"$l") ($(wc -l < "$wt.files") listed) and reuses its other passes"
       CONVEYOR_SUITE_FILES=$wt.files fullcached "$wt" "$sha"; rc=$?
-    else l=''; fullcached "$wt" "$sha"; rc=$?; fi
-    suiterec "$wt" full "$sha"
+    # Only a run of every file is timed whole: the Suite speed box's full-suite wall time (suiterec()).
+    else l=''; t0=$EPOCHSECONDS; fullcached "$wt" "$sha"; rc=$?; wall=$((EPOCHSECONDS - t0)); fi
+    suiterec "$wt" full "$sha" "$wall"
     reused=$(suitekeep "$wt" "$sha" "$rc" "$([ "$how" = push ] && echo 'push landed' || echo 'full test')" "$l") && [ -n "$reused" ] || reused=null
     # A run of some files only whose results could not be kept proves nothing of the others: it is no pass.
     [ -z "$l" ] || [ "$reused" != null ] || [ $rc != 0 ] || { rc=1; echo "conveyor: full-test: the rerun's results could not be read, so the passes of $(jq -r '.sha[0:12]' <<<"$l") are not reused"; }
