@@ -1146,14 +1146,17 @@ the projects on this machine that use it. Click a row to pick the preset. A long
 
 The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
-reason. When the preset has fewer lanes than this project, the Lanes row names each lane with kinds that **Apply**
-removes, as "removes Card 3: docs". Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
+reason. For **Release suite runs on**, the Board asks the host if **Apply** changes it. Until the host answers, the row
+says so and **Apply** does not count it. When the preset has fewer lanes than this project, the **Lanes** row names each
+lane with kinds that **Apply** removes, as "removes Card 3: docs". Clear the box of a row to keep that rule as it is.
+**Apply** writes the changes to this project. Nothing
 changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
 what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
 on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
 or leaves the Board, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
-downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
-the projects that use the preset.
+downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. The file can name
+an account and the machine of the release suite: read it before you share it. **Used by** names the projects that use
+the preset.
 
 **Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
@@ -1163,8 +1166,13 @@ In the editor, each rule shows its name and what it does, as on the Rules tab, w
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
-A preset can hold settings that have no row in the editor, for example the lanes or an account. A line names them, and
-a save keeps them as they are.
+When **Release suite runs on** is a Linux box over ssh, the save buttons stay off until you type an **ssh target** and
+a folder in **Folder there**. **Namespace Devbox** starts from the devbox of this project, with the **Size** and **Use**
+menus of the Rules tab. When this project has no devbox, set one on the Rules tab first. **Lanes**, **Never build**,
+**Project daily dollar limit** and the accounts have the same controls as on the Rules tab. These controls change
+the preset, not the project. The preset keeps only the lanes that the editor shows for its **Cards at once**. A
+**Fix seat** or **Test fix seat** with the **Default** CLI can name a model alone. A preset can hold settings that have
+no row in the editor. A line names them, and a save keeps them as they are.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets.

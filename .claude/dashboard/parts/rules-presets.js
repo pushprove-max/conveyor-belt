@@ -24,74 +24,87 @@
 // an import) asks the host directly and changes nothing.
 (() => {
   'use strict';
-  // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part.
-  let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER;
+  // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part; SH: all they
+  // give, read at a draw (accountCtl and neverCtl are of rules-rows.js, asked for after this part).
+  let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
+    LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl, SH;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
   // open in the editor ({id, name, what, from, version, set, on: the rules in it, builtin, was: the rules of the version
-  // opened, for yours, else null; keep: the settings it holds that have no row, unshown()), or null; other: the
-  // editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed; to: the preset
-  // chosen for each project in Presets on this machine ({repo: id}).
-  const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, other: new Set(), mark: () => {}, to: {} };
+  // opened, for yours, else null; keep: the settings it holds that have no row, unshown(); and the draft of its controls:
+  // area, the text of Never build's field; other, the seats with Other… picked; usd, a dollar limit's Other open; laneHeld,
+  // the kind picked from the Lanes tray}), or null, so a draft ends with its editor; mark: sets the editor's Save on or off
+  // from the draft as typed; to: the preset chosen for each project in Presets on this machine ({repo: id}).
+  const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, mark: () => {}, to: {} };
   // Each project's last change sent from this panel, in words, kept in this browser as the line Last change here is,
   // so a reload keeps the line above the list: {repo: what}. A value that does not read is dropped.
   const SENT_KEY = 'conveyor-board-presets-sent';
-  function sentAll() {
-    try { const v = JSON.parse(window.localStorage.getItem(SENT_KEY)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; }
-  }
+  const sentAll = () => { try { const v = JSON.parse(window.localStorage.getItem(SENT_KEY)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
   const sentOf = (repo) => { const all = sentAll(); return Object.prototype.hasOwnProperty.call(all, repo) && typeof all[repo] === 'string' ? all[repo] : null; };
   const ID = 'rules-presets';
   const SEATS = ['model', 'reviewer', 'judge', 'tests'];
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
-    'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'healsdays', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']);
+    'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'dayusd', 'healsdays', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
+    'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'flakyheld', 'mutwhen', 'mutmin', 'never', 'serena']);
+  // The fix seats: a seat as the others, but one that names a model alone is kept by a save (presetrules(), lib/preset.sh).
+  const FIXSEATS = ['fix', 'testFix'], ANYSEAT = SEATS.concat(FIXSEATS);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
   // Each rule: its key, name, what it does (null for a rule whose Rules row has them in ROWCOPY, panels/rules.js, filled from there when
   // rules.js asks for the part), its group in the editor (a key of SETS, panels/rules.js), and its choices ([value, words], or
   // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
-  // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels) or kinds
-  // (kinds) have a control of their own, and Combined run is due a UTC time of day too, as on the Rules tab.
+  // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels), kinds (kinds),
+  // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
+  // or the daily dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
+  // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab. The choices of
+  // Mutation checks and its minimum score are the Rules tab's own, filled when rules.js asks for the part.
+  // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
+  // group of what it sets.
   const RULES = [
     ['cap', 'Cards at once', 'The most cards on the belt at one time.', 'belt', { step: [1, 100], from: 6, off: 'Off' }],
+    ['lanes', 'Lanes', 'What each card on the belt may run.', 'belt', 'lanes'],
+    ['laneLend', 'A lane with nothing of its kinds queued', 'A lane with kinds stays free until a card of its kinds is queued, or lends itself to any card.', 'belt', [[false, 'Stays free for them'], [true, 'Lends itself to any card']]],
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
     ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'testing', { step: [1, 999], from: 2 }],
     ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
+    ['suiteMachine', 'Release suite runs on', "The machine a release's full suite runs on.", 'testing', 'machine'],
+    ['mutwhen', 'Mutation checks', "Each choice adds mutation runs of a card's changed test files to those steps.", 'testing', []],
+    ['mutmin', 'Mutation checks: minimum score', 'Each changed test file must score at least the minimum. Used only when Mutation checks is not Off.', 'testing', []],
     ['teststep', null, null, 'testing', [['solo', 'On', 'Off with 1 card'], ['on', 'Off', 'On']]],
-    ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON],
-    ['teststeponly', null, null, 'testing', ON],
+    ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON], ['teststeponly', null, null, 'testing', ON],
     // The record keeps rules.testskip (true skips the step), shown the other way round, as on the Rules tab.
     ['testskip', 'Run the Test step', "A card's Test step runs the tests of its change.", 'testing', [[false, 'On', 'Off'], [true, 'Off', 'On']]],
     ['P0', 'Build P0 issues', 'P0 issues are picked.', 'queue', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'queue', ON],
     ['P2', 'Build P2 issues', 'P2 issues are picked.', 'queue', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'queue', ON],
-    ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'queue', ON],
-    ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]],
-    ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
+    ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'queue', ON], ['never', 'Never build', 'Area labels Conveyor skips: an issue with one of them is not picked.', 'queue', 'labels'],
+    ['followupdepth', 'Follow-up depth', 'Levels of follow-up an issue can have: the card of a follow-up at this level files no new follow-up.', 'queue', [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']]],
+    ['blockrun', 'Blocked cards in a row', 'How many cards in a row can end blocked before the loop starts no new card. 0 turns the pause off.', 'queue', { step: [0, 100], from: 3 }],
+    ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]], ['startCollaborator', "Collaborators' issues start in", 'An issue that a collaborator or a member of the organization opens.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
+    ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
+    ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
-    ['push', 'Auto-push landed cards', 'The loop pushes each landing.', 'landing', ON],
-    ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
+    ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
+    ['harmbatch', 'Auto-file harm batches', 'The loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card.', 'automation', ON],
+    ['push', 'Auto-push landed cards', 'The loop pushes each landing.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
     ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
     ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
-    ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON],
-    ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
-    ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'landing', [['linked', 'Linked'], ['all', 'All']]],
-    ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
+    ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
+    ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'landing', [['linked', 'Linked'], ['all', 'All']]], ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
     ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'landing', ON],
-    ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'],
-    ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
-    ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'],
-    ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
-    ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON],
-    ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'],
+    ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'], ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
+    ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'], ['tests', 'Tests seat', "The CLI, model and effort of the Tests page's actions.", 'models', 'seat'],
+    ['fix', 'Fix seat', "The CLI, model and effort that fix a card's review findings. Default: the card's builder.", 'models', 'seat'], ['testFix', 'Test fix seat', "The CLI, model and effort that fix a card's failed tests. Default: the card's builder.", 'models', 'seat'],
+    ['account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', 'models', 'account'], ['reviewAccount', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', 'models', 'account'],
+    ['serena', 'Serena (code search in card sessions)', 'The card sessions that start with Serena. A session starts without it when the build machine has no serena.', 'models', 'roles'],
+    ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON], ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'],
     ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
-    ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON],
-    ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
-    ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON],
-    ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
+    ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON], ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
+    ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON], ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
     ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON],
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
@@ -101,9 +114,13 @@
     split: ['split'], pick: ['pick'], cardusd: ['cardusd'], issueusd: ['issueusd'], healsdays: ['healsdays'], push: ['push'], 'land-as': ['landAs'],
     'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], pushbatch: ['pushbatch', 'pushbatchwhen', 'pushbatchtests'], lint: ['lint'], visible: ['visible'],
     builder: ['model'], reviewer: ['reviewer'], judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'],
-    testissues: ['testissues'], foremanissues: ['foremanissues'], followupissues: ['followupissues'], releaseissues: ['releaseissues'], splitissues: ['splitissues'] };
+    testissues: ['testissues'], foremanissues: ['foremanissues'], followupissues: ['followupissues'], releaseissues: ['releaseissues'], splitissues: ['splitissues'],
+    lanes: ['lanes', 'laneLend'], suite: ['suiteMachine'], mutation: ['mutwhen', 'mutmin'], never: ['never'], followupdepth: ['followupdepth'],
+    'start-collaborator': ['startCollaborator'], flakyheld: ['flakyheld'], account: ['account'], 'review-account': ['reviewAccount'], serena: ['serena'],
+    dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'] };
   // The preset rule k in the editor's groups (SETS): [the part's heading (partOf, of the row that shows it), the row's
-  // place in SETS]; a rule no row shows (the Tests seat) takes the first row of its group's first part.
+  // place in SETS]; a rule no row shows (the Tests and fix seats, Blocked cards in a row) takes the first row of its
+  // group's first part.
   function placeOf(k) {
     const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === RULE.get(k)[3]);
     const row = Object.keys(ROWS).find((r) => ROWS[r].includes(k)) || (set ? set[3][0][2] : null);
@@ -136,16 +153,33 @@
   const nameOf = (k) => (RULE.has(k) ? RULE.get(k)[1] : k);
   // A value in words, as its row's choice says it; a value no choice names, in the words of its rule (SAID).
   const usd = (v) => (v === 0 ? 'Off' : `$${v}`);
-  const SAID = { guard: (v) => `${v}%`, cardusd: usd, issueusd: usd, healsdays: (v) => `${v} days`,
-    pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${v} UTC`) };
+  // The name of a value of a list of [value, name] (a lane's kind, a Serena role), else the value.
+  const nameIn = (all, x) => { const y = list(all).find(([k]) => k === x); return y ? y[1] : String(x); };
+  // The lanes as the Rules tab names them: Card 1 is the first lane, a lane with no kinds is open.
+  const lanesSaid = (v) => { const ls = list(v).map((l) => list(l));
+    return ls.every((l) => !l.length) ? 'All open' : ls.map((l, i) => `Card ${i + 1}: ${l.length ? l.map((x) => nameIn(LANE_KINDS, x)).join(', ') : 'open'}`).join('; '); };
+  // The suite machine, by its kind's name on the Rules tab, with its size and box, or its ssh target and folder.
+  function machineSaid(v) {
+    const m = v && typeof v === 'object' ? v : { kind: 'local' }, name = nameIn(SUITE_KINDS, m.kind), str = (x) => (typeof x === 'string' && x ? x : null);
+    if (m.kind === 'devbox') return [name, str(m.size), str(m.box) ? `box ${m.box}` : null].filter(Boolean).join(', ');
+    if (m.kind === 'ssh') return `${name}: ${str(m.target) || 'no address'}${str(m.dir) ? ` in ${m.dir}` : ''}`;
+    return m.kind === 'local' ? name : JSON.stringify(v);
+  }
+  const SAID = { guard: (v) => `${v}%`, cardusd: usd, issueusd: usd, dayusd: usd, healsdays: (v) => `${v} days`,
+    pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${v} UTC`), mutmin: (v) => `${v}%`,
+    blockrun: (v) => (v === 0 ? 'Off' : plural(v, 'card', 'cards')), lanes: lanesSaid,
+    serena: (v) => (list(v).length ? list(v).map((x) => nameIn(SERENA_ROLES, x)).join(', ') : 'Off') };
+  // The words of a rule a record or a preset does not set, where they are not the pack's setting.
+  const NONE = { lanes: 'All open', laneLend: 'Stays free for them', account: 'Default', reviewAccount: 'Default', never: 'none', serena: 'Off' };
   const seatSaid = (v) => (v && typeof v === 'object' ? [v.cli, v.model, v.effort].filter(Boolean).join(' ') : 'Default');
   function fmt(k, v) {
     const r = RULE.get(k), ch = r && Array.isArray(r[4]) ? r[4].find(([x]) => same(x, v)) : null;
     if (ch) return ch[1];
     if (r && r[4] === 'seat') return seatSaid(v);
-    if (Array.isArray(v)) return v.length ? v.join(' ') : 'none';
-    if (v === null) return k === 'cap' || k === 'guard' ? 'Off' : PACK;
+    if (k === 'suiteMachine') return machineSaid(v);
+    if (v === null) return Object.prototype.hasOwnProperty.call(NONE, k) ? NONE[k] : k === 'cap' || k === 'guard' ? 'Off' : PACK;
     if (SAID[k]) return SAID[k](v);
+    if (Array.isArray(v)) return v.length ? v.join(' ') : 'none';
     if (typeof v === 'boolean') return v ? 'On' : 'Off';
     return String(v);
   }
@@ -160,8 +194,7 @@
     const part = (S.raw && S.raw[0]) || S.d, o = part.others && typeof part.others === 'object' ? part.others : {};
     const recOf = (r, v) => (r === S.d.repo ? ctlNow() : v && v.control && typeof v.control === 'object' ? v.control : null);
     const all = [[part.repo, recOf(part.repo, part)]].concat(Object.keys(o).map((r) => [r, recOf(r, o[r])]));
-    const seen = new Set(), out = [[S.d.repo, ctlNow()]];
-    seen.add(S.d.repo);
+    const seen = new Set([S.d.repo]), out = [[S.d.repo, ctlNow()]];
     all.forEach(([r, rec]) => { if (typeof r === 'string' && !seen.has(r)) { seen.add(r); out.push([r, rec]); } });
     return out.filter(([r]) => typeof r === 'string');
   }
@@ -190,19 +223,22 @@
   // What a preset would change in a record: [{key, now, after, kept, removed (lanes alone)}], and the rules already the
   // same. kept: why Apply leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose
   // CLI is not installed, an account the host file does not list, or the change that would leave teststep solo or
-  // testskip on with teststeponly on, given the rules <skips> leaves as they are.
+  // testskip on with teststeponly on, given the rules <skips> leaves as they are. With host (the preset picked, in this
+  // project), a suite machine change is kept as the host's own diff says (hostKept): whether Apply writes it hangs on
+  // what the snapshot does not hold (a member's apply, the devbox command, the account's boxes).
   // Whether a rule's value now is the preset's, by content: a stored seat reads back {model, effort, cli} while the
   // preset holds {cli, model, effort}, and same() compares JSON text, in which the order of the keys counts.
   const keyed = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyed(v[k])])) : v);
   const alike = (a, b) => same(keyed(a), keyed(b));
   const SOLOKEPT = 'kept: refused, teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   const TESTSKIPKEPT = 'kept: refused, testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests';
-  function diff(rec, p, skips = new Set()) {
+  function diff(rec, p, skips = new Set(), host = false) {
     const has = installed(), names = hostAccounts(), changes = [], sameKeys = [];
     flat(p.set).forEach(([k, v]) => {
       const now = at(rec, k);
       if (alike(now, v)) { sameKeys.push(k); return; }
-      changes.push(Object.assign({ key: k, now, after: v, kept: keptWhy(k, v, has, names) }, k === 'lanes' ? { removed: dropped(now, v) } : {}));
+      const kept = k === 'suiteMachine' && host ? hostKept(rec, p) : keptWhy(k, v, has, names);
+      changes.push(Object.assign({ key: k, now, after: v, kept }, k === 'lanes' ? { removed: dropped(now, v) } : {}));
     });
     const after = (k) => { const x = changes.find((y) => y.key === k && !y.kept && !skips.has(k)); return x ? x.after : at(rec, k); };
     [['teststep', 'solo', SOLOKEPT], ['testskip', true, TESTSKIPKEPT]].forEach(([k, v, why]) => {
@@ -210,6 +246,23 @@
       changes.forEach((x) => { if (!x.kept && !skips.has(x.key) && ((x.key === k && x.after === v) || (x.key === 'teststeponly' && x.after === true))) x.kept = why; });
     });
     return { changes, same: sameKeys };
+  }
+  // Why Apply keeps the suite machine change of preset p in the record rec of the project shown, as the host's
+  // `preset diff` answers (presetdiff(), lib/preset.sh), asked once for each project, preset version and suite machine
+  // now: its kept text, null when Apply writes it, or, until the answer, a text that holds Apply's count. An answer
+  // without the change (the host has it so already) or one that does not read keeps it too.
+  const HOSTDIFF = { key: null, kept: null };
+  function hostKept(rec, p) {
+    const key = JSON.stringify([S.d.repo, p.id, p.version, at(rec, 'suiteMachine')]);
+    if (HOSTDIFF.key === key) return HOSTDIFF.kept;
+    Object.assign(HOSTDIFF, { key, kept: 'asking the host whether Apply writes it' });
+    const answer = (kept) => { if (HOSTDIFF.key === key) { HOSTDIFF.kept = kept; draw(); } };
+    const said = (t) => { try { const ch = JSON.parse(t).changes; return Array.isArray(ch) ? ch : null; } catch { return null; } };
+    S.ctx.post('control', { action: 'preset', args: ['diff', p.id], repo: S.d.repo }).then((r) => r.text().then((t) => {
+      const ch = r.ok ? said(t) : null, x = ch && ch.find((y) => y && y.key === 'suiteMachine');
+      answer(!ch ? 'kept: the host did not say what Apply does' : !x ? 'kept: the host has it so already' : typeof x.kept === 'string' ? x.kept : null);
+    })).catch(() => answer('kept: the host did not say what Apply does'));
+    return HOSTDIFF.kept;
   }
   // A project's preset in force: {p (null: none of that id now), field, set: the values it applied (the field's set,
   // not a newer version's), changed: the rules of that set it no longer has, ready: a newer version's number}; null
@@ -233,8 +286,7 @@
   // Undo names none either, and the host refuses it, so it never undoes another apply.
   // A change sent from this panel, kept by project so the line above the list shows it (presetsPanel()).
   const sent = (what, repo = S.d.repo) => {
-    const all = sentAll();
-    all[repo] = what;
+    const all = Object.assign(sentAll(), { [repo]: what });
     try { window.localStorage.setItem(SENT_KEY, JSON.stringify(all)); } catch { /* the line then shows for this visit's draws alone */ }
     return what;
   };
@@ -255,14 +307,15 @@
     const pairs = flat(p ? p.set : {}).filter(([k]) => RULE.has(k)), mine = !!p && !opts.copy && !p.builtin;
     P.edit = { id: mine ? p.id : null, name: opts.name || (p ? p.name : 'New preset'), what: (p && p.what) || '',
       from: (mine ? p.from : opts.from) || null, version: mine ? p.version : 0,
-      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false, was: mine ? Object.fromEntries(pairs) : null, keep: unshown(p ? p.set : {}) };
+      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false, was: mine ? Object.fromEntries(pairs) : null, keep: unshown(p ? p.set : {}),
+      area: '', other: new Set(), usd: new Map(), laneHeld: null };
     P.skipped = opts.skipped || null;
-    P.other.clear();
     draw();
     const el = document.querySelector(`#panel-${ID} .pre-detail`);
     if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
   }
-  // This project's rules now, as a set of every rule a preset can hold (a seat only when its CLI is named).
+  // This project's rules now, as a set of every rule a preset can hold (a seat only when its CLI is named; a fix seat
+  // as it is, a model alone too, as `preset save` copies it).
   function rulesNow(rec) {
     return toSet(RULES.map(([k]) => k).filter((k) => !SEATS.includes(k) || (at(rec, k) && typeof at(rec, k).cli === 'string'))
       .filter((k) => UNDER.has(k) ? rec && rec.rules && k in rec.rules : rec && k in rec).map((k) => [k, at(rec, k)]));
@@ -443,7 +496,7 @@
         h('p', 'board-from', 'Nothing changes until you press Apply.'));
       return el;
     }
-    const d = diff(rec, p, P.skip), on = d.changes.filter((x) => !x.kept && !P.skip.has(x.key)), top = h('div', 'pre-dhead');
+    const d = diff(rec, p, P.skip, true), on = d.changes.filter((x) => !x.kept && !P.skip.has(x.key)), top = h('div', 'pre-dhead');
     el.dataset.preset = p.id;
     top.append(h('h3', 'pre-title', p.name), h('span', 'board-from', kindOf(p)), countChip(rec, p), button('Close', 'btn-quiet pre-close', 'preset-close', `Close ${p.name}`, () => { P.id = null; P.skip.clear(); draw(); }));
     const out = RULES.length - flat(p.set).filter(([k]) => RULE.has(k)).length, n = d.same.length;
@@ -481,8 +534,9 @@
       box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
       const hit = h('label', 'pre-hit'); hit.append(box);
       td('pre-check', hit); td('pre-rule', h('strong', null, nameOf(x.key))); td('pre-now', fmt(x.key, x.now)); td('pre-arrow', '→');
+      const drops = list(x.removed).map((r) => `Card ${r.lane}: ${r.kinds.map((k) => nameIn(LANE_KINDS, k)).join(', ')}`);
       td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []),
-        ...list(x.removed).flatMap((r) => [' ', S.ctx.chip(`removes Card ${r.lane}: ${r.kinds.join(', ')}`, 'warn')]));
+        ...(x.kept ? [] : drops.flatMap((d) => [' ', S.ctx.chip(`removes ${d}`, 'warn')])));
       return tr;
     }
     const scroll = h('div', 'pre-scroll'); scroll.append(tbl);
@@ -527,7 +581,7 @@
     // another project's view writes nothing.
     const here = S.d.repo, to = P.also && P.also.on === here ? P.also.to : [];
     const repos = projects().slice(1).filter(([r, rec]) => rec && r !== here && to.includes(r)).map(([r]) => r);
-    const n = diff(ctlNow(), p, new Set(skips)).changes.filter((x) => !x.kept && !skips.includes(x.key)).length;
+    const n = diff(ctlNow(), p, new Set(skips), true).changes.filter((x) => !x.kept && !skips.includes(x.key)).length;
     let chain = Promise.resolve(true);
     repos.forEach((r) => { chain = chain.then((ok) => (ok ? applyTo(p, skips, r, `applied ${p.name} to ${r}`) : false)); });
     return chain.then((ok) => {
@@ -557,22 +611,24 @@
     const out = [stepper(name, shown, () => put(Math.max(lo, from - 1)), () => put(Math.min(hi, from + 1)), from > lo, from < hi)];
     return kind.off ? out.concat([seg(name, choice(kind.off, `preset-set-${k}-${kind.off}`, `${name}: ${kind.off}`, inP && cur === null, () => put(null)))]) : out;
   }
-  // A seat (k: model, reviewer, judge or tests) with the Rules row's choices: a CLI the build machine has installed that
-  // can run that seat (its modelSettings clis; the Tests seat takes the reviewer's), a
+  // A seat (k: model, reviewer, judge, tests, fix or testFix) with the Rules row's choices: a CLI the build machine has
+  // installed that can run that seat (its modelSettings clis; the Tests seat takes the reviewer's, a fix seat the builder's), a
   // model of that CLI's list with the pack's models for it after them, or Other… typed in (a field alone for a CLI with
   // neither list), and an effort of those that CLI takes there (an OpenCode builder none). Default leaves the seat at
-  // the seed's (null). v: {cli, model, effort}, or null. A model typed in is kept as it is typed (no redraw), so Save
-  // (P.mark) knows it at once.
-  const SEATOF = { model: 'builder', reviewer: 'reviewer', judge: 'judge', tests: 'reviewer' };
+  // the seed's (null); a fix seat with Default can name a model alone. v: {cli, model, effort}, {model, effort}, or null. A model typed in is kept as it is typed (no redraw), so Save (P.mark) knows it at once.
+  const SEATOF = { model: 'builder', reviewer: 'reviewer', judge: 'judge', tests: 'reviewer', fix: 'builder', testFix: 'builder' };
   const obj = (x) => (x && typeof x === 'object' ? x : null);
-  // What the seat k offers with v picked: {clis, cur, of: the CLI picked as installed, listed: its models, typed}; null
-  // when the build machine names no models.
+  // What the seat k offers with v picked: {clis, cur, of: the CLI picked as installed, listed: its models, alone, typed};
+  // null when the build machine names no models. alone: a fix seat with no CLI, which names a model alone, one of the
+  // pack's models.allowed under any CLI (presetcheck(), lib/preset.sh): listed are those.
   function seatOffer(k, v) {
     const ms = obj(S.d.modelSettings) || {}, s = ms[SEATOF[k]] || ms.reviewer, clis = obj(s && s.clis);
     if (!clis) return null;
     const o = obj(v) || {}, cur = { cli: o.cli || '', model: o.model || '', effort: o.effort || null }, of = cur.cli ? obj(clis[cur.cli]) : null;
-    const listed = Array.from(new Set(list(of && of.models).concat(list((obj(s.allowed) || {})[cur.cli])).filter((m) => typeof m === 'string' && m)));
-    return { clis, cur, of, listed, typed: !!of && (!listed.length || P.other.has(k) || (cur.model !== '' && !listed.includes(cur.model))) };
+    const allowed = obj(s.allowed) || {}, alone = FIXSEATS.includes(k) && !cur.cli;
+    const pool = alone ? Object.values(allowed).flatMap((x) => list(x)) : list(of && of.models).concat(list(allowed[cur.cli]));
+    const listed = Array.from(new Set(pool.filter((m) => typeof m === 'string' && m)));
+    return { clis, cur, of, listed, alone, typed: !!of && (!listed.length || P.edit.other.has(k) || (cur.model !== '' && !listed.includes(cur.model))) };
   }
   const seatSel = (k, name, part) => { const x = S.ctx.h('select', 'field board-select'); x.dataset.act = `preset-seat-${k}-${part}`; x.setAttribute('aria-label', `${name} ${part}`); return x; };
   const seatOpt = (x, value, text, on) => { const o = S.ctx.h('option', null, text); o.value = value; o.selected = on; x.append(o); };
@@ -583,23 +639,25 @@
     seatOpt(cli, '', 'Default', !cur.cli);
     Object.keys(clis).forEach((c) => seatOpt(cli, c, c, c === cur.cli));
     if (cur.cli && !of) seatOpt(cli, cur.cli, `${cur.cli} (not installed)`, true);
-    cli.addEventListener('change', () => { P.other.delete(k); put(cli.value ? { cli: cli.value, model: '', effort: null } : null); });
+    cli.addEventListener('change', () => { P.edit.other.delete(k); put(cli.value ? { cli: cli.value, model: '', effort: null } : null); });
     return [cli, ...seatModel(k, name, f, put), seatEffort(k, name, f, put)];
   }
-  // The model menu of a seat (none for a CLI with no list: its field alone), and the field of a model typed in.
-  function seatModel(k, name, { cur, of, listed, typed }, put) {
+  // The model menu of a seat (none for a CLI with no list: its field alone), and the field of a model typed in. A fix
+  // seat with no CLI (alone) picks Default model (the card's builder: null) or a model alone ({model, effort}).
+  function seatModel(k, name, { cur, of, listed, alone, typed }, put) {
     const out = [];
     if (!of || listed.length) {
       const model = seatSel(k, name, 'model');
-      if (!cur.cli) seatOpt(model, '', 'Default model', true);
-      else {
-        seatOpt(model, '', 'Pick a model', !typed && cur.model === '');
+      if (!cur.cli) seatOpt(model, '', 'Default model', !cur.model);
+      if (cur.cli || alone) {
+        if (cur.cli) seatOpt(model, '', 'Pick a model', !typed && cur.model === '');
         listed.forEach((m) => seatOpt(model, m, m, !typed && m === cur.model));
         if (of) seatOpt(model, OTHER, 'Other…', typed);
-        else if (cur.model) seatOpt(model, cur.model, `${cur.model} (not listed)`, true);
+        else if (cur.model && !(alone && listed.includes(cur.model))) seatOpt(model, cur.model, `${cur.model} (not listed)`, true);
       }
-      model.disabled = !cur.cli;
-      model.addEventListener('change', () => { if (model.value === OTHER) P.other.add(k); else P.other.delete(k); put({ ...cur, model: model.value === OTHER ? '' : model.value }); });
+      model.disabled = !cur.cli && !alone;
+      const pick = (m) => (!alone ? { ...cur, model: m } : !m ? null : cur.effort ? { model: m, effort: cur.effort } : { model: m });
+      model.addEventListener('change', () => { if (model.value === OTHER) P.edit.other.add(k); else P.edit.other.delete(k); put(pick(model.value === OTHER ? '' : model.value)); });
       out.push(model);
     }
     if (typed) {
@@ -610,15 +668,38 @@
     }
     return out;
   }
-  // The effort menu of a seat: the efforts its CLI takes there.
+  // The effort menu of a seat: the efforts its CLI takes there, and the seat's own when they lack it (a fix seat of a model alone lists none).
   function seatEffort(k, name, { cur, of }, put) {
     const eff = seatSel(k, name, 'effort'), all = list(of && of.efforts);
     seatOpt(eff, '', 'Default effort', !cur.effort);
-    all.forEach((x) => seatOpt(eff, x, x, x === cur.effort));
+    all.concat(cur.effort && !all.includes(cur.effort) ? [cur.effort] : []).forEach((x) => seatOpt(eff, x, x, x === cur.effort));
     eff.disabled = !cur.cli || !all.length;
     eff.addEventListener('change', () => put({ ...cur, model: (obj(P.edit.set[k]) || cur).model || cur.model, effort: eff.value || null }));
     return eff;
   }
+  // The Cards at once of the editor's lanes: the preset's, else the project's (CAP0 for Off). The editor shows that many
+  // lanes, and a save keeps no more (setNow): Apply refuses a preset with more lanes than its cap.
+  const editCap = (e) => { const cap = e.on.has('cap') ? e.set.cap : at(ctlNow(), 'cap'); return Number.isInteger(cap) && cap >= 1 ? cap : CAP0; };
+  // Lanes: the Rules tab's lanes control (lanesCtl, parts/rules-lanes.js) for editCap, on the preset's lanes (else the
+  // project's) and its lane that lends itself; each change is put in the preset, the kind picked from the tray in the draft.
+  function editLanes(k, cur, inP, put) {
+    const e = P.edit, c = ctlNow(), lend = e.on.has('laneLend') ? e.set.laneLend : at(c, 'laneLend');
+    return [lanesCtl({ lanes: list(inP ? cur : at(c, k)), laneLend: lend === true }, editCap(e), put, e)];
+  }
+  // The rows whose control is the Rules tab's own, by kind: (k, name, the draft e, inP, put) => the elements. A dollar
+  // limit set or a label added is always taken (true), so its field empties. The suite machine's (presetMachine,
+  // parts/rules-suite.js) keeps an ssh box's fields as typed, with no redraw, and Save waits for them (P.mark).
+  const OWN = {
+    lanes: (k, name, e, inP, put) => editLanes(k, e.set[k], inP, put),
+    machine: (k, name, e, inP, put) => presetMachine(name, e.set[k], inP, ctlNow(), put, (v) => { e.set[k] = v; P.mark(); }),
+    // An account a project's host file does not list stays shown, and Apply keeps the project's own then (the preview says so).
+    account: (k, name, e, inP, put) => [SH.accountCtl(name, `preset-set-${k}`, inP ? e.set[k] : null, SH.ACCOUNT_DFLT[k], put)],
+    usd: (k, name, e, inP, put) => usdCtl(k, inP && typeof e.set[k] === 'number' ? e.set[k] : null, k, (n) => { put(n); return true; }, e.usd),
+    labels: (k, name, e, inP, put) => {
+      const now = list(inP ? e.set[k] : at(ctlNow(), k));
+      return SH.neverCtl(S.d, now, e, 'preset-areas', (a) => { put(now.concat(now.includes(a) ? [] : [a])); return true; }, (a) => put(now.filter((x) => x !== a)));
+    },
+  };
   function editRow(k) {
     const h = S.ctx.h, e = P.edit, [, name, what, , kind] = RULE.get(k), inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), key = h('div', 'rules-key'), box = h('div', 'rules-ctl');
     r.dataset.rule = k;
@@ -626,19 +707,20 @@
     const lab = h('label', 'pre-inset'), cb = h('input');
     cb.type = 'checkbox'; cb.checked = inP; cb.dataset.act = `preset-in-${k}`; cb.setAttribute('aria-label', `${name} in the preset`);
     cb.addEventListener('change', () => { if (cb.checked) { e.on.add(k); if (!(k in e.set)) e.set[k] = at(ctlNow(), k); } else e.on.delete(k); draw(); });
-    lab.append(cb, ' In preset');
-    box.append(lab);
+    lab.append(cb, ' In preset'); box.append(lab);
     const put = (v) => { e.set[k] = v; e.on.add(k); draw(); };
     if (Array.isArray(kind)) box.append(...editChoices(k, name, kind, e.set[k], inP, put));
     else if (kind && kind.step) box.append(...editStepper(k, name, kind, e.set[k], inP, put));
     else if (kind === 'seat') box.append(...editSeat(k, name, inP ? e.set[k] : null, put));
-    else if (kind === 'levels') {
-      const lv = list(e.set[k]);
-      box.append(seg(name, ...['P0', 'P1', 'P2', 'P3'].map((x) => choice(x, `preset-set-${k}-${x}`, `${name}: ${x}`, inP && lv.includes(x), () => put(lv.includes(x) ? lv.filter((y) => y !== x) : lv.concat([x]).sort())))));
-    } else {
-      const t = h('input', 'field'); t.value = list(e.set[k]).join(' '); t.placeholder = 'kinds, one space apart'; t.dataset.act = `preset-set-${k}`; t.setAttribute('aria-label', name);
-      t.addEventListener('change', () => put(t.value.split(/\s+/).filter(Boolean)));
-      box.append(t);
+    else if (kind === 'levels' || kind === 'roles') {
+      // Each choice turns its level (or Serena's role) on or off; the list keeps the choices' order.
+      const opts = kind === 'levels' ? ['P0', 'P1', 'P2', 'P3'].map((x) => [x, x]) : SERENA_ROLES, lv = list(e.set[k]);
+      box.append(seg(name, ...opts.map(([x, w]) => choice(w, `preset-set-${k}-${x}`, `${name}: ${w}`, inP && lv.includes(x),
+        () => put(opts.map(([y]) => y).filter((y) => (y === x) !== lv.includes(y)))))));
+    } else if (OWN[kind]) box.append(...OWN[kind](k, name, e, inP, put));
+    else {
+      const t = h('input', 'field'); t.value = list(e.set[k]).join(' '); t.placeholder = 'kinds, one space apart'; t.dataset.act = `preset-set-${k}`;
+      t.setAttribute('aria-label', name); t.addEventListener('change', () => put(t.value.split(/\s+/).filter(Boolean))); box.append(t);
     }
     if (!inP) box.append(h('span', 'board-from', k === 'model' ? "left as the project has it. A project whose machine lacks a seat's CLI keeps its own seat, and the preview says so." : 'left as the project has it'));
     r.append(key, box);
@@ -670,22 +752,24 @@
       const rows = byPart(g, RULES.map(([k]) => k), editRow, (t) => h('h6', 'rules-group-name', t)), grp = h('section', 'rules-group');
       if (rows.length) { grp.dataset.set = g; grp.append(h('h5', 'rules-group-name', gname), ...rows); main.push(grp); }
     });
-    // The set at the press counts a model typed since the last draw; a save names the version opened, so a stale draft is refused.
-    const setNow = () => withUnshown(toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]])), e.keep);
+    // The set at the press counts a model typed since the last draw, and the lanes the editor shows (editCap); a save names the version opened, so a stale draft is refused.
+    const setNow = () => withUnshown(toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null
+      : k === 'lanes' && Array.isArray(e.set[k]) ? e.set[k].slice(0, editCap(e)) : e.set[k]])), e.keep);
     const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id, '--version', String(e.version)] : [])]],
       sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
-    // Save is on with a name, and each seat in the preset with a CLI has its model: set as it is typed, with no redraw.
-    // A draw puts its Save buttons and hint on the page (parts/rules-place.js), and the mark is the last draw's.
+    // Save is on with a name, each seat in the preset with a CLI has its model, and an ssh suite machine has a target
+    // the host takes: set as it is typed, with no redraw. A draw puts its Save buttons and hint on the page (parts/rules-place.js), and the mark is the last draw's.
     const hint = h('span', 'board-from pre-savehint'), count = h('span', 'board-from pre-changed');
     // Of yours, the rules changed against the version opened: one put in or taken out of the preset, or set to
     // another value. A seat's model typed in counts at once, as Save's mark does.
     const changed = () => { const was = e.was || {};
       return Array.from(new Set(Object.keys(was).concat(Array.from(e.on)))).filter((k) => !(k in was) || !e.on.has(k) || !alike(was[k], e.set[k] === undefined ? null : e.set[k])).length; };
     P.mark = () => {
-      const seat = SEATS.find((k) => e.on.has(k) && e.set[k] && typeof e.set[k] === 'object' && !String(e.set[k].model || '').trim());
-      saves.forEach((b) => { b.disabled = !e.name.trim() || !!seat; });
-      hint.textContent = !e.name.trim() ? 'Give the preset a name.' : seat ? `Pick the ${nameOf(seat)}'s model.` : '';
+      const seat = ANYSEAT.find((k) => e.on.has(k) && e.set[k] && typeof e.set[k] === 'object' && !String(e.set[k].model || '').trim());
+      const box = presetMachineBad(e.on.has('suiteMachine') ? e.set.suiteMachine : null);
+      saves.forEach((b) => { b.disabled = !e.name.trim() || !!seat || !!box; });
+      hint.textContent = !e.name.trim() ? 'Give the preset a name.' : seat ? `Pick the ${nameOf(seat)}'s model.` : box || '';
       if (e.was) { const n = changed(); count.textContent = n ? `${plural(n, 'rule', 'rules')} changed` : 'No rules changed'; }
     };
     saves.push(button(e.id ? `Save as version ${e.version + 1}` : 'Save', 'btn-primary', 'preset-save', e.id ? `Save the preset as version ${e.version + 1}` : 'Save the preset', () => save(false)));
@@ -693,19 +777,24 @@
     acts.append(...(e.was ? [count] : []), ...saves, hint);
     P.mark();
     acts.append(button('Discard changes', 'btn-quiet', 'preset-discard', 'Discard the changes and close the editor', () => { P.edit = null; P.skipped = null; draw(); }));
-    main.push(acts, h('p', 'rules-would', `A save changes no project.${used.length ? ` ${used.join(' and ')} then show "version ${e.version + 1} is ready".` : ''}`));
-    const ub = h('p', 'pre-usedby');
+    main.push(acts, h('p', 'rules-would', `A save changes no project.${used.length ? ` ${used.join(' and ')} then show "version ${e.version + 1} is ready".` : ''}`), ...editFoot(e, used, setNow));
+    return main;
+  }
+  // The editor's foot: the projects that use the preset, and the preset file to copy.
+  function editFoot(e, used, setNow) {
+    const h = S.ctx.h, ub = h('p', 'pre-usedby');
     ub.append(h('span', 'board-label', 'Used by'), ' ', used.length ? h('span', null, used.join(', ')) : h('span', 'board-from', 'no project'));
     // No raw JSON block: the file holds the rules above, and Copy gives it as it is at the press, a name typed since included.
     const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
     fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no issue number, but it can name accounts and the machine that runs the release suite: check them before you share it.'));
-    main.push(ub, fb);
-    return main;
+    return [ub, fb];
   }
 
   window.DASH_APP.part('rules-presets', function (shared) {
-    ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER } = shared);
+    ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
+      LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl } = shared); SH = shared;
     [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
+    RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]);
     return { presetMarks, presetsPanel, presetNow };
   });
 })();

@@ -356,10 +356,11 @@
     }).length;
   }
   const skipWords = (name, k) => `Turning ${name} off would skip ${k} of the ${plural(queued().length, 'queued issue', 'queued issues')}.`;
-  // The label the field holds, as it would be sent; null when it is not one.
-  const fieldLabel = () => { const v = S.area.trim(), p = pre(); if (!v || p === null) return null; const n = v.startsWith(p) ? v.slice(p.length) : v; return AREA.test(n) ? p + n : null; };
-  function areaWould() {
-    const a = fieldLabel(), k = a && !list(((ctl() || {}).rules || {}).never).includes(a) ? wouldSkip(a) : 0;
+  // The label the field holds (text: the Rules tab's field, else the Presets editor's), as it would be sent; null when
+  // it is not one. never: the labels already never built.
+  const fieldLabel = (text = S.area) => { const v = text.trim(), p = pre(); if (!v || p === null) return null; const n = v.startsWith(p) ? v.slice(p.length) : v; return AREA.test(n) ? p + n : null; };
+  function areaWould(text = S.area, never = list(((ctl() || {}).rules || {}).never)) {
+    const a = fieldLabel(text), k = a && !never.includes(a) ? wouldSkip(a) : 0;
     return k > 0 ? `Never building ${a} would skip ${k} of the ${plural(queued().length, 'queued issue', 'queued issues')}.` : '';
   }
   // Each with holds (the labels that hold it), you (the record holds it) and how Queue frees it: release (only you),
@@ -476,43 +477,48 @@
   const USD_RANGE = 'a whole number of dollars from 1 to 100000';
   const USD_OTHER = new Map();  // by '<repo>|<row key>': {text: the field's text, bad: Set refused it}
   const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows
+  const USD_ROWS = [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
+    ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
+    ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day; at 90% no new card starts', [50, 100, 200, 500, 1000]]];
+  // The controls of the dollar limit key, usd pressed (null: none), its Other open by id: [the choices, then with Other
+  // open its field and Set and the note]. put(n) sends or sets n (0: off), and gives back (or resolves to) whether it
+  // was taken: Set closes Other only then. drafts: where Other is kept open, by id (the Presets editor's own, so its
+  // Other closes with the draft).
+  function usdCtl(key, usd, id, put, drafts = USD_OTHER) {
+    const h = S.ctx.h, [, name, , presets] = USD_ROWS.find(([k]) => k === key), all = [0, ...presets], open = drafts.get(id) || null;
+    if (usd !== null && !all.includes(usd)) all.push(usd);
+    const other = choice('Other', `usd-other-${key}`, `${name}: other`, !!open, () => { if (!open) { drafts.set(id, { text: '', bad: false }); draw(); } });
+    const choices = seg(name, ...all.sort((a, b) => a - b).map((n) => {
+      const label = n ? `$${n}` : 'Off';
+      return choice(label, `${key}-${n}`, `${name}: ${label}`, usd === n, () => {
+        if (drafts.delete(id)) draw();
+        if (usd !== n) put(n);
+      });
+    }), other);
+    if (!open) return [choices];
+    const form = h('span', 'rules-add rules-usd-other');
+    const field = h('input', 'field rules-field');
+    field.type = 'text'; field.inputMode = 'numeric'; field.placeholder = '1 to 100000'; field.value = open.text;
+    field.dataset.act = `usd-field-${key}`; field.setAttribute('aria-label', `${name} in whole dollars`);
+    const note = h('p', 'rules-would', open.bad ? USD_RANGE : '');
+    note.dataset.would = key; note.setAttribute('aria-live', 'polite');
+    const drafted = () => { form.dataset.draft = String(open.text.trim() !== ''); };
+    drafted();
+    field.addEventListener('input', () => { open.text = field.value; open.bad = false; note.textContent = ''; drafted(); });
+    const set = () => {
+      const v = field.value.trim();
+      if (!/^[1-9][0-9]{0,5}$/.test(v) || Number(v) > 100000) { open.bad = true; note.textContent = USD_RANGE; return; }
+      Promise.resolve(put(Number(v))).then((ok) => { if (ok && drafts.get(id) === open) { drafts.delete(id); draw(); } });
+    };
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); set(); } });
+    form.append(field, button('Set', 'btn-quiet', `usd-set-${key}`, `Set the ${name.toLowerCase()}`, set));
+    return [choices, form, note];
+  }
   function rulesDollars(el, r) {
-    const h = S.ctx.h;
-    [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
-      ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
-      ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day; at 90% no new card starts',
-        [50, 100, 200, 500, 1000]]].forEach(([key, name, what, presets]) => {
+    USD_ROWS.forEach(([key, name, what]) => {
       const usd = num(r[key]);
       if (usd === null) return;
-      const all = [0, ...presets];
-      if (!all.includes(usd)) all.push(usd);
-      const id = `${S.d.repo}|${key}`, open = USD_OTHER.get(id) || null;
-      const other = choice('Other', `usd-other-${key}`, `${name}: other`, !!open, () => { if (!open) { USD_OTHER.set(id, { text: '', bad: false }); draw(); } });
-      const choices = seg(name, ...all.sort((a, b) => a - b).map((n) => {
-        const label = n ? `$${n}` : 'Off';
-        return choice(label, `${key}-${n}`, `${name}: ${label}`, usd === n, () => {
-          if (USD_OTHER.delete(id)) draw();
-          if (usd !== n) send('rules', [`${key}=${n || 'off'}`]);
-        });
-      }), other);
-      if (!open) { el.append(row(key, name, what, choices)); return; }
-      const form = h('span', 'rules-add rules-usd-other');
-      const field = h('input', 'field rules-field');
-      field.type = 'text'; field.inputMode = 'numeric'; field.placeholder = '1 to 100000'; field.value = open.text;
-      field.dataset.act = `usd-field-${key}`; field.setAttribute('aria-label', `${name} in whole dollars`);
-      const note = h('p', 'rules-would', open.bad ? USD_RANGE : '');
-      note.dataset.would = key; note.setAttribute('aria-live', 'polite');
-      const drafted = () => { form.dataset.draft = String(open.text.trim() !== ''); };
-      drafted();
-      field.addEventListener('input', () => { open.text = field.value; open.bad = false; note.textContent = ''; drafted(); });
-      const set = () => {
-        const v = field.value.trim();
-        if (!/^[1-9][0-9]{0,5}$/.test(v) || Number(v) > 100000) { open.bad = true; note.textContent = USD_RANGE; return; }
-        send('rules', [`${key}=${v}`]).then((ok) => { if (ok && USD_OTHER.get(id) === open) { USD_OTHER.delete(id); draw(); } });
-      };
-      field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); set(); } });
-      form.append(field, button('Set', 'btn-quiet', `usd-set-${key}`, `Set the ${name.toLowerCase()}`, set));
-      el.append(row(key, name, what, choices, form, note));
+      el.append(row(key, name, what, ...usdCtl(key, usd, `${S.d.repo}|${key}`, (n) => send('rules', [`${key}=${n || 'off'}`]))));
     });
   }
   // The four limits of Split large issues (the pack's split.doneWhen, split.files, split.areas and split.chars, as
@@ -546,6 +552,6 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl };
   });
 })();

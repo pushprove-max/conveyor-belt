@@ -201,8 +201,10 @@
     return !!(jv && jv === rv);
   }
   // One of the host file's accounts, by name, or the default; the record's name is listed even when the host file no
-  // longer lists it, so what is set is never shown as another.
-  function accountCtl(name, action, set, dflt) {
+  // longer lists it, so what is set is never shown as another. A pick sends `action`, or with put (the Presets editor's
+  // row) is put(the name, null for the default). ACCOUNT_DFLT: what each record key's default is, in words.
+  const ACCOUNT_DFLT = { account: "the build machine's own login", reviewAccount: 'the Card account' };
+  function accountCtl(name, action, set, dflt, put) {
     const h = S.ctx.h, names = list(S.d.accounts).filter((x) => typeof x === 'string');
     const now = typeof set === 'string' ? set : '';
     if (!names.length && !now) return h('span', 'board-from', `The build machine has no other account, so cards use ${dflt}.`);
@@ -211,7 +213,7 @@
     const opt = (value, text) => { const o = h('option', null, text); o.value = value; o.selected = value === now; sel.append(o); };
     opt('', `Default (${dflt})`);
     names.concat(now && !names.includes(now) ? [now] : []).forEach((x) => opt(x, x));
-    sel.addEventListener('change', () => send(action, sel.value ? [sel.value] : []));
+    sel.addEventListener('change', () => (put ? put(sel.value || null) : send(action, sel.value ? [sel.value] : [])));
     return sel;
   }
   function rules() {
@@ -277,40 +279,37 @@
       })),
       would.length ? h('p', 'rules-would', would.map(([name, k]) => skipWords(name, k)).join(' ')) : null));
   }
-  function rulesNever(el, d, r) {
-    const h = S.ctx.h;
-    // Never build: the labels, each removable, and a field to add one.
-    const never = h('span', 'rules-list');
-    list(r.never).forEach((a) => {
-      const item = h('span', 'rules-item');
-      item.append(S.ctx.chip(a, 'warn'), button('Remove', 'btn-quiet', 'area-on', `Build ${a} again`, () => send('rules', [`${a}=on`], null, ['rules', [`${a}=off`]])));
-      never.append(item);
-    });
-    if (!never.firstChild) never.append(h('span', 'board-from', 'none'));
+  // Never build's control: the labels (never), each removable, a field to add one, and what adding it would skip. st
+  // holds the field's text (st.area: the Rules tab's S, the Presets editor's own), listId names the field's pick list.
+  // add(a) and remove(a) make the change; add gives back (or resolves to) whether it was taken, which empties the field.
+  function neverCtl(d, never, st, listId, add, remove) {
+    const h = S.ctx.h, items = h('span', 'rules-list');
+    never.forEach((a) => { const item = h('span', 'rules-item'); item.append(S.ctx.chip(a, 'warn'), button('Remove', 'btn-quiet', 'area-on', `Build ${a} again`, () => remove(a))); items.append(item); });
+    if (!items.firstChild) items.append(h('span', 'board-from', 'none'));
     const field = h('input', 'field rules-field');
     field.type = 'text'; field.placeholder = `${pre() || ''}infra`; field.dataset.act = 'area-name';
-    field.setAttribute('aria-label', 'An area label never to build');
-    field.value = S.area;
+    field.setAttribute('aria-label', 'An area label never to build'); field.value = st.area;
     // The area labels of the open, queued and held issues, not already never built, to pick from.
     const areas = new Set();
     list(d.open && d.open.issues).concat(list(d.queue), list(d.held), list(d.open && d.open.held))
-      .forEach((x) => list(x && x.labels).concat(list(x && x.areas)).forEach((l) => { if (isArea(l) && !list(r.never).includes(l)) areas.add(l); }));
-    const areaPick = pickList('rules-areas', Array.from(areas).sort());
+      .forEach((x) => list(x && x.labels).concat(list(x && x.areas)).forEach((l) => { if (isArea(l) && !never.includes(l)) areas.add(l); }));
+    const areaPick = pickList(listId, Array.from(areas).sort()), areaNote = h('p', 'rules-would');
     if (areaPick) field.setAttribute('list', areaPick.id);
-    const areaNote = h('p', 'rules-would');
-    areaNote.dataset.would = 'area';
-    areaNote.setAttribute('aria-live', 'polite');
-    areaNote.textContent = areaWould();
-    field.addEventListener('input', () => { S.area = field.value; areaNote.textContent = areaWould(); });
-    const add = () => {
-      const a = fieldLabel();
+    areaNote.dataset.would = 'area'; areaNote.setAttribute('aria-live', 'polite'); areaNote.textContent = areaWould(st.area, never);
+    field.addEventListener('input', () => { st.area = field.value; areaNote.textContent = areaWould(st.area, never); });
+    const go = () => {
+      const a = fieldLabel(st.area);
       if (!a) { say(`An area label is letters, digits, dots, dashes, underscores or slashes, as ${pre() || ''}infra.`); return; }
-      send('rules', [`${a}=off`], null, ['rules', [`${a}=on`]]).then((ok) => { if (ok) { S.area = ''; draw(); } });
+      Promise.resolve(add(a)).then((ok) => { if (ok) { st.area = ''; draw(); } });
     };
-    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
     const form = h('span', 'rules-add');
-    form.append(...[field, areaPick, button('Add', 'btn-quiet', 'area-off', 'Never build the issues with this area label', add)].filter(Boolean));
-    el.append(row('never', 'Never build', 'labels Conveyor skips', never, form, areaNote));
+    form.append(...[field, areaPick, button('Add', 'btn-quiet', 'area-off', 'Never build the issues with this area label', go)].filter(Boolean));
+    return [items, form, areaNote];
+  }
+  function rulesNever(el, d, r) {
+    el.append(row('never', 'Never build', 'labels Conveyor skips', ...neverCtl(d, list(r.never), S, 'rules-areas',
+      (a) => send('rules', [`${a}=off`], null, ['rules', [`${a}=on`]]), (a) => send('rules', [`${a}=on`], null, ['rules', [`${a}=off`]]))));
   }
   // Cards at once in force: the record's cap, else the one in force when the snapshot's cap came from the seed (d.cap),
   // else the seed's own, CAP0 (a record with no cap runs at it: capnow in control.sh). So the setup, which shows the
@@ -397,8 +396,8 @@
   function rulesAccounts(el, c) {
     // Card account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
     // reviewer is Claude. A change reaches the cards started after it; a card in flight keeps its own.
-    el.append(row('account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', accountCtl('Card account', 'account', c.account, "the build machine's own login")));
-    el.append(row('review-account', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', accountCtl('Review account', 'review-account', c.reviewAccount, 'the Card account')));
+    el.append(row('account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', accountCtl('Card account', 'account', c.account, ACCOUNT_DFLT.account)));
+    el.append(row('review-account', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', accountCtl('Review account', 'review-account', c.reviewAccount, ACCOUNT_DFLT.reviewAccount)));
 
     // Your new issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
     rulesStart(el, c);
@@ -794,6 +793,8 @@
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
-    return { rules, index, pickModels, capOf, roleInForce }; // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only the models allowed here
+    // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
+    // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js).
+    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl };
   });
 })();
