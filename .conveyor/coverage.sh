@@ -463,8 +463,11 @@ while IFS=$'\t' read -r t c; do
     # that cannot be read. A descriptor (/dev/fd/<n>, /proc/<pid>/fd/<n>) cannot be read again: the engine runner'\''s
     # keeper (conveyor/tests/lib.sh) gives each case its functions so, and bash names it for each of them. It is read
     # as the case'\''s own file (cf), or for another unit as its test file. In the case'\''s file, the other cases'\'' bodies
-    # are left out, as a stub one of them defines is not in this case.
-    function evald(f, n, l, x, o) {
+    # are left out, as a stub one of them defines is not in this case. A comment (from a `#` at the line'\''s start or
+    # after a space) defines nothing: one that names `(n())` made n a stub, and the case was missing from n'\''s rows.
+    # A file that defines a stub of n but also loads n'\''s body (its text names `/^n() {/` or `declare -f n`) ran the
+    # traced n too: mainred.test.sh'\''s mainredlinksnew runs testlinks(), then stubs it, and was missing from its rows.
+    function evald(f, n, l, x, o, y) {
       if (f ~ /^\/(dev|proc\/(self|[0-9]+))\/fd\/[0-9]+$/) f = cf != "" ? cf : t
       if (!(f in rd)) {
         rd[f] = 0; o = 0
@@ -472,6 +475,12 @@ while IFS=$'\t' read -r t c; do
           rd[f] = 1
           if (f == cf && o) { if (l ~ /^}/) o = 0; continue }
           if (f == cf && match(l, /^t_[a-z0-9]+\(\) \{/) && substr(l, 3, RLENGTH - 6) != c) { o = l !~ /}[ \t]*$/; continue }
+          sub(/(^|[ \t])#.*/, "", l)
+          y = l
+          while (match(y, /declare[ \t]+-f[ \t]+[A-Za-z_][A-Za-z0-9_]*|\/\^[A-Za-z_][A-Za-z0-9_]*\(\) \{/)) {
+            x = substr(y, RSTART, RLENGTH); y = substr(y, RSTART + RLENGTH)
+            sub(/^declare[ \t]+-f[ \t]+/, "", x); sub(/^\/\^/, "", x); sub(/\(\) \{$/, "", x); ld[f, x] = 1
+          }
           while (match(l, /(^|[;{(&|])[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\)/)) {
             x = substr(l, RSTART, RLENGTH); sub(/^[;{(&| \t]*/, "", x); sub(/[ \t]*\(\)$/, "", x); def[f, x] = 1
             l = substr(l, RSTART + RLENGTH)
@@ -479,7 +488,7 @@ while IFS=$'\t' read -r t c; do
         }
         close(f)
       }
-      return rd[f] && !((f, n) in def)
+      return rd[f] && (!((f, n) in def) || (f, n) in ld)
     }
     NR == FNR { has[$1, $2] = 1; of[$2] = of[$2] " " $1; next }
     !($2 in of) { next }
