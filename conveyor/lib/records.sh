@@ -243,6 +243,16 @@ endedrecs() { local f=${READ_ENDED:-$ENDED}; [ ! -e "$f" ] || cat -- "$f"; }
 cardall() { # <card>
   { endedrecs | grep -F "{\"card\":\"$1\"," || [ $? = 1 ]; } && stdb ask card "$1"
 }
+# Of the cards on the input (one a line), those with a line in the ended list or the card records (as cardall()), as a
+# JSON array: one read of each for all of them, not one cardall() each (95 cards took 5 s of each main-red pick, #2562).
+cardsseen() {
+  local ids o=() c
+  mapfile -t ids
+  for c in "${ids[@]}"; do [ -z "$c" ] || o+=(card "$c" --); done
+  [ ${#o[@]} != 0 ] || { echo '[]'; return 0; }
+  unset 'o[-1]'
+  { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${ids[@]}"
+}
 # The archive run, which moves finished cards' lines there (archiverun(), at the start of a loop turn).
 . "$HERE/lib/archive.sh" || exit 1
 # The attempts record of each issue (attempt(), attempts()): its writers and readers are in several files.
