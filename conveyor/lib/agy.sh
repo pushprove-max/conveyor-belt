@@ -4,21 +4,22 @@
 # (agyro()), the review (antigravityreview()) and judge call (agyjudge()) on it, its reader (AGYREAD) and answer
 # (AGYANSWER), the line of one `control stop` ended (agystopped(), AGYSTEPS), the check it starts with (agyready()), the reason of a session that failed (agyfailed()) and doctor's
 # check of its sign-in (agysignin()). Sourced by lib/session.sh.
+# AGYUSE: the jq function agyuse, an agy usage object ({input_tokens, output_tokens, cache_read_tokens}) in the usage
+# form of a line. agy reports input_tokens in two shapes: with the cache reads in it (input_tokens >= cache_read_tokens),
+# so these are taken off it, or without them (cache_read_tokens > input_tokens), so it is all fresh input. And agysum,
+# a list of agyuse objects summed. Read by watch() (lib/session.sh), AGYREAD and AGYSTEPS.
+AGYUSE='def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | ((.input_tokens | numbers) // 0) as $i | {input: (if $i >= $r then $i - $r else $i end), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)}; def agysum: {input: (map(.input) | add), write: 0, write1h: 0, read: (map(.read) | add), output: (map(.output) | add)};'
 # AGYREAD: the fields of an agy session's line, from its output (agyread.jq), as OPENCODEREAD gives an OpenCode one's.
 # shellcheck disable=SC2034 # read by session1() in lib/session.sh, which sources this file
-AGYREAD=$(<"$HERE/jq/agyread.jq")
-# AGYUSE: the jq function agyuse, an agy usage object ({input_tokens, output_tokens, cache_read_tokens}) in the usage
-# form of a line: input_tokens holds the cache reads, so these are taken off it. Read by watch() (lib/session.sh) and
-# AGYSTEPS.
-AGYUSE='def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | {input: ([((.input_tokens | numbers) // 0) - $r, 0] | max), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)};'
-# AGYSTEPS: the usage of an agy session or review stopped before its result (agystopped(), below), from its output: the usage of each step that ended (state DONE), summed as watch() sums it, in AGYREAD's form ({tokens,
+AGYREAD=$AGYUSE$(<"$HERE/jq/agyread.jq")
+# AGYSTEPS: the usage of an agy session or review whose result gives no whole usage (agystopped(), below), from its output: the usage of each step that ended (state DONE), summed as watch() sums it, in AGYREAD's form ({tokens,
 # usage}); nothing when no step that ended gives a usage.
 AGYSTEPS=$AGYUSE'[inputs | fromjson? // empty | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects | agyuse]
-  | select(length > 0) | {input: (map(.input) | add), read: (map(.read) | add), output: (map(.output) | add)}
-  | {tokens: {claude: (.input + .output)}, usage: {input, write: 0, write1h: 0, read, output}}'
+  | select(length > 0) | agysum | {tokens: {claude: (.input + .output)}, usage: .}'
 # The fields of the stopped line (stopped(), lib/session.sh) of an agy build, fix or rebase (its output <worktree>.out)
 # or review (<worktree>.events) that `control stop` ended, on the model and effort given, its seconds those given: its
-# result's usage (AGYREAD), else, stopped before its result, AGYSTEPS's. Prints nothing when neither can be read (the
+# usage as AGYREAD reads it (its result's, else, stopped before its result, its steps' sum), else, a result with no
+# whole usage, AGYSTEPS's. Prints nothing when neither can be read (the
 # caller names it unread). Fails, printing nothing, for another step (a test: the .out is the build's), or when the output's first event is not agy's ({event, <its name>:
 # {...}}): a Claude, Codex or OpenCode one's, or none.
 agystopped() { # <worktree> <build|fix|rebase|review> <model> <effort> <seconds>

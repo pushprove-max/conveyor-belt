@@ -469,6 +469,34 @@ JSON
   [ -z "$LINE" ] || fail "a card stopped in its Test step after an agy build ended (its .out a SUCCESS result, 100 in, 5 out): stopped() wrote a test line with the build's usage: $LINE"
 }
 
+# AGYREAD (lib/agy.sh) on the agy events given on stdin: [tokens, usage, cache hit, unread, ok].
+agyreadof() {
+  local AGYREAD; HERE=$SRC eval "$(grep '^AGYREAD=' "$SRC/lib/agy.sh")"
+  jq -cRn --arg m gem-1 --arg e '' --argjson s 1 "$AGYREAD" | jq -c '[.tokens.claude, .usage, .stats.cacheHit, .unread, .ok]'
+}
+# Bug guarded: input_tokens that holds the cache reads (here all of it) is still taken as input less the reads.
+t_agyreadinclusive() {
+  local ev='{"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"input_tokens":600,"output_tokens":80,"cache_read_tokens":600}}}' out; out=$(agyreadof <<<"$ev")
+  [ "$out" = '[80,{"input":0,"write":0,"write1h":0,"read":600,"output":80},1,null,true]' ] || fail "AGYREAD of $ev (input_tokens holds the 600 cache reads): not 0 fresh input, 600 read: $out"
+}
+# Bug: input_tokens that left out the cache reads (cache_read_tokens > input_tokens) was clamped to 0 fresh input, so the step was underpriced.
+t_agyreadexclusive() {
+  local ev='{"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"input_tokens":200,"output_tokens":80,"cache_read_tokens":600}}}' out; out=$(agyreadof <<<"$ev")
+  [ "$out" = '[280,{"input":200,"write":0,"write1h":0,"read":600,"output":80},0.75,null,true]' ] || fail "AGYREAD of $ev (input_tokens without the 600 cache reads): not 200 fresh input, 600 read: $out"
+}
+# Bug: an agy output with no result (a session that ended early) was left unread, though its steps that ended gave usage.
+t_agyreadsteps() {
+  local out ev='{"event":"step_update","step_update":{"state":"DONE","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}
+{"event":"step_update","step_update":{"state":"DONE","usage":{"input_tokens":50,"cache_read_tokens":300,"output_tokens":3}}}
+{"event":"step_update","step_update":{"state":"DONE"}}
+{"event":"step_update","step_update":{"state":"RUNNING","usage":{"input_tokens":999,"output_tokens":9}}}'
+  out=$(agyreadof <<<"$ev")
+  [ "$out" = '[118,{"input":110,"write":0,"write1h":0,"read":340,"output":8},0.756,null,false]' ] || fail "AGYREAD of no result and these steps: not the sum of the two DONE steps' usage: $out; events: $ev"
+  ev='{"event":"step_update","step_update":{"state":"DONE"}}'; out=$(agyreadof <<<"$ev")
+  [ "$out" = '[null,null,null,"the agy output holds no result",false]' ] || fail "AGYREAD of $ev (no result, no step usage): not unread: $out"
+  out=$(agyreadof </dev/null); [ "$out" = '[null,null,null,"the agy output holds no event",false]' ] || fail "AGYREAD of no events: not unread: $out"
+}
+
 # Card c7's build session on agy (gem-1), as the build step starts it (session(), through apitries()): what it prints,
 # then its exit, in run.out. The stub agy lists gem-1 for `agy models`; each try records its arguments in $STUB/calls, then ends with exit 1 on the
 # first result left in $STUB/agy-errors (as its last event), else adds a line to a.txt and ends with a SUCCESS result.
