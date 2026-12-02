@@ -55,11 +55,13 @@ git() { command git "$@" 8>&-; }
 # as engine_at() (foreman/lib.sh) picks (none when the checkout holds no engine, as a host project's), then the commit of the running loop (SAYS), while its pid lives (a loop that ended leaves its record), whose
 # code is its checkout's conveyor.sh when the record names one (a loop run from a checkout has no install). Older:
 # this copy's commit is in that commit's history, as either one's history says; a newer or unrelated commit runs here,
-# and one neither history knows counts as older, as olderthan() takes it. A command run from a checkout or a plugin
-# copy (no OWN), a card's own command (CONVEYOR_CARDRUN: a card ends on the engine it started on), a re-run made here
-# (CONVEYOR_RERAN: one hand-on at most), no command (the usage line) and the commands below, which choose or start
-# their engine themselves, run on this copy. The regex has no empty alternative: the macOS regex library refuses one.
-if [ -n "$OWN" ] && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] && [ -n "${1:-}" ] \
+# and one neither history knows counts as older, as olderthan() takes it. A copy with no commit of its own (no OWN and
+# no RAN: the plugin copy, in no git checkout, that /units falls back to) counts as older than any commit. A command
+# run from a checkout (no OWN, RAN its HEAD), a card's own command (CONVEYOR_CARDRUN: a card ends on the engine it
+# started on), a re-run made here (CONVEYOR_RERAN: one hand-on at most), no command (the usage line) and the commands
+# below, which choose or start their engine themselves, run on this copy. The regex has no empty alternative: the
+# macOS regex library refuses one.
+if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] && [ -n "${1:-}" ] \
   && ! [[ $1 =~ ^(install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|state-dir)$ ]]; then
   . "$HERE/lib/packread.sh" || exit 1
   ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0
@@ -77,11 +79,12 @@ if [ -n "$OWN" ] && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}"
   for ((ol_i = 0; ol_i < ${#ol[@]}; ol_i += 2)); do
     ol_c=${ol[ol_i]} ol_e=${ol[ol_i + 1]} ol_r=''
     [[ $ol_c =~ ^[0-9a-f]{40}$ ]] && [ "$ol_c" != "$OWN" ] || continue
-    for ol_h in "$VERSIONS/$OWN" "${ol_e%/*}"; do
+    [ -z "$OWN" ] || for ol_h in "$VERSIONS/$OWN" "${ol_e%/*}"; do
       git -C "$ol_h" merge-base --is-ancestor "$OWN" "$ol_c" 2>/dev/null
       case $? in 0) ol_r=older; break ;; 1) ol_r=other; break ;; esac
     done
     [ "$ol_r" != other ] || continue
+    [ -f "$ol_e" ] || [ -n "$OWN" ] || { echo "conveyor: this copy of Conveyor has no commit of its own, and this project runs ${ol_c:0:7}, which is not installed; nothing changed; run /conveyor-belt:setup" >&2; exit 1; }
     [ -f "$ol_e" ] || { echo "conveyor: this is Conveyor commit ${OWN:0:7}, older than ${ol_c:0:7}, which this project runs; nothing changed" >&2; exit 1; }
     CONVEYOR_MAIN=$MAIN CONVEYOR_RERAN=1 exec bash "$ol_e" "$@"
   done

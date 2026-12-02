@@ -367,6 +367,34 @@ t_olderpack() {
   out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
     || fail "conveyor.sh control cap 50 from older install A, with the pack pinned to P and holding P's field probe ($(jq -c '{plugin, probe}' "$R/.conveyor/project.json")), did not run on P: cap $(jq .cap "$ST/control.json"); it printed: $out"
 }
+# Bug: the guard ran only for an install (OWN), so the plugin copy, in no git checkout, that /units falls back to when
+# the pinned install is missing (hooks/units.tsx fetchPath()) ran `snapshot` and every other command on the project's
+# state. The copy is A's code (cap to 8, so a record at cap 20 is refused) in no git checkout; no loop runs. With no commit to compare (the pack follows
+# main, no engine file) it runs here; pinned to B, not installed, `snapshot` and `control` change nothing; with B
+# installed, `control cap 50` runs on B.
+t_olderplugincopy() {
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  local p=$T/$CASE/plugin out rc
+  unset CONVEYOR_CARDRUN # the case's own commands are not a card's, even when a card runs the tests
+  mkdir -p "$p" && git -C "$D" archive "$A" | tar -x -C "$p" && ! git -C "$p" rev-parse -q --verify HEAD > /dev/null 2>&1 \
+    || fail "the plugin copy of A was not made in no git checkout"
+  local x=$p/conveyor/conveyor.sh
+  loop control cap 6 > /dev/null && [ "$(jq .cap "$ST/control.json")" = 6 ] || fail "control cap 6 from this code was refused"
+  tune '.plugin = {follow: "main"}' && rm -f "$R/.git/conveyor-engine.json"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 7 2>&1) && [ "$(jq .cap "$ST/control.json")" = 7 ] \
+    || fail "conveyor.sh control cap 7 from the plugin copy, with the pack following main and no commit taken, did not run on the copy: cap $(jq .cap "$ST/control.json"); it printed: $out"
+  tune --arg c "$B" '.plugin = {commit: $c}' && rm -f "$ST/snapshot.json"
+  local refused="conveyor: this copy of Conveyor has no commit of its own, and this project runs ${B:0:7}, which is not installed; nothing changed; run /conveyor-belt:setup"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" snapshot --fresh 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "$refused" ] && [ ! -e "$ST/snapshot.json" ] \
+    || fail "conveyor.sh snapshot --fresh from the plugin copy, with the pack pinned to B and B not installed, was not refused naming B (exit $rc, snapshot.json $([ -e "$ST/snapshot.json" ] && echo written || echo absent)): $out"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 5 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "$refused" ] && [ "$(jq .cap "$ST/control.json")" = 7 ] \
+    || fail "conveyor.sh control cap 5 from the plugin copy, with the pack pinned to B and B not installed, was not refused, or changed the cap to $(jq .cap "$ST/control.json") (exit $rc): $out"
+  bash "$D/conveyor/conveyor.sh" install "$B" > /dev/null || fail "the install of B failed"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
+    || fail "conveyor.sh control cap 50 from the plugin copy, with the pack pinned to B and B installed, did not run on B: cap $(jq .cap "$ST/control.json"); it printed: $out"
+}
 # Bugs: a pack with no plugin key runs the checkout (engine_at(), foreman/lib.sh), but a command from older install A
 # ran the install the engine file a `take` of B left in .git names, or, with that file no longer read, stayed on A.
 # No loop runs. While the checkout holds no engine (a host project's), `control cap 50` from A runs on A, whose check
