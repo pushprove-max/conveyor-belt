@@ -628,9 +628,9 @@
       const rows = byPart(g, RULES.map(([k]) => k), editRow, (t) => h('h6', 'rules-group-name', t)), grp = h('section', 'rules-group');
       if (rows.length) { grp.dataset.set = g; grp.append(h('h5', 'rules-group-name', gname), ...rows); main.push(grp); }
     });
-    // The set at the press: a seat's model typed in since the last draw counts.
+    // The set at the press counts a model typed since the last draw; a save names the version opened, so a stale draft is refused.
     const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]]));
-    const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id] : [])]],
+    const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id, '--version', String(e.version)] : [])]],
       sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
     // Save is on with a name, and each seat in the preset with a CLI has its model: set as it is typed, with no redraw.

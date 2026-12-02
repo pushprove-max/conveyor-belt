@@ -299,7 +299,9 @@ test('Presets: Edit preset counts the rules changed, saves version 4 of version 
   assert.equal(count(), '2 rules changed', 'and Your issues start in taken out of the preset');
   assert.equal(act(ed(), 'preset-save').textContent, 'Save as version 4');
   assert.deepEqual(await sent(w, () => act(ed(), 'preset-save').click()), [{ action: 'preset', repo: 'sample',
-    args: ['save', 'Night shift', '--what', 'At night.', '--from', 'solo', '--set', '{"cap":5}', '--id', 'night-shift'] }], 'a new version of night-shift, not a new preset');
+    args: ['save', 'Night shift', '--what', 'At night.', '--from', 'solo', '--set', '{"cap":5}', '--id', 'night-shift', '--version', '3'] }],
+    // Bug --version 3 catches: with --id alone, a second tab still on version 3 saved after version 4 was stored as version 5.
+    'a new version of night-shift, not a new preset, of the version 3 opened');
   edit();
   act(ed(), 'Cards at once-up').click();
   assert.deepEqual(await sent(w, () => act(ed(), 'preset-discard').click()), [], 'Discard changes sends nothing');

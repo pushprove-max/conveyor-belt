@@ -295,26 +295,31 @@ presetsputfile() { # <presets file json>
 presetslocked() { mkdir -p "${PRESETS%/*}" || return 1; ( flock -w 60 9 || exit 1; "$@" ) 9>>"$PRESETS.lock"; }
 
 # Saves a preset of yours: a new one, its id made from <name>, or with --id a new version of yours of that id. The set
-# is --set's, else this project's rules now (presetrules()). A value that the checks refuse saves nothing. It changes
-# no project.
-presetsave() { # <name> [--id <id>] [--what <text>] [--from <id>] [--set <set json>]
-  local nm=${1:-} id='' what='' wh='' from='' fr='' set='' c
+# is --set's, else this project's rules now (presetrules()). With --version, only while the preset is at that version:
+# the draft was of it, and a save since (another Board, a shell) is not what the owner edited. A value that the checks
+# refuse saves nothing. It changes no project.
+presetsave() { # <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set json>]
+  local nm=${1:-} id='' ver='' what='' wh='' from='' fr='' set='' c
   [ $# = 0 ] || shift
-  while [ $# -ge 2 ]; do case $1 in --id) id=$2 ;; --what) what=$2 wh=1 ;; --from) from=$2 fr=1 ;; --set) set=$2 ;; *) break ;; esac; shift 2; done
+  while [ $# -ge 2 ]; do case $1 in --id) id=$2 ;; --version) ver=$2 ;; --what) what=$2 wh=1 ;; --from) from=$2 fr=1 ;; --set) set=$2 ;; *) break ;; esac; shift 2; done
   [ $# = 0 ] && [[ $nm =~ ^[^[:cntrl:]]{1,80}$ ]] && [ "${#what}" -le 400 ] && [[ $what != *[[:cntrl:]]* ]] \
-    || { echo "usage: conveyor.sh preset save <name, 1 to 80 characters> [--id <id>] [--what <text>] [--from <id>] [--set <set json>]" >&2; return 2; }
+    && { [ -z "$ver" ] || { [ -n "$id" ] && [[ $ver =~ ^[1-9][0-9]{0,8}$ ]]; }; } \
+    || { echo "usage: conveyor.sh preset save <name, 1 to 80 characters> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set json>]" >&2; return 2; }
   [ -n "$set" ] || { c=$(ctl) && set=$(presetrules "$c"); } || return 1
   c=$(presetcheck "$set") || { echo "conveyor: preset save: --set is not a set of rules (a JSON object); nothing saved" >&2; return 2; }
   jq -e '.skipped == []' <<<"$c" >/dev/null || { echo "conveyor: preset save: $(jq -r '.skipped | map("\(.key): \(.why)") | join("; ")' <<<"$c"); nothing saved" >&2; return 2; }
-  presetslocked presetsave_ "$nm" "$id" "$what" "$wh" "$from" "$fr" "$(jq -c .set <<<"$c")"
+  presetslocked presetsave_ "$nm" "$id" "$what" "$wh" "$from" "$fr" "$(jq -c .set <<<"$c")" "$ver"
 }
-presetsave_() { # <name> <id> <what> <what given> <from> <from given> <set>
-  local f b p
+presetsave_() { # <name> <id> <what> <what given> <from> <from given> <set> [<version the draft was of>]
+  local f b p v
   f=$(presetsfile) || return 1
   b=$(jq -c '[.presets[].id]' "$PRESETS0") || return 1
   if [ -n "$2" ]; then
     ! jq -e --arg i "$2" 'index([$i])' <<<"$b" >/dev/null || { echo "conveyor: $2 is a built-in preset, which cannot be edited: duplicate it (preset save <name> --from $2); nothing saved" >&2; return 2; }
     jq -e --arg i "$2" 'any(.presets[]; .id == $i)' <<<"$f" >/dev/null || { echo "conveyor: there is no preset of yours $2; nothing saved" >&2; return 1; }
+    v=$(jq -r --arg i "$2" 'first(.presets[] | select(.id == $i)) | .version // 0' <<<"$f") || return 1
+    [ -z "${8:-}" ] || [ "$v" = "$8" ] \
+      || { echo "conveyor: preset $2 is at version $v now, not the version $8 that was edited: open it again; nothing saved" >&2; return 2; }
   fi
   p=$(jq -c --argjson b "$b" --arg n "$1" --arg i "$2" --arg w "$3" --arg wg "$4" --arg fr "$5" --arg fg "$6" --argjson s "$7" --argjson k "$PRESETVERSIONS" '
     ($n | ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | .[:50] | rtrimstr("-") | if . == "" then "preset" else . end) as $slug
