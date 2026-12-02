@@ -361,8 +361,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         newest the snapshot keeps: dashboard.sh --history's JSON, which reads the host again only when the ledger
         changed. Its kept copy, while that script would print it, is served from the file with no process
         (kept_history). One build at a time per served folder: a second ask waits for it and gets the copy it kept.
-        The ETag is that of the key and the copy, and an If-None-Match that names it is a 304. The page asks for it
-        while one of those panels is shown. 502 with the reason when it gives none."""
+        The ETag is that of the key and the copy, and an If-None-Match that names it is a 304; one that names a copy
+        sent lately gets only the patch from it (history_reply). The page asks for it while one of those panels is
+        shown. 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the history')
         kept = kept_history(self.directory)
@@ -389,6 +390,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             self.send_response(304)
             self.end_headers()
             return
+        body = globals()['history_reply'](self.directory, body, self.tag, self.headers.get('If-None-Match'))  # the history part's, run in this namespace
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))

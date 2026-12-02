@@ -176,3 +176,59 @@ test("Landed and Cost leave out a history of another day", async () => {
   assert.ok(!rows(w, 'landed').includes('Yesterday'));
   assert.ok(!rows(w, 'cost').includes('Yesterday'));
 });
+
+// Bug (#2626): each minute's read after a card landed fetched the whole history again (tens of MB), as its ETag had
+// changed. Now the server answers a read that names a copy it sent with only the patch from it, and the page lays the
+// patch into the copy it holds: the panels show the older entries the patch left as they were and the new one.
+test('a history patch after a card lands is laid into the copy held, and the panels show the whole window', async () => {
+  const w = boot();
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
+  const h = clone(full().panels);
+  h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
+  w.historyBody = { updatedAt: iso(T0), panels: h };
+  w.historyTag = '"k1"';
+  deliver(w, full());
+  await settle(); await settle();
+  const n = h.landed.data.cards.length;
+  const card = { ...h.landed.data.cards[0], card: 'c1-3', title: 'Landed since', time: iso(T0 - 8000000) };
+  w.historyTag = '"k2"';
+  w.historyBody = { base: '"k1"', updatedAt: iso(T0 + 60000), patch: { o: { landed: { o: { data: { o: { cards: { a: [n, 0, [card]] } }, x: [] } }, x: [] } }, x: [] } };
+  w.clock += 60000;
+  later(w);
+  await settle(); await settle();
+  assert.deepEqual(w.historyIfNoneMatch, [null, '"k1"'], 'the read names the copy the page holds');
+  assert.deepEqual(rows(w, 'landed'), ['Landed one', 'Fixed before', 'Landed since', 'Older card'], 'the copy held, with the patch laid in (newest first)');
+  w.clock += 60000;
+  later(w);
+  await settle(); await settle();
+  assert.equal(w.historyIfNoneMatch[2], '"k2"', 'the next read names the patched copy');
+});
+
+// Bug (#2626): a patch the page cannot lay in (of a copy it does not hold, or of a form it does not know) must not
+// change the panels, and the page must not keep naming its copy, or it would never get the history again.
+test('a history patch of another copy, or of an unknown form, is dropped and the next read asks for the whole history', async () => {
+  const w = boot();
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
+  const h = clone(full().panels);
+  h.landed.data.cards.push({ ...h.landed.data.cards[0], card: 'c1-2', title: 'Older card', time: iso(T0 - 9000000) });
+  w.historyBody = { updatedAt: iso(T0), panels: h };
+  w.historyTag = '"k1"';
+  deliver(w, full());
+  await settle(); await settle();
+  const before = panel(w, 'landed').dataset.renders;
+  for (const [base, patch] of [['"k0"', { v: {} }], ['"k1"', { o: { landed: { q: 1 } }, x: [] }]]) {
+    w.historyTag = '"k2"';
+    w.historyBody = { base, updatedAt: iso(T0 + 60000), patch };
+    w.clock += 60000;
+    later(w);
+    await settle(); await settle();
+    assert.equal(panel(w, 'landed').dataset.renders, before, `the patch ${JSON.stringify(patch)} of ${base} draws nothing`);
+    assert.ok(rows(w, 'landed').includes('Older card'), 'the copy held stays');
+    w.historyTag = '"k1"';
+    w.historyBody = { updatedAt: iso(T0), panels: h };
+    w.clock += 60000;
+    later(w);
+    await settle(); await settle();  // the whole copy again, as the page asked with no If-None-Match: equal, it draws nothing
+  }
+  assert.deepEqual(w.historyIfNoneMatch, [null, '"k1"', null, '"k1"', null], 'after each dropped patch, a read with no If-None-Match');
+});

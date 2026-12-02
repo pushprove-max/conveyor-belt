@@ -3045,7 +3045,8 @@ server for it (`GET /history`) at most once a minute while one of them is shown 
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger
 changed: when a project's `historySum` or day changes. A dismiss or an issue filed from the Board makes the next ask
 read it again too, with or without the live feed. Without the live feed, the page server keeps its copy for a minute. When the history did not change, the page server answers "not modified" and the panels stay as they
-are. The Foreman's watcher asks for it when an issue it awaits is in neither `pushedCards` nor
+are. When it changed since a copy the page server sent lately (one of its last 3), the page gets only what changed
+and adds it to the copy it has. The Foreman's watcher asks for it when an issue it awaits is in neither `pushedCards` nor
 `metrics.cards` of the snapshot, so a push past the cut still wakes it.
 The snapshot's tests part keeps the newest 5 runs and test edits of each test file. `conveyor.sh history test <file>`
 prints the older ones of one file. The Board's Tests page asks the page server for them (`GET /older`) when you open

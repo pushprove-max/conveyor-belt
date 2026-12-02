@@ -149,6 +149,34 @@ class Basics(Case):
             self.assertEqual(r.status, 502, f'history_failure_is_a_502_with_why: {r!r}')
             self.assertIn('no history: this checkout has no conveyor/host.json', r.text)
 
+    def test_history_patch(self):
+        # Bug (#2626): a read each minute after a card landed got the whole history again (tens of MB), as its ETag
+        # had changed. A read whose If-None-Match names a copy the server sent gets only the patch from it; one that
+        # names no such copy, or a change the patch cannot give exactly (1 to true), gets the whole copy.
+        _, jar = dh.login(trust=True, label='main-test')
+        path = os.path.join(OUT, 'cache', 'history.json')
+        cards = [{'card': f'c1-{i}', 'title': f'Card {i}', 'ok': 1} for i in range(40)]
+
+        def serve(cards, since=None):
+            dh.write(path, json.dumps({'updatedAt': '2026-11-10T12:00:00Z', 'panels': {'landed': {'error': None, 'data': {'cards': cards}}}}))
+            r = dh.get('/history', jar, headers=[('If-None-Match', since)] if since else ())
+            self.assertEqual(r.status, 200, f'GET /history with If-None-Match {since}: {r!r}')
+            return r.json(), r.headers['ETag']
+
+        with mock.patch.dict(os.environ, CONVEYOR_DASHBOARD_DIR=OUT):
+            whole, k1 = serve(cards)
+            self.assertEqual(whole['panels']['landed']['data']['cards'], cards, 'history_first_read_is_whole')
+            new = {'card': 'c1-40', 'title': 'Card 40', 'ok': 1}
+            got, k2 = serve([new] + cards, k1)
+            self.assertEqual(got, {'base': k1, 'updatedAt': '2026-11-10T12:00:00Z', 'patch': {'o': {'landed': {
+                'o': {'data': {'o': {'cards': {'a': [0, 40, [new]]}}, 'x': []}}, 'x': []}}, 'x': []}},
+                f'history_patch_after_a_card_lands: If-None-Match {k1}')
+            got, _ = serve([new] + cards, '"not-sent"')
+            self.assertEqual(len(got['panels']['landed']['data']['cards']), 41, 'history_whole_for_a_copy_not_sent: If-None-Match "not-sent"')
+            got, _ = serve([dict(new, ok=True)] + cards, k2)
+            self.assertIs(got['panels']['landed']['data']['cards'][0]['ok'], True, f'history_whole_when_1_becomes_true: If-None-Match {k2}')
+            os.remove(path)
+
     def test_login_page(self):
         # The login page is the Board's: its stylesheet and icon, its title, and no host project's name. A browser with
         # no login loads those files and the page's script, and nothing else.

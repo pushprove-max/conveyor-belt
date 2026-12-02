@@ -104,15 +104,17 @@
   // A panel with older(live, history) is drawn from its live part with the older entries laid in from the history:
   // the page server's GET /history, the same part built from every entry. It is asked for when such a panel is drawn
   // and shown (on the tab in view, not hidden, not collapsed), at most once every HISTORY_MS, with the ETag of the
-  // last one in If-None-Match: the server's 304, the history unchanged, changes nothing. Each such panel is drawn again
-  // only when a history that differs from the last one has come (an equal one draws nothing). Until one has come, or
-  // when it does not read, the live part is drawn alone. The history changes where the live part does not (an older
-  // declined line filed), and the feed never draws again a part that does not change: so each read, whether it came or
-  // failed, sets a timer that HISTORY_MS later reads it again while such a panel is shown and the page is shown; and
+  // last one in If-None-Match: the server's 304, the history unchanged, changes nothing; when the server sent that copy
+  // lately, it answers with only the patch from it ({base, patch}: dashboard_server_history.py), so a read after a card
+  // lands does not fetch the whole archive again. The page keeps one parsed copy (hist), which a patch builds the next
+  // from. Each such panel is drawn again only when a history that differs from the last one has come (an equal one
+  // draws nothing). Until one has come, or when it does not read, the live part is drawn alone. The history changes
+  // where the live part does not (an older declined line filed), and the feed never draws again a part that does not
+  // change: so each read, whether it came or failed, sets a timer that HISTORY_MS later reads it again while such a panel is shown and the page is shown; and
   // such a panel drawn when the last read is HISTORY_MS old (the tab or the page shown again after the timer found
   // those panels hidden, or one expanded again) reads it again too.
   const HISTORY_MS = 60000;
-  let hist = null, histText = null, histTag = null, histAt = null, histVer = 0, histTimer = null;
+  let hist = null, histTag = null, histAt = null, histVer = 0, histTimer = null;
   const histCan = () => /^https?:$/.test(window.location.protocol) && typeof window.fetch === 'function';
   const histDue = () => histCan() && (histAt === null || now() - histAt >= HISTORY_MS);
   const olderShown = () => Boolean(app.last) && Array.from(panels).some(([id, p]) => typeof p.mod.older === 'function' && tabOf(id) === app.tab
@@ -131,17 +133,57 @@
       tag = r.headers.get('ETag');
       return r.json();
     }).then((x) => {
-      if (!x || typeof x !== 'object' || !x.panels || typeof x.panels !== 'object') return;
+      if (!x || typeof x !== 'object') return;
+      let next;
+      if (Object.prototype.hasOwnProperty.call(x, 'patch')) {
+        if (tag && tag === histTag) return;  // a second read in flight at once: the first one's patch already built it
+        // A patch of a copy this page no longer holds, or one it cannot read: dropped, and the next read asks for the
+        // whole history (no If-None-Match).
+        next = hist && x.base === histTag ? (x.patch === null ? hist : patched(hist, x.patch)) : undefined;
+        if (next === undefined) { histTag = null; return; }
+      } else if (x.panels && typeof x.panels === 'object' && !Array.isArray(x.panels)) {
+        next = hist && sameJson(hist, x.panels) ? hist : x.panels;
+      } else return;
       histTag = tag;
-      const text = JSON.stringify(x.panels);
-      if (text === histText) return;
-      histText = text;
-      hist = x.panels;
+      if (next === hist) return;
+      hist = next;
       histVer += 1;
       // A page not shown draws it when shown again (shownAgain()), as the panels' history version changed. While the
       // page scrolls, it is drawn when the scroll ends (parts/app-hold.js).
       if (!doc.hidden) app.hold('history', drawOlder);
     }, () => {});
+  }
+  const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  // patched(old, node): old with a patch node of GET /history laid in (its forms: dashboard_server_history.py), as new
+  // objects and arrays that share the parts it leaves; old is not changed. undefined for a node of any other form, or
+  // one that does not fit old.
+  function patched(old, node) {
+    if (!isObj(node)) return undefined;
+    const keys = Object.keys(node).sort().join();
+    if (keys === 'v') return node.v;
+    if (keys === 'o,x' && isObj(old) && isObj(node.o) && Array.isArray(node.x)) {
+      const out = {}, put = (k, v) => Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
+      Object.keys(old).forEach((k) => { if (!node.x.includes(k)) put(k, old[k]); });
+      for (const k of Object.keys(node.o)) {
+        const v = patched(Object.prototype.hasOwnProperty.call(old, k) ? old[k] : undefined, node.o[k]);
+        if (v === undefined) return undefined;
+        put(k, v);
+      }
+      return out;
+    }
+    const a = node.a;
+    if (keys === 'a' && Array.isArray(old) && Array.isArray(a) && a.length === 3 && Number.isInteger(a[0]) && Number.isInteger(a[1])
+      && a[0] >= 0 && a[1] >= 0 && a[0] + a[1] <= old.length && Array.isArray(a[2])) return old.slice(0, a[0]).concat(a[2], old.slice(old.length - a[1]));
+    return undefined;
+  }
+  // sameJson(a, b): whether two values read from JSON are the same, key order too, as their JSON texts would be: a
+  // whole history equal to the one held draws nothing, with no second copy of it kept as text.
+  function sameJson(a, b) {
+    if (a === b) return true;
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+    if (!isObj(a) || !isObj(b)) return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && sameJson(a[k], b[k]));
   }
   function withOlder(mod, live) {
     if (typeof mod.older !== 'function') return live;
