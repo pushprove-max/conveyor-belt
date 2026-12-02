@@ -105,6 +105,18 @@ t_mainredfitmovedjoin() {
     && [[ $r != *'no longer red'* ]] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] && [[ $out != *NOLAND* ]] \
     || fail "settle() of fix card cfix (both cases passed on main, then d.test joined its entry and a landing moved main before the close) closed it, blocked it without saying main moved and naming d.test, or said main is no longer red: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }
+# Bug it catches: main moved while the cases ran and a push block joined the card's entry too, and the blocked reason
+# said main is no longer red: redclosed() put no moved text before its push-block reason, so rednochange() took the
+# earlier passes as current. The real pushred() adds a typecheck-web block to the entry after redproof()'s runs. The
+# card is blocked, its reason saying main moved and naming the push block, never that main is no longer red.
+t_mainredfitmovedpush() {
+  fitmoved 'pushred "$(jq -r .reds[0].sha "$MAINRED")" typecheck-web c1 1 > /dev/null 2>&1;'
+  local r; r=$(st 'select(.card == "cfix" and .step == "blocked") | .reason')
+  [[ $r == *'Its cases ran on main before it moved: `a.test: one`, `c.test` pass on main'"'"'s code at '*'The card was not closed: main moved from '*'a push block joined its entry'* ]] \
+    && [[ $r != *'no longer red'* ]] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] && [[ $out != *NOLAND* ]] \
+    && [ "$(jq -r '.reds[0].push.check' "$ST/mainred.json")" = typecheck-web ] \
+    || fail "settle() of fix card cfix (both cases passed on main, then a push block of typecheck-web joined its entry and a landing moved main before the close) closed it, blocked it without saying main moved and naming the push block, said main is no longer red, or the entry lost the block: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,) $(cat "$ST/mainred.json")"
+}
 
 # Bug it catches: a card with a GitHub issue went to the main-red check (it is not a main-red fix card) and closed, or
 # its reason changed. It blocks with today's reason, though main's ok.txt passes every case.
