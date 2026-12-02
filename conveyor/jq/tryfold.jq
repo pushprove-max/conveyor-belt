@@ -45,3 +45,8 @@ def otherwhy($p; $who): (($p | ranby) - ranby) as $e
 def took($p): .usage = $p.usage | ($p | split) as $s | if .stats == null and $s == {} then . else .stats = ((.stats // {}) | del(.byModel, .models)) + $s end;
 # keepfirst($p): the cacheFirst of the earlier try $p, when it has one: a resumed try starts from the first try's context, so its own first answer says less.
 def keepfirst($p): if ($p.cacheFirst | type) == "object" then .cacheFirst = $p.cacheFirst else . end;
+# addmisses($p): the misses of the earlier try $p (cachemisses(), lib/claudelast.sh) added to this try's, by cause, when
+# it has some: each try counts only its own answers, so the step's misses are the sum.
+def addmisses($p): if ($p.misses | type) == "object" then .misses as $m
+  | .misses = reduce ("prefix", "tool", "wait") as $k ({}; .[$k] = {n: (($m[$k].n // 0) + ($p.misses[$k].n // 0)), tokens: (($m[$k].tokens // 0) + ($p.misses[$k].tokens // 0))})
+  else . end;

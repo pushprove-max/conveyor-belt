@@ -598,6 +598,12 @@ session, and its line shows `resumeLost: true`. A continued fix that stops makin
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
 
+The line of a Claude build, fix or rebase in the card's steps shows `misses`: the requests of its sessions that wrote
+its prompt to the cache again, by cause, each with a count (`n`) and the tokens written again (`tokens`). The cause is
+`tool` when a tool call ran for the cache time or longer, `wait` when the session waited that long with no tool call,
+and `prefix` when the start of the prompt changed within the cache time. The cache time is `CLAUDE_CODE_PROMPT_CACHE_TTL` in the card
+settings. A step on Codex or OpenCode, or a step with no Claude transcript, has no `misses`.
+
 ### When the fix loop ends
 
 After a `NO-GO`, a fix session fixes the findings, and the card goes to its next review. Every fix session, whether it

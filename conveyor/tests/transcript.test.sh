@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: a Claude build whose output holds no token usage.
+# Engine cases: a Claude build whose output holds no token usage, and a Claude step's prompt-cache misses read from
+# its transcript.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -109,4 +110,102 @@ t_transcriptstopnone() {
   stoprun
   [ "$(st 'select(.step == "build") | [.result, has("usage")]' | jq -c .)" = '["stopped",false]' ] || fail "the stopped build's line: $(st 'select(.step == "build")')"
   grep -q "\"session_id\":\"$TSID\"" "$ST/kept/c1-7/c1-7.build.out" || fail "the stopped build's output was not kept beside the card's kept work: $(ls -R "$ST/kept" 2>&1)"
+}
+
+# A step's prompt-cache misses (cachemisses(), lib/claudelast.sh), called directly. msev: the transcript lines of
+# session TSID made of <event>s, each `<id> <time> <cache read> <cache write> [tool]` for an answer (tool: it calls a
+# tool) or `user <time> [tool]` (tool: a tool result, else a text). msfix: card c7's worktree, and those lines as the
+# transcript in the account folder $T/$CASE/acct. mscall: the output of the step names TSID and the answers <ids>, it
+# ran under the cache time <ttl> (the card settings'), and $T/$CASE/run.out holds what cachemisses() gives for <agent>.
+msfix() { # [event...]
+  local w=$T/$CASE/cards/c7 d
+  setup '[]'; mkdir -p "$w"; d=$T/$CASE/acct/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$d"
+  msev "$@" > "$d/$TSID.jsonl" || fail "the transcript fixture"
+}
+msev() { # [event...]
+  printf '%s\n' "$@" | jq -cR --arg s "$TSID" 'split(" ") as $f | ("2026-12-01T" + $f[1] + ".250Z") as $ts
+    | if $f[0] == "user" then {type: "user", sessionId: $s, timestamp: $ts, message: {role: "user",
+        content: [if $f[2] == "tool" then {type: "tool_result", tool_use_id: "t1", content: "ok"} else {type: "text", text: "a background run ended"} end]}}
+      else {type: "assistant", sessionId: $s, timestamp: $ts, message: {id: $f[0], model: "claude-opus-5-5",
+        content: [if $f[4] == "tool" then {type: "tool_use", id: "t1", name: "Bash", input: {}} else {type: "text", text: "ok"} end],
+        usage: {input_tokens: 2, cache_read_input_tokens: ($f[2] | tonumber), cache_creation_input_tokens: ($f[3] | tonumber), output_tokens: 10}}} end'
+}
+mscall() { # <agent> <ttl> [id...]
+  local a=$1 w=$T/$CASE/cards/c7; jq -cn --arg t "$2" '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: $t}}' > "$T/$CASE/settings.json"; shift 2
+  { echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$TSID\"}"; for i in "$@"; do jq -cn --arg i "$i" '{type: "assistant", message: {id: $i}}'; done; } > "$w.out"
+  fx_in "CARD_SETTINGS=$T/$CASE/settings.json; cachemisses '{\"model\":\"m\"}' '$w.out' '$w' '$T/$CASE/acct' '$a'"
+  [ "$RC" = 0 ] || fail "cachemisses() for $a exited $RC: $(cat "$T/$CASE/run.out")"
+}
+MSNONE='{"n":0,"tokens":0}'
+# D1. Bug it catches: a request that wrote its whole prompt again after a 6-minute tool call, past the 5m cache
+# time, was not recorded: the step's line had no misses, or counted it under another cause or with other tokens.
+t_missestool() {
+  msfix 'a1 10:00:00 0 1000 tool' 'user 10:06:00 tool' 'a2 10:06:02 0 1200' 'a2 10:06:03 0 1200'
+  mscall claude 5m a1 a2
+  [ "$(jq -cS .misses "$T/$CASE/run.out")" = "{\"prefix\":$MSNONE,\"tool\":{\"n\":1,\"tokens\":1200},\"wait\":$MSNONE}" ] \
+    || fail "a 6-minute tool call (transcript a1 at 10:00:00 with a tool call, its result at 10:06:00, a2 at 10:06:02) under 5m gave: $(cat "$T/$CASE/run.out")"
+}
+# D2. Bug it catches: a prompt start that changed 1 minute after the request before was not counted as prefix, or a
+# 6-minute gap with no tool result in it was not counted as wait; or a miss of an earlier step of the same session (a1,
+# a wait miss 10 minutes after a0, neither of which the output names) was counted on this step's line, or a hit (a4)
+# was counted at all.
+t_missesprefixwait() {
+  msfix 'a0 09:50:00 0 900' 'a1 10:00:00 0 1000' 'a2 10:01:00 500 700' 'user 10:07:00' 'a3 10:07:00 0 1300' 'a4 10:07:30 1300 50'
+  mscall claude 5m a2 a3 a4
+  [ "$(jq -cS .misses "$T/$CASE/run.out")" = "{\"prefix\":{\"n\":1,\"tokens\":700},\"tool\":$MSNONE,\"wait\":{\"n\":1,\"tokens\":1300}}" ] \
+    || fail "a2 (cache read 500 of 1000, 1 minute after a1) and a3 (6 minutes after a2, a user text between) under 5m gave: $(cat "$T/$CASE/run.out")"
+}
+# D3. Bug it catches: a misses field on the line of a Codex or OpenCode step, of a step with no transcript or whose
+# output names no answer, or of one whose cache time cannot be read, all of which cachemisses() must leave as they are.
+t_missesnone() {
+  msfix 'a1 10:00:00 0 1000 tool' 'user 10:06:00 tool' 'a2 10:06:02 0 1200'
+  local a; for a in codex opencode; do
+    mscall "$a" 5m a1 a2; [ "$(cat "$T/$CASE/run.out")" = '{"model":"m"}' ] || fail "a $a step got: $(cat "$T/$CASE/run.out")"
+  done
+  mscall claude 5m; [ "$(cat "$T/$CASE/run.out")" = '{"model":"m"}' ] || fail "a step whose output names no answer got: $(cat "$T/$CASE/run.out")"
+  mscall claude forever a1 a2; [ "$(cat "$T/$CASE/run.out")" = '{"model":"m"}' ] || fail "a step with cache time 'forever' got: $(cat "$T/$CASE/run.out")"
+  rm -f "$T/$CASE/acct/projects/"*/"$TSID.jsonl"
+  mscall claude 5m a1 a2; [ "$(cat "$T/$CASE/run.out")" = '{"model":"m"}' ] || fail "a step with no transcript got: $(cat "$T/$CASE/run.out")"
+}
+# Bugs it catches: a build step's fields, as session() gives them to the card's build line, had no misses (session1()
+# did not call cachemisses()), or only the last try's: the model API refused the first try after a tool miss (a1, its
+# output is replaced by the next try's), and the resumed try then missed after a wait (a2). The step has both.
+t_missesretried() {
+  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  msev 'a0 10:00:00 0 1000 tool' 'user 10:06:00 tool' 'a1 10:06:02 0 1200' > "$STUB/ms1" && msev 'a2 10:20:00 0 1300' > "$STUB/ms2" || fail "the transcript fixtures"
+  jq -cn '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"}}' > "$T/$CASE/settings.json"
+  # Each try adds its part to the session's transcript and prints its answer: the first is refused, the second succeeds.
+  cat > "$STUB/build" <<EOF
+d=\${CLAUDE_CONFIG_DIR:-\$HOME/.claude}/projects/\$(pwd -P | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "\$d"; n=\$(cat "\$STUB/tries" 2>/dev/null || echo 1)
+echo \$((n + 1)) > "\$STUB/tries"; cat "\$STUB/ms\$n" >> "\$d/$TSID.jsonl"
+echo '{"type":"system","subtype":"init","session_id":"$TSID"}'
+jq -cn --arg i "a\$n" '{type: "assistant", session_id: "$TSID", message: {id: \$i, model: "claude-opus-5-5", content: [{type: "text", text: "ok"}]}}'
+u='"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}'
+[ "\$n" != 1 ] || { echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"Failed to authenticate. API Error: 403 Attention Required! | Cloudflare\",\$u}"; exit 1; }
+echo two >> a.txt; echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"$TSID\",\"result\":\"done\",\$u}"; exit 0
+EOF
+  fx_in "export HOME=$T/$CASE/home CARD_SETTINGS=$T/$CASE/settings.json; session \"\$FXWT\" 'Build the issue.' > '$STUB/fields'; echo \"rc=\$?\""
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] && [ "$(cat "$STUB/tries")" = 3 ] || fail "the build did not run twice and succeed: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -cS .misses "$STUB/fields")" = "{\"prefix\":$MSNONE,\"tool\":{\"n\":1,\"tokens\":1200},\"wait\":{\"n\":1,\"tokens\":1300}}" ] \
+    || fail "a build refused after a tool miss (a1) and resumed to a wait miss (a2), under 5m, gave: $(cat "$STUB/fields")"
+}
+# Bug it catches: a stalled try's misses, or those of a session that asked the owner, were left off the step's line
+# when BOTHTRIES (lib/review.sh) folded that try into the next; or a fold of tries with no misses made one up.
+t_missesfold() {
+  setup '[]'; local o='{"n":1,"tokens":5}' z='{"n":0,"tokens":0}'
+  fx_in "jq -cS --argjson f '{\"reason\":\"r\",\"spent\":{\"misses\":{\"tool\":$o,\"wait\":$z,\"prefix\":$z}}}' \"\$BOTHTRIES | .misses\" <<<'{\"misses\":{\"tool\":$o,\"wait\":$o,\"prefix\":$z}}'
+    jq -cS --argjson f '{\"reason\":\"r\",\"spent\":{\"misses\":{\"tool\":$o,\"wait\":$z,\"prefix\":$z}}}' \"\$BOTHTRIES | .misses\" <<<'{}'
+    jq -cS --argjson f '{\"reason\":\"r\",\"spent\":{}}' \"\$BOTHTRIES | has(\\\"misses\\\")\" <<<'{}'"
+  [ "$(cat "$T/$CASE/run.out")" = "{\"prefix\":$z,\"tool\":{\"n\":2,\"tokens\":10},\"wait\":$o}
+{\"prefix\":$z,\"tool\":$o,\"wait\":$z}
+false" ] || fail "BOTHTRIES of a first try with a tool miss into a try with a tool and a wait miss, into one with none, and of two with none, gave: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the record check (jq/check.jq) did not know misses, so a Claude step's line that held it was set
+# aside and the step was gone from the card's records. A whole misses passes; a cause missing, a cause with no tokens,
+# a text count or one that is not an object is refused.
+t_missescheck() {
+  local b='{"card":"c1","issue":1,"reason":"","result":"ok","sha":"","step":"build","time":"2026-11-01T00:00:00Z","tokens":{"claude":1,"codex":0}' o='{"n":1,"tokens":5}' bad
+  bad=$(printf '%s\n' "$b,\"misses\":{\"tool\":$o,\"wait\":$o,\"prefix\":$o}}" "$b,\"misses\":{\"tool\":$o,\"wait\":$o}}" "$b,\"misses\":{\"tool\":{\"n\":1},\"wait\":$o,\"prefix\":$o}}" \
+    "$b,\"misses\":{\"tool\":{\"n\":\"1\",\"tokens\":5},\"wait\":$o,\"prefix\":$o}}" "$b,\"misses\":[]}" | jq -Rrn -f "$SRC/jq/check.jq") || fail "the record check did not run"
+  [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 5 ' ] || fail "the check does not pass a whole misses (line 1) and refuse lines 2 to 5; it refused: $bad"
 }

@@ -52,6 +52,22 @@ claudeprojdir() { # <worktree> [account folder, "" for the default login]
   p=$(cd "$1" 2>/dev/null && pwd -P) || { p=$(cd "${1%/*}" 2>/dev/null && pwd -P) && p=$p/${1##*/}; } || return 1
   printf '%s/projects/%s\n' "${2:-$HOME/.claude}" "$(sed 's/[^A-Za-z0-9]/-/g' <<<"$p")"
 }
+# A Claude try's fields with misses: its prompt-cache misses by cause (jq/misses.jq), read from the transcript of the
+# session its output names (claudeprojdir(), <session id>.jsonl), counting the answers that output names (session1()
+# calls it for each try, before the next try replaces the output; addmisses() in jq/tryfold.jq adds the tries), under
+# the cache time the step ran with (cacheenv(): the card settings' CLAUDE_CODE_PROMPT_CACHE_TTL, else the
+# environment's; only <n>m or <n>h is read). The fields are left as they are for a step on another agent (a Codex or
+# OpenCode miss has no write price), and when the output names no session or no answer, the transcript is missing or
+# names none of those answers, or the cache time is unset or of another form (session1(), lib/session.sh).
+cachemisses() { # <the step's fields> <output file> <worktree> <account folder, "" for the default login> <agent>
+  local id t ttl ids m
+  [ "$5" = claude ] && id=$(jq -rRn "$SESSID" "$2" 2>/dev/null) && [ -n "$id" ] && t=$(claudeprojdir "$3" "$4") && t=$t/$id.jsonl && [ -s "$t" ] \
+    && ttl=$(cacheenv && printf '%s' "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}") && [[ $ttl =~ ^([1-9][0-9]{0,3})([mh])$ ]] || { printf '%s\n' "$1"; return 0; }
+  ttl=$((BASH_REMATCH[1] * 60)); [ "${BASH_REMATCH[2]}" = m ] || ttl=$((ttl * 60))
+  ids=$(jq -cRn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.id? | strings] | unique' "$2" 2>/dev/null) \
+    && m=$(jq -cRn --argjson ttl "$ttl" --argjson ids "$ids" -f "$HERE/jq/misses.jq" "$t" 2>/dev/null) && [ -n "$m" ] \
+    && jq -ce --argjson m "$m" '. + {misses: $m}' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
+}
 # The account folder a card's Claude sessions ran on: the one its worktree line names (acctenv(), lib/paths.sh), ""
 # for the default login (a card with no worktree line too). Fails for an account the host file does not list.
 cardacctdir() { # <card>
