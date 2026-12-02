@@ -284,6 +284,17 @@ t_privssh() {
   out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:5: email" "$f:6: email" "$f:7: email" "$f:8: email")" ] || fail "hits: $out"
 }
 
+# Bug (#2581): the 1.20.0 release was refused on a Dependabot commit's Signed-off-by line, as GitHub's fixed bot
+# sign-off address read as a person's email. That address, in any case and before a colon (lines 1 to 3), is not a
+# hit; another user at github.com (4), a longer name that ends in it (5) and a real address beside it (6) still are.
+t_privbotsignoff() {
+  local c=$SRC/privacy/check.sh f=$T/$CASE/f out; mkdir -p "$T/$CASE"
+  printf '%s\n' "Signed-off-by: dependabot[bot] <support${AT}github.com>" "Signed-off-by: x <Support${AT}GitHub.com>" \
+    "support${AT}github.com: the bot" "Signed-off-by: someone <someone${AT}github.com>" "mysupport${AT}github.com" \
+    "support${AT}github.com by someone${AT}gmail.com" > "$f"
+  out=$("$c" "$f"); [ "$out" = "$(printf '%s\n' "$f:4: email" "$f:5: email" "$f:6: email")" ] || fail "hits: $out"
+}
+
 # Bug (#275): the 1.4.0 release was refused on busy.test.sh's cgroup path /user.slice/user${AT}1000.service/app.slice,
 # a systemd instance unit name read as an email. A unit name (lines 1 to 3) is not a hit; a real address beside one on
 # its line (4) and an address at a real domain (5) still are.

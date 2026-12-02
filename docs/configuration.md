@@ -1908,7 +1908,9 @@ local files. Only the Board's signed-in users can see the Board.
 Before the engine or the Board writes to GitHub, the privacy check (`conveyor/privacy/check.sh`) reads the text. It
 looks for email addresses, home paths, access tokens and keys, and every word of your terms
 file, when you have one. An address at `example.com`, `example.org` or `example.net` and a home path of the user `dev`
-are not hits: they are names kept for examples. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
+are not hits: they are names kept for examples. `support@github.com`, the sign-off address that GitHub's bots
+write in a commit (`Signed-off-by: dependabot[bot] <support@github.com>`), is not a hit. Another user at `github.com`
+is still a hit. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
 `private` mode, a hit is only a warning and Conveyor posts the text. In `private` mode, `conveyor.sh release` does
 not check the tracked files or the commits, but a hit in the release notes still stops it. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
