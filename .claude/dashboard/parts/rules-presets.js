@@ -16,6 +16,7 @@
 //   Board's own control and an In preset box; of yours, how many rules changed and Save as version <n+1>; else saves a
 //   new preset; Discard changes saves nothing. A built-in is never
 //   edited: Duplicate to edit makes your copy.
+// - Presets on this machine, under them: each project and the preset it uses (Custom rules with none), with Change preset.
 // - A rule row whose value differs from the preset in force says what the preset has, with Put back (presetMarks).
 // A change goes through the tab's run() (its line, above the list, says what was done, with Undo); a read (an export,
 // an import) asks the host directly and changes nothing.
@@ -28,8 +29,9 @@
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
   // open in the editor ({id, name, what, from, version, set, on: the rules in it, builtin, was: the rules of the version
   // opened, for yours, else null}), or null; other: the
-  // editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed.
-  const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, other: new Set(), mark: () => {} };
+  // editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed; to: the preset
+  // chosen for each project in Presets on this machine ({repo: id}).
+  const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, other: new Set(), mark: () => {}, to: {} };
   // Each project's last change sent from this panel, in words, kept in this browser as the line Last change here is,
   // so a reload keeps the line above the list: {repo: what}. A value that does not read is dropped.
   const SENT_KEY = 'conveyor-board-presets-sent';
@@ -286,8 +288,36 @@
     list(bk.skipped).forEach((s) => left.append(h('p', 'board-from', `Skipped in ${s.id || 'a preset'}: ${s.key ? `${s.key}: ` : ''}${s.why}`)));
     left.append(...presetList(rec));
     two.append(left, picked(rec));
-    el.append(inUseLine(rec, inForce(rec)), two);
+    el.append(inUseLine(rec, inForce(rec)), two, onMachine());
     return el;
+  }
+  // Presets on this machine: each project (this one first), the preset its control record names (Custom rules with
+  // none; Not read when the snapshot has no record of it), and Change preset: the preset chosen in its menu (P.to, so a
+  // draw keeps the choice), applied as Apply does with no rule skipped, one write and one Undo for that project.
+  function onMachine() {
+    const h = S.ctx.h, sec = h('section', 'pre-machine'), tbl = h('table', 'pre-table pre-projects'), thead = h('thead'), head = h('tr'), body = h('tbody'), all = ordered();
+    ['Project', 'Preset', 'Change preset'].forEach((t) => head.append(h('th', null, t)));
+    thead.append(head); tbl.append(thead, body);
+    projects().forEach(([repo, rec]) => {
+      const tr = h('tr'), f = inForce(rec), cur = h('td'), ch = h('td', 'pre-change');
+      tr.dataset.repo = repo;
+      cur.append(!rec ? h('span', 'board-from', 'Not read') : f ? S.ctx.chip(named(f), 'info') : S.ctx.chip('Custom rules', 'quiet'));
+      if (rec && all.length) {
+        const id = all.some((p) => p.id === P.to[repo]) ? P.to[repo] : f && f.p ? f.p.id : all[0].id, sel = h('select', 'field board-select');
+        sel.dataset.act = `preset-to-${repo}`; sel.setAttribute('aria-label', `The preset for ${repo}`);
+        all.forEach((p) => { const o = h('option', null, p.name); o.value = p.id; o.selected = p.id === id; sel.append(o); });
+        sel.addEventListener('change', () => { P.to[repo] = sel.value; });
+        ch.append(sel, ' ', button('Change preset', '', `preset-change-${repo}`, `Apply the preset chosen to ${repo}`, () => {
+          const p = byId(P.to[repo] || id);
+          return p ? applyTo(p, [], repo, repo === S.d.repo ? `applied ${p.name}` : `applied ${p.name} to ${repo}`) : false;
+        }));
+      }
+      tr.append(h('td', null, repo), cur, ch);
+      body.append(tr);
+    });
+    const scroll = h('div', 'pre-tscroll'); scroll.append(tbl);
+    sec.append(h('h5', 'rules-group-name', 'Presets on this machine'), scroll);
+    return sec;
   }
   // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so), what this project
   // has, Put back with rules changed since, and the actions that start from the rules now or from nothing.

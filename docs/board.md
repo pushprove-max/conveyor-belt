@@ -1024,6 +1024,10 @@ or leaves the Board, the **Also apply to** box is clear again. **Edit** opens yo
 downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
 the projects that use the preset.
 
+**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
+with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
+applies all of that preset to that project, as **Apply** does, with its own **Undo**.
+
 In the editor, each rule has its own control and an **In preset** box. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new

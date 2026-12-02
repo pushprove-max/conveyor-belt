@@ -360,3 +360,20 @@ test('Presets: on a phone Used by wraps and is not cut, and its cell names each 
   deliver(w, d);
   assert.equal(pp(w).querySelector('tr[data-preset="saved-3"] .pre-used').title, 'Used by sample, other-app');
 });
+
+// Bug this guards (#2046): the Presets panel did not say which project of this machine uses which preset, nor let one
+// be changed from there. Each project is listed with its preset (Custom rules when its control record names none), and
+// Change preset sends the preset chosen to that project alone, as Apply does with no rule skipped.
+test('Presets: Presets on this machine lists each project with its preset, and Change preset applies the one chosen', async () => {
+  const w = open();
+  deliver(w, data());
+  const sec = () => pp(w).querySelector('.pre-machine');
+  assert.equal(sec().querySelector('.rules-group-name').textContent, 'Presets on this machine');
+  const shown = Array.from(sec().querySelectorAll('tbody tr'), (tr) => [tr.dataset.repo, tr.children[1].textContent]);
+  assert.deepEqual(shown, [['sample', 'Custom rules'], ['other-app', 'Night shift']], `each project and its preset: ${sec().textContent}`);
+  const sel = act(sec(), 'preset-to-other-app');
+  assert.equal(sel.value, 'saved-0', 'the menu starts at the preset other-app uses');
+  sel.value = 'saved-3'; sel.dispatchEvent(new w.Event('change'));
+  assert.deepEqual(await sent(w, () => act(sec(), 'preset-change-other-app').click()),
+    [{ action: 'preset', args: ['apply', 'saved-3', '--version', '1'], repo: 'other-app' }], 'Bug bash, chosen for other-app, is applied to other-app alone');
+});
