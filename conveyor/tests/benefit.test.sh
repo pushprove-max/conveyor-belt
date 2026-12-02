@@ -190,7 +190,7 @@ benefitcases() {
   benefitquotecases
   benefitclausecases
 }
-# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108).
+# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108, 129, 130, 134 and 135).
 benefitclausecases() {
   cases+=(
     103 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause.'
@@ -199,6 +199,14 @@ benefitclausecases() {
     106 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that concurrent writes can cause.'
     107 held $'Speed up the cache.\n\nNo live case known. The security check that runs daily is not affected.'
     108 free $'Fix the write order.\n\nNo live case known. Data loss on disks that the cache does not flush worsens.'
+    # Bugs, review proof inputs: an adverb after the verb of a clause with its own subject cut the risk out of the
+    # denial (129), and `prevents` there read as part of the subject, so `can recur` became the clause's verb (130).
+    129 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause today.'
+    130 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache prevents can recur.'
+    # Bugs, review proof inputs: a main verb the rule does not list after such a clause joined it, so the separate
+    # claim stayed denied (134); a guard verb that is no helping verb (`stops`) read as part of the subject (135).
+    134 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the old write order caused worsens.'
+    135 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache stops can recur.'
   )
 }
 # The cases of quotes and code spans, added to benefitcases' list.
@@ -250,6 +258,11 @@ benefitlinecases() {
     125 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
     126 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
     127 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
+    # Bug (review proof inputs): a wrapped line that starts with bold italic (131, 132) was read as a rule line, and one
+    # that reads like a label (133) as a new field, so the line break dropped the `not` and the risk released the issue.
+    131 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
+    132 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
+    133 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
     # Bug (121, a review's proof input; 122 the same gap): emphasis marks after `even` or `not` hid the word from the
     # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
     121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
