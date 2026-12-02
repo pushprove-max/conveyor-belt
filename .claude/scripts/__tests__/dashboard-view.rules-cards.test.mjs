@@ -3,7 +3,7 @@
 // queue.cards). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, settle, panel, P, CONTROL, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, panel, P, CONTROL, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -170,6 +170,12 @@ test('Queue forecast: the waiting button names the waiting list in aria-controls
   await settle();
   assert.equal(btn().getAttribute('aria-controls'), 'rules-waits');
   assert.equal(target(), true, 'open: aria-controls names the drawn list');
+  // Bug: a refresh clears the last wait while the list is open. The list goes (S.waitsOpen stays true), so a check of
+  // S.waitsOpen alone left aria-controls naming an id that was no longer in the page.
+  next(w, rules([card(1, 'Docs sweep')]));
+  await settle();
+  assert.equal(w.document.getElementById('rules-waits'), null, 'last wait cleared: the list is gone');
+  assert.equal(btn().getAttribute('aria-controls'), null, 'last wait cleared while open: no aria-controls');
   // With nothing waiting, the button is off and names no list.
   assert.equal(act(produced(shown(rules([]))), 'waits-open').getAttribute('aria-controls'), null);
 });
