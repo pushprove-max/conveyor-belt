@@ -157,9 +157,10 @@ notesshut() {
 }
 
 # #1365. Bug: a draft that passes the style check stopped the run as refused, for the owner to commit it on main and
-# press again. One card with no issue, not held (the press was the yes), now puts the draft, word for word, on main as
-# docs/releases/1.1.0.md, and the record waits on it, to start the run again (relfixes()) as it was started: prep, the
-# mode and machine of the control record then. A second press while that card is open (not picked yet) starts no second
+# press again. One card with no issue, not held (the press was the yes), now puts the draft as it is on main as
+# docs/releases/1.1.0.md (bug of #2147: its body asked for the draft word for word, so a card whose test failed on a
+# line stopped for the owner over wording; it now may change only a line a test fails on, its meaning kept), and the
+# record waits on it, to start the run again (relfixes()) as it was started: prep, the mode and machine of the control record then. A second press while that card is open (not picked yet) starts no second
 # card adding the same file and writes no new draft: a new draft would not be the text the card adds, though the run
 # names it as the card's. With the card closed, the next press drafts again and starts a new card with its draft.
 t_relnotescard() {
@@ -172,8 +173,8 @@ t_relnotescard() {
   [ -n "$id" ] && grep -qF "notes card $id started: the notes draft, from the issues and commits since v1.0.0, is $ST/release/1.1.0.md. " <<<"$out" \
     || fail "release-prep 1.1.0, its draft passing the style check, did not start one notes card and say so: $out; $(cat "$cards" 2>&1)"
   [ "$(jq -r "$nc"'[0].body' "$cards" | sed -n '/^~~~$/,/^~~~$/p' | sed '1d;$d')" = "$(cat "$ST/release/1.1.0.md")" ] \
-    && jq -e "$nc"'[0] | .held == null and .label == "Release notes" and .card == null and (.body | contains("create docs/releases/1.1.0.md"))' "$cards" > /dev/null \
-    || fail "notes card $id does not ask for the draft, word for word, as docs/releases/1.1.0.md, or is held: $(cat "$cards")"
+    && jq -e "$nc"'[0] | .held == null and .label == "Release notes" and .card == null and (.body | contains("create docs/releases/1.1.0.md") and contains("the draft as it is; change a line only where a test fails on it, keep its meaning, and never stop for the owner over wording") and (contains("word for word") | not))' "$cards" > /dev/null \
+    || fail "notes card $id does not ask for the draft as it is (a line changed only where a test fails on it, no stop for the owner over wording) as docs/releases/1.1.0.md, or is held: $(cat "$cards")"
   jq -e --arg c "$id" '.state == "waiting" and .notes == {card: $c, then: "prep", mode: null, machine: null} and (.reasons | any(startswith("notes card \($c) started")))' "$run" > /dev/null \
     || fail "release-prep 1.1.0's record does not wait on notes card $id: $(cat "$run")"
 

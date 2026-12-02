@@ -548,14 +548,14 @@ $2" >/dev/null 2>&1; then jq -cn --argjson n "$n" '{issue: $n, reused: true}'
 # refuses after its rewrite (relfix(), whose words <what the run found> holds name the check's lines) stops the run,
 # for the owner to edit: no card puts notes on main that release would refuse. Else it starts one card with no GitHub
 # issue (tcadd(), lib/testaction.sh, as a release fix card is; not held: the owner's press that started the run is the
-# yes) whose change is the draft, word for word, as that file, and the run's record waits on it (relnoteswait()).
+# yes) adding the draft as it is (a line changed only where a test fails, meaning kept), the record waiting on it.
 # Exit 1 either way: the run goes no further now.
 relnotescard() { # <version> <file> <then> <what the run found>
   local v=$1 id fence='~~~' body
   "$HERE/tools/notes-check.sh" "$2" > /dev/null 2>&1 \
     || { echo "conveyor: release-prep: $4, so the suite is not run and no status is posted: read the draft, edit it to the style, commit it as docs/releases/$v.md on $BRANCH, push it, and run release-prep $v again" >&2; return 1; }
   while grep -q "^[[:space:]]*$fence" "$2"; do fence+='~'; done # a fence no line of the draft closes
-  body="Add the release notes of $v to $BRANCH: create docs/releases/$v.md holding the text between the two $fence lines below, word for word, and change no other file. release-prep wrote this draft, which passes the release notes style check, when $BRANCH had no notes; once this card lands, release-prep $v starts again by itself and runs the whole suite.
+  body="Add the release notes of $v to $BRANCH: create docs/releases/$v.md holding the text between the two $fence lines below: the draft as it is; change a line only where a test fails on it, keep its meaning, and never stop for the owner over wording. Change no other file. release-prep wrote this draft, which passes the release notes style check, when $BRANCH had no notes; once this card lands, release-prep $v starts again by itself and runs the whole suite.
 
 $fence
 $(cat "$2")

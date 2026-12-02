@@ -35,7 +35,8 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    prints the path of the draft. If the draft still breaks a rule
    of the style, the command says so, and a note at the top of the draft lists the lines the check refuses, with
    their line numbers in the draft as saved. Delete that note when you fix the lines. The head of `main` on GitHub has no notes yet, so no suite runs.
-   A draft in the style goes to `main` as a card with no GitHub issue, which adds it as it is. The notes card runs
+   A draft in the style goes to `main` as a card with no GitHub issue, which adds it as it is. The card changes a line only
+   where a test fails on it, and keeps the meaning of that line. It does not stop to ask you about wording. The notes card runs
    while the belt is paused (`conveyor.sh control pause`), and it is the only card that does. When its first build
    fails, the paused belt tries it again once, as a running belt does. `conveyor.sh control stop`
    stops it too. The usage guard (`conveyor.sh control guard`), the free disk floor (`tunables.minFreeDiskGb` in the
