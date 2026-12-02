@@ -5,7 +5,8 @@
 # a split part landed by hand: from its branch's tip, refused when the branch is gone). `retry <issue> --usd <dollars>`
 # keeps a raised dollar limit for that issue (usdraise(), below) and gives its card back. `retry <umbrella>` of a split
 # into cards with no GitHub issue gives back each of its slices that is blocked, shut or gone from the queue
-# (umbrellaback(), lib/partwait.sh).
+# (umbrellaback(), lib/partwait.sh). A card blocked on the owner's question is given back only with a decision kept
+# since it blocked, or with `--no-decision` (ownerdecided(), below).
 . "$HERE/lib/prompts.sh" || exit 1
 # What health() reads (the test-slot pool), for the stuck cards whose own process is alive (stuckalive(), below).
 . "$HERE/lib/slots.sh" || exit 1
@@ -30,17 +31,75 @@
 . "$HERE/lib/lane.sh" || exit 1
 # --usd <dollars>: the issue's raised dollar limit, a whole number from 1 to 100000 (the range of cardusd), of an issue
 # named by its number of up to 9 digits (the keys ctlcheck(), lib/control.sh, reads: a longer one would make the control
-# record unreadable); USDRAISE holds it for again(), and FRESH the --fresh of the other form.
-USDRAISE='' FRESH=''
+# record unreadable); USDRAISE holds it for again(), FRESH the --fresh of the other form, and NODECISION its
+# --no-decision (ownerdecided(), below), each given once at most, in either order.
+USDRAISE='' FRESH='' NODECISION=''
 if [ "${3:-}" = --usd ]; then
   [ $# = 4 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] && [[ $4 =~ ^[1-9][0-9]{0,5}$ ]] && [ "$4" -le 100000 ] \
     || { echo "usage: conveyor.sh retry <issue> --usd <dollars>; the issue is its number (up to 9 digits), and the dollars a whole number from 1 to 100000; nothing changed" >&2; exit 2; }
   USDRAISE=$4
 else
-  [[ ${2:-} =~ ^([0-9]+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --fresh ]; }; } \
-    || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
-  [ $# = 2 ] || FRESH=fresh
+  argok=1; [[ ${2:-} =~ ^([0-9]+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || argok=''
+  for o in "${@:3}"; do case $o in --fresh) [ -z "$FRESH" ] || argok=''; FRESH=fresh ;; --no-decision) [ -z "$NODECISION" ] || argok=''; NODECISION=1 ;; *) argok='' ;; esac; done
+  [ -n "$argok" ] || { echo "usage: conveyor.sh retry <issue | card id> [--fresh] [--no-decision] | retry <issue> --usd <dollars>; a card id is the one of a main-red fix card, a Tests page card, a land-branch card or another card with no GitHub issue (a Foreman order, a review follow-up, a release fix card, a split part)" >&2; exit 2; }
 fi
+# A card whose last blocked line's reason (after its "<step>: ") starts with ASKSOWNER or NEEDSOWNER (lib/records.sh):
+# its session changed nothing and asks the owner, or waits for the owner's decision. Given back with no decision kept
+# since, its next card asks the same again. Prints {card, time} of that blocked line, or nothing when the last blocked
+# line of <issue | card id> is another (a card that asked through ASKFILE options, lib/decision.sh, among them) or
+# there is none; fails when the records cannot be read. A card id that has no lines and names an entry of TACARDS
+# whose card is another is read by that card, as retry() gives back that one.
+ownerblock() { # <issue | card id>
+  local l e
+  if [[ $1 =~ ^[0-9]+$ ]]; then l=$(stdb ask issue cards "$1" && endedrecs | jq -c --argjson n "$1" 'select(.issue == $n)') || return 1
+  else
+    l=$(stdb ask card "$1" && endedrecs | jq -c --arg n "$1" 'select(.card == $n)') || return 1
+    if [ -z "$l" ] && [ -e "$TACARDS" ]; then
+      e=$(tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS")" | jq -r '.card | strings') || return 1
+      [ -z "$e" ] || [ "$e" = "$1" ] || { ownerblock "$e"; return; }
+    fi
+  fi
+  jq -cs --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" '[.[] | objects | select(.step == "blocked")] | last
+    | select(. != null and (.reason | strings | (index(": ") // -2) as $i | .[$i + 2:] | startswith($a) or startswith($n))) | {card, time}' <<<"$l"
+}
+# The times of the owner's edits of <issue>'s body and of the owner's comments on it, a JSON array, as GitHub gives
+# them; fails when GitHub cannot be read. The owner is the repository's owner or a login of the pack's owners
+# (PACKOWNERS), and a comment of the OWNER association. The engine's own block comment ("**Blocked: ", blockcomment(),
+# lib/push.sh), which the same account can post, is no decision. Read before the lock: a GitHub call can take as long
+# as the network does.
+ownersaid() { # <issue>
+  local h c
+  names && h=$(relhist "$1") && c=$(timeout 60 gh issue view "$1" --json comments) || return 1
+  jq -cen --argjson h "$h" --argjson c "$c" --argjson ow "${PACKOWNERS:-[]}" --arg k "i$1" '
+    ([$h.data.repository.owner.login? | strings] + [$ow[]? | strings]) as $who
+    | [($h.data.repository[$k].userContentEdits.nodes? // [])[] | select(.editor.login? | IN($who[])) | .editedAt | strings]
+      + [($c.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
+        | select(.body | strings | startswith("**Blocked: ") | not) | .createdAt | strings]'
+}
+# Under the lock: retry of a card blocked on the owner's question (ownerblock()) goes on only with a decision kept after
+# that block: of a GitHub issue, an edit of its body or a comment of the owner since (OWNERSAID, read before the lock);
+# of a card with no GitHub issue, a decision under the DECIDEHEAD of its entry's body in TACARDS, or of its main-red
+# entry's decided in MAINRED, of a later time (decide, carddecide(), lib/testcardact.sh). With none: exit 2 and a line
+# naming the way to keep one, and --no-decision; 1 when a record cannot be read. Nothing changes then.
+ownerdecided() { # <issue | card id>
+  local b c t d
+  b=$(ownerblock "$1") || { echo "conveyor: the card records of $1 could not be read; nothing changed" >&2; return 1; }
+  [ -n "$b" ] || return 0
+  c=$(jq -r .card <<<"$b"); t=$(jq -r .time <<<"$b")
+  if [[ $1 =~ ^[0-9]+$ ]]; then
+    [ "$OWNERSAID" != unread ] || { echo "conveyor: card $c of issue #$1 waits for the owner's decision, and issue #$1 could not be read on GitHub to find one given since it blocked at $t; nothing changed: try again, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`" >&2; return 1; }
+    ! jq -e --arg t "$t" 'any(.[]; . > $t)' <<<"$OWNERSAID" >/dev/null || return 0
+    echo "conveyor: card $c of issue #$1 waits for the owner's decision, and no edit of the issue's body and no comment of the owner on it came after it blocked at $t: answer in issue #$1 (a GitHub issue takes no \`conveyor.sh decide <card> <decision>\`), then retry, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`; nothing changed" >&2
+    return 2
+  fi
+  d=$( { jq -r --arg c "$c" 'first(.reds[]? | select(.card == $c) | .decided | strings) // empty' "$MAINRED" 2>/dev/null
+    [ ! -e "$TACARDS" ] || tcentry "$c" "$(jq -c '.cards | arrays' "$TACARDS")" | jq -r '.body? | strings'; } ) \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }
+  ! jq -Rse --arg h "$DECIDEHEAD" --arg p "$DECIDEAT" --arg t "$t" 'split("\n") | index([$h]) as $i
+    | $i != null and any(.[$i:][]; startswith($p) and .[($p | length):] > $t)' <<<"$d" >/dev/null || return 0
+  echo "conveyor: card $c waits for the owner's decision, and none was kept on it after it blocked at $t: keep it with \`conveyor.sh decide $c <decision>\`, then retry, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`; nothing changed" >&2
+  return 2
+}
 # The check before a raise, which writes nothing: refused when the issue's cards have spent <dollars> or more, or when
 # what they spent is not known: then no card of it could go on. What they spent is spent()'s issue total (live and
 # given-back lines) with the lines of archived cards too: an archived card that was shut is given back by retry(), and
@@ -154,6 +213,10 @@ again() { # <issue | card id> [fresh]
     c=$(landable "$@") || { echo "conveyor: $c; nothing changed: it waits for the owner" >&2; return 1; }
   fi
   [ "$held" != true ] || [ "$RETRYBY" = owner ] || hs=1
+  # A card blocked on the owner's question goes back only with a decision kept since, or with --no-decision; --usd
+  # too, as a card its dollar limit stopped has another reason (ownerblock()). Each slice umbrellaback() gives back is
+  # checked so too. Bug: --usd, and the umbrella's retry of its slices, gave back such a card with no decision.
+  [ -n "$NODECISION" ] || ownerdecided "$1" || return
   # A raise is checked before the card is given back and kept only after (usdcheck(), usdraise(), above), all under this lock.
   [ -z "$USDRAISE" ] || usdcheck "$1" "$USDRAISE" || return 1
   # The umbrella of a split into cards with no GitHub issue gives back its slices that did not land (umbrellaback(),
@@ -211,4 +274,8 @@ if [ -n "${CONVEYOR_REVIEWRETRY:-}" ]; then RETRYBY=review-retry; elif [ -n "${C
 # writes wait on that lock, and a GitHub call can take as long as the network does. Bug: it ran under the lock.
 RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
 [ "$RETRYBY" != review-land ] || [[ ! $2 =~ ^[0-9]+$ ]] || RLDEPTH=$(fudepth "$(gh issue view "$2" --json number,title,body,labels,milestone)") || RLDEPTH=''
+# So is what the owner said on an issue whose card waits for the owner's decision (ownersaid(), ownerdecided()): unread
+# when it is not asked or cannot be read.
+OWNERSAID=unread
+[ -n "$NODECISION" ] || [[ ! $2 =~ ^[0-9]+$ ]] || [ -z "$(ownerblock "$2" 2>/dev/null)" ] || OWNERSAID=$(ownersaid "$2" 2>/dev/null) || OWNERSAID=unread
 locked again "$2" ${FRESH:+fresh}

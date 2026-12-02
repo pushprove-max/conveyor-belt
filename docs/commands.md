@@ -79,6 +79,14 @@
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. If the issue
   has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. If another
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
+  A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
+  When you answer a card's question, run `conveyor.sh decide <card> <answer>` before `retry`. For a card of a GitHub
+  issue, answer in the issue instead: edit its body, or add a comment. Without an answer kept after the card blocked,
+  `retry`, `retry --fresh` and `retry <issue> --usd` refuse the card, change nothing and exit 2. The refusal names
+  `decide` and `--no-decision`. `retry <issue | card id> --no-decision` gives the card back with no answer. `retry`
+  of a split's umbrella checks each slice in the same way: it gives back the other slices and names each slice it
+  refuses. A card whose session
+  asked with options (see `decide <card id> <option number>` below) is not checked.
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
   it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that

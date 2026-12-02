@@ -200,8 +200,9 @@ DECIDENOTES='Scope: the text above is the release notes card, as release-prep ma
 DECIDECARD='Scope: the text above is the card, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
 DECIDEONLY='a decision is kept only for a card with no GitHub issue that is blocked, shut or not picked yet'
 # A text with decision <d> of time <at> added at its end, under heading <h> and scope line <n> when it has no <h> line yet.
+# The decision's own heading is $ap (the caller's --arg ap: DECIDEAT, lib/lane.sh) and <at>.
 DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | index([$h]) then "" else "\n\n" + $h + "\n\n" + $n end)
-  + "\n\n### The owner'"'"'s decision of " + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";'
+  + "\n\n" + $ap + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";'
 carddecide() { # <card id> <decision>
   [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] && [[ -n ${2//[[:space:]]/} ]] \
     || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
@@ -239,7 +240,7 @@ carddecidered() { # <card id> <decision>, under the records' lock (carddecide())
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the main-is-red record could not be locked; nothing changed" >&2; return 1; }
   at=$(clock)
   rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
-    && jq -c --arg c "$1" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg n "$DECIDECARD" "$DECIDEJQ"'{reds: map(if .card == $c
+    && jq -c --arg c "$1" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDEJQ"'{reds: map(if .card == $c
       then .decided = ((.decided | strings) // "" | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
     || { rm -f "$MAINRED.new"; exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; nothing changed" >&2; return 1; }
   exec {lock}>&-
@@ -278,7 +279,7 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
     *) echo "conveyor: the kind of card $1 could not be read; nothing changed" >&2; return 1 ;;
   esac
   at=$(clock)
-  jq -c --arg e "$(jq -r .id <<<"$ent")" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg n "$note" "$DECIDEJQ"'{cards: map(if .id == $e
+  jq -c --arg e "$(jq -r .id <<<"$ent")" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$note" "$DECIDEJQ"'{cards: map(if .id == $e
       then .body = (.body | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing changed" >&2; return 1; }
   decidesaid "$1" "$at"

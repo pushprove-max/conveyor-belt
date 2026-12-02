@@ -309,7 +309,10 @@ question>". Neither card gets a fix session or a review. Conveyor posts the reas
 as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
 you, release the issue in **Held**. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
-click **Retry**. A main-red fix card is not blocked in this way: it runs its
+click **Retry**. Before you click it, keep your answer on the card with `conveyor.sh decide <card> <answer>`. Retry
+refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
+issue, or a `decide` of a card with no GitHub issue. `conveyor.sh retry <issue | card id> --no-decision` gives the card
+back with no answer. A main-red fix card is not blocked in this way: it runs its
 cases again on main.
 
 Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the

@@ -250,8 +250,10 @@ branchkepttip() { # <card> <its lines> <tip now>
 # with TACARDSHELD set: testpick() holds it while it gives a card back (retry()), and a second lock of the same file
 # would wait on that one for ever.
 # The heading of the owner's decisions on a card with no GitHub issue (carddecide(), lib/testcardact.sh, which is
-# sourced with this file), which branchrebody() keeps.
-DECIDEHEAD='## Owner decisions'
+# sourced with this file), which branchrebody() keeps. Each decision under it has a heading of DECIDEAT and its time
+# (DECIDEJQ, lib/testcardact.sh), which `retry` reads (ownerdecided(), commands/retry.sh).
+# shellcheck disable=SC2034 # DECIDEAT is read in lib/testcardact.sh and commands/retry.sh
+DECIDEHEAD='## Owner decisions' DECIDEAT="### The owner's decision of "
 branchrebody() { # <card> <branch> <issue>
   local lock='' rec
   if [ -z "${TACARDSHELD:-}" ]; then
