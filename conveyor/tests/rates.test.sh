@@ -158,6 +158,24 @@ t_ratestestran() {
     || fail "the running hours of a finished test and a live one: $(rq '.metrics.rates.h24.buckets | map(select(.runningHours > 0))')"
 }
 
+# Bug: the judge's call of the rule Split large issues (a split line with sec, splitcall(), lib/slices.sh) is no step
+# that ran, so its dollars are left out of the 24 hours' usd, byStep.judge and its hour, and the hour stays idle.
+# c1: picked 09:00, its split line of 09:10 ($2: 20M Haiku tokens, 300 seconds) kept the issue whole.
+t_ratessplit() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 7 2026-01-01)" '[$a]')"; S=$ST; mkdir -p "$S"
+  d=$(date -u +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
+  jq -cn --arg d "$d" '
+    def at($i; $hm; $s; $r; $x): {card: "c\($i)", issue: $i, step: $s, time: "\($d)T\($hm):00Z", tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: ""} * $x;
+    at(1; "09:00"; "picked"; "ok"; {title: "T1"}),
+    at(1; "09:10"; "split"; "kept"; {model: "claude-haiku-5-5", sec: 300, tokens: {claude: 20000000, codex: 0},
+      usage: {input: 20000000, write: 0, write1h: 0, read: 0, output: 0},
+      split: {hash: "h1", mode: "on", verdict: "keep", why: "one change", size: {areas: 1, chars: 100, doneWhen: 1, files: 1}}})' > "$S/cards.jsonl"
+  recok "$S/cards.jsonl" "the split fixture"
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the split fixture exited non-zero"
+  [ "$(rq '.metrics.rates.h24 | [.usd, .byStep.judge.usd, .runningHours, (.buckets | map(select(.runningHours > 0) | [.start[11:13], .usd]))]')" = '[2,2,1,[["09",2]]]' ] \
+    || fail "the split judge's \$2 in the 24 hours: $(rq '.metrics.rates.h24 | {usd, byStep, runningHours, buckets: (.buckets | map(select(.runningHours > 0)))}')"
+}
+
 # Bug: each hour's part of a step, or each step kind's sum, is cut to 4 places on its own, so the parts add up to more
 # than the step or the window. c1's $0.0002 build ran 09:00 to 12:00 today, a third an hour; c2's $0.0001 build and
 # c3's $0.0001 review each ran from 12:40 yesterday to 13:30, 0.6 of it in the 24 hours (they start at 13:00 yesterday).

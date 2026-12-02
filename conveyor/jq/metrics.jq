@@ -153,7 +153,7 @@
     # and d7 (today and the 6 days before it, a bucket a local day), each with prev, the same period before it; and
     # heat, the 7 days by hour. An hour is a clock hour of local time. A running hour is one in which a card landed or
     # a step ran, priced or not, the current hour as a whole one; every other hour is idle and in no rate, and a bucket
-    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, fix) or
+    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, split, fix) or
     # a test with seconds, less its wait for a test slot; a test that did not run (skipped, no seconds) and every other
     # line run no hour. A step's dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
     # hour's part cut to 4 places from the step's running sum, so the hours add up to the step; a step
@@ -162,7 +162,8 @@
     # under the cap, for the release, for the landing turn, for its seat's CLI or for a test slot runs no hour). A step
     # with no price adds no dollars and 1 to leftOut of the hour of its end, one priced as an estimate 1 to estimate. A rate is a sum over the
     # running hours, null with none. byStep: build (a rebuild too), review, judge (the judge of a review, a step of its
-    # own in the card's steps, so not in the review's dollars, and the judge's call of the rule Pick settings, seats, and of Split large issues, split) and
+    # own in the card's steps, so not in the review's dollars, the judge's call of the rule Pick settings, seats, and of
+    # the rule Split large issues, a split line with sec: rows.jq) and
     # fix; a test runs no model. byOrigin (h24 and d7, not prev): the cards, landed, blocked and usd of each card origin.
     # Only the 14 days from $t0p are read.
     # $cs: every card (the retried ones too), with its metrics and its runs' sums; $laterk: the cards a later run of their
