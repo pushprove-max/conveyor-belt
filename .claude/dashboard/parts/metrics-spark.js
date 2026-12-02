@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// An inline SVG builder and sparkline in the Metrics tiles' style (app.css .spark), for the Health panel's Performance
-// tiles (parts/health-perf.js), which ask for it by name (DASH_APP.use('metrics-spark')). boot.js loads it before the
-// panels.
+// An inline SVG builder and sparkline in the Metrics tiles' style (app.css .spark), for the Metrics tiles
+// (panels/metrics.js, which passes it on to parts/metrics-rates.js) and the Health panel's Performance tiles
+// (parts/health-perf.js), which ask for it by name (DASH_APP.use('metrics-spark')). boot.js loads it before the panels.
 (() => {
   'use strict';
   const SVG = 'http://www.w3.org/2000/svg';

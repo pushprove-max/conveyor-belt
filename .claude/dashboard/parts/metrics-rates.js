@@ -71,18 +71,9 @@
     return h('p', `delta${cls}`, `${up ? '▲ up' : '▼ down'} ${fmt(Math.abs(diff))}${per} vs ${P.prev}`);
   }
   // A sparkline of the period's buckets: a line through those with a value, broken over the others; the last dotted.
+  // Drawn by the panel's shared sparkline (K.spark, parts/metrics-spark.js).
   function spark(vals, cls, label, fmt, P) {
-    const ps = vals.map((v, i) => (num(v) ? [i, v] : null)), have = ps.filter(Boolean);
-    if (have.length < 2) return null;
-    const lo = Math.min(...have.map((p) => p[1])), hi = Math.max(...have.map((p) => p[1]));
-    const W = 100, H = 28, x = (i) => 3 + (i * (W - 6)) / Math.max(1, vals.length - 1), y = (v) => (hi === lo ? H / 2 : H - 3 - ((v - lo) * (H - 6)) / (hi - lo));
-    let d = '', pen = false;
-    ps.forEach((p) => { if (!p) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`; pen = true; });
-    const last = have[have.length - 1];
-    const svg = K.s('svg', { viewBox: `0 0 ${W} ${H}`, class: `spark${cls ? ` ${cls}` : ''}`, role: 'img', preserveAspectRatio: 'none',
-      'aria-label': `${label}, ${P.name}: ${vals.map((v) => (num(v) ? fmt(v) : K.NONE)).join(', ')}` });
-    svg.append(K.s('path', { d, class: 'spark-line' }), K.s('circle', { cx: x(last[0]).toFixed(1), cy: y(last[1]).toFixed(1), r: 2.5, class: 'spark-dot' }));
-    return svg;
+    return K.spark(vals, { class: cls, preserveAspectRatio: 'none', 'aria-label': `${label}, ${P.name}: ${vals.map((v) => (num(v) ? fmt(v) : K.NONE)).join(', ')}` });
   }
   function tile(key, label, value, sub, why, sp, dl, lead) {
     const t = h('div', `figure metric-tile${lead ? ' lead' : ''}`);

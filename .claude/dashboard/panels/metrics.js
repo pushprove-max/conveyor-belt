@@ -12,7 +12,6 @@
 // never as 0 and never as "missing".
 (function () {
   const NONE = '—';
-  const SVG = 'http://www.w3.org/2000/svg';
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const int = (v) => (num(v) ? Math.round(v).toLocaleString('en-US') : NONE);
   const pct = (v) => (num(v) ? `${Math.round(v * 1000) / 10}%` : NONE);
@@ -20,13 +19,8 @@
   const open = new Set();  // the cards whose detail is open: a redraw keeps them open
   let picked = null;       // the Conveyor whose tab is open, by repo
   let allOpen = false;     // whether All numbers is open: a redraw keeps it so
-  // An SVG element with its attributes, and its children.
-  function s(tag, attrs, ...kids) {
-    const el = document.createElementNS(SVG, tag);
-    Object.entries(attrs || {}).forEach(([k, v]) => el.setAttribute(k, String(v)));
-    kids.forEach((k) => el.append(k));
-    return el;
-  }
+  // The SVG builder and the sparkline of the Metrics tiles, shared with the Health panel (parts/metrics-spark.js).
+  const { s, spark: sparkSvg } = window.DASH_APP.use('metrics-spark');
   const tip = (text) => s('title', null, text);
   const chart = (label, w, hgt) => s('svg', { viewBox: `0 0 ${w} ${hgt}`, role: 'img', 'aria-label': label, class: 'chart-svg' });
   const DAY = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
@@ -41,7 +35,7 @@
     const other = all.filter(([k]) => k === 'other').concat(named.slice(cut)).reduce((a, [, n]) => a + n, 0);
     return other ? [...named.slice(0, cut), ['other', other]] : named;
   }
-  const rates = window.DASH_APP.use('metrics-rates', { s, tip, chart, num, NONE, pct, tokens, DAY, FIRST_TIP, blockSegs });
+  const rates = window.DASH_APP.use('metrics-rates', { s, spark: sparkSvg, tip, chart, num, NONE, pct, tokens, DAY, FIRST_TIP, blockSegs });
   let period = 'd7';       // the period of the sections by running hour: 'd7' (open at first) or 'h24'; a redraw keeps it
   window.DASH_APP.panel({
     id: 'metrics',
@@ -126,19 +120,7 @@
       ];
 
       // A 7-day sparkline: a line through the days that have a value, broken over those that do not; the last value dotted.
-      function spark(vals, label, fmt) {
-        const pts = vals.map((v, i) => (num(v) ? [i, v] : null));
-        const have = pts.filter(Boolean);
-        if (have.length < 2) return null;
-        const lo = Math.min(...have.map((p) => p[1])), hi = Math.max(...have.map((p) => p[1]));
-        const W = 100, H = 28, x = (i) => 3 + (i * (W - 6)) / Math.max(1, vals.length - 1), y = (v) => (hi === lo ? H / 2 : H - 3 - ((v - lo) * (H - 6)) / (hi - lo));
-        let dpath = '', pen = false;
-        pts.forEach((p) => { if (!p) { pen = false; return; } dpath += `${pen ? 'L' : 'M'}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`; pen = true; });
-        const lastP = have[have.length - 1];
-        const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'spark', role: 'img', 'aria-label': `${label}, last 7 days: ${vals.map((v) => (num(v) ? fmt(v) : NONE)).join(', ')}` });
-        svg.append(s('path', { d: dpath, class: 'spark-line' }), s('circle', { cx: x(lastP[0]).toFixed(1), cy: y(lastP[1]).toFixed(1), r: 2.5, class: 'spark-dot' }));
-        return svg;
-      }
+      const spark = (vals, label, fmt) => sparkSvg(vals, { 'aria-label': `${label}, last 7 days: ${vals.map((v) => (num(v) ? fmt(v) : NONE)).join(', ')}` });
       // The change on the 7 days before: an arrow, the word and the size, coloured by whether it is better.
       function delta(now, before, better, fmt) {
         if (!num(now) || !num(before)) return h('p', 'delta unknown', `${NONE} vs previous 7 days`);
