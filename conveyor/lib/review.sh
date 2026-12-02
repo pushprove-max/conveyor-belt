@@ -354,8 +354,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # default, another model family than the reviewer's), read-only, as a review does. A judge that
 # cannot run or fails, or whose answer holds no decision line that is read, changes nothing: every finding is accepted, as
 # with the judge off, and the line's judge says why (failed). No card is blocked by it. A decision line is read only when
-# it parses whole, names a finding of the review, and is the only line that names it, and an accepted finding's line (an
-# ACCEPT, or any answer for an always-accepted kind) holds a reason and its cost. Each finding with no such line is
+# it parses whole, names a finding of the review, and is the only decision line that names it (a summary line that starts
+# with its number does not count), and an accepted finding's line (an ACCEPT, or any answer for an always-accepted kind) holds a reason and its cost. Each finding with no such line is
 # accepted (a line that names an unknown finding is dropped). An answer that is not read whole leaves the judge's line
 # with failed, decided (the findings decided from it) and raw (its last 2,000 characters).
 # Each accepted or outside finding also has its kind, effect (HARMRULE): what its failure does, never how likely it
@@ -704,16 +704,16 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! j=$(judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); then stood=1
   # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
-  # else the finding is accepted (a duplicate id, a line that cannot be read, no line). A line for no finding of the
+  # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
+  # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
   # review is dropped. A line's bullet or list number (`- `, `1. `, `1) `) is not read. None read at all fails the answer. An always-accepted kind beats a decline and an OUTSIDE.
   # An ACCEPT or OUTSIDE reason's leading kind (`harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`)
   # is its effect, taken off the reason (HARMRULE); heals marks the ones that go to a list (above, and HEALSEVERY).
   elif ! jq -cn --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --arg seen "$SEENRX" --arg fu "$fu" --argjson k "$LISTKINDS" 'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
       ($a | split("\n") | map(gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*]+$"; "") | select(test("^F[0-9]+")))) as $said
       | ($said | map(capture(rx))) as $all
-      | ($said | map(select([capture(rx)] | length == 0) | capture("^F(?<n>[0-9]+)").n | tonumber)) as $bad
       | ($m[0] | map(. as $x | [$all[] | select((.n | tonumber) == $x.n)] as $d
-        | ((if ($d | length) == 1 and all($bad[]; . != $x.n) then $d[0] as $d
+        | ((if ($d | length) == 1 then $d[0] as $d
           | ($d.r | capture("^(?<r>.*?)[[:space:].;|,-]*Cost to every card:[[:space:]]*(?<c>.*[^[:space:]].*)$") // {r: $d.r, c: null}) as $rc
           | (if $d.d == "ACCEPT" then $rc.r elif $d.d == "OUTSIDE" then $d.r else "" end
             | capture("^(?<e>harm|self-heals|cleanup|already[ -]guarded|docs[ -]drift)[[:space:]]*:[[:space:]]*(?<r>.*[^[:space:]].*)$"; "i") // null

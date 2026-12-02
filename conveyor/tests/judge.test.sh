@@ -466,17 +466,17 @@ t_judgenumbered() {
     || fail "a finding named again on a numbered line was not accepted: $(jr 7) $(jf 7 '.judge | tojson')"
 }
 
-# Bug: a finding with one line that parses and another that does not is decided by the line that parses, so a decline
-# stands that the judge's other line for the same finding left unclear. Here F1 has a decline and a line that is no
-# decision: it is accepted; F2's one line is read.
+# Bug (#2188): a line that starts with a finding's number but is no decision (here `F1 MAYBE:`, a word that is not a
+# decision) cancelled the finding's one decision line, so the judge's decline was dropped and the finding accepted.
+# Here F1 has a decline and such a line: the decline is used; F2's one line is read. No finding is left: a GO.
 t_judgemixed() {
   judging "[$(issue 7 2026-01-01)]"
   printf '%s\n' '[P1] a.txt:2 wrong word' '[P2] a.txt:1 a nit' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 DECLINE: no' 'F1 MAYBE: not sure' 'F2 DECLINE: a matter of taste' > "$STUB/judge.1"
   judgeone 7 "$STUB/review"
-  [ "$(jf 7 '.judge | [.accepted[].n, "|", .declined[].n] | join(" ")')" = "1 | 2" ] && jr 7 | grep -qxF '[P1] a.txt:2 wrong word' \
-    && [ "$(jf 7 .verdict)" = NO-GO ] \
-    || fail "a finding with a readable and an unreadable line was not accepted: $(jr 7) $(jf 7 '.judge | tojson')"
+  [ "$(jf 7 '.judge | [.accepted[].n, "|", .declined[].n] | join(" ")')" = "| 1 2" ] && jr 7 | grep -qxF 'DECLINED: [P1] a.txt:2 wrong word (judge: no)' \
+    && [ "$(jf 7 .verdict)" = GO ] \
+    || fail "a line that is no decision cancelled F1's one decline: $(jr 7) $(jf 7 '.judge | tojson')"
 }
 
 # Bug: an answer with no readable decision line is taken for a decision (here an ACCEPT with no cost to every card, and
