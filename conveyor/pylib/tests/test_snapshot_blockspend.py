@@ -2,9 +2,11 @@
 """The snapshot's metrics.blockedSpend, metrics.splitOutcome and the h24 and d7 byOrigin of metrics.rates made in
 Python (blockedspend(), splitoutcome() of pylib/snapshot/metrics.py, splitgroups() of snapcost.py, byorigin() of
 timerates.py), against the shell snapshot's (snapshot(), lib/snapshot.sh, with jq/metrics.jq) on the same state
-folder: field by field the same JSON text. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+folder: field by field the same JSON text; and the HISTORY file and historySum of history() (snaptail.py) against the
+shell's: byte for byte the same. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_blockspend.py."""
 # unit: conveyor/pylib/snapshot/metrics.py
+# unit: conveyor/pylib/snapshot/snaptail.py
 # unit: conveyor/pylib/snapshot/timerates.py
 # unit: conveyor/pylib/snapshot/snapcost.py
 # unit: conveyor/pylib/snapshot/snapdefs.py
@@ -96,7 +98,7 @@ LINES = [
     ln("s2", 24, "10:01", "closed", "ok"),
     pk("f1", 25, "split-slice", "10:30"), ln("f1", 25, "11:00", "build", "ok", **B), ln("f1", 25, "11:30", "landed", "ok", sha="a4", product=False),
     pk("k1", 21), ln("k1", 21, "07:30", "split", "kept", split={**SP, "verdict": "keep"}), ln("k1", 21, "08:00", "build", "ok", **B),
-    ln("k1", 21, "09:00", "landed", "ok", sha="a3", product=False),
+    ln("k1", 21, "09:00", "landed", "ok", sha="a3", product=False), ln("k1", 21, "09:10", "pushed", "ok"),
     at(DAYS9, "k2", 22, "07:00", "picked", "ok", title="k2"), at(DAYS9, "k2", 22, "07:30", "split", "kept", split={**SP, "verdict": "keep"}),
     at(DAYS9, "k2", 22, "08:00", "build", "ok", **B),
     at(DAYS3, "o1", 0, "10:00", "picked", "ok", title="O1", noIssue="Suite plan"), at(DAYS3, "o1", 0, "10:10", "build", "ok", **B),
@@ -104,8 +106,13 @@ LINES = [
     at(DAYS3, "g2", 3, "11:30", "landed", "ok", sha="a5", product=False),
 ]
 RETRIED = ("b1",)
+# A declined line 9 days old (DECLINED): it goes to declinedRest, so the history holds one; k1's pushed line above
+# puts k1 in pushedCards.
+DECLINED = {"id": "d1", "time": f"{DAYS9}T00:00:00Z", "card": "k1", "issue": 21, "finding": "[P2] a.txt:1 a nit", "by": "judge",
+            "why": "claim wrong: guarded", "kind": "claim wrong", "repo": "main"}
 
-# The shell snapshot of the fixture (snapshot(), lib/snapshot.sh): the four fields; then the keys its hand-off gives
+# The shell snapshot of the fixture (snapshot(), lib/snapshot.sh), with its HISTORY moved to $5: the four fields and
+# historySum; then the keys its hand-off gives
 # the Python snapshot from their one source (the shut reasons of lib/issues.sh and blockwhy()), and the limits names()
 # loaded (snapargs()). A reason "@NAME" in the records is the engine's text of that name, put in before the run.
 SHELL = r"""
@@ -115,7 +122,9 @@ for f in "$STATE" "$RETRIED"; do
   jq -c --arg o "$OWNSHUT" --arg s "$SHUT" --arg g "$GONE" '.reason |= ({"@OWNSHUT": $o, "@SHUT": $s, "@GONE": $g}[.] // .)' "$f" > "$f.new" && mv "$f.new" "$f" || exit 9
 done
 r=$(snapshot) || exit 8
+mv -f "$HISTORY" "$5" || exit 9
 jq -c '.metrics | {blockedSpend, splitOutcome, h24: .rates.h24.byOrigin, d7: .rates.d7.byOrigin}' <<<"$r"
+jq -c '.historySum' <<<"$r"
 jq -cn --arg s "$SHUT" --arg o "$OWNSHUT" --arg e "$ENGSHUT" --arg b "$(blockwhy)" '["shut=\($s)", "ownshut=\($o)", "engshut=\($e)", "bwhy=\($b)"]'
 jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
   '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd}'
@@ -124,6 +133,56 @@ KEYS = ("shut=", "ownshut=", "engshut=", "bwhy=")
 
 
 class Same(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        """One fixture for both cases: the shell snapshot, its HISTORY moved aside (so the state folder has none), then
+        the Python snapshot of the same state folder, which must write its own."""
+        cls.tmp = tempfile.TemporaryDirectory()
+        d = cls.tmp.name
+        main = os.path.join(d, "main")
+        st = os.path.join(main, "conveyor", "state")
+        cls.hist, cls.shhist = os.path.join(st, "history.json"), os.path.join(d, "history.shell.json")
+        write(os.path.join(main, ".conveyor", "project.json"), json.dumps(PACK))
+        write(os.path.join(main, ".gitignore"), "conveyor/\n")
+        gitdo(d, "init", "-q", "-b", "main", main)
+        gitdo(main, "add", "-A")
+        gitdo(main, "commit", "-qm", "pack")
+        write(os.path.join(st, "control.json"), json.dumps(CONTROL))
+        write(os.path.join(st, "cards.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] not in RETRIED))
+        write(os.path.join(st, "retried.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] in RETRIED))
+        write(os.path.join(st, "declined.jsonl"), json.dumps(DECLINED) + "\n")
+        os.makedirs(os.path.join(d, "cards"))
+        write(os.path.join(d, "bin", "gh"), GH)
+        os.chmod(os.path.join(d, "bin", "gh"), 0o755)
+        env = {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}", "TZ": "UTC", "CONVEYOR_TEST_POOL": f"2:{d}/slots",
+               "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
+        cls.shrc, out, cls.sherr = snapfix.bash(SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, cls.shhist, **env)
+        cls.pyrc, cls.py, cls.pyerr = None, None, ""
+        if cls.shrc != 0:
+            return
+        got, cls.shsum, keys, consts = out.splitlines()
+        cls.want = jqv.loads(got)
+        pout, perr = io.StringIO(), io.StringIO()
+        args = [a for a in snapfix.snapargs(main, d, json.loads(consts)) if not a.startswith(KEYS)]
+        with contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr), mock.patch.dict(os.environ, {"TZ": "UTC"}):
+            cls.pyrc = assemble.run(st, [*args, *json.loads(keys)])
+        cls.pyerr = perr.getvalue()
+        if cls.pyrc == 0:
+            cls.py = jqv.loads(pout.getvalue())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def shared(self):
+        """The record the Python snapshot printed, when both snapshots of the fixture ran; else the error of the one
+        that did not."""
+        self.assertEqual(self.shrc, 0, self.sherr[-2000:])
+        self.assertEqual(self.pyrc, 0, self.pyerr[-2000:])
+        rec = self.py
+        assert isinstance(rec, dict), rec
+        return rec
+
     def test_blockedspend_splitoutcome_byorigin_as_the_shell(self):
         """Bug caught: the Python snapshot never built metrics.blockedSpend, metrics.splitOutcome nor the h24 and d7
         byOrigin of metrics.rates (the shell builds them with blockedspend(), splitoutcome() and rates() of
@@ -131,51 +190,49 @@ class Same(unittest.TestCase):
         and each origin's cards; a blocked card was sorted with no bwhy, as the snapshot was given none; and history()
         (snaptail.py) failed on a card record with a fraction (the fixture's $0.5 steps: a Num of pylib/views.py, which
         copy.deepcopy could not copy), so the Python snapshot printed no record at all."""
-        with tempfile.TemporaryDirectory() as d:
-            main = os.path.join(d, "main")
-            st = os.path.join(main, "conveyor", "state")
-            write(os.path.join(main, ".conveyor", "project.json"), json.dumps(PACK))
-            write(os.path.join(main, ".gitignore"), "conveyor/\n")
-            gitdo(d, "init", "-q", "-b", "main", main)
-            gitdo(main, "add", "-A")
-            gitdo(main, "commit", "-qm", "pack")
-            write(os.path.join(st, "control.json"), json.dumps(CONTROL))
-            write(os.path.join(st, "cards.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] not in RETRIED))
-            write(os.path.join(st, "retried.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] in RETRIED))
-            os.makedirs(os.path.join(d, "cards"))
-            write(os.path.join(d, "bin", "gh"), GH)
-            os.chmod(os.path.join(d, "bin", "gh"), 0o755)
-            env = {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}", "TZ": "UTC", "CONVEYOR_TEST_POOL": f"2:{d}/slots",
-                   "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
-            rc, out, err = snapfix.bash(SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, **env)
-            self.assertEqual(rc, 0, err[-2000:])
-            got, keys, consts = out.splitlines()
-            want = jqv.loads(got)
-            # The shell snapshot reaches what the fixture is built for: each category but none, a split and a kept
-            # outcome with children and leftOut, and two origins in each window; without it the comparison proves little.
-            bs = want["blockedSpend"]
-            self.assertEqual({k: (v["blocked"]["cards"], v["retried"]["cards"]) for k, v in bs.items()},
-                             {"owner-shut": (0, 1), "askfile": (1, 0), "cli-crash": (1, 0), "timeout": (2, 0), "no-change": (1, 0),
-                              "process-gone": (1, 0), "other": (1, 0)}, bs)
-            so = want["splitOutcome"]
-            self.assertEqual((so["split"]["cards"], so["split"]["children"], so["split"]["leftOut"], so["kept"]["cards"]), (2, 3, 1, 1), so)
-            for w in ("h24", "d7"):
-                self.assertGreater(want[w]["github-issue"]["cards"], 0, want[w])
-                self.assertGreater(want[w]["split-slice"]["usd"], 0, want[w])
-            self.assertEqual(want["d7"]["other"]["cards"], 1, want["d7"])
-            pout, perr = io.StringIO(), io.StringIO()
-            args = [a for a in snapfix.snapargs(main, d, json.loads(consts)) if not a.startswith(KEYS)]
-            with contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr), mock.patch.dict(os.environ, {"TZ": "UTC"}):
-                rc = assemble.run(st, [*args, *json.loads(keys)])
-            self.assertEqual(rc, 0, perr.getvalue()[-2000:])
-            m = jqv.loads(pout.getvalue())["metrics"]
-            py = {"blockedSpend": m.get("blockedSpend"), "splitOutcome": m.get("splitOutcome"),
-                  "h24": jqv.g(m, "rates", "h24", "byOrigin"), "d7": jqv.g(m, "rates", "d7", "byOrigin")}
-            for k, v in want.items():
-                self.assertIsInstance(py[k], dict, f"the Python snapshot has no {k}")
-                self.assertEqual(sorted(py[k]), sorted(v), k)
-                for f in v:
-                    self.assertEqual(enc(py[k][f]), enc(v[f]), f"{k}.{f}: the Python snapshot's is the first, the shell's the second")
+        rec = self.shared()
+        want = self.want
+        # The shell snapshot reaches what the fixture is built for: each category but none, a split and a kept
+        # outcome with children and leftOut, and two origins in each window; without it the comparison proves little.
+        bs = want["blockedSpend"]
+        self.assertEqual({k: (v["blocked"]["cards"], v["retried"]["cards"]) for k, v in bs.items()},
+                         {"owner-shut": (0, 1), "askfile": (1, 0), "cli-crash": (1, 0), "timeout": (2, 0), "no-change": (1, 0),
+                          "process-gone": (1, 0), "other": (1, 0)}, bs)
+        so = want["splitOutcome"]
+        self.assertEqual((so["split"]["cards"], so["split"]["children"], so["split"]["leftOut"], so["kept"]["cards"]), (2, 3, 1, 1), so)
+        for w in ("h24", "d7"):
+            self.assertGreater(want[w]["github-issue"]["cards"], 0, want[w])
+            self.assertGreater(want[w]["split-slice"]["usd"], 0, want[w])
+        self.assertEqual(want["d7"]["other"]["cards"], 1, want["d7"])
+        m = rec["metrics"]
+        py = {"blockedSpend": m.get("blockedSpend"), "splitOutcome": m.get("splitOutcome"),
+              "h24": jqv.g(m, "rates", "h24", "byOrigin"), "d7": jqv.g(m, "rates", "d7", "byOrigin")}
+        for k, v in want.items():
+            self.assertIsInstance(py[k], dict, f"the Python snapshot has no {k}")
+            self.assertEqual(sorted(py[k]), sorted(v), k)
+            for f in v:
+                self.assertEqual(enc(py[k][f]), enc(v[f]), f"{k}.{f}: the Python snapshot's is the first, the shell's the second")
+
+    def test_history_file_and_historysum_as_the_shell(self):
+        """Bug caught: history() (snaptail.py) wrote another HISTORY than the shell's (snapshot(), lib/snapshot.sh)
+        for the same state, an entry left out or in another order (Python wrote 146 bytes where the shell wrote 981),
+        so historySum differed too and the Board read other lists than the shell's snapshot gives."""
+        rec = self.shared()
+        with open(self.shhist, encoding="utf-8") as f:
+            sh = f.read()
+        # The shell's HISTORY was moved out of the state folder, so a file here is the one the Python snapshot wrote.
+        self.assertTrue(os.path.isfile(self.hist), f"the Python snapshot wrote no {self.hist}")
+        with open(self.hist, encoding="utf-8") as f:
+            py = f.read()
+        h = jqv.loads(sh)
+        # Each list of the shell's history has an entry, so no part of the file is compared empty.
+        for k, v in (("landed", h["landed"]), ("metrics.cards", h["metrics"]["cards"]), ("metrics.origins.h24", h["metrics"]["origins"]["h24"]),
+                     ("metrics.origins.d7", h["metrics"]["origins"]["d7"]), ("metrics.blockedSpend", h["metrics"]["blockedSpend"]),
+                     ("metrics.splitOutcome", h["metrics"]["splitOutcome"]), ("cost.cards", h["cost"]["cards"]),
+                     ("cost.unpriced", h["cost"]["unpriced"]), ("declinedRest", h["declinedRest"]), ("pushedCards", h["pushedCards"])):
+            self.assertTrue(v, f"the shell's history has no {k}")
+        self.assertEqual(py, sh, "the history file: the Python snapshot's first, the shell's second")
+        self.assertEqual(rec["historySum"], json.loads(self.shsum), "historySum: the Python snapshot's first, the shell's second")
 
     def test_no_blocked_and_no_split_cards_as_jq(self):
         """Bug caught: with no card that ended blocked or split (no card at all, or one landed card), the port left a
