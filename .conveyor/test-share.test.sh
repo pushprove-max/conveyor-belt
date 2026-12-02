@@ -31,22 +31,31 @@ why=$(share_noroom "$T" 1) || no "share_noroom $T 1 found room with 2,048 KB of 
   || no "share_noroom $T 1, with 2,048 KB of quota left, gave another reason: $why"
 # The same quota, no file running: 2 shares (2 MB) fit in it.
 share_noroom "$T" 0 > /dev/null && no "share_noroom $T 0 found no room with 2,048 KB of quota left and 2 MB needed"
-# freenear <what>: share_free "$T" gives the space's free blocks, within 1 MB of df read just before and just after
-# it. The space is shared with the other test files running, so its free blocks move while this file runs: a df read
-# at the start of the file can be more than 1 MB off by the time share_free reads it.
-freenear() {
-  local d1 d2 f lo hi
-  d1=$(df -Pk "$T" | awk 'NR == 2 { print $4 }'); f=$(share_free "$T"); d2=$(df -Pk "$T" | awk 'NR == 2 { print $4 }')
-  lo=$((d1 < d2 ? d1 : d2)); hi=$((d1 > d2 ? d1 : d2))
-  [[ $f =~ ^[0-9]+$ ]] && [ "$f" -ge $((lo - 1024)) ] && [ "$f" -le $((hi + 1024)) ] \
-    || no "share_free $T gave '$f' KB with $1 and $d1 KB free in the space before it, $d2 KB after it"
+# freeis <what>: share_free "$T" gives the free blocks of its own df read. Bug it catches (#2142): this check read
+# the real df just before and just after share_free and let it be 1 MB off, but the space is shared with the other
+# test files running, which write and remove files of MBs there: the free blocks went down and back up between the
+# reads, so the two reads agreed and share_free's own was MBs off, and the file failed at random. The df here is a
+# stub that forces that: its reads give 2 MB less than the space had and 2 MB more, in turn, share_free's own read the
+# one with more, and it keeps the free blocks it gave last in $T/df.kb: the old check fails on it, 4 MB off.
+df() {
+  local n k
+  read -r n < "$T/df.n"; n=$((n + 1)); echo "$n" > "$T/df.n"
+  k=$((n % 2 ? df - 2048 : df + 2048)); echo "$k" > "$T/df.kb"
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\nstub %s 0 %s 0%% %s\n' "$((k * 2))" "$k" "$T"
+}
+freeis() {
+  local f g
+  echo 1 > "$T/df.n"; f=$(share_free "$T"); g=$(cat "$T/df.kb")
+  [ "$f" = "$g" ] && [ "$g" = $((df + 2048)) ] \
+    || no "share_free $T gave '$f' KB with $1, while its own df read gave $g KB (a read just before or after it: $((df - 2048)) KB)"
 }
 # A quota with more left than the space has free: the space's free blocks stand.
 share_quota() { echo $((df * 4)); }
-freenear "a quota of $((df * 4)) KB left"
+freeis "a quota of $((df * 4)) KB left"
 # No quota (share_quota fails): the space's free blocks stand.
 share_quota() { return 1; }
-freenear "no quota"
+freeis "no quota"
+unset -f df
 
 # Bug #1662: the build user's own old files (caches, old repo copies) filled the user's quota on /tmp while df still
 # showed free space, test files did not start, and the reason named only the free space, so nothing told the owner
