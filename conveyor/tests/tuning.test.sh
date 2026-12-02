@@ -19,7 +19,7 @@ TN_MACOS='macos-zsh-startup macos-spotlight macos-ulimit-nofile macos-homebrew-a
 TN_MACOPTIN='macos-app-nap macos-developer-mode macos-ac-sleep'
 
 # The scan in a subshell, with the fixture root, home and main checkout given, and lib/tuning.sh's probes defined again
-# from the case's F_* values: no program a probe starts runs (systemctl, curl, du, df, bash -ic), so what the scan
+# from the case's F_* values: no program a probe starts runs (systemctl, curl, du, df, bash -ic, $SHELL -ic), so what the scan
 # finds does not depend on this machine. F_ENV: the NAME=value pairs it exports. Its JSON in $T/$CASE/tn.json, its
 # stderr in tn.err, its exit in RC.
 tnscan() { # <fixture root> <home> <main checkout>
@@ -37,6 +37,7 @@ tnscan() { # <fixture root> <home> <main checkout>
     tn_devtools() { echo "${F_DEVTOOLS-}"; }
     tn_pmsetac() { echo "${F_ACSLEEP-}"; }
     tn_bashicms() { echo "$F_BASHMS"; }
+    tn_shellncc() { [ -z "${F_NCCLOG-}" ] || echo started >> "$F_NCCLOG"; echo "${F_SHELLNCC-}"; }
     tn_connect() { if [ "$1" = 4 ]; then echo "$F_V4"; else echo "$F_V6"; fi; }
     tn_listens() { return "$F_LISTENS"; }
     tn_unitnofile() { echo "$F_UNIT"; }
@@ -159,7 +160,8 @@ t_tuninglinux() {
 # Bugs it catches: a check that reports a change on a machine already tuned (each threshold read the wrong way, a
 # listening telemetry port or proxy taken as closed, a hook with -S or one that needs site-packages reported (a script
 # named only in a hook's shell condition taken as run), a commit
-# graph present taken as missing), and a trade-off reported where it does not apply.
+# graph present taken as missing), a trade-off reported where it does not apply, and a shell started to read
+# NODE_COMPILE_CACHE from the profile when Claude Code's settings set it already.
 t_tuningfine() {
   local r=$T/$CASE/root h=$T/$CASE/home
   mkdir -p "$T/$CASE"
@@ -188,14 +190,16 @@ t_tuningfine() {
   git -C "$T/$CASE/main" commit-graph write --reachable || fail "the commit graph of the fixture repository"
   F_ENV=(HTTPS_PROXY=http://127.0.0.1:9) F_OS=Linux
   F_BASHMS=10 F_V4='ok 30' F_V6='ok 35' F_LISTENS=0 F_UNIT='loaded 65536' F_KBC=100 F_KBX=100 F_DF='40 /' F_ACTIVE=''
+  F_NCCLOG=$T/$CASE/ncc.log
   tnscan "$r" "$h" "$T/$CASE/main"
   tnids "$TN_SHARED $TN_LINUX"
   tnhas '.items == [] and (.summary | startswith("No change found."))' 'a machine already tuned must have no item'
+  [ ! -e "$F_NCCLOG" ] || fail 'with NODE_COMPILE_CACHE in Claude Code settings, the scan must not start a shell to read it from the profile'
 }
 
 # Bugs it catches (odd data): a scan that fails, or prints no JSON, on a machine with nothing to read: no /proc or /sys
 # file, settings.json not JSON, a .claude.json that is a list, probes that print nothing, no repository. Each check
-# must still be reported as fine, but for the Node.js cache, which reads only the environment.
+# must still be reported as fine, but for the Node.js cache, which a missing value reports as not set.
 t_tuningbare() {
   mkdir -p "$T/$CASE/root" "$T/$CASE/notrepo"
   tnput "$T/$CASE/home/.claude/settings.json" 'not json {'
@@ -211,14 +215,14 @@ t_tuningbare() {
 # 256 taken as fine), a macOS trade-off (App Nap, Developer Mode, sleep on power) checked by default, the Linux checks
 # run on macOS (the fixture is the one where each Linux check finds a change, so one that runs shows as an item), a zsh
 # startup line counted that starts no process (a comment, $(( )), a builtin, an array value, a file only a terminal
-# reads), a program started directly (`uname > /dev/null`, `>/dev/null uname`, `>>/dev/null uname`, `2>/dev/null uname` (the fd number taken as the command), or after an escaped
+# reads), a `$(<file)` beside a `$(uname)`, or a `$(<$(uname))`, taken as the read that starts no program, a program started directly (`uname > /dev/null`, `>/dev/null uname`, `>>/dev/null uname`, `2>/dev/null uname` (the fd number taken as the command), or after an escaped
 # quote: `echo \"; uname; echo \"`) not counted, or a startup file (.zlogin) left out, a work folder left out, Bash 5 taken from the wrong place on PATH, a terminal app not in Developer Tools taken as on, a git
 # step that breaks on a checkout path with a space, and a file written by the scan.
 t_tuningmacos() {
   local h=$T/$CASE/home m=$T/$CASE/work\ repo before c
   mkdir -p "$T/$CASE/cards" && tnslow && mv "$T/$CASE/main" "$m" || fail 'the fixture repository'
   F_OS=Darwin F_CARDS=$T/$CASE/cards
-  tnput "$h/.zshenv" $'eval "$(/opt/homebrew/bin/brew shellenv)"\n# x=$(date)\nn=$((1 + 2))\npath=(/opt/x/bin $path)\nsetopt no_beep'
+  tnput "$h/.zshenv" $'eval "$(/opt/homebrew/bin/brew shellenv)"\n# x=$(date)\nn=$((1 + 2))\npath=(/opt/x/bin $path)\nsetopt no_beep\nv=$(<~/.v)$(uname)\nw=$(<$(uname))'
   tnput "$h/.zprofile" $'export A=`hostname`\nexport B=$(uname)'
   tnput "$h/.zlogin" $'echo hi\nuname > /dev/null\n>/dev/null uname\n>>/dev/null uname\n2>/dev/null uname\necho \\"; uname; echo \\"'
   tnput "$h/.zshrc" 'x=$(date)'
@@ -238,7 +242,7 @@ t_tuningmacos() {
     and (.items[] | select(.id == "macos-ac-sleep") | .badges == ["needs sudo"])' 'the badges must be the ones of each change'
   TN_MAIN=$m TN_CARDS=$T/$CASE/cards tnhas '$ENV.TN_MAIN as $main | $ENV.TN_CARDS as $cards
     | [.items[] | {key: .id, value: .}] | from_entries
-    | (.["macos-zsh-startup"] | .metric == "8 lines" and .severity == "medium" and (.found | contains(": ~/.zshenv (1), ~/.zprofile (2), ~/.zlogin (5).")
+    | (.["macos-zsh-startup"] | .metric == "10 lines" and .severity == "medium" and (.found | contains(": ~/.zshenv (3), ~/.zprofile (2), ~/.zlogin (5).")
         and (contains("zshrc") | not)))
     and (.["macos-developer-mode"].found | startswith("com.example.term is not turned on"))
     and (.["macos-spotlight"].found | endswith(": \($main), \($cards)."))
@@ -285,19 +289,22 @@ t_tuningprobes() {
 
 # Bugs it catches: a macOS check that reports a change on a Mac already tuned (a soft limit of 257, core.fsmonitor
 # true, Bash 5 first, App Nap off, Developer Mode on, no sleep on power), and a zsh startup line read as one that
-# starts a process when it is a comment, $(( )) or quoted text (`echo 'ready; uname'`, `echo "ready\"; uname; done"`).
+# starts a process when it is a comment, $(( )) or quoted text (`echo 'ready; uname'`, `echo "ready\"; uname; done"`),
+# or when its only $( is zsh's `$(<file)`, which reads the file and starts no program (a quoted path with a space
+# too); and a shell started to read NODE_COMPILE_CACHE from the profile on a machine with no Node.js.
 t_tuningmacosfine() {
   local h=$T/$CASE/home
   mkdir -p "$T/$CASE/root" "$T/$CASE/cards" && : > "$T/$CASE/cards/.metadata_never_index" || fail 'the cards folder'
-  tnput "$h/.zshenv" $'# eval "$(brew shellenv)"\nn=$((1 + 2))\necho \'ready; uname\'\necho "ready\\"; uname; done"'
+  tnput "$h/.zshenv" $'# eval "$(brew shellenv)"\nn=$((1 + 2))\necho \'ready; uname\'\necho "ready\\"; uname; done"\nexport NODE_VERSION=$(<"$NVM_DIR/alias/default")\nv=$( < ~/.v ) w=$(<~/.w)\nx=$(<"$HOME/Library/Application Support/x") y=$(<\'/a b/y\')'
   tnrepo "$T/$CASE/main" 0
   : > "$T/$CASE/main/.metadata_never_index" && git -C "$T/$CASE/main" config core.fsmonitor true || fail 'the fixture repository'
   F_ENV=(HOMEBREW_NO_AUTO_UPDATE=1) F_OS=Darwin F_CARDS=$T/$CASE/cards F_BASHMS='' F_V4='' F_V6='' F_LISTENS=1 F_UNIT=''
-  F_KBC='' F_KBX='' F_DF='' F_ACTIVE='' F_NOFILE=257 F_MISSING='' F_APPSLEEP=1 F_ACSLEEP=0
-  F_DEVTOOLS=2 F_BASHES=$'/opt/homebrew/bin/bash\t5\n/bin/bash\t3'
+  F_KBC='' F_KBX='' F_DF='' F_ACTIVE='' F_NOFILE=257 F_MISSING=node F_APPSLEEP=1 F_ACSLEEP=0
+  F_DEVTOOLS=2 F_BASHES=$'/opt/homebrew/bin/bash\t5\n/bin/bash\t3' F_NCCLOG=$T/$CASE/ncc.log
   tnscan "$T/$CASE/root" "$h" "$T/$CASE/main"
   tnids "$TN_SHARED $TN_MACOS"
   tnhas '[.items[] | select(.group == "macos")] == []' 'a Mac already tuned must have no macOS item'
+  [ ! -e "$F_NCCLOG" ] || fail 'with no Node.js, the scan must not start a shell to read NODE_COMPILE_CACHE from the profile'
 }
 
 # Bugs it catches (odd data): a scan on macOS that fails, or prints no JSON, when its probes print nothing or what it
@@ -311,6 +318,42 @@ t_tuningmacosbare() {
   tnids "$TN_SHARED $TN_MACOS"
   tnhas '[.items[].id] == ["node-compile-cache", "macos-spotlight", "macos-ripgrep", "macos-app-nap"]' \
     'a Mac with nothing to read must have no item but the ones a missing value means: the Node.js cache, Spotlight on the checkout, no rg, App Nap on'
+}
+
+# Bugs it catches: the array-value regex of tn_zshline written with an empty alternative `(...|)`, which macOS's regex
+# library refuses ("empty (sub)expression"), so each zsh line printed an error there and NAME=( ) was never taken out;
+# and a regex that leaves NAME=( ) in the line, or takes out the text before or after it.
+t_tuningzsharray() {
+  local out
+  out=$(. "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+    # Linux's regex library accepts an empty alternative, so no run here can show macOS's refusal: the expression is
+    # checked for one, then run through the same [[ =~ ]] as tn_zshline.
+    [[ $TN_ZSHARRAY != *'(|'* && $TN_ZSHARRAY != *'||'* && $TN_ZSHARRAY != *'|)'* ]] || echo "empty alternative in $TN_ZSHARRAY"
+    for l in 'x=(a b)' 'y=1 x=(a b) z' 'x=1'; do
+      if [[ $l =~ $TN_ZSHARRAY ]]; then printf '[%s]' "${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; else printf '[none]'; fi
+    done 2>&1)
+  [ "$out" = '[][y=1  z][none]' ] \
+    || fail "TN_ZSHARRAY on 'x=(a b)', 'y=1 x=(a b) z' and 'x=1': want each array value taken out ([][y=1  z][none]), got: $out"
+}
+
+# Bugs it catches: NODE_COMPILE_CACHE read only from the tuning run's own environment, so a value the user's shell
+# profile sets (the step this check gives) still reads as "not set"; and the shell probe taking the profile's own
+# output (a greeting) as the value, or failing when $SHELL is not set.
+t_tuningnodeshell() {
+  local s=$T/$CASE/bin/sh out
+  mkdir -p "$T/$CASE/root" "$T/$CASE/home" "$T/$CASE/notrepo"
+  F_ENV=(NOTHING=) F_OS=Linux F_BASHMS='' F_V4='' F_V6='' F_LISTENS=1 F_UNIT='' F_KBC='' F_KBX='' F_DF='' F_ACTIVE=''
+  F_SHELLNCC=$T/$CASE/home/.cache/ncc F_NCCLOG=$T/$CASE/ncc.log
+  tnscan "$T/$CASE/root" "$T/$CASE/home" "$T/$CASE/notrepo"
+  tnhas '.items == [] and (.fine[] | select(.id == "node-compile-cache") | .metric == "set in the shell profile")' \
+    'NODE_COMPILE_CACHE unset in the run but set by the shell profile must read as set'
+  [ "$(cat "$F_NCCLOG" 2>&1)" = started ] || fail "the scan must start the shell probe once when the cache is not set: $(cat "$F_NCCLOG" 2>&1)"
+  tnput "$s" $'#!/bin/sh\necho welcome\nNODE_COMPILE_CACHE=/x/ncc; export NODE_COMPILE_CACHE\n[ "$1" = -ic ] && eval "$2"'
+  chmod +x "$s" || fail 'the shell script'
+  out=$(. "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+    SHELL=$s; echo "profile [$(tn_shellncc)]"; unset SHELL; echo "none [$(tn_shellncc)]")
+  [ "$out" = $'profile [/x/ncc]\nnone []' ] \
+    || fail "tn_shellncc with a profile that prints a greeting and sets /x/ncc, then with no \$SHELL: want /x/ncc then empty, got: $out"
 }
 
 # Bugs it catches: `conveyor.sh tuning --json` not wired in, its JSON not printed whole, the whole command (engine start,
