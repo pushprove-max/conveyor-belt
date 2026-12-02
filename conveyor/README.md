@@ -2930,7 +2930,11 @@ pack's `review.trustPaths`, or when an added line holds one of the fixed strings
 call (`eval `, `exec(`, `child_process`, `subprocess`, `os.system`, `shell=True`, `Popen(`, `sh -c`, `bash -c`), a
 fetch (`curl `, `fetch(`), a file read or write (`open(`, `readFile`, `writeFile`), a secret or a right (`password`,
 `secret`, `token`, `auth`, `permission`), a query (`SELECT `, `INSERT `, `UPDATE `, `DELETE FROM`) or page markup
-(`innerHTML`, `dangerouslySetInnerHTML`). The checklist asks the reviewer to trace untrusted input to where it is
+(`innerHTML`, `dangerouslySetInnerHTML`). `token` counts only when no letter, digit or `_` follows it: `auth_token`
+counts, `tokens` and `input_tokens` do not. The scan of added lines skips a line that is all comment (it starts with
+`#`, or with `//`, `/*`, `/**` or `*` and then a space or the line's end), a doc (`*.md`, a `docs/` folder) and a test
+file (`*.test.*`, `*_test.*`, `test_*.py`, a `tests/` or `__tests__/` folder). A shell case branch such as `*) curl`
+is still read. A glob of `review.trustPaths` still matches every changed file. The checklist asks the reviewer to trace untrusted input to where it is
 used, to check who may act, to find a check that fails open and to find a secret in code, a log or a fixture. Each
 such finding names a concrete attack path. A problem with no attack path is an `UNPROVEN:` line. Other reviews do
 not change, and no extra review session runs. The review's line in the card's record has `"trust": true` when its

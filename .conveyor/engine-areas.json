@@ -505,6 +505,7 @@
 {"area": "review", "test": "reuse.test.sh"}
 {"area": "review", "test": "pretestreuse.test.sh"}
 {"area": "review", "test": "reviewprompt.test.sh"}
+{"area": "review", "test": "trust.test.sh"}
 {"area": "review", "test": "models.test.sh"}
 {"area": "review", "test": "modelsproxy.test.sh"}
 {"area": "review", "test": "fail.test.sh"}

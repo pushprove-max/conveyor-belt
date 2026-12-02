@@ -20,7 +20,9 @@ Some pack settings that this site names:
 - `review.trustPaths`: globs of your project's files at a trust boundary, written as `tests.patterns` takes them
   ([How test files are found](#how-test-files-are-found)). It is empty by default and takes at most 50 globs. A card whose change changes a file that one of them matches gets a
   security checklist in its review. A change that adds a line with a shell call, a fetch, a file read or write, a
-  password, secret, token or permission word, an SQL query or page markup gets it too, with no glob. The checklist
+  password, secret, token or permission word, an SQL query or page markup gets it too, with no glob. Such a line in a
+  comment, a Markdown doc, a `docs/` folder or a test file does not, and neither does a word such as `tokens` or
+  `input_tokens`. A file that a glob matches gets the checklist even when it is a doc or a test file. The checklist
   asks the reviewer to trace untrusted input to where it is used, to check who may act, to find a check that fails
   open and to find a secret in code, a log or a fixture. Each such finding needs a concrete attack path, else it is an
   `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
