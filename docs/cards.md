@@ -637,9 +637,13 @@ A Claude fix session for review findings or for failed tests continues the card'
 (`claude --resume`) while that session is still in the prompt cache. An OpenCode fix session continues the card's last
 OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
 CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
-The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
+A continued fix for review findings gets only its own part of the prompt: the section What the review will check, the
+earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
+session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
+issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
+brief as a new session. Its line in the card's steps shows `resumedFix: true`. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
-session, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
+session, with the whole brief, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
 

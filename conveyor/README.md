@@ -519,7 +519,10 @@ A Claude fix session for review findings or failed tests continues the card's la
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
 (`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),
 only when both ran on the same model. For each, the last session must have ended 280
-seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
+seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
+its own part of the prompt: the section What the review will check, the earlier attempts at the issue, the fix instructions and the findings. It does not get the card's
+brief again. It gets the whole prompt when the last session compacted its context at any time, when the card's brief changed since
+that session got it, or when Conveyor cannot tell (OpenCode and `agy`). A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
 account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the
@@ -720,6 +723,7 @@ date.
 | `result` event's `structured_output` | `lib/pick.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
 | `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/pick.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
 | `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
+| `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt) | none | not seen: no run has shown the compaction |
 | `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
 | `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
 | `type: "assistant"` with `message.id`, `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `watch()`; `routecall()` | 2.1.334 | 2026-12-02 |
@@ -758,6 +762,7 @@ date.
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
 | `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
+| `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt) | none | not seen: no run has shown the compaction |
 | `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD`, `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
 | `item.type: "command_execution"` with `item.command` | `watch()` | 0.171.0 | 2026-12-02 |

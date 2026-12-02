@@ -7,8 +7,12 @@
 # end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens; for OpenCode its
 # last step_finish's; for agy the input and cache reads of its last step that ended with a usage, agyuse (AGYUSE,
 # lib/agy.sh) splitting either shape; a Codex session's input tokens of its last request, from the last token_count event of the session
-# file Codex keeps, cxroll(), null when there is none), model, account (the account folder it ran on, "" for the default
-# login and for OpenCode, Codex and agy) and step. It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
+# file Codex keeps, cxroll(), null when there is none), compacted (whether the session compacted its context: a Claude
+# output's compact_boundary event (CPBOUND) in any try of the step, as session1() reads each try's output before the
+# next try replaces it, or a compacted line in a Codex thread's session file; null when that cannot be read, and for
+# OpenCode and agy; true for good once a turn of that session showed one), model, account (the account folder it ran on, "" for the default
+# login and for OpenCode, Codex and agy), step and told (the prompts that session was told, each turn's after the
+# one before, for fixwarm()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
 # or rebase session ends, and removed when a session on another agent ends, or when the output names no id (a Claude,
 # OpenCode or agy session's, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
 # session's file is kept while the record names it, for `codex exec resume`, and removed when the record goes or names
@@ -23,12 +27,15 @@ OCIDRE='^[0-9A-Za-z_-]+$'
 OCSESSID='first(inputs | fromjson? | objects | .sessionID | strings | select(test("'"$OCIDRE"'")))'
 # OCANSWERED: whether an OpenCode output holds an answer of the model: a text, a tool call or a finished step.
 OCANSWERED='any(inputs | fromjson? | objects; .type | IN("text", "tool_use", "step_finish"))'
-claudelast() { # <worktree> <agent> <model> <account folder> <step>
-  local id='' ctx='' roll=''
+# CPBOUND: whether a Claude output shows its session compacting its context.
+CPBOUND='any(inputs | fromjson? | objects; .type == "system" and .subtype == "compact_boundary")'
+claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>]
+  local id='' ctx='' roll='' cp='' old oc told=''
   case $2 in
     claude) id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
         | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add' "$1.out" 2>/dev/null)
+      cp=$(jq -Rn "$CPBOUND" "$1.out" 2>/dev/null); [ -z "$id" ] || [[ " ${7:-} " != *" $id "* ]] || cp=true
       [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
     opencode) id=$(jq -rRn "$OCSESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "step_finish") | .part.tokens? | objects] | last
@@ -41,14 +48,24 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step>
     # A Codex thread with no context read (a try the API refused before a request ended) is on record too, ctx null,
     # so its session file stays for apitries()'s resume of a build; no fix resumes it (fixresume()).
     codex) id=$(cxthread "$1.out") && roll=$(cxroll "$id") && [ -n "$roll" ] \
-      && ctx=$(grep '"token_count"' "$roll" | tail -n 1 | jq -r '.payload.info.last_token_usage.input_tokens | numbers' 2>/dev/null)
+      && ctx=$(grep '"token_count"' "$roll" | tail -n 1 | jq -r '.payload.info.last_token_usage.input_tokens | numbers' 2>/dev/null) \
+      && cp=$(jq -Rn 'any(inputs | fromjson? | objects; .type == "compacted")' "$roll" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || ctx=null ;;
   esac
+  [[ $cp =~ ^(true|false)$ ]] || cp=null
+  # The record of this same session before this turn (an owner's answer, askowner(); a resume of a build or a fix):
+  # a compaction it had stays (this turn's output alone does not show it), and what it was told before goes first.
+  old=$([ -n "$id" ] && jq -c --arg id "$id" 'objects | select(.id == $id)' "$1.claudelast" 2>/dev/null)
+  if [ -n "$old" ]; then
+    oc=$(jq -r '.compacted' <<<"$old"); told=$(jq -r '.told | strings' <<<"$old")
+    { [ "$cp" = true ] || [ "$oc" = true ]; } && cp=true || { [ "$oc" = false ] || cp=null; }
+  fi
+  told=${told:+$told$'\n\n'}${6:-}
   # The session file of the session the record named before, unless it is this one's.
-  [ "$(jq -r 'objects | .id' "$1.claudelast" 2>/dev/null)" = "$id" ] || cxlastpurge "$1"
+  [ -n "$old" ] || cxlastpurge "$1"
   [ -n "$id" ] \
-    && jq -cn --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --arg m "$3" --arg a "$4" --arg st "${5:-build}" \
-      '{id: $id, agent: $ag, end: $end, ctx: $ctx, model: $m, account: $a, step: $st}' > "$1.claudelast.new" 2>/dev/null \
+    && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" \
+      '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .}' > "$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast" "$1.claudelast.new" "$roll"; }
 }
 # The thread a Codex stream opens with (the thread_id of its first thread.started event): letters, digits and dashes,
@@ -104,6 +121,19 @@ fixresume() { # <worktree> <model> <account folder> [agent: claude (the default)
       | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity")
         and (.id | type) == "string" and (.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
         and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx) | .id' "$1.claudelast" 2>/dev/null
+}
+# Whether the session <worktree>.claudelast names still holds <card prompt> whole: its record says it never compacted
+# (compacted false) and it was told that card prompt as it is now (told), each with its attempts section taken out
+# (attemptsout(), lib/attempts.sh), as a fix prompt replaces that section and the delta carries it as it is now. A fix
+# that resumes it (fixresume()) is then told only its delta (session1()'s dw); a compacted session, one whose
+# compaction is not known (null, a missing field, an OpenCode or agy one), one told another card prompt (a main-red
+# card's issue that changed, redbrief(), or rules from newer code, switchcode(), lib/card.sh), an empty card prompt,
+# or a missing or bad record gets the whole prompt.
+fixwarm() { # <worktree> <card prompt>
+  local t c
+  t=$(jq -rse 'if length == 1 and (.[0] | type == "object" and .compacted == false and (.told | type == "string")) then .[0].told else error("no") end' "$1.claudelast" 2>/dev/null) || return 1
+  c=$(attemptsout "$2"); t=$(attemptsout "$t")
+  [ -n "$c" ] && [[ $t == *"$c"* ]]
 }
 # The session id a build cut off (a stall, or an API refusal) resumes, from its output <file>: the one a Claude output
 # names (SESSID) when it holds an answer of the model (an assistant event whose model is not <synthetic>, the name

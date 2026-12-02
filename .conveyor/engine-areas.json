@@ -2557,6 +2557,7 @@
 {"area": "helper-codex", "test": "viewslive.test.sh"}
 {"area": "helper-codex", "test": "failapi.test.sh"}
 {"area": "helper-codex", "test": "stopcodexerr.test.sh"}
+{"area": "helper-codex", "test": "sessionenv.test.sh"}
 {"area": "helper-review", "file": "conveyor/tests/helpers/review.sh"}
 {"area": "helper-review", "test": "findingid.test.sh"}
 {"area": "helper-review", "test": "willcheck.test.sh"}
