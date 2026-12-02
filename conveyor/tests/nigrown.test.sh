@@ -15,7 +15,8 @@
 # ngorder: a released Foreman order that depends on #101, with #7 open and #101 closed (not in the open issues); its id
 # in $NGID. ngstart: the start line of #7's filing that closes #101 (a.sh) and an object-less item (an odd replaces
 # entry). nggrown: #7's grown line, which filed #102 (a.sh, in place of #101) and #103 (b.sh, no file of #101).
-# ngpick <open issue numbers>: the pick, with those issues open.
+# ngpick <open issue numbers>: the pick, with those issues open. A line with odd items goes into the records file as
+# a hand edit or an older engine left it: the engine's append (state.py append) refuses a field not of its type.
 NGP=c20261101T000000-main-7
 ngorder() {
   nisetup foremanissues
@@ -33,7 +34,7 @@ ngpick() { fx_in "locked testpick '$(jq -cn '$ARGS.positional | map({number: .})
 # named. #103 takes no file of #101, so it holds nothing; once #102 closes, the order is picked.
 t_nigrownwait() {
   ngorder
-  fx_in 'append "$('"$(ngstart)"')" && append "$('"$(nggrown)"')"'; [ "$RC" = 0 ] || fail "the lines of #7's filing could not be written: $(cat "$T/$CASE/run.out")"
+  fx_in '{ '"$(ngstart)"' && '"$(nggrown)"'; } >> "$STATE"'; [ "$RC" = 0 ] || fail "the lines of #7's filing could not be written: $(cat "$T/$CASE/run.out")"
   ngpick 7 102 103
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the order $NGID (Depends on: #101, closed by #7's grown filing) while #7 is open: $(cat "$T/$CASE/run.out")"
   fx_in 'append "$(line '"$NGP"' 7 landed ok "{\"sha\":\"abc\",\"product\":false}")"'; ngpick 102 103
@@ -61,10 +62,32 @@ t_nigrownretried() {
 t_nigrownresumed() {
   ngorder
   fx_in 'mkdir -p "${RETRIED%/*}" && '"$(ngstart)"' >> "$RETRIED"'; [ "$RC" = 0 ] || fail "the retried start line could not be written: $(cat "$T/$CASE/run.out")"
-  fx_in 'append "$(line c20261102T000000-main-7 7 start ok '\''{"of":"file","handed":[{"n":101,"files":["a.sh"],"to":[102]},{"n":101,"files":["a.sh"]},{"n":101,"files":["a.sh"],"to":["103",null]},5]}'\'')"'
+  fx_in 'line c20261102T000000-main-7 7 start ok '\''{"of":"file","handed":[{"n":101,"files":["a.sh"],"to":[102]},{"n":101,"files":["a.sh"]},{"n":101,"files":["a.sh"],"to":["103",null]},5]}'\'' >> "$STATE"'
   [ "$RC" = 0 ] || fail "the recovering card's start line could not be written: $(cat "$T/$CASE/run.out")"
   fx_in 'append "$(line c20261102T000000-main-7 7 landed ok "{\"sha\":\"abc\",\"product\":false}")"'; ngpick 102 103
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the order $NGID once #7 landed while #102, which a recovered filing handed #101 to, is open: $(cat "$T/$CASE/run.out")"
   ngpick 103
   [ "$(cat "$T/$CASE/run.out")" = "$NGID 0 false" ] || fail "the pick did not take the order $NGID once #7 landed and #102 closed (#103, named by no valid handed item, open): $(cat "$T/$CASE/run.out")"
+}
+
+# The proof of a review finding: the build host restarted after #7's filing closed #101 and filed #102 (a.sh) and
+# #103 (b.sh) in its place, before its grown line; an engine from before `to` was recorded recovered it with a start
+# line that hands #101 on with no `to`, and #7 landed. Bug it catches: the pick read no slice for that item, and
+# growgone() takes its files as handed, so no later card records one: the order started while #102 was open. The
+# open slices are read from their notes (growto(), lib/grow.sh): #102 holds the order; #103 lists no file of #101,
+# and #104, a copy of #102's note an outside author opened, holds nothing.
+t_nigrownoldhanded() {
+  local note="Follow-up of #7: slice %s of 2. Conveyor card $NGP moved this part out of its change for #7.\n\n## The files of that change this slice builds again\n- %s"
+  ngorder
+  fx_in 'mkdir -p "${RETRIED%/*}" && '"$(ngstart)"' >> "$RETRIED"'; [ "$RC" = 0 ] || fail "the retried start line could not be written: $(cat "$T/$CASE/run.out")"
+  fx_in 'append "$(line c20261102T000000-main-7 7 start ok '\''{"of":"file","handed":[{"n":101,"files":["a.sh"]}]}'\'')" && append "$(line c20261102T000000-main-7 7 landed ok "{\"sha\":\"abc\",\"product\":false}")"'
+  [ "$RC" = 0 ] || fail "the recovering card's lines could not be written: $(cat "$T/$CASE/run.out")"
+  # shellcheck disable=SC2059 # the note is the format
+  jq -n --arg a "$(printf "$note" 1 a.sh)" --arg b "$(printf "$note" 2 b.sh)" \
+    '[{number: 102, body: $a, authorAssociation: "OWNER"}, {number: 103, body: $b, authorAssociation: "OWNER"}, {number: 104, body: $a, authorAssociation: "NONE"}]' > "$T/$CASE/open.json" \
+    || fail "the open issues could not be written"
+  fx_in "locked testpick \"\$(cat '$T/$CASE/open.json')\""
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the order $NGID once #7 landed while #102, filed in place of #101 and named by no to on the old handed line, is open (issues: $(cat "$T/$CASE/open.json")): $(cat "$T/$CASE/run.out")"
+  fx_in "locked testpick \"\$(jq -c 'map(select(.number != 102))' '$T/$CASE/open.json')\""
+  [ "$(cat "$T/$CASE/run.out")" = "$NGID 0 false" ] || fail "the pick did not take the order $NGID once #102 closed (#103 of b.sh, and #104 opened by an outside author, open): $(cat "$T/$CASE/run.out")"
 }

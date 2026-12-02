@@ -50,7 +50,7 @@ grep -q "^unit: $py cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc
 # one fails, one raises, one passes.
 mkdir -p "$T/eng/conveyor/unit" "$T/eng/conveyor/pylib/tests" && cp "$HERE/unit.sh" "$T/eng/conveyor/unit/" \
   && : > "$T/eng/conveyor/pylib/__init__.py" && : > "$T/eng/conveyor/pylib/bad.py" \
-  && printf '%s\n' 'import unittest' 'from pylib import bad' 'class A(unittest.TestCase):' \
+  && printf '%s\n' 'import unittest' '# unit: conveyor/pylib/other.py' '# unit: conveyor/pylib/more.py' 'from pylib import bad' 'class A(unittest.TestCase):' \
     '    def test_off(self):' '        self.assertEqual(1, 2)' '    def test_raises(self):' '        raise KeyError("k")' \
     '    def test_fine(self):' '        self.assertIsNotNone(bad)' > "$T/eng/conveyor/pylib/tests/test_bad.py" \
   || no "the scratch engine folder could not be made"
@@ -60,6 +60,16 @@ mkdir -p "$T/eng/conveyor/unit" "$T/eng/conveyor/pylib/tests" && cp "$HERE/unit.
   && grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" \
   && echo "ok - a failed and a broken Python case are named, and the runner exits 1" \
   || no "unit.sh conveyor/pylib/bad.py, its test_bad.py with a failing and a raising case: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: a change to pylib/daemon.py alone ran none of test_state.py's daemon cases: a Python unit file ran only for the
+# module of its own name. It also runs for each module its `# unit:` lines name (here the second of two), and a module
+# none names runs no case.
+(cd "$T/none" && bash "$T/eng/conveyor/unit/unit.sh" conveyor/pylib/more.py) > "$T/out" 2>&1; echo $? > "$T/rc"
+grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" && echo "ok - a module a Python unit file names runs its cases" \
+  || no "unit.sh conveyor/pylib/more.py, named by a '# unit:' line of test_bad.py: exit $(cat "$T/rc"): $(cat "$T/out")"
+(cd "$T/none" && bash "$T/eng/conveyor/unit/unit.sh" conveyor/pylib/stray.py) > "$T/out" 2>&1; echo $? > "$T/rc"
+[ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/out" ] && echo "ok - a module no Python unit file names runs no case" \
+  || no "unit.sh conveyor/pylib/stray.py, named by no unit file: exit $(cat "$T/rc"): $(cat "$T/out")"
 
 # Bug: a change to this runner alone runs no unit case, so a broken runner lands untested. It must run every unit file,
 # the Python ones too.

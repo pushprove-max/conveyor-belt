@@ -104,8 +104,8 @@ t_pushsidekill() {
   local d=$T/$CASE/run P=$T/$CASE/slots pid
   export XDG_CONFIG_HOME=$T/$CASE/config
   mkdir -p "$d/wt" "$P" "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$P\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
-  # shellcheck disable=SC2034 # HERE, LOADSCALE, hit, bad and fat are pushside()'s caller's (pushtests())
-  ( HERE=$SRC; . "$SRC/lib/slots.sh"; . "$SRC/lib/pushrun.sh"; slot_pool || exit 1; slot_try || exit 1
+  # shellcheck disable=SC2034 # HERE, CODE (tools/testtime.sh), LOADSCALE, hit, bad and fat are pushside()'s caller's (pushtests())
+  ( HERE=$SRC CODE=$SRC; . "$SRC/lib/slots.sh"; . "$SRC/lib/pushrun.sh"; slot_pool || exit 1; slot_try || exit 1
     LOADSCALE='BEGIN { print n }'; declare -A hit=() fat=(); bad=()
     loadfactor() { echo 1; }; pushprog() { echo "$BASHPID" > "$d/watcher"; }; slot_mine() { :; }
     fileeach() { : > "$d/began"; wait_until '[ -e "$d/end" ]'; }

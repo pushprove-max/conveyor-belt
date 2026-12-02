@@ -2,11 +2,33 @@
 # The seats on the Antigravity CLI: the CLI antigravity, whose command is agy (CLIBIN, lib/paths.sh). Its run
 # (agyexec()), the builder's session (agyrun()), the read-only run of a review, a judge call, a test action or an ask
 # (agyro()), the review (antigravityreview()) and judge call (agyjudge()) on it, its reader (AGYREAD) and answer
-# (AGYANSWER), the check it starts with (agyready()), the reason of a session that failed (agyfailed()) and doctor's
+# (AGYANSWER), the line of one `control stop` ended (agystopped(), AGYSTEPS), the check it starts with (agyready()), the reason of a session that failed (agyfailed()) and doctor's
 # check of its sign-in (agysignin()). Sourced by lib/session.sh.
+# AGYUSE: the jq function agyuse, an agy usage object ({input_tokens, output_tokens, cache_read_tokens}) in the usage
+# form of a line. agy reports input_tokens in two shapes: with the cache reads in it (input_tokens >= cache_read_tokens),
+# so these are taken off it, or without them (cache_read_tokens > input_tokens), so it is all fresh input. And agysum,
+# a list of agyuse objects summed. Read by watch() (lib/session.sh), AGYREAD and AGYSTEPS.
+AGYUSE='def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | ((.input_tokens | numbers) // 0) as $i | {input: (if $i >= $r then $i - $r else $i end), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)}; def agysum: {input: (map(.input) | add), write: 0, write1h: 0, read: (map(.read) | add), output: (map(.output) | add)};'
 # AGYREAD: the fields of an agy session's line, from its output (agyread.jq), as OPENCODEREAD gives an OpenCode one's.
 # shellcheck disable=SC2034 # read by session1() in lib/session.sh, which sources this file
-AGYREAD=$(<"$HERE/jq/agyread.jq")
+AGYREAD=$AGYUSE$(<"$CODE/jq/agyread.jq")
+# AGYSTEPS: the usage of an agy session or review whose result gives no whole usage (agystopped(), below), from its output: the usage of each step that ended (state DONE), summed as watch() sums it, in AGYREAD's form ({tokens,
+# usage}); nothing when no step that ended gives a usage.
+AGYSTEPS=$AGYUSE'[inputs | fromjson? // empty | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects | agyuse]
+  | select(length > 0) | agysum | {tokens: {claude: (.input + .output)}, usage: .}'
+# The fields of the stopped line (stopped(), lib/session.sh) of an agy build, fix or rebase (its output <worktree>.out)
+# or review (<worktree>.events) that `control stop` ended, on the model and effort given, its seconds those given: its
+# usage as AGYREAD reads it (its result's, else, stopped before its result, its steps' sum), else, a result with no
+# whole usage, AGYSTEPS's. Prints nothing when neither can be read (the
+# caller names it unread). Fails, printing nothing, for another step (a test: the .out is the build's), or when the output's first event is not agy's ({event, <its name>:
+# {...}}): a Claude, Codex or OpenCode one's, or none.
+agystopped() { # <worktree> <build|fix|rebase|review> <model> <effort> <seconds>
+  local o=$1.out f u; case $2 in build | fix | rebase) ;; review) o=$1.events ;; *) return 1 ;; esac # a test step's .out is the build's, read already
+  jq -Rne 'first(inputs | fromjson? | objects) | .event | strings' "$o" >/dev/null 2>&1 || return 1
+  f=$(jq -cRn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) || f=''
+  [ -z "$f" ] || ! jq -e '.usage == null' <<<"$f" >/dev/null 2>&1 || ! u=$(jq -cRne "$AGYSTEPS" "$o" 2>/dev/null) || f=$(jq -c --argjson u "$u" 'del(.unread) + $u' <<<"$f")
+  printf '%s\n' "$f"
+}
 # The answer of an agy run: the response of its last result, its white space at the end cut (verdict() reads the last
 # line); nothing when it has none.
 AGYANSWER='[inputs | fromjson? // empty | objects | select(.event == "result") | .result.response? | strings] | last // "" | sub("\\s+$"; "") | select(. != "")'
@@ -29,10 +51,13 @@ agyexec() { # <time limit, in seconds> <model> [effort] [flag ...]
 }
 # One agy build, fix or rebase session (builder(), lib/session.sh), run as a Claude one is: in the worktree, its
 # events in <worktree>.out, under the step's time limit, buildTimeout, with the card's guards (agyready()). agy's own
-# permission prompts are off (--dangerously-skip-permissions): the guard hook decides each tool call.
-agyrun() { # <worktree> <prompt> <model> [effort]
+# permission prompts are off (--dangerously-skip-permissions): the guard hook decides each tool call. Given a
+# conversation id (session1(): a warm fix's, fixresume(), or a stalled or refused build's, resumeid(), in
+# lib/claudelast.sh), it resumes that conversation (--conversation <id>).
+agyrun() { # <worktree> <prompt> <model> [effort] [conversation id to resume]
+  local c=(); [ -z "${5:-}" ] || c=(--conversation "$5")
   export CLAUDE_PROJECT_DIR=$1
-  agyexec "$BUILD_TIMEOUT" "$3" "${4:-}" --dangerously-skip-permissions <<<"$2" > "$1.out" 2> "$1.err" 8>&-
+  agyexec "$BUILD_TIMEOUT" "$3" "${4:-}" --dangerously-skip-permissions "${c[@]}" <<<"$2" > "$1.out" 2> "$1.err" 8>&-
 }
 # One agy run, a review's, a judge call's, a test action's or an ask's (askmodel(), lib/pick.sh), read-only, as ocrun()
 # (lib/review.sh) runs an OpenCode one: in <folder>, under REVIEW_TIMEOUT, its prompt on stdin and its events on
@@ -94,7 +119,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
   sec=$SECONDS
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
-  watch $! "$1.events" "$1.live" review "$4" antigravity "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  watch $! "$1.events" "$1.live" review "$4" antigravity "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"; agyidkeep "$1" "$1.events" # its conversation, which tidy() cleans (lib/claudelast.sh)
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \
@@ -123,16 +148,19 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
 agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <effort>
   local p js=()
   p=$(agyready "$1" readonly) || { jq -cn --arg m "$4" --arg r "$p" '{model: $m, failed: "the judge is the Antigravity model \($m), and its session cannot start: \($r)"}'; return 1; }
-  [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$HERE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
+  [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
     || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
   p=$2$SERENA_SAY$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  # A card's judge call (review, fix or build) keeps its conversation for tidy() to clean; a replay's or sort's
+  # folder is no card worktree, and tidy() never runs on it.
+  [[ ${CALLSTEP:-review} != @(review|fix|build) ]] || agyidkeep "$1" "$1.judge.events"
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
   [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
     && jq -Rrn '[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects
-      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$(<"$HERE/jq/judgelines.jq")"' | select(. != "")' \
+      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$(<"$CODE/jq/judgelines.jq")"' | select(. != "")' \
       "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
   f=$(jq -c '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)
@@ -168,4 +196,21 @@ agysignin() {
   elif grep -Eqi "$LOGINSAID" <<<"$o"; then
     echo "missing: a sign-in for antigravity (agy): it has no cached credentials and no Gemini API key; fix: run agy in a terminal and sign in, or set modelProvider gemini in $s and GEMINI_API_KEY"; return 1
   else echo "warning: antigravity (agy) did not answer a call to check its sign-in ($(exitsaid "$rc" 60)): $(cliwords "$o" | tail -n 1)"; fi
+}
+# doctor's warnings, while a seat runs on antigravity, about agy's global config in ~/.gemini/config: its MCP servers
+# (mcp_config.json, each one not set disabled), hooks (hooks.json) and plugins (plugins/) load into every agy session
+# Conveyor starts, beside the guard hooks and the MCP file Conveyor writes for that session. One warning line each.
+# mcp_config.json is read only in the shape {"mcpServers": {<name>: {..., "disabled": <true or false>}}}: a file of
+# any other shape is a warning that says its servers were not read.
+agyglobal() {
+  local d=$HOME/.gemini/config n
+  if [ -e "$d/mcp_config.json" ]; then
+    if n=$(jq -er '(.mcpServers // {}) as $s | if ($s | type) == "object" and all($s[]; type == "object" and ((.disabled // false) | type) == "boolean")
+        then [$s | to_entries[] | select(.value.disabled != true) | .key] | join(", ") else error("shape") end' "$d/mcp_config.json" 2>/dev/null); then
+      [ -z "$n" ] || echo "warning: antigravity (agy) loads the MCP servers $n of $d/mcp_config.json into every session Conveyor starts; fix: set \"disabled\": true for each one, or move the file away"
+    else echo "warning: antigravity (agy) reads $d/mcp_config.json, which is not JSON in the shape {\"mcpServers\": {<name>: {...}}}, so its MCP servers were not checked; fix: correct the file, or move it away"; fi
+  fi
+  [ ! -e "$d/hooks.json" ] || echo "warning: antigravity (agy) runs the hooks of $d/hooks.json in every session Conveyor starts, beside the card guards; fix: move the file away"
+  [ ! -e "$d/plugins" ] || echo "warning: antigravity (agy) loads the plugins of $d/plugins/ into every session Conveyor starts; fix: move the folder away"
+  return 0
 }

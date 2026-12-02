@@ -81,7 +81,9 @@
 #   of kind followup or one whose open GitHub issue has the follow-up label (as the queue's followup), else false (and
 #   when the issues could not be read). testSkipped: true when its last test line has
 #   result skipped (no test ran: the rule Skip the Test step, or Test step at Off with 1 card (teststep=solo), testskip(), lib/testrun.sh),
-#   else false; a Test run started after that line leaves it true until its own line. reviews and track are as below.
+#   else false; a Test run started after that line leaves it true until its own line. acts: the commands its
+#   buttons send that take it now (actsnap(): land, fix, shut), [] on a card that has landed, closed or blocked.
+#   reviews and track are as below.
 # reviews (of a belt card and of a landed one): its finished reviews in order: round, verdict (GO, NO-GO, or none),
 #   counts (the findings by level; null for a review recorded before they were counted), sec, fixed (a fix round
 #   followed it), and judge, what the judge (judged()) made of it: {ran: true, accepted, declined, outside (how many findings of
@@ -153,7 +155,7 @@
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
 #   "owner/repo#N" and card ids (a review follow-up's include those its parent issue's `Depends on:` lines name, and
 #   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
-#   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, else null; release: as
+#   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
 #   part of an issue not the owner's}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
@@ -280,7 +282,9 @@
 # tests: each test file's figures, the test settings of the pack and the totals of the card test steps
 #   (lib/testfiles.sh testspart() says what it holds), settings.survey, the test-speed survey's setting, last
 #   filing and next date (lib/survey.sh surveystate()), and suitePlan, the newest suite plan that ended done, its
-#   toggles, cards and the accelerators' status (lib/suiteplan.sh spsnap()); null when the pack cannot be read.
+#   toggles, cards, the accelerators' status, its filed cards, the newest timed full-suite run at its start, when its
+#   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
+#   (lib/suiteplan.sh spnow()); null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
 #   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
@@ -322,7 +326,7 @@
 # (snapcopy): health, the rows and the queue cannot differ by a line written, or a card retried, while it is built (a
 # card that landed between two reads was in landed but not in health's unpushed, so it showed as pushed). The copy
 # and the rows are files in a folder of the snapshot's own, removed however it ends (it runs in a subshell).
-TRACK=$(<"$HERE/jq/track.jq")
+TRACK=$(<"$CODE/jq/track.jq")
 SNAPKEEP=20 PUSHKEEP=100
 # The measurements of each card, as `metrics` on every card the snapshot shows, and their totals. A card's:
 # queueSec (its issue opened to picked), slotSec (of that time, the seconds every slot was taken, from the samples;
@@ -363,7 +367,7 @@ SNAPKEEP=20 PUSHKEEP=100
 # hour ahead a running hour: queued (the issues of queue.order), queueEmptyHours and queueEmptyAt, dayUsd (cost.today),
 # dayUsdAtMidnight, yesterdayUsd (the priced steps of yesterday) and limitPts24h (the weekly limit points the cards that
 # ended in the 24 hours used, a card with none read left out); a figure whose rate is null is null.
-METRICS=$(<"$HERE/jq/metrics.jq")
+METRICS=$(<"$CODE/jq/metrics.jq")
 # CARDRUNS (after METRICS; cardruns.py runs it on the cards of the issues that changed): given cards, every card of
 # each issue among them, it prints for each, in their order, the card with its metrics and its runs' sums, then its
 # waits ($waits in the snapshot) of the first kind, then of the second (arrays). It reads, past the cards of the card's
@@ -483,8 +487,11 @@ suites() {
             | . + (.counts // $p) | del(.counts) | if .main != null and $h != "" and .main != $h then .moved = true else . end' <<<"$r"); fi
     # A run whose end was written before its coverage map (relsuite(), commands/release-prep.sh) and that let the lock
     # go with the map's mark still on (killed while the map was made): the map no longer runs, and its state is the one its
-    # end holds (endState: refused when the suite's status could not be posted).
-    elif [ "$(jq -r '.coverage // ""' <<<"$r")" = running ] && ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; then
+    # end holds (endState: refused when the suite's status could not be posted). An endState with no mark is one an older
+    # engine left when it died after taking off the mark: this engine writes endState only with the mark on and takes off
+    # both at once, so no live run holds that shape, and its state is the end's too.
+    elif jq -e '.coverage == null and .endState != null' <<<"$r" > /dev/null \
+      || { [ "$(jq -r '.coverage // ""' <<<"$r")" = running ] && ( flock -n 9 ) 9>>"$CARDS/release/lock" 2>/dev/null; }; then
       r=$(jq -c '.state = (.endState // .state) | del(.coverage, .endState)' <<<"$r")
     fi
   fi
@@ -710,7 +717,7 @@ reviewerrates() { # <declined list> <review lines>...
 }
 snaprows() { # <records file> <kept> <to> [<lineage> <size>]
   # The key is the same for both files of one snapshot: worked out once, in the snapshot's shell (SNAPROWS_K).
-  [ -n "${SNAPROWS_K:-}" ] || SNAPROWS_K=$({ cksum < "$HERE/jq/rows.jq" && printf '%s\n' "$MAX_REVIEWS" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT"; } | cksum) || return 1
+  [ -n "${SNAPROWS_K:-}" ] || SNAPROWS_K=$({ cksum < "$CODE/jq/rows.jq" && printf '%s\n' "$MAX_REVIEWS" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT"; } | cksum) || return 1
   local k=$SNAPROWS_K r cs size h1 h2 o s n=-1 g=${4:-} rf=$3.rows skip=0
   # With a lineage, the caller gives the copy's size; else the file's sum and size come from one cksum: a file not
   # grown since the summary needs no other program to check it.
@@ -936,6 +943,18 @@ snapkeys() { # <since>
   esac
   SK_MAP=$m$'\n'"map $tm"$'\n'$l$'\n'${st[2]}
 }
+# The commands each open card of the records (READ: no landed, closed or blocked line) takes now, as one object by
+# card ({<card>: ["land", "fix", "shut"]}): a belt card's acts, the Board's buttons on it. Each is named only when that
+# command's own check takes the card: land and fix, skip-tests's (skipmodes(), lib/skiptests.sh); shut, shut's
+# (stuckcard() and shutends(), lib/run.sh), for both Stop, keep work and Start over (shut, then retry --fresh).
+actsnap() {
+  local c s o=''
+  while IFS= read -r c; do
+    o+=$({ skipmodes "$c"; ! read -r _ s _ < <(stuckcard "$c" any) || ! shutends "$c" "$s" > /dev/null 2>&1 || echo shut; } < /dev/null \
+      | jq -cRs --arg c "$c" '{($c): split("\n") | map(select(. != ""))}')$'\n'
+  done < <(recs 2>/dev/null | jq -rs 'group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not)) | .[0].card | strings' 2>/dev/null)
+  jq -cs 'add // {}' <<<"$o"
+}
 # `<size> <mtime> <ctime> <inode> <path>` of each file, a line each, from one GNU find (a stat a file was a program a
 # file, and the test actions' records are one a file); a file that is not there, or a glob that matched none, gives none.
 snapfiles() { find -L "$@" -maxdepth 0 -printf '%s %T@ %C@ %i %p\n' 2>/dev/null || :; } # <file>...
@@ -987,7 +1006,8 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $cp; $shuts; $fu; $rules; $prio):
            + [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
               | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] + $pw + (if $pu then [.parent] else [] end) | unique),
          rule: (([$l[] | select(IN(($rules.never // [])[]))] | sort | .[0])
-           // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end))}
+           // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end)
+           // (cardbaddeps | badrule))}
         + (fromline | if . == null then {} else {from: .} end)
         + (if $pu then {fromParent: {parent, waitsFor: [], unread: true}} elif $pw == [] then {} else {fromParent: {parent, waitsFor: ($pw | unique)}} end)]
   end;'
@@ -1118,7 +1138,7 @@ snapshot() (
   # is as it was at the last snapshot is not priced again. One priced card a line ($d/priced).
   jq -cn --argjson p "$pp" --arg rw "$rwt" --arg pj "$HOME/.claude/projects" '{prices: $p, since: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 30 * 86400 | todate)}
       | if $rw == "" then . else .research = {worktree: $rw, projects: $pj} end' \
-    | python3 "$HERE/../.claude/scripts/dashboard_limit.py" cardlines "$d/all" "$STATE.priced" "$d/priced" > "$d/pricedall" 2>/dev/null && pricedok=true \
+    | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cardlines "$d/all" "$STATE.priced" "$d/priced" > "$d/pricedall" 2>/dev/null && pricedok=true \
     || { pricedok=false; jq -c '.usd = null | .steps |= map(.usd = null) | if .live then .live.usd = null else . end' "$d/all" > "$d/priced"; } || exit 1
   # prices: the Rules tab's Model prices, the built-in rows and aliases, the pack's entries, each model's display name and the
   # model IDs seen in 30 days, and the research lane's model for its mark; null when the table cannot be run.
@@ -1297,7 +1317,7 @@ snapshot() (
   # Each card with its metrics and its runs' sums, then the waits ($d/cards: two arrays, $all[0] and $all[1]), from a
   # summary kept beside the card records ($STATE.cardruns): only the issues whose cards changed are made again.
   printf '%s\n%s\n' "$METRICS" "$CARDRUNS" > "$d/cardruns.jq" \
-    && PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.cardruns "$d/priced" "$STATE.cardruns" "$d/cards" "$d/cardruns.jq" "$d/samples" "$ht" "$SAMPLE" "$yes" \
+    && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.cardruns "$d/priced" "$STATE.cardruns" "$d/cards" "$d/cardruns.jq" "$d/samples" "$ht" "$SAMPLE" "$yes" \
     || exit 1
   # The records of the cards with no GitHub issue (testcard(), lib/testaction.sh), by their card: body, filed and filedUrl, which a landed one shows
   # ($tac); and by their id, the card each has now and all its cards ($tid); and the entries themselves for queue.cards
@@ -1308,7 +1328,7 @@ snapshot() (
          tid: (try ([$e[] | select(.id | type == "string") | {key: .id, value: {card: (.card // null), all: ([.id, .card] + (.was // []) | map(strings))}}] | from_entries) catch {}),
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
-    --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
+    --slurpfile acts <(actsnap) --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
     --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile cp "$cardparents" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
@@ -1734,7 +1754,8 @@ snapshot() (
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
          beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind,
          followup: (.x.cardKind == "followup" or (.issue as $n | ($n | type) == "number" and $n > 0 and any(($open // [])[]; .number == $n and ((.labels // []) | map(.name) | index($fu) != null)))),
-         testSkipped: ([.x.log[]? | select(.step == "test")] | last | .result == "skipped")} + umbrella + byof + times + partof(.name)],
+         testSkipped: ([.x.log[]? | select(.step == "test")] | last | .result == "skipped"),
+         acts: (if $landed then [] else $acts[0][.card] // [] end)} + umbrella + byof + times + partof(.name)],
        queue: ({next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),
@@ -1900,10 +1921,10 @@ snapshot() (
     bk=$(. "$HERE/bench/swe.sh" && swe_solokey "$(swe_solomodel)") || bk=''
     jq -c --arg bk "$bk" "$bf"' | if $bk == "" then . else .soloKey = $bk end' "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
   fi
-  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --slurpfile spl <(spsnap) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
+  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
     --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .reviewerRates = $rr[0] | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]
     | .cost.replay = ($rp[0] // null | if . == null then null else del(.calls) end)
-    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null), debug: {max: $tdx, limit: $tdl, places: $tam}} | .tests = ($tp[0] | if . == null then null else .settings.survey = $svy end | if type == "object" then .suitePlan = $spl[0] else . end) | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
+    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null), debug: {max: $tdx, limit: $tdl, places: $tam}} | .tests = ($tp[0] | if . == null then null else .settings.survey = $svy end | if type == "object" then .suitePlan = $spl[0] | .suiteNow = $spn[0] else . end) | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
     if $mv == null then . else (.queue.order, .queue.holding, .queue.waiting) |= (if . == null then null else map(since) end) | .open.held |= map(since) end
     | .cost.unpriced |= (group_by(.time) | reverse | map(.[]))' "$d/out" > "$d/full" || exit 1
   # The lists whole go to HISTORY, by a file of their own beside it and one rename, so a reader never sees half of one;

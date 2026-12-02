@@ -148,7 +148,7 @@ partback() { # <card>
 # shape splitcards() writes (the line names it), or when the record cannot be read or written. Takes TACARDS.lock
 # itself, but not with TACARDSHELD set (testpick() holds it).
 partrestore() { # <card>
-  local l e k s d n am lock='' rec labels rc=0
+  local l e k s d n am lock='' rec labels j rc=0
   [ -n "${TACARDS:-}" ] || return 1
   l=$(stdb ask lines retried | jq -Rc 'fromjson? | objects | select(.card | type == "string")') || return 1
   # A slice never picked (no picked line) is its own entry id: the split line below must name it.
@@ -183,12 +183,14 @@ partrestore() { # <card>
   # The labels splitcards() gave the part, which the split line keeps by entry id. Bug: they were read from the
   # open-issue list alone, and a shut part's parent is closed (testcardact()), so the entry came back with no area, type
   # or priority label, and the pick could not apply rules.never to it (testpick()). A split line that keeps none for the
-  # part (written before it kept them): the open-issue list, as then.
+  # part (written before it kept them): the parent's own labels, from the open-issue list, else from GitHub, as a closed
+  # parent keeps them. Bug: a closed parent's were not read, and the entry came back with none. Unread: refused.
   if labels=$(jq -ce --arg e "$e" '.split.labels[$e]? | arrays' <<<"$s" 2>/dev/null); then :
   else names 2>/dev/null || :
-  labels=$(jq -c --argjson n "$n" --arg a "${AREA:-}" --arg t "${TYPE:-}" --arg f "${FOLLOWUP:-}" --argjson p "${PRIOS:-[]}" '(first(.[]? | select(.number == $n)) // {})
-    | (.labels // [] | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f | select(. != "")]' "$ISSUES" 2>/dev/null) \
-    || labels=$(jq -cn --arg f "${FOLLOWUP:-}" '[$f | select(. != "")]') || return 2
+  j=$(jq -ce --argjson n "$n" 'first(.[]? | select(.number == $n)) | {labels: (.labels // [])}' "$ISSUES" 2>/dev/null) \
+    || j=$(timeout 20 gh issue view "$n" --json labels 2>/dev/null) && jq -e '(.labels | type) == "array" and all(.labels[]; (.name | type) == "string")' <<<"$j" >/dev/null 2>&1 \
+    || { echo "conveyor: card $1 has no entry to give back: the split line of #$n keeps no labels for it, and the labels of #$n could not be read, so its area would be lost; retry it when GitHub answers; nothing changed" >&2; return 2; }
+  labels=$(jq -c --arg a "${AREA:-}" --arg t "${TYPE:-}" --arg f "${FOLLOWUP:-}" --argjson p "${PRIOS:-[]}" '(.labels | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f | select(. != "")]' <<<"$j") || return 2
   fi
   if [ -z "${TACARDSHELD:-}" ]; then
     mkdir -p "$TESTACTS" 2>/dev/null

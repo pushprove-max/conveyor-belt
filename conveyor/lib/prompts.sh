@@ -175,7 +175,7 @@ runnerfiles() {
 TUNABLES='poll idle stuck sessionStuck caseStuck waitLimitMin sample live closeWait pushRetry pushTimeout buildTimeout reviewTimeout testTimeout limitTtl limitOld reviewPause apiPause testActionTimeout'
 tunables() {
   local t
-  packget tunables TUNED && t=$(jq -r --slurpfile s "$HERE/schema/pack.schema.json" --arg k "$TUNABLES" \
+  packget tunables TUNED && t=$(jq -r --slurpfile s "$CODE/schema/pack.schema.json" --arg k "$TUNABLES" \
       '(($s[0].properties.tunables.properties | map_values(.default)) + .) as $t | $k | split(" ") | map($t[.] | tostring) | join(" ")' <<<"$TUNED") \
     && read -r POLL IDLE STUCK SESSION_STUCK CASE_STUCK WAIT_LIMIT SAMPLE LIVE CLOSE_WAIT PUSH_RETRY PUSH_TIMEOUT BUILD_TIMEOUT REVIEW_TIMEOUT TEST_TIMEOUT LIMIT_TTL LIMIT_OLD REVIEW_PAUSE API_PAUSE TESTACTION_TIMEOUT <<<"$t"
 }
@@ -243,9 +243,9 @@ cardrules() { # <issue json>
 # The card's settings file (plan section 10), written to <file>: the generic card settings, with the hooks of the
 # pack's .conveyor/hooks.json (Claude Code's hooks.json shape, {"hooks": {<event>: [<matcher group>...]}}) after the
 # generic ones of each event. A pack adds hooks, never removes or changes one: nothing else of its file is read, and a
-# file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from their pinned path, the
-# engine's own checkout: a generic command starting "$CLAUDE_PROJECT_DIR" starts with that checkout instead, so a
-# project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
+# file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from the engine's code (CODE:
+# its checkout, or a card's copy of an older commit, cardload() in lib/install.sh, which a later landing does not
+# move): a generic command starting "$CLAUDE_PROJECT_DIR" starts with that folder instead, so a project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
 # Then the command hooks marked `onFailure: block`, the generic ones and the pack's, run so that a hook that fails to run refuses the
 # call naming itself and why, and a second failure blocks the card: each Stop one behind guardrun.sh, `bash <runner> <its timeout> <its
 # command, quoted>`, and those of each PreToolUse matcher group as one hook, at the first one's place, behind guard-dispatch.sh, `bash <dispatcher>
@@ -253,7 +253,7 @@ cardrules() { # <issue json>
 cardsettings() { # <file>; its env.BASH_MAX_TIMEOUT_MS is bashcap() of the card settings' cache lifetime, as cacheenv()'s
   local h=$MAIN/.conveyor/hooks.json p='{"hooks":{}}'
   [ ! -e "$h" ] || p=$(cat "$h") || return 1
-  jq -e --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${HERE%/*}" --arg run "$HERE/guardrun.sh" --arg disp "$HERE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
+  jq -e --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${CODE%/*}" --arg run "$CODE/guardrun.sh" --arg disp "$CODE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
     then .hooks |= ((. // {}) | map_values(map(.hooks |= map(if .type == "command"
           then .command |= (if startswith("\"$CLAUDE_PROJECT_DIR\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"$CLAUDE_PROJECT_DIR\"") else . end)
           else . end))))
@@ -751,11 +751,10 @@ REREVIEWROLLOUT='## The rollout actions in force
 The earlier reviews named these rollout actions for the change. For each one the change still needs after the fix,
 write its ROLLOUT line again. A GO drops each one you do not write again.'
 # Dependencies. An issue body may hold lines `Depends on: #N` (several on a line, each with its own #, split by spaces or commas); `owner/repo#N`
-# there names issue N of another repository (farneeds, as "owner/repo#N"), and `repo #N` (a name with a letter, `3d-tools` too, spaces, then #N: depref, deprepo)
-# issue N of this repository's owner's repo (as "repo #N"), never this one's #N. baddeps is each such line that names no #N, or that keeps
+# there names issue N of another repository (farneeds, as "owner/repo#N"), and `repo #N` (a name with a letter, `3d-tools` too, spaces, then #N: depref, deprepo) issue N of this repository's owner's repo (as "repo #N"), never this one's #N. baddeps is each such line that names no #N, or that keeps
 # a digit or a # once its #N are taken out (`Depends on: # 12 13`, `Depends on: #12 13`, `repo #12oops`: a #N with a letter or _ right after it is no #N),
-# and each near-form line with a #N (`Depends on #12`, `- depends on: #12`, `**Depends on:** #12`, `Depends  on: #12`: only the exact form waits): the pick does not take that issue (upnext.jq), and its rule names the line. openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open,
-# error}}; one with no state kept, or one that could not be read (error: what gh said), counts as open.
+# and each near-form line with a #N (`Depends on #12`, `- depends on: #12`, `**Depends on:** #12`, `Depends  on: #12`: only the exact form waits): the pick does not take that issue (upnext.jq), and its rule names the line (badrule, of a list of such lines). cardbaddeps is baddeps less a line of one card id (`Depends on: c...-0`), which a card with no GitHub issue may wait on: testpick() does not take that card, and the snapshot's rule for it names the line (tcqueue, lib/snapshot.sh).
+# openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open, error}}; one with no state kept, or one that could not be read (error: what gh said), counts as open.
 # An issue waits while any issue it depends on is open, and while any follow-up Conveyor filed from one
 # of them is open, and theirs through the chain (a card is not built on work whose known
 # faults are not fixed yet, and the follow-ups take priority). It is picked at the next poll after the last of them
@@ -776,6 +775,7 @@ DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[
   def deprefs: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan(depref)];
   def baddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*(?:[-*+]\\s+)?(?:\\*\\*|__)?\\s*depends\\s+on\\b"; "i")) | sub("^\\s+"; "")
     | select(if test("^Depends on:") then (test("#[0-9]") | not) or (sub("^Depends on:"; "") | gsub(depref; "") | test("[0-9#]")) else test("#[0-9]") end)];
+  def cardbaddeps: [baddeps[] | select(test("^Depends on:\\s*c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+\\s*$") | not)]; def badrule: first // null | if . == null then null else "the line \"\(.[0:200])\", not a list of issues in the form #N" end;
   def needs: [deprefs[] | select(.[0] == null and .[1] == null) | .[2] | tonumber] | unique;
   def farneeds: [deprefs[] | if .[0] != null then "\(.[0])#\(.[2] | tonumber)" elif .[1] != null then "\(.[1]) #\(.[2] | tonumber)" else empty end] | unique;
   def ups($cards; $o): def grow: . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique;

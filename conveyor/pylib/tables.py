@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py, its only user.
+
+The history files of the state folder (cards.jsonl, retried.jsonl, declined.jsonl, samples.jsonl, limit.jsonl) are
+tables of one SQLite database there: one row per line, in the file's order, with the fields the engine asks by as
+columns (card, issue, step, time; indexed) and the whole line kept as it is in the file.
+
+For the transition (a later card ends it, once no reader reads the files): every append goes to the file too, and the
+files stay the truth. Each call first brings the tables it touches up to date with their files: the lines past what
+the table holds are added (a first run imports every file whole), and a file shorter than that part, or whose first
+or last bytes of that part changed (sync), was rewritten by hand and is imported anew, whole; the engine's own rewrites
+(`retry`, the declined list, the samples' and readings' trims) go through `rewrite` and `keep`. So an edit by hand,
+and a database lost or broken (it is made anew from the files), lose nothing. Only whole lines are read: a line
+being written is read once it ends.
+"""
+import fcntl
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+
+TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "declined.jsonl",
+          "samples": "samples.jsonl", "limit": "limit.jsonl"}
+# The databases in memory (CONVEYOR_STDB_MEM=1): state folder -> [database or None, lock or None, requests using it],
+# the folder used least lately first. MEMLOCK guards it and NEWLOCK makes each folder's lock: Free in a call of its
+# own, which runs in one thread; threading.Lock in the daemon (pylib/daemon.py, its state module's setup).
+MEMMAX = 32
+MEMS: "dict[str, list]" = {}
+
+
+class Free:
+    """A lock that never waits, for one thread alone: no call of its own pays for the threading module."""
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+MEMLOCK, NEWLOCK = Free(), Free
+
+
+def memory(folder, use=0):
+    """folder's entry of MEMS, made if missing and moved last (used most lately), its count of requests changed by use;
+    then the entries used least lately and by no request are dropped while MEMS holds more than MEMMAX."""
+    with MEMLOCK:
+        e = MEMS.pop(folder, None) or [None, NEWLOCK(), 0]
+        MEMS[folder] = e
+        e[2] += use
+        for k in [k for k, v in MEMS.items() if v[2] == 0 and k != folder][:max(0, len(MEMS) - MEMMAX)]:
+            old = MEMS.pop(k)
+            if old[0]:
+                old[0].close()
+        return e
+
+
+def connect(folder):
+    if os.environ.get("CONVEYOR_STDB_MEM") == "1":
+        e = memory(folder)
+        if e[0] is None:
+            e[0] = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+        db = e[0]
+        # A request that failed in its transaction left it open: the next one starts from the last commit.
+        if db.in_transaction:
+            db.rollback()
+    else:
+        db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None)
+    # No wait for the disk on each commit: a commit lost to a crash is taken from the files again at the next call.
+    db.execute("PRAGMA synchronous=NORMAL")
+    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, size INTEGER NOT NULL, sum TEXT NOT NULL)")
+        for t in TABLES:
+            db.execute(f'CREATE TABLE IF NOT EXISTS "{t}" (n INTEGER PRIMARY KEY, card TEXT, issue INTEGER, step TEXT, '
+                       'time TEXT, line TEXT NOT NULL)')
+            for c in ("card", "issue", "step", "time"):
+                db.execute(f'CREATE INDEX IF NOT EXISTS "{t}_{c}" ON "{t}" ({c})')
+        db.execute("PRAGMA user_version=1")
+        db.commit()
+    return db
+
+
+def row(line):
+    """The columns of one line: each null when the line is not an object or the field is not of its type."""
+    try:
+        o = json.loads(line)
+    except ValueError:
+        o = None
+    if not isinstance(o, dict):
+        return (None, None, None, None, line)
+    def s(k):
+        v = o.get(k)
+        return v if isinstance(v, str) else None
+    i = o.get("issue")
+    return (s("card"), i if isinstance(i, int) and not isinstance(i, bool) else None, s("step"), s("time"), line)
+
+
+def insert(db, t, data):
+    """The whole lines of data (bytes ending at a newline) as rows of t."""
+    if data:
+        db.executemany(f'INSERT INTO "{t}" (card, issue, step, time, line) VALUES (?, ?, ?, ?, ?)',
+                       (row(l) for l in data.decode("utf-8", "replace").split("\n")[:-1]))
+
+
+# The bytes of a file that mark the part a table was made from: its first and its last EDGE bytes. A call reads them
+# and the bytes past that part, never the whole file again: each call costs what was added since, not the history.
+EDGE = 4096
+
+
+def mark(f, size):
+    """The hash of the first and last EDGE bytes of the first size bytes of the open file f."""
+    h = hashlib.sha1()
+    f.seek(0)
+    h.update(f.read(min(size, EDGE)))
+    f.seek(max(0, size - EDGE))
+    h.update(f.read(min(size, EDGE)))
+    return h.hexdigest()
+
+
+def tablefile(folder, t):
+    """The file of table t, open to read; an empty one (/dev/null) when there is none."""
+    try:
+        return open(os.path.join(folder, TABLES[t]), "rb")
+    except FileNotFoundError:
+        return open(os.devnull, "rb")
+
+
+def sync(db, folder, t):
+    """Brings table t up to date with its file, in the open transaction: the whole lines past the part the table holds
+    are added; a file shorter than that part, or whose marked bytes (mark) changed, was rewritten and is read anew."""
+    with tablefile(folder, t) as f:
+        kept = db.execute("SELECT size, sum FROM files WHERE name = ?", (t,)).fetchone()
+        start = kept[0] if kept and f.seek(0, 2) >= kept[0] and mark(f, kept[0]) == kept[1] else 0
+        f.seek(start)
+        data = f.read()
+        data = data[:data.rfind(b"\n") + 1]
+        if start == 0:
+            db.execute(f'DELETE FROM "{t}"')
+        insert(db, t, data)
+        size = start + len(data)
+        db.execute("INSERT OR REPLACE INTO files (name, size, sum) VALUES (?, ?, ?)", (t, size, mark(f, size)))
+
+
+def opened(folder, tables):
+    """The database, brought up to date for those tables, in an open write transaction. A database that cannot be
+    read is made anew from the files."""
+    for again in (False, True):
+        try:
+            db = connect(folder)
+            db.execute("BEGIN IMMEDIATE")
+            for t in tables:
+                sync(db, folder, t)
+            return db
+        except sqlite3.DatabaseError as e:
+            # A lock not given in time (OperationalError) is no broken database.
+            if again or isinstance(e, sqlite3.OperationalError):
+                raise
+            if os.environ.get("CONVEYOR_STDB_MEM") == "1":
+                m = memory(folder)
+                if m[0]:
+                    m[0].close()
+                m[0] = None
+                continue
+            for x in ("", "-wal", "-shm"):
+                try:
+                    os.remove(os.path.join(folder, "state.db" + x))
+                except FileNotFoundError:
+                    pass
+
+
+def flushed(fd):
+    """fd's data written by the drive, not only handed to it. On macOS os.fsync leaves it in the drive's own cache, which
+    a power cut loses; F_FULLFSYNC asks the drive to write that cache. Where F_FULLFSYNC is there, its error is the
+    sync's error (OSError), never an os.fsync after it: a drive or file system that refuses it may still hold the data
+    in its cache, so an os.fsync that then succeeds proves nothing. Where it is not there (Linux), os.fsync writes the
+    drive's cache. Bugs: on macOS, a synced line of the retried file could be lost in a power cut after the records'
+    rewrite reached the drive, and a split's plan was in neither file; then a refused F_FULLFSYNC fell back to os.fsync
+    and `retry` took the plan out of the records on that sync alone."""
+    full = getattr(fcntl, "F_FULLFSYNC", None)
+    if full is None:
+        os.fsync(fd)
+    else:
+        fcntl.fcntl(fd, full)
+
+
+def ondisk(f, folder, path):
+    """Whether the open file f, then its folder, could be written to disk (flushed()); a failure is said on stderr."""
+    f.flush()
+    try:
+        flushed(f.fileno())
+        d = os.open(folder, os.O_RDONLY)
+        try:
+            flushed(d)
+        finally:
+            os.close(d)
+    except OSError as e:
+        print(f"state.py: {path} or its folder could not be synced to disk: {e}", file=sys.stderr)
+        return False
+    return True
+
+
+def syncfile(path):
+    """The regular file at path, then its folder, on disk (ondisk()): 0, 3 when that sync failed, 1 when path is not a
+    regular file or cannot be opened."""
+    if not os.path.isfile(path):
+        print(f"state.py: {path} is not a regular file, so it was not synced", file=sys.stderr)
+        return 1
+    try:
+        with open(path, "rb") as f:
+            return 0 if ondisk(f, os.path.dirname(os.path.abspath(path)), path) else 3
+    except OSError as e:
+        print(f"state.py: {path} could not be opened to sync it: {e}", file=sys.stderr)
+        return 1

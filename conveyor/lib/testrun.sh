@@ -769,7 +769,7 @@ testonce() { # <worktree> <cmd>
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
   ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY PACK MUT_RUN && { [ -n "$SLOT_HOME" ] || slot_mine; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
-    CONVEYOR_TEST_TIME=$HERE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
+    CONVEYOR_TEST_TIME=$CODE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?
   kill $clock 2>/dev/null; wait $clock 2>/dev/null; rm -f "$1.turnwait" "$1.gitconfig" # the run's git config (testgit()), with its run ended, whatever its exit
@@ -792,7 +792,7 @@ reportask() { # <worktree> [files]
   REPORT_ENV=(); REPORT_ARGS=''
   packget test.report.env e test.report.args a 2>/dev/null || return 0
   printf -v q '%q' "$1.report"; [ "${2:-}" != files ] || q+='."$CONVEYOR_TEST_N"'; REPORT_ARGS=${a//<file>/$q}
-  [ -z "$e" ] || mapfile -t REPORT_ENV < <(jq -r --arg f "\"$1.report\"" --arg m "\"$HERE/tools/mochatimes.cjs\"" 'objects | to_entries[]
+  [ -z "$e" ] || mapfile -t REPORT_ENV < <(jq -r --arg f "\"$1.report\"" --arg m "\"$CODE/tools/mochatimes.cjs\"" 'objects | to_entries[]
     | select((.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) and (.value | type == "string"))
     | "\(.key)=\(env[.key] // "" | if . == "" then "" else . + " " end)\(.value | gsub("<file>"; $f) | gsub("<mochatimes>"; $m) | gsub("\n"; " "))"' <<<"$e")
 }

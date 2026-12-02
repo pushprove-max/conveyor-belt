@@ -25,7 +25,7 @@ cp "$HERE/coverage.sh" "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-sha
 printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"outside": "conveyor/lib/loadfactor.sh"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 'fone() {\n  echo one\n}\nftwo() {\n  echo two\n}\nfbare() {\n  echo bare\n}\nfthree() {\n  echo three\n}\n' > "$R/conveyor/lib/f.sh"
 # fbare: run by t_one in its own bash and by t_two only in a bash started with an emptied environment (env -i), as
-# apiroute.test.sh's t_apicard runs the engine. fthree: run by t_evl only, its body loaded with eval.
+# apiroute.test.sh's t_apicard runs the engine. fthree: run by t_evl, t_evs and t_evc only, its body loaded with eval; t_evl and t_evs then stub it.
 cat > "$R/conveyor/tests/a.test.sh" <<'EOF'
 t_one() {
   fone; fbare
@@ -37,8 +37,16 @@ t_two() {
 t_bad() {
   echo "$PWD/conveyor/tests/a.test.sh: line 9: boom"; return 1
 }
+# A note that names the function as the review (fthree()) reads it: a comment, not a stub.
 t_evl() {
-  ( eval "$(sed -n '/^fthree() {/,/^}/p' conveyor/lib/f.sh)"; fone() { :; }; fthree && fone )
+  ( eval "$(sed -n '/^fthree() {/,/^}/p' conveyor/lib/f.sh)"; fone() { :; }; fthree && fone; fthree() { :; }; fthree )
+}
+evbody() { sed -n "/^$1() {/,/^}/p" conveyor/lib/f.sh; }
+t_evs() {
+  ( eval "$(evbody fthree)"; fthree; eval "real$(declare -f fthree)"; fthree() { realfthree; }; fthree )
+}
+t_evc() {
+  ( eval "$(evbody fthree)"; fthree )
 }
 EOF
 # The runner calls p_tools, as conveyor/tests/lib.sh does: on macOS it puts Homebrew's folders on PATH (below). It runs
@@ -132,8 +140,12 @@ notfacts() {
 # cardgone) was missing from its row, as bash names the case file for it, so a change to the function skipped that case.
 # A stub the case file defines itself (fone) is still not the traced function. Bug it catches too: in the runner's
 # keeper bash names /dev/fd/<n> for the body, so fthree was missing (as bugproof.test.sh's bugnoresultnested was from
-# the noresult row).
-[ "$(runs conveyor/lib/f.sh fthree)" = conveyor/conveyor.test.sh:evl ] \
+# the noresult row). Bug it catches too: a comment of a.test.sh that names `(fthree())` was read as a stub of it, so
+# t_evc, whose own text loads fthree only through a helper (no `/^fthree() {/`, no `declare -f fthree`), was missing
+# (as mainred.test.sh's mainredlinksadded was from each testlinks row). Bug it catches too: a case that runs the loaded
+# fthree and then stubs it (t_evl after `/^fthree() {/`, t_evs after `declare -f fthree`) was read as running the stub
+# alone, so it was missing (as mainred.test.sh's mainredlinksnew was from each testlinks row).
+[ "$(runs conveyor/lib/f.sh fthree)" = "conveyor/conveyor.test.sh:evc conveyor/conveyor.test.sh:evl conveyor/conveyor.test.sh:evs" ] \
   && ok "the map lists a function a case loads with eval with that case, and not a function the case stubs" \
   || no "fthree: '$(runs conveyor/lib/f.sh fthree)', fone: '$(runs conveyor/lib/f.sh fone)'"
 # The owner's order of 2026-11-14: dashboard.sh by the parts of dashboard.test.sh, and the hooks by their test files.
@@ -221,7 +233,7 @@ grep -qxF 'coverage map rule: conveyor/lib/f.sh fone(): covof' "$F/out" \
   || no "conveyor/lib/f.sh fone() changed, the map holds it: no covof rule line: $(cat "$F/out")"
 # A map whose unit numbers are not each named once (two maps merged line by line) is not read: the change runs by area.
 { cat "$F/new"; jq -c 'select(has("unit")) | .case = "two"' "$F/new" | head -n 1; } > "$F/dup"
-[ "$(sel "$F/dup" | sed -n 's/^TESTRUN case	conveyor\/tests\/a.test.sh	//p' | paste -sd ' ' -)" = "bad evl one two" ] \
+[ "$(sel "$F/dup" | sed -n 's/^TESTRUN case	conveyor\/tests\/a.test.sh	//p' | paste -sd ' ' -)" = "bad evc evl evs one two" ] \
   && ok "a map that names a unit number twice is not read, and the change runs its area's cases" || no "two rows of one unit number: $(cat "$F/out")"
 # Issue 1723. A card's Test step runs each file the engine lists (from the area map: a.test.sh for f.sh; b.test.sh, as
 # a file the engine can list for its own reasons) alone, through --file, with the list in CONVEYOR_TEST_FILELIST. Bug:

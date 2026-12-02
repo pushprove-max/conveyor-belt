@@ -267,6 +267,42 @@ test('Presets: Duplicate to edit after a switch from Tests to Rules, with no new
   assert.equal(JSON.parse(copied[0]).name, 'Solo');
 });
 
+// Bug this guards (#2046): the editor of a saved preset did not say how many rules were changed, its Save did not
+// name the version it stores (or sent no --id, so a new preset in place of version 4), Discard changes sent a save, the
+// line of its source, version and users was missing, or a built-in's editor offered a new version of the built-in.
+// The host's side, version 3 kept beside version 4 in presets.json: t_presetversions (conveyor/tests/preset.test.sh).
+test('Presets: Edit preset counts the rules changed, saves version 4 of version 3, and Discard changes saves nothing', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const d = data();
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, from: 'solo' };
+  deliver(w, d);
+  const ed = () => pp(w).querySelector('.pre-detail'), edit = () => { pick(w, 'night-shift'); act(pp(w), 'preset-edit-night-shift').click(); };
+  const count = () => ed().querySelector('.pre-changed').textContent;
+  edit();
+  assert.equal(ed().querySelector('.pre-title').textContent, 'Edit preset: Night shift');
+  assert.equal(ed().querySelector('.pre-source').textContent, 'copy of Solo · version 3 · used by other-app');
+  assert.equal(count(), 'No rules changed');
+  act(ed(), 'Cards at once-up').click();
+  assert.equal(count(), '1 rule changed', 'Cards at once 4 to 5');
+  tick(w, 'preset-in-start', false);
+  assert.equal(count(), '2 rules changed', 'and Your issues start in taken out of the preset');
+  assert.equal(act(ed(), 'preset-save').textContent, 'Save as version 4');
+  assert.deepEqual(await sent(w, () => act(ed(), 'preset-save').click()), [{ action: 'preset', repo: 'sample',
+    args: ['save', 'Night shift', '--what', 'At night.', '--from', 'solo', '--set', '{"cap":5}', '--id', 'night-shift'] }], 'a new version of night-shift, not a new preset');
+  edit();
+  act(ed(), 'Cards at once-up').click();
+  assert.deepEqual(await sent(w, () => act(ed(), 'preset-discard').click()), [], 'Discard changes sends nothing');
+  assert.equal(pp(w).querySelector('.pre-changed'), null, 'the editor is closed');
+  edit();
+  assert.match(ed().querySelector('.pre-source').textContent, /version 3/, 'opened again, still version 3');
+  assert.equal(count(), 'No rules changed', 'the change discarded is gone');
+  act(ed(), 'preset-discard').click();
+  pick(w, 'solo');
+  act(pp(w), 'preset-duplicate-solo').click();
+  assert.deepEqual([ed().querySelector('.pre-title').textContent, ed().querySelector('.pre-source').textContent, act(ed(), 'preset-save').textContent, ed().querySelector('.pre-changed')],
+    ['New preset: Solo', 'not saved yet · copy of Solo', 'Save', null], 'a built-in opens as a new copy, with no version of its own to save');
+});
+
 // Bug this guards: a preset of yours could be deleted on one click, or the editor did not say which projects use it.
 test('Presets: Delete of your preset asks first, and the editor names the projects that use it', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });

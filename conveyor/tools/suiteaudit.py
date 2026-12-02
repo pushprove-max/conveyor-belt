@@ -15,7 +15,10 @@ service of its own. It reads:
       timed, the newest such line; a file the line names carried or partial is not this step's time;
   <repo>/.conveyor/project.json: the pack's test settings; the host file (default
       $XDG_CONFIG_HOME/conveyor/host.json): testTmpfs, testTmpMB, reserveCores and testSlots;
-  each test file of the suite in <repo>: its cases and the anti-patterns of its language (PATTERNS).
+  each test file of the suite in <repo>: its cases and the anti-patterns of its language (PATTERNS);
+  for poolAdvice: the runner a card runs the test files with, and its folder (filekind()): the pack's
+      test.fileCommand as lib/setup.sh progresstexts() reads it (with the package.json scripts and shell scripts it
+      runs), else the command lib/filerun.sh --which gives one file of each folder and language.
 The suite is the project's test files but the pack's test.wholeCommands (a runner that runs the other files again,
 so its time is theirs). An engine command that fails, or a snapshot of another shape, stops the command. Any other
 file or line that cannot be read is left out, and counted in sources.skipped by line. A suite file that is not in
@@ -35,12 +38,17 @@ counted in sources.notSuite. The facts:
   accelerators {<name>: {on, value}} and disabled (the names that are off): on as the engine takes it on this machine
       (testTmpfs as lib/testtmpfs.sh testtmpfs() picks the folder, suiteAtOnce as commands/release-prep.sh
       relatonce() caps it at the test slots); antiPatterns [{file, lang, pattern,
-      lines}] and antiPatternCounts {<lang>: {<pattern>: <files>}}.
+      lines}] and antiPatternCounts {<lang>: {<pattern>: <files>}};
+  poolAdvice {runner, files, toggle {setting, value, reason} or null, card {title, text} or null} or null
+      (pooladvice()): the built-in worker of reporters/ as a test.poolCommand toggle for a node:test or pytest suite
+      of POOLMIN files or more that a card runs from the checkout, a card for a Vitest, Jest, Go or Rust one; null
+      with test.poolCommand on, or when a card runs the files with a runner that is none of these.
 """
 import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -70,6 +78,49 @@ PATTERNS = {
     'ruby': {'sleep': r'(^|\s)sleep[\s(]+[0-9.]', 'child process': r'\bsystem\s*\(|%x\(|\bOpen3\.'},
 }
 COMMENT = re.compile(r'^\s*(#|//)')
+# The worker pool advice (pooladvice()): a suite of at least POOLMIN files of one runner, with no test.poolCommand.
+POOLMIN = 20
+REPORTERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'reporters')
+# The engine's runner of one test file (lib/filerun.sh): its `--which` gives the command a card runs a file with.
+FILERUN = os.path.join(os.path.dirname(ENGINE), 'lib', 'filerun.sh')
+# A suite whose runner has no built-in worker: the card the plan is to give, by its runner or framework. Each text has
+# a `## Done when` section with an item, as lib/suiteplan.sh spparse() keeps only such a card.
+POOLCARDS = {
+    'vitest': ('Run the Vitest files on test.poolCommand workers',
+               ('Each test file starts Vitest again. The built-in worker of Conveyor runs node:test files only. Write a '
+                'worker for test.poolCommand (docs/configuration.md) that starts Vitest one time (createVitest of '
+                'vitest/node) and runs each path that it reads on its stdin, with the `== <file>`, `TESTRUN sec` and '
+                '`-- ok <file>` or `-- FAIL <file>` lines for each file.\n\n## Done when\n'
+                '- A test runs 3 Vitest files through the worker on its stdin, and the worker starts Vitest one time.\n'
+                '- The worker writes the `== <file>`, `TESTRUN sec` and `-- ok <file>` or `-- FAIL <file>` lines of '
+                'each file, and a failing file does not stop the next one.')),
+    'jest': ('Run the Jest files on test.poolCommand workers',
+             ('Each test file starts Jest again and transforms its modules again. The built-in worker of Conveyor runs '
+              'node:test files only. Write a worker for test.poolCommand (docs/configuration.md) that loads Jest one '
+              'time and runs each path that it reads on its stdin with runCLI and the transform cache on, with the '
+              '`== <file>`, `TESTRUN sec` and `-- ok <file>` or `-- FAIL <file>` lines for each file.\n\n## Done when\n'
+              '- A test runs 3 Jest files through the worker on its stdin, and the worker loads Jest one time.\n'
+              '- The worker writes the `== <file>`, `TESTRUN sec` and `-- ok <file>` or `-- FAIL <file>` lines of '
+              'each file, and a failing file does not stop the next one.')),
+    'go': ('Build each Go test package one time',
+           ('Go builds one test binary for each package. A card runs a test file with `go test ./<its folder>`, which '
+            'builds and runs the tests of all the files of that package, so the suite builds and runs each package '
+            'again for each of its test files. Make the suite run each Go package one time: build its test binary one '
+            'time (`go test -c`) and run it one time for all the test files of the package. Keep each test file in '
+            'its folder.\n\n## Done when\n'
+            '- A suite run builds and runs the test binary of each Go package one time.\n'
+            '- A failure in the suite run names its package and its test.\n'
+            '- `go test ./<folder>` still runs the tests of the package in that folder, as a card runs it.')),
+    'rust': ('Make the Rust integration tests link faster',
+             ('Cargo links one binary for each file under tests/, and each link takes time. Keep each file at '
+              'tests/<name>.rs: a card runs one file with `cargo test --test <name>`. Make each link faster: set a '
+              'faster linker (lld or mold) in .cargo/config.toml, and move the code that the files share into the '
+              'library of the crate, so that each test binary links it and does not build it again.\n\n'
+              '## Done when\n'
+              '- A whole `cargo test` run spends less time to link the integration tests than before.\n'
+              '- Each file under tests/ is still a tests/<name>.rs file and runs alone with '
+              '`cargo test --test <name>`, as a card runs it.')),
+}
 
 
 def runner(f):
@@ -255,6 +306,126 @@ def accelerators(pack, host, control, mach, pool):
     return acc, [k for k, v in acc.items() if not v['on']]
 
 
+def cmdkind(words):
+    """The runner of the command <words> (a list): 'node' (node --test), 'pytest', 'vitest', 'jest', 'go' (go test)
+    or 'rust' (cargo test); None for any other command, as no advice fits a runner not known."""
+    w = [os.path.basename(x) for x in words[:1]] + list(words[1:])
+    if w[:1] == ['node'] and '--test' in w:
+        return 'node'
+    if w[:2] in (['go', 'test'], ['cargo', 'test']):
+        return 'go' if w[0] == 'go' else 'rust'
+    if w[:1] == ['pytest'] or (w[:1] in (['python'], ['python3']) and w[1:3] == ['-m', 'pytest']):
+        return 'pytest'
+    run = [x for x in w[1:] if not x.startswith('-')][:1] if w[:1] == ['npx'] else []
+    return run[0] if run in (['vitest'], ['jest']) else None
+
+
+def cmdrunners(repo, cmd):
+    """The runners the test command <cmd> of <repo> runs, as `conveyor.sh setup` reads them to give it case progress
+    (lib/setup.sh progresstexts(): past environment values, env and wrapper scripts, into package.json scripts and
+    the shell scripts it names): a list of (runner, folder) for node, pytest, vitest and jest, the folder the runner
+    runs in as a path from the checkout ('.' for the checkout itself); then (kind, None) for each part of <cmd> that
+    runs go test or cargo test (cmdkind()). None when the reader fails."""
+    try:
+        p = subprocess.run(['bash', '-c', CMDRUNNERS, 'cmdrunners', os.path.dirname(FILERUN), cmd], cwd=repo,
+                           capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    got = []
+    for line in p.stdout.splitlines():
+        what, _, val = line.partition('\t')
+        if what == 'part':
+            try:
+                kind = cmdkind(shlex.split(val))
+            except ValueError:
+                continue
+            if kind in ('go', 'rust'):
+                got.append((kind, None))
+        else:
+            got.append((what, '.' if val == './' else val))
+    return got
+
+
+# cmdrunners(): bash -c this with the folder of lib/setup.sh and the test command, in the checkout.
+CMDRUNNERS = r'''. "$1/setup.sh" || exit 1
+MAIN=$PWD; tx=("$(cmdbare "$2")"); wh=("the test command"); td=(); fd=(); hr=(); hi=(); hp=()
+progresstexts >&2 || exit 1
+for k in "${!hr[@]}"; do printf '%s\t%s\n' "${hr[k]}" "${hp[k]}"; done
+while IFS= read -r p; do printf 'part\t%s\n' "$(progresslead "$p")"; done < <(progressparts "${tx[0]}")
+'''
+
+
+def filekind(repo, tst, f):
+    """The runner a card runs the test file <f> of <repo> with, and the folder it runs in (a path from the checkout,
+    '.' for the checkout itself, None when not known): (kind, folder), the kind as cmdkind() names it. From the
+    pack's test.fileCommand when it is set (cmdrunners(): a card runs it in the checkout with the path at its end;
+    one runner only), else from the command that lib/filerun.sh --which gives, which a card runs when the pack sets
+    none (lib/testlist.sh ownrunner()). (None, None) when neither can be read."""
+    cmd = tst.get('fileCommand')
+    if cmd is not None:
+        try:
+            shlex.split(cmd) if isinstance(cmd, str) else None
+        except ValueError:
+            return None, None
+        found = set(cmdrunners(repo, cmd) or []) if isinstance(cmd, str) else set()
+        return found.pop() if len(found) == 1 else (None, None)
+    try:
+        p = subprocess.run(['bash', FILERUN, '--which', f], cwd=repo, capture_output=True, text=True, timeout=60,
+                           check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    words = p.stdout.rstrip('\n').split('\t')
+    return (cmdkind(words[1:]), words[0]) if p.returncode == 0 else (None, None)
+
+
+def poolcard(kind, n):
+    """The card of POOLCARDS[<kind>] for a suite of <n> files: {title, text}."""
+    title, text = POOLCARDS[kind]
+    return {'title': title, 'text': f'The suite has {n} test files. {text}'}
+
+
+def pooladvice(repo, rows, tst, poolon):
+    """The worker pool the plan is to recommend, {runner, files, toggle, card}, or None. A pool command runs every
+    file of the suite, so only a suite of at least POOLMIN files of one language that a card runs with one runner
+    (filekind()), with no test.poolCommand on, has one: node:test files (each a .test.mjs or .test.js file) and pytest
+    files get the built-in worker as a test.poolCommand toggle; Vitest, Jest, Go and Rust suites get a card
+    (poolcard()). The built-in worker runs each file from the checkout, so a suite that a card runs from another folder
+    (a package below the checkout, a `cd` in test.fileCommand) gets no toggle: a path the files read from their own
+    folder would break. lib/filerun.sh picks a runner by the folder that holds a file and the file's language, so
+    filekind() reads one file of each folder and language (one file when test.fileCommand is set, as it runs all)."""
+    runs = {r['runner'] for r in rows}
+    if poolon or len(rows) < POOLMIN or len(runs) != 1:
+        return None
+    n, run = len(rows), runs.pop()
+    one = {(os.path.dirname(r['file']), r['runner']): r['file'] for r in rows}
+    files = list(one.values()) if tst.get('fileCommand') is None else [rows[0]['file']]
+    found = {filekind(repo, tst, f) for f in files}
+    kinds = {k for k, _ in found}
+    kind = kinds.pop() if len(kinds) == 1 else None
+    # A runner of another language (a test.fileCommand of pytest given .sh files) runs no file of these.
+    if kind is not None and run != {'vitest': 'node', 'jest': 'node', 'pytest': 'python'}.get(kind, kind):
+        return None
+    if kind in ('node', 'pytest') and any(d != '.' for _, d in found):
+        return None
+    if kind == 'node':
+        if not all(r['file'].endswith(('.test.mjs', '.test.js')) for r in rows):
+            return None
+        worker = os.path.join(REPORTERS, 'conveyor_node_worker.mjs')
+        return {'runner': 'node', 'files': n, 'card': None, 'toggle': {
+            'setting': 'test.poolCommand', 'value': 'node ' + shlex.quote(worker),
+            'reason': f'{n} node:test files: the built-in worker runs them on one worker for each test slot'}}
+    if kind == 'pytest':
+        worker = os.path.join(REPORTERS, 'conveyor_pytest_worker.py')
+        return {'runner': 'python', 'files': n, 'card': None, 'toggle': {
+            'setting': 'test.poolCommand', 'value': 'python3 ' + shlex.quote(worker),
+            'reason': f'{n} pytest files: the built-in worker imports pytest and conftest.py one time for each worker'}}
+    if kind is None:
+        return None
+    return {'runner': kind, 'files': n, 'toggle': None, 'card': poolcard(kind, n)}
+
+
 def engine(repo, *args):
     """The output of `bash conveyor.sh <args>` (ENGINE) run in <repo>; ValueError, naming the command, when it fails."""
     cmd = 'conveyor.sh ' + ' '.join(args)
@@ -349,6 +520,7 @@ def audit(repo, state, hostfile, target, mach, suite, control):
              and (r['cpu'] == 0 or r['wall'] / r['cpu'] >= WAITRATIO)]
     waits.sort(key=lambda r: (-(r['wall'] - r['cpu']), r['file']))
     acc, disabled = accelerators(pack, host, control, mach, pool)
+    advice = pooladvice(repo, rows, tst, acc['test.poolCommand']['on'])
     return {
         'target': {'minutes': target, 'cores': cores, 'cpuBudget': budget, 'cpuTotal': cputotal,
                    'wallTotal': total(r['wall'] for r in rows), 'noCpu': sum(r['cpu'] is None for r in rows),
@@ -366,6 +538,7 @@ def audit(repo, state, hostfile, target, mach, suite, control):
         'waits': [dict(r, ratio=round(r['wall'] / r['cpu'], 1) if r['cpu'] else None) for r in waits],
         'accelerators': acc,
         'disabled': disabled,
+        'poolAdvice': advice,
         'antiPatterns': anti,
         'antiPatternCounts': counts,
     }

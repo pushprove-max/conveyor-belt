@@ -199,6 +199,41 @@ t_brancholdentry() {
     || fail "branch dep (its commit says Depends on: #7) renamed to moved; entries Branch: dep of c1-0 and c2-0 with the old body 'old' and a yes, and a split part of c3-0, each with a kept patch; branchback c1-0 (no tip), c2-0 (tip $tip, given back already) and c3-0 (no tip) gave (want notip 1 old with the no-tip line, tip 0 true false: the tip's body with Depends on: #7 and the yes, part 0 false true, the three patches still in kp; exit $RC): $o"
 }
 
+# Bug it catches: on the same upgraded state, the Board's Approve (cardyes, run before `retry`) of a card whose entry
+# "Branch: dep" the old engine made skipped the kept-tip check that a card with no entry gets (cardyeson(),
+# lib/testcardact.sh): with a picked line of no tip (c1-0) it saved the yes and succeeded, and the yes stayed on the
+# entry through a later `retry --fresh` of another tip. Now it is refused, as with no entry, and the body is unchanged;
+# so is one whose picked line names a tip git no longer has (c5-0, stale). A decline (c2-0) is still saved, as the
+# Board shuts the card after it; a tip git has (c3-0), a split part's entry (c4-0, its body the part's own) and an entry
+# with no kept patch (c6-0: no file; c7-0: an empty one; `retry` makes the patch from the branch's tip then) take the
+# yes as before.
+t_brancholdentryyes() {
+  local tip
+  branchsetup; lane dep d.txt dee 'fix(tooling): dep'$'\n\n''Depends on: #7'; tip=$(git -C "$R" rev-parse dep)
+  fx_in 'mkdir -p "$ST/kp" "$TESTACTS" && git diff main dep > "$ST/kp/c1-0.patch" && for c in c2-0 c3-0 c4-0 c5-0; do cp "$ST/kp/c1-0.patch" "$ST/kp/$c.patch"; done && : > "$ST/kp/c7-0.patch" || exit 3
+    jq -n "{cards: ([\"c1-0\", \"c2-0\", \"c3-0\", \"c5-0\", \"c6-0\", \"c7-0\"] | map({id: (\"e\" + .), card: ., label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\"})) + [{id: \"e4\", card: \"c4-0\", label: \"Split part of #7\", body: \"part\"}]}" > "$TACARDS" || exit 3
+    lns() { line "$1" 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"${2:-}}"; line "$1" 0 blocked fail "$(jq -cn --arg r "${YES}x" "{reason: \$r, kept: \"kp\"}")"; }
+    yn() { jq -r --arg c "$1" ".cards[] | select(.card == \$c) | .body | [scan(\"Visible change (?:approved|declined): \")] | length" "$TACARDS"; }
+    # A refused card: its whole entry as the fixture wrote it (id, label and body, the old text and its one yes), or the entry it has now.
+    same() { jq -r --arg c "$1" "[.cards[] | select(.card == \$c)] | if . == [{id: (\"e\" + \$c), card: \$c, label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\"}] then \"same\" else \"changed \(tojson)\" end" "$TACARDS"; }
+    . "$SRC/lib/testcardact.sh"
+    while read -r l; do append "$l"; done < <(lns c1-0; lns c2-0; lns c3-0 ",\"tip\":\"'"$tip"'\""; lns c4-0; lns c5-0 ",\"tip\":\"'"${tip//?/0}"'\""; lns c6-0; lns c7-0)
+    cardyeson c1-0 "Visible change approved: x" 2>&1; echo "notip $? $(same c1-0)"
+    cardyeson c2-0 "Visible change declined: y" >/dev/null 2>&1; echo "decline $? $(yn c2-0)"
+    cardyeson c3-0 "Visible change approved: x" >/dev/null 2>&1; echo "tip $? $(yn c3-0)"
+    cardyeson c4-0 "Visible change approved: x" >/dev/null 2>&1; echo "part $? $(yn c4-0)"
+    cardyeson c5-0 "Visible change approved: x" 2>&1; echo "stale $? $(same c5-0)"
+    cardyeson c6-0 "Visible change approved: x" >/dev/null 2>&1; echo "nopatch $? $(yn c6-0)"
+    cardyeson c7-0 "Visible change approved: x" >/dev/null 2>&1; echo "emptypatch $? $(yn c7-0)"; ls "$ST/kp"'
+  local o; o=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && grep -qx 'notip 1 same' <<<"$o" && grep -qx 'decline 0 2' <<<"$o" && grep -qx 'tip 0 2' <<<"$o" && grep -qx 'part 0 1' <<<"$o" \
+    && grep -qx 'stale 1 same' <<<"$o" && grep -qx 'nopatch 0 2' <<<"$o" && grep -qx 'emptypatch 0 2' <<<"$o" \
+    && [ "$(grep -c "card c1-0 was picked before its picked line named the tip of its branch.*retry c1-0 --fresh. lands the branch's tip now" <<<"$o")" = 1 ] \
+    && [ "$(grep -c "picked line of card c5-0 names tip ${tip//?/0}, which git no longer has.*retry c5-0 --fresh. lands the branch's tip now" <<<"$o")" = 1 ] \
+    && [ "$(tail -n 6 <<<"$o" | tr '\n' ' ')" = 'c1-0.patch c2-0.patch c3-0.patch c4-0.patch c5-0.patch c7-0.patch ' ] \
+    || fail "entries Branch: dep of c1-0, c2-0, c3-0, c5-0, c6-0 and c7-0 with the old body and one yes, a split part of c4-0, kept patches for c1-0 to c5-0, none for c6-0 and an empty one for c7-0; cardyeson c1-0 approve (picked line with no tip), c2-0 decline (no tip), c3-0 approve (tip $tip), c4-0 approve (no tip), c5-0 approve (tip ${tip//?/0}, which git has not), c6-0 and c7-0 approve (no tip) gave (want notip 1 same and stale 1 same: refused naming retry --fresh, each entry as the fixture wrote it, body 'old' and its one yes; decline 0 2; tip 0 2; part 0 1; nopatch 0 2; emptypatch 0 2; the patches still in kp; exit $RC): $o"
+}
+
 # Review F1 of #1853 and E1 of its follow-up. Bugs it catches: a branch whose first commit's subject (and so its
 # messages) is over 128 KiB, the last line `Depends on: #7`, gave the subject or the body to jq as one argument, which
 # Linux refuses: `retry --fresh` of a card with an entry (c2-0) had moved its kept work away and made the new patch but

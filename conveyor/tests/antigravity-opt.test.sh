@@ -9,6 +9,13 @@
 # An agy builder's hooks file has the Stop hook agy/stop.sh, the lint check before the session ends; a read-only one has none.
 # The review's agy judge (agyjudge()) answers in schema/judge.schema.json, read into the lines judged() reads.
 # watch() (lib/session.sh) reads an agy session's events into its live record and ends it when it stalls (STUCK).
+# stopped() records what a stopped agy build or review used; an agy error result is an API error apitries() tries
+# again (APIERROR) and the words nostart() names (NOSTARTSAID). A card's agy conversation ids are kept in
+# <worktree>.agyids (agyidkeep(), lib/claudelast.sh), and tidy() cleans them (agypurge()).
+# An agy session resumes the card's last agy conversation (agy --conversation <id>, agyrun()): a review fix or a test
+# fix while its cache is warm (<worktree>.claudelast, claudelast() and fixresume(), lib/claudelast.sh), and a build cut
+# off by a stall or the model API (resumeid(), RESUMEBRIEF); a resumed try that gives no result, or an error of no
+# turns, runs once more fresh (fixlost()). Doctor's warnings about agy's global config: antigravity-doctor.test.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -16,6 +23,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -416,4 +424,174 @@ SH
     || fail "watch() of an agy session silent after a run_command step began: not ended at STUCK (exit $RC, <worktree>.stalled: $(cat "$W.stalled" 2>/dev/null))"
   [ "$(jq -c '[.turns, .action, .usage]' <<<"$REC" 2>/dev/null)" = '[2,"run_command: npm test",{"input":110,"write":0,"write1h":0,"read":40,"output":8}]' ] \
     || fail "watch() of two agy steps that ended with usage, then a run_command (npm test) that began: the live record is not 2 turns, that command and the two steps' usage: $REC"
+}
+
+# Bug: an agy build stopped before its result was read as a Claude session's output (SESSIONREAD), which agy's events
+# are not, so its line had no usage and the Board could not price what it used. Its usage is the sum of the usage
+# of its steps that ended (a step still running is not counted, as watch() counts it).
+t_agystopbuild() {
+  agystopcase build .out <<'JSON'
+{"event":"init","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"list_dir","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":50,"output_tokens":3}}}
+{"event":"step_update","step_update":{"step_index":3,"state":"RUNNING","step_type":"tool","tool_name":"run_command","usage":{"input_tokens":999,"output_tokens":9}}}
+JSON
+  [ "$LINE" = '["stopped","gem-1",118,{"input":110,"write":0,"write1h":0,"read":40,"output":8},false]' ] \
+    || fail "an agy build stopped after two steps that ended with usage (100 in, 40 of them cache reads, 5 out; 50 in, 3 out) and one still running: its stopped line is not their sum: $LINE"
+}
+
+# Bug: an agy review stopped after its result was read as a Codex review's events (REVIEWREAD), so its line had no
+# usage. Its usage is its result's (AGYREAD), its model the one agy's init event names.
+t_agystopreview() {
+  agystopcase review .events <<'JSON'
+{"event":"init","init":{"model":"gem-2"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5,"output_tokens":1}}}
+{"event":"result","result":{"status":"SUCCESS","response":"VERDICT: GO","num_turns":2,"usage":{"input_tokens":1000,"output_tokens":80,"cache_read_tokens":600}}}
+JSON
+  [ "$LINE" = '["stopped","gem-2",480,{"input":400,"write":0,"write1h":0,"read":600,"output":80},false]' ] \
+    || fail "an agy review stopped after its result (1000 in, 600 of them cache reads, 80 out, init model gem-2): its stopped line is not the result's usage on gem-2: $LINE"
+}
+
+# Bug: a card stopped in its Test step after an agy build had ended wrote a stopped test line with the build's usage,
+# read again from the build's .out that stays in place, so the build's tokens were counted twice. A test step has no
+# session of its own to read: no line is written.
+t_agystoptest() {
+  agystopcase test .out <<'JSON'
+{"event":"init","init":{"model":"gem-1"}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":100,"output_tokens":5}}}
+JSON
+  [ -z "$LINE" ] || fail "a card stopped in its Test step after an agy build ended (its .out a SUCCESS result, 100 in, 5 out): stopped() wrote a test line with the build's usage: $LINE"
+}
+
+# Bug guarded: input_tokens that holds the cache reads (here all of it) is still taken as input less the reads.
+t_agyreadinclusive() {
+  local ev='{"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"input_tokens":600,"output_tokens":80,"cache_read_tokens":600}}}' out; out=$(agyreadof <<<"$ev")
+  [ "$out" = '[80,{"input":0,"write":0,"write1h":0,"read":600,"output":80},1,null,true]' ] || fail "AGYREAD of $ev (input_tokens holds the 600 cache reads): not 0 fresh input, 600 read: $out"
+}
+# Bug: input_tokens that left out the cache reads (cache_read_tokens > input_tokens) was clamped to 0 fresh input, so the step was underpriced.
+t_agyreadexclusive() {
+  local ev='{"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"input_tokens":200,"output_tokens":80,"cache_read_tokens":600}}}' out; out=$(agyreadof <<<"$ev")
+  [ "$out" = '[280,{"input":200,"write":0,"write1h":0,"read":600,"output":80},0.75,null,true]' ] || fail "AGYREAD of $ev (input_tokens without the 600 cache reads): not 200 fresh input, 600 read: $out"
+}
+# Bug: an agy output with no result (a session that ended early) was left unread, though its steps that ended gave usage.
+t_agyreadsteps() {
+  local out ev='{"event":"step_update","step_update":{"state":"DONE","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}
+{"event":"step_update","step_update":{"state":"DONE","usage":{"input_tokens":50,"cache_read_tokens":300,"output_tokens":3}}}
+{"event":"step_update","step_update":{"state":"DONE"}}
+{"event":"step_update","step_update":{"state":"RUNNING","usage":{"input_tokens":999,"output_tokens":9}}}'
+  out=$(agyreadof <<<"$ev")
+  [ "$out" = '[118,{"input":110,"write":0,"write1h":0,"read":340,"output":8},0.756,null,false]' ] || fail "AGYREAD of no result and these steps: not the sum of the two DONE steps' usage: $out; events: $ev"
+  ev='{"event":"step_update","step_update":{"state":"DONE"}}'; out=$(agyreadof <<<"$ev")
+  [ "$out" = '[null,null,null,"the agy output holds no result",false]' ] || fail "AGYREAD of $ev (no result, no step usage): not unread: $out"
+  out=$(agyreadof </dev/null); [ "$out" = '[null,null,null,"the agy output holds no event",false]' ] || fail "AGYREAD of no events: not unread: $out"
+}
+
+# Bugs: a card's agy runs left their conversations on the host, as no id was kept for tidy() to clean. Each build try
+# (cv-1, its 429 tried again as cv-2), the review (cv-3) and the review's judge (cv-4) are in <worktree>.agyids, once
+# each though cv-2 is kept again; a replay judge's (cv-5), whose folder is no card worktree, is not.
+t_agyidskeep() {
+  command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
+  agysession '{"event":"result","result":{"status":"ERROR","error":{"code":429,"message":"Resource has been exhausted"}}}'
+  fx_in 'antigravityreview "$FXWT" brief instructions gem-1 "" >/dev/null; sec=$SECONDS agyjudge "$FXWT" i f gem-1 ""
+    sec=$SECONDS CALLSTEP=replay agyjudge "$FXWT" i f gem-1 ""; agyidkeep "$FXWT" "$FXWT.out"; cat "$FXWT.agyids"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf 'cv-%s\n' 1 2 3 4)" ] && [ "$(wc -l < "$STUB/calls")" = 5 ] \
+    || fail "an agy build (a 429 try, then one more), review, review judge and replay judge: <worktree>.agyids not cv-1 to cv-4 once each: $(cat "$T/$CASE/run.out"); calls: $(cat "$STUB/calls")"
+}
+# Bugs: tidy() left the card's agy conversations on the host and <worktree>.agyids behind, or a clean that failed (cv-1)
+# stopped it, so the card's worktree stayed. A line not of an id's form never reaches agy. The ids named only by the
+# output of a run the loop stopped before it kept its id are cleaned too, each from its own file: a build's .out
+# (cv-3), a review's .events (cv-4) and a judge call's .judge.events (cv-5).
+t_agyidsclean() {
+  agycleanfx; printf '%s\n' cv-1 'x;rm -rf .' '' cv-2 > "$FXWT.agyids"
+  for f in 3:out 4:events 5:judge.events; do echo "{\"event\":\"init\",\"conversation_id\":\"cv-${f%%:*}\"}" > "$FXWT.${f#*:}"; done
+  fx_in 'tidy "$FXWT"; echo "rc=$?"'
+  [ "$(cat "$STUB/agy-clean")" = "$(printf 'conversations clean cv-%s\n' 1 2 3 4 5)" ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] && [ ! -e "$FXWT.agyids" ] && [ ! -e "$FXWT" ] \
+    || fail "tidy() given <worktree>.agyids cv-1 (its clean fails), a bad line, an empty one, cv-2, and .out, .events and .judge.events naming cv-3, cv-4 and cv-5: not each id cleaned once, the file and worktree removed and exit 0: $(cat "$STUB/agy-clean" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+# Bug: a card shut (block()) during an agy build, before session1() kept its id, left that conversation on the host:
+# block() moves <worktree>.out to the kept folder before it calls tidy(), so agypurge() never read it.
+t_agyidsblock() {
+  agycleanfx; echo '{"event":"init","conversation_id":"cv-6"}' > "$FXWT.out"
+  fx_in 'block c7 7 "$FXWT" "build: the card was shut"'
+  [ "$(cat "$STUB/agy-clean" 2>&1)" = 'conversations clean cv-6' ] && [ ! -e "$FXWT" ] \
+    || fail "block() of a card whose agy build's .out names cv-6, no .agyids: cv-6 not cleaned, or the worktree left (exit $RC): $(cat "$STUB/agy-clean" 2>&1) $(tail -n 5 "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy session that agy ended with an error result ({event: "result", result: {status: "ERROR", error}})
+# naming a 429 was the card's own failure, as APIERROR read no agy event: apitries() did not try it again after
+# apiPause or mark the API error (APIERR), so the loop went on starting sessions into the outage. Or an error result
+# naming a 400 was taken for an outage and tried again.
+t_agyapierror() {
+  agysession '{"event":"result","result":{"status":"ERROR","error":{"code":429,"message":"Resource has been exhausted"},"usage":{"input_tokens":3,"output_tokens":1}}}' \
+    '{"event":"result","result":{"status":"ERROR","error":"400 Bad Request: invalid argument","usage":{"input_tokens":3,"output_tokens":1}}}'
+  [ "$(wc -l < "$STUB/calls")" = 2 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && ! grep -q 'the model API refused' "$T/$CASE/run.out" \
+    || fail "agy tries with a 429 error result, then a 400 one: not 2 tries (the 429 one run again, the 400 one the card's failure): $(wc -l < "$STUB/calls") tries, $(cat "$T/$CASE/run.out")"
+  [ -s "$ST/apierror" ] || fail "an agy error result with code 429 marked no API error ($ST/apierror): $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy session that ended at once on an error result saying its model or its sign-in was wrong was diagnosed
+# with no words (nostart(): "the antigravity CLI wrote nothing"), as NOSTARTSAID read no agy event, so the reason
+# did not say to set another model, or to sign in to agy.
+t_agynostart() {
+  agysession '{"event":"result","result":{"status":"ERROR","error":{"code":404,"message":"model gem-1 not found"}}}'
+  grep -qF 'the antigravity CLI cannot run the model gem-1 on this account' "$T/$CASE/run.out" && grep -qF 'model gem-1 not found' "$T/$CASE/run.out" \
+    || fail "an agy session ended on the error result {code: 404, message: model gem-1 not found}: nostart() did not name the model: $(cat "$T/$CASE/run.out")"
+  printf '%s\n' '{"event":"result","result":{"status":"ERROR","error":"not logged in: run agy and sign in"}}' > "$STUB/agy-errors"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  grep -qF 'the agy sign-in is missing' "$T/$CASE/run.out" || fail "an agy session ended on the error result \"not logged in: run agy and sign in\": nostart() did not name the agy sign-in: $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy build left no <worktree>.claudelast, or one with the result's sum of the session (500000), the context
+# of its first step that reports a usage (9000) or of its last step, which reports none, and not the context of its last
+# step that reports a usage (60000, in either token split), so a fix on the same model started cold; the fix was not
+# run with --conversation <the build's id> on the fix brief, or its line had no resumedFix; or .agyids kept the id twice.
+t_agywarmfix() {
+  agywarm; fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; cp "$FXWT.claudelast" "$STUB/last"; session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6; jq -c "[.id, .ctx, .step]" "$FXWT.claudelast"; cat "$FXWT.agyids"'
+  jq -e '.id == "cv-1" and .agent == "antigravity" and .ctx == 60000 and .model == "gem-1" and .account == "" and .step == "build" and (.end | type) == "number"' "$STUB/last" >/dev/null \
+    || fail "the agy build's <worktree>.claudelast (steps of 9000 in, then 60000 in, 59000 of them cache reads, then none) does not name its conversation, agent, model and last context: $(cat "$STUB/last" 2>&1) $(cat "$T/$CASE/run.out")"
+  [[ $(sed -n 2p "$STUB/calls") == *' --conversation cv-1' ]] && [ "$(jq -r .message.content "$STUB/brief2")" = 'the fix brief' ] && [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] \
+    || fail "the agy fix did not resume cv-1 on the fix brief, its line resumedFix true: $(cat "$STUB/calls") / $(cat "$STUB/brief2") / $(cat "$T/$CASE/fix")"
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' '["cv-1",60000,"fix"]' cv-1)" ] || fail "after the fix (steps of 9000 in, then 1000 in and 59000 cache reads apart, then none), the record is not cv-1 of context 60000, or .agyids not cv-1 once: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: an agy fix whose --conversation agy no longer finds (an error result of no turns, exit 1) failed the step or ran
+# fresh more than once, or its line did not say resumeLost.
+t_agywarmfixlost() {
+  agywarm; echo "echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"conversation cv-1 not found\"}}'; exit 1" > "$STUB/agy-2"
+  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6; jq -c "[.id, .step]" "$FXWT.claudelast"'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/calls")" = 3 ] && [[ $(sed -n 2p "$STUB/calls") == *'--conversation cv-1'* ]] && [[ $(sed -n 3p "$STUB/calls") != *--conversation* ]] \
+    && [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '["cv-3","fix"]' ] \
+    || fail "an agy fix whose resumed conversation ended on an error of no turns: not run once more fresh, resumeLost, the record the fresh cv-3 (exit $RC): $(cat "$STUB/calls") / $(cat "$T/$CASE/fix" 2>&1) / $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy build the model API refused (a 429) after a step of the model ran its retry from nothing, not with
+# --conversation and the resume brief; or a resumed retry that gave no result failed the build, or did not run fresh.
+# session() runs its tries through apitries(), as the build step does.
+t_agyapiresume() {
+  agywarm; echo 'exit 1' > "$STUB/agy-2"
+  printf '%s\n' "echo '{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"list_dir\"}}'" \
+    "echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}'; exit 1" > "$STUB/agy-1"
+  fx_in 'session "$FXWT" "Build the issue."'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/calls")" = 3 ] && [[ $(sed -n 2p "$STUB/calls") == *'--conversation cv-1'* ]] && [[ $(sed -n 3p "$STUB/calls") != *--conversation* ]] \
+    && [[ $(jq -r .message.content "$STUB/brief2") == 'Your session was cut off'* ]] && [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c '[.resumed, .resumeLost]')" = '[1,true]' ] \
+    || fail "an agy build refused with a 429 after a step: not resumed with --conversation cv-1 and the resume brief, then run fresh when that gave no result (exit $RC): $(cat "$STUB/calls") / $(head -c 200 "$STUB/brief2") / $(tail -n 3 "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy fix resumed a record of another agent, model, age or context, an id not of OCIDRE's form or a file of two
+# records; fixlost() took an agy try that answered (a SUCCESS, an error after turns), was refused by the API (a 429) or
+# resumed nothing for a lost conversation; resumeid() resumed a build cut off before a step of the model; or an output
+# with no step usage left a stale record.
+t_agyresumeodd() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'w=$T/$CASE/w ok="{\"id\":\"cv-1\",\"agent\":\"antigravity\",\"end\":$EPOCHSECONDS,\"ctx\":60000,\"model\":\"gem-1\",\"account\":\"\",\"step\":\"build\"}" e="{\"event\":\"result\",\"result\":{\"status\":"
+    r() { printf "%s\n" "$2" > "$w.claudelast"; printf "%s=[%s]\n" "$1" "$(fixresume "$w" "${3:-gem-1}" "" antigravity)"; }
+    r ok "$ok"; r old "$(jq -c ".end -= 300" <<<"$ok")"; r big "$(jq -c ".ctx = 130000" <<<"$ok")"; r model "$ok" gem-2; r badid "$(jq -c ".id = \"cv 1\"" <<<"$ok")"
+    r codex "$(jq -c ".agent = \"codex\"" <<<"$ok")"; r two "$ok$ok"; rm -f "$w.claudelast"; r missing ""
+    l() { printf "%s\n" "$2" > "$w.out"; if fixlost "$w" "${3-1}" 1 antigravity 2>/dev/null; then echo "$1=lost"; else echo "$1=found"; fi; }
+    l none "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}"; l noturns "$e\"ERROR\",\"error\":\"not found\"}}"; l turns "$e\"ERROR\",\"num_turns\":2}}"; l success "$e\"SUCCESS\"}}"
+    l api "$e\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}"; l fresh "" ""
+    echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}" > "$w.out"; resumeid "$w.out" antigravity || echo noanswer=none
+    printf "%s\n" "$ok" > "$w.claudelast"; claudelast "$w" antigravity gem-1 "" fix; [ -e "$w.claudelast" ] || echo nousage=gone'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none nousage=gone)" ] \
+    || fail "fixresume(), fixlost(), resumeid() or claudelast() on odd agy records and outputs: $(cat "$T/$CASE/run.out")"
 }

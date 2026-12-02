@@ -150,7 +150,7 @@ splitstart() { # <worktree> <file> <the pack's test.command> <the pack's test.sp
       read -ra a <<<"$p"; a+=(-e "$NOCASE" "$2") ;;
   esac
   if [ ${#a[@]} != 0 ]; then
-    (cd "$1" && exec timeout --kill-after=10 600 bash "$HERE/tools/testtime.sh" "$2" -- "${a[@]}") > "$1.nocase" 2>&1 < /dev/null; rc=$?
+    (cd "$1" && exec timeout --kill-after=10 600 bash "$CODE/tools/testtime.sh" "$2" -- "${a[@]}") > "$1.nocase" 2>&1 < /dev/null; rc=$?
     cpu=$(tail -n 1 "$1.nocase" | sed -n 's/^TESTRUN sec\t[^\t]*\t[^\t]*\t\([0-9.]*\)$/\1/p')
     if [ "$rc" != 0 ] && ! { [ "$r" = pytest ] && [ "$rc" = 5 ]; }; then why="the run of $2 with no case ($r) failed (exit $rc)"; cpu=''
     elif [ -z "$cpu" ]; then why="the run of $2 with no case ($r) gave no CPU seconds"; fi

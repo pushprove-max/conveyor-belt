@@ -24,9 +24,9 @@ ssrunner() { # <name> <start> <the arguments of a run with no case> [exit]
 # speedproof.sh splitstart() on <file> of $T/$CASE/wt with <test command> and a test.splitAllowance of 1, its fixture runner first on
 # PATH; its line in $SS.
 ssrun() { # <file> <test command>
-  # shellcheck disable=SC2034 # HERE is read by speedproof.sh splitstart(), for tools/testtime.sh
+  # shellcheck disable=SC2034 # HERE and CODE are read by speedproof.sh splitstart(), CODE for tools/testtime.sh
   SS=$(eval "$(sed -n '/^NOCASE=/p; /^splitstart() {/,/^}/p' "$SRC/lib/speedproof.sh"; sed -n '/^testrunner() {/,/^}/p' "$SRC/lib/issues.sh")"
-    HERE=$SRC; PATH=$T/$CASE/bin:$PATH; splitstart "$T/$CASE/wt" "$1" "$2" 1 'one')
+    HERE=$SRC CODE=$SRC; PATH=$T/$CASE/bin:$PATH; splitstart "$T/$CASE/wt" "$1" "$2" 1 'one')
 }
 # ssnear <want CPU s> <file>: $SS is the allowance measured on <file>, within 20% of <want>.
 ssnear() {

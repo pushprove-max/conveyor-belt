@@ -316,3 +316,27 @@ t_testreckeptstale() {
       || fail "with .keptat $k, after a fix changed e.txt that r.test.sh's kept pass read and the run stopped before r.test.sh, the line's why is not $want: $(cat "$T/$CASE/line" "$w.keptat" "$T/$CASE/run.out" 2>&1)"
   done
 }
+
+# A retried card: its blocked run's list (.rerun, change `new` on this HEAD) no longer keeps r.test.sh's pass, but the
+# .keptat saved with it (resumeplan(), lib/card.sh) still names r.test.sh and z.test.sh at 0123abc. The retry has the
+# same staged change on the same HEAD, so rerunsince() keeps the list as it is, and the run stops again at a.test.sh's
+# failure before r.test.sh starts. Bug it catches: rerunsince() returned before it dropped from .keptat the files the
+# list keeps no pass of, so the line said "kept from the run at 0123abc" for r.test.sh again. A missing .keptat stays
+# missing. Fixture as t_testreckeptstale's.
+t_testreckeptretry() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 k want
+  printf 'echo %s > "$CONVEYOR_TEST_LOG/r.log"\n' "'== a.test.sh'; echo '-- fail a.test.sh'; echo '-- notrun r.test.sh'; printf 'TESTRUN why\tr.test.sh\tits inputs changed since its last pass, so the test runs again\n'" > "$T/$CASE/cmd"
+  for k in r q o; do echo "$k" > "$R/$k.test.sh"; done; cachelistsetup r.test.sh q.test.sh o.test.sh
+  for k in kept none; do
+    printf 'change\tnew\nbase\t%s\ntree\t%s\ntested\t%s\npass\tq.test.sh\nok\to.test.sh\tone\n' "$(git -C "$w" rev-parse HEAD)" "$(git -C "$w" write-tree)" "$(git -C "$w" write-tree)" > "$w.rerun" \
+      || fail "the blocked run's list could not be written"
+    if [ "$k" = none ]; then rm -f "$w.keptat"; else jq -cn '["r", "q", "o", "z"] | map({key: "\(.).test.sh", value: ["kept from the run at 0123abc"]}) | from_entries' > "$w.keptat"; fi
+    LASTPASS='' cachelistrun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)" || exit 1
+      rm -rf "$wt.testlog" && mkdir "$wt.testlog" && (cd "$T/$CASE" && CONVEYOR_TEST_LOG=$wt.testlog bash cmd > "$wt.test" 2>&1); testrec "$wt" 1 1 > "$T/$CASE/line"'
+    want='{"q.test.sh":["kept from the run at 0123abc"],"o.test.sh":["kept from the run at 0123abc"],"r.test.sh":["its inputs changed since its last pass, so the test runs again"]}'
+    [ "$k" = kept ] || { want='{"r.test.sh":["its inputs changed since its last pass, so the test runs again"]}'; [ ! -e "$w.keptat" ] || fail "rerunsince() wrote a .keptat where none was: $(cat "$w.keptat")"; }
+    [ "$(jq -cS .why "$T/$CASE/line")" = "$(jq -cS . <<<"$want")" ] \
+      || fail "with .keptat $k, on a retry of the same change on the same HEAD whose list keeps no pass of r.test.sh, the run stopped before r.test.sh and the line's why is not $want: $(cat "$T/$CASE/line" "$w.keptat" "$T/$CASE/run.out" 2>&1)"
+  done
+}

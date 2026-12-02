@@ -203,9 +203,9 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 # The prompt of a review with no full shell (claudereview, opencodereview): its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
 # the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md (Codex reads it by
-# itself), opened once and read from that open file, which must be where its path resolves, in the worktree. Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
+# itself), opened once and read from that open file, whose path must resolve in the worktree and which must itself be a regular file of the worktree (its device and inode found there by a walk that follows no link: a compare by path follows links again and can be raced). Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
 noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
-  local p a='' fd=''
+  local p a='' fd='' k
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
   p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   [ ! -e "$1.port" ] || { cp "$1.port" "$1.rv/port.diff" && p+=" The difference the review of a port reads (the file $1.port) is the file $1.rv/port.diff: read it there."; } \
@@ -213,7 +213,7 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).
   [[ $2 != *"$1.rounds/"* ]] || { cp -R "$1.rounds" "$1.rv/rounds" && p+=" The files of the folder $1.rounds this review names are in the folder $1.rv/rounds: read them there."; } \
     || { echo "the fix rounds could not be written for the review"; return 1; }; case ${5:-} in '' | noagents) ;; *) echo "noshell: unknown flag $5 (it takes noagents)"; return 1 ;; esac
-  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && [ "/dev/fd/$fd" -ef "$a" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
+  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && k=$(stat -L -c '%d %i' "/dev/fd/$fd") && [ "${k% *}" = "$(stat -c %d "$1/")" ] && [ -n "$(find "$1/" -xdev -inum "${k#* }" -type f -print -quit 2>/dev/null)" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
 # One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
@@ -542,7 +542,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
   if [ "$agent" = claude ]; then
     # The card's review account, else its builder's; the staged change is a file given to it alone; a review's tools (reviewtools()), the cb-ast shell for the review's judge and its replay alone.
     d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }; claudedyn # CLAUDE_DYN and CONVEYOR_CLAUDESCHEMA (lib/control.sh)
-    [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$HERE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
+    [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
     rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
     case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac; serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
     p=$2$SERENA_SAY$'\n\n'"$REVIEW_SAY: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
@@ -551,7 +551,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
       <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
     [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
-      && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | '"$HEALSONE$(<"$HERE/jq/judgelines.jq")" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
+      && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | '"$HEALSONE$(<"$CODE/jq/judgelines.jq")" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
     # Should a write get through all the same, the worktree is put back to the change the review read.
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
     f=$(jq -c 'del(.ok)' <<<"$f" 2>/dev/null)
@@ -569,12 +569,12 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     model=$(codexmodel "$model") || { jq -cn --arg r "$model" '{failed: $r}'; return 1; }
     codexsb read-only
     [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { jq -cn '{failed: "the staged change could not be read before the judge"}'; return 1; }
-    codexcaps; [[ " $CODEX_CAPS " != *" schema "* ]] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { rm -rf "$1.rv"; mkdir "$1.rv" && jq -c "$CXSTRICT" "$HERE/schema/judge.schema.json" > "$1.rv/judge.schema.json" && js=(--output-schema "$1.rv/judge.schema.json"); } || { rm -rf "$1.rv"; jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be written for Codex"}'; return 1; }
+    codexcaps; [[ " $CODEX_CAPS " != *" schema "* ]] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { rm -rf "$1.rv"; mkdir "$1.rv" && jq -c "$CXSTRICT" "$CODE/schema/judge.schema.json" > "$1.rv/judge.schema.json" && js=(--output-schema "$1.rv/judge.schema.json"); } || { rm -rf "$1.rv"; jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be written for Codex"}'; return 1; }
     (cd "$1" && codexargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
       -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
     # With no Codex sandbox (codexsb()), the worktree is put back after the judge, as after an OpenCode one.
     [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || rc=1
-    [ ${#js[@]} = 0 ] || { rm -rf "$1.rv"; [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$(<"$HERE/jq/judgelines.jq")" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }; }
+    [ ${#js[@]} = 0 ] || { rm -rf "$1.rv"; [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$(<"$CODE/jq/judgelines.jq")" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }; }
     roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c --arg m "$model" '{model, effort, sec, tokens, usage, stats} | if .stats then .stats.models = [$m] else . end' 2>/dev/null)
   fi

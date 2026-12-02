@@ -39,6 +39,7 @@
         ".conveyor/lint-js.test.sh": "area:linter",
         ".conveyor/lint-policy.test.sh": "area:linter",
         ".conveyor/lint-ruff.test.sh": "area:linter",
+        ".conveyor/lint-ty.test.sh": "area:linter",
         ".conveyor/lint-shell.sh": "area:linter",
         ".conveyor/lint-shell.test.sh": "area:linter",
         ".conveyor/": "area:pack",
@@ -264,6 +265,15 @@
       },
       {
         "files": [
+          "conveyor/pylib/*.py"
+        ],
+        "triggers": [
+          "ty.toml"
+        ],
+        "run": "command -v ty >/dev/null || { echo 'lint: missing ty'; exit 127; }; mapfile -d '' f < <(git ls-files -z -- 'conveyor/pylib/*.py'); ty check --no-progress --output-format=concise -- \"${f[@]}\""
+      },
+      {
+        "files": [
           ".claude/dashboard/*.js",
           ":(exclude).claude/dashboard/vendor"
         ],
@@ -287,6 +297,7 @@
       ".conveyor/lint-funcs.awk",
       ".conveyor/size-exempt.txt",
       "ruff.toml",
+      "ty.toml",
       ".conveyor/lint-js.sh",
       "eslint.config.js",
       ".conveyor/lint-traps.sh"

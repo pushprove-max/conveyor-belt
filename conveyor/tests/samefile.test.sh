@@ -26,8 +26,8 @@ sfclaim() {
   eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^bpid() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
   packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
-  # shellcheck disable=SC2034 # read by stdb(): its answers, and the folder state.py is in
-  declare -gA ASKED_K=() ASKED_V=() && HERE=$SRC
+  # shellcheck disable=SC2034 # read by stdb(): its answers, and the folder state.py is in (CODE)
+  declare -gA ASKED_K=() ASKED_V=() && HERE=$SRC CODE=$SRC
   ctl() { cat "$ST/control.json"; }
   # Defined here, in the case's shell, not at the top of this file: the runner sources every case file into one shell,
   # and a top-level order() would replace deps.test.sh's.

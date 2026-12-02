@@ -16,7 +16,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # when a step ends is not what it was; a mark (when the issue was opened, each start, the follow-ups filed, the push,
 # the issue closed or still open) is not on the landed card's track; a running review shows no tokens until it ends
 # (its stream names none before then: they are in the session file Codex keeps, which is gone once the review ends).
-# Each case calls the engine functions it proves (watch(), rollout(), testlogs() and testprogress() of lib/session.sh,
+# Each case calls the engine functions it proves (watch(), testlogs() and testprogress() of lib/session.sh, rollout() of lib/claudelast.sh,
 # counts() of lib/donewhen.sh, line() of lib/records.sh, the session reading SESSIONREAD) and reads what they give
 # through the snapshot and health, as card c7's records and live record: a whole card run held at each step was most
 # of this file's time.

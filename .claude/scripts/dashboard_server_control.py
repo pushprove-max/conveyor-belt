@@ -130,8 +130,7 @@ def control_ok(body):
         if any(x.startswith('healsdays=') for x in v):
             d = v[0].removeprefix('healsdays=')
             return n == 1 and d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 4 and int(d) <= 3650
-        # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to
-        # 100000, or off.
+        # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to 100000, or off.
         if any(x.startswith(('cardusd=', 'issueusd=', 'dayusd=')) for x in v):
             d = v[0].partition('=')[2]
             return n == 1 and (d == 'off' or (d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 6 and int(d) <= 100000))
@@ -314,9 +313,9 @@ def control_ok(body):
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
         # (REDCARD comes from the base part, run in this namespace: globals() names it where a linter reads this file alone.)
         return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
-    if a == 'part':  # Needs you's Change Done-when on a blocked split part (part_ok(), the base part)
-        return globals()['part_ok'](v)
-    return False
+    if a == 'part' or a.startswith('suite-plan'):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part)
+        return globals()['part_ok'](v) if a == 'part' else globals()['suite_plan_ok'](a, v)
+    return a in globals()['CARD_ACTS'] and n == 1 and globals()['BELTCARD'].fullmatch(v[0]) is not None  # a card's button on the belt, by its card id (the base part's)
 
 
 def test_files(action, args):
@@ -582,8 +581,7 @@ def control_script(action, args, main, today, record=None, user=None):
     its patch kept and is not built until it is released. An issue waiting before its build has no card to retry:
     approved, it is picked in its turn; declined, it is held. A waiting card with no issue is named by its card id: its
     line goes on the body that stands in for its issue (conveyor.sh cardyes), then it is retried (approve) or shut
-    (decline) by that id. unlabel ("Remove the label and queue it", after the owner
-    confirmed it on the Board) removes the labels that hold the issue back, on GitHub, then releases the issue, so
+    (decline) by that id. unlabel ("Remove the label and queue it", after the owner confirmed it on the Board) removes the labels that hold the issue back, on GitHub, then releases the issue, so
     the record holds it no more either; the reply is the record. close ("Close" on a blocked card of Needs you, or on a pipeline change
     held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). build files a declined finding of the record's list
     as an ordinary issue (conveyor.sh declined build: once, however often it is asked); dismiss marks lines of that list
@@ -624,8 +622,8 @@ def control_script(action, args, main, today, record=None, user=None):
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
         return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('preset', 'part'):  # preset_script() or part_script(), the base part's, run in this namespace
-        return globals()[action + '_script'](args, conv)
+    if action in ('preset', 'part', 'suite-plan', 'suite-plan-apply', 'suite-plan-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, run in this namespace
+        return globals()[action + '_script'](args, conv) if action in ('preset', 'part') else globals()['suite_plan_script'](action, args, conv, record or main)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':
@@ -742,7 +740,8 @@ def control_script(action, args, main, today, record=None, user=None):
                 ' && printf \'%%s\\n\\nVisible change approved: %%s%%s\\n\' "$b" "$o" %s'
                 ' | %s gh-write issue edit %s --body-file - >/dev/null && %s' % (
                     q(main), gate, owner, n, q(rest), conv, n, then('conveyor: issue #%s is approved before its build; it is picked in its turn' % args[0])))
-    return '%s control %s' % (conv, ' '.join(q(x) for x in [action] + args))
+    # A card's button on the belt runs the base part's card_act_script; every other action is a control command.
+    return globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}'
 
 
 def answer_ok(body):

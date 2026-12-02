@@ -276,13 +276,13 @@ t_perfringlock() {
     || fail "a sample that waited for the lock while the ring was replaced: want the new ring and the sample, got $out"
 }
 
-# <command> [<argument>...] with the session file reader that the range's readers call (rollout(), lib/session.sh), and
+# <command> [<argument>...] with the session file reader that the range's readers call (rollout(), lib/claudelast.sh), and
 # the case's files in place of the state folder's readers: the card records ($T/$CASE/recs, recs()), the loop's
 # samples ($T/$CASE/samples, stdb ask samples) and a test-slot pool of 4 slots, 2 of them held; no busy processes. The
 # cards folder is $T/$CASE/cards, the state folder (its kept folder) $T/$CASE/state, Codex's home $T/$CASE/codex, and
 # $HOME (the hooks' fire log) $T/$CASE. In perffn's subshell.
 rangefix() {
-  export HERE=$SRC ST=$T/$CASE/state STATE=$T/$CASE/state/cards.jsonl CARDS=$T/$CASE/cards CODEX_HOME=$T/$CASE/codex HOME=$T/$CASE PERF_LOOK=0
+  export HERE=$SRC CODE=$SRC ST=$T/$CASE/state STATE=$T/$CASE/state/cards.jsonl CARDS=$T/$CASE/cards CODEX_HOME=$T/$CASE/codex HOME=$T/$CASE PERF_LOOK=0
   . "$SRC/lib/session.sh" || return 1
   recs() { cat "$T/$CASE/recs"; }; stdb() { cat "$T/$CASE/samples"; }
   slot_pool() { export SLOT_N=4; }; slot_used() { echo 2; }; busy_table() { return 1; }
@@ -462,6 +462,45 @@ t_perfhookms() {
   [ "$out" = null ] || fail "the hooks' median of days with no file: want null, got $out"
 }
 
+# A UTC time, as the records and the hook rows write it, of <seconds> since 1970.
+seriesat() { jq -rn --argjson s "$1" '$s | todate'; } # <seconds>
+# Bugs: a range's AI and pipeline readings were one for the whole range, so the Board's charts of 1 hour, 24 hours and
+# 7 days had one point each; perf_series gives them for each step. It put a line in the wrong step, or took one from
+# before the range or after now (a record, a session, a hook row), a line with no time or a cut line; a step's ai was
+# not perf_ai's reading of its own records and sessions; its slot wait was not the median of its test lines' (slotWait,
+# else wait) or its hook time not the median of its rows'; a step with no reading (a lint line with no tokens) was kept;
+# a session refused (429) in one step and tried again in the next gave no retry, as each step saw only its own sessions.
+t_perfseries() {
+  local s=1800000000 rec=$T/$CASE/recs st=$T/$CASE/streams out want
+  put "$rec" "{\"card\":\"c1\",\"time\":\"$(seriesat $((s + 10)))\",\"step\":\"build\",\"sec\":20,\"tokens\":{\"claude\":5,\"codex\":0},\"usage\":{\"input\":10,\"write\":0,\"read\":30,\"output\":300},\"stats\":{\"apiSec\":10}}
+{\"card\":\"c0\",\"time\":\"$(seriesat $((s - 10)))\",\"step\":\"build\",\"sec\":1,\"tokens\":{\"claude\":5,\"codex\":0},\"usage\":{\"output\":99999},\"stats\":{\"apiSec\":1}}
+{\"card\":\"c1\",\"time\":\"$(seriesat $((s + 70)))\",\"step\":\"test\",\"sec\":9,\"wait\":0,\"slotWait\":4}
+{\"card\":\"c2\",\"time\":\"$(seriesat $((s + 80)))\",\"step\":\"test\",\"sec\":9,\"wait\":2}
+{\"card\":\"c2\",\"time\":\"$(seriesat $((s + 200)))\",\"step\":\"lint\",\"tokens\":{\"claude\":0,\"codex\":0}}
+{\"card\":\"c3\",\"time\":\"$(seriesat $((s + 500)))\",\"step\":\"test\",\"sec\":9,\"wait\":50}
+{\"card\":\"c4\",\"time\":7,\"step\":\"test\",\"wait\":60}
+{\"card\":\"c4\",\"time\":\"2026-1
+broken\n"
+  printf '%s\n' "{\"cli\":\"claude\",\"card\":\"c1\",\"kind\":\"out\",\"at\":$((s + 15)),\"ttft\":[1,2],\"retries\":{\"429\":0,\"529\":0},\"refused\":null,\"peak\":100,\"compactions\":0}" \
+    "{\"cli\":\"claude\",\"card\":\"c0\",\"kind\":\"out\",\"at\":$((s - 100)),\"ttft\":[50],\"retries\":{\"429\":9,\"529\":0},\"refused\":null,\"peak\":9,\"compactions\":9}" \
+    "{\"cli\":\"claude\",\"card\":\"c5\",\"kind\":\"out\",\"at\":$((s + 59)),\"ttft\":[],\"retries\":{\"429\":0,\"529\":0},\"refused\":\"429\",\"peak\":null,\"compactions\":null}" \
+    "{\"cli\":\"claude\",\"card\":\"c5\",\"kind\":\"out\",\"at\":$((s + 61)),\"ttft\":[3],\"retries\":{\"429\":0,\"529\":0},\"refused\":null,\"peak\":200,\"compactions\":0}" > "$st"
+  put "$T/$CASE/hooks.jsonl" "{\"timestamp\":\"$(seriesat $((s + 130)))\",\"ms_body\":10}
+{\"timestamp\":\"$(seriesat $((s + 140)))\",\"ms_body\":30}
+{\"timestamp\":\"$(seriesat $((s - 5)))\",\"ms_body\":999}
+{\"ms_body\":5}
+{\"timestamp\":\"$(seriesat $((s + 150)))\",\"ms_body\":\"9\"}
+{\"timestamp\":\"2027-01-15T08:0\n"
+  out=$(CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hooks.jsonl perffn Linux "$T/$CASE" perf_series "$s" $((s + 300)) 60 "$st" < "$rec" 2>&1)
+  want=$(jq -cn --argjson s "$s" '{stepSec: 60, points: [
+    {t: $s, ai: {claude: {sessions: 2, ttftSec: 1.5, retries: {"429": 1, "529": 0}, peakContextTokens: 100, autoCompactions: 0, outputTokPerSec: 30, cacheHitPct: 75}}, pipeline: {}},
+    {t: ($s + 60), ai: {claude: {sessions: 1, ttftSec: 3, retries: {"429": 0, "529": 0}, peakContextTokens: 200, autoCompactions: 0}}, pipeline: {slotWaitSec: 3}},
+    {t: ($s + 120), ai: {}, pipeline: {hookMs: 20}}]}')
+  jq -e --argjson w "$want" '. == $w' <<<"$out" > /dev/null || fail "the series of the fixture in steps of 60 s: want $want, got $out"
+  out=$(CONVEYOR_HOOK_FIRE_LOG=/dev/null perffn Linux "$T/$CASE" perf_series "$s" $((s + 300)) 60 /dev/null < /dev/null 2>&1)
+  [ "$out" = '{"stepSec":60,"points":[]}' ] || fail "the series with no records, sessions or hook rows: want no points, got $out"
+}
+
 # The case's records for perf_rangejson: a Claude build 2 minutes ago, a loop sample of 10 minutes ago (3 cards of a
 # cap of 9) and a ring with samples 30 s, 2000 s, 50000 s and 300000 s ago.
 rangerecs() {
@@ -486,8 +525,9 @@ t_perfrange() {
       and .ai.claude.outputTokPerSec == 30 and .ai.claude.cacheHitPct == 75 and (.ai | has("codex") | not)
       and .pipeline.testSlots == {active: 2, max: 4} and .pipeline.wallSec.aiWait == 10 and .pipeline.wallSec.hooksTools == 10
       and (.pipeline.activeCards == (if $rg == "5m" then null else 3 end)) and .trend.stepSec == $k
-      and ([.trend.points[].n] | add) == $n and all(.trend.points[]; .usr == 5)' <<<"$out" > /dev/null \
-      || fail "perf --range $rg on the Linux fixture: want its range, since $s s ago, the host's, AI and pipeline readings and $n samples in steps of $k s, got $out"
+      and ([.trend.points[].n] | add) == $n and all(.trend.points[]; .usr == 5)
+      and .series.stepSec == $k and [.series.points[].ai.claude.outputTokPerSec | numbers] == [30]' <<<"$out" > /dev/null \
+      || fail "perf --range $rg on the Linux fixture: want its range, since $s s ago, the host's, AI and pipeline readings, $n samples in steps of $k s and the build's step in the series, got $out"
   done
   out=$(perffn Linux "$r" rangefix perf_rangejson 2h "$T/$CASE/perf.jsonl" 2>&1) && fail "perf_rangejson 2h did not fail: $out"
   [ "$out" = "conveyor: perf: the range '2h' is not one of 5m, 1h, 24h, 7d" ] || fail "perf_rangejson 2h: want only the error naming the ranges, got $out"

@@ -105,16 +105,21 @@ the note under **Pause all projects** say what the button does, at each width.
     When today's spend reaches 90% of the daily limit (the rule `dayusd`), the state shows **Paused by daily limit**, on
     **Pause and stop** and on the project's row of **Projects and Foremen**. A line under it shows today's spend and the
     limit: "Paused: today's spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules
-    tab, or wait for midnight." Cards in progress finish. Conveyor starts no new card until the next day, or until you
+    tab, or wait for midnight." When some of today's steps have an estimated price, the line shows no spend, because
+    the daily limit counts only exact prices: the reason under it shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
     When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
-    shows **Paused by guard**. A line under it shows the guard, the reading and when picks resume: "Paused by the
-    weekly-limit guard at 50%: the weekly reading is 62%. Picks resume when the weekly reading falls under 50%, or when
-    you raise or turn off "Pause at the weekly Claude limit" in Rules."
+    shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
+    usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
+    turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)." A guard of 55% does not
+    resume picks at a reading of 62%. Right after you save another guard in Rules, and until the Board gets new data,
+    the line shows the new guard, the reading and the percent to set the guard above. The project's row of **Projects and Foremen** shows no reading, so it says to set
+    the guard above the weekly reading, or to turn it off.
     When GitHub refuses to give a card its issue because the GitHub limit of the account is used up, the card goes back
     to the queue. It is not blocked, so you do not retry it. The state stays **Running**, with the reason beside it:
     "GitHub's limit for this account is used up; picking again at <time>". Conveyor starts no new card before that
-    time, which is when GitHub resets the limit. The card's brief uses the issue text that the pick read, so a card asks
+    time, which is when GitHub resets the limit. Until then, Conveyor does not ask GitHub for the open issues, and a
+    `conveyor.sh run` waits for that time. It does not stop. The card's brief uses the issue text that the pick read, so a card asks
     GitHub for its issue only when that text is not there.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
@@ -199,6 +204,24 @@ the note under **Pause all projects** say what the button does, at each width.
     queued". The line of open issues counts the follow-up issues in its queued figure too, but no card with no
     GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
     change these figures. With no follow-up card, the Board shows none of these chips, groups or lines.
+  - Card buttons: in **On the belt**, a card has a row of buttons under its steps. A button shows only while its
+    command can act on the card now. Each button acts on the second press. The first press
+    changes its text to say what the second press does.
+    - **Skip tests, land** shows while the test run of the card's Test step runs. It does not show while the card
+      waits for a test slot, or while it runs its tests before its first review. It stops the test run, and the card
+      lands with no more tests (`conveyor.sh skip-tests <card id> land`).
+    - **Skip tests, fix** shows when that run has a failure: a test failed, a file went past its own time limit, or
+      the run's first try failed before the run again. It stops the test run, and the card goes to a fix round with
+      the failures that the run found (`conveyor.sh skip-tests <card id> fix`).
+    - **Stop, keep work** stops the card and keeps its work (`conveyor.sh shut <card id>`). The loop does not pick
+      the card again until you retry it.
+    - **Start over** stops the card, then builds it again without its kept work (`conveyor.sh shut <card id>`, then
+      `conveyor.sh retry <issue> --fresh`, or `conveyor.sh retry <card id> --fresh` for a card with no GitHub issue).
+    - **Stop, keep work** and **Start over** do not show on a card that `shut` leaves as it is: a card in its land
+      step (unless it waits for room under the cap), or one that has begun filing its follow-ups or slices.
+
+    The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
+    can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
 - **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
@@ -376,7 +399,8 @@ is.
   that closed part, not next to the one-sentence reason.
 - **A card that asks you.** When a card's build session asks you a decision
   ([A decision the build asks you](cards.md#a-decision-the-build-asks-you)), the card shows under **Cards that ask
-  you** with its question and one button for each option, in order. A click on an option runs `conveyor.sh decide
+  you** with its question and one button for each option, in order. Until you answer, its track on the belt reads
+  `waiting for your decision`, and no step shows as running. A click on an option runs `conveyor.sh decide
   <card id> <option number> --asked <time>`, with the time of the question that the row shows: the build session goes
   on with that option. The row then goes grey, and the card leaves Needs you when the Board reads Conveyor again. When
   the build machine refuses the answer, the buttons come back and the line under them says why. It refuses when the
@@ -521,7 +545,7 @@ is.
 - **Records set aside** in Health names each line of the card records that the record check set aside as broken,
   with its line number and the field it refused. A line refused only for a field or a step that the check does not
   know is not set aside: it shows under **Records of a newer engine**. Each line is in `quarantined.jsonl` in the state folder. When the record is right
-  and the check is wrong, fix `conveyor/jq/check.jq` and keep the line: the next record check puts it back in the card
+  and the check is wrong, fix `conveyor/jq/check.jq` and `conveyor/pylib/schema.py`, which holds the same rules, and keep the line: the next record check puts it back in the card
   records, in time order, and the row no longer names it. A line whose card was given back with `retry`, or archived,
   stays set aside. When the writer is wrong, fix the writer, then remove the line from that file.
 - **Records of a newer engine** in Health shows how many lines of the card records have a field or a step that this
@@ -552,7 +576,28 @@ is.
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
   processes shows **closed: left over**, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- Health has two tabs. **Status** shows the checks above and **Work now**. **Machine tuning** shows the settings of a
+- Health has three tabs. **Status** shows the checks above and **Work now**. **Performance** shows six tiles of the
+  Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
+  **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
+  **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
+  and the panel and the page are in view. **Pause** stops these reads, and **Resume** starts them again. The Board
+  reads the other time ranges one time, when you pick one. When the host file names a build machine, pick
+  **Build machine** or **This machine** to read that machine. If a reading then says that the host file names no build
+  machine, the switcher goes and the tab reads the build machine. Under the tiles, callouts show a problem in the
+  reading. **AI provider: not this machine** shows retries after a 429 (rate limit) or 529 (overload) reply and a slow
+  first token. The AI provider causes these, so Machine tuning cannot help. **This machine is a bottleneck** shows a
+  busy CPU, a long wait for the disk, full memory, a full disk or slow hooks. Click **Open Machine tuning** to open the
+  **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
+  time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
+  and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
+  **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
+  time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
+  machine charts show the machine's samples. On **Live (5m)**, the AI and pipeline charts show the readings the tab
+  got since you picked the time range or the machine. On the other time ranges, they show one point for each step
+  of the range. **Top consumers now** lists the busy work: a row for each card and step, then a row for each process
+  that no card owns. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
+  last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
+  **Machine tuning** shows the settings of a
   machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
   when you open the tab, when you first pick a machine, and when you click **Check again**. When the host file names a
   build machine, pick **Build machine** or **This machine**. If the build machine gives no reading, you can still pick
@@ -899,7 +944,7 @@ cannot change them here: they are set in the `lint` field of `.conveyor/project.
 the Judge would split a large issue into, and builds the issue whole. The tab says "shadow: the verdict is recorded,
 and the issue is built whole". On files the slices as follow-ups and as sub-issues of the issue, and holds the issue
 as their umbrella until all its slices are closed. On files no slice, and builds the issue whole, when a slice of
-the issue's grown change is still open or when it cannot read the open follow-ups of the issue. Off checks no issue ([Split large issues](configuration.md#split-large-issues)).
+the issue's grown change that you opened is still open or when it cannot read the open follow-ups of the issue. Off checks no issue ([Split large issues](configuration.md#split-large-issues)).
 
 Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
 named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an
@@ -982,8 +1027,8 @@ machine ([Rules presets](configuration.md#rules-presets)).
 The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
 preset after you applied it, the line counts those rules and shows **Put back the preset**. When the preset is no
 longer in the list, the line names it by its id and says **no longer in the list**. **Put back the preset** still
-works. The buttons **Save current
-rules as a preset**, **Export current rules**, **Import** and **New preset** follow.
+works. The buttons **Save its
+rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
 
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
 the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. A row shows the name,
@@ -1000,8 +1045,14 @@ or leaves the Board, the **Also apply to** box is clear again. **Edit** opens yo
 downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
 the projects that use the preset.
 
-In the editor, each rule has its own control and an **In preset** box. **Save** saves the preset. **Save as a new
-preset** saves a copy. **Cancel** closes the editor and saves nothing.
+**Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
+with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
+applies all of that preset to that project, as **Apply** does, with its own **Undo**.
+
+In the editor, each rule has its own control and an **In preset** box. A line under the name shows the preset that it is
+a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
+and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
+preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets.
@@ -1080,7 +1131,8 @@ slice has landed, it says "each slice landed; the loop closes it at its next tur
 when you shut one.
 
 In Queue forecast, on the Overview tab, "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
-on, as "waits on #12 (testing), #13 (landed)". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
+on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
+Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each card of the waiting list has **Queue anyway**, which asks once and then sends `control force`.
 
 Each card in the Held and Queue columns has **Depends on…**: type or pick open issues, or remove one (×). The host
@@ -1192,6 +1244,12 @@ The Release panel on Overview is Small at first. Its width menu sets it to Small
 one narrow column. It shows one card for each project that releases with
 Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects do not show. When no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
+
+An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
+notes link in `/units` has this address. With `?notes=<version>` in the address, the version field of the project that
+`?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
+with that draft shows it. The other projects show their next version. The page then goes to the notes of that version:
+of the project that `?notesOf=` names, or of the first project that shows that version.
 
 The top row of a card shows the project, its newest release tag (or "No release yet"), the number of changes since that
 tag, and one status. The status is the first of these that applies: Suite failed or Suite passed while the run makes
@@ -1425,7 +1483,7 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
-The Tests tab shows, from top to bottom: the Test map, the
+The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the
 figures, the table of test files, Test edits by cards, Removed by Optimize, and Recent actions. The settings of the
 tests are in the Test settings panel, after the Tests panel on the same tab.
 
@@ -1437,6 +1495,29 @@ make the map now. Before you click, the part names the coverage tool and the tim
 build runs your whole suite once on the build machine, on a test slot. While it runs, a bar shows how many test files
 have run, and **Stop** ends the build. When the build ends, the part shows its result. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
+
+The Suite speed box shows the newest full-suite run that ran every file: the time it took from start to end, its CPU
+seconds and its number of files. A run again of only some files does not count. With no such run, it shows "No
+full-suite run timed yet." Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
+that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
+minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
+shows in its chip at once.
+
+**Plan suite speedup** starts a session on the Tests model. The session reads the suite and plans the settings to
+change and the cards to file for the target (`conveyor.sh testaction suite-plan`, in
+[commands](commands.md)). It changes nothing. With no Tests model, the button is off and says "Set the Tests model
+first." While the plan runs, the box shows a bar of the time used, the text of the session as it comes, **Stop** and
+**Copy**. Only an admin can start or stop a plan.
+
+When a plan is done, its drawer opens in the box. Each setting that the plan switches has a checkbox, with its value
+and the reason. **Apply N settings** sets the settings that you checked (`conveyor.sh suite-plan apply`). The cards are
+in groups by wave. Each card has a checkbox, the CPU seconds that it saves, and a fold where you can edit its title and
+text. **File N selected cards** files the cards that you checked, with your edits (`conveyor.sh suite-plan file`). A
+card filed before shows its issue or card, and you cannot check its checkbox. A checkbox or an edit changes nothing:
+only these two buttons change a setting or file a card. When all the filed cards have landed, the drawer shows the
+wall time and the CPU seconds of the newest full-suite run before the plan and of the newest one after the cards. The
+times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
+are no times to compare.
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the
@@ -1760,6 +1841,10 @@ settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
   is saved in the control record. "In force" shows the saved model only while you have a change that is not saved.
+  A suite plan (`conveyor.sh testaction suite-plan`) uses the same model. When a card runs 20 or more test files with
+  `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
+  `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
+  ([configuration.md](configuration.md#which-tests-a-card-runs)).
 - **Test limits**: the files slow on purpose, and "Take a file off card runs" when the pack has it. They are saved in
   the pack file.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).

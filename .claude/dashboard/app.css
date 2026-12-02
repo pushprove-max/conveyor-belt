@@ -420,6 +420,10 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .field { flex: 1 1 14ch; min-width: 0; min-height: 36px; padding: var(--sp-1) var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .answer-note { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .answer-note:empty { display: none; }
+/* A card's buttons on the belt (belt.js cardActs) are an .answer row under its track, which wraps; on a phone each button is a 44px tap target. */
+@media (max-width: 700px) {
+  .card-acts .btn { min-height: 44px; }
+}
 /* A visible change waiting for the owner's yes: the files it changed, the list on demand. */
 .yes-files { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .yes-paths summary { cursor: pointer; color: var(--muted); }
@@ -726,6 +730,36 @@ strong.text-pill { font-weight: 700; }
 .tuning-said > dd.tuning-risk-high { color: var(--warn); }
 .tuning-fine { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); }
 .tuning-preview > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+/* Health's Performance tab (parts/health-perf.js): a head of its range tabs and Pause; six tiles as the Metrics tiles
+   (.figure, .metric-tile, .spark), each with its sparkline. The colours are the theme's, so light and dark both hold. */
+.perf { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
+.perf-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.perf-head > .metrics-tabs { margin-bottom: 0; }
+.perf-pause[aria-pressed="true"] { color: var(--warn); border-color: var(--warn); }
+/* Two classes each, so these win over .metric-tiles and .figure .num below. */
+.metric-tiles.perf-tiles { grid-template-columns: repeat(auto-fit, minmax(min(22ch, 100%), 1fr)); margin-bottom: 0; }
+.figure.perf-tile .num { font-size: var(--fs-lg); overflow-wrap: anywhere; }
+.perf-tile .tile-sub { overflow-wrap: anywhere; }
+.perf-tile .spark { margin-top: auto; }
+/* The wall-clock bar (.segbar with its .legend), the lens's charts (.chart-svg) and the top consumers
+   (.metrics-table). Each chart's line and points take its lens's series colour; a tuning mark is dashed in --warn. */
+.perf-wall .legend { margin-top: var(--sp-1); }
+.metric-charts.perf-charts { margin-bottom: 0; }
+.perf-chart { --perf: var(--series-1); margin: 0; }
+.perf-chart[data-lens="ai"] { --perf: var(--series-2); }
+.perf-chart[data-lens="pipe"] { --perf: var(--series-3); }
+.chart-svg .perf-line { fill: none; stroke: var(--perf); stroke-width: 2; stroke-linejoin: round; }
+.chart-svg .perf-pt { fill: var(--perf); stroke: var(--surface); stroke-width: 1; }
+.chart-svg .perf-pt:hover { stroke: var(--text); }
+.chart-svg .perf-tuning { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 4 3; }
+/* One class more than .swatch.dash, .metrics-table and .metrics-table tbody th below, so these win over them. */
+.legend .swatch.dash-tuning { border-top-color: var(--warn); }
+/* An anomaly callout: the AI provider's keeps the reason block's muted rule; the machine's has the warn rule. */
+.why-block.perf-callout { margin-top: 0; }
+.why-block.perf-callout[data-kind="host"] { --why: var(--warn); }
+.perf-callout > .btn { margin-top: var(--sp-2); }
+.metrics-table.perf-top-table { margin-bottom: 0; }
+.metrics-table.perf-top-table tbody th { width: auto; font-weight: 400; overflow-wrap: anywhere; }
 .detail { color: var(--muted); overflow-wrap: anywhere; }
 .meter { flex: 1 1 100%; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: left center; transition: transform 280ms var(--ease); }
@@ -1223,6 +1257,13 @@ strong.text-pill { font-weight: 700; }
    <pre> or a block that scrolls sideways has one column of minmax(0, 1fr): a plain grid column takes the min-content
    width of its widest item, so on a phone the page ran past the panel and .tests-scroll did not scroll (issue 556). */
 .tests { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+/* The Suite speed box (parts/tests-suite.js) beside the Test map on a wide panel; each part under the other on a phone. */
+@media (min-width: 900px) {
+  .tests:has(> .tests-map + .tests-speed) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tests:has(> .tests-map + .tests-speed) > :not(.tests-map):not(.tests-speed) { grid-column: 1 / -1; }
+}
+.tests-speed, .tests-speed-plan, .tests-speed-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.tests-speed-edit { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }

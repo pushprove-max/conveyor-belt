@@ -154,12 +154,13 @@ t_decisionthird() {
 # session that asked, b1-2, ran on claude-opus-5-5 at effort medium (its .claudelast, as claudelast() writes it) and
 # spent $2 (usdline's price); `conveyor.sh decide <card> 1` answers it; block() when it fails. run.out ends with
 # "ask: <exit>". The case waits for the decision line: the wait is askowner()'s own, which only another process ends.
-askdirect() { # <card>
-  askstart "$1"; loop decide "$1" 1 > /dev/null 2>&1 || fail "decide $1 1 failed"
+askdirect() { # <card> [<commands before askowner()>] [<commands after it>], as askstart() takes them
+  askstart "$@"; loop decide "$1" 1 > /dev/null 2>&1 || fail "decide $1 1 failed"
   wait "$ASKPID"
 }
-# askdirect() up to the decision line: askowner() waits, in the background process ASKPID.
-askstart() { # <card>
+# askdirect() up to the decision line: askowner() waits, in the background process ASKPID. <commands before> run in
+# askowner()'s shell before it, <commands after> after it, with $t its output and $w the worktree.
+askstart() { # <card> [<commands before askowner()>] [<commands after it>]
   local w=$CARDS/$1 p
   mkdir -p "$w/.conveyor" && printf '%s\n' "$ASKJSON" > "$w/.conveyor/decision.json" \
     && jq -cn '{id: "b1-2", end: 0, ctx: 1, model: "claude-opus-5-5", account: "", step: "build"}' > "$w.claudelast" \
@@ -168,7 +169,10 @@ askstart() { # <card>
   ASKC=$1 ASKF='{"model":"claude-opus-5-5","effort":"medium","sec":1,"tokens":{"claude":100000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":100000},"ok":true}'
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'SEATCARD=7; w=$CARDS/$ASKC; cd "$R" || exit 1
-    t=$(askowner "$ASKC" 7 "$w" "$ASKF"); rc=$?; [ $rc = 0 ] || block "$ASKC" 7 "$w" "build: $t"; echo "ask: $rc"' & p=$!
+    '"${2:-:}"'
+    t=$(askowner "$ASKC" 7 "$w" "$ASKF"); rc=$?; [ $rc = 0 ] || block "$ASKC" 7 "$w" "build: $t"
+    '"${3:-:}"'
+    echo "ask: $rc"' & p=$!
   wait_until '[ -n "$(askcard)" ]' "cat '$T/$CASE/run.out'" || fail "askowner() wrote no decision line"
   ASKPID=$p
 }
@@ -228,6 +232,30 @@ t_decisionusd() {
     || fail "an answer past the card's dollar limit (with the asking session's \$2) started the session, or did not block on the limit: $(cat "$T/$CASE/run.out") $(st 'select(.step == "blocked") | .reason')"
   [ "$(st 'select(.card == "c20260101T000000-belt-7" and .step == "blocked") | .spent.usage.output')" = 100000 ] \
     || fail "the blocked line does not keep the asking session's cost: $(st 'select(.step == "blocked") | .spent')"
+}
+
+# Bug it catches (#2212): the answer starts the build step again (began()), and a card that takes a newer Conveyor
+# commit there has switchcode() say so on stdout, which was inside askowner()'s output: the build session's fields
+# were that line and the JSON, dwfields() could not read them, and the build line had no tokens, model or usd ("1 step
+# not priced"). loop.json names commit new2 for the card's process; dwchecked() writes the build line from askowner()'s
+# output, as checked() does after cardbuild().
+t_decisionswitch() {
+  local c=c20260101T000000-belt-7 l
+  setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"; usdcard 7 "$c"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  askdirect "$c" 'RAN=old1; jq -cn --argjson p "$$" '\''{pid: $p, commit: "new2"}'\'' > "$SAYS" || exit 1' \
+    'dwchecked "$ASKC" 7 "$w" "$(issue 7 2026-01-01)" prompt build "$t"
+    jq -cs --arg c "$ASKC" '\''map(select(.card == $c and .step == "build"))'\'' "$STATE" | stepswork > "$STUB/work"'
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "askowner() failed: $(cat "$T/$CASE/run.out")"
+  ! grep -q 'could not be put on its build line' "$T/$CASE/run.out" || fail "the build session's fields were not put on the build line: $(cat "$T/$CASE/run.out")"
+  # 100000 tokens of the asking session (askstart()) and 35 of the resumed one (the stub's usage: 10 in, 20 written, 5 out).
+  l=$(st "select(.card == \"$c\" and .step == \"build\")" | jq -c .)
+  jq -e '.tokens.claude == 100035 and .model == "claude-opus-5-5" and .firstTry.reason == "it asked the owner a decision"' <<<"$l" >/dev/null \
+    || fail "card $c's build line does not hold both sessions' tokens (100035), the model and the asking session as its first try: $l"
+  jq -e '.unpriced == 0 and .usd > 2' "$STUB/work" >/dev/null \
+    || fail "card $c's build line is not priced at more than the asking session's \$2: $(cat "$STUB/work") $l"
+  # The case met the commit switch it is about: what switchcode() says is in the log.
+  grep -q 'Conveyor took commit new2' "$T/$CASE/run.out" || fail "the card did not meet commit new2 as the answer began its build: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the answer resumed the session on the builder's seat of the time of the answer, so a seat moved to

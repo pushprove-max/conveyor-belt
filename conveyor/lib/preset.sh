@@ -3,9 +3,10 @@
 # commands/preset.sh). The one reader and writer of the two preset files and of the record's preset field.
 # - The built-in presets: PRESETS0, a file of the engine. Read-only; a release updates it.
 # - Your presets: PRESETS, presets.json beside the host file (HOST, lib/paths.sh), so every project on the machine reads
-#   the same list. Its shape: {"conveyorPreset": 1, "presets": [{id, name, what, from, version, set}], "gone": [ids]}.
+#   the same list. Its shape: {"conveyorPreset": 1, "presets": [{id, name, what, from, version, set, versions}], "gone": [ids]}.
 #   id is made from the name at the first save and never changed, nor given again after a delete (gone); each save
-#   is a new version. from is the id of the preset it was copied
+#   is a new version, and the one it replaces goes, whole, to the end of versions (oldest first): PRESETVERSIONS
+#   versions in all, so the save past them drops the oldest. The list gives none of them. from is the id of the preset it was copied
 #   from, or null. A missing file, or one that is not that shape, lists the built-ins only, with a line that says so.
 # - set: the rules a preset sets, in the control record's own shape ({cap, guard, start, ..., rules: {...}}): only the
 #   keys PRESETTOP and PRESETRULES name. A key this version does not know is listed as skipped, never dropped silently.
@@ -15,8 +16,9 @@
 #   Put back puts back), and in was the value before of each rule
 #   the apply changed (the set's shape), with the preset in force before it (was.preset), for Undo.
 # A preset is a copy source, never a live link: no save, edit, delete or release changes a project's rules.
-PRESETS0=$HERE/lib/presets.json
+PRESETS0=$CODE/lib/presets.json
 PRESETS=${HOST%/*}/presets.json
+PRESETVERSIONS=20 # the versions kept of one preset of yours, the one in force included
 PRESETTOP='["cap","guard","suiteAtOnce","suiteMode","pushCheck","model","reviewer","judge","tests","judgeOn","judgeRare","judgeAlways","start","depGuard","landAs","prMerge"]'
 PRESETRULES='["P0","P1","P2","P3","followups","push","visible","lint","failfast","teststeponly","testskip","teststep","pushbatch","pushbatchwhen","pushbatchtests","split","pick","cardusd","issueusd","healsdays","testissues","foremanissues","followupissues","releaseissues","splitissues"]'
 # pflat: a set as a list of {key, path, value}, one a rule; pset: such a list as a set again; pknown: whether this
@@ -80,7 +82,7 @@ presetsmine() {
       sk=$(jq -c --argjson p "$p" '. + [{id: ($p.id? // null | strings // null), key: null, why: "not a whole preset: it needs an id, a name, a version and a set"}]' <<<"$sk"); continue
     fi
     c=$(presetcheck "$(jq -c .set <<<"$p")") || continue
-    out=$(jq -c --argjson p "$p" --argjson c "$c" '. + [$p + {set: $c.set, builtin: false, what: ($p.what // "" | strings // ""), from: ($p.from // null | strings // null)}]' <<<"$out")
+    out=$(jq -c --argjson p "$p" --argjson c "$c" '. + [($p | del(.versions)) + {set: $c.set, builtin: false, what: ($p.what // "" | strings // ""), from: ($p.from // null | strings // null)}]' <<<"$out")
     sk=$(jq -c --argjson p "$p" --argjson c "$c" '. + ($c.skipped | map({id: $p.id} + .))' <<<"$sk")
   done < <(jq -c '.[]' <<<"$f")
   jq -cn --argjson p "$out" --argjson s "$sk" '{presets: $p, unread: null, skipped: $s}'
@@ -266,13 +268,14 @@ presetsave_() { # <name> <id> <what> <what given> <from> <from given> <set>
     ! jq -e --arg i "$2" 'index([$i])' <<<"$b" >/dev/null || { echo "conveyor: $2 is a built-in preset, which cannot be edited: duplicate it (preset save <name> --from $2); nothing saved" >&2; return 2; }
     jq -e --arg i "$2" 'any(.presets[]; .id == $i)' <<<"$f" >/dev/null || { echo "conveyor: there is no preset of yours $2; nothing saved" >&2; return 1; }
   fi
-  p=$(jq -c --argjson b "$b" --arg n "$1" --arg i "$2" --arg w "$3" --arg wg "$4" --arg fr "$5" --arg fg "$6" --argjson s "$7" '
+  p=$(jq -c --argjson b "$b" --arg n "$1" --arg i "$2" --arg w "$3" --arg wg "$4" --arg fr "$5" --arg fg "$6" --argjson s "$7" --argjson k "$PRESETVERSIONS" '
     ($n | ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | .[:50] | rtrimstr("-") | if . == "" then "preset" else . end) as $slug
     | ($b + [.presets[].id] + (.gone // [])) as $taken
     | (if $i != "" then first(.presets[] | select(.id == $i)) else null end) as $o
     | (if $o then $o.id else first($slug, (range(2; 1000) | "\($slug)-\(.)") | select(. as $x | $taken | index([$x]) | not)) end) as $id
     | {id: $id, name: $n, what: (if $wg != "" then $w else ($o.what // "") end),
-       from: (if $fg != "" then (if $fr == "" then null else $fr end) else ($o.from // null) end), version: (($o.version // 0) + 1), set: $s}' <<<"$f") || return 1
+       from: (if $fg != "" then (if $fr == "" then null else $fr end) else ($o.from // null) end), version: (($o.version // 0) + 1), set: $s,
+       versions: (if $o then (($o.versions | arrays) // [] | map(objects)) + [$o | del(.versions)] | .[-($k - 1):] else [] end)}' <<<"$f") || return 1
   presetsputfile "$(jq -c --argjson p "$p" '.presets = (if any(.presets[]; .id == $p.id) then .presets | map(if .id == $p.id then $p else . end) else .presets + [$p] end)' <<<"$f")" || return 1
   printf '%s\n' "$p"
 }

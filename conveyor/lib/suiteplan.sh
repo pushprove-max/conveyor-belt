@@ -4,12 +4,13 @@
 # (lib/testaction.sh): the seat read by testaction() (exit 2 with none set), queued and started by taqueue(), run by
 # tarun() with the judge's tools and read-only copy of main (tastart()), text file, time limit and stop (`testaction stop
 # <id>`). At its start (spfacts()) tools/suiteaudit.py writes the suite's facts to $TESTACTS/<id>.facts (not .json:
-# each <id>.json is a record); the session is given them whole, the 5 slowest files (slowest) and the smallest 1-case
-# file (floor). Its record ($TESTACTS/<id>.json) is a judge's with action "suite-plan", file null, target (the minutes:
-# --target, else the facts' default, target.minutes) and accelerators (the facts' {<name>: {on, value}} at its start);
-# at its end, the plan of its text (spparse(), from tarun()): toggles, cards and skipped. The snapshot's
+# each <id>.json is a record); the session is given them whole, the 5 slowest files (slowest), the smallest 1-case
+# file (floor) and the worker pool to recommend (poolAdvice). Its record ($TESTACTS/<id>.json) is a judge's with action
+# "suite-plan", file null, target (the minutes: --target, else the facts' default, target.minutes), accelerators (the
+# facts' {<name>: {on, value}} at its start) and poolAdvice (the facts'); at its end, the plan of its text (spparse(),
+# from tarun()): toggles (with poolAdvice's toggle when the text gives none of its setting), cards and skipped. The snapshot's
 # tests.suitePlan is the newest plan that ended done (spsnap()). `conveyor.sh suite-plan file <id>` files its cards
-# in wave order (spfile()).
+# in wave order (spfile()); `conveyor.sh suite-plan apply <id> <setting>...` sets its TOGGLE values (spapply()).
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which a card's text passes to be kept (spparse()) and filed (spfile())
 
 # What the session is asked. The plan is read from its TOGGLE lines and CARD blocks (spparse()).
@@ -20,7 +21,7 @@ DEPENDS: <the numbers of the cards it needs, comma-separated, or none>
 SAVES: <the CPU seconds it saves in one whole-suite run>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
-Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |."
+Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |. When the worker pool to recommend has a toggle, give it as a TOGGLE line with its setting and value as they are. When it has a card, give a card of its title, its text the card's text."
 
 # `testaction suite-plan`, after testaction() read the seat: the ask, kept as queued (taask()). A target that is not a
 # whole number of minutes from 1 to 1440, or a word the command does not take, is refused (exit 2), and nothing starts.
@@ -51,13 +52,14 @@ suiteplan() { # <cli> <model> <effort> [--target <min>]
 spfacts() { # <id>
   local f=$TESTACTS/$1 tg out
   tg=$(jq -r '.target | numbers' <<<"$r")
-  out=$(python3 "$HERE/tools/suiteaudit.py" --repo "$MAIN" --state "${STATE%/*}" ${tg:+--target "$tg"} --out "$f.facts" 2>&1 < /dev/null 8>&- {TALOCK}>&-) \
+  out=$(python3 "$CODE/tools/suiteaudit.py" --repo "$MAIN" --state "${STATE%/*}" ${tg:+--target "$tg"} --out "$f.facts" 2>&1 < /dev/null 8>&- {TALOCK}>&-) \
     || { tafail "$1" "the facts of the suite could not be made: ${out:0:300}"; return 1; }
   r=$(jq -ce --slurpfile x "$f.facts" '$x[0] as $x | ($x.accelerators | objects) as $a | ($x.target.minutes | numbers) as $m
-    | .target = (if $m == ($m | floor) then $m | floor else $m end) | .accelerators = $a' <<<"$r" 2>/dev/null) \
+    | .target = (if $m == ($m | floor) then $m | floor else $m end) | .accelerators = $a | .poolAdvice = $x.poolAdvice' <<<"$r" 2>/dev/null) \
     || { tafail "$1" "the facts of the suite do not read: no accelerators or target in $f.facts"; return 1; }
   p=$SPASK$'\n\n'"$(jq -r --argjson t "$(jq -c .target <<<"$r")" '"Target: \($t) minutes.\n\nThe 5 slowest files:\n" + (if (.slowest // []) == [] then "none timed" else .slowest[:5] | map(tojson) | join("\n") end)
     + "\n\nThe smallest file of one case: " + (if .floor == null then "none" else .floor | tojson end)
+    + "\n\nThe worker pool to recommend: " + (if .poolAdvice == null then "none" else .poolAdvice | tojson end)
     + "\n\nThe facts of the suite:\n" + tojson' "$f.facts")"
 }
 
@@ -121,7 +123,7 @@ SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
         else skip($c.line; "CARD \($c.n) depends on \($miss | map(tostring) | join(", ")): no card of an earlier wave") end)
   | {toggles, cards: (.cards | sort_by(.n) | map(del(.line))), skipped: (.skipped | sort_by(.line))}'
 spparse() { # <text file> <the record>
-  local names plan nodw='{}' n b why
+  local names plan nodw='{}' n b why adv
   names=$(jq -c '.accelerators | if type == "object" then keys else [] end' <<<"$2" 2>/dev/null) || names='[]'
   plan=$(jq -Rnc --argjson names "$names" --argjson nodw '{}' "$SPPARSE" "$1") || return
   # A card whose text issueform() refuses (gh_write() files no such issue) is left out on a second read, which leaves
@@ -132,11 +134,20 @@ spparse() { # <text file> <the record>
     [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
     nodw=$(jq -c --arg n "$n" --arg w "$why" '.[$n] = $w' <<<"$nodw")
   done < <(jq -r '.cards[] | "\(.n)\t\(.body | tojson)"' <<<"$plan")
-  [ "$nodw" = '{}' ] && printf '%s\n' "$plan" || jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1"
+  [ "$nodw" = '{}' ] || plan=$(jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1") || return
+  # The facts' built-in worker pool toggle (the record's poolAdvice.toggle, tools/suiteaudit.py pooladvice()) is kept
+  # when the text gives no TOGGLE of its setting, so it is always there to switch. Only a toggle of three strings with
+  # no | and a setting that is an accelerator of the record is; any other shape adds none.
+  adv=$(jq -c '.poolAdvice.toggle | if type == "object" and ([.setting, .value, .reason] | all(type == "string" and length > 0 and (contains("|") | not)))
+    then {setting, value, reason} else null end' <<<"$2" 2>/dev/null) || adv=null
+  jq -c --argjson a "${adv:-null}" --argjson names "$names" 'if $a != null and ($names | index($a.setting)) != null
+    and (any(.toggles[]; .setting == $a.setting) | not) then .toggles += [$a] else . end' <<<"$plan"
 }
 
-# `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` (README.md, Test actions): files the cards <n> (each, with
-# no --cards) of the suite plan <id>, a record that ended done, in wave order (wave, then n), each with a `Depends on:`
+# `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` (README.md, Test actions):
+# files the cards <n> (each, with no --cards) of the suite plan <id>, a record that ended done, in wave order (wave,
+# then n), card <n> of an --edit with that title and text in place of its own (the Board's edit; the record keeps its
+# own; refused, exit 2, for a card not to file now, or a text issueform() refuses, the rule off too), each with a `Depends on:`
 # line for each card it depends on, which is filed first. With rules.testissues on, each is a GitHub issue with the
 # pack's type, its last priority and the area label of the file its body names, held as testissue() holds one (taheld(),
 # tahold(), lib/testaction.sh), and its lines name the issues (`Depends on: #<n>`); off, each is a card with no GitHub
@@ -149,47 +160,55 @@ spparse() { # <text file> <the record>
 # Done-when heading; lib/issueform.sh: a record kept before spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
 # the ones filed before it stay filed and in the record.
-spfile() { # file <id> [--cards <n>[,<n>...]]
-  local id=${2:-} sel='' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0
-  case $#:${1:-}:${3:-} in
-    2:file:) ;;
-    4:file:--cards) [[ $4 =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*$ ]] && sel=$4 ;;
-  esac
-  [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && { [ $# = 2 ] || [ -n "$sel" ]; } \
-    || { echo "usage: conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]" >&2; return 2; }
+spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
+  local id=${2:-} sel='' ed='{}' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0
+  [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && shift 2 || set -- bad
+  # --cards once; --edit once a card, with a title of one line and a text, each with a character that is not a space.
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --cards ] && [ -z "$sel" ] && [[ ${2:-} =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*$ ]]; then sel=$2; shift 2
+    elif [ "$1" = --edit ] && [ $# -ge 4 ] && [[ $2 =~ ^[1-9][0-9]{0,2}$ && $3 =~ [^[:space:]] && $3 != *[$'\n\r']* && $4 =~ [^[:space:]] ]] \
+      && ! jq -e --arg n "$2" 'has($n)' <<<"$ed" > /dev/null; then ed=$(jq -c --arg n "$2" --arg t "$3" --arg b "$4" '.[$n] = {title: $t, body: $b}' <<<"$ed"); shift 4
+    else set -- bad; break; fi
+  done
+  [ $# = 0 ] || { echo "usage: conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]..." >&2; return 2; }
   f=$TESTACTS/$id.json
   [ -f "$f" ] || { echo "conveyor: no suite plan $id; nothing filed" >&2; return 2; }
   { exec {lock}>>"$TESTACTS/$id.filing"; } 2>/dev/null && flock -n "$lock" || { echo "conveyor: the suite plan $id is being filed already, or $TESTACTS cannot be written; nothing filed" >&2; return 1; }
-  rec=$(jq -ce 'objects | select(.action == "suite-plan")' "$f" 2>/dev/null) || { echo "conveyor: no suite plan $id; nothing filed" >&2; exec {lock}>&-; return 2; }
+  # An edited card is filed with its edited title and text in place of the record's (the record keeps its own).
+  rec=$(jq -ce --argjson e "$ed" 'objects | select(.action == "suite-plan") | .cards |= (arrays | map(. + ($e[.n | tostring] // {})))' "$f" 2>/dev/null) || { echo "conveyor: no suite plan $id; nothing filed" >&2; exec {lock}>&-; return 2; }
   [ "$(jq -r '.state' <<<"$rec")" = "done" ] && jq -e '.cards | arrays | length > 0' <<<"$rec" > /dev/null \
     || { echo "conveyor: the suite plan $id has no cards to file (state $(jq -r '.state' <<<"$rec")); nothing filed" >&2; exec {lock}>&-; return 2; }
   c=$(ctl 2>/dev/null) || c=''
   nocard=$(jq -r '.rules.testissues == false' <<<"$c" 2>/dev/null) || nocard=false
   # The cards to file, in wave order, or why none is: each card it depends on is chosen or filed as its kind is.
-  plan=$(jq -c --arg sel "$sel" --argjson nocard "${nocard:-false}" '(.filed // {}) as $f | .cards as $cs
+  plan=$(jq -c --arg sel "$sel" --argjson nocard "${nocard:-false}" --argjson e "$ed" '(.filed // {}) as $f | .cards as $cs
     | (if $sel == "" then $cs | map(.n) else $sel | split(",") | map(tonumber) | unique end) as $s
     | ($s - ($cs | map(.n))) as $gone
     | def kind: if startswith("#") then "issue" else "card" end;
       if $gone != [] then {error: "the plan has no card \($gone | map(tostring) | join(", "))"}
       else [$cs[] | select(.n | IN($s[])) | select($f[.n | tostring] == null)] as $todo
-        | [$todo[] | .n as $n | .depends[] | tostring as $d
+        | (($e | keys | map(tonumber)) - ($todo | map(.n))) as $odd
+        | if $odd != [] then {error: "card \($odd | map(tostring) | join(", ")) is edited but is not one to file: not in the plan, not chosen or filed before"} else
+          [$todo[] | .n as $n | .depends[] | tostring as $d
             | if $f[$d] == null then select((tonumber | IN($s[])) | not) | "card \($n) depends on card \($d), which is neither chosen nor filed"
               elif ($nocard | not) and ($f[$d] | kind) == "card" then "card \($n) depends on card \($d), filed as \($f[$d]) with no GitHub issue: an issue waits only on issues (rules.testissues)"
               else empty end] as $why
-        | if $why != [] then {error: ($why | join("; "))} else {todo: ($todo | sort_by(.wave, .n)), before: [$s[] | tostring | select($f[.] != null) | "Card \(.): filed before as \($f[.])"]} end end' <<<"$rec") \
+        | if $why != [] then {error: ($why | join("; "))} else {todo: ($todo | sort_by(.wave, .n)), before: [$s[] | tostring | select($f[.] != null) | "Card \(.): filed before as \($f[.])"]} end end end' <<<"$rec") \
     || { echo "conveyor: the cards of the suite plan $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
   jq -e 'has("error") | not' <<<"$plan" > /dev/null || { echo "conveyor: $(jq -r .error <<<"$plan"); nothing filed" >&2; exec {lock}>&-; return 2; }
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
-  # gh_write() files no issue whose text has no Done-when item: a card that cannot be filed is found before any is.
-  if [ "$nocard" != true ]; then
+  # gh_write() files no issue whose text has no Done-when item: a card that cannot be filed is found before any is. An
+  # edited text is checked as the plan's reader checks a card's (spparse()), with the rule off too.
+  if [ "$nocard" != true ] || [ "$ed" != '{}' ]; then
     out='' u=''
     for k in "${todo[@]}"; do
+      [ "$nocard" != true ] || jq -e --argjson e "$ed" '$e | has($k.n | tostring)' --argjson k "$k" -n > /dev/null || continue
       why=$(issueform "$(jq -r .body <<<"$k")") && continue
       # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading (a line a card).
       [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="conveyor: the text of card $(jq -r .n <<<"$k") of the suite plan $id: ${why#Not run: }"$'\n'
     done
     [ -z "$out$u" ] || {
-      [ -z "$out" ] || echo "conveyor: the text of card $out of the suite plan $id has no ## Done when section with an item, which an issue needs; nothing filed" >&2
+      [ -z "$out" ] || echo "conveyor: the text of card $out of the suite plan $id has no ## Done when section with an item, which $([ "$nocard" = true ] && echo 'a card' || echo 'an issue') needs; nothing filed" >&2
       [ -z "$u" ] || printf '%snothing filed\n' "$u" >&2
       exec {lock}>&-; return 2; }
   fi
@@ -222,13 +241,117 @@ spfile() { # file <id> [--cards <n>[,<n>...]]
   return "$r"
 }
 
+# `conveyor.sh suite-plan apply <id> <setting>...` (README.md, Test actions; the Board's Apply on a suite plan): sets
+# each setting named to the value of its TOGGLE line in the suite plan <id>, a record that ended done. The value is read
+# from the record, never given, and each one is checked for its setting before any is set: testTmpfs auto, false or a
+# folder from / that testtmpfs() takes (lib/testtmpfs.sh), in the host file, under the machine's lock; test.cache
+# manifest or off, test.shellAccel true or false and test.poolCommand a command, in the pack, by one packset()
+# (lib/testfiles.sh); suiteAtOnce a whole number from 1 to 999, by `control atonce`. Refused, with nothing set (exit 2):
+# another shape of the command, a setting not of SPSETS or named twice, a plan that is not one that ended done, a
+# setting the plan has no TOGGLE of, a value its setting does not take. A write that fails stops there (exit 1), and
+# the settings set before it, each named on a line, stay set.
+SPSETS='["testTmpfs", "test.cache", "test.shellAccel", "test.poolCommand", "suiteAtOnce"]'
+spapply() { # apply <id> <setting>...
+  local id=${2:-} rec s v why t pj='{}' tmp='' at='' done=''
+  [ "${1:-}" = apply ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && [ $# -ge 3 ] \
+    && jq -ne --argjson k "$SPSETS" '$ARGS.positional | (unique | length) == length and all(IN($k[]))' --args "${@:3}" > /dev/null \
+    || { echo "usage: conveyor.sh suite-plan apply <id> <setting>..., each setting once, of $(jq -r 'join(", ")' <<<"$SPSETS")" >&2; return 2; }
+  rec=$(jq -ce 'objects | select(.action == "suite-plan" and .state == "done")' "$TESTACTS/$id.json" 2>/dev/null) \
+    || { echo "conveyor: no suite plan $id that ended done; nothing set" >&2; return 2; }
+  for s in "${@:3}"; do
+    v=$(jq -er --arg s "$s" 'first(.toggles | arrays | .[] | objects | select(.setting == $s) | .value | strings)' <<<"$rec") \
+      || { echo "conveyor: the suite plan $id has no TOGGLE of $s; nothing set" >&2; return 2; }
+    why=''
+    case $s in
+      testTmpfs) if [[ $v =~ ^(auto|false)$ || $v == /* ]]; then
+          # testtmpfs() reads the value from a host file of its own, so a value it refuses is refused with its reason.
+          tmp=$(jq -cn --arg v "$v" 'if $v == "false" then false else $v end') && t=$(mktemp -d) || return 1
+          why="it could not be checked"
+          mkdir "$t/conveyor" && jq -cn --argjson v "$tmp" '{testTmpfs: $v}' > "$t/conveyor/host.json" && why=$(XDG_CONFIG_HOME=$t testtmpfs) && why=''
+          rm -rf "$t"; why=${why//"$t/conveyor/host.json"/$HOST}
+        else why='it must be auto, false or the path of a folder from /'; fi ;;
+      test.cache) [[ $v =~ ^(manifest|off)$ ]] && pj=$(jq -c --arg v "$v" '.cache = $v' <<<"$pj") || why='it must be manifest or off' ;;
+      test.shellAccel) [[ $v =~ ^(true|false)$ ]] && pj=$(jq -c --arg v "$v" '.shellAccel = ($v == "true")' <<<"$pj") || why='it must be true or false' ;;
+      test.poolCommand) pj=$(jq -c --arg v "$v" '.poolCommand = $v' <<<"$pj") ;; # spparse() keeps no empty value
+      suiteAtOnce) [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && at=$v || why='it must be a whole number from 1 to 999' ;;
+    esac
+    [ -z "$why" ] || { echo "conveyor: the suite plan $id sets $s to \"$v\": $why; nothing set" >&2; return 2; }
+  done
+  if [ "$pj" != '{}' ]; then
+    packset --argjson v "$pj" '.test = ((.test // {}) + $v)' || return 1
+    jq -r 'to_entries[] | "Set test.\(.key) to \(.value) in the pack"' <<<"$pj"; done=$(jq -r 'keys | map("test." + .) | join(", ")' <<<"$pj")
+  fi
+  if [ -n "$tmp" ]; then
+    mlocked sphost "$tmp" || { echo "conveyor: the host file $HOST could not be written: testTmpfs is not set${done:+; $done stay set}" >&2; return 1; }
+    echo "Set testTmpfs to $tmp in the host file $HOST"; done+="${done:+, }testTmpfs"
+  fi
+  if [ -n "$at" ]; then
+    locked control atonce "$at" > /dev/null || { echo "conveyor: suiteAtOnce is not set${done:+; $done stay set}" >&2; return 1; }
+    echo "Set suiteAtOnce to $at in the control record"
+  fi
+}
+# The host file's testTmpfs set to <value>, read and written whole through a file of its own (as hostput(), lib/setup.sh).
+sphost() { # <value, JSON>
+  local t
+  [ -e "$HOST" ] || { mkdir -p "${HOST%/*}" && echo '{}' > "$HOST"; } || return 1
+  t=$(mktemp "$HOST.XXXXXX") && jq --argjson v "$1" 'if type == "object" then .testTmpfs = $v else error("not an object") end' "$HOST" > "$t" && mv "$t" "$HOST" || { rm -f "$t"; return 1; }
+}
+
 # The snapshot's tests.suitePlan (lib/snapshot.sh): the newest suite plan that ended done, {id, start, end, commit,
-# target, toggles, cards, skipped, accelerators: the accelerators' status at its start}; null with none, or when the
-# records do not read (as testacts() lists none then).
+# target, toggles, cards, skipped, accelerators: the accelerators' status at its start, filed: the cards filed of it
+# ({"<n>": "#<issue>" or "<card id>"}, spfile()), before: the newest full-suite run timed whole at or before its start
+# ($SUITERUNS, SPTIMED: {time, wall, cpu}; null with none), landed: the time the last of its
+# filed cards landed, once each has a landed line in the card records (recs()) or the landed list (landedall()), else
+# null (also with none filed); a card filed with no GitHub issue counts as landed by its own landed line or by that of
+# a card that picked its entry again after a retry (the entry on the new card's picked line, testpick())}; null with
+# none, or when the records do not read (as testacts() lists none then).
+# SPTIMED, a jq def on the lines of $SUITERUNS (testlist.sh suiterec()): suitetimed, the newest that ran every file and
+# so has a wall (start to end, not its files' seconds summed: files run at once overlap), {time, wall, cpu: its files'
+# CPU seconds summed (null with none), files: how many it timed}, else null.
+SPTIMED='def suitetimed: map(objects | select(.wall | numbers)) | max_by(.time // "") | if . == null then null else {time, wall,
+  cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
 spsnap() {
-  local fs=()
+  local fs=() p l='[]'
   [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
   [ -e "${fs[0]:-}" ] || { echo null; return; }
-  jq -cs 'map(objects | select(.action == "suite-plan" and .state == "done")) | sort_by(.start, .asked) | last | if . == null then null
-    else {id, start, end, commit, target, toggles: (.toggles // []), cards: (.cards // []), skipped: (.skipped // []), accelerators: (.accelerators // {})} end' "${fs[@]}" 2>/dev/null || echo null
+  p=$(jq -cs 'map(objects | select(.action == "suite-plan" and .state == "done")) | sort_by(.start, .asked) | last | if . == null then null
+    else {id, start, end, commit, target, toggles: (.toggles // []), cards: (.cards // []), skipped: (.skipped // []), accelerators: (.accelerators // {}),
+      filed: ((.filed | objects | with_entries(select(.value | strings))) // {})} end' "${fs[@]}" 2>/dev/null) && [ -n "$p" ] && [ "$p" != null ] || { echo null; return; }
+  # The landed and picked lines are read only for a plan with cards filed: each {step, card, entry, issue, time}.
+  if jq -e '.filed != {}' <<<"$p" > /dev/null; then
+    l=$({ { recs 2>/dev/null || :; } | grep -F -e '"landed"' -e '"picked"' | jq -cR 'fromjson? | objects | select(.step == "landed" or .step == "picked") | {step, card, entry, issue, time}'
+      { landedall 2>/dev/null || :; } | jq -cR 'split("\t") | select(length >= 4) | {step: "landed", card: .[0], entry: null, issue: (.[1] | tonumber? // null), time: .[3]}'
+    } | jq -cs .) || l='[]'
+  fi
+  jq -c --argjson l "${l:-[]}" --slurpfile su <(jq -cR 'fromjson? | objects' "${SUITERUNS:-/nonexistent}" 2>/dev/null) "$SPTIMED"'
+    (.start // "") as $s | .before = ($su | map(select((.time | strings) <= $s)) | suitetimed | if . == null then null else {time, wall, cpu} end)
+    | ($l | map(select(.step == "landed"))) as $ld
+    | .landed = ([.filed[] | . as $v | ($v | ltrimstr("#") | tonumber? // null) as $n
+        | ([$v] + [$l[] | select(.step == "picked" and .entry == $v) | .card]) as $cs
+        | [$ld[] | select(if ($v | startswith("#")) then $n != null and .issue == $n else (.card | IN($cs[])) or .entry == $v end) | .time | strings] | max]
+      | if length > 0 and all(. != null) then max else null end)' <<<"$p" 2>/dev/null || echo null
+}
+
+# The snapshot's tests.suiteNow (lib/snapshot.sh): what the Suite speed box shows of this machine now, with or before
+# any plan, as tools/suiteaudit.py reads it for one: {run: the newest full-suite run that ran every file ($SUITERUNS,
+# SPTIMED: {time, wall, cpu, files}; null with none), cores: the machine's cores (p_ncpu) less those the host file keeps
+# for the user (slot_reserved(), lib/slots.sh), the CPU budget of a target; accelerators: {testTmpfs: the host file's
+# value ("auto" when unset), on when testtmpfs() (lib/testtmpfs.sh) gives a test run a folder other than /tmp;
+# test.poolCommand, on when it is a command; test.cache, on when it is manifest}, each {value, on}}. A value that
+# cannot be read (no such function in this shell, a pack or host file that does not read) is null, its on null.
+spnow() {
+  local n c=null k=() tv=null on=null d pc='' cm='' pk=false
+  if [ "$(type -t slot_reserved)" = function ] && n=$(p_ncpu) && [[ $n =~ ^[1-9][0-9]*$ ]]; then
+    mapfile -t k < <(slot_reserved "$n" 2>/dev/null | grep -E '^[0-9]+$'); c=$((n - ${#k[@]}))
+  fi
+  if [ ! -e "$HOST" ]; then tv='"auto"'; else tv=$(jq -c 'objects | .testTmpfs | if . == null then "auto" else . end' "$HOST" 2>/dev/null) && [ -n "$tv" ] || tv=null; fi
+  if [ "$(type -t testtmpfs)" = function ] && [ "$tv" != null ]; then
+    if d=$(testtmpfs 2>/dev/null) && [ -n "$d" ] && [ "$d" != /tmp ]; then on=true; else on=false; fi
+  fi
+  ! packget test.poolCommand pc test.cache cm 2>/dev/null || pk=true
+  jq -cn --argjson c "$c" --argjson tv "$tv" --argjson on "$on" --argjson pk "$pk" --arg pc "$pc" --arg cm "$cm" \
+    --slurpfile su <(jq -cR 'fromjson? | objects' "${SUITERUNS:-/nonexistent}" 2>/dev/null) "$SPTIMED"'{run: ($su | suitetimed), cores: $c, accelerators: {
+    testTmpfs: {value: $tv, on: $on},
+    "test.poolCommand": (if $pk then {value: (if $pc == "" then null else $pc end), on: ($pc | test("\\S"))} else {value: null, on: null} end),
+    "test.cache": (if $pk then {value: (if $cm == "" then "off" else $cm end), on: ($cm == "manifest")} else {value: null, on: null} end)}}'
 }

@@ -59,19 +59,19 @@ partran() { # <worktree>
 }
 # A whole-suite run's files, for the Tests page (the snapshot's tests part, testspart() of lib/testfiles.sh): a line
 # for the run appended to $SUITERUNS, {time, how (full: the Board's full test suite, lib/fulltest.sh; release:
-# release-prep's, commands/release-prep.sh), sha, files: {<file>: {result: ok or fail (its `-- ok|FAIL <file>` line;
+# release-prep's, commands/release-prep.sh), sha, wall (<wall seconds>, start to end, given for a run of every file; else null), files: {<file>: {result: ok or fail (its `-- ok|FAIL <file>` line;
 # null with none), sec (its last `TESTRUN sec` line's), cpu (its last such line's that gives one; null with none)}}}, read from the times its runner's own
 # report gave (<worktree>.reported, reported()), then the logs the run in <worktree> wrote (testlogs()) and its output
 # (<worktree>.test), so a runner's own line wins. A run that names no file adds no line.
 SUITERUNS=${STATE%/*}/suiteruns.jsonl
-suiterec() { # <worktree> <full | release> <commit>
+suiterec() { # <worktree> <full | release> <commit> [<wall seconds>]
   local logs=()
   mapfile -t logs < <(testlogs "$1")
-  { [ ! -f "$1.reported" ] || cat "$1.reported"; cat "${logs[@]}" "$1.test"; } 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | jq -cRn --arg t "$(clock)" --arg h "$2" --arg s "$3" '
+  { [ ! -f "$1.reported" ] || cat "$1.reported"; cat "${logs[@]}" "$1.test"; } 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | jq -cRn --arg t "$(clock)" --arg h "$2" --arg s "$3" --arg w "${4:-}" '
     reduce (inputs | (capture("^TESTRUN sec\t(?<f>[^\t]+)\t(?<s>[0-9]+(\\.[0-9]+)?)(\t(?<c>[0-9]+(\\.[0-9]+)?))?$")
         | {f, v: ({sec: (.s | tonumber)} + if .c then {cpu: (.c | tonumber)} else {} end)}),
       (capture("^-- (?<r>ok|FAIL) (?<f>.+)$") | select(.f | endswith(" (cached)") | not) | {f, v: {result: (if .r == "ok" then "ok" else "fail" end)}})) as $x ({}; .[$x.f] += $x.v)
-    | select(length > 0) | {time: $t, how: $h, sha: $s, files: map_values({result: null, sec: null, cpu: null} + .)}' >> "$SUITERUNS" 2>/dev/null
+    | select(length > 0) | {time: $t, how: $h, sha: $s, wall: (($w | select(test("^[0-9]+$")) | tonumber) // null), files: map_values({result: null, sec: null, cpu: null} + .)}' >> "$SUITERUNS" 2>/dev/null
 }
 # Its test line's part: {timed: <worktree>.timed} when the run timed a test file the change adds or modifies,
 # {times: <worktree>.cpus, clocks: <worktree>.clocks} when it timed any file (times is {} when each was timed by the
@@ -333,7 +333,7 @@ reported() { # <worktree> <the run's start, epoch seconds>
   packget test.report.format f test.report.path p test.report.env e test.report.args a 2>/dev/null && [ -n "$f" ] || return 0
   if [[ $e$a == *'<file>'* ]]; then p=$1.report; elif [ -z "$p" ]; then p=$1.test; elif [[ $p != /* ]]; then p=$1/$p; fi
   ps=("$p"); [ "$p" != "$1.report" ] || for e in "$1".report.[0-9]*; do [ ! -e "$e" ] || ps+=("$e"); done
-  python3 -I "$HERE/tools/testreport.py" "$f" "$1" "$2" "${ps[@]}" > "$1.reported" 2>/dev/null || rm -f "$1.reported"
+  python3 -I "$CODE/tools/testreport.py" "$f" "$1" "$2" "${ps[@]}" > "$1.reported" 2>/dev/null || rm -f "$1.reported"
 }
 # The changed lines no test reached, from the coverage report a card's run already writes (the pack's
 # test.coverage: format and path, a file or folder from the worktree; conveyor/README.md, Changed lines no test
@@ -348,7 +348,7 @@ uncovered() { # <worktree> <the run's start, epoch seconds>
   [[ $p == /* ]] || p=$1/$p
   ps=("$p"); [ ! -d "$1.covfirst" ] || ps+=("$1.covfirst")
   git -C "$1" -c core.quotePath=false diff --cached -U0 --no-renames --no-color HEAD -- 2>/dev/null \
-    | python3 -I "$HERE/tools/uncovered.py" "$f" "$1" "$2" "${ps[@]}" > "$1.uncovered" 2>/dev/null \
+    | python3 -I "$CODE/tools/uncovered.py" "$f" "$1" "$2" "${ps[@]}" > "$1.uncovered" 2>/dev/null \
     || printf '{"unknown":"the coverage report could not be read"}\n' > "$1.uncovered"
 }
 # A card's run that runs again (tests()): its first run's coverage report, which the run again may write over at the
@@ -617,7 +617,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
   RERUN_WHY='no list of what the last run passed'; RERUN_FF=''
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
-  [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || return 0
+  [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || { keptprune "$1"; return 0; }
   RERUN_WHY="the last run's list names no tree or commit to compare with"
   [ -n "$3" ] && [ -n "$4" ] && [ -n "$ot" ] && [ -n "$ob" ] || return 1
   RERUN_WHY="the tree last tested ($ot) cannot be compared with the tree now"
@@ -651,13 +651,13 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
   { printf 'change\t%s\nbase\t%s\ntree\t%s\ntested\t%s\n' "$2" "$3" "$4" "$ot"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
     awk length <<<"$rd"; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
     && mv -f "$1.rerun.new" "$1.rerun" || return 1
-  # <worktree>.keptat (keptadd()) keeps only the files the list still keeps a `pass` or `ok` line of: bug, a pass the
-  # list dropped kept its commit there, so a run that stopped before the file named it "kept from the run at <sha>"
-  # (testrec()). One that is no object is dropped: testrec() and keptadd() read no other shape.
-  [ ! -e "$1.keptat" ] || { jq -c --rawfile k <(awk -F'\t' '$1 == "pass" || $1 == "ok" { print $2 }' "$1.rerun") \
-    'if type == "object" then with_entries(select(.key | IN($k | split("\n")[]))) else error("not an object") end' "$1.keptat" > "$1.keptat.new" \
-    && mv -f "$1.keptat.new" "$1.keptat"; } 2>/dev/null || rm -f "$1.keptat.new" "$1.keptat"
+  keptprune "$1"
 }
+# <worktree>.keptat (keptadd()) keeps only the files the card's list (<worktree>.rerun) keeps a `pass` or `ok` line of: bug, a pass the list dropped kept its commit there, so a run that stopped before the file named
+# it "kept from the run at <sha>" (testrec()); bug, on a list rerunsince() keeps as it is (a retried card's, its .keptat saved with it: resumeplan(), lib/card.sh) too. One that is no object is dropped (keptadd()).
+keptprune() { [ ! -e "$1.keptat" ] || { jq -c --rawfile k <(awk -F'\t' '$1 == "pass" || $1 == "ok" { print $2 }' "$1.rerun") \
+    'if type == "object" then with_entries(select(.key | IN($k | split("\n")[]))) else error("not an object") end' "$1.keptat" > "$1.keptat.new" \
+    && mv -f "$1.keptat.new" "$1.keptat"; } 2>/dev/null || rm -f "$1.keptat.new" "$1.keptat"; } # <worktree>
 # The test files a card's run again adds to its list on a main that moved (listcmd(): MAINFROM is the commit its list was
 # tested on): the ones .conveyor/test-links.json gives under "main:<file>" for each <file> main changed since, those
 # still there, each run whole. A file main changed whose tests no change of the card selects (the pack's map, whose own
@@ -679,7 +679,7 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # cachewhole() allows. Prints nothing when the file cannot be read.
 linkslive() { # <worktree>
   jq -c --rawfile t <(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u) \
-    -f "$HERE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
+    -f "$CODE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
 }
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still
 # there, one a line, A to Z; a link of a file to itself is left out. A link is a test file, or one case of it,
@@ -787,7 +787,7 @@ hostonly() { # <log>...
 }
 # Whether the logs of the run in <worktree> (testlogs()) name at least one file not started for a problem of the host
 # (hostonly()), and each such log has, for each such file, the line `TESTRUN wait<TAB><file>` that share_run
-# (.conveyor/test-share.sh) writes before it waits for room up to the host file's testTmpWaitSec (share_take). Fails
+# (.conveyor/test-share.sh) writes once it waits for room (share_waitlog: none with no wait, as testTmpWaitSec 0). Fails
 # for any other run. cardfailed() (lib/cardland.sh) leaves only such a run out of its count of runs with no result. Bug
 # it fixes: a temp file or folder that could not be made (a /tmp out of inodes: test-changed.sh nostart(), or
 # share_run's own folder) logs the host line at once, with no wait, so the test step ran again with no wait and no cap.

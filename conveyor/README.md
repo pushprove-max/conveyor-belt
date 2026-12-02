@@ -251,7 +251,9 @@ goes turn after turn. Each turn calls these functions in this order:
 - `turnrestart` runs only when the loop's code is stale and a new script is known. It restarts the loop on the new
   code, and the new loop adopts the cards in flight. Until the push that runs has ended, the loop of a `serve` that
   knows its new script goes on picking; the cards it picks then are adopted too, on the code they started with (a loop that runs from a checkout starts them
-  on the checkout's new code). A new commit of the loop's checkout, or a commit taken while the
+  on the checkout's new code). A loop that runs from a checkout also waits until it has run for the time that the
+  environment variable `CONVEYOR_RESTARTGAP` sets, in seconds (10 minutes when it is not set). Until then it goes on
+  picking, so engine commits that land a few minutes apart cause one restart. A new commit of the loop's checkout, or a commit taken while the
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
@@ -309,6 +311,14 @@ field or a step it does not know stays in `cards.jsonl`, because a newer copy of
 pick, the snapshot, the Board, `conveyor.sh cards` and `conveyor.sh health` leave that line out, and Health shows `<n> card records have
 fields or steps this engine does not know (newest <time>): a newer engine wrote them; this engine skips them`. When
 you update this engine to one that knows the field or step, it reads the line again.
+
+The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
+check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
+names the line and the field, and the card is blocked with `the engine could not write the <step> line of this card
+to the card records`. `conveyor/pylib/schema.py` holds the same rules as `conveyor/jq/check.jq`: a change to one is a
+change to the other. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
+the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
+line is `bad`.
 
 When the turn picks nothing, it waits (`turnwait`) until a card, the push or the machine hold's check ends, or until
 the turn's timer ends. `conveyor.sh control hold`, `conveyor.sh control release` and the Foreman's filing hooks also
@@ -476,12 +486,15 @@ every account it can read, on its own machine and on the host, each with its own
 
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
-(`opencode run --session <id>`) only when both ran on the same model. For both, the last session must have ended 280
+(`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),
+only when both ran on the same model. For each, the last session must have ended 280
 seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
 account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the
 card's OpenCode build, fix and rebase sessions (`opencode session delete <id>`). A session that OpenCode cannot delete stays.
+It also cleans the card's `agy` conversations: those of its build, fix and rebase sessions, its review and its
+judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot clean stays, and the card still lands.
 
 ## OpenCode builder
 
@@ -711,7 +724,7 @@ date.
 | `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
 | `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `lib/control.sh`: `climodels()`; `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
-| `thread.started` with `thread_id` | `lib/session.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
+| `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
 | `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD`, `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
@@ -824,7 +837,12 @@ machine, and the card worktrees and card records of every project in the host fi
 - `conveyor.sh work` lists the processes that used 5% of one core or more over one second. The processes of each
   card and step come first, as a group, the heaviest group first. Then come the busy processes that no card owns. A
   group of a closed card says "closed: left over" and gives the command that stops all of the card's processes.
-  The Board's Health panel shows the same list under **Work now** (docs/board.md).
+  The Board's Health panel shows the same list under **Work now** (docs/board.md). With `--json`, each process
+  also has `ramMB` (its resident memory in MB) and `ioMBps` (the MB a second that it read from and wrote to disk over
+  the same second). Each group has the sums of its processes' readings and `context`: the open card's `tokens` of its
+  session's last request and their `cacheHitPct` (the percent read from the cache). A reading that the machine does
+  not give is null. On Linux, the disk I/O of a process is only there when the user can read its counters: the
+  user's own processes, or all of them as root. macOS gives no disk I/O of a process.
 
 Both take `--json`.
 
@@ -876,6 +894,10 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   and `1h`, 15 minutes for `24h` and 1 hour for `7d`. `points` has one entry for each step with samples, the oldest
   first: `t` (the start of the step), `n` (its samples), and the mean of each reading of the samples. `thr` is true
   when a sample of the step was throttled. `tuning` lists the tuning markers of the range.
+- `series` gives the `ai` and `pipeline` readings for each step of the range, in the steps of `trend`. `stepSec` is
+  the length of a step. `points` has one entry for each step that has a reading, the oldest first: `t` (the start of
+  the step), `ai` (the `ai` readings of the card records of that step and of the session outputs last written in
+  it) and `pipeline` (`hookMs` and `slotWaitSec` of that step).
 
 ## The test step
 
@@ -1455,7 +1477,12 @@ machine has in the target time (default 10 minutes), the recorded CPU and clock 
 20 slowest files and the cheapest file of one case of each runner. They also show the files that mostly wait, the
 test speed-ups that are off (`testTmpfs`, `test.poolCommand`, `test.cache`, `test.shellAccel`, `suiteAtOnce`) and the
 sleeps and process starts in each file. The suite is the project's test files, less the runners in `test.wholeCommands`.
-When a suite file has no recorded time, `fits` is `null` and `untimed` names the file.
+When a suite file has no recorded time, `fits` is `null` and `untimed` names the file. `poolAdvice` names the worker
+pool to use when `test.poolCommand` is not set and a card runs 20 or more files of the suite with one runner
+(`test.fileCommand`, else the runner of each file's language). For `node:test` files and for pytest files that a card
+runs from the checkout's root, it gives the built-in worker as a `test.poolCommand` toggle
+([configuration.md](../docs/configuration.md#which-tests-a-card-runs)). For Vitest, Jest, Go and Rust, it gives a card
+to write instead.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
@@ -2396,7 +2423,9 @@ suite run in the target time (the default of `suiteaudit.py`, below, when you gi
 number of minutes from 1 to 1440. Any other value is refused (exit 2), and so is a Tests seat that is not set. It
 runs as a judge does: the same tools, copy of main, queue, time limit, text file and `testaction stop`. When it
 starts, `conveyor/tools/suiteaudit.py` writes the facts of the suite to `<id>.facts` in `testactions/`. The session
-gets the facts, the 5 slowest files and the cheapest file of one case. The session names each setting to change on
+gets the facts, the 5 slowest files, the cheapest file of one case and the worker pool to use (`poolAdvice`). When
+the session gives no toggle of `test.poolCommand`, the plan keeps the toggle of `poolAdvice`, so you can switch on
+the built-in worker. The session names each setting to change on
 a line `TOGGLE: <setting> | <value> | <one-line reason>`, where the setting is one of the speed-ups in the facts.
 It gives each card as a block of lines:
 
@@ -2411,11 +2440,19 @@ END CARD
 
 The cards are numbered from 1 in the order of their `CARD` lines. A card depends only on cards of an earlier wave.
 When the session ends, its record (`action` suite-plan, `file` null) holds `target`, `accelerators` (the speed-ups
-in the facts, on or off, as they were at its start), `toggles` (`[{setting, value, reason}]`), `cards`
+in the facts, on or off, as they were at its start), `poolAdvice`, `toggles` (`[{setting, value, reason}]`), `cards`
 (`[{n, title, wave, depends, saves, body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read
 goes in `skipped`, with its line in the text and the reason. A block that has no `END CARD`, a bad field or no text
 is not kept as a card. A card whose text has no `## Done when` section with a `- <item>` line is not kept. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
-not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null.
+not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null. It
+also holds `filed` (the cards filed of it, below), `before` (`{time, wall, cpu}`: the newest full-suite run that ran
+every file at or before its start, or null with none) and `landed` (the time the last of its filed cards landed, once
+each has a landed line; a card retried after it was filed lands as the new card that picked its entry again; null
+until then, and with none filed). `tests.suiteNow` is what the Suite speed box shows now: `run` (the newest whole-suite
+run that ran every file, `{time, wall, cpu, files}`, `wall` the seconds it took from start to end, `files` how many
+files it timed; null with none), `cores` (this machine's cores, less the cores that `reserveCores` keeps for you; the
+CPU budget of a target) and `accelerators` (`testTmpfs`, `test.poolCommand` and `test.cache`, each `{value, on}`; null
+where it cannot be read).
 
 `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of the plan `<id>`: all of them, or the
 card numbers you give. It files them in wave order, so a card is filed after each card that it needs, and the body of
@@ -2431,6 +2468,20 @@ It also refuses when a card needs a card that you did not choose and that was no
 also refuses when a card has no `## Done when` section with a `- <item>` line, or needs a card that was filed with no
 GitHub issue: an issue waits only on issues. When a card cannot be filed, the command stops at that card (exit 1).
 The cards before it stay filed.
+
+`--edit <n> <title> <body>` (once for each card) files card `<n>` with that title and body in place of the plan's
+own. The record keeps the plan's own text. The title is one line. The command refuses (exit 2) and files nothing when
+card `<n>` is not one that it files now, or when the body has no `## Done when` section with a `- <item>` line,
+whatever the rule is.
+
+`conveyor.sh suite-plan apply <id> <setting>...` sets each setting that you name to the value of its `TOGGLE` line in
+the plan `<id>`, which must have ended done. You name the settings, and the values come from the plan. The settings
+are `testTmpfs` (in the host file: `auto`, `false` or a folder from `/` that the test runs can use), `test.cache`
+(`manifest` or `off`), `test.shellAccel` (`true` or `false`), `test.poolCommand` (a command), all three in the pack,
+and `suiteAtOnce` (a whole number from 1 to 999, as `control atonce` sets it). The command first checks every value.
+It refuses (exit 2) and sets nothing when a setting is not one of these or is named twice, when the plan has no
+`TOGGLE` line for it, or when its value is not one that the setting takes. It prints one line for each setting that
+it sets. When a write fails, it stops (exit 1), and the settings that it set before stay set.
 
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
@@ -2925,8 +2976,10 @@ at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, 
 
 ## Python modules
 
-The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, also its daemon,
-`state.py --daemon`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
+The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
+in `tables.py`), the daemon that serves the calls of the state database on one socket (`daemon.py`, also started by
+`state.py --daemon`), the typed schemas of the card records and the control record (`schema.py`, and
+`controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`) and the copy of main's test files that follows no
 link (`nofollow.py`). They use the Python 3 standard library only, and need no build step. The engine runs each one by
 its module name, with the engine folder on the path:

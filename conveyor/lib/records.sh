@@ -52,7 +52,7 @@ lockedfor() { # <step> <command> [args]
       kill -KILL $(freeze "$p") 2>/dev/null; exit 3 ) & k=$!
     wait "$p"; rc=$?; kill "$k" 2>/dev/null; wait "$k"; [ $? != 3 ] || exit 124; exit "$rc" ) 9>>"$STATE"
 }
-# How the engine runs its Python module pylib/<module>.py: `PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module>
+# How the engine runs its Python module pylib/<module>.py: `PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.<module>
 # <arg>...`, as `python3 -S -m pylib.<module>` runs it (the same sys.argv), but never from the folder the call runs in:
 # -m puts that folder first on the path, ahead of PYTHONPATH, so a pylib/ in a project checkout (the cwd of the watch,
 # a card's worktree) would run in place of the engine's. -c puts it there as '', taken off before anything is imported
@@ -78,6 +78,7 @@ import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=T
 declare -A ASKED_K=() ASKED_V=()
 stdb() {
   local q k='' t v rc run=(python3 -S -c "$PYMOD" pylib.state)
+  [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc "$CONVEYOR_STDB_SOCK")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
     case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit) t=$2 ;; *) t=cards ;; esac
@@ -89,7 +90,7 @@ stdb() {
   # Only append and rewrite read stdin. stdb_rpc sends the daemon all the stdin it can read until the answer comes, so
   # each other call gets /dev/null: a caller's stdin (the card list control resume reads line by line) stays unread.
   if [ -z "$k" ]; then
-    case ${1:-} in append|rewrite) PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" ;; *) PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
+    case ${1:-} in append|rewrite) PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" ;; *) PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
     return
   fi
   printf -v q '%q ' "${@:2}"
@@ -100,7 +101,7 @@ stdb() {
       issue:4|tail:4) [[ $4 =~ ^[0-9]+$ ]] && { unset 'ASKED_K[$q]' 'ASKED_V[$q]'; return 0; } ;; esac
   fi
   if [ "$k" != "${ASKED_K[$q]:-}" ]; then
-    v=$(PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
+    v=$(PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
     ASKED_K[$q]=$k ASKED_V[$q]=${v%.}
   fi
   # A reader may stop before the end (a jq given a bad --argjson stops before it reads its input). The service runs
@@ -138,11 +139,11 @@ checkedunknown() { # <checked file> <sum>
 skipunknown() {
   local m all pick nums drop
   m=$({ { read -r _; read -r m; echo "$m"; } < "$STATE.checked"; } 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
-    && [ "$(cksum < "$HERE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat 2>/dev/null; return; }
+    && [ "$(cksum < "$CODE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat 2>/dev/null; return; }
   all=$(cat; echo .) || return 1; all=${all%.}
   pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'
   nums=$(printf '%s' "$all" | awk -v l="$m" "$pick { print FNR }") \
-    && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | jq -Rrn -f "$HERE/jq/check.jq" \
+    && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | jq -Rrn -f "$CODE/jq/check.jq" \
       | awk -F'\t' 'NR == FNR { n[FNR] = $1; next } $3 == "unknown" { print n[$1] }' <(printf '%s\n' "$nums") -) || return 1
   # Both writers stay silent when the reader stops early (stdb, above): the 2>/dev/null at the end is awk's only.
   { printf '%s' "$all"; } 2>/dev/null | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") - 2>/dev/null
@@ -256,9 +257,15 @@ append() { # <line>
   printf '%s\n' "$1" | stdb append cards ${RECSYNC:+sync} || return
   [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":(-?[0-9]+),\"step\":\"([^\"]+)\" ]] || return 0
   [ "${BASH_REMATCH[3]}" = start ] || rm -f "$CARDS/${BASH_REMATCH[1]}.waits"
-  # A closing line counts in the count of the cards blocked in a row (blockstep(), lib/blockrun.sh).
-  case ${BASH_REMATCH[3]} in landed | closed | blocked) blockstep "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$1" ;; esac
+  # A closing line counts in the count of the cards blocked in a row (blockstep(), lib/blockrun.sh), and removes the
+  # card's copy of its commit (codeoff()).
+  case ${BASH_REMATCH[3]} in landed | closed | blocked) codeoff "${BASH_REMATCH[1]}"; blockstep "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$1" ;; esac
   return 0
+}
+# A card that ended: its copy of the commit it ran (<worktree>.code, cardload(), lib/install.sh) goes, and a shell that
+# read its Python files from it reads them from this engine folder again (CODE, lib/paths.sh).
+codeoff() { # <card>
+  rm -rf "$CARDS/$1.code" "$CARDS/$1.code.pid"; [ "$CODE" != "$CARDS/$1.code/conveyor" ] || CODE=$HERE
 }
 # The pick a card's own lines hold (the newest), for a line written outside card(), which holds none: a card stopped
 # (stopped(), lib/session.sh) or blocked by the loop when its process was gone or stuck (block(), lib/push.sh). Sets
@@ -414,6 +421,7 @@ record() { # <card> <issue> <step> <result> [extra json]
   local l
   l=$(line "$@" 2>/dev/null) || l=$(line "$1" "$2" "$3" "$4" "$(jq -cn --arg x "${5:0:300}" '{unread: ("the fields of this line were not one JSON object, so they were left out: " + $x)}')" 2>/dev/null) || l=''
   [ -n "$l" ] && { locked append "$l" || { [ $? != 3 ] && sleep 1 && locked append "$l"; }; } && {
+    case $3 in landed | closed | blocked) codeoff "$1" ;; esac # append() ran in locked's subshell: CODE is this shell's
     outkeep "$1" "$3" "$l"; return 0; }
   echo "conveyor: cannot record $1 $3" >&2
   [ "$3" = blocked ] || [ ! -d "$CARDS/$1" ] || block "$1" "$2" "$CARDS/$1" "conveyor: the engine could not write the $3 line of this card to the card records"
@@ -425,7 +433,7 @@ record() { # <card> <issue> <step> <result> [extra json]
 # {usd, state, unpriced, basis} (usd the priced steps' sum, unpriced how many have no price), or nothing when it failed.
 stepswork() {
   local pp; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
-  jq -c --argjson p "$pp" '{steps: ., live: null, prices: $p}' 2>/dev/null | python3 "$HERE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null
+  jq -c --argjson p "$pp" '{steps: ., live: null, prices: $p}' 2>/dev/null | python3 "$CODE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null
 }
 stepsusd() {
   local u; u=$(stepswork | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''

@@ -11,11 +11,12 @@
 # always has defaultChecked false.
 # Fixture hooks, for tests: CONVEYOR_TUNING_ROOT goes in front of each /proc, /sys and /etc path read, and
 # CONVEYOR_TUNING_API_HOST is the host of the IPv4 and IPv6 connect timing (api.anthropic.com). The probes that start a
-# program (uname, tn_has, tn_bashicms, tn_connect, tn_listens, tn_unitnofile, tn_active, tn_nofilesoft, tn_bashes,
-# tn_appsleep, tn_devtools, tn_pmsetac, tn_kb, tn_usedpct) are functions that a test defines again after it sources
-# this file.
+# program (uname, tn_has, tn_bashicms, tn_shellncc, tn_connect, tn_listens, tn_unitnofile, tn_active, tn_nofilesoft,
+# tn_bashes, tn_appsleep, tn_devtools, tn_pmsetac, tn_kb, tn_usedpct) are functions that a test defines again after it
+# sources this file.
 # The slow probes (the connect timings, the folder sizes, `bash -ic`) run side by side from the start, each on a pipe
-# (tn_take reads one), so the scan takes about as long as the slowest probe.
+# (tn_take reads one), so the scan takes about as long as the slowest probe. `$SHELL -ic` (tn_shellncc) starts on a
+# pipe too, once Claude Code's settings are read, and only when the Node.js cache is not set already.
 
 # Python, run as `python3 -I -S`: of each script given, prints the ones whose imports all load without site-packages
 # (the standard library, or a module beside the script), so `python3 -S` runs them as they run now.
@@ -43,6 +44,11 @@ tn_bashicms() { # the milliseconds a non-terminal `bash -ic exit` takes
   local t0=${EPOCHREALTIME//[.,]/}
   timeout 3 bash -ic exit < /dev/null > /dev/null 2>&1
   echo $(((${EPOCHREALTIME//[.,]/} - t0) / 1000))
+}
+tn_shellncc() { # NODE_COMPILE_CACHE as a new interactive shell of the user's $SHELL gets it from its profile
+  [ -n "${SHELL-}" ] || { echo; return; }
+  timeout 5 "$SHELL" -ic 'printf "\nconveyor-ncc=%s\n" "$NODE_COMPILE_CACHE"' < /dev/null 2> /dev/null \
+    | awk 'sub(/^conveyor-ncc=/, "") { v = $0 } END { print v }'
 }
 tn_connect() { # <4|6> <host>: `ok <ms>`, `fail <ms>` or `none` (no curl)
   tn_has curl || { echo none; return; }
@@ -244,12 +250,14 @@ tn_mcp() {
     'The installed copy does not update itself. Update it yourself when you want a newer version.' false '' true \
     "For each of these servers in $(tn_tilde "$TN_CJ"), install its package once (\`npm install -g <package>\`, or \`uv tool install <package>\`), then set its command to the installed program and remove the npx or uvx arguments: $TN."
 }
-tn_nodecache() {
+tn_nodecache() { # <fd of the value a new interactive $SHELL gets, empty when that probe was not started>
   local id=node-compile-cache t='Node.js compile cache off'
   tn_has node || { tn_fine $id shared "$t" 'Node.js not found'; return; }
   tn_env NODE_COMPILE_CACHE; [ -z "$TN" ] || { tn_fine $id shared "$t" 'set'; return; }
+  [ -z "$1" ] || tn_take "$1"
+  [ -z "$TN" ] || { tn_fine $id shared "$t" 'set in the shell profile'; return; }
   tn_item $id shared node "$t" low 'not set' \
-    'NODE_COMPILE_CACHE is not set, so Node.js compiles the same code again at each start.' \
+    "NODE_COMPILE_CACHE is not set in this run's environment, in Claude Code's settings or in a new interactive ${SHELL:+${SHELL##*/} }shell, so Node.js compiles the same code again at each start." \
     'Node.js 22.1 and later keep the compiled code on disk. Node tools, MCP servers and npx start faster.' \
     'The cache uses some disk space. Node.js before 22.1 ignores the setting.' false '' true \
     "Add \`export NODE_COMPILE_CACHE=\"\$HOME/.cache/node-compile-cache\"\` to the shell profile (~/.bashrc or ~/.zshrc). Then start a new shell."
@@ -496,10 +504,13 @@ tn_settings() {
 }
 
 # The macOS checks. zsh reads ~/.zshenv at each start (`zsh -c` too), and ~/.zprofile and ~/.zlogin at each login
-# shell (`zsh -lc`): a line there that is not a comment starts a process each time when it has $( (not $(( ) or a
-# backtick, or runs a program: a command (tn_cmds, quoted text and redirects left out) that is no builtin or keyword
+# shell (`zsh -lc`): a line there that is not a comment starts a process each time when it has $( (not $(( ) and not
+# zsh's $(<file), which only reads the file) or a backtick, or runs a program: a command (tn_cmds, quoted text and redirects left out) that is no builtin or keyword
 # (TN_BUILTINS) and that tn_has finds.
 TN_ZSHBUILTINS='autoload bindkey emulate noglob nocorrect print rehash setopt unsetopt where whence which zmodload zstyle'
+# An array value NAME=( ) in a line: the text before it in BASH_REMATCH[1], after it in [2]. No empty alternative
+# `(...|)`, which macOS's regex library refuses ("empty (sub)expression").
+TN_ZSHARRAY='^(.*[^A-Za-z0-9_])?[A-Za-z_][A-Za-z0-9_]*=\([^\)]*\)(.*)$'
 # A zsh line read from left to right into TN: quoted or escaped text is one word (`echo 'a; b'` and `echo \"; b` keep
 # their quotes' meaning), its quotes go and each ; & | ( ) < > or space in it becomes _. A redirect and its word go
 # (`>>/dev/null uname` runs uname), and so does its fd number (`2>/dev/null uname`). q is the open quote (' " or $ for
@@ -539,12 +550,16 @@ tn_zshwords() { # <line>
   TN=$o
 }
 tn_zshline() { # <line>: 0 when it starts a process
-  local l=$1 c w
+  local l=$1 c w q="'" rd
+  # $(<word): the word bare, "quoted" or 'quoted' (a space in quotes too), with no ( ) or backtick in it.
+  rd='^(.*)\$\([[:space:]]*<[[:space:]]*(("[^"()`]*"|'$q'[^'$q'()`]*'$q'|[^][:space:]()`;&|<>"'$q'])+)[[:space:]]*\)(.*)$'
   [[ ! $l =~ ^[[:space:]]*# ]] || return 1
+  # zsh's $(<file) reads the file and starts no program: the line is checked again with each one taken out.
+  while [[ $l =~ $rd ]]; do l=${BASH_REMATCH[1]}${BASH_REMATCH[4]}; done
   [[ ! $l =~ \$\([^\(] && ! $l =~ \$\($ && $l != *\`* ]] || return 0
   tn_zshwords "$l"; l=$TN
   # Arithmetic (( )) and array values NAME=( ) hold words that are not commands.
-  while [[ $l =~ ^(.*)\(\([^\)]*\)\)(.*)$ || $l =~ ^(.*[^A-Za-z0-9_]|)[A-Za-z_][A-Za-z0-9_]*=\([^\)]*\)(.*)$ ]]; do l=${BASH_REMATCH[1]}${BASH_REMATCH[2]}; done
+  while [[ $l =~ ^(.*)\(\([^\)]*\)\)(.*)$ || $l =~ $TN_ZSHARRAY ]]; do l=${BASH_REMATCH[1]}${BASH_REMATCH[2]}; done
   tn_cmds "$l"
   for c in "${TN_CMDS[@]}"; do
     w=${c%% *}
@@ -707,13 +722,15 @@ tn_json() { # <host> <os> <ms>
 
 # The scan: the slow probes first, side by side, then each check in this order.
 tuning() {
-  local t0=${EPOCHREALTIME//[.,]/} os api=${CONVEYOR_TUNING_API_HOST:-api.anthropic.com} f4 f6 fc fx fb
+  local t0=${EPOCHREALTIME//[.,]/} os api=${CONVEYOR_TUNING_API_HOST:-api.anthropic.com} f4 f6 fc fx fb fn
   TNR=${CONVEYOR_TUNING_ROOT:-} TN_ROWS=() TNC=${CLAUDE_CONFIG_DIR:-$HOME/.claude} TNX=${CODEX_HOME:-$HOME/.codex}
   os=$(uname -s 2> /dev/null); os=${os,,}; [ "$os" != darwin ] || os=macos
   exec {f4}< <(tn_connect 4 "$api") {f6}< <(tn_connect 6 "$api") {fc}< <(tn_kb "$TNC") {fx}< <(tn_kb "$TNX")
   [ "$os" != linux ] || exec {fb}< <(tn_bashicms)
   tn_claude
-  tn_telemetry; tn_proxy; tn_pyhooks; tn_shellhooks; tn_mcp; tn_nodecache; tn_logs "$fc" "$fx"; tn_disk; tn_git
+  # The shell profile is read only when Node.js is there and neither the environment nor the settings set the cache.
+  fn=''; if tn_has node; then tn_env NODE_COMPILE_CACHE; [ -n "$TN" ] || exec {fn}< <(tn_shellncc); fi
+  tn_telemetry; tn_proxy; tn_pyhooks; tn_shellhooks; tn_mcp; tn_nodecache "$fn"; tn_logs "$fc" "$fx"; tn_disk; tn_git
   tn_ipv "$api" "$f4" "$f6" "$os"
   [ "$os" != linux ] || tn_linux "$fb"
   [ "$os" != macos ] || tn_macos

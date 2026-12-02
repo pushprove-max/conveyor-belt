@@ -48,6 +48,7 @@ const farDepsOf = (d) => (d.cards && Array.isArray(d.cards.farDeps) ? d.cards.fa
 // POST /control <body>, read as {ok, said}: the host's answer, trimmed; a reply whose body cannot be read is still its answer (its status says what happened).
 const controlSaid = (ctx, body) => ctx.post('control', body).then((r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, said: t || `the build machine answered ${r.status}` })),
   () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
+window.DASH_APP.controlSaid = controlSaid;  // a card's buttons on the belt send through it too (panels/belt.js cardActs)
 // The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
 // start, the arguments the fix adds to retry after the issue, and what it does. Each here is a kept patch that cannot
 // be used (card(), lib/card.sh): the issue is built again from nothing. A landing conflict has no Fix of its own: Retry already brings

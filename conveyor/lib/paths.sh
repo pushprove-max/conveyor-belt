@@ -183,8 +183,8 @@ DECLINED=${STATE%/*}/declined.jsonl
 # and sightings (how many times it was seen again, healsagain(), lib/healslist.sh).
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 SELFHEALS=${STATE%/*}/selfheals.jsonl
-# Its mark, a file holding the line HEALSPARKEDAS: the one-time fix that marks the list's parked findings as harm ran
-# (healsparked(), lib/heals.sh). A mark that holds anything else (an empty one, as older code wrote it before a
+# Its mark, a file holding the line HEALSPARKEDAS: the first fix that marks the list's parked findings as harm ran
+# (healsparked(), lib/heals.sh), so later turns run it with no waits. A mark that holds anything else (an empty one, as older code wrote it before a
 # `land-branch` card on that code could still write a parked finding) is not one: the fix runs again.
 # shellcheck disable=SC2034 # read by lib/heals.sh, which conveyor.sh sources beside this file
 HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
@@ -218,8 +218,16 @@ LIMIT=${STATE%/*}/limit.jsonl     # the Claude weekly limit readings taken for t
 # The reading is the account's whose folder reading() sets CLAUDE_CONFIG_DIR to (ACCT's, else the default login's). It
 # keeps and honours the account's 429 deadline in the machine's one folder the Board's reads use too: asked with none,
 # every LIMIT_TTL whatever wait a 429 named, it kept the account refused for days, the Board's reads with it.
+# Run as bash -c with CODE in its environment, so it reads the copy the card runs (CODE, below).
 # shellcheck disable=SC2034 # read by lib/control.sh (reading()), which conveyor.sh sources beside this file
-LIMIT_CMD=${CONVEYOR_LIMIT_CMD:-python3 $(printf %q "$HERE/../.claude/scripts/dashboard_limit.py") fetch '"$CLAUDE_CONFIG_DIR" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/accounts"'}
+LIMIT_CMD=${CONVEYOR_LIMIT_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_limit.py" fetch "$CLAUDE_CONFIG_DIR" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/accounts"'}
+# The engine folder the engine's Python, jq, JSON, schema, .mjs and tools/ files are read from by path (pylib/*.py, as
+# PYTHONPATH for PYMOD, lib/records.sh; .claude/scripts/dashboard_limit*.py beside it; jq/, schema/, tools/, the guard
+# hooks and the JSON files below): this folder, or a card's own copy of the commit it runs when that is not the
+# checkout's (cardload(), lib/install.sh), which a later landing moves on. CONVEYOR_CODE is that copy as codeload()
+# (lib/card.sh) loads the card's files, so the paths set below name it; git -C "$HERE" and the loop's reads stay on HERE.
+# shellcheck disable=SC2034 # read by lib/records.sh, lib/claim.sh, lib/control.sh and the other files conveyor.sh sources beside this one
+CODE=${CONVEYOR_CODE:-$HERE}
 # The Claude accounts of this host: the host file's accounts, each {name, configDir}, a Claude config folder already
 # signed in on this host (CLAUDE_CONFIG_DIR=<folder> claude, then sign in). The control record's account (the
 # builder's) and reviewAccount (a Claude reviewer's; none: the builder's) name one; none is the host's default login.
@@ -442,7 +450,7 @@ datarule() {
 # label that keeps an issue off the belt is the pack's built label (no skip list); backlog, dormant and ux-change are for information only: a hold of the control record keeps an issue off.
 # `run --only 3838,3840` limits a run to the listed issue numbers: the set of issues it builds (at run below).
 ONLY=''                                   # that list as JSON, '' for a run with no --only
-CARD_SETTINGS=${CONVEYOR_CARD_SETTINGS:-$HERE/card-settings.json}
+CARD_SETTINGS=${CONVEYOR_CARD_SETTINGS:-$CODE/card-settings.json}
 # The prompt cache lifetime the card settings give a Claude session (env.CLAUDE_CODE_PROMPT_CACHE_TTL), or nothing.
 cardttl() { jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 2>/dev/null; }
 # The Bash tool's longest foreground wait (Claude Code's BASH_MAX_TIMEOUT_MS) for a Claude session with prompt cache
@@ -452,7 +460,8 @@ cardttl() { jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 
 bashcap() { case $1 in 5m) jq -r '.env.BASH_MAX_TIMEOUT_MS // empty' "$CARD_SETTINGS" 2>/dev/null ;; 1h) echo 3300000 ;; esac; }
 # The guard plugin every OpenCode 1.x session loads (ocready(), README.md OpenCode builder), with guard.sh beside it;
 # a 2.x session loads the plugin folder v2/ beside it.
-OC_GUARD=${CONVEYOR_OPENCODE_GUARD:-$HERE/opencode/guard.mjs}
+# shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
+OC_GUARD=${CONVEYOR_OPENCODE_GUARD:-$CODE/opencode/guard.mjs}
 # The major version of the OpenCode on PATH, 1 or 2, for its sessions (ocready()), its read-only runs (ocrun(),
 # lib/review.sh) and doctor (lib/setup.sh); else why no OpenCode run may start, and it fails. Only a version line of the
 # form [opencode ][v]<major>.<minor>.<patch>[-<tag>] is read (2.x prints `opencode v2.4.1`). A 2.x is taken only when
@@ -474,11 +483,18 @@ ocmajor() {
   echo 2
 }
 # The guard hook every Codex build, fix and rebase session runs (cxready(), README.md Codex builder).
-CX_GUARD=${CONVEYOR_CODEX_GUARD:-$HERE/codex/guard.mjs}
+# shellcheck disable=SC2034 # read by lib/session.sh, which conveyor.sh sources beside this file
+CX_GUARD=${CONVEYOR_CODEX_GUARD:-$CODE/codex/guard.mjs}
 # The guard hook every agy build, fix and rebase session runs (agyready(), lib/agy.sh).
 # shellcheck disable=SC2034 # read by lib/agy.sh, which conveyor.sh sources beside this file
-AGY_GUARD=${CONVEYOR_AGY_GUARD:-$HERE/agy/guard.mjs}
+AGY_GUARD=${CONVEYOR_AGY_GUARD:-$CODE/agy/guard.mjs}
 MAX_REVIEWS=3 # the review rule in README.md
+# The least time, in seconds, a `serve` run from its checkout runs before it restarts on the checkout's new engine code
+# (turnopen(), lib/run.sh): it picks cards meanwhile, each on the checkout's new code (cardon(), lib/install.sh), so a
+# belt that lands engine code every few minutes does not stop its picks to restart at each landing (issue 2213).
+# CONVEYOR_RESTARTGAP sets another; a value that is not a whole number reads as the default.
+# shellcheck disable=SC2034 # read by lib/run.sh, which conveyor.sh sources beside this file
+RESTARTGAP=${CONVEYOR_RESTARTGAP:-600}; [[ $RESTARTGAP =~ ^[0-9]+$ ]] || RESTARTGAP=600
 # shellcheck disable=SC2034 # read by lib/mainred.sh testroute(), which conveyor.sh sources beside this file
 TESTFIXES=3   # the fix rounds a card's failing changed tests get before the card blocks (cardfailed(), lib/cardland.sh; issue 1695)
 # shellcheck disable=SC2034 # read by lib/card.sh, which conveyor.sh sources beside this file

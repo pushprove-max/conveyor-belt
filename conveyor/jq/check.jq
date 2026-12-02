@@ -252,7 +252,8 @@ def ok: . as $r | (keys - known) == need
         and (.plan == null or (.step == "start" and .of == "file" and (.plan | type == "object" and keys == ["cards", "split"]
           and (.cards | type == "boolean") and (.split | type == "object" and .verdict == "split" and (.slices | type == "array")))))
         and (.replaces == null or (.step == "start" and .of == "file" and (.replaces | type == "array"
-          and all(type == "object" and keys == ["files", "n"] and (.n | type == "number") and (.files | type == "array" and all(type == "string"))))))
+          and all(type == "object" and (keys == ["files", "n"] or (keys == ["files", "n", "open"] and .open == true)) and (.n | type == "number")
+            and (.files | type == "array" and all(type == "string"))))))
         and (.slices == null or (.step == "start" and .of == "file" and (.replaces | type == "array") and (.slices | type == "array" and length > 0
           and all(type == "object" and keys == ["files"] and (.files | type == "array" and length > 0 and all(type == "string"))))))
         and (.handed == null or (.step == "start" and .of == "file" and (.handed | type == "array" and length > 0

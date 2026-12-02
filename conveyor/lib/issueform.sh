@@ -14,7 +14,7 @@ DWINLINE='def dwinline: [splits("\r?\n")] as $l
          ($l[($i + 1):] | (map(test("^\\s*$|^\\s*#{1,6}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end | .[])]
         | join(" ") | [splits("; ")] | map(sub("^\\s+"; "") | sub("^and\\s+"; "") | sub("\\s+$"; "")) | map(select(length > 0)) end;'
 # The text issueform() prints when an issue's body has no Done-when section with an item (gh_write(), lib/issues.sh).
-ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: the line "## Done when" at the start of a line, then one bullet "- <a result a test can show>" for each item. Add the section and file it again.'
+ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: the line "## Done when" at the start of a line, then one bullet "- <a result a test can show>" for each item, with no heading or bullet in a fenced code block among them. Add the section and file it again.'
 # The text issueform() prints when the body has more than one Done-when heading; <lines> becomes their line numbers.
 ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at lines <lines> of its body (a heading in a fenced code block counts too when it is before the section or before one of its bullets). Keep one "## Done when" section with all its bullets, take out each other "Done when" heading and file it again.'
 # issueform <body>: 0 when the body has a line "## Done when" (any case, at the start of the line; an indented, bold
@@ -24,7 +24,9 @@ ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at l
 # or with a fenced one before the first unfenced one or before one of its bullets, does not pass: the Done-when check
 # of a card's reply reads only the first such line, fenced or not, up to the next "#" or "##" line, fenced too
 # (DONEWHEN, lib/donewhen.sh), and keeps only its bullets at the least indent. A fenced one after the last bullet of
-# the section hides no bullet and passes, and so does a fenced bullet indented more than the section's own. A CRLF
+# the section hides no bullet and passes, and so does a fenced bullet indented more than the section's own. A body
+# with one Done-when heading whose section has a fenced "#" or "##" line before a bullet, or a fenced bullet at the
+# indent of the section's own bullets, does not pass: DONEWHEN ends the section at that line, or reads that bullet as an item. A CRLF
 # body is read as LF. It prints ISSUEFORM_TWICE with the line numbers of each Done-when heading, fenced too, and
 # returns 1. Otherwise prints ISSUEFORM_WHY and returns 1.
 issueform() {
@@ -36,12 +38,16 @@ issueform() {
   sect='s && /^##?[ \t]/ { exit } '"$dw"' { s = 1; next }
     s && /^[ \t]*[-*+][ \t]+[^ \t]/ { i = match($0, /[^ \t]/); t[++n] = $0; d[n] = i; if (n == 1 || i < m) m = i }
     END { for (k = 1; k <= n; k++) if (d[k] == m) print t[k] }'
-  # With a second heading, DONEWHEN must read the same bullets with the fenced text taken out as with it in: a fenced
-  # heading that it reads in place of the section, or that ends the section before a bullet, changes them. A second
-  # heading that is not fenced is refused too.
-  if [ -n "$twice" ] && { ! unfenced 0 "" "$b" | awk "$dw"' { n++ } END { exit n > 1 }' \
-    || [ "$(awk "$sect" <<<"$b")" != "$(unfenced 0 "" "$b" | awk "$sect")" ]; }; then
+  # DONEWHEN must read the same bullets with the fenced text taken out as with it in: a fenced heading that it reads in
+  # place of the section, or a fenced "#" or "##" line (a "## Example", a shell comment) that ends the section before
+  # a bullet, changes them. With a second heading that is the cause, and a second heading that is not fenced is
+  # refused too; with one heading the section has no bullet DONEWHEN reads as it is.
+  if [ -n "$twice" ] && ! unfenced 0 "" "$b" | awk "$dw"' { n++ } END { exit n > 1 }'; then
     printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; return 1
+  fi
+  if [ "$(awk "$sect" <<<"$b")" != "$(unfenced 0 "" "$b" | awk "$sect")" ]; then
+    if [ -n "$twice" ]; then printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; else printf '%s\n' "$ISSUEFORM_WHY"; fi
+    return 1
   fi
   unfenced 0 "" "$b" | awk '
     { l = $0; sub(/\r$/, "", l) }

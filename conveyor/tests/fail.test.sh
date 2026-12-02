@@ -148,7 +148,7 @@ flreview() {
 t_reviewkeep() {
   setup '[]'; flcard 11 'echo two >> a.txt'; echo "$GO" > "$STUB/review.2"
   # shellcheck disable=SC2016 # expanded in the codex stub
-  # The review's session file (rollout(), lib/session.sh), named by the thread its events open with.
+  # The review's session file (rollout(), lib/claudelast.sh), named by the thread its events open with.
   export CODEX_HOME=$T/$CASE/codex; mkdir -p "$CODEX_HOME/sessions/d"
   echo '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}}}' > "$CODEX_HOME/sessions/d/rollout-1-th1.jsonl"
   echo '[ "$(wc -l < "$STUB/reviews")" != 1 ] || { echo "{\"type\":\"thread.started\",\"thread_id\":\"th1\"}"; echo "{\"type\":\"error\",\"message\":\"failed to connect to https://demo:pw123@example.com/\"}"; echo "stderr: https://demo:pw123@example.com/" >&2; exit 1; }' > "$STUB/review-cmd"

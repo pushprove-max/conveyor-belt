@@ -9,10 +9,10 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # rrates <records file> <declined list>: reviewerrates() on the records' review lines as the snapshot summarizes them
-# (JUDGEDLINE), at 2026-12-01T00:00:00Z. snapshot.sh alone, not the whole engine: it needs only HERE and STATE (the
-# paths it names when sourced) and HEALSONE (lib/paths.sh) for the function under test. Called only in a subshell,
+# (JUDGEDLINE), at 2026-12-01T00:00:00Z. snapshot.sh alone, not the whole engine: it needs only HERE, CODE and STATE
+# (the paths it names when sourced) and HEALSONE (lib/paths.sh) for the function under test. Called only in a subshell,
 # which keeps them.
-rrsrc() { export HERE=$SRC STATE=$T/$CASE/state/cards.jsonl; eval "$(grep -E '^HEALSONE=' "$SRC/lib/paths.sh")"; . "$SRC/lib/snapshot.sh"; }
+rrsrc() { export HERE=$SRC CODE=$SRC STATE=$T/$CASE/state/cards.jsonl; eval "$(grep -E '^HEALSONE=' "$SRC/lib/paths.sh")"; . "$SRC/lib/snapshot.sh"; }
 rrates() {
   ( rrsrc || exit 9
     jq -cR "$JUDGEDLINE" "$1" > "$1.judged" && CONVEYOR_NOW=1796083200 reviewerrates "$2" "$1.judged" )

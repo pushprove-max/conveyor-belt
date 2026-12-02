@@ -85,6 +85,43 @@
     nodes.forEach((n, i) => { if (box.children[i] !== n) box.insertBefore(n, box.children[i] || null); });
   }
 
+  // A card's buttons under its step track (docs/board.md, Tabs and panels: Card buttons), each sent on a second press (ctx.twice) through
+  // POST /control with the card id alone (actions.json). Each is drawn only for a command the engine names in the
+  // snapshot's acts, from that command's own check (actsnap(), lib/snapshot.sh), so no button is offered that its
+  // command refuses: Skip tests, land (skip-tests <card> land) for land, Skip tests, fix (skip-tests <card> fix) for
+  // fix, and Stop, keep work (shut <card>) and Start over (shut <card>, then retry --fresh) for shut.
+  // The host's answer shows under them; a refused press gives the buttons back.
+  const ACTS = {
+    land: [['skip-tests-land', 'Skip tests, land', 'final', 'Click again: stop the tests of this card and land it']],
+    fix: [['skip-tests-fix', 'Skip tests, fix', 'spend', 'Click again: stop the tests of this card and fix what failed']],
+    shut: [['stop-card', 'Stop, keep work', 'final', 'Click again: stop this card and keep its work'],
+      ['start-over', 'Start over', 'final', 'Click again: stop this card, drop its work and build it again']],
+  };
+  function cardActs(box, c, ctx, acts) {
+    const h = ctx.h, note = h('p', 'answer-note'), buttons = [];
+    note.setAttribute('aria-live', 'polite');
+    const all = acts.flatMap((a) => ACTS[a]);
+    const busy = (on) => buttons.forEach((b) => { b.disabled = on; });
+    for (const [action, label, tier, again] of all) {
+      const b = h('button', 'btn', label);
+      b.type = 'button';
+      b.dataset.act = action;
+      ctx.twice(b, tier, again, () => {
+        busy(true);
+        note.textContent = 'Sending…';
+        window.DASH_APP.controlSaid(ctx, { action, args: [c.card], repo: c.repo }).then((r) => {
+          if (!r.ok) busy(false);
+          // The host's reply can name a command in backticks: drawn as a code span (ctx.text.fill), with no links.
+          note.replaceChildren();
+          ctx.text.fill(note, r.ok ? r.said : `Not done: ${r.said}`, null, new Set(), 'answer');
+        });
+      });
+      buttons.push(b);
+    }
+    box.hidden = all.length === 0;
+    box.replaceChildren(...buttons, note);
+  }
+
   // Every recorded step and its time, on demand: its steps and earlier attempts are drawn only while it is open
   // (ctx.trackDetail); closed, it is its summary alone (ctx.trackShell), holding what was drawn when it was last open
   // (held), so it opens again with the same output boxes, earlier attempts and set-up open. It stays open or closed
@@ -92,7 +129,7 @@
   // focus that scrolls its element into view moved the page and the panel under the reader at each redraw. was: the
   // "Show the time of every step" of the row's earlier card id, for a row that has none yet.
   function every(li, c, ctx, was) {
-    const more = li.children[5], cur = more.firstChild || was;
+    const more = li.querySelector(':scope > .more'), cur = more.firstChild || was;
     // The places the keyboard can be: a fold, a step's bar, a lint command's name (its tip is open on the new name only if it was open).
     const keys = 'summary, .tl-item, .lint-cmd-word';
     const at = more.firstChild ? Array.from(more.firstChild.querySelectorAll(keys)).indexOf(li.ownerDocument.activeElement) : -1;
@@ -169,7 +206,7 @@
       const again = ctx.whole;
       ctx.list(el.firstChild, d.cards, (c) => `${c.repo}:${c.card}`, () => {
         const li = h('li', 'row belt-card'), more = h('div', 'more');
-        li.append(h('div', 'row-main'), h('p', 'row-meta'), h('ol', 'track6'), h('p', 'track-now'), h('ul', 'reviews'), more);
+        li.append(h('div', 'row-main'), h('p', 'row-meta'), h('ol', 'track6'), h('div', 'answer card-acts'), h('p', 'track-now'), h('ul', 'reviews'), more);
         // "Show the time of every step" draws its steps when it opens, and drops them when it closes. toggle does not bubble: it is
         // caught on its way down, and only for "Show the time of every step" itself, never a fold inside it.
         more.addEventListener('toggle', (e) => {
@@ -183,7 +220,7 @@
         if (li.json === json && !again) return;
         li.json = json;
         li.card = c;
-        const [head, meta, track, now, reviews, more] = li.children;
+        const [head, meta, track, acts, now, reviews, more] = li.children;
         // Each part of the row is drawn again only when what it shows changed (its key, kept on the node).
         const redo = (node, key) => { const k = JSON.stringify(key); if (node.key === k && !again) return false; node.key = k; return true; };
         const what = doing(c, ctx);
@@ -242,6 +279,11 @@
         }
         // Its Test step that ran no test stays drawn, skipped as the track gives it, with the rule Skip the Test step on too.
         track.hidden = !ctx.track(track, t, skipped ? false : c.testSkip);
+        // The card's buttons under its track (cardActs), drawn again only when which of them apply changed, so a button
+        // armed by its first press stays armed through a refresh of the card's figures.
+        // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString).
+        const can = Array.isArray(c.acts) ? [...new Set(c.acts)].filter((a) => typeof a === 'string' && Object.hasOwn(ACTS, a)) : [];
+        if (redo(acts, [c.repo, c.card, ...can])) cardActs(acts, c, ctx, can);
         // The step in progress, measured: how long it has run, how far a running test run has got (its tests, else
         // its files: ctx.testProgress), why a push failed.
         // Each piece is its kind, what it shows and how to draw it. A piece whose kind and value are the ones shown stays
@@ -290,7 +332,7 @@
         // A retried card has a new card id, so its row is new: until it has drawn once, what was open is taken from
         // the row of its latest earlier card id still shown ("Show the time of every step" and its earlier attempts stay open).
         let was = null;
-        if (!li.children[5].firstChild && Array.isArray(c.earlier)) {
+        if (!more.firstChild && Array.isArray(c.earlier)) {
           const rows = Array.from(el.firstChild.children);
           const prev = c.earlier.slice().reverse().map((e) => e && rows.find((r) => r !== li && r.dataset.key === `${c.repo}:${e.card}`)).find(Boolean);
           was = prev ? prev.querySelector(':scope > .more > details.track-detail') : null;

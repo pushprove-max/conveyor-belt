@@ -2224,6 +2224,18 @@ test('the Actions tab offers what the Board does: the control mode, Stop now\'s 
   expect(text, 'the full test suite\'s line while a run is under way').toContain('full test suite')
 })
 
+// Bug it catches: a push that failed its check (the snapshot's needsYou.blocked check) is not pushed again until a fix
+// lands on main (checkheld(), conveyor/lib/push.sh), yet its line told the owner Conveyor pushes again by itself.
+test('a push that failed its check tells the owner to land a fix on main, not to wait', async ($, on) => {
+  const snap = JSON.parse(SPARED)
+  snap.needsYou.blocked[0] = { ...snap.needsYou.blocked[0], reason: 'push blocked: fast-checks failed after #3871', check: 'fast-checks' }
+  world(on, 'main', answer(JSON.stringify(snap)))
+  await start($, 'main')
+  await key($, '2')
+  expect(await drawWide($), 'the failed check\'s line for the blocked row\n' + JSON.stringify(snap.needsYou.blocked[0]))
+    .toContain('Land a fix for fast-checks on main. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.')
+})
+
 // Bug it catches: an action that removes its row (Queue here; Hold and Close do the same) lost its done line and its
 // Undo as soon as the next snapshot no longer listed the row.
 test('Queue\'s done line and its Undo stay after the next snapshot drops the held change; u sends hold', async ($, on) => {
@@ -2296,8 +2308,11 @@ const same = (paused: boolean) => snapshot({
 })
 // Bug it catches (issue 2011): the pane and the Board out of step, an action of actions.json that the pane never
 // sends, a button that sends nothing, or one the pane sends that the file does not name. The Board's case asserts the
-// same set for this snapshot. Each button of the Actions tab, running then paused, is pressed (twice for a two-press
+// same set for this snapshot, with BOARD_ONLY too. Each button of the Actions tab, running then paused, is pressed (twice for a two-press
 // one) while the host refuses, so every button of a line stays, and each must send one command.
+// BOARD_ONLY: the ids of actions.json the pane does not offer, by the owner's choice: the buttons of a card on the belt
+// (docs/board.md, Tabs and panels: Card buttons; docs/units.md says the pane has none).
+const BOARD_ONLY = ['skip-tests-land', 'skip-tests-fix', 'stop-card', 'start-over']
 test('the Actions tab sends every action of actions.json for the snapshot of the Board\'s case, running then paused', async ($, on) => {
   const w = world(on, 'main', answer(same(false)))
   await start($, 'main')
@@ -2326,6 +2341,8 @@ test('the Actions tab sends every action of actions.json for the snapshot of the
       expect(acts(w).length, `commands after pressing ${k} for the snapshot\n${same(paused)}`).toBe(sent + 1)
     }
   }
-  const want = [...new Set((JSON.parse(ACTIONS) as { id: string }[]).map(d => d.id))].sort()
+  const ids = (JSON.parse(ACTIONS) as { id: string }[]).map(d => d.id)
+  expect(BOARD_ONLY.filter(id => !ids.includes(id)), 'BOARD_ONLY names only ids of actions.json').toEqual([])
+  const want = [...new Set(ids.filter(id => !BOARD_ONLY.includes(id)))].sort()
   expect([...new Set(acts(w).map(a => a[1]))].sort(), `the actions the Actions tab sent for the snapshot, running then paused\n${same(false)}`).toEqual(want)
 })

@@ -55,9 +55,15 @@ Some pack settings that this site names:
   engine code, the loop goes on picking cards with no restart, and its log says "Conveyor commit <sha> changes no
   engine code; the loop goes on without a restart". Until a `serve` loop restarts on a new commit, it goes on picking
   cards into its free slots. Each of these cards goes on with the code it started with, and the restarted loop keeps
-  it. A loop that runs from a checkout starts each of these cards on the checkout's new code. While a release run is in progress, the loop does not restart:
-  it goes on with its current code and restarts on the new commit when the run ends. A loop that you start with `serve` from a checkout of the plugin
-  uses the same rule for each new commit of that checkout. When you change the pin (`plugin.commit`), a loop that
+  it. A loop that runs from a checkout starts each of these cards on the checkout's new code. Such a card keeps a copy
+  of that commit's engine files beside its worktree, `<card>.code` in the cards folder, and runs all of that commit's files
+  from it: its Python, jq, JSON, schema and tools files and its guard hooks. A later commit of the checkout does not
+  change them, even when it moves or removes one. The copy goes when the card ends or takes newer code. While a release run is in progress, the loop does not restart:
+  it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
+  checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
+  uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,
+  and it restarts at most one time in the period that the environment variable `CONVEYOR_RESTARTGAP` sets, in seconds
+  (10 minutes when it is not set): it restarts only after it has run for that period. When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
   changes.
 - `auto.reserved`: what `/conveyor-belt:auto` never decides ([Foreman](foreman.md)).
@@ -275,6 +281,30 @@ stops its worker only, and the other workers go on. When a worker stops before t
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
 first file that fails stops every worker. A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
+
+For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.
+Set `test.poolCommand` to `python3 <its path>`, and put your pytest arguments after the path. The worker imports
+pytest one time, and it loads the modules that the `conftest.py` at the top of your checkout imports one time. pytest
+still runs that `conftest.py` for each file, but its imports are already done. On Linux, each file runs in a copy of the worker, so
+the module globals that one file sets do not go to the next file. On macOS, each file runs in the worker itself, and
+the worker removes the modules of your checkout that the file imported.
+
+For `node:test`, Conveyor has a worker of this kind too: `conveyor/tools/reporters/conveyor_node_worker.mjs` in the
+plugin. Set `test.poolCommand` to `node <its path>`. The worker runs each file in a process of its own, so the globals
+and the failures of one file do not go to the next file. It runs only files whose names end in `.test.mjs` or
+`.test.js`. Any other file fails, and its output names the file.
+
+A suite plan (`conveyor.sh testaction suite-plan`, [commands.md](commands.md)) gives the matching worker as a toggle
+of `test.poolCommand`. It does this when `test.poolCommand` is not set and a card runs 20 or more test files of one
+language with one runner: `node --test` for files that all end in `.test.mjs` or `.test.js`, or pytest. The runner is
+the one a card uses: `test.fileCommand` when you set it, else the runner of the file's language from its package
+(above). For a suite that a card runs with Vitest, Jest, `go test` or `cargo test`, the plan gives a card to write in
+place of the toggle. The card keeps each test file where a card can still run it, and it has a `## Done when`
+section, so you can file it from the plan. A suite of more than one runner gets neither, because the workers of
+`test.poolCommand` run every file of a card. A suite on any other runner, such as Bun or a script of your own in
+`test.fileCommand`, also gets neither. The built-in workers run each file from the checkout's root. So when a card
+runs the files from another folder (a package below the root, or a `cd` in `test.fileCommand`), the plan gives no
+toggle.
 
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.
@@ -777,7 +807,11 @@ example a fix card of a red main, are not counted.
   it filed them, the next card of the issue does this when it starts, with each setting of Split large issues, or
   Conveyor blocks that card. It does this only for the new slices whose text names the card that stopped. An earlier
   slice that is still open or that you opened again, or another slice that you edited to take the same files, does not
-  get the hold. This is also true if you changed the slice number in its first line. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
+  get the hold. This is also true if you changed the slice number in its first line. If the stopped card recorded
+  no plan of its slices (an older version of Conveyor), or more slices name it than it planned (for example, you
+  copied a slice into a new issue), Conveyor cannot know which slice replaces the closed one. It then holds each open
+  slice that names the stopped card, whatever files the slice lists. These slices do not get `Depends on:` lines from
+  the closed slice. Release each of them that can start. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
   takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the
   issue, or it cannot close an earlier slice. If Conveyor cannot hold the new slices
@@ -1583,7 +1617,8 @@ commands work in a shell:
 - `conveyor.sh preset putback [<rule>...]`: the rules named, or every rule, back to the values of the preset in
   force,
 - `conveyor.sh preset save <name> [--id <id>] [--what <text>] [--from <id>] [--set <set>]`: with no `--set`, the
-  project's rules now; with `--id`, a new version of your preset,
+  project's rules now; with `--id`, a new version of your preset. `presets.json` keeps the 20 newest versions of each
+  of your presets, and a save after the 20th removes the oldest,
 - `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
   "set"}`, with no account, path or issue number in it; with no id, the project's rules now,
 - `conveyor.sh preset import <file> [--save]`: checks each value and lists each rule it skips; it applies nothing,
@@ -1803,7 +1838,8 @@ through the same check. Before the privacy check, Conveyor refuses to file an is
 line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
 says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
 block does not count as the section. But if its `# Done when` or `## Done when` heading is at the start of a line, it
-still counts as a second heading.
+still counts as a second heading. A fenced code block in the section with a bullet at the indent of the section's own
+bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body.
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

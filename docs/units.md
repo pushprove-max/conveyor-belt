@@ -158,7 +158,9 @@ right-aligned and the title is what gives way.
   3. The round (`round 1 of 3`), each finished round's verdict with its counts by level, and, right-aligned, the
      measured time in the step it is in (`fixing 2m`, `pushing 51s`, `push failed 3m`).
   A card that has landed stays on the belt, Push in progress, until main is pushed and its issue closed. With the
-  rule "Push on landing" Off, a landed card that is not pushed is not on the belt: LANDED TODAY shows it. A Push
+  rule "Push on landing" Off, a landed card that is not pushed is not on the belt: LANDED TODAY shows it. A card
+  whose build session asked you a decision has no step lit, and its step reads `waiting for your decision` until
+  you answer. A Push
   that failed adds a fourth line, `✗` and the reason (the push's error, or that GitHub kept the issue open), cut to
   the width. From the live feed, while a step runs, a dim line follows: what it is doing now, its turns and the
   seconds since its last output (`now Bash: npm test · 3 turns · last output 6s ago`). The Test step runs no model,
@@ -389,6 +391,8 @@ NEEDS YOU
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
   its reason), `[ Hold ]` and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
+  When the push failed a check, the line says to land a fix for that check on main first. Conveyor then pushes again
+  if Push on landing is on. If it is off, use `[ Push now ]`.
   A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
   pipeline change has `[ Queue ]` and `[ Close ]`.
 
@@ -415,8 +419,9 @@ there, the next buttons go on one more line. Dim text after the buttons, for exa
 suite, goes on the next line, indented, when it does not fit; the buttons stay. In a pane under 30 columns wide, each
 button has a line of its own.
 
-Each press sends the same command as the Board's button. The file `.claude/dashboard/actions.json` sets which actions
-take two presses, the Undo of each action and its key:
+Each press sends the same command as the Board's button. The pane does not show the buttons that a card has in On
+the belt on the Board: Skip tests, land, Skip tests, fix, Stop, keep work and Start over ([The Board](board.md)). The
+file `.claude/dashboard/actions.json` sets which actions take two presses, the Undo of each action and its key:
 
 - Stop now, Push landed, Push now, Run full test suite, Merge, Release without tests, Retry, Retry fresh, Fix,
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button

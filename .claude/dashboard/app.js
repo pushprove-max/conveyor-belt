@@ -74,7 +74,7 @@
     lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack, pageOf,
     panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh, refusal,
     restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab, shownAgain, since,
-    skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
+    skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
     trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchPanel, watchView, when, widthsOf, wireTips;
 
   const now = () => Date.now();
@@ -206,13 +206,13 @@
 
   // ---- what stops the loop, and dependencies: words the machine head, Projects and the Board share ----
   // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the
-  // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs.
+  // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, estimate: how many of today's steps it prices as an estimate, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs. The daily-limit guard (daywhy(), conveyor/lib/records.sh) counts no estimated step, while cost.today does: spent is named only when estimate is a known 0, so the line never shows a spend that is not the guard's.
   function pausedSaid(state, name, guard, reason, day = {}) {
-    if (state === 'paused by daily limit') return `Paused: today's spend${num(day.spent) ? ` ${money(day.spent)}` : ''} reached 90% of the${num(day.limit) && day.limit > 0 ? ` ${money(day.limit)}` : ''} daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.`;
+    if (state === 'paused by daily limit') return `Paused: today's spend${num(day.spent) && day.estimate === 0 ? ` ${money(day.spent)}` : ''} reached 90% of the${num(day.limit) && day.limit > 0 ? ` ${money(day.limit)}` : ''} daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.`;
     const resume = name ? `Resume ${name}` : 'Resume all projects';
     if (state === 'paused' && reason) return `Paused by Conveyor for the reason shown. Fix it, then ${resume} to pick again.`;
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
-    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you raise or turn off` : 'Raise or turn off'} "Pause at the weekly Claude limit" in Rules${num(guard) ? '' : ' to pick again'}.`;
+    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you set "Pause at the weekly Claude limit" in Rules above ${num(day.reading) ? `${Math.round(day.reading * 10) / 10}%` : 'the weekly reading'}, or turn it off.` : 'Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.'}`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
     return null;
   }
@@ -478,8 +478,8 @@
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
-      // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again.
-      relength() { clip(p); arrangeSoon(); },
+      // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
+      relength() { clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
       expand(id) { if (modules.has(id) && layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); },
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
@@ -599,8 +599,8 @@
   // which no filter cuts; with neither, it holds one project at a time: holdsOne), and declinedOf (the address parameter that cuts
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded
   // (true: a report panel that starts collapsed to its heading on a phone, until the owner opens it: defaults()), and
-  // closed (true: it starts collapsed to its heading at every width: defaults()), and order (its place in its tab's
-  // default order, a number; a panel with none follows those with one, in the list's order: start()), and
+  // closed (true: it starts collapsed to its heading at every width: defaults()), and anchor (an address ending #<anchor> opens
+  // it at start: anchored()), and order (its place in its tab's default order, a number; a panel with none follows those with one, in the list's order: start()), and
   // older(live, history) (its live part with the older entries of the history laid in: withOlder())}, and part (the id
   // of the panel on the list whose part it is drawn from: one file's part shown as more than one panel, such as the
   // Rules tab's; default its own id), and widths (the sizes it can take, its size among them; default every size:
@@ -696,7 +696,7 @@
     sendKeptTime();
     let kept = null;
     try { kept = window.localStorage.getItem(TAB_KEY); } catch (e) { kept = null; }
-    tab = tabFromAddress() || (TABS.some((x) => x[0] === kept) ? kept : 'overview');
+    tab = anchored() || tabFromAddress() || (TABS.some((x) => x[0] === kept) ? kept : 'overview');
     address(tab, false);
     grid.replaceChildren();
     grid.classList.add('fresh');
@@ -767,7 +767,7 @@
       keptScope, lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack,
       pageOf, panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh,
       refusal, restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab,
-      shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle,
+      shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle,
       took, tool, track, trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf,
       watchPanel, wireTips } = app);
     binds.forEach((f) => f());

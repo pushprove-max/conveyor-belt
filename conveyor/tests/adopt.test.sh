@@ -173,8 +173,8 @@ t_adoptstale() {
 # and the restart named the old commit; and a turn that found the code stale after it read whether the restart is due
 # said "nothing new is picked", and no line said so once picks went on. Here the loop on $A, with #7 in flight and #6's
 # push running: at cap 1 its first turn picks nothing; the cap goes to 2, and $B lands in the checkout in the next turn,
-# just after that turn read the restart as not due (packturn(), which turnopen() calls next). The turn after must say
-# that cards are still picked and pick #9, which runs $B's code (its ctlcheck takes cap 9, which $A's refuses) as $B
+# just after that turn read the restart as not due (packturn(), which turnopen() calls next). That turn must say that
+# cards are still picked, never that nothing new is picked (issue 2213), and pick #9, which runs $B's code (its ctlcheck takes cap 9, which $A's refuses) as $B
 # (RAN); once the push ends the restart hands #9 on with $B and #7 with $A.
 t_adoptfollow() {
   local out p7 p9 j9 c9 turns
@@ -185,7 +185,7 @@ t_adoptfollow() {
   loop control cap 1 >/dev/null || fail "cap 1 was refused"
   turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) : > "$STUB/landnow"; loop control cap 2 >/dev/null ;; 2) ;; 3) kill -KILL "$pusher" ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called
   # A card the loop starts writes "<card> <issue> <its pid> <RAN> <takes or refuses cap 9>" and runs until killed.
-  CONVEYOR_ADOPT="$p7 c-7 7 $A" adoptrun "$D/conveyor" 'me=$BASHPID; FOLLOW=serve; push() { standin; }
+  CONVEYOR_ADOPT="$p7 c-7 7 $A" adoptrun "$D/conveyor" 'me=$BASHPID; FOLLOW=serve RESTARTGAP=0; push() { standin; }
     eval "$(declare -f packturn | sed "1s/^packturn/realpackturn/")"; packturn() { [ ! -e "$STUB/landnow" ] || { rm -f "$STUB/landnow"; git -C "$D" merge -q --ff-only "$B"; }; realpackturn; }
     card() { echo "$1 $2 $BASHPID $RAN $(ctlcheck <<<"{\"cap\":9}" >/dev/null 2>&1 && echo takes || echo refuses)" >> "$STUB/cardruns"; standin; }; '"$turns"'; run "" serve' 8>>"$ST/cards.jsonl.run" > "$STUB/run.out" 2>&1
   out=$(cat "$STUB/run.out")
@@ -194,14 +194,60 @@ t_adoptfollow() {
   # load ends, so the case waits for its line, or for its exit status (cardrun()) when the load failed.
   wait_until "[ -s '$STUB/cardruns' ] || [ -e '$T/$CASE/cards/${c9:-none}.exit' ]" || fail "#9 neither started nor ended: $out"
   read -r _ _ p9 _ < "$STUB/cardruns" 2>/dev/null; kids+=" ${p9:-}"
-  grep -qxF "conveyor: the checkout has moved on from this loop's $A; nothing new is picked, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
+  ! grep -q 'nothing new is picked' <<<"$out" \
     && grep -qxF "conveyor: the checkout has moved on from this loop's $A; cards are still picked until the restart, and the loop restarts on the checkout's new code once its push is done" <<<"$out" \
-    || fail "the loop that found its checkout moved on after it read the restart as not due did not say so, then that it picks again: $out"
+    || fail "the loop that found its checkout moved on after it read the restart as not due stopped its picks, or did not say that it picks on: $out"
   [ "$(cut -d' ' -f2,4,5 "$STUB/cardruns" 2>&1)" = "9 $B takes" ] \
     || fail "#9, picked by the loop on $A from a checkout on $B, did not run $B's code as $B: $(cat "$STUB/cardruns" 2>&1) $out"
   grep -qxF "conveyor: restarting on the new code; 2 cards in flight carry on on $(printf '%s\n' "$A" "$B" | sort | paste -sd' ' - | sed 's/ /, /g'); a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them" <<<"$out" \
     && [ "$(sort "$STUB/new.adopt" 2>&1)" = "$(printf '%s\n' "$p7 c-7 7 $A" "$j9 $c9 9 $B" | sort)" ] \
     || fail "the restart did not hand on #9 with $B, the commit it runs, and #7 with $A: $(cat "$STUB/new.adopt" 2>&1) $out"
+}
+
+# Bug (issue 2213): a `serve` run from a checkout that lands engine code every few minutes stopped its picks at each
+# landing and restarted on each one, so queued cards started only in the gaps. Here a loop on $A that started just now
+# (short of RESTARTGAP, lib/paths.sh) finds its checkout moved on to $B: its first turn picks the queued #9, which runs
+# $B's code as $B (RAN, which its start lines name), and does not restart. A minute on, a second commit of engine code
+# lands: no restart. Only the turn whose clock reaches RESTARTGAP restarts, once, on the checkout. The clock is the
+# loop's own SECONDS, set at the top of a turn (turnopen()); each turn's wait returns at once.
+t_followgap() {
+  local out c9 j9 p9
+  adoptsetup "[$(issue 9 2026-01-04)]"; git -C "$D" reset -q --hard "$A" || fail "the checkout was not put back on $A"
+  adoptrun "$D/conveyor" 'me=$BASHPID; FOLLOW=serve; push() { :; }; git -C "$D" merge -q --ff-only "$B" || echo "no merge"
+    eval "$(declare -f turnopen | sed "1s/^turnopen/realturnopen/")"
+    turnopen() { echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in
+      2) ev_wait began9 60; echo "# x" >> "$D/conveyor/lib/run.sh" && git -C "$D" commit -qam engine2 && SECONDS=60 ;; 3) SECONDS=$RESTARTGAP ;; 4) kill -KILL "$me" ;; esac; realturnopen; }
+    card() { issue=9 vrule=""; began "$1" "$2" build; echo "$2 $BASHPID $RAN" >> "$STUB/cardruns"; ev_signal began9; standin; } # began(): the build step start line, as card() writes it; began9: the second commit lands after it, as a card that began later would switch to that commit (switchcode())
+    sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || command sleep "$@"; }; run "" serve' 8>>"$ST/cards.jsonl.run" > "$STUB/run.out" 2>&1 # sleep: run()'s turn wait returns at once; any other the engine's own, passed on as called
+  out=$(cat "$STUB/run.out")
+  read -r j9 c9 _ < <(awk '$3 == 9' "$STUB/new.adopt" 2>/dev/null); kids+=" ${j9:-}"
+  # #9 loads $B's code in its own process, which the restart does not wait for: no direct check can tell when that
+  # load ends, so the case waits for its line, or for its exit status (cardrun()) when the load failed.
+  wait_until "[ -s '$STUB/cardruns' ] || [ -e '$T/$CASE/cards/${c9:-none}.exit' ]" || fail "#9 neither started nor ended: $out"
+  read -r _ p9 _ < "$STUB/cardruns" 2>/dev/null; kids+=" ${p9:-}"
+  grep -qxF "conveyor: the checkout has moved on from this loop's $A; cards are still picked until the restart, and the loop restarts on the checkout's new code once its push is done and it has run 600 seconds" <<<"$out" \
+    && ! grep -q 'nothing new is picked' <<<"$out" || fail "the loop on $A from a checkout on $B did not say that it picks on until its restart: $out"
+  [ "$(cut -d' ' -f1,3 "$STUB/cardruns" 2>&1)" = "9 $B" ] \
+    || fail "the queued #9 was not started before the restart, on the checkout's new commit $B: $(cat "$STUB/cardruns" 2>&1) $out"
+  [ "$(st "select(.card == \"$c9\" and .step == \"start\" and .of == \"build\") | .engine // \"\"")" = "$B" ] \
+    || fail "#9's build start line does not name the checkout's new commit $B: $(st "select(.card == \"$c9\")" 2>&1) $out"
+  [ "$(wc -l < "$STUB/turns")" = 3 ] && [ "$(grep -c 'restarting on the new code' <<<"$out")" = 1 ] \
+    && [ "$(cut -d' ' -f2- "$STUB/new.args" 2>&1)" = "$D/conveyor/conveyor.sh serve" ] \
+    || fail "two engine commits a minute apart did not make one restart, at the first turn past RESTARTGAP (turn 3 of $(wc -l < "$STUB/turns")): $(cat "$STUB/new.args" 2>&1) $out"
+}
+
+# Bug (issue 2213): a release run's hold (relwait(), lib/pick.sh) of a loop from its checkout said the loop restarts
+# once the run ends, but a loop short of RESTARTGAP runs on its old code past that end. With the release lock held as a
+# run holds it, the hold at 300 seconds names the wait of RESTARTGAP, and a hold past it does not.
+t_followgaprelease() {
+  local out m
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  out=$(serveeng "$D/conveyor" 'mkdir -p "$CARDS/release" && exec {lk}>>"$CARDS/release/lock" && flock -n "$lk" || exit 9
+    FOLLOW=serve SECONDS=300; relwait && echo "held at 300"; RELWAITED=""; SECONDS=$RESTARTGAP; relwait && echo "held past the gap"' 2>&1)
+  m="conveyor: the loop's code is stale, but a release run is under way: the loop goes on on its code, and restarts on the new code once the run ends"
+  grep -qxF "$m and it has run 600 seconds" <<<"$out" && grep -qxF "$m" <<<"$out" \
+    && grep -qx 'held at 300' <<<"$out" && grep -qx 'held past the gap' <<<"$out" \
+    || fail "a release run's hold of a loop from its checkout, at 300 seconds and then at RESTARTGAP, did not name the restart's wait for RESTARTGAP at 300 alone: $out"
 }
 
 # Bug (#1610): after a restart on new code with cards in flight, the loop pushed the landing owed at the restart, and
@@ -355,7 +401,7 @@ switchtry() { # <sed script> [<shell>]
 t_switchstale() {
   local out
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; adoptrec c-5 5 picked
-  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" && began c-5 5 build && echo "seen $CODESEEN"
+  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" c-5 && began c-5 5 build && echo "seen $CODESEEN"
     git -C "$D" reset -q --hard "$A" && began c-5 5 test && echo "then $CODESEEN" && declare -f ctlcheck | grep -q "<= 8 and" && echo "runs A"' 2>&1)
   ! awk '/^seen /{exit} 1' <<<"$out" | grep -q 'took commit' && grep -qxF "seen $B" <<<"$out" \
     || fail "c-5, loaded on $B under a loop on $A, took the loop's older commit at its build step: $out"
@@ -363,6 +409,75 @@ t_switchstale() {
     || fail "c-5's build start line does not name $B, the commit it runs: $(st 'select(.step == "start")' 2>&1) $out"
   grep -qF "Conveyor took commit $A; the card goes on with the new code from its test step" <<<"$out" && grep -qxF "then $A" <<<"$out" && grep -qxF "runs A" <<<"$out" \
     || fail "c-5 did not load $A's code at its test step once the checkout was rolled back to it: $out"
+}
+
+# Bug: a card that a stale loop on $A starts on the checkout's $B (cardload(), lib/install.sh) ran the engine's Python
+# modules by path from the checkout, which a later landing moves past $B. cardload() keeps $B's copy at <worktree>.code
+# and CODE names its conveyor/. Bugs it catches: the card runs state.py (stdb()) or dashboard_limit*.py (stepswork())
+# from the checkout once it moves (here broken in the checkout, as a landing could change them), or the copy holds no
+# dashboard_limit*.py; it is left behind when the card takes the checkout's code between two steps (switchcode(),
+# lib/card.sh: CODE back on the checkout) or when its closing line is written (record(), lib/records.sh); a loop start
+# (codesweep(), lib/install.sh) keeps the copy of a card that is closed (c-7), has no lines (c-9) or died before its
+# worktree line (c-10: its .code.pid names a process gone), or leaves a .code.pid with no live card (c-11), or removes
+# the copy of a card in flight (c-8, cardload()'s), also when the sweep runs as c-8's cardload() makes its folder (a loop
+# restarted after a push, beside a card a serve picked): mkdir is paused there to run the sweep at that point.
+# $C is $B with .claude as files, not the fixture's link, so its archive holds dashboard_limit*.py.
+t_codecopy() {
+  local out c=$T/$CASE/cards C
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$c"; coderepo
+  rm "$D/.claude" && mkdir -p "$D/.claude/scripts" && cp "$SRC"/../.claude/scripts/dashboard_limit*.py "$D/.claude/scripts/" \
+    && git -C "$D" add -A && git -C "$D" commit -qm C && C=$(git -C "$D" rev-parse HEAD) || fail "commit C was not made"
+  adoptrec c-5 5 picked; adoptrec c-6 6 picked; adoptrec c-7 7 picked; adoptrec c-7 7 closed; adoptrec c-8 8 picked; adoptrec c-10 10 picked
+  mkdir "$c/c-7.code" "$c/c-9.code" "$c/c-10.code" && ln -s "$$"$'\t'"$(p_started $$)" "$c/c-7.code.pid" \
+    && ln -s "$$"$'\tMon Jan  1 00:00:00 2001' "$c/c-10.code.pid" && ln -s "$$"$'\tMon Jan  1 00:00:00 2001' "$c/c-11.code.pid" \
+    || fail "the stale copies were not made"
+  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; echo "default $CODE"; sayself "$A" "$D/conveyor" && cardload "$C" c-5 && echo "code $CODE"
+    began c-5 5 build && git -C "$D" reset -q --hard "$A" && grep -q "<= 100 and" "$CODE/lib/control.sh" && echo "copy is C"
+    printf "raise SystemExit(7)\n" > "$D/conveyor/pylib/state.py"; rm "$D/.claude"; mkdir "$D/.claude"
+    stdb ask card c-8 | grep -q "\"c-8\"" && echo "stdb runs the copy"
+    stepswork <<<"[]" | jq -e ".state == \"known\"" >/dev/null && echo "prices run the copy"
+    git -C "$D" reset -q --hard "$A"; began c-5 5 test && echo "then $CODE"; [ -e "$c/c-5.code" ] || echo "c-5 copy gone"
+    cardload "$A" c-6 && [ -d "$c/c-6.code/conveyor" ] && record c-6 6 blocked ok && echo "after $CODE"; [ -e "$c/c-6.code" ] || echo "c-6 copy gone"
+    mkdir() { command mkdir "$@" || return; [[ "$*" != *c-8.code* ]] || codesweep; }; cardload "$A" c-8 && echo "c-8 loaded"; unset -f mkdir
+    codesweep; ls "$c" | grep -E "\.code(\.pid)?$" | paste -sd, | sed "s/^/left /"' 2>&1)
+  grep -qxF "default $D/conveyor" <<<"$out" && grep -qxF "code $c/c-5.code/conveyor" <<<"$out" && grep -qxF "copy is C" <<<"$out" \
+    && grep -qxF "stdb runs the copy" <<<"$out" && grep -qxF "prices run the copy" <<<"$out" \
+    || fail "c-5, loaded on $C, does not run its Python modules from its own copy of $C once the checkout moved to $A: $out"
+  grep -qxF "then $D/conveyor" <<<"$out" && grep -qxF "c-5 copy gone" <<<"$out" \
+    || fail "c-5, which took the checkout's code at its test step, kept its copy or its CODE: $out"
+  grep -qxF "after $D/conveyor" <<<"$out" && grep -qxF "c-6 copy gone" <<<"$out" \
+    || fail "c-6's blocked line left its copy or its CODE: $out"
+  grep -qxF "c-8 loaded" <<<"$out" && grep -qxF "left c-8.code,c-8.code.pid" <<<"$out" || fail "a loop start did not keep only the copy of c-8, the card in flight: $out"
+}
+
+# Bug: a card that a stale loop on $A starts on the checkout's $B (cardload(), lib/install.sh) read its jq and JSON
+# files from the checkout, which a later commit on main moves on. Here commit D moves pylib/state.py, jq/check.jq and
+# card-settings.json while c-5 runs: its build line must still be written and read back (stdb(), state.py), with the
+# line the last check called unknown (line 2, $STATE.checked) left out as skipunknown() does with $B's check.jq; read
+# from the checkout, check.jq is gone and the unknown line comes back. Its card settings are made from $B's file, and
+# their guard hooks (.claude/hooks/git-safety.sh, run through guard-dispatch.sh) are $B's too, which D also moves: run
+# from the checkout, the card's next tool call finds no hook and is refused. $B here holds real hook files, not the
+# code repo's link to this checkout's .claude, so the card's copy has them.
+t_codemove() {
+  local out f
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; adoptrec c-5 5 picked; adoptrec c-5 5 nextstep
+  rm "$D/.claude" && mkdir "$D/.claude" && for f in "$SRC/../.claude"/*; do [ "${f##*/}" = hooks ] || ln -s "$f" "$D/.claude/${f##*/}" || break; done \
+    && cp -a "$SRC/../.claude/hooks" "$D/.claude/hooks" && rm -rf "$D/.claude/hooks/__tests__" && git -C "$D" add -A && git -C "$D" commit -qm B2 \
+    && B=$(git -C "$D" rev-parse HEAD) || fail "the commit with real hook files was not made"
+  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" c-5 && began c-5 5 build || exit 9
+    printf "x\n{\"check\":\"%s\",\"unknown\":{\"count\":1,\"newest\":null,\"lines\":[2]}}\n" "$(cksum < "$CODE/jq/check.jq")" > "$STATE.checked"
+    git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/jq/check.jq conveyor/jq/moved.jq \
+      && git -C "$D" mv conveyor/card-settings.json conveyor/moved.json && git -C "$D" mv conveyor/guard-dispatch.sh conveyor/moved.sh \
+      && git -C "$D" mv .claude/hooks/git-safety.sh .claude/hooks/moved.sh && git -C "$D" commit -qm D || exit 9
+    record c-5 5 build ok && recs | jq -r "select(.card == \"c-5\") | .step" | paste -sd, | sed "s/^/steps /"
+    cardsettings "$T/$CASE/settings" && echo "settings made"
+    for p in $(jq -r "[.. | .command? | strings] | join(\" \")" "$T/$CASE/settings" | tr -d "\\\\\047" | grep -oE "/[^ ]*/(guard-dispatch|git-safety)\.sh" | sort -u); do
+      [ -f "$p" ] && echo "runs ${p##*/}"; done' 2>&1)
+  grep -qxF "steps picked,start,build" <<<"$out" \
+    || fail "c-5, loaded on $B, did not record and read its steps from its own copy once commit D moved state.py and check.jq: $out"
+  grep -qxF "settings made" <<<"$out" || fail "c-5 made no card settings once commit D moved card-settings.json: $out"
+  grep -qxF "runs guard-dispatch.sh" <<<"$out" && grep -qxF "runs git-safety.sh" <<<"$out" \
+    || fail "c-5's card settings run a guard hook or its dispatcher from the checkout, which commit D moved: $out"
 }
 
 # Bug: a card on installed $B ignored a pin rolled back to $A, an older commit: its next step kept $B's hooks and rules.

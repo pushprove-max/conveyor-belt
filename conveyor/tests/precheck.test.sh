@@ -129,6 +129,41 @@ t_precheckdocssetting() {
     || fail "precheck 7, on a change that splits the line of test.rules.on in two, listed a docs hit (exit $RC): $out"
 }
 
+# The schema lines of test.rules.on (PSON), of test.rules.list with the per-rule on (PSRON) and name, as in
+# conveyor/schema/pack.schema.json; prerules writes PSHEAD, the per-rule on and PSTAIL to <worktree>/conveyor/schema
+# and commits it with docs/x.md, whose section Test rules names the per-rule on as a page does: by its key alone, in
+# a field list (line 7) and a JSON example (line 9). Line 4, in another section, names `on` too.
+PSHEAD='{"properties": {"test": {"properties": {"rules": {"properties": {'
+PSON='  "on": { "type": "boolean" },'
+PSLIST='  "list": {"type": "array", "items": {"properties": {'
+PSRON='    "on": { "type": "boolean" },'
+PSTAIL=$'    "name": { "type": "string" }\n}}}}}}}}}'
+prerules() {
+  prepages; mkdir -p "$W/conveyor/schema" && printf '%s\n' "$PSHEAD" "$PSON" "$PSLIST" "$PSRON" "$PSTAIL" > "$W/conveyor/schema/pack.schema.json"
+  printf '%s\n' 'Turn the pane `on` to see it.' '## Test rules' 'Set `test.rules.on` to start the rules.' 'A rule has a `name` and `on`.' \
+    '```json' '{"test": {"rules": {"list": [{"name": "slow", "on": true}]}}}' '```' >> "$W/docs/x.md"
+  git -C "$W" add -f conveyor/schema docs && git -C "$W" commit -qm rules || fail "the commit of the schema and docs/x.md"
+}
+
+# Bug it catches (F1): a change removes the per-rule on and keeps test.rules.on; precheck searched the pages for the
+# dotted name test.rules.list.on, which no page writes (a page names a field of a list's item by its key), so the
+# field list (docs/x.md:7) and the JSON example (docs/x.md:9) went unreported. The `on` of another section stays out.
+t_precheckdocsitemkey() {
+  prerules; printf '%s\n' "$PSHEAD" "$PSON" "$PSLIST" "$PSTAIL" > "$W/conveyor/schema/pack.schema.json"
+  preout
+  [ "$RC" = 1 ] && [ "$out" = "$PDOCS"$'\n''docs/x.md:7: names test.rules.list.on, which this change removed'$'\n''docs/x.md:9: names test.rules.list.on, which this change removed' ] \
+    || fail "precheck 7, on a change that removes the per-rule on and keeps test.rules.on, did not list docs/x.md:7 and docs/x.md:9 alone and exit 1 (exit $RC): $out"
+}
+
+# Bug it catches (F2): a change removes test.rules.on and edits the per-rule on's line; the diff both removes and adds
+# an `"on": {` line, so the key was never checked and docs/x.md:6, which names test.rules.on, went unreported.
+t_precheckdocskeyboth() {
+  prerules; printf '%s\n' "$PSHEAD" "$PSLIST" '    "on": { "description": "The rule'"'"'s switch.", "type": "boolean" },' "$PSTAIL" > "$W/conveyor/schema/pack.schema.json"
+  preout
+  [ "$RC" = 1 ] && [ "$out" = "$PDOCS"$'\n''docs/x.md:6: names test.rules.on, which this change removed' ] \
+    || fail "precheck 7, on a change that removes test.rules.on and edits the per-rule on's line, did not list docs/x.md:6 alone and exit 1 (exit $RC): $out"
+}
+
 # Bug: a failing check, a missing trailer or a Done-when item without its line goes unreported in the session, so the
 # engine finds it after the session and starts a fix session. All three are in this worktree: each must be named.
 t_precheckfail() {

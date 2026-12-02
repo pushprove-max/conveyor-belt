@@ -105,8 +105,9 @@ t_fullred() {
   [ "$(ftl '[.state, .exit, .pushed]')" = '["failed",1,null]' ] && [ "$(ftorigin)" = "$O0" ] || fail "a red run pushed, or is not recorded red: $(cat "$ST/fulltest.jsonl")"
   # Its files' results reach the Tests page (testlist.sh suiterec()): one line for the whole run, none for the runs of a
   # case alone. Bug caught: a whole-suite run's results were dropped with its worktree, so the page never showed them.
-  [ "$(jq -sc --arg a "$A" 'map([.how, .sha == $a, (.files | map_values(.result))])' "$ST/suiteruns.jsonl" 2>&1)" \
-    = '[["full",true,{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
+  # Its wall is the run's own seconds (a number), not its files' summed: the Suite speed box's full-suite wall time.
+  [ "$(jq -sc --arg a "$A" 'map([.how, .sha == $a, (.wall | type), (.files | map_values(.result))])' "$ST/suiteruns.jsonl" 2>&1)" \
+    = '[["full",true,"number",{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
     || fail "the whole run's files are not kept once for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
   [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed,failed,failed"],["flaky.test: flips","flaky","passed,passed,passed"],["net.test: fetch","declined","failed,failed,failed"],["old.test: old","fix","failed,failed,failed"]]' ] \
     || fail "the failed cases are not judged from three runs alone each: $(fl .cases)"

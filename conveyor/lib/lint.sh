@@ -206,8 +206,7 @@ lintsizelist() { # <worktree>
 # result is pass, findings, skipped (why: the tool, or not called: a trigger file the tree lacks, lintlate), error
 # (why: what went wrong) or `no files` (its scope is empty: not called); files is the count it was given (null for a
 # command without {files}); findings its finding lines (lintfindings); sec the seconds it ran; triggered whether the
-# change changed one of its triggers. A size entry
-# (lintsize) is a command whose run is LINTRUN's name for it, with ratchet false (every finding is the change's, so
+# change changed one of its triggers. A size entry (lintsize) is a command whose run is LINTRUN's name for it, with ratchet false (every finding is the change's, so
 # there is no base run), and triggered false (no tool runs as installed).
 # Nothing when the pack has no lint field. Fails, saying why, when the pack or the tree cannot be read.
 lintcheck() { # <worktree> <base>
@@ -251,8 +250,7 @@ lintcheck() { # <worktree> <base>
 
 # The lines of <path> that the change from <base> to <index>'s tree added or changed: `all` (a file <base> lacks),
 # or `<base start> <base count> <start> <count>` a hunk, from `git diff -U0` (a count of 0: the hunk adds or deletes
-# lines after that start); nothing for an unchanged file. <old path> is the base's path of a renamed file, so its
-# lines are diffed against the old file's.
+# lines after that start); nothing for an unchanged file. <old path> is the base's path of a renamed file, so its lines are diffed against the old file's.
 linthunks() { # <worktree> <index> <base> <path> [<old path>]
   local h
   if [ -z "${5:-}" ] && ! git -C "$1" cat-file -e "$3:$4" 2>/dev/null; then echo all; return 0; fi
@@ -263,8 +261,7 @@ linthunks() { # <worktree> <index> <base> <path> [<old path>]
 
 # The changed lines of each file that a finding of <lintcheck output> names and the change from <base> to <index>'s
 # tree changed, as one JSON object: {<path>: {base: <its path in base, null for a file base lacks>, hunks: "all" |
-# [[<base start>, <base count>, <start>, <count>]...]}} (linthunks); a renamed file's base path is its old one. A
-# file the change did not touch is not in it.
+# [[<base start>, <base count>, <start>, <count>]...]}} (linthunks); a renamed file's base path is its old one. A file the change did not touch is not in it.
 linthunkmap() { # <worktree> <index> <base> <lintcheck output> <scratch file>
   local f h s
   local -a st
@@ -479,8 +476,7 @@ lintline() { # <card> <issue> <output file> <lintrun's exit> <review|land|wait>
     || x=$(jq -cn --arg w "$LINT_WHY" --arg g "$5" '{lint: {commands: [], asInstalled: false, gate: $g}, reason: $w}')
   record "$1" "$2" lint "$r" "$x"
 }
-# The rule Lint check (rules.lint of the control record the card started on, CARDCTL, else the one in force): on
-# unless it is false.
+# The rule Lint check (rules.lint of the control record the card started on, CARDCTL, else the one in force): on unless it is false.
 lintrule() { [ "$(jq -r '.rules.lint' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" != false ]; }
 
 # The lint policy that <worktree>'s staged change changes from <base>: the hash of that policy diff (each file's as
@@ -565,14 +561,20 @@ lintpolicyhunks() { # <worktree> <base> <path> <width>
   rm -f "$o" "$d"
   return $rc
 }
-# Whether the owner's yes covers the policy diff hashed <hash> (lintpolicy()'s `<hash> <widths>`; the hashes alone are
-# compared): the card that stopped for it kept that hash in its <kept body file> (policy), and the issue now holds more
-# approval lines than that body did, or than its policyyes says the stop's body did (a body a later card kept,
-# keepbody(), lib/cardland.sh). A yes covers one diff: a change to a policy file after it gives another hash.
+# Whether the owner's yes covers the policy diff hashed <hash> (lintpolicy()'s `<hash> <widths>`; the hashes alone are compared): the card that stopped for it kept that hash in its <kept body file> (policy),
+# and the issue now holds more approval lines than that body did, or than its policyyes says the stop's body did (a body a later card kept, keepbody(), lib/cardland.sh). A yes covers one diff: a change to a policy file after it gives another hash.
 lintyes() { # <issue json> <kept body file> <hash>
   [ -n "$3" ] && jq -en --argjson now "$1" --slurpfile was "$2" --arg h "$3" "$SEE"'
     ($was[0] | objects) as $w | ($w.policy | split(" ")[0]) == ($h | split(" ")[0]) and ($now | approvals) > ($w | if .policyyes == null then approvals else .policyyes | numbers end)' >/dev/null 2>&1
 }
+YESLINES='[.body // "" | splits("\r?\n") | select(startswith("Visible change approved:")) | sub("\\s+\\z"; "")]' # an issue's approval lines (jq, on its json), word for word but for the space at their end (sameyes(), visyes())
+# The approval lines of <issue json> that are yeses to a visible change, as a JSON list (cardready(), keepbody()), by the <kept body file>: with its visiblelines, those lines still in the issue, word for word, each once, and after a stop that asked the yes to a visible change (visible), each line the stop's body did not hold too, less one for each of its other lines (yeses to lint policy alone) no longer there word for word: an edited lint line is no new yes (bug: editing its note made it count). A line that was there as a yes to lint policy alone never counts. After a stop for lint policy alone kept by an earlier engine: only the first visibleyes lines (all its lines when it has a policy hash and no count), and of those only the ones still first in the issue, in order, word for word. null (each line counts) with no such body, or after a stop that asked the yes to a visible change with none of these kept (visible, visgate()). Fails on a list, a count or a mark it cannot read.
+vislines() { [ -n "$1" ] && [ -n "$2" ] && jq -e objects "$1" >/dev/null 2>&1 || { echo null; return 0; } # <kept body file> <issue json>
+  jq -c --argjson now "$2" "def yes: $YESLINES; "'def take($pool): reduce .[] as $x ({pool: $pool, hit: [], miss: []}; (first(range(.pool | length) as $j | select(.pool[$j] == $x) | $j) // null) as $i | if $i == null then .miss += [$x] else .pool |= del(.[$i]) | .hit += [$x] end); if any(.policyyes, .visibleyes; . != null and (type != "number" or . < 0 or . >= 10000 or . != floor)) or (.visible | . != null and . != true) or (.visible and .visibleyes != null) or (.visiblelines | . != null and (type != "array" or length >= 10000 or any(.[]; type != "string"))) or (.visiblelines != null and .visibleyes != null) then error
+    elif .visiblelines != null then . as $w | ($now | yes | take($w.visiblelines)) as $a | $a.hit + (if $w.visible then $a.miss | take($w | yes | take($w.visiblelines) | .miss) | .miss[(.pool | length):] else [] end) elif .visibleyes == null and (.visible or (.policy | type) != "string") then null else ($now | yes) as $is | yes[:.visibleyes // (yes | length)] as $was | $is[:[range($was | length) | select($was[.] != $is[.])] | first // ($was | length)] end' "$1" 2>/dev/null; }
+visyes() { local l; l=$(vislines "$@") && jq -r 'if . == null then "" else length end' <<<"$l"; } # <kept body file> <issue json>: the count of vislines(), nothing for null (visplan())
+lintstopbody() { jq -c --arg p "$2" --argjson l "$3" "def yes: $YESLINES; "'{body, policy: $p, visiblelines: ($l // yes)}' <<<"$1"; } # <issue json> <hash> <vislines() list>: the body a stop for lint policy alone keeps (cardready(); settle(), lib/claim.sh): the issue's, the policy diff's hash, and the list, else every approval line it holds
+visstopbody() { jq -c --arg p "$2" --argjson l "$3" '{body} + (if $p == "" then {} else {policy: $p} end) + (if $l != null then {visiblelines: $l, visible: true} elif $p != "" then {visible: true} else {} end)' <<<"$1"; } # <issue json> <hash> <vislines() list>: the body a stop for a visible change keeps (visgate(), lib/card.sh): the issue's, with the policy diff's hash when set, and the list marked visible (each line after it is a yes to both); with no list, the mark alone where a hash is set. Bug: it kept no list, so the retry after took a lint yes for a visible one.
 # The brief's # Lint section, with the rule Lint check on and a pack that sets lint commands; nothing otherwise. Given
 # the worktree, it writes the section's lint command line to <worktree>.briefs/lint.cmd (lintstop.sh), else removes it.
 lintbrief() { # [<worktree>]
@@ -690,8 +692,7 @@ lintwait() { # <card> <issue> <worktree>
 # (it prints which), a red run for the batch's split only. It writes no lint line: a line on a card that waits in the
 # batch would end that card's wait on the Board. The card alone, holding the change its own tests passed on, on the
 # commit they passed on (tested()), runs nothing: its gate passed there before those tests (the landing gate, or the
-# gate for a waiting card), so a batch whose other cards all leave lints the card no second time. On main moved since
-# (rebatch()), it runs.
+# gate for a waiting card), so a batch whose other cards all leave lints the card no second time. On main moved since (rebatch()), it runs.
 lintbatch() { # <card> <worktree> <the run's cards>
   local c=$1 wt=$2 l base o rc
   shift 2
@@ -723,8 +724,7 @@ lintleave() { # <card> <worktree> <the card that leaves>
 # each command's result, then its findings on lines the change added or changed (every line of a file <base> lacks),
 # and every finding of a `ratchet: false` command, which fail the check (exit 1); a finding whose code is in the
 # command's `complexity` on such a line, under "the gate decides these"; and a count of the findings on other lines,
-# which are not judged here. Exit 0 with no finding that fails it; 2 when a command ends in an execution error and
-# none does, or the tree cannot be read.
+# which are not judged here. Exit 0 with no finding that fails it; 2 when a command ends in an execution error and none does, or the tree cannot be read.
 lintreport() { # <worktree> <base>
   local out t o rc=0
   out=$(lintcheck "$1" "$2") || return 2

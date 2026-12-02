@@ -65,7 +65,7 @@ switchcode() { # <card> <the step it begins>
     # texts its rv is made of (KINDS with the kinds judgeon names now). After the next switch, its new ones are old.
     k=$(judgeon 2>/dev/null) && [ "$k" != '[]' ] && k=$(jq -r 'join(", ")' <<<"$k") || k=''
     o=("${hdr-}" "${rules-}" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
-    . "$tmp/load"; NAMED=''; names >/dev/null 2>&1
+    . "$tmp/load"; NAMED=''; names >/dev/null 2>&1; codeoff "$1"; CODE=$HERE # its copy of the old commit goes (cardload(), lib/install.sh)
     nv=("$(<"$tmp/hdr")" "$(<"$tmp/rules")" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     for i in "${!o[@]}"; do [ -z "${o[i]}" ] || [ "${o[i]}" = "${nv[i]}" ] || { SWAPOLD+=("${o[i]}"); SWAPNEW+=("${nv[i]}"); }; done
     hdr=${nv[0]}; rules=${nv[1]}
@@ -74,24 +74,24 @@ switchcode() { # <card> <the step it begins>
   if [ -n "$why" ]; then echo "conveyor: card $1: Conveyor took commit $p; the card goes on with its old code, commit $RAN: $why"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
 }
-# The engine files of an engine folder, loaded into this shell as `serve` loads them (conveyor.sh, commands/serve.sh).
-# shellcheck disable=SC1090 # the engine folder is named at run time
-codeload() { # <engine folder>
-  local f
+# The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder>.
+# shellcheck disable=SC1090,SC2034 # the engine folder is named at run time; CONVEYOR_CODE is read by paths.sh
+codeload() { # <engine folder> [<code folder>]
+  local f CONVEYOR_CODE=${2:-$1}
   HERE=$1; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" serve && . "$1/lib/records.sh" serve || return 1
   for f in $(sed -n 's/^\. "\$HERE\/\(lib\/[a-z]*\.sh\)" || exit 1$/\1/p' "$1/commands/serve.sh"); do . "$1/$f" serve || return 1; done
 }
 # In a subshell of the card: the declarations, to load with `.`, of what the new folder's engine files load other than
 # the old folder's do: the variables named in capitals (the engine's own; the rest are the shell's or a function's)
-# and the functions. A top-level declare in an engine file needs -g, as this loads inside a function.
-codediff() { # <old engine folder> <new engine folder>
+# and the functions. A top-level declare in an engine file needs -g, as this loads inside a function. <code folder>: codeload()'s.
+codediff() { # <old engine folder> <new engine folder> [<code folder>]
   local n d wd=$PWD sh='BASH.*|EPOCH.*|S?RANDOM|SECONDS|LINENO|PIPESTATUS|FUNCNAME|PWD|OLDPWD|OPTIND|OPTARG|PPID|UID|EUID|GROUPS|DIRSTACK|HISTCMD|SHLVL|COLUMNS|LINES|IFS'
   local -A snap=() # snap: the old folder's declarations; not `was`, card()'s string, which shellcheck takes for this array
   # Both from the card's folder: records.sh moves into the main checkout, and paths.sh and records.sh read where they start.
   codeload "$1" >/dev/null 2>&1 && cd "$wd" || return 1
   for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do snap[v$n]=$(declare -p "$n" 2>/dev/null); done
   for n in $(compgen -A function); do snap[f$n]=$(declare -f "$n"); done
-  codeload "$2" >/dev/null 2>&1 || return 1
+  codeload "$2" "${3:-}" >/dev/null 2>&1 || return 1
   for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do
     d=$(declare -p "$n" 2>/dev/null) && [ "$d" != "${snap[v$n]-}" ] && [[ ! $d =~ ^declare\ -[a-zA-Z]*r ]] || continue
     case $d in "declare -- "*) printf '%s\n' "declare -g ${d#declare -- }" ;; *) printf '%s\n' "declare -g${d#declare -}" ;; esac
@@ -291,7 +291,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local mainsec=0 mwon # mwon: main's commit and the cases it waits on there (mainred.sh mainwait()); mainsec: the seconds it has waited for main to change or for the machine (mainwaited(), holdwaited()); its landed line's waitSec adds them to waitsec
   local repaired='' lane queued='' tskip='' # tskip: why cardtest() skipped this pass's Test step (testskip(), read once before the run), so a rule changed during a run that passed does not record it as skipped; repaired: the repair lane passed its test step (mainred.sh repairlane()), or a main-red fix card's failures are other entries' (cardland.sh redelse()), saying how; lane: its exit; queued: another card had the landing turn (gather()), so it waits for the next batch
   local ins rr # ins, rr: the review's instructions, and fix when it reviews the fix alone (donewhen.sh rereview()), reused when the last review stands (reusable())
-  local ph pf pb pl vy # ph, pf: the hash and the files of the change's lint policy diff (lintpolicy()); pb: the body kept by the card it resumes; pl: the pack's lint field; vy: the visible-change yeses of an issue whose last stop was for lint policy alone (cardready())
+  local ph pf pb pl vy vl=null # ph, pf: the hash and the files of the change's lint policy diff (lintpolicy()); pb: the body kept by the card it resumes; pl: the pack's lint field; vl, vy: the approval lines that are yeses to a visible change, and their count, after a stop for lint policy alone (cardready(): vislines())
   local go sx # go, sx: what the step that returned says follows (above), and its exit
   # shellcheck disable=SC2034 # SEATCARD is read by seat() in lib/control.sh
   local SEATCARD=$n # every step of this card, its split check too, runs on the seats the control record keeps for its issue (seat(), lib/control.sh)
@@ -740,16 +740,15 @@ resumeplan() {
   fi
   return 0
 }
-# The visible-change gate before the build (card()). Approve before build (the rule at the top): an issue whose
-# section names a change and that has an approval line holds the card to that section (heldto).
+# The visible-change gate before the build (card()). Approve before build (the rule at the top): an issue whose section names a change and that has an approval line holds the card to that section (heldto).
 # An approval line is the owner's yes to what a card shows only when it was written after a card of the issue stopped
 # for that yes. ybase is the count of approval lines when the last one stopped (kept beside its card, carried by
 # every card after it). A section saying nothing visible changes: with no such stop, the lines there are now.
-# A section naming a change: it holds the card until a card stopped for differing from it (or for not
-# saying whether it matches) and an approval line has come since; however many lines it had before any such stop,
-# they are all yeses to the section, not to something else a build shows.
-# It reads card()'s n, issue and vrule, and sets its seen, nyes, sect, ybase, heldto, vmode and yfile.
+# A section naming a change: it holds the card until a card stopped for differing from it (or for not saying whether it matches) and an approval line has come since; however many lines it had before any such stop,
+# they are all yeses to the section, not to something else a build shows. After a stop for lint policy alone, only the yeses to a visible change count (visyes(), lib/lint.sh, on the body kept by the card resumeplan() takes up, read here before it runs). Bug: a lint approval held the card to a section added after it, and a review saying `matches` landed it.
+# It reads card()'s n, c, br, issue and vrule, and sets its seen, nyes, sect, ybase, heldto, vmode and yfile.
 visplan() {
+  local p v from='' fromk='' # p, from, fromk: prior()'s line and the card whose kept body lintkept() reads, as resumeplan() reads them; v: the visible-change yeses (visyes())
   if [ -n "$issue" ] && [ "$vrule" = on ]; then
     seen=$(jq -r "$SEE"' seen' <<<"$issue" 2>/dev/null) || seen=none
     nyes=$(jq -r "$SEE"' approvals' <<<"$issue" 2>/dev/null) || nyes=0
@@ -759,10 +758,11 @@ visplan() {
   if [ "$seen" = nothing ]; then
     ybase=$(yesbase "$n"); [[ $ybase =~ ^[0-9]{1,3}$ ]] || ybase=$nyes
     yfile=1
-  elif [ "$seen" = change ] && [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge 1 ]; then
+  elif [ "$seen" = change ] && [[ $nyes =~ ^[0-9]+$ ]] && [ "$nyes" -ge 1 ] && { [ -n "${br:-}" ] || ! p=$(prior "$n" "$([ "$n" != 0 ] || testcardwas "$c")") || [ -z "$p" ] || { from=$(jq -r .card <<<"$p"); fromk=$(jq -r .kept <<<"$p"); }; } \
+    && v=$(visyes "$(lintkept)" "$issue") && [ "${v:-$nyes}" -ge 1 ]; then
     ybase=$(yesbase "$n")
     if [[ $ybase =~ ^[0-9]{1,3}$ ]]; then yfile=1; else ybase=''; fi
-    [ -n "$ybase" ] && [ "$nyes" -gt "$ybase" ] || { heldto=1; vmode=held; }
+    [ -n "$ybase" ] && [ "${v:-$nyes}" -gt "$ybase" ] || { heldto=1; vmode=held; }
   fi
   return 0
 }
@@ -770,20 +770,20 @@ visplan() {
 # the approved section (heldto) goes on when the review says its change matches it, and stops when it differs or the
 # review did not say. One not held to a section stops for a visible change in product code with no yes of its own,
 # unless its reviewer says the change is part of an inherited yes (inh): then yesfrom names the issue whose yes it lands on.
-# It reads card()'s c, wt, issue, vrule, heldto, vis, nyes (vy in its place after a stop for lint policy alone: cardready()), seen, ybase, inh, ph and pf, and sets its yesfrom, more
+# It reads card()'s c, wt, issue, vrule, heldto, vis, nyes (vy in its place after a stop for lint policy alone: cardready()), vl, seen, ybase, inh, ph and pf, and sets its yesfrom, more
 # and old. It fails when the card must stop, with the reason in err and the issue body this review read written to
-# .body beside the worktree (with the lint policy hash when ph is set). The approval count goes to .approvals beside it
-# on a held card's stop, and on a stop of one not held only when its section said nothing visible changes (seen=nothing).
+# .body beside the worktree (visstopbody(), lib/lint.sh: with the lint policy hash when ph is set, and the visible-change yeses vl, marked visible: each approval line after it is a yes to both). The count of visible-change yeses (y) goes to .approvals beside it
+# on a held card's stop, and on a stop of one not held only when its section said nothing visible changes (seen=nothing): visplan() compares the next count with it, so both count the same lines. Bug: it kept the count of every approval line, a lint yes too, so a visible yes after the stop did not raise the count above it.
 visgate() {
-  local said # said: the review's answer on the inherited yes (inheritance())
+  local said y=${vy:-$nyes} # said: the review's answer on the inherited yes (inheritance()); y: the visible-change yeses
   if [ -n "$heldto" ] && git -C "$wt" diff --cached --no-renames --name-only | productpaths; then
     case $vis in
       matches) echo "conveyor: card $c: what it shows matches the change $OWNER approved before the build" ;;
-      "differs: "*) printf '%s\n' "$nyes" > "$wt.approvals"; jq -c --arg p "$ph" '{body} + (if $p == "" then {} else {policy: $p} end)' <<<"$issue" > "$wt.body"; err="${YES}it differs from the change approved before the build: ${vis#differs: }${pf:+; it also changes lint policy: $pf}"; return 1 ;;
-      *) printf '%s\n' "$nyes" > "$wt.approvals"; jq -c --arg p "$ph" '{body} + (if $p == "" then {} else {policy: $p} end)' <<<"$issue" > "$wt.body"; err="${YES}the review did not say whether it matches the change approved before the build${pf:+; it also changes lint policy: $pf}"; return 1 ;;
+      "differs: "*) printf '%s\n' "$y" > "$wt.approvals"; visstopbody "$issue" "$ph" "${vl:-null}" > "$wt.body"; err="${YES}it differs from the change approved before the build: ${vis#differs: }${pf:+; it also changes lint policy: $pf}"; return 1 ;;
+      *) printf '%s\n' "$y" > "$wt.approvals"; visstopbody "$issue" "$ph" "${vl:-null}" > "$wt.body"; err="${YES}the review did not say whether it matches the change approved before the build${pf:+; it also changes lint policy: $pf}"; return 1 ;;
     esac
   elif [ "$vrule" = on ] && [ -z "$heldto" ] && [ "$vis" != no ] && git -C "$wt" diff --cached --no-renames --name-only | productpaths \
-    && { [ "${vy:-$nyes}" = 0 ] || { [ "$seen" = nothing ] && [ "${vy:-$nyes}" -le "$ybase" ]; }; }; then
+    && { [ "$y" = 0 ] || { [ "$seen" = nothing ] && [ "$y" -le "$ybase" ]; }; }; then
     more=''
     if [ -n "$inh" ]; then
       said=$(inheritance "$wt.review"); old=$(jq -r .from <<<"$inh")
@@ -793,7 +793,7 @@ visgate() {
         *) more=" (the review did not say whether it is part of the yes of #$old)" ;;
       esac
     fi
-    [ -n "$yesfrom" ] || { [ "$seen" != nothing ] || printf '%s\n' "$nyes" > "$wt.approvals"; jq -c --arg p "$ph" '{body} + (if $p == "" then {} else {policy: $p} end)' <<<"$issue" > "$wt.body"; err="$YES${vis#yes: }$more${pf:+; it also changes lint policy: $pf}"; return 1; }
+    [ -n "$yesfrom" ] || { [ "$seen" != nothing ] || printf '%s\n' "$y" > "$wt.approvals"; visstopbody "$issue" "$ph" "${vl:-null}" > "$wt.body"; err="$YES${vis#yes: }$more${pf:+; it also changes lint policy: $pf}"; return 1; }
     echo "conveyor: card $c: its visible change is part of the change $OWNER approved in #$yesfrom: the yes is inherited"
   fi
   return 0

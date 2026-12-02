@@ -45,6 +45,10 @@ case $2 in
     # listed is closed, as above); with $STUB/body-fail.<n>, it cannot be read.
     *'--json body') [ ! -e "$STUB/body-fail.$3" ] || exit 1
       issues | jq -c --argjson n "$3" --rawfile b <(cat "$STUB/body.$3" 2>/dev/null) 'first((.[] | select(.number == $n) | {body}), {body: $b})' ;;
+    # An issue's labels (gh issue view <n> --json labels): an open issue's, else those $STUB/issuelabels.<n> names (a
+    # JSON array of names: a closed issue's), else none; with $STUB/issuelabels-fail.<n>, they cannot be read.
+    *'--json labels') [ ! -e "$STUB/issuelabels-fail.$3" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
+      issues | jq -c --argjson n "$3" --argjson l "$(cat "$STUB/issuelabels.$3" 2>/dev/null || echo '[]')" 'first((.[] | select(.number == $n) | {labels}), {labels: ($l | map({name: .}))})' ;;
     *) issues | jq --argjson n "$3" '.[] | select(.number == $n)' ;; esac ;;
   # gh api graphql: an issue's fullDatabaseId, a string as GitHub's BigInt (6488700000 + its number: over the 32-bit
   # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER, and its author, only when the query asks for author { login }: as gh issue list gives it, {login}, or a login, else o; with it, editor {login}: the issue's editor login, else null) and its parent and sub-issues
@@ -71,7 +75,8 @@ case $2 in
           + (map(select(.number | IN($ns[]))) | map({key: "i\(.number)", value: {number, body: (.gqlBody // .body), author: {login: ((.author | objects | .login) // .author // "o")},
             userContentEdits: {totalCount: (.editTotal // (.edits // [] | length)), nodes: [.edits // [] | .[]
               | {editedAt: .at, deletedAt: (if .deleted then .deletedAt // .at else null end), diff: (if .deleted then null else .text end), editor: {login: .by}}]}}}) | from_entries))}}' ;;
-      # One issue with who opened it (relIssue, lib/relfix.sh relissue()), from $STUB/issues.json: its author ({login}
+      # One issue with who opened it (relIssue, lib/relfix.sh relissue()), from $STUB/issues.json (and $STUB/filed with
+      # $STUB/list-filed, as the list gives them): its author ({login}
       # or a login, else o), authorAssociation (else OWNER), body, createdAt and state (else OPEN); an issue not there
       # has none of these. Each ask is a line `relIssue issues/<n>` of $STUB/issue-asked. An issue named in $STUB/deleted
       # (a number a line) gets GitHub's NOT_FOUND answer and gh's exit 1.
@@ -79,7 +84,7 @@ case $2 in
         ! grep -qx "$n" "$STUB/deleted" 2>/dev/null || { echo "{\"data\": {\"repository\": {\"nameWithOwner\": \"o/r\", \"issue\": null}}, \"errors\": [{\"type\": \"NOT_FOUND\", \"path\": [\"repository\", \"issue\"], \"message\": \"Could not resolve to an Issue with the number of $n.\"}]}"; exit 1; }
         jq -c --argjson n "$n" '{data: {repository: {nameWithOwner: "o/r", issue: ({number: $n} + (first(.[] | select(.number == $n)) // null
           | if . == null then {} else {author: {login: (.author.login? // (.author | strings) // "o")}, authorAssociation: (.authorAssociation // "OWNER"),
-            body, createdAt, state: (.state // "OPEN" | ascii_upcase)} end))}}}' "$STUB/issues.json" 2>/dev/null \
+            body, createdAt, state: (.state // "OPEN" | ascii_upcase)} end))}}}' <(issues) 2>/dev/null \
           || echo "{\"data\": {\"repository\": {\"nameWithOwner\": \"o/r\", \"issue\": {\"number\": $n}}}}" ;;
       *authorAssociation*) s=$(jq -cRn '[inputs | split(" ") | map(tonumber)]' "$STUB/subs" 2>/dev/null) || s='[]'
       au=false; [[ $* != *'author { login }'* ]] || au=true

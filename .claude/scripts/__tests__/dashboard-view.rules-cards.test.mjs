@@ -97,6 +97,20 @@ test('Rules: a held card shows as held, a waiting one what it waits on, a skippe
   assert.match(waits[1], new RegExp(`Tests page.*waits on card ${first}also held`));
 });
 
+// Bug it catches: a review follow-up of the closed #7 whose "Depends on: # 8 9" line cannot be read (the snapshot of
+// t_fupunread: waitsFor [7], fromParent unread) showed "waits on #7 (open)", a wrong reason that never named the line.
+// An unread parent beside an open issue names each for what it is.
+test('Rules: a follow-up whose parent\'s Depends on: lines cannot be read says so, not that the parent is open', async () => {
+  const w = shown(rules([card(1, 'Review follow-up of #7', { waitsFor: [7], fromParent: { parent: 7, waitsFor: [], unread: true } }),
+    card(2, 'Review follow-up of #9', { waitsFor: [9, 20], fromParent: { parent: 9, waitsFor: [], unread: true } })]));
+  act(produced(w), 'waits-open').click();
+  await settle();
+  const waits = Array.from(produced(w).querySelectorAll('.rules-wait'), (x) => x.textContent);
+  assert.match(waits[0], /Review follow-up of #7.*waits on the Depends on: lines of #7, which Conveyor cannot read$/);
+  assert.doesNotMatch(waits[0], /#7 \(open\)/);
+  assert.match(waits[1], /waits on the Depends on: lines of #9, which Conveyor cannot read, #20 \(queued\)$/);
+});
+
 // Bug: a hundred follow-ups listed one by one push every issue out of Next up.
 test('Rules: a long run of cards with no GitHub issue is one row with its count, which opens', async () => {
   const w = shown(rules(Array.from({ length: 7 }, (_, i) => card(i, `Review follow-up of #${i + 1}`))));

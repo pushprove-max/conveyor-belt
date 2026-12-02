@@ -43,8 +43,8 @@
 # verb (#69's `caused by stale results after a write has failed`) or is `whether` (#70), and with no cap on its
 # words (#71's six-word `during a retry of a failed write` and #73's `caused by a retry of a failed write` fail when
 # one is capped at five) or with the Foreman's `Guards:` form (#72 fails when the guard needs a space right after
-# `guards`; #71 and #72 are a review's proof inputs), but a claim that starts with
-# `whether` is a question, so the "without" denies the risk (#68 is a review's proof input); a line end inside a
+# `guards`; #71 and #72 are a review's proof inputs), but a claim with a
+# `whether` before its guard is a question, so the "without" denies the risk (#68 and #115 are a review's proof inputs); a line end inside a
 # sentence does not end it (#74 is a review's proof input: #42 wrapped before its `when`), but one before a list item
 # does (#75 fails when the item is read as part of the line's denial), and a line that starts with emphasis is no list
 # item (#76 is a review's proof input: #74 with `*when ...*`) but one that starts with a label is a new part (#77 is a
@@ -57,20 +57,27 @@
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`; #83, a review's proof
-# input, fails when a word between "The" and the risk hides the denial; #87 when five words after the denial hide it),
+# input, fails when a word between "The" and the risk hides the denial; #87 when five words after the denial hide it;
+# #119, a review's proof input, when a digit after the denial hides it; #120, a review's proof input, when a second
+# `that` clause after the denial hides it),
 # but a denial inside that clause does not (#84 and #78, review proof inputs, fail when `never` or `do not` in the
 # clause denies the risk; #104 and #108, review proof inputs, when an adverb or a subject before `do not` hides that it
-# is the clause's verb; #107, a review's proof input, when an adverb before the real denial hides it); a part after
+# is the clause's verb; #107, a review's proof input, when an adverb before the real denial hides it; #142, a review's
+# proof input, #143 and #144 when a subject longer than a pronoun or a determiner and one word may hold its own verb);
+# a part after
 # "and" that says something of its own risk is cut from a denial before it, also with a verb the rule does not list, a `that` clause or a phrase before the verb (#81, #82 and #86, review proof
-# inputs, fail when the join takes the part's own verb for part of a list), while a risk with only a `that` clause
+# inputs, fail when the join takes the part's own verb for part of a list), but after a phrase such as `during writes`, a
+# verb that benefitverb does not list keeps the issue held, as the rule cannot tell it from a noun (#118, a review's proof input, fails
+# when a guess at the verb frees it), while a risk with only a `that` clause
 # stays in the denied list (#85, a review's proof input, fails when the clause cuts it out; #103
 # and #106, review proof inputs, when a clause with its own subject before the verb cuts it out; #105, a review's proof
 # input, fails when the join takes a main verb after the clause's verb as part of the clause); an `unless` or `while`
 # part ends a denial, so the risk it names counts (#88 and #89, review proof inputs, fail when an `unless` or a `while`
-# carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial); a
-# `because` part followed by a `but because` with no comma after it is the reason the sentence denies (#80, a review's
+# carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial) unless that part names
+# the risk as a harm (#129, #130 and #132, review proof inputs, fail when it carries; #131 when a check is a harm); a
+# `because` part followed by a `but because` with no main clause after it is the reason the sentence denies (#80, a review's
 # proof input, fails when the denial stops at the first `because`), but a `but because` that starts a clause of its own
-# does not deny it (#90, a review's proof input, fails when the comma is not read); a `Benefit approved:` line put first in the
+# does not deny it (#90, a review's proof input, fails when the main clause is not read); a `Benefit approved:` line put first in the
 # section of what customers or staff will see hides the change below it from the visible-change gate; the benefit rule
 # names an issue whose Depends on: line cannot be read, so a run limited by --only to it waits for a yes that cannot
 # queue it;
@@ -172,6 +179,9 @@ benefitcases() {
     85 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that can occur during a restart.'
     86 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes persists.'
     87 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected by this cache change.'
+    118 held $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes increases.'
+    119 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected on version 2.'
+    120 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected on version 2 that is in production.'
     78 free $'Fix the write order.\n\nNo live case known. Data loss on disks that do not flush still persists.'
     79 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security checks run.'
     80 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer expires.'
@@ -182,7 +192,7 @@ benefitcases() {
   benefitquotecases
   benefitclausecases
 }
-# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108).
+# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108, 142-145 and 148-151).
 benefitclausecases() {
   cases+=(
     103 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause.'
@@ -191,6 +201,24 @@ benefitclausecases() {
     106 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that concurrent writes can cause.'
     107 held $'Speed up the cache.\n\nNo live case known. The security check that runs daily is not affected.'
     108 free $'Fix the write order.\n\nNo live case known. Data loss on disks that the cache does not flush worsens.'
+    # Bugs, review proof inputs: an adverb after the verb of a clause with its own subject cut the risk out of the
+    # denial (148), and `prevents` there read as part of the subject, so `can recur` became the clause's verb (149).
+    148 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause today.'
+    149 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache prevents can recur.'
+    # Bugs, review proof inputs: a main verb the rule does not list after such a clause joined it, so the separate
+    # claim stayed denied (150); a guard verb that is no helping verb (`stops`) read as part of the subject (151).
+    150 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the old write order caused worsens.'
+    151 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache stops can recur.'
+    # Bug, a review's proof input (142): the subject check took `the worker runs` for a subject with no verb, so the
+    # main clause's `does not affect` counted as the clause's own denial and the issue went free. The rule cannot tell
+    # a noun from a verb, so a denial after a subject longer than a pronoun, or a determiner and one word, keeps it
+    # held (143, `it runs`; 144, `the local cache`).
+    142 held $'Speed up the cache.\n\nNo live case known. The security check that the worker runs does not affect cache behavior.'
+    143 held $'Speed up the cache.\n\nNo live case known. The security check that it runs does not affect cache behavior.'
+    144 held $'Fix the write order.\n\nNo live case known. Data loss on disks that the local cache does not flush worsens.'
+    # Bug, a review's proof input (145): `this` counted as a determiner before a noun, so `this triggers` read as a
+    # subject with no verb and the main clause's `will not affect` freed the issue. `this` can be the subject alone.
+    145 held $'Speed up the cache.\n\nNo live case known. The security check that this triggers will not affect cache behavior.'
   )
 }
 # The cases of quotes and code spans, added to benefitcases' list.
@@ -210,10 +238,19 @@ benefitquotecases() {
     100 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says `Write failed.\nRetry: log the error.`'
     101 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed.\nRetry: log the error."'
     102 held $'Speed up the cache.\n\nNo live case known. The log says "No data loss".'
+    # Bug: a quote (144) or code span (145) whose risk is said to be unchanged kept only its risk word, so the
+    # `is unchanged` denial was lost and the issue was released.
+    144 held $'Speed up the cache.\n\nNo live case known. The audit says "Security is unchanged".'
+    145 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
+    # Bug: an `unchanged` said of something else in a quote (146) or code span (147) dropped the risk the pair names,
+    # so an issue that guards data loss was held.
+    146 free $'Write the file first.\n\nNo live case known. The audit says "This fix prevents data loss and leaves the public API unchanged".'
+    147 free $'Write the file first.\n\nNo live case known. The audit says `prevents data loss and keeps the API unchanged`.'
     94 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Disk full. Write failed because the security check rejected it."'
   )
 }
-# The cases of bold labels, headings and code fences, added to benefitcases' list (see #109 to #114 above).
+# The cases of bold labels, headings and code fences, added to benefitcases' list (see #109 to #114 above), and of a
+# guard's `whether` and possessives (#115 to #117).
 benefitlinecases() {
   cases+=(
     109 free $'Sync the file.\n\nBenefit: Not measured\n**Guards:** This fix prevents data loss.'
@@ -222,6 +259,58 @@ benefitlinecases() {
     112 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```text\n## This change does not affect\nsecurity.\n```'
     113 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not alter the warning titled\n**Security:** Check failed.\n~~~'
     114 free $'Sync the file.\n\nBenefit: Not measured\n\n```\nThis change does not alter\n```\n**Guards:** This fix prevents data loss.'
+    # Bug (review proof inputs): a `whether` inside the sentence, not at its start, did not make the guard a question,
+    # so the claim released the issue (115); a possessive in the guard's qualifier (116) or its `caused by` phrase (117)
+    # ended the guard, so the `without` denied the guarded risk.
+    115 held $'Write the file first.\n\nNo live case known. It is unclear whether this fix prevents data loss during a retry of a failed write without adding a new security risk.'
+    116 free $'Write the file first.\n\nNo live case known.\nGuards: data loss on a worker\'s restart without adding a new security risk.'
+    117 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by a worker\'s crash without adding a new security risk.'
+    # Bug (review proof inputs): a wrapped line that starts with bold italic (136, 137) was read as a rule line, and one
+    # that reads like a label (138) as a new field, so the line break dropped the `not` and the risk released the issue.
+    136 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
+    137 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
+    138 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
+    # Bug (121, a review's proof input; 122 the same gap): emphasis marks after `even` or `not` hid the word from the
+    # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
+    121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
+    122 held $'Rename the option.\n\nNo live case known. This change renames the option **not** because security checks run.'
+    # Bug (review proof inputs): a comma near `but because` decided whether it starts a new claim, so a new claim with
+    # no comma in it kept the guarded risk denied (123, and 127 with no comma before `but`), and a denial with
+    # `, as designed` after it (124) or a comma before `but` (126) named the denied risk. Only a main clause after the
+    # `because` clause starts a new claim; commas in the denied reason keep it denied (125), and a main clause the gate
+    # cannot see keeps it denied too, so the issue waits for a yes (128).
+    123 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss, but because it must it still logs failures.'
+    124 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer expires, as designed.'
+    125 held $'Speed up the cache.\n\nNo live case known. This job does not run because a lint, a test or a security check passes  but because the timer expires.'
+    126 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes, but because the timer expires.'
+    127 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss but because the timer is shared, it leaves the schedule alone.'
+    128 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer is shared, the job waits.'
+    # Bug (review proof inputs): `even while` carried the denial into a part that names the risk as a harm, so the
+    # risk the fix guards against was dropped: by a cause verb (129), with the harm verb after the risk (130) or after
+    # a phrase that says when it occurs (132); a part that only names a security check (131) still keeps the denial.
+    129 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while concurrent writes can cause data loss. This fix adds the lock.'
+    130 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss can occur. This fix adds the lock.'
+    131 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security is being checked.'
+    132 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss during concurrent writes is possible. This fix adds the lock.'
+    # Bug (review proof inputs 133, 134): a fence after a list marker opened no fence, so a fenced heading (133) or
+    # bold label (134) was cut from the denial above it and its risk released the issue; 135 fails when a line
+    # indented less than the item's text does not end that fence, so its denial reaches the label after it.
+    133 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n  ## This change does not affect\n  security.\n  ~~~'
+    134 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n  This change does not alter the warning titled\n  **Security:** Check failed.\n  ~~~'
+    135 free $'Sync the file.\n\nBenefit: Not measured\n\n1. ```\n   This change does not alter\n**Guards:** This fix prevents data loss.'
+    # Bug (a review's proof inputs): a tab after the marker (139), a fence on a later line of the item, four spaces in
+    # (140), and a tab before a fenced line (141, which ended the fence early) each cut the heading from its denial.
+    139 held $'Speed up the cache.\n\nBenefit: Not measured\n\n-\t~~~\n    ## This change does not affect\n    security.\n    ~~~'
+    140 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- Example:\n\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~'
+    141 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n\t## This change does not affect\n\tsecurity.\n  ~~~'
+    # Bug (review proof inputs): a blank line inside a fence did not end the part, so `are unchanged` joined the
+    # part whose denial ends at `use` and hid it, and the risk released the issue (142); a blank line of spaces and a
+    # tab (143); ending the part there instead cut `security` from the `not` before the blank line, so only a risk
+    # that both readings name may release the issue (152); a guard both readings name still releases it (153).
+    142 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~'
+    143 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```\nSecurity checks that the worker does not use\n  \t\nare unchanged.\n```'
+    152 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not affect\n\nsecurity.\n~~~'
+    153 free $'Sync the file.\n\nBenefit: Not measured\n\n~~~\nNotes:\n\nThis fix prevents data loss.\n~~~'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
@@ -300,7 +389,18 @@ t_benefithold() {
 # does the read of every open issue fail on a later owner save after that (#26: a typo fix of the title line); two
 # new lines the owner puts in place of a collaborator's line give a yes (#28), as does one in place of a
 # collaborator's `Benefit: No live case known.` (#30), and taking out one of two copies the owner and the account gh
-# is signed in as each added leaves the other its yes (#31); a fix of two typos in one save, one of them in the word
+# is signed in as each added leaves the other its yes (#31), but taking out one of two copies, one the owner's yes and
+# one their typo fix of a collaborator's line, and then the line saved beside the typo fix, leaves none (#50: the copy
+# came out of the typo fix's group, so the yes stayed, and a new date in place of the copy left then kept it), also
+# when the line beside the typo fix is a typo fix too (#51: `2026-11-29` as well as `2026-11-27` can be the owner's fix
+# of `2026-11-26`, so either copy cost one yes, and the tie took the copy out of the older group), also when the owner
+# fixes two of a collaborator's dates in two saves, adds a new date and a copy of one fix, then takes out the copy and
+# the new date (#53: either copy cost one yes, so the gate could not tell which one went); and taking out a fixed line
+# and the line saved beside it under one heading leaves the owner's copy of the fixed line under another heading its
+# yes (#52: the copy came out of the other heading's group, as that cost one yes), as does moving the owner's line
+# under another heading (#54: a line taken out at one place and put in at another is no line taken out), but taking
+# out the owner's copy of a collaborator's line under its own heading and moving the collaborator's heading leaves
+# none (#55: the most lines kept in order paired the copy left with the owner's, so the yes stayed); a fix of two typos in one save, one of them in the word
 # `Benefit` of a line that so was no approval line before, gives no yes (#29), nor does a fix of a typo in a line
 # whose first two words a collaborator wrote as one (#34), nor a fix that takes two extra letters out of one word,
 # repeats (#35) or not (#38: a typo fix was one letter at most, so two made a new yes); an approval line the owner
@@ -415,9 +515,33 @@ t_benefitowner() {
      {number: 48, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: aaowner, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
       body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
      {number: 49, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 2 mmss per run."), v("o"; "\($a)\n\nBenefit approved: Saves 2 ms per run.")],
-      body: "\($a)\n\nBenefit approved: Saves 2 ms per run."}]
+      body: "\($a)\n\nBenefit approved: Saves 2 ms per run."},
+     ([["2026-11-26", "owneer, 2026-11-27"], ["2026-11-27", "owneer, 2026-11-27", "2026-11-10"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10", "2026-11-27"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10"],
+      ["2026-11-27", "owner, 2026-11-27"], ["2026-11-28", "owner, 2026-11-27"]] | map([$a, "", (.[] | "Benefit approved: \(.)")] | join("\n")) | (50, 51) as $n | map(if $n == 51 then sub("2026-11-10"; "2026-11-29") else . end) | {number: $n, held: true, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]}),
+     (([52, false, [["## First", "2026-11-26", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second", "2026-11-27"], ["## First", "", "## Second", "2026-11-27"]]],
+      [53, true, [["2026-11-26", "2026-11-28"], ["2026-11-27", "2026-11-28", "2026-11-29"], ["2026-11-27", "2026-11-25", "2026-11-29", "2026-11-27"], ["2026-11-27", "2026-11-25"]]],
+      [54, false, [["## First", "2026-11-26", "## Second"], ["## First", "2026-11-27", "2026-12-31", "## Second"], ["## First", "2026-11-27", "## Second", "2026-12-31"]]],
+      [55, true, [["Note one.", "Note two.", "## Collaborator", "2026-11-27"], ["## Owner", "2026-11-27", "Note one.", "Note two.", "## Collaborator", "2026-11-27"], ["## Collaborator", "2026-11-27", "Note one.", "Note two."]]]) as [$n, $h, $vs] | $vs
+      | map([$a, "", (.[] | if test("^20") then "Benefit approved: \(.)" else . end)] | join("\n")) | {number: $n, held: $h, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]})]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
+  benefitpicked
+}
+# Bugs: the owner's line that takes a whole word out of a collaborator's approval line, or puts one in, beside a word
+# that starts with it, was read as a typo fix of two words written as one, so it gave no yes (#1: `dd, ddrescue` to
+# `ddrescue`, `dd` to `d` and `ddrescue` to `drescue` with doubled letters taken out; #2: the other way; #3: `d,
+# ddrescue` to `ddrescue`, one letter taken out). Each of these is held when the bug is back. A typo fix of two
+# words written as one, where the one word is a fix of either word alone with a letter of the other kept, gives no
+# yes (#4: `cache dd` to `cached`, which a rule that the one word is no fix of either word alone released).
+t_benefitjoined() {
+  setup "$(jq -cn --argjson base "$(issue 0 2026-01-01)" '"Speed up the cache.\n\nNot measured." as $a
+    | [[1, false, "dd, ddrescue", "ddrescue"], [2, false, "ddrescue", "dd, ddrescue"], [3, false, "d, ddrescue", "ddrescue"], [4, true, "cache dd", "cached"]]
+    | map(.[0] as $n | .[1] as $h | (.[2:] | map("\($a)\n\nBenefit approved: \(.) timings measured.")) as [$c, $o]
+      | $base + {number: $n, title: "title \($n)", body: $o, held: $h, author: "c", authorAssociation: "COLLABORATOR",
+        edits: [{by: "c", text: $c, at: "2026-11-01T00:00:00Z"}, {by: "o", text: $o, at: "2026-11-02T00:00:00Z"}]})')"
+  benefitpicked
+}
+benefitpicked() { # Picks the stub's issues as a pick reads them; fails on each issue whose held state is not its `held`.
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'
   local bad
   bad=$(jq -r --slurpfile o "$T/$CASE/run.out" '.[] | (.number as $n | [$o[0][] | select(.[0] == $n) | .[1]] | if . == [] then "missing" else .[0] end) as $got | select($got != .held)

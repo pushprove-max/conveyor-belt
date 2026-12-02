@@ -201,6 +201,44 @@ t_relfixesstoplate() {
     '.state == "failed" and .restarted == null and (.waitStopped | type) == "string" and .fixes == [{issue: 20, state: "landed"}]'
   [ ! -e "${RUN%/*}/run.log" ] || fail "a run whose wait the owner stopped before relfixes() took the lock started again: $(cat "${RUN%/*}/run.log")"
 }
+# Bug it catches: relfixes() marked the red run restarted and let go of the release lock before release-run prep took
+# it; a machine-restart whose go came in that gap read no release run, restarted the service and so ended the loop
+# before the run started: the mark stayed, and nothing starts a marked run again. What must stay true: when the
+# restart restarts the service, a record marked restarted has its run started. The real `machine-restart --now` is
+# sent at that point, as relfixes() calls release-run prep (bash wrapped): with the machine's lock free there, it runs
+# to its end first (the bug); held, it waits in the background, and the case waits for it. The systemctl stand-in
+# records, at the restart, a mark with no run as lost.
+t_relfixesrestart() {
+  local lk=$T/$CASE/cards/release/lock
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg m "$T/$CASE/main" '{records: [{repo: "main", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be made"
+  setup "$(fixissue 20 11 OPEN 'Release fix: 1.1.0' | jq -s .)"
+  fixred; landed 20 | jq -c --arg s "$(git -C "$R" rev-parse HEAD)" '.sha = $s' >> "$ST/cards.jsonl" || fail "the fixture could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' "if jq -e '.restarted | strings' '$RUN' > /dev/null && [ ! -e '${RUN%/*}/run.log' ]; then echo lost; else echo ok; fi >> '$T/$CASE.kick'" \
+    > "$STUB/systemctl" && cp "$STUB/systemctl" "$STUB/launchctl" && chmod +x "$STUB/systemctl" "$STUB/launchctl" || fail "the service stand-ins could not be made"
+  fx_in 'bash() { if [ "$2 $3" = "release-run prep" ] && [ -z "${sent:-}" ]; then sent=1
+        if mkdir -p "$MACH" && ( flock -n 9 ) 9>>"$MACH/lock"; then command bash "$SRC/conveyor.sh" machine-restart --now > "$T/$CASE.restart" 2>&1 4>&-
+        else command bash "$SRC/conveyor.sh" machine-restart --now > "$T/$CASE.restart" 2>&1 4>&- & rp=$!; fi; fi
+      command bash "$@"; }
+    relfixes; rc=$?; [ -z "${rp:-}" ] || wait "$rp"; exit "$rc"'
+  flock -w 60 "$lk" true || fail "the release run relfixes() started did not end"
+  [ "$(cat "$T/$CASE.kick" 2>/dev/null)" = ok ] || fail "the restart sent as relfixes() started release-run prep ended the loop with the record marked and no run started (kick: $(cat "$T/$CASE.kick" 2>&1)): $(cat "$T/$CASE.restart" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 0 ] && [ -e "${RUN%/*}/run.log" ] || fail "relfixes() did not start the run once the fix landed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a restart of the machine's Conveyor waited (its marker, its machine-restart alive), and relfixes()
+# started the red run's suite all the same, which the restart then ends. With the marker there, relfixes() writes no
+# mark and starts nothing, and says why; the next pass, after the restart, starts it.
+t_relfixesrestartwaits() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor/machine" && jq -cn --arg m "$T/$CASE/main" '{records: [{repo: "main", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && jq -cn --argjson p "$$" --arg t "$(p_started $$)" '{pid: $p, started: $t, since: "2026-11-19T12:00:00Z"}' > "$XDG_CONFIG_HOME/conveyor/machine/restart.json" \
+    || fail "the host file and the restart's marker could not be made"
+  setup "$(fixissue 20 11 OPEN 'Release fix: 1.1.0' | jq -s .)"
+  fixred; landed 20 | jq -c --arg s "$(git -C "$R" rev-parse HEAD)" '.sha = $s' >> "$ST/cards.jsonl" || fail "the fixture could not be made"
+  fx_in relfixes
+  [ "$RC" = 0 ] && grep -qF "a restart of the machine's Conveyor waits" "$T/$CASE/run.out" || fail "relfixes() with a restart waiting did not say so (exit $RC): $(cat "$T/$CASE/run.out")"
+  fixrec "relfixes() marked the run with a restart waiting" '.restarted == null'
+  [ ! -e "${RUN%/*}/run.log" ] || fail "relfixes() started the run while a restart waited: $(cat "${RUN%/*}/run.log")"
+}
 # Bugs it catches (follow-up of #1461): the release lock held a moment (by a `release-run stop` that read the wait just
 # before) refused the release-run relfixes() starts a red run with, once its fix card landed, and the record kept its
 # restarted mark: the run never started and every stop skipped it. The mark is taken off, and a stop then ends the wait.

@@ -117,10 +117,10 @@ share_noroom() {
 # seconds (less under that limit too), or not at all once a file of the same run did not start
 # for want of room (a <folder>.noroom beside <temp folder>: share_run), as the room did not come back for that one. It
 # fails when there is still none, and SHARE_WHY says why. With no shares folder it only checks the room, and waits for
-# it the same way.
+# it the same way. A wait is logged (share_waitlog).
 share_take() {
   local d=${SHARE_DIR:-} l f o w=${SHARE_WAIT:-0} end note=1 left fend=''
-  SHARE_RES=''; SHARE_NOROOM=''
+  SHARE_RES=''; SHARE_NOROOM=''; SHARE_WAITED=''
   ! compgen -G "${1%/*}/*.noroom" > /dev/null || { w=0; note=''; }
   # Under a time limit of the file's own (CONVEYOR_TEST_END: the engine's fileeach()), each wait takes at most half the
   # time left (fend), so the file ends as a host problem, not at that limit as a test that ran out of time: the wait
@@ -148,8 +148,9 @@ share_take() {
     fi
     exec {l}>&-
     if [ "$o" = 0 ]; then share_roomwait "$1" "$end" "$note" || return 1
-    elif [ -n "$fend" ] && [ "$SECONDS" -ge "$fend" ]; then SHARE_NOROOM=1; [ -z "$note" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
-    else sleep 0.5; fi
+    elif [ -n "$fend" ] && [ "$SECONDS" -ge "$fend" ]; then
+      SHARE_NOROOM=1; [ -n "$note" ] || share_waitlog; [ -z "$note" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
+    else share_waitlog; sleep 0.5; fi
   done
 }
 
@@ -162,8 +163,20 @@ share_take() {
 # read (SHARE_WHY says so), with no SHARE_NOROOM.
 share_roomwait() {
   share_free "$1" > /dev/null || return 1
-  [ "$SECONDS" -ge "$2" ] || { sleep 1; return 0; }
-  SHARE_NOROOM=1; [ -z "$3" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
+  [ "$SECONDS" -ge "$2" ] || { share_waitlog; sleep 1; return 0; }
+  SHARE_NOROOM=1; [ -n "$3" ] || share_waitlog; [ -z "$3" ] || SHARE_WHY+=$(share_quotanote "$1"); return 1
+}
+
+# share_waitlog: logs `TESTRUN wait<TAB><file>` to SHARE_LOG, when the caller sets it and SHARE_FILE (share_run), once
+# for each share_take (SHARE_WAITED): as the file begins a wait for its share, or as it fails for want of room with no
+# wait of its own after an earlier file of its run waited for that room (no <note>: its .noroom). A file with no room
+# and no wait (testTmpWaitSec 0, no file holding a share) logs none: the engine's hostwaited() (lib/testlist.sh) reads
+# the line as proof of a wait for room, and a run with no wait is counted, so the test step does not run again with no
+# wait and no cap.
+share_waitlog() {
+  [ -z "$SHARE_WAITED" ] || return 0
+  SHARE_WAITED=1
+  [ -z "${SHARE_LOG:-}" ] || [ -z "${SHARE_FILE:-}" ] || printf 'TESTRUN wait\t%s\n' "$SHARE_FILE" >> "$SHARE_LOG"
 }
 
 # share_quotanote <folder>: when what is left of this user's quota on the space <folder> is in (share_quota) is less
@@ -225,7 +238,7 @@ share_guard() {
 # every 0.1 s of clock time, and this function's own `du` and `find`, were counted as the file's: a file's CPU
 # seconds rose with its clock time and with the host's load (a start-up that burns 0.6 CPU s was timed 0.8 to 0.9).
 # SHARE_LOG and SHARE_FILE, when the caller sets both (a run's test log and the test file): `TESTRUN wait<TAB><file>`
-# goes to that log before the wait for the share, and `TESTRUN start<TAB><file>` when the command starts. Then a run that ran out of
+# goes to that log once the file waits for its share (share_waitlog), and `TESTRUN start<TAB><file>` when the command starts. Then a run that ran out of
 # time while the file still waited does not name that file as the one that ran out of time (testfails(),
 # conveyor/lib/testrun.sh). The file did not start, so a run again that passes it does not make it flaky.
 SHARE_NOSTART=75
@@ -233,7 +246,6 @@ share_run() (
   local label=$1 ft=$2 g c='' k st o f pr; shift 2
   mkdir "$ft" || { echo "$label did not start: its temp folder $ft could not be made"; return "$SHARE_NOSTART"; }
   trap 'rm -rf "$ft"; exit 143' TERM INT HUP
-  [ -z "${SHARE_LOG:-}" ] || [ -z "${SHARE_FILE:-}" ] || printf 'TESTRUN wait\t%s\n' "$SHARE_FILE" >> "$SHARE_LOG"
   share_take "$ft" || { echo "$label did not start: $SHARE_WHY"; rm -rf "$ft"; [ -z "$SHARE_NOROOM" ] && return 1
     { echo "$label did not start: $SHARE_WHY" > "$ft.noroom"; } 2>/dev/null && return 1; return "$SHARE_NOSTART"; }
   trap '[ -z "$c" ] || kill -TERM "$c" 2>/dev/null' TERM INT HUP

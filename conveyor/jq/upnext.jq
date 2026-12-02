@@ -106,7 +106,7 @@
         // splitwait
         # A Depends on: line it cannot read (baddeps, DEPS) would otherwise count as only the #N it holds (none for
         # `# 2 3`, #2 alone for `#2 3`), and the issue would start before the other issues it names.
-        // (baddeps | first // null | if . == null then null else "the line \"\(.[0:200])\", not a list of issues in the form #N" end)
+        // (baddeps | badrule)
         # Last: the benefit hold (BENEFIT) is the one rule a run limited by --only waits on (pick.sh), so a rule that no
         # approval clears, above, is named first, not hidden behind it.
         // (if benefitwait then $nobenefit else null end))})

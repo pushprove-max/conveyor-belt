@@ -53,7 +53,7 @@ mutsample() { # <worktree> <seed> <source>...
   local wt=$1 s=$2 f k all='' not=()
   shift 2
   for f in "$@"; do
-    if k=$(mutkind "$f"); then all+=$(jq -Rnc --arg kind "$k" -f "$HERE/jq/mutants.jq" < "$wt/$f" | jq -c --arg s "$f" '{source: $s} + .')$'\n' || return 1
+    if k=$(mutkind "$f"); then all+=$(jq -Rnc --arg kind "$k" -f "$CODE/jq/mutants.jq" < "$wt/$f" | jq -c --arg s "$f" '{source: $s} + .')$'\n' || return 1
     else not+=("$f"); fi
   done
   MUT_NOT=$(jq -cn '$ARGS.positional' --args "${not[@]}")

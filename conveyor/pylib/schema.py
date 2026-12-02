@@ -1,0 +1,699 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The typed schemas of the engine's records: a card line (cards.jsonl, and the lines `retry` moved to retried.jsonl)
+and the control record (control.json). Each is a Shape (pylib/jsontype.py says how a type is read).
+
+A card line is CardRecord: the fields every line has, and every other field jq/check.jq knows, each of the type
+check.jq tests whatever the step; a record kind of its own (a split, a lint result, a test run's failures) is a Shape of
+its own. card_rules() holds the rules that join fields (a landed line's product, a split line's split). check() gives
+what check.jq gives for each line, so the two agree: a change to one is a change to the other.
+
+The readers of a card line's object:
+  refused(o)    why an append must not write it (state.py append): a field this schema does not know (a misspelled
+                name), or a known field whose value is not of its type; None when it may be written. A field left
+                out, and a rule that joins fields, are check()'s to report.
+  load(o)       the line as a CardRecord, its unknown fields (a newer engine's, #2015) kept in extra and an unknown
+                step kept as it is; SchemaError, naming the field, when a known field's value is not of its type.
+  check(lines)  each line check.jq refuses, as (line number, field, kind), as check.jq gives them.
+load_control(o) reads the control record as load() reads a card line (ControlRecord and its parts are in
+pylib/controlrecord.py, and read from here).
+"""
+from __future__ import annotations
+
+import itertools
+import json
+import re
+from dataclasses import field
+from typing import Annotated, Any, Literal, get_args
+
+from .controlrecord import ControlRecord, SeatRecord, load_control
+from .jsontype import (
+    ABSENT,
+    ALT,
+    SchemaError,
+    Shape,
+    conform,
+    key,
+    nonempty,
+    spec,
+    whole,
+    wrongtype,
+)
+
+__all__ = ["ControlRecord", "SchemaError", "SeatRecord", "load_control"]
+
+WS = "[ \t\n\v\f\r]*"
+# jq's fromdate, as glibc's strptime("%Y-%m-%dT%H:%M:%SZ") reads it: spaces before each number, up to 4 digits of year
+# and 2 of each other number, each in its range, and spaces after.
+DATE = re.compile(f"{WS}([0-9]{{1,4}})-{WS}([0-9]{{1,2}})-{WS}([0-9]{{1,2}})T{WS}([0-9]{{1,2}}):{WS}([0-9]{{1,2}}):{WS}([0-9]{{1,2}})Z{WS}")
+
+
+def date(v):
+    m = DATE.fullmatch(v)
+    return bool(m) and 1 <= int(m[2]) <= 12 and 1 <= int(m[3]) <= 31 and int(m[4]) <= 23 and int(m[5]) <= 59 and int(m[6]) <= 61
+
+
+def commit(v):
+    return re.search(r"^([0-9a-f]{40}|[0-9a-f]{64})$", v) is not None
+
+
+Date = Annotated[str, date]
+Strs = list[str]
+AStr = Annotated[str, ALT]
+ANum = Annotated[float, ALT]
+AStrs = Annotated[Strs, ALT]
+ANums = Annotated[list[float], ALT]
+ADict = Annotated[dict, ALT]
+Mode = Literal["shadow", "on"]
+
+
+class Tokens(Shape):
+    claude: float
+    codex: float
+
+class Wide(Shape):
+    command: str
+    given: float
+    ran: float
+
+class Speed(Shape):
+    file: str
+    before: float | None
+    after: float | None
+    fix: Literal["sped up", "split", "merged", "deleted"] = ABSENT
+    into: Strs = ABSENT
+
+    @staticmethod
+    def rule(d):
+        return ("fix" in d) == ("into" in d)
+
+class Counts(Shape):
+    P0: float
+    P1: float
+    P2: float
+    P3: float
+
+class Outside(Shape):
+    finding: str
+    issue: float | str
+
+class Rollout(Shape):
+    action: str
+    fails: str
+    place: str
+
+class Wait(Shape):
+    name: str
+    sec: float
+
+class Flaky(Shape):
+    files: Annotated[Strs, nonempty]
+    issues: list[float]
+
+class AlsoUsed(Shape):
+    OPEN = True
+    model: str
+    usage: dict
+    stats: ADict = ABSENT
+
+class CacheFirst(Shape):
+    read: float
+    write: float
+
+class MissCount(Shape):
+    n: float
+    tokens: float
+
+class Misses(Shape):
+    prefix: MissCount
+    tool: MissCount
+    wait: MissCount
+
+class Spent(Shape):
+    OPEN = True
+    step: Literal["build", "fix", "rebase", "review"]
+
+class Survived(Shape):
+    OPEN = True
+    id: str
+    rounds: float
+
+class Answer(Shape):
+    OPEN = True
+    id: str
+    answer: str
+    first: dict
+
+class Selected(Shape):
+    cases: float | None
+    casesOf: float | None
+    files: float | None
+    filesOf: float | None
+    kept: float | None = ABSENT
+
+class ListRun(Shape):
+    """How a test step's first run picked its files: the whole suite and why, or the changed tests."""
+    OPEN = True
+    mode: Literal["whole", "changed"]
+
+    @staticmethod
+    def rule(d):
+        if d["mode"] == "whole":
+            return isinstance(d.get("why"), str)
+        return conform(float, d.get("files")) and isinstance(d.get("by"), str) and conform(ANum, d.get("age"))
+
+class CoverageUnknown(Shape):
+    unknown: str
+
+class Uncovered(Shape):
+    file: str
+    lines: str
+
+class Coverage(Shape):
+    checked: float
+    count: float
+    uncovered: list[Uncovered]
+
+class Slow(Shape):
+    file: str
+    sec: float
+    budget: float
+    changed: bool
+    cpu: ANum = ABSENT
+    before: ANum = ABSENT
+    finding: Annotated[bool, ALT] = ABSENT
+    from_: AStr = key("from", ABSENT)
+
+class Timed(Shape):
+    cpu: float | None
+    file: str
+    sec: float
+
+class FailCase(Shape):
+    line: str
+    name: str
+    actual: str = ABSENT
+    expected: str = ABSENT
+
+class FailFile(Shape):
+    OPEN = True
+    file: str
+    cases: list[FailCase]
+
+class Timeout(Shape):
+    file: Any
+    sec: Any
+
+class Failures(Shape):
+    """A test run's failures (testfails(), lib/testrun.sh)."""
+    files: list[FailFile]
+    of: float | None
+    timeout: Timeout | None
+    stopped: AStrs = ABSENT
+    notRun: AStrs = ABSENT
+    ownLimit: Strs = ABSENT
+
+class Verdict(Shape):
+    case: str
+    verdict: Literal["card", "main", "machine", "flaky"]
+
+class MainRun(Shape):
+    exit: float
+    sec: float
+    sha: str
+
+class Rerun(Shape):
+    exit: float
+    failures: Failures
+    tail: AStr = ABSENT
+
+class DoneWhen(Shape):
+    failed: Strs
+    items: float
+    met: float
+    notes: Strs = ABSENT
+
+class DoneWhenItem(Shape):
+    n: float
+    said: str | None
+    text: str
+
+class Excerpt(Shape):
+    at: str
+    lines: Strs
+    side: Literal["new", "old", "fix"]
+    from_: float = key("from")
+
+class ProofLines(Shape):
+    differs: float
+    match: float
+    none: float
+
+class TestEdit(Shape):
+    """What a landed card did to a test file main had: each count a number, or null on a file it could not read."""
+    file: str
+    read: bool
+    casesDeleted: Any
+    changedExpected: Any
+    removedAsserts: Any
+    skipsAdded: Any
+    timeoutsRaised: Any
+
+    @staticmethod
+    def rule(d):
+        return all(conform(float, d[k]) if d["read"] else d[k] is None
+                   for k in ("casesDeleted", "changedExpected", "removedAsserts", "skipsAdded", "timeoutsRaised"))
+
+class Diff(Shape):
+    added: float
+    files: float
+    removed: float
+
+class Choice(Shape):
+    model: str
+    effort: str | None
+
+class Seat(Shape):
+    model: str
+    effort: str
+
+class Asked(Shape):
+    """A seat as the judge gave it."""
+    effort: Any
+    model: Any
+
+class SeatPick(Shape):
+    """A seat of the judge's pick: the model it gave, its effort and why (clamp: why the pack moved it), or no model
+    allowed: why, asked and clamp alone, of any type but clamp."""
+    OPEN = True
+
+    @staticmethod
+    def rule(d):
+        if "model" in d:
+            return set(d) - {"clamp"} == {"asked", "effort", "model", "why"} and isinstance(d["model"], str) \
+                and all(d.get(k) is None or isinstance(d[k], str) for k in ("effort", "why", "clamp")) and conform(Asked, d["asked"])
+        return set(d) == {"asked", "clamp", "why"} and isinstance(d["clamp"], str)
+
+class JudgePick(Shape):
+    builder: SeatPick
+    reviewer: SeatPick
+    judge: SeatPick
+    model: str
+    guard: str | None = ABSENT
+
+class PickFailed(Shape):
+    failed: str
+
+class Pick(Shape):
+    """A card's pick (modelpick(), lib/modelpick.sh)."""
+    by: Literal["owner", "auto"]
+    choice: Choice
+    group: str
+    mode: Mode
+    trial: bool
+    pipeline: Annotated[Strs, nonempty] | None = ABSENT
+    promoted: Literal[True] = ABSENT
+    seats: Annotated[dict[str, Seat], nonempty] = ABSENT
+    asked: PickFailed | JudgePick = ABSENT
+    trialEffort: str = ABSENT
+    judged: Literal[True] = ABSENT
+
+    @staticmethod
+    def rule(d):
+        trial, on = d["trial"], d["mode"] == "on"
+        return ("trialEffort" not in d or trial) and (d.get("pipeline") is None or trial) \
+            and ("promoted" not in d or not trial) and ("judged" not in d or (not trial and on and d["by"] == "auto")) \
+            and ("seats" not in d or (not trial and on and set(d["seats"]) <= {"reviewer", "judge"}))
+
+class SplitSize(Shape):
+    areas: float
+    chars: float
+    doneWhen: float
+    files: float
+
+class SplitSlice(Shape):
+    covers: list[float]
+    dependsOn: list[float]
+    doneWhen: Strs
+    title: str
+
+class Split(Shape):
+    """A split line's check (splitcheck(), lib/slices.sh)."""
+    hash: str
+    mode: Mode
+    size: SplitSize
+    verdict: Literal["under", "keep", "split", "invalid", "failed"]
+    why: str
+    slices: Annotated[list[SplitSlice], ALT] = ABSENT
+    filed: ANums = ABSENT
+    cards: AStrs = ABSENT
+    held: Annotated[bool, ALT] = ABSENT
+    resumed: AStr = ABSENT
+    answer: AStr = ABSENT
+    forced: Literal[True] = ABSENT
+    labels: dict[str, Strs] = ABSENT
+
+class Amend(Shape):
+    card: str | None
+    entry: str
+    new: Annotated[Strs, nonempty]
+    old: Strs
+
+class Decision(Shape):
+    options: Annotated[Strs, lambda v: 2 <= len(v) <= 4]
+    question: str
+
+class PlanSplit(Shape):
+    OPEN = True
+    verdict: Literal["split"]
+    slices: list
+
+class Plan(Shape):
+    cards: bool
+    split: PlanSplit
+
+class Replaced(Shape):
+    files: Strs
+    n: float
+
+class SliceFiles(Shape):
+    files: Annotated[Strs, nonempty]
+
+class Handed(Shape):
+    files: Annotated[Strs, nonempty]
+    n: float
+    to: Annotated[list[float], nonempty] = ABSENT
+
+class Reported(Shape):
+    file: str
+    line: float
+    text: str
+
+class LintCommand(Shape):
+    findings: float
+    n: float
+    result: str
+    run: str
+    sec: float
+    why: str | None = ABSENT
+    reported: list[Reported] | None = ABSENT
+
+class Lint(Shape):
+    """A lint line (lintline(), lib/lint.sh)."""
+    asInstalled: bool
+    commands: list[LintCommand]
+    gate: Literal["review", "land", "wait"] | None = ABSENT
+
+class GrownSlice(Shape):
+    dependsOn: list[float]
+    doneWhen: Strs
+    files: Strs
+    title: str
+
+class Grown(Shape):
+    """A grown line (growcheck(), lib/slices.sh)."""
+    files: float
+    limit: float
+    mode: Mode
+    verdict: Literal["keep", "split", "invalid", "failed"]
+    why: str
+    core: AStrs = ABSENT
+    slices: Annotated[list[GrownSlice], ALT] = ABSENT
+    filed: ANums = ABSENT
+    cards: AStrs = ABSENT
+    withdrawn: ANums = ABSENT
+    after: ANum = ABSENT
+    answer: AStr = ABSENT
+
+
+Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
+               "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
+               "amend", "decision"]
+STEPS = get_args(Step)
+
+
+class CardRecord(Shape):
+    """One line of the card records. The fields with no default are the ones every line has (check.jq's need); each
+    other one is a field check.jq knows (its known), of the type check.jq tests whatever the step. check.jq's
+    comments say what each field records and which step writes it."""
+    card: str
+    issue: float
+    reason: str
+    result: str
+    sha: str
+    step: Step
+    time: Date
+    tokens: Tokens
+    product: Any = ABSENT
+    title: Any = ABSENT
+    usage: Any = ABSENT
+    kept: Any = ABSENT
+    leftover: Any = ABSENT
+    of: Any = ABSENT
+    pass_: Any = key("pass", ABSENT)
+    rounds: Any = ABSENT
+    followups: ANums = ABSENT
+    outside: Annotated[list[Outside], nonempty] | None = ABSENT
+    sec: ANum = ABSENT
+    visible: AStr = ABSENT
+    branch: AStr = ABSENT
+    base: AStr = ABSENT
+    created: AStr = ABSENT
+    counts: Annotated[Counts, ALT] = ABSENT
+    model: AStr = ABSENT
+    effort: AStr = ABSENT
+    stats: ADict = ABSENT
+    tests: Annotated[dict[str, float | None], ALT] = ABSENT
+    diff: Annotated[Diff, ALT] = ABSENT
+    limit: ANum = ABSENT
+    depth: ANum = ABSENT
+    spent: Annotated[Spent, ALT] = ABSENT
+    unread: AStr = ABSENT
+    retriedAt: Annotated[str, ALT, date] = ABSENT
+    head: AStr = ABSENT
+    yesFrom: ANum = ABSENT
+    paths: AStrs = ABSENT
+    pid: ANum = ABSENT
+    started: AStr = ABSENT
+    tail: AStr = ABSENT
+    firstTry: ADict = ABSENT
+    doneWhen: Annotated[DoneWhen, ALT] = ABSENT
+    doneWhenItems: Annotated[list[DoneWhenItem], ALT] = ABSENT
+    doneWhenHolds: ANums = ABSENT
+    excerpts: Annotated[list[Excerpt], ALT] = ABSENT
+    batch: AStrs = ABSENT
+    failures: Annotated[Failures, ALT] = ABSENT
+    rerun: Annotated[Rerun, ALT] = ABSENT
+    repo: AStr = ABSENT
+    account: AStr = ABSENT
+    reviewAccount: AStr = ABSENT
+    engine: AStr = ABSENT
+    stalls: ANum = ABSENT
+    judge: ADict = ABSENT
+    patch: AStr = ABSENT
+    main: AStr = ABSENT
+    seen: AStr = ABSENT
+    # A test line's says it reused a pass (a boolean); a review line's is the time of the review it reuses.
+    reused: Annotated[bool | Date, ALT] = ABSENT
+    cost: ANum = ABSENT
+    survived: Annotated[list[Survived], ALT] = ABSENT
+    sameClass: Literal[True] = ABSENT
+    answers: Annotated[list[Answer], ALT] = ABSENT
+    trust: Literal[True] = ABSENT
+    wait: float | None = ABSENT
+    slotWait: float | None = ABSENT
+    run: float | None = ABSENT
+    slotsFree: float | None = ABSENT
+    selected: Annotated[Selected, ALT] = ABSENT
+    ended: Annotated[Literal["passed", "failed", "killed", "timed out", "nothing selected"], ALT] = ABSENT
+    list_: Annotated[ListRun, ALT] = key("list", ABSENT)
+    coverage: Annotated[CoverageUnknown | Coverage, ALT] = ABSENT
+    slow: Annotated[list[Slow], ALT] = ABSENT
+    timed: Annotated[list[Timed], ALT] = ABSENT
+    times: Annotated[dict[str, float], ALT] = ABSENT
+    clocks: Annotated[dict[str, float], ALT] = ABSENT
+    carried: AStrs = ABSENT
+    partial: AStrs = ABSENT
+    kind: Annotated[Literal["check", "transport"], ALT] = ABSENT
+    check: AStr = ABSENT
+    why: Annotated[dict[str, Strs], ALT] = ABSENT
+    wholeSuite: Annotated[Literal[True], ALT] = ABSENT
+    ranCases: Annotated[dict[str, Strs], ALT] = ABSENT
+    ranWhole: AStrs = ABSENT
+    caseTotal: Annotated[float, lambda v: v > 0 and whole(v)] = ABSENT
+    verdicts: Annotated[list[Verdict], ALT] = ABSENT
+    mainRun: Annotated[MainRun, ALT] = ABSENT
+    refused: Annotated[str, ALT, lambda v: v.startswith("refused full run: ")] = ABSENT
+    mainRed: AStr = ABSENT
+    testFile: str | None = ABSENT
+    noIssue: str | None = ABSENT
+    beyond: Annotated[Literal["main is red", "control now"], ALT] = ABSENT
+    lane: Annotated[float, ALT, lambda v: v >= 1 and whole(v)] = ABSENT
+    cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
+    entry: AStr = ABSENT
+    speed: Speed | None = ABSENT
+    testedits: Annotated[list[TestEdit], ALT] = ABSENT
+    route: Annotated[Literal["proxy", "subscription"], ALT] = ABSENT
+    speedcheck: ANum = ABSENT
+    retriedWhy: AStr = ABSENT
+    retriedBy: AStr = ABSENT
+    waitSec: ANum = ABSENT
+    wide: Wide | None = ABSENT
+    pr: ANum = ABSENT
+    doneLines: AStrs = ABSENT
+    ran: AStrs = ABSENT
+    checks: Annotated[Literal[True], ALT] = ABSENT
+    split: Split | None = ABSENT
+    grown: Grown | None = ABSENT
+    rollout: list[Rollout] | None = ABSENT
+    plan: Plan | None = ABSENT
+    pick: Pick | None = ABSENT
+    lint: Lint | None = ABSENT
+    stop: Literal["go", "max-reviews", "rebased", "test-fix", "lint-fix", "land", "repeat", "new-p2"] | None = ABSENT
+    flaky: Flaky | None = ABSENT
+    waitFor: Literal["release", "turn", "cap"] | None = ABSENT
+    log: AStr = ABSENT
+    brokeMain: str | None = ABSENT
+    class_: str | None = key("class", ABSENT)
+    waitsOn: str | None = ABSENT
+    resumed: ANum = ABSENT
+    resumedFix: Annotated[bool, ALT] = ABSENT
+    resumeLost: Annotated[bool, ALT] = ABSENT
+    port: Literal[True] | None = ABSENT
+    alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
+    cacheFirst: Annotated[CacheFirst, ALT] = ABSENT
+    misses: Misses | None = ABSENT
+    proofLines: ProofLines | None = ABSENT
+    waits: Annotated[list[Wait], nonempty] = ABSENT
+    before: Literal["review"] | None = ABSENT
+    replaces: list[Replaced] | None = ABSENT
+    slices: Annotated[list[SliceFiles], nonempty] | None = ABSENT
+    handed: Annotated[list[Handed], nonempty] | None = ABSENT
+    tip: Annotated[str, commit] | None = ABSENT
+    done: Literal["main"] | None = ABSENT
+    amend: Amend | None = ABSENT
+    decision: Decision | None = ABSENT
+    skipped: Literal["owner"] | None = ABSENT
+    # The fields of a newer engine's line that this schema does not know (load()), as they were.
+    extra: dict = field(default_factory=dict, metadata={"extra": True})
+
+
+FIELDS = {k: tp for k, tp, *_ in spec(CardRecord)}
+NEED = sorted(k for k, _, req, _ in spec(CardRecord) if req)
+
+
+def card_rules(r):
+    """check.jq's rules that join a line's fields, on a line whose fields are each of their type."""
+    g = r.get
+    step, result, of = g("step"), g("result"), g("of")
+    start_file = step == "start" and of == "file"
+    return all((step == k) == (g(k) is not None) for k in ("split", "amend", "decision", "lint", "grown")) and all((
+        g("wide") is None or (step == "bugproof" and result == "wide"),
+        step != "bugproof" or (result == "skipped" and g("speed") is None) or (result == "wide" and g("speed") is None and g("wide") is not None)
+        or (result in ("ok", "fail") and g("speed") is not None),
+        g("speed") is None or step == "bugproof",
+        step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split"),
+        step != "judge" or (of == "review" and result in ("ok", "failed")),
+        g("port") is None or step == "rebase",
+        g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
+        # A split part shut as done on main lands with done "main", no commit and no product.
+        step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)
+        or (g("done") == "main" and g("sha") == "" and g("product") is None),
+        g("done") is None or step == "landed",
+        g("outside") is None or step == "filed",
+        g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),
+        all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
+        (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
+        "waits" not in r or step != "start",
+        g("brokeMain") is None or step == "test",
+        g("class") is None or step == "blocked",
+        g("waitsOn") is None or step == "blocked",
+        g("before") is None or step == "test" or (step == "start" and of == "test"),
+        g("flaky") is None or step == "pushed",
+        "trust" not in r or step == "review",
+        ("stop" in r) == ("pass" in r or "rounds" in r),
+        g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
+        g("skipped") is None or (step == "test" and result in ("skipped", "fail")),
+        g("proofLines") is None or step == "review",
+        g("split") is None or (result in ("kept", "split") and (g("split")["verdict"] == "split") == (result == "split")),
+        g("amend") is None or result == "ok",
+        g("decision") is None or result == "ok",
+        all(g(k) is None or start_file for k in ("plan", "replaces", "handed")),
+        g("slices") is None or (start_file and isinstance(g("replaces"), list)),
+        g("lint") is None or result in ("pass", "findings", "error"),
+        g("grown") is None or (result in ("kept", "split") and (g("grown")["verdict"] == "split") == (result == "split")),
+    ))
+
+
+def needok(r, k):
+    return conform(FIELDS[k], r.get(k))
+
+
+def good(r):
+    """check.jq's good: the line is one whole record of a known step."""
+    try:
+        return isinstance(r, dict) and set(r) <= set(FIELDS) and all(k in r for k in NEED) \
+            and all(conform(FIELDS[k], v) for k, v in r.items()) and card_rules(r)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return False
+
+
+def why(r):
+    """check.jq's why: the field refused, in the order check.jq tries them: a name it does not know, a required one
+    left out, the first whose removal makes the line pass, a required one not of its type; else the step."""
+    if not isinstance(r, dict):
+        return "(not an object)"
+    ks = sorted(r)
+    return next(itertools.chain((k for k in ks if k not in FIELDS), (k for k in NEED if k not in r),
+                                (k for k in ks if k not in NEED and good({x: v for x, v in r.items() if x != k})),
+                                (k for k in NEED if not needok(r, k))), "step")
+
+
+def kind(r):
+    """check.jq's kind: unknown when only a name this schema does not know refuses the line (a newer engine wrote it:
+    a field, or a step whose line's other required fields pass), else bad."""
+    if not isinstance(r, dict):
+        return "bad"
+    k = {x: v for x, v in r.items() if x in FIELDS}
+    s = k.get("step")
+    return "unknown" if good(k) or (isinstance(s, str) and s not in STEPS and all(needok(k, f) for f in NEED if f != "step")) \
+        else "bad"
+
+
+def check(lines):
+    """Each line check.jq refuses, as (line number from 1, field, kind)."""
+    out = []
+    for n, line in enumerate(lines, 1):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            out.append((n, "(not JSON)", "bad"))
+            continue
+        if not good(r):
+            out.append((n, why(r), kind(r)))
+    return out
+
+
+def refused(r):
+    """Why a card line must not be appended, naming its field; None when it may be (the module's docstring)."""
+    if not isinstance(r, dict):
+        return "not one JSON object"
+    for k in sorted(r):
+        if k not in FIELDS:
+            return f"field {k}: not a field of a card line (misspelled?)"
+        if not conform(FIELDS[k], r[k]):
+            return wrongtype(k, FIELDS[k], r[k])
+    return None
+
+
+def load(r):
+    """The line as a CardRecord (the module's docstring)."""
+    if not isinstance(r, dict):
+        raise SchemaError("(not an object)", "a card line is one JSON object")
+    known = {}
+    for k, tp, req, name in spec(CardRecord):
+        v = r.get(k, ABSENT)
+        if v is not ABSENT and not conform(tp, v) and not (k == "step" and isinstance(v, str)):
+            raise SchemaError(k, wrongtype(k, tp, v))
+        if v is not ABSENT or req:
+            known[name] = v
+    return CardRecord(**known, extra={k: v for k, v in r.items() if k not in FIELDS})

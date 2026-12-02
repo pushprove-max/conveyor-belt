@@ -61,13 +61,19 @@
       | (if $c.result != "" then null elif $last.step == "start" and $last.of != "split" then $last.of elif $c.proof then "proof"
          else {build: "build", review: "review", fix: "fix", tests: "test", landing: "land"}[$c.x.at] // null end) as $kind
       | ($c.x.after // null) as $after
+      # dec: the card's last line is a session's question to the owner (askowner(), lib/decision.sh): it waits for the
+      # answer in the step it had reached (its start line's, else the brief), and no step runs: that step is drawn to
+      # come (todo), never now, nor done from an earlier round of it (a second build after the bug proof). A later line ends it.
+      | ($c.result == "" and $after == null and $last.step == "decision") as $dec
       # wait: landed, not pushed, with push off: no step runs until the owner presses Push landed.
-      | (if $after == "wait" then null elif $after then (if $after | IN("issue", "issuefail") then 15 else 14 end) elif $c.result != "" then null elif $kind then ($t | place($kind))
+      | (if $after == "wait" then null elif $after then (if $after | IN("issue", "issuefail") then 15 else 14 end) elif $c.result != "" then null
+         elif $dec then $t.cur // 4 elif $kind then ($t | place($kind))
          elif $last.step == "picked" or ($last.step == "start" and $last.of == "split") then 2 elif $last.step == "worktree" then 3 else 4 end) as $at
       | ($t.nrev + 1) as $r
       # The fix in progress is the next one of the card, counted like the reviews: over every fix, a fix after failed tests too.
       | ([$log[] | select(.step == "fix")] | length + 1) as $f
       | (if $after == "wait" then "Landed, waiting for Push landed" elif $at == null then "" elif $after then {push: "pushing", pushfail: "push failed; it is tried again", pushheld: "push failed its check; tried again once main moves",issue: "waiting for GitHub to close the issue", issuefail: "GitHub did not close the issue"}[$after]
+         elif $dec then "waiting for your decision"
          elif $kind == null then ["making the worktree", "linking dependencies", "writing the brief"][$at - 2]
          elif $kind == "file" then "filing follow-ups" elif $kind == "rebase" then "rebuilding after a conflict" elif $kind == "land" then "landing" elif $kind == "build" then "building" elif $kind == "proof" then "proof run"
          elif $kind == "fix" and $t.phase != "main" then "fix after failed tests"
@@ -78,7 +84,7 @@
       # The filing is the last step drawn and comes before the landing: it does not make the steps before it skipped.
       # Nor is the rebuild skipped by a landing that has only begun: that landing may yet meet a conflict.
       | ([(if $kind == "file" then null else $at end) // -1, ($t.s | to_entries | map(select(.value.state != "todo" and .key != 16) | .key) | max // -1)] | max | [., 14] | min) as $reached
-      | [range(17) as $i | $t.s[$i] | {name: $names[$i], state: (if $i == $at then (if $label == "fix after failed tests" or ($after | IN("pushfail", "pushheld", "issuefail")) then "failed" else "now" end)
+      | [range(17) as $i | $t.s[$i] | {name: $names[$i], state: (if $i == $at then (if $dec then "todo" elif $label =="fix after failed tests" or ($after | IN("pushfail", "pushheld", "issuefail")) then "failed" else "now" end)
           elif .state == "todo" and $i < $reached and ($i != 12 or $reached > 13) and ($pre and $i >= 6 and $i <= 10 | not) then "skipped" else .state end), sec} + (if $i == 16 and .n != null then {n} else {} end)] as $detail
       # The six steps every card is drawn with: Build (the set-up from the worktree on, then the build; never
       # the time the issue sat queued), Review and Fix (every round, with their count), Test, Land (the rebuild after a
@@ -136,13 +142,13 @@
           elif $l.step == "blocked" then ({worktree: 0, deps: 0, brief: 0}[$l.stop // ""] // .cur // 0) as $i
             | if $l.stop == "yes" then . else .s[$i].sec = (.s[$i].sec // 0) + ($l.took // 0) | .s[$i].state = "failed" end
           else . end | .prev = $l | if $l.step == "fix" then .lk = null else . end)) as $u
-      | (if $after == "wait" then null elif $after then 5 elif $c.result != "" then null elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
+      | (if $after == "wait" then null elif $after then 5 elif $c.result != "" then null elif $dec then $u.cur // 0 elif $kind == null then 0 elif $kind == "fix" and ($u.rc or $u.lg == "review") then $u.cur
          else {build: 0, proof: 0, review: 1, fix: 2, test: 3}[$kind] // 4 end) as $six
       # Push is done once main is pushed and the issue is closed: by GitHub (an issue line that is ok), or found closed
       # (x.shut) after GitHub did not close it, closed by hand; it stays failed only while the issue is open.
       | ($u.s | .[5].state = (if $u.closed or ($u.pushed and ($u.issue == "ok" or $c.issue == 0 or $c.x.shut == true)) then "done"
           elif $u.issue != null and $u.issue != "ok" then "failed" else "todo" end)
-          | if $six == null then . else .[$six].state = (if $after | IN("pushfail", "pushheld", "issuefail") then "failed" else "now" end) end) as $s6
+          | if $six == null then . elif $dec then .[$six].state = "todo" else .[$six].state = (if $after | IN("pushfail", "pushheld", "issuefail") then "failed" else "now" end) end) as $s6
       | ([$six // -1, ($s6 | to_entries | map(select(.value.state != "todo") | .key) | max // -1)] | max) as $top
       # Why the push step failed: the push of main (its error), or GitHub kept the issue open ("GitHub did not close
       # the issue", then what the issue line says).
@@ -242,5 +248,5 @@
                    | with_entries(select(.value != null and .value != "")))]
            + (if $label == "" or $after == "wait" then [] else [{name: $label, sec: null} + (if $after | IN("pushfail", "pushheld", "issuefail")
                # A failed push or close of the issue: when it was last seen (the last line's time) and why, as the push step says.
-               then {state: "failed", at: $last.time, why: $why} | with_entries(select(.value != null and .value != "")) else {state: "now"} end)] end))};
+               then {state: "failed", at: $last.time, why: $why} | with_entries(select(.value != null and .value != "")) elif $dec then {state: "todo"} else {state: "now"} end)] end))};
 

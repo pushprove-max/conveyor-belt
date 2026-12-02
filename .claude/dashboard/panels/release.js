@@ -6,7 +6,7 @@
 // release writes into its release commit, or notes already on main, shown under the step to read, edit and save:
 // parts/release-notes.js; the whole suite on main's head,
 // which says whether its run reran some files and reused the files that passed in an earlier run, or ran the whole
-// suite, the release), the version (the snapshot's next filled in; a version typed is drawn at once, its notes as
+// suite, the release), the version (the snapshot's next filled in, or the /units link's drafted version: linked(); a version typed is drawn at once, its notes as
 // the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the version has
 // notes (its draft in the state folder, or notes on main) and the suite passed on main's head (a full test run that passed there counts), and for a version released
@@ -450,12 +450,37 @@
     return box;
   }
 
-  // The address #release-notes (the /units link) opens the notes of the first project of the list that shows them:
-  // set on each draw of the list and on each row a typed version draws again.
-  function markNotes(ul) {
+  // The /units link, ?notesOf=<project>&notes=<version>#release-notes. At a project's first draw, while that version's
+  // draft is in the state folder (its drafts), the version goes in the field of the project notesOf names (of each
+  // project when notesOf is unset); the other projects keep their next version, and a later draw changes no field.
+  const drawnOnce = new Set(); // repos drawn at least once
+  function linked(ctx, rec) {
+    if (drawnOnce.has(rec.repo)) return;
+    drawnOnce.add(rec.repo);
+    const v = ctx.param('notes'), of = ctx.param('notesOf');
+    if (typed.has(rec.repo) || !v || !VERSION.test(v) || (of && of !== rec.repo)) return;
+    if (Array.isArray(rec.release.drafts) && rec.release.drafts.includes(v)) typed.set(rec.repo, v);
+  }
+  // The id release-notes (the anchor of the /units link) is on the notes of the project ?notesOf= names; with none, of
+  // the first project whose field holds the version ?notes= names, else of the first project of the list that shows
+  // notes. Set on each draw of the list and on each row a typed version draws again.
+  function markNotes(ul, ctx) {
     ul.querySelectorAll('#release-notes').forEach((n) => n.removeAttribute('id'));
-    const notes = ul.querySelector('.release-notes');
+    const of = ctx.param('notesOf'), v = ctx.param('notes'), cards = Array.from(ul.children);
+    const card = of ? cards.find((li) => li.dataset.project === of)
+      : (v && cards.find((li) => typed.get(li.dataset.project) === v && li.querySelector('.release-notes'))) || ul;
+    const notes = card ? card.querySelector('.release-notes') : null;
     if (notes) notes.id = 'release-notes';
+  }
+  // The page scrolls to those notes the first time they are drawn while the address ends #release-notes: the browser
+  // finds no such id as the page loads, before the panel is drawn. It scrolls after the next arrange() (ctx.arranged),
+  // once the panel is cut to its length, also when a page scroll holds that arrange() until the scroll ends. Scrolled
+  // before the cut, notes in a row past the panel's length were left below it, in the panel's own scroll area.
+  let scrolled = false;
+  function scrollToNotes(el, ctx) {
+    if (scrolled || window.location.hash !== '#release-notes' || !el.querySelector('#release-notes')) return;
+    scrolled = true;
+    ctx.arranged(() => { const at = el.querySelector('#release-notes'); if (at && typeof at.scrollIntoView === 'function') at.scrollIntoView({ block: 'start' }); });
   }
 
   function record(rec, ctx, suitesAll) {
@@ -463,6 +488,7 @@
     card.dataset.project = String(rec.repo || '');
     card.dataset.key = `release:${card.dataset.project}`;
     drawnFrom.set(rec.repo, [rec, suitesAll]);
+    linked(ctx, rec);
     const suites = list(suitesAll), run = suites.find((x) => x && x.kind === 'release') || null;
     const full = suites.find((x) => x && x.kind === 'full test' && x.ended === null) || null;
     const green = greenOf(suites, m.head);
@@ -675,7 +701,7 @@
       if (!row) return;
       const list = row.parentNode;
       row.replaceWith(fresh);
-      markNotes(list);
+      markNotes(list, ctx);
       field.focus({ preventScroll: true });
       if (at !== null) field.setSelectionRange(at, at);
     });
@@ -744,6 +770,7 @@
     tab: 'overview',
     order: 12,
     closed: true,
+    anchor: 'release-notes',  // the /units link's #release-notes opens the panel at start (app-tabs.js, anchored())
     projects: 'each',  // a row for each project that releases with Conveyor, whatever Show picks
     rows: 'all',
     isEmpty: (d) => !releasing(d).length,
@@ -752,10 +779,11 @@
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows');
       ul.append(...releasing(d).map((r) => record(r, ctx, r.suites)));
-      markNotes(ul);
+      markNotes(ul, ctx);
       // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
       // otherwise comes anew (its press acts on this draw), with the focus it had.
       ctx.patch(el, [ul]);
+      scrollToNotes(el, ctx);
     },
   });
 })();

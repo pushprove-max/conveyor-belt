@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 . "${BASH_SOURCE[0]%/*}/repeats.sh" || return 1 # repeatfile(), which block() calls
-. "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # claudepurge(), ocpurge() and cardacctdir(), which tidy() calls
+. "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # claudepurge(), ocpurge(), agypurge() and cardacctdir(), which tidy() calls
 # The main checkout's dependencies: a link for each path of the pack's linkFromMain that main has as a folder,
 # its parent folders made first when the worktree has none.
 # A link is not a folder, so an ignore rule with a trailing slash lets `git add -A` stage it: the exclude file (git
@@ -853,8 +853,9 @@ pushended() {
 
 # A card's worktree and the files beside it removed as the card ends, and the transcripts its Claude sessions kept
 # (claudepurge(), on the account its worktree line names), first, while the worktree's real path can still be read,
-# and its OpenCode sessions (ocpurge(): the ids in <worktree>.ocids, deleted best-effort).
-tidy() { local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; git worktree remove --force "$1" 2>/dev/null; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".carried "$1".base "$1".live "$1".live.tmp "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".assumed "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".covered "$1".stabilised "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".first "$1".rerun "$1".rerun.new "$1".keptat "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".ownland "$1".mockup.html; rm -rf "$1".rv "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps; }
+# its OpenCode sessions (ocpurge(): the ids in <worktree>.ocids, deleted best-effort) and its agy conversations
+# (agypurge(): the ids in <worktree>.agyids, cleaned best-effort).
+tidy() { local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".carried "$1".base "$1".live "$1".live.tmp "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".assumed "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".covered "$1".stabilised "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".first "$1".rerun "$1".rerun.new "$1".keptat "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".ownland "$1".mockup.html; rm -rf "$1".rv "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps; }
 # The project's own screenshots of a change that waits for the owner's yes, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names, which the project's own run
 # writes (Conveyor takes none). Each is copied to <kept>/shots named by its content (git hash-object), the first
@@ -1188,9 +1189,9 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # assumed: the `Assumed: ` lines of its replies (assumedkeep(), lib/donewhen.sh), which the retry's review is shown with the kept patch (reviewseen(), lib/card.sh); one not moved stays beside the worktree, as the reason says.
   # out.first, out.first-2 and so on: the output of each earlier try with no price to read (outfirst(), lib/records.sh), which
   # the last try's output (out) wrote over: a build that stalled twice is blocked with no line for outkeep() to keep them by.
-  # events.first and err.first, then -2 and on: a failed review's first attempt's, which its kept folder could not hold then (reviewleft()).
+  # events.first and err.first, then -2 and on: a failed review's first attempt's, which its kept folder could not hold then (reviewleft()). The conversation id of an agy build shut before session1() kept it is kept first (agyidkeep()): once its .out is moved, tidy() (agypurge(), lib/claudelast.sh) cannot read it.
   # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; dwerr: dwwhy(); mockup.html: the copy of the issue's mockup its build and review read (cardmockup(), lib/mockup.sh): a retry that would land with no review is reviewed again when the mockup stored then is another (resumeplan(), lib/card.sh); one not moved is removed below, and the retry is reviewed again.
-  for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,covered,outside,effects,stabilised,assumed,mockup.html,out.first,events.first,err.first} "$3".out.first-* "$3".events.first-* "$3".err.first-*; do
+  agyidkeep "$3" "$3.out"; for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,covered,outside,effects,stabilised,assumed,mockup.html,out.first,events.first,err.first} "$3".out.first-* "$3".events.first-* "$3".err.first-*; do
     [ -e "$f" ] || continue
     if mkdir -p "$k" 2>/dev/null && mv -f "$f" "$k/" 2>/dev/null; then kept=$k; else left=1; fi
   done

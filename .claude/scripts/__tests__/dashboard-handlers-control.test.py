@@ -265,6 +265,23 @@ class Control(unittest.TestCase):
             self.put(flag)
             self.assertNotEqual(self.ctl(act('close', '13')), 200, f'{case}: {self.out!r}')
 
+    # Bug it catches: a card on the belt had no button to end its Test step, stop it or start it over, so the owner ran
+    # skip-tests, shut and retry --fresh on the host. Each button sends the card id alone and reaches its commands in
+    # order; Start over retries no card that its shut did not stop, and a body of another shape runs nothing. Start over
+    # retries a GitHub issue's card by its issue, as retry takes it (retry <card id> refuses that card: it did not
+    # restart), and a card with no GitHub issue (issue 0) by its card id.
+    def test_card_buttons_on_the_belt(self):
+        c, c0 = 'c20261115T120000-sample-12', 'c20261115T120000-sample-0'
+        for action, card, want in (('skip-tests-land', c, f'skip-tests {c} land'), ('skip-tests-fix', c, f'skip-tests {c} fix'), ('stop-card', c, f'shut {c}'),
+                                   ('start-over', c, f'shut {c}\nCONVEYOR_MAIN={HM} retry 12 --fresh'),
+                                   ('start-over', c0, f'shut {c0}\nCONVEYOR_MAIN={HM} retry {c0} --fresh')):
+            self.runs(f'CONVEYOR_MAIN={HM} {want}', act(action, card), f'{action}_{card}_reaches_its_commands')
+        fresh_control()
+        self.put('shut-fails')
+        self.assertEqual((self.ctl(act('start-over', c)) != 200, calls()), (True, f'CONVEYOR_MAIN={HM} shut {c}'), f'start_over_retries_no_card_its_shut_left: {self.out!r}')
+        self.refused([act(a, *v) for a in ('skip-tests-land', 'skip-tests-fix', 'stop-card', 'start-over')
+                      for v in ((), ('12',), (c, c), (c, '--fresh'), ('c1-12;id',), ('-x',), ('c20261115T120000-sample-x',))], 'card_buttons_refuse_another_shape')
+
     def test_declined_and_full_test_and_push(self):
         self.runs(f'CONVEYOR_MAIN={HM} declined build d0123456789ab', act('build', 'd0123456789ab'), 'build_reaches_conveyor_declined_build')
         self.runs(f'CONVEYOR_MAIN={HM} declined dismiss --by Board user max d0123456789ab d00000000000c',

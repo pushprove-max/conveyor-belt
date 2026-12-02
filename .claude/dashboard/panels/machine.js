@@ -36,7 +36,7 @@
       h('span', null, `${p.landedToday} landed today`), h('span', 'num', `${ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)} today${num(p.todayLeftOut) && p.todayLeftOut > 0 ? ` (${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price)` : ''}`));
     li.append(head);
     // Paused or stopped: who did it and how to start it again, in one line.
-    const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason, { spent: p.todayUsd, limit: p.rules ? p.rules.dayusd : null });
+    const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason, { spent: p.todayUsd, estimate: p.todayEstimate, limit: p.rules ? p.rules.dayusd : null });
     if (why) li.append(h('p', 'project-paused', why));
     if (p.reason) li.append(h('p', 'reason', p.reason));
     // Its rules, its two models and its judge, one line each, so the projects compare side by side.

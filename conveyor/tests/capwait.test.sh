@@ -287,6 +287,26 @@ t_capshut() {
   kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return 0
 }
 
+# Bug it catches: the Board's Stop, keep work and Start over (On the belt) showed on every card that had not landed,
+# also on one waiting in its land step for a release run, which shut leaves to land: two presses did nothing. The
+# snapshot's acts (actsnap()) name shut only for a card shut ends (shutends()): c1-7 waits in its land step for room
+# under the cap (shut ends it), c2-8 for a release run (shut leaves it), c3-9 is in its review (shut ends it).
+t_capshutacts() {
+  local p c id n of w
+  setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-01),$(issue 9 2026-01-01)]"
+  command sleep 600 & p=$! # sleep: a stand-in for the cards' processes
+  for c in 'c1-7 7 land cap' 'c2-8 8 land release' 'c3-9 9 review none'; do
+    read -r id n of w <<<"$c"
+    jq -cn --argjson p "$p" --arg s "$(p_started "$p")" --arg c "$id" --argjson n "$n" --arg of "$of" --arg w "$w" \
+      '{card: $c, issue: $n, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}
+       | (. + {step: "worktree", pid: $p, started: $s}), (. + {step: "start", of: $of} + (if $w == "none" then {} else {waitFor: $w} end))' >> "$ST/cards.jsonl"
+  done
+  fx_in '. "$HERE/lib/snapshot.sh" && actsnap'
+  kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+  [ "$(cat "$T/$CASE/run.out")" = '{"c1-7":["shut"],"c2-8":[],"c3-9":["shut"]}' ] \
+    || fail "actsnap, c1-7 waiting in land for the cap, c2-8 for a release run, c3-9 in review: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (R246): halt (control stop) spared every card with a filed line, so a card past its filing that waits in
 # seatwait() for a missing CLI (its live record names the CLI) ran on after the stop; a card with a filed line and no
 # such record is still spared.

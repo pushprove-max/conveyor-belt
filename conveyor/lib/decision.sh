@@ -56,7 +56,9 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   a=$(<"$wt.decided"); rm -f "$wt.decided" "$wt/$ASKFILE"
   o=$(jq -r --arg a "$a" '($a | tonumber? // 0) as $n | select($n >= 1) | .options[$n - 1] | strings' <<<"$q") && [ -n "$o" ] \
     || { askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
-  began "$c" "$2" build
+  # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
+  # this prints, which the build line is written from (dwfields(), lib/donewhen.sh).
+  began "$c" "$2" build >&2
   m=$(jq -c --arg c "$c" --argjson n "$2" --arg r "$REPO" 'del(.ok) + {card: $c, issue: $n, repo: $r, step: "build", time: (now | todate)}' <<<"$4")
   f=$(ASKOK=1 ASKRESUME=$id ASKSEAT=$(jq -c .seat <<<"$s") SPENTMORE=$m session "$wt" "$(jq -r --arg a "$a" --arg o "$o" '"# The owner'"'"'s decision\nYou asked: \(.question)\nThe owner chose option \($a): \($o)\nGo on with the issue on that choice."' <<<"$q")") \
     || { askspent "$wt" "$4"; echo "$f"; return 1; }

@@ -420,8 +420,15 @@
       // An open tip follows its item to where this draw put it.
       if (app.tipAt && app.tipAt.isConnected) placeTip(app.tipAt);
     } finally { app.arranging = false; }
-    if (redo) arrangeSoon();
+    if (redo) { arrangeSoon(); return; }
+    const fns = afterArrange.splice(0);
+    fns.forEach((fn) => { try { fn(); } catch { /* one caller's failure does not stop the others */ } });
   }
+  // arranged(fn): fn runs once, at the end of the next arrange() round that measures nothing again (no redo), when each
+  // panel is cut to its length. While the page scrolls that round waits for the scroll to end (holdArrange), and fn
+  // with it: a frame count does not wait for it.
+  const afterArrange = [];
+  function arranged(fn) { afterArrange.push(fn); }
   // arrange()'s one write pass: each panel's width, cut, place and packed height, from what its read pass measured.
   // Returns true (redo) when a panel is to be measured again (resized) at what this pass drew: a new width, or its foot or
   // grip shown or hidden (a hidden part has no height to read).
@@ -479,7 +486,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { wantOf, setLength, tabOf, partOf, arrangeSoon, idsOf, say, applyLayout, arrange, widthsOf, save, lay,
+    return { wantOf, setLength, tabOf, partOf, arrangeSoon, arranged, idsOf, say, applyLayout, arrange, widthsOf, save, lay,
       flip, change, move, toggle, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, pack, watchPanel };
   });
 })();

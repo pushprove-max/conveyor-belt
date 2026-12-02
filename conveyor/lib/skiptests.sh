@@ -21,16 +21,29 @@ skiptests() { # <card id> <land|fix>
   [ $# = 2 ] && [[ $1 =~ ^c[A-Za-z0-9._-]+$ ]] && [[ $2 =~ ^(land|fix)$ ]] \
     || { echo "usage: conveyor.sh skip-tests <card id> land|fix" >&2; return 2; }
   wt=$CARDS/$1
-  stdb ask card "$1" 2>/dev/null | jq -se 'map(select(.step == "start" or (.step | IN("landed", "closed", "blocked")))) | last
-      | .step == "start" and .of == "test" and (.before // "") == ""' > /dev/null \
-    && pid=$(jq -er 'select(.step == "test") | .pid | numbers' "$wt.live" 2>/dev/null) && kill -0 "$pid" 2>/dev/null \
-    || { echo "conveyor: card $1 is not in its Test step with a test run that runs; nothing changed" >&2; return 4; }
+  pid=$(skiprun "$1") || { echo "conveyor: card $1 is not in its Test step with a test run that runs; nothing changed" >&2; return 4; }
   [ "$2" != fix ] || ownfailed "$wt" \
     || { echo "conveyor: no test file of card $1's run has failed yet, so a fix round would have nothing to fix; nothing changed" >&2; return 4; }
   printf '%s\n' "$2" > "$wt.skiptests" || { rm -f "$wt.skiptests"; echo "conveyor: $wt.skiptests could not be written; nothing changed" >&2; return 1; }
   kill -TERM "$pid" 2>/dev/null || { rm -f "$wt.skiptests"; echo "conveyor: card $1's test run ended before it could be stopped; nothing changed" >&2; return 4; }
   if [ "$2" = land ]; then echo "conveyor: card $1's test run is stopped: its Test step ends as skipped by the owner, and the card goes on to land"
   else echo "conveyor: card $1's test run is stopped: the card goes to a fix round with the failures its run found so far"; fi
+}
+# The pid of the test run of the card's Test step, the run skiptests() stops; fails when there is none (the checks
+# above skiptests()).
+skiprun() { # <card id>
+  local pid
+  stdb ask card "$1" 2>/dev/null | jq -se 'map(select(.step == "start" or (.step | IN("landed", "closed", "blocked")))) | last
+      | .step == "start" and .of == "test" and (.before // "") == ""' > /dev/null \
+    && pid=$(jq -er 'select(.step == "test") | .pid | numbers' "$CARDS/$1.live" 2>/dev/null) && kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+# The modes skiptests() takes for the card now, one a line: land while its Test step's run runs, and fix too once that
+# run has a failure to fix (ownfailed()); none otherwise. The Board shows a Skip tests button for each (skipsnap(),
+# lib/snapshot.sh).
+skipmodes() { # <card id>
+  skiprun "$1" > /dev/null || return 0
+  echo land
+  ! ownfailed "$CARDS/$1" || echo fix
 }
 
 # Read and removed once a card's own run (tests() with no field and no mode) ends: TEST_OWNSKIP is land or fix when the

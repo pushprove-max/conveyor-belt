@@ -47,7 +47,9 @@ found and where.
   Setup does not install it. Sign in once: run `agy` in a terminal. To use a Gemini API key, set `modelProvider` to
   `gemini` in `~/.gemini/antigravity-cli/settings.json` and set `GEMINI_API_KEY`. When `agy` is installed, setup and
   `conveyor.sh doctor` check its sign-in and show the command to run when it has none. A missing sign-in is a
-  warning until a seat runs on antigravity. An `agy` session needs `node`: the card guards run before each of its tool
+  warning until a seat runs on antigravity. While a seat runs on antigravity, `conveyor.sh doctor` also warns about
+  the global MCP servers in `~/.gemini/config/mcp_config.json` that are not disabled, `~/.gemini/config/hooks.json`
+  and `~/.gemini/config/plugins/`: `agy` loads them into each session that Conveyor starts. An `agy` session needs `node`: the card guards run before each of its tool
   calls, from the file `.agents/hooks.json` that Conveyor writes in the folder where the session runs: the card's
   worktree, a copy of main for a test action or a scratch folder for a judge call. A project that tracks its own
   `.agents/hooks.json` cannot run an `agy` session. Neither can a folder whose `.agents` or `.agents/hooks.json` is a
@@ -494,8 +496,9 @@ card, and the cards in flight go on to their end. When no project has a card run
 service once (`systemctl --user restart` on Linux, `launchctl kickstart` on macOS), and each project picks cards
 again. A loop with cards counts until it stops, under its old name, also after you remove its project's record from
 the host file, rename the record, or give its name to a different checkout. A loop with no cards does not hold the
-restart. If cards still run after 120 minutes, the command does not restart the service. It names each project that
-has cards, the projects start new cards again, and the command exits with an error. `conveyor.sh machine-restart
+restart. A release run in progress holds the restart too, also when no card runs, because the restart would stop the
+run. If cards or a release run still run after 120 minutes, the command does not restart the service. It names each
+project that has cards or a release run, the projects start new cards again, and the command exits with an error. `conveyor.sh machine-restart
 --cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
 cannot stop it, and it says so. `conveyor.sh machine-restart --now`
 restarts the service at once: the cards in flight stop, and Conveyor picks them again with their work kept.
@@ -507,8 +510,8 @@ commit, use `install-service`, as above. To move it and stop no card:
 1. Look at `mode` in the host file. If it is `"pause"` already, the owner paused the machine: skip steps 2 and 6, so
    the machine stays paused.
 2. Run `conveyor.sh machine pause`. No project starts a new card.
-3. Run `conveyor.sh machine-restart`. It waits until no project has a card running.
-4. If `machine-restart` fails, because cards still run at its limit or `machine-restart --cancel` stopped the wait,
+3. Run `conveyor.sh machine-restart`. It waits until no project has a card or a release run in progress.
+4. If `machine-restart` fails, because cards or a release run still run at its limit or `machine-restart --cancel` stopped the wait,
    do not run `install-service`. Go to step 6 and try again later.
 5. Move the project to the new commit. When its pack follows `main` or the releases, run `conveyor.sh take wait` in
    its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run

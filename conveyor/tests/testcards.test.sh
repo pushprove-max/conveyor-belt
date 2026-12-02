@@ -140,7 +140,7 @@ t_tctrim() {
   jq -cn '{cards: ([{file: "p.test.sh", title: "Optimize the test file p.test.sh", body: "b", time: "2026-11-01T00:00:00Z", card: null}]
     + [range(1; 204) | {file: "d.test.sh", title: "t", body: "b", time: "2026-11-01T00:00:00Z", card: "c\(.)"}])}' > "$ST/testactions/cards.json"
   fx_in 'append "$(line c1 0 landed ok)" && append "$(line c2 0 blocked blocked "{\"reason\":\"build: it failed\"}")" \
-    && append "$(line c3 0 bugproof ok "{\"speed\":{\"fix\":\"deleted\"}}")" && append "$(line c3 0 landed ok)" \
+    && append "$(line c3 0 bugproof ok "{\"speed\":{\"file\":\"d.test.sh\",\"before\":1,\"after\":null,\"fix\":\"deleted\",\"into\":[]}}")" && append "$(line c3 0 landed ok)" \
     && testcard n.test.sh "Optimize the test file n.test.sh" "Make it cheaper."'
   [ "$RC" = 0 ] || fail "testcard n.test.sh failed: $(cat "$T/$CASE/run.out")"
   [ "$(jq -c '[(.cards | length), .cards[0].file, .cards[1].card, .cards[2].card, .cards[3].card, .cards[-2].card, .cards[-1].file, .cards[-1].card]' "$ST/testactions/cards.json")" = '[204,"p.test.sh","c2","c3","c4","c203","n.test.sh",null]' ] \
@@ -421,12 +421,21 @@ t_nifar() {
 }
 # Bug it catches: a card with `Depends on: conveyor-belt #1993oops` was picked at once, as depref no longer reads
 # `#1993oops` as #1993 and testpick() did not hold a card for a line that is not a list of #N (baddeps), as upnext() does.
+# And: the snapshot gave that held card no rule and no waitsFor, so the Board showed it as ready and named no line that
+# holds it. A card whose only such line names a card id (`Depends on: c...-0`) is not held by it, and gets no rule.
 t_nibaddep() {
-  nisetup foremanissues; local id
+  nisetup foremanissues; local id ok out
   loop card 'Add a Rules row' $'Make it so.\n\nDepends on: conveyor-belt #1993oops' > /dev/null 2>&1 || fail "card with a bad Depends on line failed"
   id=$(jq -r '.cards[0].id' "$(nicards)"); loop control release "$id" > /dev/null || fail "control release $id failed"
   fx_in 'locked testpick "[]"'
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the Foreman order $id (Depends on: conveyor-belt #1993oops): $(cat "$T/$CASE/run.out")"
+  loop card 'Add a Board row' $'Make it too.\n\nDepends on: c20260101T000000-main-0' > /dev/null 2>&1 || fail "card with a card id Depends on line failed"
+  ok=$(jq -r '.cards[1].id' "$(nicards)")
+  out=$(loop snapshot --fresh) || fail "no snapshot"
+  [ "$(jq -r --arg c "$id" '.queue.cards[] | select(.card == $c) | .rule' <<<"$out")" = 'the line "Depends on: conveyor-belt #1993oops", not a list of issues in the form #N' ] \
+    || fail "the snapshot does not name the line that holds the Foreman order $id: $(jq -c .queue.cards <<<"$out")"
+  [ "$(jq -c --arg c "$ok" '.queue.cards[] | select(.card == $c) | [.rule, .waitsFor]' <<<"$out")" = '[null,["c20260101T000000-main-0"]]' ] \
+    || fail "the snapshot gave the card $ok (Depends on: c20260101T000000-main-0) a rule, or lost its wait: $(jq -c .queue.cards <<<"$out")"
 }
 
 # Bug it catches: a run limited to an issue (run --only 7) left the review follow-ups and the split parts of that issue

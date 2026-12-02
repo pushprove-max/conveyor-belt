@@ -193,7 +193,8 @@ t_mergereadmewait() {
 fastcase() { # <answer>, as the judge writes it
   # PYMOD: how fastfit() runs pylib.fastfit (lib/records.sh, which the engine loads first).
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh"; sed -n '/^inconflicts() {/,/^}/p; /^FASTFIT_ASK=/p; /^fastfit() {/,/^}/p' "$SRC/lib/claim.sh")"
-  HERE=$SRC; FASTANSWER=$1; w=$T/$CASE/w
+  # shellcheck disable=SC2034 # CODE: the folder fastfit() runs pylib.fastfit from (lib/paths.sh)
+  HERE=$SRC CODE=$SRC; FASTANSWER=$1; w=$T/$CASE/w
   judgeon() { [ -z "${FASTOFF:-}" ]; }
   judgecall() { : > "$T/$CASE/called"; printf '%s\n' "$3" > "$T/$CASE/asked"; printf '%s\n' "$FASTANSWER" > "$1.judge"; }
   mkdir -p "$w" && git -C "$w" init -q && seq 9 | sed 's/^/l/' > "$w/a.txt" && git -C "$w" add -A && git -C "$w" commit -qm base

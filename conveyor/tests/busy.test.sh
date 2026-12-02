@@ -70,6 +70,64 @@ t_busytree() {
   out=$(busyfn busy_why 999 2>&1 <<<"$tab"); [ $? = 1 ] && grep -q 'no process is 999' <<<"$out" || fail "why of no process: $out"
 }
 
+# Bugs: work --json gave each process its CPU alone, so the Board's top consumers showed no RAM, disk I/O or context:
+# a process's RAM and disk I/O (busy_table's last two columns) were not read, a card's were not the sums of its busy
+# processes' (null when none has one), an open card had no context of its session's last request (its Claude main
+# session's last answer, not a subagent's; the last token count of its Codex session file), a closed card had one, or
+# a line with no such columns failed or read 0; why --json gained the new fields.
+t_busyreadings() {
+  busycards
+  local x=$T/$CASE/codex/sessions/2026/11/17 tab out
+  mkdir -p "$C/c20261117T000003-main-7" "$x"
+  jq -cn --argjson p $$ --arg t "$(p_started $$)" '{card: "c20261117T000003-main-7", issue: 7, step: "worktree", pid: $p, started: $t}' >> "$ST/cards.jsonl"
+  printf '%s\n' '{"type":"system","subtype":"init"}' \
+    '{"type":"assistant","parent_tool_use_id":null,"message":{"usage":{"input_tokens":10,"cache_read_input_tokens":500,"cache_creation_input_tokens":90}}}' \
+    '{"type":"assistant","parent_tool_use_id":null,"message":{"usage":{"input_tokens":10,"cache_read_input_tokens":1000,"cache_creation_input_tokens":90}}}' \
+    '{"type":"assistant","parent_tool_use_id":"toolu_1","message":{"usage":{"input_tokens":9999,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}' \
+    > "$C/c20261117T000001-main-5.out"
+  printf '%s\n' '{"type":"system","subtype":"init"}' \
+    '{"type":"assistant","parent_tool_use_id":null,"message":{"usage":{"input_tokens":1,"cache_read_input_tokens":1,"cache_creation_input_tokens":1}}}' > "$C/c20261117T000002-main-6.out"
+  printf '%s\n' '{"type":"thread.started","thread_id":"t-busy"}' > "$C/c20261117T000003-main-7.events"
+  printf '%s\n' '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":4000,"cached_input_tokens":1000}}}}' \
+    '{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":8000,"cached_input_tokens":6000}}}}' > "$x/rollout-2026-11-17T00-00-00-t-busy.jsonl"
+  tab=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' 200 1 50.0 "$C/c20261117T000001-main-5" 'claude -p' 300.5 1.5 \
+    201 200 25.0 /tmp 'node tool.js' 100 - 202 200 30.0 /tmp 'node idle.js' - - \
+    400 1 80.0 "$C/c20261117T000002-main-6" 'node leftover.js' 50 2 700 1 10.0 "$C/c20261117T000003-main-7" 'codex exec' 20 0 \
+    500 1 60.0 /home 'firefox' 900 4.5; printf '%s\t%s\t%s\t%s\t%s\n' 501 1 20.0 / 'node old.js')
+  out=$(CODEX_HOME=$T/$CASE/codex busyfn busy_work --json <<<"$tab") || fail "work failed: $out"
+  [ "$(jq -c '[.groups[] | [.card[-1:], .ramMB, .ioMBps, .context, [.processes[] | [.pid, .ramMB, .ioMBps]]]], [.other[] | [.pid, .ramMB, .ioMBps]]' <<<"$out")" \
+    = '[["5",400.5,1.5,{"tokens":1100,"cacheHitPct":90.9},[[200,300.5,1.5],[202,null,null],[201,100,null]]],["6",50,2,null,[[400,50,2]]],["7",20,0,{"tokens":8000,"cacheHitPct":75},[[700,20,0]]]]
+[[500,900,4.5],[501,null,null]]' ] || fail "work --json of the table with RAM and disk I/O columns: the groups' sums, the processes' and the cards' context are wrong: $out"
+  out=$(busyfn busy_why 200 --json <<<"$tab")
+  jq -e '.[0] | has("ramMB") or has("ioMBps") or has("context") | not' <<<"$out" > /dev/null || fail "why --json of process 200 gained a field of work's: $out"
+}
+
+# Bugs: busy_table gave a process a RAM or disk I/O it did not read (0.0 for every process), of another process or in
+# other units; its CPU counted the time of the disk I/O scans too, though it is divided by the look alone, so a busy
+# loop read over 100% of one core while /proc was slow to scan. A real run on Linux (macOS reads no disk I/O of a
+# process): only the kernel's own /proc files show the form busy_table reads; slowio's grep, which reads the I/O
+# counters, is a stand-in that takes 0.3 s and gives the busy loop 2 MB more written in the second scan than the first.
+t_busykernel() {
+  [ -r /proc/self/stat ] || return 0
+  setup '[]'
+  local p n=$T/$CASE/io out rss cpu ram io
+  ( while :; do :; done ) & p=$! # a busy loop of one core, never waited on; killed below
+  slowio() { # <seconds>
+    grep() { local w=1048576; [ -e "$n" ] && w=3145728; : > "$n"
+      sleep 0.3 # sleep: a slow /proc scan, which the CPU look must not count
+      printf '/proc/%s/io:read_bytes: 1048576\n/proc/%s/io:write_bytes: %s\n' "$p" "$p" "$w"; }
+    busy_table "$1"
+  }
+  out=$(busyfn slowio 0.2 | awk -F'\t' -v p="$p" '$1 == p { print $3, $6, $7 }')
+  rss=$(awk '/^VmRSS:/ { printf "%.1f", $2 / 1024 }' "/proc/$p/status")
+  kill "$p" 2>/dev/null
+  read -r cpu ram io <<<"$out"
+  awk -v c="$cpu" 'BEGIN { exit !(c ~ /^[0-9]+\.[0-9]$/ && c < 150) }' || fail "busy_table 0.2 gave the busy loop (pid $p) a CPU of '$cpu': the 0.6 s of slow I/O scans were counted in a look of 0.2 s (want under 150%): $out"
+  awk -v m="$ram" -v r="$rss" 'BEGIN { d = m - r; exit !(m ~ /^[0-9]+\.[0-9]$/ && m > 0 && d < 0.5 && d > -0.5) }' \
+    || fail "busy_table 0.2 gave the busy loop (pid $p) a RAM of '$ram' MB, not its VmRSS of $rss MB: $out"
+  [ "$io" = 10.0 ] || fail "busy_table 0.2 gave the busy loop (pid $p) a disk I/O of '$io' MB/s, not its 2 MB written over 0.2 s (10.0): $out"
+}
+
 # Bug: the card's own engine process (card(), which works in the project's main folder, not the worktree) and what it
 # starts there were given to no card, as ownership read only working folders; its worktree record names its pid. A pid
 # a closed card's record names, or one that started at another time (a reused pid), owns nothing.

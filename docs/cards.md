@@ -89,7 +89,9 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   releases it, and the loop picks it in its turn.
 - **Depends on**: a line `Depends on: <card id>` in the text of the card holds it until the card of that id lands or is
   already done on main. A line `Depends on: #<issue>` holds it as it holds an issue: until that issue is closed or its
-  card has landed.
+  card has landed. A `Depends on:` line that is not one card id and not a list of issues in the form #N
+  (`Depends on: repo #12oops`) holds the card until you correct it. The card is not shown as ready, and its rule names
+  the line.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
 - **On a block**: Conveyor tries the card again one time, with its work kept. If it blocks again, it stays in Needs
@@ -135,7 +137,9 @@ sentence can wrap onto the next line and stays one sentence. A blank line, a lis
 a code fence, a rule or a line that starts with a label such as `Guards:` or `**Guards:**` starts a new one. The
 line under a heading also starts a new one. Bold text that goes on past its colon, such as `**Security: Check
 failed**`, is no label, so it stays in the sentence above. Inside a code fence, no line is a heading, a label or a
-list item, so the lines in the fence stay one text. A line that starts with
+list item, so the lines in the fence stay one text. When the fence has a blank line, Conveyor reads the
+fence text two ways: as one text, and as one text for each part between blank lines. A risk in the fence counts only
+when both ways name it, so a `not` before the blank line still keeps the issue held. A line that starts with
 emphasis, such as `*when security checks run*.`, does not. A quote or a code span can wrap onto the next line, also
 before a label, but it stops at a blank line, a list item, a heading, a line that starts with `>`, a table row, a code fence or a rule. In a quote or a
 code span, only a risk word counts, and none counts when the quote says no to it, as in `"No data loss"`. No other word or mark
@@ -146,11 +150,19 @@ cause data loss.`, `The new worker won't because retrying can cause data loss.` 
 backup unless the primary copy is at risk of data loss.` name a risk. The denial does not stop in four cases. A `not`
 or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
 option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
-denial: `This change does not touch the cache even while security checks run.` names no risk. A `because` part that a
-`but because` follows, with no comma after it, is the reason that the sentence denies: `This job does not run because
-a security check passes but because the timer expires.` names no risk. A `but because` with a comma after it starts a
-new claim, so `This fix does not retry failed writes because retrying can cause data loss, but because the timer is
-shared, it leaves the schedule alone.` names a risk. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
+denial: `This change does not touch the cache even while security checks run.` names no risk. It does not when the
+`while` part names the risk as a harm: something causes, leads to or results in the risk, or the risk occurs,
+happens, recurs, arises, persists, exists or is possible or likely. So `The old worker does not lock the cache even
+while data loss during concurrent writes is possible.` names one, and `This change does not touch the cache even
+while security is being checked.` does not. A `because` part that a
+`but because` follows is the reason that the sentence denies, with or without commas: `This job does not run because a
+security check passes, but because the timer expires, as designed.` names no risk. The `but because` starts a new claim
+only when a clause with its own subject follows its reason: a comma and `it`, `they`, `we`, `he`, `she`, `I` or `you`,
+or such a word right after a short reason such as `it must`. So `This fix does not retry failed writes because
+retrying can cause data loss but because the timer is shared, it leaves the schedule alone.` and `This fix does not
+retry failed writes because retrying can cause data loss, but because it must it still logs failures.` name a risk. A
+clause in any other form, such as `but because the timer is shared, the job waits`, keeps the first reason denied: add
+a `Benefit approved:` line to release such an issue. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
 `This cache fix does not change the rule that keeps writes although the security check fails.` names no risk. A
 `because` after such a part still stops the denial: `This fix does not retry writes that
 fail because retrying can cause data loss.` names a risk. So a `because` inside a quote does not stop it: `This cache fix
@@ -226,11 +238,11 @@ A retried card gets a new copy. The copy goes when the card ends. With no mockup
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
-A Claude or OpenCode build session that makes no progress, or that the model API refuses, continues once in the same session
-(`claude --resume`, `opencode run --session`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
+A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
+(`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
 session that stops before it names its id, or before its first answer, starts again as a new session with the whole
-brief. When OpenCode cannot find the session, the build runs one more time as a new session, and its line also shows
+brief. When OpenCode or `agy` cannot find the session, the build runs one more time as a new session, and its line also shows
 `resumeLost: true`. A build step resumes once at most. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
@@ -617,6 +629,11 @@ model, the same time limit and a context under the same limit. When Codex cannot
 turn, the fix runs one more time as a new session, and its line shows `resumeLost: true`. A Codex build session that
 stops making progress, or that the model API refuses after its first answer, also continues its session once, as a
 Claude build does. The file that Codex keeps for the card's last session stays until the card ends.
+
+An Antigravity fix session does the same with the card's last `agy` conversation (`agy --conversation <id>`), in the
+same cases: the same model, the same time limit and a context under the same limit. The context is the one of the
+last step of that conversation that reports its token use. When `agy` gives no result, or only an error with no turns, the fix runs one more time
+as a new session, and its line shows `resumeLost: true`.
 
 The line of a Claude build, fix or rebase in the card's steps shows `misses`: the requests of its sessions that wrote
 its prompt to the cache again, by cause, each with a count (`n`) and the tokens written again (`tokens`). The cause is

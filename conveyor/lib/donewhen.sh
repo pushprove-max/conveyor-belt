@@ -122,6 +122,7 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() reads a LIMIT CONFLICT finding through
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
+. "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 DONEWHEN="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
     | [range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | (if $atend then last else first end) as $i
     | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
@@ -177,8 +178,9 @@ addedmarks() { # <worktree>
 # conveyor/conveyor.sh it removes, renames or adds, a pack setting whose `"<name>": {` property of
 # conveyor/schema/pack.schema.json it removes, renames or adds, and a control rule key `rules.<key>` its removed lines
 # name and its added lines do not. A removed setting whose key another property of the index's schema still has (the
-# `on` of each rule) is removed by the dotted name of each property with that key the change takes away
-# (test.rules.on, setgone()), and not removed when it takes none away. A removed function the index still defines, a
+# `on` of each rule; a key both removed and added too) is removed by the dotted name of each property with that key the
+# change takes away (test.rules.on, setgone(), lib/setgone.sh), and not removed when it takes none away; a field of a
+# list's item (test.rules.list.on) is found in the pages by its key too (setnamed()). A removed function the index still defines, a
 # removed command another `cmd <name>` line of the index's conveyor/conveyor.sh still dispatches (one usage line of three),
 # and a removed rule key that a file of the index other than a Markdown page still names (as `rules["<key>"]`, or
 # where the rule is set), is not removed. The pages are README.md, */README.md and docs/**/*.md of the index, so a
@@ -190,7 +192,7 @@ addedmarks() { # <worktree>
 # A name match can be a false hit (a page that names an old name on purpose, a common word), so a hit never blocks:
 # precheck lists it, and checked() gives it one fix session. Fails when git cannot read the change.
 docdrift() { # <worktree> [<reply file>]
-  local r names pages=() changed p q how k n ns hits=() kept=''
+  local r names pages=() changed p q how k n ns item hits=() kept=''
   names=$(git -C "$1" diff --cached --no-renames --no-color -U0) || return 1
   names=$(awk '
     /^diff --git / { f = ""; inh = 0; next }
@@ -210,6 +212,8 @@ docdrift() { # <worktree> [<reply file>]
       for (x in ad) if (!(x in rm)) hnew[kind[x], ad[x]] = 1
       for (x in kind) { k = kind[x]; n = name[x]
         if ((k, n) in rm && !((k, n) in ad)) print (((k, rm[k, n]) in hnew) ? "renamed" : "removed") "\t" k "\t" n
+        # A setting key both removed and added (test.rules.on taken away, the per-rule on edited) is checked too.
+        else if (k == "s" && (k, n) in rm) print "removed\t" k "\t" n
         else if (k != "f" && (k, n) in ad && !((k, n) in rm)) print "added\t" k "\t" n }
       for (n in rr) if (!(n in ra)) print "removed\tr\t" n
     }' <<<"$names" | sort -u)
@@ -233,12 +237,13 @@ docdrift() { # <worktree> [<reply file>]
     esac
     [ $r = 1 ] || { [ $r = 0 ] && continue; return 1; }
     for n in "${ns[@]}"; do
+      item=false; [[ $n != *$'\t'* ]] || { item=${n#*$'\t'}; n=${n%%$'\t'*}; }
       if [ "$how" = added ]; then
         [ ${#pages[@]} != 0 ] && (cd "$1" && grep -qwF -- "$n" "${pages[@]}") || hits+=("$n"$'\t'"$n: no page names it")
       elif [ ${#pages[@]} != 0 ]; then
         while IFS= read -r p; do q=${p#*:}; p=${p%%:*}; ! grep -qxF -- "$p" <<<"$changed" || continue
           p=$p:${q%%:*}; hits+=("$p"$'\t'"$p: names $n, which this change $how")
-        done < <(cd "$1" && grep -HnwF -- "$n" "${pages[@]}")
+        done < <(if [ "$item" = true ]; then setnamed "$1" "$n" "${pages[@]}"; else cd "$1" && grep -HnwF -- "$n" "${pages[@]}"; fi)
       fi
     done
   done <<<"$names"
@@ -249,15 +254,6 @@ docdrift() { # <worktree> [<reply file>]
     n=$((n + 1))
   done
   [ $n = 0 ] || echo "and $n more"
-}
-# The dotted names (test.rules.on: the `properties` and `items` steps left out) of the properties keyed <key> that
-# HEAD's conveyor/schema/pack.schema.json has and the index's (the one in use) has not, one a line. Fails when git
-# cannot read either file or either is not JSON.
-setgone() { # <worktree> <key>
-  local a b q='[paths(objects) | select(length > 1 and .[-1] == $k and .[-2] == "properties") | map(tostring | select(. != "properties" and . != "items")) | join(".")]'
-  a=$(git -C "$1" show HEAD:conveyor/schema/pack.schema.json) && a=$(jq -c --arg k "$2" "$q" <<<"$a") || return 1
-  b=$(git -C "$1" show :conveyor/schema/pack.schema.json) && b=$(jq -c --arg k "$2" "$q" <<<"$b") || return 1
-  jq -rn --argjson a "$a" --argjson b "$b" '$a - $b | unique[]'
 }
 # The `Assumed: ` lines of a session's reply (card-core.md's rule for an unclear issue), kept for the review in
 # <worktree>.assumed (reviewseen(), lib/card.sh), after the session (session(), lib/session.sh): each session adds the
@@ -299,7 +295,8 @@ donewhen() { # <worktree> <issue json>
   git -C "$1" add -A 2>/dev/null && ! git -C "$1" diff --cached --quiet 2>/dev/null || return 0
   m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
-  k=$(jq -c --rawfile r <(jq -Rrjn '[inputs | fromjson? // empty | objects | if .type == "result" then .result elif .event == "result" then .result.response? else empty end | strings] | last // ""' "$1.out" 2>/dev/null) \
+  # The reply is read as lastreply() reads it for the fix session (a Claude result, a Codex agent_message, OpenCode text).
+  k=$(jq -c --rawfile r <(lastreply "$1.out" whole) \
     --argjson m "$m" --arg wt "$1" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
   [ -n "$k" ] || return 0
   while IFS=$'\t' read -r n p; do
@@ -375,7 +372,7 @@ exdetail() { # <card>
 revdetail() { # <card>
   # judged($rv; $i): the judge record of review $i, or of the review it reuses (reused: that one's time, reusable(),
   # lib/review.sh; a reuse of a reuse is followed back), as a reused review runs no judge and its line has none.
-  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$HERE/jq/rows.jq")"'
+  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$CODE/jq/rows.jq")"'
     def judged($rv; $i): $rv[$i] as $x | if ($x.judge | type) == "object" then $x.judge
       elif ($x.reused | type) == "string" then ([range($i) | select($rv[.].time == $x.reused)] | last) as $k
         | if $k == null then null else judged($rv; $k) end

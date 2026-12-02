@@ -88,3 +88,33 @@ free: {"until":"2099-01-01T00:00:00Z"}{"until":"2099-01-01T00:00:00Z"} 1
 free: {"until":"2020-01-01T00:00:00Z"} 0
 free: missing 0' ] || fail "ghwait on odd \$ST/ghlimit files (each refused and named, a time passed and no file free with no word): $(cat "$T/$CASE/run.out")"
 }
+
+# The loop's turn while $ST/ghlimit holds a reset time to come and GitHub still refuses `gh issue list` (the stub's
+# $STUB/ratelimit), called whole (turnask(), lib/run.sh) with no card running, as a `run` at its first turn. Bug it
+# catches: the turn asked GitHub anyway, the refused read set asking=failed, and turnpick() exited the `run` (no card
+# running, no serve) before the reset, where it should wait and pick again; a `serve` asked GitHub at every turn of the
+# wait. A time passed, a file ghwait() refuses ({}) or none holds nothing back: the turn asks, and once GitHub answers,
+# it picks.
+t_ghlimitturn() {
+  setup "[$(issue 5 2026-11-01T00:00:00Z P2)]"
+  echo "$((EPOCHSECONDS + 1800))" > "$STUB/ratelimit"
+  fx_in 'set +e
+    declare -A shuts=() mine=() took=()
+    tturn() { # <ghlimit file content, or none>
+      rm -f "$GHLIMIT"; [ "$1" = none ] || printf "%s\n" "$1" > "$GHLIMIT"
+      cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old="" due="" nopack="" nocli="" mhold="" bhold="" guard="" waits="" issues="" serve="" pusher="" prober="" nudged="" ctl=$(ctl)
+      turnask > /dev/null 2>&1
+      echo "asking=$asking waits=$waits $(runends && echo ends || echo stays)"
+    }
+    tturn "{\"until\": \"$(jq -nr --argjson t "$((EPOCHSECONDS + 1800))" "\$t | todate")\"}"
+    tturn "{\"until\": \"2020-01-01T00:00:00Z\"}"
+    tturn "{}"
+    tturn none
+    rm -f "$STUB/ratelimit"; tturn none'
+  [ "$(cat "$T/$CASE/run.out")" = 'asking= waits=1 stays
+asking=failed waits= ends
+asking=failed waits= ends
+asking=failed waits= ends
+asking=1 waits= ends' ] || fail "turnask with \$ST/ghlimit until a time to come, one passed, {} and none (the stub refusing gh issue list, then not): not a wait that keeps the run, then asks again:
+$(cat "$T/$CASE/run.out")"
+}

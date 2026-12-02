@@ -61,7 +61,7 @@ reltests() { # <version> <commit> <file>
 # cannot be run.
 reltested() { # <version> <commit> <file> [<raw> <issues> <commit hashes> <last tag>]
   local v=$1 c=$2 out rc r=0 why t=''; shift 2
-  while "$HERE/tools/notes-check.sh" "$1" > /dev/null 2>&1; do
+  while "$CODE/tools/notes-check.sh" "$1" > /dev/null 2>&1; do
     out=$(reltests "$v" "$c" "$1"); rc=$?
     [ $rc != 0 ] || break
     [ $rc = 1 ] || { echo "the draft could not be tested: $out"; return 1; }

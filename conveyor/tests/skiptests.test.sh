@@ -160,6 +160,35 @@ t_skiptestsfixfirst() {
   done
 }
 
+# Bug it catches: the Board's Skip tests buttons (On the belt) followed the card's step and its run's live count of
+# failed cases, not what skip-tests takes. Land showed on a card that waits for a test slot or runs its tests before
+# its first review, and fix showed there too. Fix went away in the run again after a failed first try, and never came
+# for a file past its own time limit. skipmodes() gives the modes from skiptests()'s own checks, and the snapshot's
+# belt card carries them (acts). Card c7, in its Test step, in each of those states.
+t_skiptestsmodes() {
+  local p
+  ckpt after_build
+  fx_in 'record c7 7 start ok "{\"of\":\"test\"}"'
+  # The run's output and log as tests() makes them, a.test.sh begun and not ended.
+  mkdir -p "$FXWT.testlog" && : > "$FXWT.test" && echo '== a.test.sh' > "$FXWT.testlog/files" || fail "the output and log folder of c7's run could not be made"
+  modes() { fx_in 'skipmodes c7 | paste -sd, -'; [ "$(cat "$T/$CASE/run.out")" = "$1" ] || { kill "$p" 2>/dev/null; fail "skipmodes of c7 $2: '$(cat "$T/$CASE/run.out")', not '$1'"; }; }
+  jq -cn '{step: "test", at: (now | todate)}' > "$FXWT.live"
+  p=''; modes '' 'waiting for a test slot (a live record with no pid)'
+  sleep 100 & p=$! # sleep: a stand-in for the test run the live record names, killed below
+  jq -cn --argjson p "$p" '{step: "test", at: (now | todate), pid: $p}' > "$FXWT.live"
+  modes land 'in its run with no failure yet'
+  echo '{"exit":1,"failures":{"of":1,"files":[{"file":"a.test.sh","cases":[]}],"timeout":null}}' > "$FXWT.first"
+  modes land,fix 'in the run again after a failed first try'
+  # No shut: the checkpoint's worktree line names no process of c7's, and shut leaves such a card as it is.
+  [ "$(loop snapshot --fresh | jq -c '.belt[] | select(.card == "c7") | .acts')" = '["land","fix"]' ] \
+    || { kill "$p"; fail "the snapshot's belt card c7 has not acts [\"land\",\"fix\"]: $(loop snapshot --fresh | jq -c '.belt[] | select(.card == "c7")')"; }
+  rm -f "$FXWT.first"; printf '%s\n' '== a.test.sh' '-- timeout a.test.sh' > "$FXWT.testlog/files"
+  modes land,fix 'with a file past its own time limit'
+  fx_in 'record c7 7 start ok "{\"of\":\"test\",\"before\":\"review\"}"'
+  modes '' 'in its run before its first review'
+  kill "$p"; wait "$p" 2>/dev/null || : # its exit is the TERM's
+}
+
 # Bug it catches: skip-tests land on the run of a card that waits at its claim, with batches on, was taken as a failed
 # run. The card went to a fix round, or ran its tests again at the next look. Its run ends on land: its test line is
 # skipped by the owner, the land holds for its change (<worktree>.ownland), and the next looks of its wait run no test.

@@ -84,6 +84,14 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   loop that waits for a file or for a command with only a pause (`until [ -e <file> ]; do sleep 0.1; done`,
   `while [ -e <file> ]; do sleep 0.1; done`, `until mkdir <lock>; do sleep 0.1; done`) has no ceiling and is a
   finding.
+- ty is the type check of the engine's Python modules: the pack's `lint` field runs `ty check` on each `.py` file that git
+  tracks under `conveyor/pylib/`, named one by one, so an ignore file or ty's own excludes cannot skip one. It runs when a
+  card changes a `.py` file under `conveyor/pylib/` (a deleted one too) or `ty.toml`, and a card that changes none of
+  them runs no ty. Its config, `ty.toml`, keeps ty's default rules, makes a warning a finding too, and resolves
+  `pylib` from `conveyor/`, as `conveyor/unit/unit.sh` does. ty is a tool of the build machine (`uv tool install ty`),
+  not a dependency of the engine: `conveyor/pylib/` uses Python's standard library alone. With no ty on `PATH`, the
+  command is skipped as `missing ty`. A change to `ty.toml` is lint policy. `bash .conveyor/lint-ty.test.sh` tests the
+  command.
 
 - An engine test that needs a `claude`, `codex`, `opencode` or `gh` uses the shared stub in `conveyor/tests/stubs/`
   (`conveyor/tests/lib.sh` puts it on `PATH`), set by files in `$STUB`, and does not write its own: the stub answers

@@ -72,7 +72,7 @@ t_follow() {
     record c7-7 7 picked ok; record c8-8 8 picked ok; jq -n --argjson p $$ --arg c "$B" --arg d "$D/conveyor" "{pid: \$p, commit: \$c, checkout: \$d}" > "$SAYS"
     issue="{\"number\":7,\"title\":\"seven\",\"body\":\"\"}" hdr=h rules=r vrule=on; ( c9() { ctlcheck <<<"{\"cap\":9}" >/dev/null && echo "c7-7 takes cap 9 $1"; }; c9 before; began c7-7 7 review; c9 after )
     echo "c7-7 on $(cardcode c7-7 "$A"), c8-8 on $(cardcode c8-8 "$A")"
-    nojobs; BASH=$STUB/newloop; run "" serve' 2>&1)
+    RESTARTGAP=0; nojobs; BASH=$STUB/newloop; run "" serve' 2>&1) # RESTARTGAP: a loop just started restarts at once (the wait of RESTARTGAP: t_followgap)
   ! grep -q '^stale on\|^run stale on\|^no merge' <<<"$out" && grep -qx "serve stale on $B" <<<"$out" \
     || fail "a serve from the checkout did not see its new commit alone, or a run from it did: $out"
   grep -qxF "conveyor: card c7-7: Conveyor took commit $B; the card goes on with the new code from its review step, and no passed step runs again" <<<"$out" \
@@ -91,7 +91,7 @@ t_followexec() {
     servefollowsetup; git -C "$D" reset -q --hard "$A" || fail "the checkout was not put back on $A"
     tune '.tunables.idle = 1 | .tunables.poll = 1'; rm -f "$S/loop.json"
     mkdir -p "$ST/testactions/mutations" && git -C "$R" rev-parse HEAD > "$ST/testactions/mutations/idle" # the idle mutation check has nothing to do (mutate.test.sh)
-    ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+    ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_RESTARTGAP=0 # a loop just started restarts at once (the wait of RESTARTGAP: t_followgap)
       exec bash "$D/conveyor/conveyor.sh" serve > "$STUB/serve.out" 2>&1 ) & pid=$!
     on() { wait_until "[ \"\$(jq -r '\"\\(.pid) \\(.commit)\"' '$S/loop.json' 2>/dev/null)\" = '$pid $1' ]" "cat '$S/loop.json' '$STUB/serve.out'"; } # <commit>
     copies() { local f n m=''; for _ in 1 2 3 4 5; do n=0; for f in /proc/$pid/fd/*; do [ ! "$f" -ef "$STUB/serve.out" ] || n=$((n + 1)); done; [ -n "$m" ] && [ "$m" -le $n ] || m=$n; sleep 0.1; done; echo "$m"; } # sleep: samples the fd count over half a second, as a re-exec settles; nothing to wait for
@@ -147,7 +147,7 @@ t_followlight() {
     checkoutcommit "echo x >> shim.sh"; stale && echo "stale on shim.sh"; git -C "$D" reset -q --hard HEAD~1
     checkoutcommit "echo \"# x\" >> conveyor/lib/run.sh"
     stale && echo "stale on heavy"; fresh echo "picks after heavy"
-    nojobs; BASH=$STUB/newloop; run "" serve' 2>&1)
+    RESTARTGAP=0; nojobs; BASH=$STUB/newloop; run "" serve' 2>&1) # RESTARTGAP: a loop just started restarts at once (the wait of RESTARTGAP: t_followgap)
   L=$(git -C "$D" rev-parse HEAD~2); L2=$(git -C "$D" rev-parse HEAD~1)
   grep -qxF "conveyor: Conveyor commit $L changes no engine code; the loop goes on without a restart" <<<"$out" \
     && grep -qx "picks #9 on $L" <<<"$out" && ! grep -q '^stale on light' <<<"$out" \

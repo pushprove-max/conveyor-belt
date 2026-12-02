@@ -56,7 +56,7 @@ check() {
 # The lines of a copy of the card records that the check refuses, dropped from it; given bad, only those of that kind.
 dropbad() { # <copy> [bad]
   local bad
-  bad=$(jq -Rrn -f "$HERE/jq/check.jq" < "$1") || return 1
+  bad=$(jq -Rrn -f "$CODE/jq/check.jq" < "$1") || return 1
   [ -z "$bad" ] || { awk -F'\t' -v k="${2:-}" 'NR == FNR { if (k == "" || $3 == k) b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") "$1" > "$1.kept" && mv -f "$1.kept" "$1"; }
 }
 # Under the records' lock: every line of the card records the check refuses as bad (not one it refuses only for a
@@ -65,7 +65,7 @@ dropbad() { # <copy> [bad]
 # without it (as moveout() rewrites them, under the lock on $STATE.checked.lock). Each is named on stderr.
 quarantine() {
   local bad
-  stdb ask -o "$STATE.qall" lines cards && bad=$(jq -Rrn -f "$HERE/jq/check.jq" < "$STATE.qall") && bad=$(awk -F'\t' '$3 == "bad" { print $1 "\t" $2 }' <<<"$bad") \
+  stdb ask -o "$STATE.qall" lines cards && bad=$(jq -Rrn -f "$CODE/jq/check.jq" < "$STATE.qall") && bad=$(awk -F'\t' '$3 == "bad" { print $1 "\t" $2 }' <<<"$bad") \
     || { rm -f "$STATE.qall"; echo "conveyor: cannot read the card records to set a bad line aside; nothing changed" >&2; return 1; }
   [ -n "$bad" ] || { rm -f "$STATE.qall"; return 0; }
   awk -F'\t' 'NR == FNR { b[$1] = $2; next } FNR in b { print FNR "\t" b[FNR] "\t" $0 }' <(printf '%s\n' "$bad") "$STATE.qall" \
@@ -100,7 +100,7 @@ putback() {
 # that left go to jq on its input, not as arguments: the ended list only grows, and an argument has a size limit.
 qsplit() {
   local bad gone
-  bad=$(jq -r .record "$QUARANTINE" | jq -Rrn -f "$HERE/jq/check.jq" | cut -f1 | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)') \
+  bad=$(jq -r .record "$QUARANTINE" | jq -Rrn -f "$CODE/jq/check.jq" | cut -f1 | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)') \
     && gone=$({ stdb ask lines retried && { [ ! -e "$ENDED" ] || cat -- "$ENDED"; }; } | jq -Rnc '[inputs | fromjson? | .card? | strings | {key: ., value: true}] | from_entries') \
     && { printf '%s\n%s\n' "$bad" "$gone" && cat -- "$QUARANTINE"; } | jq -nr 'input as $bad | input as $gone | [inputs] | to_entries[]
       | (if (.key + 1) | IN($bad[]) then "keep" elif $gone[.value.record | fromjson | .card] then "moved" else "back" end) + "\t" + (.value | tojson)'
@@ -154,7 +154,7 @@ checkpart() (
   n=0; l=0; sum=''; u=0; un=null; ul=''; lines=0; r=''; g=${READG:-}; size=${g#* }; g=${g% *}; cf=$STATE.checked
   if [[ $g == g* && $size =~ ^[0-9]+$ ]]; then cf=$STATE.copy.checked; else g=''; size=$(($(wc -c < "$READ"))) || exit 1; fi
   { read -r n l sum < "$cf"; } 2>/dev/null
-  ck=$(cksum < "$HERE/jq/check.jq") || exit 1
+  ck=$(cksum < "$CODE/jq/check.jq") || exit 1
   m=$(checkedunknown "$cf" "$ck")
   [[ "$n,$l" =~ ^[0-9]+,[0-9]+$ ]] && [ -n "$m" ] && [ "$n" -le "$size" ] \
     && if [ -n "$g" ]; then [ "$sum" = "$g" ]; else [ "$(head -c "$n" "$READ" | cksum)" = "$sum" ]; fi || { n=0; l=0; m=''; r=1; }
@@ -171,7 +171,7 @@ checkpart() (
   lines=$(new | wc -l)
   size=$((n + $(new | head -n "$lines" | wc -c)))
   [ "$size" -gt "$n" ] || { [ -z "$r" ] || save; exit $((u ? 4 : 0)); }
-  bad=$(new | jq -Rrn -f "$HERE/jq/check.jq") || exit 1
+  bad=$(new | jq -Rrn -f "$CODE/jq/check.jq") || exit 1
   awk -F'\t' 'NF && $3 != "unknown" { exit 1 }' <<<"$bad" || exit 3
   if [ -n "$bad" ]; then
     u=$((u + $(grep -c . <<<"$bad")))
@@ -187,7 +187,7 @@ checkpart() (
 unknownrecs() {
   local a=$STATE.checked b=$STATE.copy.checked m ck
   [ ! "$b" -nt "$a" ] || { a=$b; b=$STATE.checked; }
-  ck=$(cksum < "$HERE/jq/check.jq") && { m=$(checkedunknown "$a" "$ck") || m=$(checkedunknown "$b" "$ck"); } && [ "${m%% *}" -gt 0 ] || { echo null; return 0; }
+  ck=$(cksum < "$CODE/jq/check.jq") && { m=$(checkedunknown "$a" "$ck") || m=$(checkedunknown "$b" "$ck"); } && [ "${m%% *}" -gt 0 ] || { echo null; return 0; }
   m=${m% *}
   jq -cn --argjson n "${m% *}" --argjson t "${m#* }" '{count: $n, newest: $t,
     line: "\($n) card records have fields or steps this engine does not know (newest \($t)): a newer engine wrote them; this engine skips them"}'
@@ -241,11 +241,11 @@ whole() {
 # [row, state] of each card that file names.
 rows() { # [records file: the retried file's lines are card records too] [file of card states]
   local states=${2:-}
-  jq -cs --argjson max "$MAX_REVIEWS" --arg nodeps "$NODEPS" --arg yes "$YES" --arg lintyes "$LINTYES" --arg shut "$SHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" ${states:+--slurpfile states "$states"} -f "$HERE/jq/rows.jq" "${1:-$READ}"
+  jq -cs --argjson max "$MAX_REVIEWS" --arg nodeps "$NODEPS" --arg yes "$YES" --arg lintyes "$LINTYES" --arg shut "$SHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" ${states:+--slurpfile states "$states"} -f "$CODE/jq/rows.jq" "${1:-$READ}"
 }
 cards() {
   local out models url n t titles='{}'
-  check && out=$(rows | jq -c "$(<"$HERE/jq/metrics.jq")"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
+  check && out=$(rows | jq -c "$(<"$CODE/jq/metrics.jq")"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
        open: (map(select(.result == "")) | length), cards: map(select(.result == "" or (.stepAt | fromdate) > now - 86400) | del(.x))}') || return 1
   models=$(inforce)
   url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null | sed -nE 's#^(https://([^/@]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#https://github.com/\3#p' | sed 's/\.git$//')
@@ -363,7 +363,7 @@ cards() {
 # field left out that has no default}.
 homes() { # <control record>
   local a; modelsallowed a || a=null
-  jq -c --slurpfile p "$PACK" --slurpfile s "$HERE/schema/pack.schema.json" --argjson c "$1" --argjson e "$EFFORTS" \
+  jq -c --slurpfile p "$PACK" --slurpfile s "$CODE/schema/pack.schema.json" --argjson c "$1" --argjson e "$EFFORTS" \
       --argjson d "$CAP0" "$SETTINGS"'
     (first(seatnow("builder"; $c)) // null) as $b | (first(seatnow("reviewer"; $c)) // null) as $r | settings($c; $e; {}) as $m
     | $p[0] as $p | $s[0].properties as $sp
@@ -449,7 +449,7 @@ UNTIMED='def untimed: [.[] | select(.step == "test" and (.result | IN("pass", "f
 # review said GO, or NO-GO with none of its findings accepted by the judge: ownverdict() of jq/metrics.jq, loaded here,
 # on a review line's accepted, HEALTHLINE), fixes (the fix lines of the reviewed ones)}, and split: the issues split into slices and not built
 # (On). null when no card was checked.
-SPLITM=$(<"$HERE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split"))
+SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[] | select(any(.step == "split"))
     | {r: (map(select(.step == "split")) | last | .result), built: any(.step == "worktree"),
        first: (map(select(.step == "review" and (.result | IN("GO", "NO-GO")))) | first
          | .accepted as $a | .result | ownverdict($a)), fixes: (map(select(.step == "fix")) | length)}]
