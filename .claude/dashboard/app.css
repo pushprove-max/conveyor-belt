@@ -267,6 +267,16 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .rules-subnav-item[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
 .rules-subnav-note { flex-basis: 100%; margin: 0; }
 .rules-subnav-find::placeholder { color: var(--muted); opacity: 1; }
+/* The summary strip: five tiles in a line under the view buttons, each its name over the value in force. */
+.rules-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18ch), 1fr)); gap: var(--sp-2); flex-basis: 100%; }
+.rules-tile { display: grid; justify-items: start; gap: 2px; text-align: left; white-space: normal; }
+.rules-tile-name { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
+.rules-tile-value { overflow-wrap: anywhere; }
+/* The Undo bar: the last change made here and its Undo, pinned to the bottom of the window while it has an Undo. */
+.rules-undo-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 var(--sp-5); background: var(--bg); color: var(--text); border-top: 1px solid var(--border); }
+.rules-undo-bar[hidden] { display: none; }
+/* The page leaves room under the panels for the bar, so it covers no rule at the foot of the page. */
+#grid:has(+ .rules-undo-bar:not([hidden])) { padding-bottom: 5rem; }
 #grid[data-rules-view] > .panel[data-view-off],
 #onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"])) { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
@@ -1015,13 +1025,16 @@ strong.text-pill { font-weight: 700; }
 /* What these rules produce, its own panel: one taller than the window scrolls inside. */
 .rules-side { min-width: 0; }
 .rules-produce { max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-3)); overflow-y: auto; }
-/* The Rules panel (indexed): the search and the six groups on the left, the group's rules on the right. */
+/* The Rules panel (indexed): the search, Modified from preset and the seven groups as pills in a line (a dot on a
+   group with a rule that differs from the preset in force), the group's rules under them, each part a card. */
 .rules-hint { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
-.rules-indexed { display: grid; grid-template-columns: minmax(16ch, 22ch) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
-.rules-pick { display: grid; gap: var(--sp-2); position: sticky; top: var(--sp-2); }
-.rules-index { display: grid; gap: var(--sp-1); }
-.rules-index-item { justify-content: flex-start; text-align: left; }
-.rules-index-item[aria-pressed="true"], .rules-modified[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); border-left-width: 4px; font-weight: 700; }
+.rules-indexed { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
+.rules-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rules-index { display: flex; flex-wrap: wrap; gap: var(--sp-1); flex-basis: 100%; }
+.rules-index-item { border-radius: 999px; gap: var(--sp-1); }
+.rules-index-item[aria-pressed="true"], .rules-modified[aria-pressed="true"] { background: var(--surface-2); color: var(--text); border-color: var(--accent); font-weight: 700; }
+.rules-dot { width: .5em; height: .5em; border-radius: 50%; background: var(--warn); }
+.rules-group.rules-card { padding: 0 var(--sp-3) var(--sp-2); margin-top: var(--sp-3); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .rules-set + .rules-set { margin-top: var(--sp-4); }
 .rules-set-name { margin: 0; font-size: var(--fs-md); font-weight: 700; }
 .rules-set-what { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
@@ -1039,13 +1052,9 @@ strong.text-pill { font-weight: 700; }
 .rules-row[data-dim] > .rules-key, .rules-row[data-dim] > .rules-ctl > :not(.rules-dep-note), .rules-split-grid[data-dim] > .rules-row,
 .rules-sub[data-dim] > :not(.rules-dep-note) { opacity: .6; }
 .rules-dep-note { flex-basis: 100%; margin: 0; font-size: var(--fs-xs); color: var(--muted); }
-/* A narrow Rules panel (by its own width, not the window's): the groups above the group, then each rule's label and
-   help above its control, so the two first columns no longer leave the rule's text a word a line. */
+/* A narrow Rules panel (by its own width, not the window's): each rule's label and help above its control, so the
+   two first columns no longer leave the rule's text a word a line. */
 .panel[data-panel="rules"] > .panel-body { container: rules-panel / inline-size; }
-@container rules-panel (max-width: 760px) {
-  .rules-indexed { grid-template-columns: minmax(0, 1fr); }
-  .rules-pick { position: static; }
-}
 @container rules-panel (max-width: 520px) {
   .rules-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 }

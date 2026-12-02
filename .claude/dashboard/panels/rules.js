@@ -2,7 +2,7 @@
 // The Rules part (the owner chose R1's rules and their effect). Its one part is drawn as the panels of PANELS: Presets,
 // Rules and Model prices on the Rules tab, each thing set once; All open issues and Queue forecast on
 // the Overview, each at its place there (order).
-// Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of seven groups (SETS) on the left, the group picked on the right, each in parts under a heading
+// Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of seven groups (SETS) as pills, the group picked under them, each in parts (cards) under a heading
 // of their own; with search text, every rule that matches, by group (index()). One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg). The
 // rows, each in the group and part SETS gives it: Builder and Reviewer (CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
 // judge always accepts, with the kinds the review prompt names to pick from), Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
@@ -498,7 +498,7 @@
   function lastLine(act = 'undo') {
     const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
-    line.append(h('span', 'rules-last-what', mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet'));
+    line.append(window.DASH_APP.text.fill(h('span', 'rules-last-what'), mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet', null, new Set(), 'notes'));
     if (mine && mine.undo && ctl() && (!mine.undo.some((x) => x[0] === 'order') || (typeof mine.pins === 'string' && mine.pins === window.DASH_APP.control.pins(ctl()))) && lanesHeld(mine.undo, mine.lanes)) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
       const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,

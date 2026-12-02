@@ -9,18 +9,19 @@
 // and the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
 // rule's group (a link in the page sets ?view= with it: panels/needs.js). The bar is drawn again after each draw of
 // the Rules panels (panels/rules.js draw()), so its counts and preset follow a change made here. While the tab shows
-// the project choice (All projects), the bar hides and every panel shows, the choice with them.
+// the project choice (All projects), the bar hides and every panel shows, the choice with them. Under the buttons, the
+// bar's summary strip (tiles()) shows Presets or a group of Rules; under #grid, the Undo bar (undoBar()).
 (() => {
   'use strict';
   // Each view: key, name, the panel it shows (null: the setup's box), and what its count counts.
   const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['presets', 'Presets', 'rules-presets', 'presets'],
     ['setup', 'Setup', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine', 'projects']];
-  const KEYS = VIEWS.map(([k]) => k);
+  const KEYS = VIEWS.map(([k]) => k), RULES = VIEWS[0][2];
   let sh;  // the Rules part's shared parts (panels/rules.js)
   // nav: the bar, once made; d and ctx: the part and the overlay's ctx of the last draw; rule: the address had ?rule= at
   // load (rules-rows.js takes it out at its first draw, which can come first); shown: the view drawn last; setupFor:
   // the project whose setup the Setup view opened (it opens once each time the view is picked); busy: a paint runs.
-  const N = { nav: null, d: null, ctx: null, rule: new URLSearchParams(window.location.search).has('rule'), shown: null, setupFor: null, busy: false };
+  const N = { nav: null, undo: null, d: null, ctx: null, rule: new URLSearchParams(window.location.search).has('rule'), shown: null, setupFor: null, busy: false };
   const onTab = () => window.DASH_APP.tab === 'rules' && !!N.d && !!sh.S.d && !N.ctx.picking();
   const record = () => (sh.S.d && sh.S.d.repo !== null ? sh.ctl() : null);
   function viewNow() {
@@ -41,6 +42,38 @@
   }
   // View v shown: kept in the address (a reload or a link keeps it).
   function go(v) { N.ctx.params({ view: v }); paint(); }
+  // The summary strip (#2538, slice 2): a tile for the preset in force, which shows Presets, and one for each of four
+  // groups of the Rules view (SETS, by key), which shows Rules at that group, as its pill does (rules-rows.js). Each
+  // says the value in force of the group's main rule, from the record shown (record()).
+  const TILES = ['preset', 'belt', 'models', 'landing', 'spend'];
+  function tileValue(k, c) {
+    const p = sh.presetNow(), m = sh.S.d.modelSettings, g = c && sh.num(c.guard);
+    if (k === 'preset') return p ? `${p.name}, ${sh.plural(p.drift, 'rule differs', 'rules differ')}` : 'No preset';
+    if (!c) return 'Not read';
+    if (k === 'belt') return `${sh.plural(sh.capOf(sh.S.d, c), 'card', 'cards')} at once`;
+    if (k === 'models') return m && m.builder ? `Builder: ${sh.roleInForce('builder', 'model', m.builder).s.model || 'the default'}` : 'No models named yet';
+    if (k === 'landing') return `Landed cards go to ${sh.landNow(c) === 'pr' ? 'a pull request' : 'main'}`;
+    return g === null ? 'No weekly limit pause' : `Pause at ${g}% of the weekly limit`;
+  }
+  function tiles() {
+    const h = N.ctx.h, c = record(), strip = h('div', 'rules-summary');
+    strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Summary of the rules');
+    strip.append(...TILES.map((k) => {
+      const name = k === 'preset' ? 'Active preset' : sh.SETS.find((s) => s[0] === k)[1], value = tileValue(k, c);
+      const b = sh.button('', 'btn-quiet rules-tile', `rules-tile-${k}`, `${name}: ${value}. Show ${k === 'preset' ? 'Presets' : `the ${name} rules`}`, () => jump(k));
+      b.append(h('span', 'rules-tile-name', name), window.DASH_APP.text.fill(h('span', 'rules-tile-value'), value, null, new Set(), 'notes'));
+      return b;
+    }));
+    return strip;
+  }
+  // A tile pressed: Presets, or Rules at the tile's group with no search and no filter (opened when it is collapsed).
+  function jump(k) {
+    if (k === 'preset') { go('presets'); return; }
+    Object.assign(sh.S, { ruleSet: k, ruleFind: '', ruleModified: false });
+    N.ctx.expand('rules');
+    go('rules');
+    sh.draw('rules');
+  }
   // Search any rule: the Rules view, filtered as its own search box filters it (rules-rows.js), over every rule (a
   // search here leaves Modified from preset, as a group picked does); a collapsed Rules panel takes the text at its next draw.
   function search(q) {
@@ -67,7 +100,7 @@
     find.setAttribute('aria-label', 'Search any rule, in the Rules view');
     find.addEventListener('input', () => search(find.value));
     side.append(find, N.ctx.chip(p ? `Preset: ${p.name}` : 'No preset', p ? 'info' : 'quiet'));
-    const out = [views, side];
+    const out = [views, side, tiles()];
     // Setup with no setup to show (its line and its box hidden): a line says why the view is empty.
     if (v === 'setup' && (!OB.line || OB.line.hidden) && (!OB.box || OB.box.hidden)) {
       out.push(h('p', 'board-from rules-subnav-note', 'Conveyor is set up for this project. No new rule waits for review.'));
@@ -83,6 +116,25 @@
     N.busy = true;
     try { paintNow(grid, ctx); } finally { N.busy = false; }
   }
+  // The Undo bar (#2538, slice 2): after #grid, pinned to the bottom of the window (app.css), the line Last change here
+  // as the Rules panel's head draws it (lastLine), shown in each view while that line has an Undo; so its Undo asks
+  // again for a change that skips queued issues and refuses one for another project (undoAsk), and sends no lanes
+  // changed since (lanesStill). Its controls are off while a change is out (lock), as a panel's are.
+  function undoBar(grid, ctx, on, at) {
+    if (on && !N.undo) {
+      N.undo = ctx.h('section', 'rules-undo-bar');
+      N.undo.id = 'rules-undo-bar'; N.undo.setAttribute('aria-label', 'Undo the last change'); N.undo.hidden = true;
+      grid.after(N.undo);
+    }
+    if (!N.undo) return;
+    const line = on ? sh.lastLine('undo-bar') : null, can = !!line && !!line.querySelector('[data-act="undo-bar"]');
+    ctx.setHidden(N.undo, !can);
+    // Hidden: its line goes too, so an Undo left armed in it does not hold the page's reload (app-feed.js busy()).
+    if (!can) { N.undo.replaceChildren(); return; }
+    // Its Undo goes from the Rules panel (run() reads S.from), never as the setup's when the setup was used last.
+    line.addEventListener('click', () => { sh.S.from = RULES; }, true);
+    if (at) sh.placed(N.undo, () => [line], sh.lock, at.ctx); else { sh.lock(line); N.undo.replaceChildren(line); }
+  }
   function paintNow(grid, ctx) {
     const on = onTab(), at = Array.from(sh.S.at.values()).find((p) => p.ctx && typeof p.ctx.list === 'function');
     if (on && !N.nav) {
@@ -91,6 +143,7 @@
       (document.getElementById('onboard-line') || grid).before(N.nav);
     }
     if (N.nav) ctx.setHidden(N.nav, !on);
+    undoBar(grid, ctx, on, at);
     // Once: a ?rule= left in the address must not hold every later pick. Rules shows, and opens when it is collapsed,
     // so its draw takes the rule (the overlay's ctx expands it: a collapsed panel draws no ctx of its own).
     if (on && N.rule) { N.rule = false; ctx.params({ view: 'rules' }); ctx.expand('rules'); }

@@ -745,11 +745,19 @@ when **Modified from preset** was on. This box and the search box in the Rules p
 beside the search box shows the preset in force. The counts and the chip change when you make a change. When you show all
 projects, the bar is not shown, and the tab shows all its panels with the project choice.
 
-The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
-last change you made here, with **Undo**.
+Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
+**Landing & push** and **Spend & limits**. Each tile shows a value in force: the preset and how many rules differ from
+it, the cards at once, the Builder model, where landed cards go, and the weekly limit pause. Click **Active preset** to
+show the Presets view. Click another tile to show the Rules view at that group.
 
-On the left are a search box and an index of seven groups. Click a group to show its rules on the right. In a group,
-each part of its rules has a heading of its own. You change each rule there, in its row. Type in the search box to
+The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
+last change you made here, with **Undo**. While that change has an **Undo**, the same line also shows in a bar at the
+bottom of the window, in each view of the Rules tab. The **Undo** in this bar does the same checks as the other
+**Undo**: it asks for a second click when it would skip queued issues, and it does nothing when the lanes changed since.
+
+Above the rules are a search box and a row of seven group buttons. A dot on a group button shows that a rule in that
+group differs from the preset in force. Click a group to show its rules under the buttons. In a group, each part of
+its rules is a card with a heading of its own. You change each rule there, in its row. Type in the search box to
 find a rule in all the groups. The search reads the group name, the part heading, the rule name, the words under it,
 the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
 `flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click

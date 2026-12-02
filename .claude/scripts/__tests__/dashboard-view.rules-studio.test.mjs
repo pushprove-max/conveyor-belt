@@ -270,9 +270,12 @@ test('Rules views: Set up later with Rules hidden in Customize shows Presets and
 // prompt and the preset pill (Preset: or No preset). Its colours are read from app.css as the browser would apply
 // them (no layout is needed to read a colour); a rule that sets no colour or ground takes the one named beside it.
 test('Rules views: the bar, its counts, its search prompt and the preset pill meet 4.5:1 in both themes', () => {
+  readable([['.rules-subnav'], ['.panel-count'], ['.chip-info'], ['.chip-quiet'], ['.rules-subnav-find::placeholder', null, 'var(--surface)'],
+    ['.rules-subnav-item[aria-pressed="true"]', cssRule('.btn').color]]);
+});
+// Each [selector, colour, ground] of pairs is 4.5:1 or more in the light and the dark theme.
+function readable(pairs) {
   const themes = { light: cssVars(cssBlock(':root {')), dark: cssVars(cssBlock(':root[data-theme="dark"] {')) };
-  const pairs = [['.rules-subnav'], ['.panel-count'], ['.chip-info'], ['.chip-quiet'], ['.rules-subnav-find::placeholder', null, 'var(--surface)'],
-    ['.rules-subnav-item[aria-pressed="true"]', cssRule('.btn').color]];
   for (const [sel, color, ground] of pairs) {
     const rule = cssRule(sel), fg = /^var\(--([a-z0-9-]+)\)$/.exec(rule.color || color), bg = /^var\(--([a-z0-9-]+)\)$/.exec(rule.background || ground);
     assert.ok(fg && bg, `${sel}: its colour and its ground are theme variables: ${JSON.stringify(rule)}`);
@@ -281,4 +284,162 @@ test('Rules views: the bar, its counts, its search prompt and the preset pill me
       assert.ok(ratio >= 4.5, `${name}: ${sel} --${fg[1]} on --${bg[1]} is ${ratio.toFixed(2)}:1`);
     }
   }
+}
+
+// ---- #2538, slice 2: the summary strip, the group pills with their cards, and the Undo bar ----
+const tile = (w, k) => act(bar(w), `rules-tile-${k}`);
+const shownSets = (w) => Array.from(rulesP(w).querySelectorAll('.rules-set')).filter((s) => !s.closest('[hidden]')).map((s) => s.dataset.set);
+const undoBar = (w) => w.document.getElementById('rules-undo-bar');
+const barUndo = (w) => (undoBar(w) && !undoBar(w).hidden ? act(undoBar(w), 'undo-bar') : null);
+const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+// The same snapshot with another weekly use: a change that draws the panels again, and no rule with it.
+const used = (pct) => { const d = studio(); d.panels.rules.data.limit = { pct }; return d; };
+
+// Bugs: a tile that showed another view or group, a value not the one in force, or a jump that kept the search text
+// or Modified from preset, so the group picked showed only some of its rules.
+test('Rules summary: the five tiles show the value in force and jump to Presets or to their group of Rules', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, studio());
+  assert.deepEqual(Array.from(bar(w).querySelectorAll('.rules-summary .rules-tile'), (b) => [b.querySelector('.rules-tile-name').textContent, b.querySelector('.rules-tile-value').textContent]),
+    [['Active preset', 'Solo, 2 rules differ'], ['Belt & lanes', '3 cards at once'], ['Models & AI', `Builder: ${w.DASH.panels.rules.data.modelSettings.builder.model}`],
+      ['Landing & push', 'Landed cards go to main'], ['Spend & limits', `Pause at ${w.DASH.panels.rules.data.control.guard}% of the weekly limit`]]);
+  tile(w, 'preset').click();
+  assert.deepEqual([view(w), address(w, 'view')], ['presets', 'presets'], 'Active preset shows Presets');
+  act(bar(w), 'rules-subnav-find').value = 'Weekly';
+  act(bar(w), 'rules-subnav-find').dispatchEvent(new w.Event('input'));
+  act(rulesP(w), 'rules-modified').click();
+  tile(w, 'landing').click();
+  assert.deepEqual([view(w), address(w, 'view')], ['rules', 'rules'], 'a group tile shows Rules');
+  assert.deepEqual(shownSets(w), ['landing'], 'only Landing & push shows');
+  assert.deepEqual(shownRules(w), ['visible', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch'].filter((k) => rulesP(w).querySelector(`[data-rule="${k}"]`)), 'every rule of the group, with no search and no filter');
+  assert.deepEqual([act(rulesP(w), 'rules-find').value, act(bar(w), 'rules-subnav-find').value, act(rulesP(w), 'rules-modified').getAttribute('aria-pressed')], ['', '', 'false']);
+  assert.equal(act(rulesP(w), 'rules-set-landing').getAttribute('aria-pressed'), 'true', 'its pill is the one pressed');
+  // Bug: Belt & lanes or Models & AI opened another group (only their text and focus were checked).
+  for (const k of ['belt', 'models']) {
+    tile(w, k).click();
+    assert.deepEqual([view(w), shownSets(w), act(rulesP(w), `rules-set-${k}`).getAttribute('aria-pressed')], ['rules', [k], 'true'], `the ${k} tile shows its own group`);
+  }
+});
+
+// Bug: a name with a code span (a preset named with backticks) showed its backticks, in a tile and in the Undo bar.
+test('Rules summary: a preset name in backticks shows as a code span in its tile and in the Undo bar', () => {
+  const w = boot({ tab: 'rules' }), d = studio();
+  d.panels.rules.data.presets.presets[0].name = 'Build `fast`';
+  w.localStorage.setItem('conveyor-board-rules-last', JSON.stringify({ sample: { what: 'applied Build `fast`', at: iso(T0), repo: 'sample', undo: [['cap', ['2']]] } }));
+  deliver(w, d);
+  for (const [where, el] of [['tile', tile(w, 'preset').querySelector('.rules-tile-value')], ['Undo bar', undoBar(w).querySelector('.rules-last-what')]]) {
+    assert.deepEqual([Array.from(el.querySelectorAll('code'), (c) => c.textContent), el.textContent.includes('`')], [['fast'], false], `${where}: ${el.textContent}`);
+  }
+});
+
+// Bug: a tile pressed with the Rules panel collapsed showed an empty Rules view.
+test('Rules summary: a group tile opens a collapsed Rules panel at its group', () => {
+  const w = boot({ tab: 'rules', store: DATA_FOLDED });
+  deliver(w, studio());
+  tile(w, 'spend').click();
+  assert.deepEqual([view(w), rulesP(w).dataset.collapsed], ['rules', 'false']);
+  assert.deepEqual(shownSets(w), ['spend']);
+});
+
+// Odd data. Bugs: a tile that threw, or said a value the record does not hold, with no preset in force, no models
+// named, no weekly pause and the Pull request choice; and a value that stayed stale after a change made here.
+test('Rules summary: no preset, no models and no pause each say so; a change shows in its tile at once', async () => {
+  const w = boot({ tab: 'rules' }), d = full(), r = d.panels.rules.data;
+  delete r.modelSettings;
+  r.control = { ...r.control, guard: null, landAs: 'pr', cap: 1 };
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ...r.control, cap: 2 })) };
+  deliver(w, d);
+  const value = (k) => tile(w, k).querySelector('.rules-tile-value').textContent;
+  assert.deepEqual(['preset', 'belt', 'models', 'landing', 'spend'].map(value),
+    ['No preset', '1 card at once', 'No models named yet', 'Landed cards go to a pull request', 'No weekly limit pause']);
+  await sent(w, () => act(rulesP(w).querySelector('[data-rule="cap"]'), 'cards at once-up').click());
+  assert.equal(value('belt'), '2 cards at once', 'the record the host answered with shows in the tile');
+});
+
+// Bugs: the groups were a list on the left with no mark of the groups that differ from the preset, a part of a group
+// was not a card, and a refresh took the focus off a pill, a tile or a control in a card.
+test('Rules pills: a dot marks each group with a rule that differs from the preset; pills, tiles and cards keep the focus across a refresh', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, studio());
+  const pills = Array.from(rulesP(w).querySelectorAll('.rules-index .rules-index-item'));
+  assert.deepEqual(pills.filter((b) => b.querySelector('.rules-dot')).map((b) => b.dataset.act), ['rules-set-belt', 'rules-set-testing'], 'Cards at once and the Test step differ');
+  assert.equal(act(rulesP(w), 'rules-set-belt').getAttribute('aria-label'), 'Show the Belt & lanes rules: 1 rule differs from the preset in force');
+  assert.equal(act(rulesP(w), 'rules-set-belt').textContent, 'Belt & lanes', 'the dot adds no text');
+  const groups = Array.from(rulesP(w).querySelectorAll('.rules-group'));
+  assert.ok(groups.length > 7 && groups.every((g) => g.classList.contains('rules-card')), 'each part of a group is a card');
+  const refresh = (pct, el, why) => {
+    el.focus();
+    next(w, used(pct));
+    const a = w.document.activeElement;
+    assert.ok(a.isConnected && a.dataset.act === el.dataset.act, `${why}: the focus is on ${a.dataset.act || a.tagName} after a refresh`);
+    return a;
+  };
+  refresh(41, act(rulesP(w), 'rules-set-belt'), 'a pill');
+  refresh(42, tile(w, 'models'), 'a tile');
+  act(rulesP(w), 'rules-set-belt').click();
+  const inCard = refresh(43, rulesP(w).querySelector('.rules-card[data-group="concurrency"] [data-rule="cap"] button'), 'a control in a card');
+  assert.ok(inCard.closest('.rules-card[data-group="concurrency"]'), 'in the same card');
+});
+
+// Bugs: Undo only in the Rules panel's head, gone from view in another view or far down the tab; or a bar's Undo that
+// skipped undoAsk (it turned a Build choice off and skipped queued issues on one click).
+test('Rules Undo bar: shows with an Undo in each view, and asks again before it skips queued issues', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, studio());
+  assert.equal(barUndo(w), null, 'no change made here: no bar');
+  assert.ok(grid(w).compareDocumentPosition(undoBar(w)) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'the bar is under #grid');
+  // Read as text: jsdom lays out no page. Bug: sticky left the bar under the panels of a short view (Setup with only
+  // its line), not at the foot of the window; fixed pins it there, and #grid leaves room under the panels for it.
+  assert.deepEqual([cssRule('.rules-undo-bar').position, cssRule('.rules-undo-bar').bottom], ['fixed', '0'], 'pinned to the window');
+  assert.ok(cssRule('#grid:has(+ .rules-undo-bar:not([hidden]))')['padding-bottom'], 'room under the panels');
+  const p2 = () => act(rulesP(w), 'rule-P2');
+  p2().click();
+  assert.deepEqual(await sent(w, () => p2().click()), [{ action: 'rules', args: ['P2=off'], repo: 'sample' }]);
+  tile(w, 'preset').click();
+  assert.match(undoBar(w).textContent, /^Last change here: P2 off, /, 'the bar shows in Presets');
+  assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'rules', args: ['P2=on'], repo: 'sample' }], 'turning it on asks once');
+  assert.deepEqual(await sent(w, () => barUndo(w).click()), [], 'turning P2 off again: the first click sends nothing');
+  assert.equal(barUndo(w).textContent, 'Undo: skip 2', 'armed, the bar names the count');
+  assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'rules', args: ['P2=off'], repo: 'sample' }], 'the second click sends');
+});
+
+// Bugs: the bar's Undo after a click in the setup went as a setup action (setup: true, which the host refuses for
+// most changes); and a bar hidden while its Undo was armed kept that button, so the page's reload waited on it.
+test('Rules Undo bar: its Undo goes from the Rules panel after a setup click; hidden, it keeps no armed Undo', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, studio());
+  const p2 = () => act(rulesP(w), 'rule-P2');
+  p2().click();
+  await sent(w, () => p2().click());
+  w.document.getElementById('onboard').click();
+  assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'rules', args: ['P2=on'], repo: 'sample' }], 'no setup: true');
+  await sent(w, () => barUndo(w).click());
+  assert.ok(undoBar(w).querySelector('[data-armed]'), 'armed: turning P2 off again skips queued issues');
+  w.document.getElementById('tab-overview').click();
+  assert.deepEqual([undoBar(w).hidden, undoBar(w).querySelector('[data-armed]')], [true, null], 'hidden on Overview, with no armed Undo left in it');
+});
+
+// Bug: the bar's Undo of a Lanes change sent the lanes back over a `control lanes` saved since (lanesStill skipped).
+test('Rules Undo bar: hides over lanes changed since, and its Undo held from before sends nothing', async () => {
+  const w = boot({ tab: 'rules' }), lanes = (l) => { const d = studio(); d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 2, lanes: l }; return d; };
+  const d = lanes([[], []]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(d.panels.rules.data.control)) };
+  deliver(w, d);
+  const row = rulesP(w).querySelector('[data-rule="lanes"]');
+  act(row, 'lanes-kind-issue').click();
+  await sent(w, () => act(rulesP(w).querySelector('[data-rule="lanes"]'), 'lane-1').click());
+  const held = barUndo(w);
+  assert.ok(held, 'the bar has the Lanes change\'s Undo');
+  next(w, lanes([['red'], []]));
+  await settle();
+  assert.equal(barUndo(w), null, 'no bar over the lanes changed since');
+  assert.deepEqual(await sent(w, () => held.click()), [], 'its Undo held from before sends nothing');
+  assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not undone: the lanes changed since that change/, 'and says why');
+});
+
+// Bug: tile, pill, card or Undo bar text under 4.5:1 on its own ground in either theme. A card is also a .rules-group,
+// whose own ground comes later in app.css: the card's rule names both classes, so it is the one that applies.
+test('Rules summary: the tiles, the pill picked, the cards and the Undo bar meet 4.5:1 in both themes', () => {
+  readable([['.rules-tile-name', null, 'var(--surface)'], ['.rules-tile-value', cssRule('.btn').color, 'var(--surface)'],
+    ['.rules-index-item[aria-pressed="true"]'], ['.rules-group.rules-card'], ['.rules-undo-bar'], ['.rules-last', 'var(--text)']]);
 });

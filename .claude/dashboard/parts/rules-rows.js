@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules panel: one row a rule (with the controls of a role and of an account), in groups with their index and
-// search. Part of panels/rules.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads
+// The Rules panel: one row a rule (with the controls of a role and of an account), in groups (each part a card) with
+// their index (a pill a group) and search. Part of panels/rules.js, which asks for it by name (DASH_APP.use) and gives it what it uses; boot.js loads
 // it before the panels.
 (() => {
   'use strict';
@@ -312,13 +312,14 @@
     form.append(...[field, areaPick, button('Add', 'btn-quiet', 'area-off', 'Never build the issues with this area label', add)].filter(Boolean));
     el.append(row('never', 'Never build', 'labels Conveyor skips', never, form, areaNote));
   }
+  // Cards at once in force: the record's cap, else the one in force when the snapshot's cap came from the seed (d.cap),
+  // else the seed's own, CAP0 (a record with no cap runs at it: capnow in control.sh). So the setup, which shows the
+  // record with no cap until the rule is set, and a cap just cleared here, both step from a number. Also the summary
+  // strip's Belt & lanes tile (rules-studio.js).
+  const capOf = (d, c) => (num(c.cap) !== null ? num(c.cap) : ((d.control || {}).cap == null && num(d.cap) !== null ? num(d.cap) : CAP0));
   function rulesCap(el, d, c) {
     const h = S.ctx.h;
-    // At once: the record's cap, else the one in force when the snapshot's cap came from the seed (d.cap), else the
-    // seed's own, CAP0 (a record with no cap runs at it: capnow in control.sh). So the setup, which shows the record
-    // with no cap until the rule is set, and a cap just cleared here, both step from a number.
-    const capSet = num(c.cap);
-    const capNow = capSet !== null ? capSet : ((d.control || {}).cap == null && num(d.cap) !== null ? num(d.cap) : CAP0);
+    const capSet = num(c.cap), capNow = capOf(d, c);
     const back = capSet !== null ? String(capSet) : 'off', capTo = (to) => capSend(c, back, to); // its Undo puts back the lanes it drops too
     el.append(row('cap', 'Cards at once', 'cards on the belt at once, in any step; a card that lands or pushes does not count',
       stepper('cards at once', String(capNow), () => capTo(String(capNow - 1)), () => capTo(String(capNow + 1)), capNow > 1, capNow < 100),
@@ -682,7 +683,7 @@
   }
   function rulesIndexed(el) {
     const h = S.ctx.h;
-    // The seven groups (SETS), each with its parts, a part's rows under its own heading (a .rules-group); the index and the
+    // The seven groups (SETS), each with its parts, a part's rows in a card under its own heading (a .rules-group); the index and the
     // search pick which show (index()). The setup takes the rows by their rule from here, so a row stays a .rules-row
     // of its own. A row in the Split large issues grid (nested()) goes with its grid, once.
     const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row, :scope > .rules-split-grid > .rules-row'), (x) => [x.dataset.rule, x]));
@@ -691,6 +692,33 @@
     // The address's rule (?rule=, as Needs you's View in Lanes gives it), read once: the group that holds its row is picked.
     const want = S.ctx.param('rule'), at = byRule.has(want) ? SETS.find((s) => s[3].some((x) => (Array.isArray(x) ? x.slice(2) : [x]).includes(want))) : null;
     if (want !== null) { S.ctx.params({ rule: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; S.ruleModified = false; } }
+    const sets = rulesSets(h, rowsOf);
+    const find = h('input', 'field rules-field rules-find');
+    find.type = 'search'; find.placeholder = 'Search rules'; find.value = S.ruleFind; find.dataset.act = 'rules-find';
+    find.setAttribute('aria-label', 'Search the rules by group, name, description, choice or key');
+    // The panel on the page, not el: el is this draw's copy, which a later draw puts in place and leaves off the page.
+    const shown = () => find.closest('.rules-side') || el;
+    find.addEventListener('input', () => { S.ruleFind = find.value; index(shown()); relength(); });
+    const mod = modifiedToggle(Array.from(byRule.values()), shown);
+    // The groups as pills in a line, each with a dot while a rule of it differs from the preset in force (data-drift).
+    const nav = h('nav', 'rules-index');
+    nav.setAttribute('aria-label', 'Rule groups');
+    nav.append(...SETS.map(([k, name, , keys]) => {
+      const n = keys.flatMap((x) => (Array.isArray(x) ? x.slice(2) : [x])).filter((x) => byRule.has(x) && byRule.get(x).dataset.drift === 'true').length;
+      const b = button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules${n ? `: ${plural(n, 'rule differs', 'rules differ')} from the preset in force` : ''}`, () => {
+        S.ruleSet = k; S.ruleFind = ''; S.ruleModified = false; find.value = ''; index(shown()); relength();
+      });
+      if (n) { const dot = h('span', 'rules-dot'); dot.setAttribute('aria-hidden', 'true'); b.append(dot); }
+      return b;
+    }));
+    const pick = h('div', 'rules-pick');
+    pick.append(find, mod, nav);
+    const both = h('div', 'rules-indexed');
+    both.append(pick, sets);
+    el.append(h('p', 'rules-hint', 'Choose a group or search for a rule to edit it in place.'), both);
+  }
+  // The seven groups (SETS) as sections, each part's rows in a .rules-card; rowsOf(keys) gives the rows (rulesIndexed).
+  function rulesSets(h, rowsOf) {
     const sets = h('div', 'rules-sets');
     SETS.forEach(([k, name, what, keys]) => {
       const set = h('section', 'rules-set');
@@ -699,7 +727,7 @@
         ...(k === 'models' ? [h('p', 'rules-set-what', 'Save model changes per seat. Other rules save as you change them.')] : []),
         ...keys.flatMap((x) => {
           if (!Array.isArray(x)) return rowsOf([x]);
-          const [g, gname, ...grows] = x, group = h('section', 'rules-group');
+          const [g, gname, ...grows] = x, group = h('section', 'rules-group rules-card');
           group.dataset.group = g;
           group.append(h('h5', 'rules-group-name', gname), ...rowsOf(grows));
           return [group];
@@ -709,23 +737,7 @@
     const none = h('p', 'board-from rules-none');
     none.setAttribute('aria-live', 'polite');
     sets.append(none);
-    const find = h('input', 'field rules-field rules-find');
-    find.type = 'search'; find.placeholder = 'Search rules'; find.value = S.ruleFind; find.dataset.act = 'rules-find';
-    find.setAttribute('aria-label', 'Search the rules by group, name, description, choice or key');
-    // The panel on the page, not el: el is this draw's copy, which a later draw puts in place and leaves off the page.
-    const shown = () => find.closest('.rules-side') || el;
-    find.addEventListener('input', () => { S.ruleFind = find.value; index(shown()); relength(); });
-    const mod = modifiedToggle(Array.from(byRule.values()), shown);
-    const nav = h('nav', 'rules-index');
-    nav.setAttribute('aria-label', 'Rule groups');
-    nav.append(...SETS.map(([k, name]) => button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules`, () => {
-      S.ruleSet = k; S.ruleFind = ''; S.ruleModified = false; find.value = ''; index(shown()); relength();
-    })));
-    const pick = h('div', 'rules-pick');
-    pick.append(find, mod, nav);
-    const both = h('div', 'rules-indexed');
-    both.append(pick, sets);
-    el.append(h('p', 'rules-hint', 'Choose a group or search for a rule to edit it in place.'), both);
+    return sets;
   }
   // Modified from preset: only the rows that differ from the preset in force (presetMarks marks them data-drift), in
   // every group; the count is of those rows. index() sets its pressed state, and turns it off while there is none, but
@@ -782,6 +794,6 @@
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend } = shared);
-    return { rules, index, pickModels }; // pickModels: Copy from a project (rules-setup.js) copies only the models allowed here
+    return { rules, index, pickModels, capOf, roleInForce }; // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only the models allowed here
   });
 })();
