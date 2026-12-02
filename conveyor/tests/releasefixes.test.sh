@@ -225,6 +225,42 @@ t_relfixesrestart() {
   [ "$(cat "$T/$CASE.kick" 2>/dev/null)" = ok ] || fail "the restart sent as relfixes() started release-run prep ended the loop with the record marked and no run started (kick: $(cat "$T/$CASE.kick" 2>&1)): $(cat "$T/$CASE.restart" "$T/$CASE/run.out" 2>&1)"
   [ "$RC" = 0 ] && [ -e "${RUN%/*}/run.log" ] || fail "relfixes() did not start the run once the fix landed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: the plain `machine-restart` (the one docs/setup.md's upgrade runs, not --now) made its final check
+# (restartgo(), lib/machine.sh) and restarted the service with no hold of the machine's lock, so it ended a loop that
+# had marked its red run restarted, in its own hold of that lock, before the loop started the run: the mark stayed, and
+# nothing starts a marked run again. What must stay true: the final check and the restart are made in one hold of the
+# machine's lock, so a run marked in the loop's hold is seen there as under way. The loop here reads no restart marker
+# (restarting() false in the loop alone, as a loop on an older pin), so the lock is the one guard under test. The real
+# plain machinerestart() comes to its go, then the loop marks the run and, as it calls release-run prep, lets the go
+# on: a go that asks the machine's lock waits there for the run's start; one that asks none restarts the service then.
+# The restart's wait between looks is a wait for the release lock (the run's end); the service stand-ins record, at the
+# restart, a mark with no run as lost and a run under way as stopped.
+t_relfixesrestartplain() {
+  local lk=$T/$CASE/cards/release/lock
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg m "$T/$CASE/main" '{records: [{repo: "main", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be made"
+  setup "$(fixissue 20 11 OPEN 'Release fix: 1.1.0' | jq -s .)"
+  fixred; landed 20 | jq -c --arg s "$(git -C "$R" rev-parse HEAD)" '.sha = $s' >> "$ST/cards.jsonl" || fail "the fixture could not be made"
+  # The restart finds the project's release lock by the cards folder its state folder keeps (restartbusy()).
+  ln -s cards "$T/$CASE/conveyor-cards" && echo conveyor-cards > "$ST/cards-folder" || fail "the kept cards folder could not be made"
+  fx_in "$(declare -f ev_pipe ev_signal ev_wait); declare -gA EV_FD=()"'
+    kicked() { local f=$CARDS/release/run.json
+      if jq -e ".restarted | strings" "$f" > /dev/null && [ ! -e "${f%/*}/run.log" ]; then echo lost; elif relunder; then echo stopped; else echo ok; fi >> "$T/$CASE.kick"; }
+    atgo() { [ ! -e "$T/$CASE.met" ] || return 1; : > "$T/$CASE.met"; ev_signal atgo && ev_wait marked 60; }
+    ( flock() { [ "$*" != "-w 30 4" ] || [ ! -e "$RESTARTF" ] || ! atgo || ev_signal gone; command flock "$@"; }
+      systemctl() { if atgo; then kicked; ev_signal gone; else kicked; fi; }
+      launchctl() { systemctl; }
+      sleep() { command flock -w 60 "$CARDS/release/lock" true; }
+      machinerestart ) > "$T/$CASE.restart" 2>&1 4>&- & rp=$!
+    restarting() { return 1; }
+    bash() { if [ "$2 $3" = "release-run prep" ] && [ -z "${sent:-}" ]; then sent=1; ev_signal marked; ev_wait gone 60 || return 1; fi
+      command bash "$@"; }
+    ev_wait atgo 60 || exit 1
+    relfixes; rc=$?; wait "$rp" || rc=1; exit "$rc"'
+  flock -w 60 "$lk" true || fail "the release run relfixes() started did not end"
+  [ "$(cat "$T/$CASE.kick" 2>/dev/null)" = ok ] || fail "the plain machine-restart, at its go as relfixes() marked the run, restarted the service over a mark with no run or a run under way (kick: $(cat "$T/$CASE.kick" 2>&1)): $(cat "$T/$CASE.restart" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 0 ] && [ -e "${RUN%/*}/run.log" ] || fail "relfixes() or the plain machine-restart failed, or the run did not start (exit $RC): $(cat "$T/$CASE/run.out" "$T/$CASE.restart" 2>&1)"
+}
 # Bug it catches: a restart of the machine's Conveyor waited (its marker, its machine-restart alive), and relfixes()
 # started the red run's suite all the same, which the restart then ends. With the marker there, relfixes() writes no
 # mark and starts nothing, and says why; the next pass, after the restart, starts it.
