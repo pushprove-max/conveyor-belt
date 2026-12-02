@@ -456,6 +456,23 @@ test('Presets: on a wide screen the preset side sticks below the sticky head and
     `the pane's height leaves out the head's, so its foot is in the ${w.innerHeight}px window (${given}): top ${s.top}, max-height ${s.maxHeight}`);
 });
 
+// Bug this guards (review F1 of the follow-up): the Presets panel body had overflow-x: auto, which makes its
+// overflow-y auto too, so the panel body, with no height limit, was the sticky pane's scroll container and the pane
+// scrolled away with the page. jsdom lays nothing out, so each ancestor's overflow at 1200px is read: none may scroll.
+test('Presets: on a wide screen the sticky preset side has the page as its scroll container, not the panel body', () => {
+  const w = open();
+  deliver(w, data());
+  const style = w.document.createElement('style'); style.textContent = cssAt(1200); w.document.head.append(style);
+  act(pp(w), 'preset-pick-built-0').click();
+  act(pp(w), 'preset-duplicate-built-0').click();
+  const pane = pp(w).querySelector('.pre-detail');
+  const given = `1200px window, ${pane.querySelector('.pre-title').textContent} in the editor`;
+  for (let el = pane.parentElement; el && el !== w.document.documentElement; el = el.parentElement) {
+    const c = w.getComputedStyle(el), id = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${el.className}`;
+    for (const o of [c.overflowX, c.overflowY]) assert.ok(['visible', 'clip', ''].includes(o), `${id} is a scroll container (overflow ${c.overflowX} ${c.overflowY}), so the pane sticks to it, not the window (${given})`);
+  }
+});
+
 // Bug this guards (review F2): on a wide screen the preset side scrolls in its place, but a draw (a key typed in Find,
 // a refresh) put in a new copy of it, so the editor or the diff jumped back to its top. The pane must stay the same
 // node, with the scroll place it had. jsdom keeps no scroll place, so the pane's is set as its own value.

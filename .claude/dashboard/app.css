@@ -2049,8 +2049,11 @@ html.b3-filling, html.b3-filling body { overflow: hidden; }
   :root :is(.tool, .board-fold) { min-width: 44px; }
   :root .panel summary { min-height: 44px; align-content: center; }
 }
-/* A wide table scrolls in its panel, not the page. */
-:is(#panel-rules-presets, #panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
+/* A wide table scrolls in its panel, not the page. On a wide screen the Presets panel body does not scroll: overflow-x
+   auto would make its overflow-y auto too, and the sticky preset side (.pre-detail) would stick to the panel body, not
+   the window. Its tables scroll in their own boxes (.pre-tscroll, .pre-scroll). */
+:is(#panel-rules-prices, #panel-rules-issues) .panel-body { overflow-x: auto; }
+@media (max-width: 1100px) { #panel-rules-presets .panel-body { overflow-x: auto; } }
 /* A small phone: the mark beside the name gives its room to the tiles, the bar's padding, gaps and the tiles' padding
    are tighter, and the name is smaller. Today and Needs you always show: at 320px with Today at $1,234.50
    the two fit beside the name and the Live mark; should they still not, the name's column gives way (it may shorten
