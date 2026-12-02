@@ -1107,6 +1107,16 @@ json | jq -e --argjson b "$b0" '(.panels.rules.data.readAt | fromdate) - $b | . 
 json | jq -e --argjson b "$b0" '[.panels.board.data.others[] | (.readAt | fromdate) - $b | . >= 0 and . <= 60] == [true]' >/dev/null \
   || fail "with snapshotAt $NOWISO in the other record's snapshot, its readAt does not reach the Board part when the read began: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
 rm -f "$T/ssh-clock"
+# Bug it catches: the case above sets the host clock to 1000, so the other record's readAt is the read start whatever
+# its snapshotAt says, and a collector that put the read start on every dated snapshot of a project the Board does not
+# steer passed it, dating a kept snapshot from 10 minutes ago as fresh. Here the host clock is believable (2 s ahead),
+# and that record's snapshot is 600 s old: its readAt is its own snapshotAt less the host's lead (3 s or more: the 2 s,
+# plus 1 s for the host's whole-second clock), never the read start.
+old=$(ago 600); echo 2 > "$T/ssh-ahead"
+answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap '{"snapshotAt": "'"$old"'"}')" "$C_URL" 0; run
+json | jq -e --arg s "$old" '[.panels.board.data.others[] | ($s | fromdate) - (.readAt | fromdate) | . >= 3 and . <= 60] == [true]' >/dev/null \
+  || fail "with the host 2 s ahead and snapshotAt $old in the other record's snapshot, its readAt is not that time less the host's lead: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
+rm -f "$T/ssh-ahead"
 answer 'not json' "$P_URL" 0 "$(snap)" "$C_URL" 0
 run
 q '.panels.belt | .data == null and (.error | test("not with the snapshot of every record"))' "a record whose answer is not a snapshot leaves every record unread"
