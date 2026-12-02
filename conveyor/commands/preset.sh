@@ -4,6 +4,10 @@
 # does); save, import --save and delete write your presets' file under its own lock; the others only read.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
+# Who opened the open issues (openissues(), collabopen()), for an apply that sends collaborators' issues to Held.
+. "$HERE/lib/issues.sh" || exit 1
+# The account's devboxes (hostboxes()), for an apply that sets a suite machine of a named box.
+. "$HERE/lib/suitehost.sh" || exit 1
 . "$HERE/lib/preset.sh" || exit 1
 shift
 presetusage() { echo "usage: conveyor.sh preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] | save <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set json>] | export [<id>] | import <file> [--save] | delete <id>" >&2; exit 2; }

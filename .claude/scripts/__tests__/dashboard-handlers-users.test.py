@@ -138,6 +138,14 @@ class Users(unittest.TestCase):
         fresh_control()
         self.assertEqual((dh.ctl(act('suite-machine-check'), ana).status, calls()), (200, f'CONVEYOR_MAIN={HM} suite-machine check --json --no-create'),
                          'member_may_check_the_suite_machine')
+        # A member's preset actions carry the member's mark, so an apply, putback or Undo keeps the suite machine (bug:
+        # a member set where the release suite runs through a preset, past the admin's suite-machine action); an
+        # admin's carry none.
+        member_calls = os.path.join(dh.F, 'member-calls')
+        for jar, want in ((ana, 'preset apply night --version 2\n'), (self.adm, None)):
+            fresh_control()
+            self.assertEqual((dh.ctl(act('preset', 'apply', 'night', '--version', '2'), jar).status,
+                              dh.read(member_calls) if os.path.exists(member_calls) else None), (200, want), 'member_preset_keeps_the_suite_machine')
         # An action that is not a string is a bad request, not a crash (a list cannot be looked up in the action table).
         self.assertEqual(me(ana, {'action': []}).status, 400, 'malformed_own_action_is_400')
         self.assertEqual(dh.post('/users', {'action': [], 'user': 'example'}, self.adm).status, 400, 'malformed_user_action_is_400')

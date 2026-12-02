@@ -264,7 +264,7 @@
   // rules) at p's value, and the row's other keys at their default (onbDefault), read in force (onbInForce: a Pack's
   // setting, null, is the pack's value; Test before a push, Send landed cards to and Merge PR at null stay null, sent as
   // their default, so the record follows the pack). null (the rule keeps its default) when p holds no key of the row: a preset
-  // holds no lanes, no Foreman acts without asking kind and no Split limit (the snapshot's), and no machine's account. A seat
+  // holds no Foreman acts without asking kind and no Split limit (the snapshot's). A seat
   // whose CLI the build machine has not installed (its models' settings) is not held: the host keeps it, as the
   // Presets panel's diff says, and refuses it.
   function onbPresetCopy(k, p, c, d) {
@@ -382,8 +382,8 @@
   // shown when that is Off: the engine refuses solo while it is on (onbOrder). In the same way, Skip the Test step On
   // leads with Only the Test step runs tests as shown when that is Off, and Only the Test step runs tests On leads with
   // Skip the Test step as shown when that is Off and The Test step as shown when that is On (ONB_PAIR). Lanes leads
-  // with Cards at once only when Lanes is copied too (a project's lanes) and drawn at the copied count (onbLaneCap): a
-  // copied Cards at once alone (a preset's, which holds no lanes), or one that cuts a lane with kinds (a project's 2
+  // with Cards at once only when Lanes is copied too (a project's or a preset's lanes) and drawn at the copied count (onbLaneCap): a
+  // copied Cards at once alone (a preset's that holds no lanes), or one that cuts a lane with kinds (a project's 2
   // with Card 3 at Test fixes), would cut the lanes shown, so Lanes keeps Cards at once at its value now. With no whole
   // list of lanes sent after it, the lead is `cap <n> keep`: the host refuses it if a lane saved since the snapshot
   // has kinds it would cut (onbNext does the same). The copied
@@ -503,7 +503,7 @@
   // A lane cut that has kinds would be lost (an open one loses nothing, listed or not): Next waits, and says so, until
   // Lanes is kept as shown (onbSet sets both). The box names only that way out: the Cards at once row shows the
   // default, so its default button or the first step of its stepper saves a cap below the lanes and cuts them too.
-  // A Cards at once copied with no Lanes copied (a preset holds no lanes) cuts them the same way, at the copied count:
+  // A Cards at once copied with no Lanes copied (a preset that holds no lanes) cuts them the same way, at the copied count:
   // Next waits for it too. A Cards at once copied with its project's Lanes sends those lanes, and cuts nothing kept.
   function onbCut() {
     // A Cards at once the record holds (onbOwn) is kept as a copied one is: Next cuts a lane only below it.
@@ -571,7 +571,7 @@
     // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
     // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
-    // A copied Cards at once with no copied lanes (a preset's) is not drawn in: a click there keeps Cards at once at
+    // A copied Cards at once with no copied lanes (a preset's that holds none) is not drawn in: a click there keeps Cards at once at
     // its value now (onbLead), so lanes drawn for the copied count would send a list that drops the cards past it.
     const base = lanes ? lanes[2] : keep, cap = lanes ? onbLaneCap(keys, set, c, lanes, base) : null;
     let rows, real;

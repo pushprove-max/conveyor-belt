@@ -28,15 +28,17 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   clis                                                 for a seat set to a CLI: the host's report (hostclis())
   allowed                                              for a card's seat set to a model: the models.allowed in
                                                        force (modelsallowed()), as JSON text
-  host                                                 for an account named: the host file (HOST, lib/paths.sh)
+  host                                                 for an account named, and each preset action: the host
+                                                       file (HOST, lib/paths.sh)
 
 Exit 0 with the record on stdout; 1 when the record does not read or cannot be written; 2 for a bad action, argument
 or key, or one refused, and nothing is written. Each refusal is one line on stderr.
 
 `conveyor.sh preset` list, show, diff, apply, putback and undo (presets.py), as lib/preset.sh makes them:
   python3 -S -m pylib.control <state folder> preset <control file> <defaults file> <key>=<value>... -- <action> [<arg>...]
-with the keys nowmax, lanesmax, lanekinds, cardidre and holdlog above (each needed), clock, and those presets.py
-names. Its exit is the shell's: 3, with nothing written, when its apply, putback or undo needs top= (presets.py).
+with the keys cap0, nowmax, lanesmax, lanekinds, cardidre and holdlog above (each needed), clock, and those presets.py
+names. Its exit is the shell's: 3, with nothing written, when its apply, putback or undo needs top=, 4 when it
+needs collab= and 5 when its diff or apply needs boxes= (presets.py).
 
 The seats, routes and accounts a session runs on (seats.py, routes.py), each a question asked with what lib/control.sh
 and lib/paths.sh have to work it out, its texts as they have them:
@@ -67,10 +69,10 @@ ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": co
            "card": seats.card, "account": routes.account, "review-account": routes.account}
 PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
-PRESETNEEDED = ("nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop", "presetrules",
-                "efforts", "clinames", "missing")
+PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
+                "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
 KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "sums", "open", "prefix", "clinames", "efforts", "clis", "allowed", "host",
-        "presets0", "presets", "presettop", "presetrules", "missing", "top")
+        "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
          "-- <action> [<arg>...] | ask <question> <key>=<value>...")
 
@@ -79,7 +81,9 @@ def value(k, v):
     """The key k's value v as the actions read it; None when it is not of k's shape."""
     if k in ("cap0", "nowmax", "lanesmax", "top"):
         return int(v) if re.fullmatch("[0-9]{1,9}", v) else None
-    if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules"):
+    if k == "member":
+        return v if v == "1" else None
+    if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes"):
         try:
             x = json.loads(v)
         except ValueError:
@@ -89,7 +93,8 @@ def value(k, v):
               "sums": lambda: type(x) is dict and all(core.ISSUE.fullmatch(i) and type(s) is str and re.fullmatch("[0-9a-f]{64}", s)
                                                      for i, s in x.items()),
               "efforts": lambda: type(x) is dict and all(type(e) is list and all(type(i) is str for i in e) for e in x.values()),
-              "clis": lambda: type(x) is dict}.get(k, lambda: type(x) is list and all(type(i) is str for i in x))()
+              "clis": lambda: type(x) is dict,
+              "collab": lambda: type(x) is list and all(type(i) is int for i in x)}.get(k, lambda: type(x) is list and all(type(i) is str for i in x))()
         return x if ok else None
     if k == "clinames":
         return v.split(" ") if re.fullmatch("[a-z]+( [a-z]+)*", v) else None

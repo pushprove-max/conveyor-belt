@@ -1617,13 +1617,28 @@ A preset can set Cards at once, the weekly pause, Test files at once, the releas
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the
 priorities and follow-ups, where new issues start, the dependency guard, Split large issues, Pick settings, the dollar
 limits, Self-heals expiry, push, Land as, Merge PR, lint, visible changes and the five rules of Cards with no GitHub
-issue. A preset never holds the held, released, forced or pinned issues, Never build, the accounts, where the release
-suite runs, or the host file's settings.
+issue. It can also set the lanes (`lanes`) and whether they lend themselves (`laneLend`), the Card account and the
+Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), where a collaborator's new
+issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
+`docsweeps`, `harmbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build) and `serena`. A
+preset saved from a project holds each of these at the project's value. A preset never holds the per-card settings
+(`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
+It never holds the time a devbox last ran its setup (`setupAt`).
 
 An apply writes the preset's values to the control record in one write, with the checks of `conveyor.sh control`. The
 record then keeps the preset's name, its version and the values it applied. A seat whose CLI the machine has not
-installed stays as it is. A rule that the checks refuse with the project's other rules, for example Test step Off with
-1 card while Only the Test step runs tests is On, stays as it is too, and the preview says why. The others apply. Cards
+installed stays as it is. An account that the host file does not list stays as it is. A devbox for Release suite runs
+on stays as it is on a machine with no `devbox` command. A named devbox that `devbox list` does not show stays as it is
+too. Apply sets a devbox under this project's own tag, as `conveyor.sh control suite-machine devbox` does. On the Board,
+only an admin changes Release suite runs on. A member's apply or Put back keeps it, and a member's Undo of an apply
+that changed it is refused. The preview marks each of these `kept`. Apply writes Cards at once before the lanes, in the
+same write. When an apply changes Cards at once or the lanes, and the project would then have more lanes than Cards at
+once, apply refuses the preset and changes nothing. This holds when the preset's lanes are the same as the project's,
+and when you skip one of the two. The default of Cards at once applies when the project has Cards at once Off. When the preset's lanes drop a lane that has
+kinds, the preview lists that lane as removed. When a preset sends a collaborator's new issues to Held, the
+collaborators' issues that are open now stay where they are, as with `conveyor.sh control start collaborator held`. A rule
+that the checks refuse with the project's other rules, for example Test step Off with 1 card while Only the Test step
+runs tests is On, stays as it is too, and the preview says why. The others apply. Cards
 on the belt keep the step that they are in: the new rules hold from each card's next step. A preset is a copy, not a
 link: an edit, a delete or a release changes no project. A project whose preset has a newer version shows "version N
 is ready", and a project that changed a rule since shows how many. Put back sets those rules to the values of the

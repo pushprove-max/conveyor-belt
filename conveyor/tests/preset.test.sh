@@ -11,6 +11,8 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/startrule.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/suitehost.sh"
 mine() { printf '%s\n' "$XDG_CONFIG_HOME/conveyor/presets.json"; }
 
 # Bug it catches: a built-in preset was missing, renamed, held a model seat or a project's own setting, held a value
@@ -31,9 +33,11 @@ t_presetbuiltins() {
   # The review's case: Factory default left New issues start in, May decline and Always accept as a project set them.
   local keys
   keys=$(engine_once '. "$HERE/lib/preset.sh"; printf "[%s, %s]\n" "$PRESETTOP" "$PRESETRULES"') || fail "the preset keys did not read: $keys"
-  out=$(jq -c --slurpfile d "$SRC/lib/control-defaults.json" --argjson k "$keys" '(.presets[] | select(.id == "factory-default") | .set) as $s | $d[0] as $d
-    | [($k[0][] | select(IN("model", "reviewer", "judge", "tests") | not) | . as $x | select($s[$x] != $d[$x] or ($s | has($x) | not))),
-       ($k[1][] | . as $x | select($s.rules[$x] != $d.rules[$x] or ($s.rules | has($x) | not)))]' "$SRC/lib/presets.json") \
+  # The 18 settings of PRESETNEW are left out: a built-in sets none of them (the lanes, the accounts, the suite
+  # machine and the fix seats are a project's or a machine's own), so Factory default leaves them as they are.
+  out=$(jq -c --slurpfile d "$SRC/lib/control-defaults.json" --argjson k "$keys" --argjson n "$PRESETNEW" '(.presets[] | select(.id == "factory-default") | .set) as $s | $d[0] as $d
+    | [($k[0][] | select(IN("model", "reviewer", "judge", "tests") or IN($n | del(.rules) | keys[]) | not) | . as $x | select($s[$x] != $d[$x] or ($s | has($x) | not))),
+       ($k[1][] | select(IN($n.rules | keys[]) | not) | . as $x | select($s.rules[$x] != $d.rules[$x] or ($s.rules | has($x) | not)))]' "$SRC/lib/presets.json") \
     && [ "$out" = '[]' ] || fail "Factory default does not set each rule a preset can hold but the seats at its default (control-defaults.json): $out"
 }
 
@@ -215,11 +219,161 @@ t_presetdiff() {
   loop preset save Seats --set '{"cap": 6, "guard": 90, "reviewer": {"cli": "opencode", "model": "m1", "effort": "low"}}' > /dev/null || fail "preset save with a seat failed"
   # The CLI's command is renamed in the engine's shell: a machine that lacks it, whatever this one has installed.
   out=$(engine_once '. "$HERE/lib/preset.sh"; CLIBIN[opencode]=no-opencode-here; presetdiff "$(ctl)" "$(presetget seats)"') || fail "preset diff failed: $out"
-  [ "$(jq -c '[.changes[] | [.key, .now, .after, .kept]], .same, .notin' <<<"$out" | tr '\n' ' ')" = '[["guard",98,90,null],["reviewer",'"$was"',{"cli":"opencode","model":"m1","effort":"low"},"kept: the CLI is not installed"]] ["cap"] 38 ' ] \
-    || fail "preset diff of Seats is not guard 98 to 90, the reviewer kept for its CLI, cap the same, 38 rules not in it: $out"
+  [ "$(jq -c '[.changes[] | [.key, .now, .after, .kept]], .same, .notin' <<<"$out" | tr '\n' ' ')" = '[["guard",98,90,null],["reviewer",'"$was"',{"cli":"opencode","model":"m1","effort":"low"},"kept: the CLI is not installed"]] ["cap"] 56 ' ] \
+    || fail "preset diff of Seats is not guard 98 to 90, the reviewer kept for its CLI, cap the same, 56 rules not in it: $out"
   out=$(engine_once '. "$HERE/lib/preset.sh"; CLIBIN[opencode]=no-opencode-here; locked presetapply seats') || fail "preset apply seats failed: $out"
   [ "$(jq -c '[.guard, .reviewer, (.preset.set | has("reviewer"))]' <<<"$out")" = "[90,$was,false]" ] \
     || fail "apply wrote a seat whose CLI is not installed, or recorded it as taken in the preset's set: $(jq -c '{guard, reviewer, preset}' <<<"$out")"
+}
+
+# The 18 settings a preset holds as well as the rest (lanes, accounts, the fix seats, the suite machine and 10 rules),
+# each at a value other than control-defaults.json's. The host file of presethost() lists the accounts first and second.
+# fix names a model alone (one of the pack's models.allowed, as t_cardseatfix's record has it), testFix a CLI too.
+PRESETNEW='{"lanes":[["issue"],["test","red"]],"laneLend":true,"account":"first","reviewAccount":"second",
+  "fix":{"model":"m-fix","effort":"high"},"testFix":{"cli":"claude","model":"m-tf","effort":"low"},
+  "startCollaborator":"queue","suiteMachine":{"kind":"ssh","target":"box.example.com","dir":"~/suite"},
+  "rules":{"blockrun":5,"dayusd":40,"docsweeps":true,"harmbatch":true,"flakyheld":true,"followupdepth":2,"mutwhen":"both","mutmin":80,"never":["area/docs"],"serena":["build"]}}'
+# The 18 settings of the record or set on the input, in the shape of PRESETNEW.
+PRESET18='(. as $s | $n | (reduce (del(.rules) | keys[]) as $k ({}; .[$k] = $s[$k])) + {rules: (reduce (.rules | keys[]) as $k ({}; .[$k] = $s.rules[$k]))})'
+# The case's own host file (cases run side by side), written before setup: two accounts, first and second.
+presethost() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/acct1" --arg b "$T/$CASE/acct2" '{accounts: [{name: "first", configDir: $a}, {name: "second", configDir: $b}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the case's host file could not be written"
+}
+
+# Bug it catches: preset save dropped one of the 18 settings (a new preset from a project lost its lanes, or a fix seat
+# that names a model alone), or took the per-card settings, pickBack or testsFrom with it; or apply to a second
+# project at its defaults did not write each of the 18, or kept one; or the shell and pylib.control
+# (CONVEYOR_PY_VERIFY=1 runs both and fails when they differ) disagree on the diff or the apply.
+t_presetwhole() {
+  local out one
+  presethost
+  setup '[]'
+  jq --argjson n "$PRESETNEW" 'reduce ($n | del(.rules) | to_entries[]) as $e (.; .[$e.key] = $e.value) | .rules += $n.rules
+    | .cards = {"5": {"builder": {"model": "m2"}}} | .pickBack = {"at": "2026-12-01T00:00:00Z", "reason": "r"} | .testsFrom = "2026-11-21T00:00:00Z"' \
+    "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" && loop control > /dev/null || fail "the record with the 18 settings set does not read"
+  out=$(loop preset save Whole) || fail "preset save Whole failed: $out"
+  [ "$(jq -c --argjson n "$PRESETNEW" ".set | $PRESET18 == \$n" <<<"$out")" = true ] || fail "preset save did not copy the 18 settings of the record: $out"
+  [ "$(jq -c '.set | [has("cards"), has("pickBack"), has("testsFrom"), has("filing"), has("held")]' <<<"$out")" = '[false,false,false,false,false]' ] \
+    || fail "preset save took a per-card setting, pickBack, testsFrom, filing or held: $(jq -c '.set | keys' <<<"$out")"
+  # The second project of the same host file (its presets file shared), its record at the defaults; each loop call
+  # names its case folder, as acctsetup's b() does (helpers/accounts.sh).
+  one=$ST
+  CASE=${CASE}b setup '[]'; echo '{}' > "$ST/control.json"
+  [ "$ST" != "$one" ] || fail "the second project has the first one's state folder $ST"
+  out=$(CASE=${CASE}b CONVEYOR_PY_VERIFY=1 loop preset diff whole) \
+    && [ "$(jq -c --argjson n "$PRESETNEW" '[(($n | del(.rules) | keys | map([.])) + ($n.rules | keys | map(["rules", .])) - [.changes[].path]), [.changes[] | select(.kept != null) | .key]]' <<<"$out")" = '[[],[]]' ] \
+    || fail "preset diff of Whole onto the second project's defaults does not list each of the 18 as a change, or keeps one: $out"
+  out=$(CASE=${CASE}b CONVEYOR_PY_VERIFY=1 loop preset apply whole) || fail "preset apply whole failed: $out"
+  [ "$(jq -c --argjson n "$PRESETNEW" "$PRESET18 == \$n" <<<"$out")" = true ] \
+    || fail "apply of Whole onto the second project's defaults did not write the 18 settings: $(jq -c --argjson n "$PRESETNEW" "$PRESET18" <<<"$out")"
+}
+
+# Bug it catches: apply wrote lanes past the cap (its own, or the project's when the preset has none), or a cap under
+# the project's lanes when the preset's lanes are the same as the project's, or a part of a preset it refused; or its
+# preview did not list a lane with kinds that it drops; or it wrote the lanes before the cap (the was record of the
+# apply lists what it wrote, in order); or the shell and pylib.control disagree.
+t_presetlanes() {
+  local out before
+  setup '[]'
+  loop control cap 3 > /dev/null && loop control lanes '[["issue"],["test"],["red","hand"]]' > /dev/null || fail "control cap 3 and three lanes were refused"
+  loop preset save Wide --set '{"cap": 2, "lanes": [["issue"], ["test"], ["red"]], "guard": 50}' > /dev/null \
+    && loop preset save Same --set '{"cap": 2, "lanes": [["issue"], ["test"], ["red", "hand"]]}' > /dev/null \
+    && loop preset save Many --set '{"lanes": [[], [], [], ["issue"]]}' > /dev/null \
+    && loop preset save Narrow --set '{"lanes": [["issue"]], "cap": 2}' > /dev/null \
+    && loop preset save Big --set '{"cap": 4, "lanes": [[], [], [], []]}' > /dev/null \
+    && loop preset save Seven --set '{"lanes": [[], [], [], [], [], [], []]}' > /dev/null || fail "preset save of Wide, Same, Many, Narrow, Big and Seven failed"
+  before=$(loop control)
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply wide 2>&1); [ $? = 2 ] && [[ $out == *"preset apply wide: the record would have 3 lanes, more than its cap of 2; nothing changed"* ]] \
+    || fail "apply of 3 lanes with a cap of 2 was not refused: $out"
+  # Same's lanes are the project's, so its diff writes only the cap: the lanes it leaves are past that cap too.
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply same 2>&1); [ $? = 2 ] && [[ $out == *"the record would have 3 lanes, more than its cap of 2"* ]] \
+    || fail "apply of cap 2 under the project's own 3 lanes was not refused: $out"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply many 2>&1); [ $? = 2 ] && [[ $out == *"the record would have 4 lanes, more than its cap of 3"* ]] \
+    || fail "apply of 4 lanes and no cap onto a project at cap 3 was not refused: $out"
+  # --skip cap leaves the project's cap of 3: Big's 4 lanes are past it, though Big's own cap of 4 holds them.
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply big --skip cap 2>&1); [ $? = 2 ] && [[ $out == *"the record would have 4 lanes, more than its cap of 3"* ]] \
+    || fail "apply of Big with --skip cap onto a project at cap 3 was not refused: $out"
+  [ "$(loop control)" = "$before" ] || fail "a refused apply of lanes past the cap changed the record"
+  # With the cap off (null), the cap is the seed's (CAP0): Seven's 7 lanes are past it.
+  loop control cap off > /dev/null && before=$(loop control) || fail "control cap off was refused"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply seven 2>&1); [ $? = 2 ] && [[ $out == *"the record would have 7 lanes, more than its cap of 6"* ]] \
+    && [ "$(loop control)" = "$before" ] || fail "apply of 7 lanes onto a project with the cap off was not refused, or changed the record: $out"
+  loop control cap 3 > /dev/null || fail "control cap 3 was refused"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset diff narrow) \
+    && [ "$(jq -c '.changes[] | select(.key == "lanes") | .removed' <<<"$out")" = '[{"lane":2,"kinds":["test"]},{"lane":3,"kinds":["red","hand"]}]' ] \
+    || fail "preset diff of one lane onto three does not list lanes 2 and 3 as removed: $out"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply narrow) && [ "$(jq -c '[.cap, .lanes, (.preset.was | keys_unsorted)]' <<<"$out")" = '[2,[["issue"]],["preset","cap","lanes"]]' ] \
+    || fail "apply of Narrow did not write cap 2 and then its one lane: $(jq -c '{cap, lanes, preset}' <<<"$out")"
+}
+
+# Bug it catches: apply wrote an account the host file does not list, a devbox suite machine on a machine with no
+# devbox command, or a fix or testFix seat whose CLI is not installed, or its diff did not list each as kept; or the
+# shell and pylib.control disagree on it. Each of the five is set away from its default first, so an apply that
+# resets one (to null, or the suite machine to local) is told from one that keeps it.
+t_presetkept() {
+  local out before
+  presethost
+  setup '[]'
+  jq '.account = "first" | .reviewAccount = "second" | .suiteMachine = {kind: "ssh", target: "box.example.com", dir: "~/suite"}
+    | .fix = {model: "m-fix", effort: "high"} | .testFix = {cli: "claude", model: "m-tf", effort: "low"}' "$ST/control.json" > "$STUB/c.new" \
+    && mv "$STUB/c.new" "$ST/control.json" && before=$(loop control) || fail "the record with the five settings set does not read"
+  loop preset save Elsewhere --set '{"account": "nobody", "reviewAccount": "ghost", "suiteMachine": {"kind": "devbox", "size": "4x8", "tag": "conveyor-suite-x", "idleStop": "15m"},
+    "fix": {"cli": "opencode", "model": "m1"}, "testFix": {"cli": "opencode", "model": "m2"}, "guard": 50}' > /dev/null || fail "preset save of Elsewhere failed"
+  # Each command is renamed in the engine's shell: a machine that lacks it, whatever this one has installed.
+  local lack='CLIBIN[opencode]=no-opencode-here; CLIBIN[devbox]=no-devbox-here; CONVEYOR_PY_VERIFY=1'
+  out=$(engine_once ". \"\$HERE/lib/preset.sh\"; $lack presetread diff elsewhere") || fail "preset diff failed: $out"
+  [ "$(jq -c '[.changes[] | [.key, .kept]]' <<<"$out")" = '[["account","kept: the host file lists no such account"],["reviewAccount","kept: the host file lists no such account"],["suiteMachine","kept: the devbox command is not installed"],["fix","kept: the CLI is not installed"],["testFix","kept: the CLI is not installed"],["guard",null]]' ] \
+    || fail "preset diff of Elsewhere does not keep the two accounts, the suite machine and the two fix seats: $out"
+  out=$(engine_once ". \"\$HERE/lib/preset.sh\"; $lack locked presetapply elsewhere") || fail "preset apply elsewhere failed: $out"
+  [ "$(jq -c '[.account, .reviewAccount, .suiteMachine, .fix, .testFix, .guard]' <<<"$out")" = "$(jq -c '[.account, .reviewAccount, .suiteMachine, .fix, .testFix, 50]' <<<"$before")" ] \
+    && [ "$(jq -c '[.account, .reviewAccount, .suiteMachine.kind, .fix.model, .testFix.model]' <<<"$out")" = '["first","second","ssh","m-fix","m-tf"]' ] \
+    || fail "apply of Elsewhere changed a kept setting, or not the guard: $(jq -c '{account, reviewAccount, suiteMachine, fix, testFix, guard}' <<<"$out")"
+}
+
+# Bug it catches: a saved or exported preset held the project's devbox setupAt, so an apply showed another box's setup
+# time as this one's; an apply set a named devbox the account does not have, or a box under another project's tag; a
+# Board member (CONVEYOR_PRESET_MEMBER) changed where the release suite runs by an apply or an Undo, which only an admin
+# may; or the shell and pylib.control disagree on any of it.
+t_presetmachine() {
+  local out before tg
+  setup '[]'
+  # stub: devbox with no Namespace account; its list names the one box hand-made ($STUB/devbox-list)
+  printf '%s\n' "$DEVBOX" > "$STUB/devbox" && chmod +x "$STUB/devbox" && echo '[{"name": "hand-made"}]' > "$STUB/devbox-list" || fail "the fixture could not be made"
+  loop control suite-machine devbox --size 4x8 --setup-at 2026-11-30T10:00:00Z > /dev/null && tg=$(loop control | jq -r .suiteMachine.tag) \
+    || fail "control suite-machine devbox with a setupAt was refused"
+  out=$(loop preset save Mine) && [ "$(jq -c '.set.suiteMachine | [.size, has("setupAt")]' <<<"$out")" = '["4x8",false]' ] \
+    && [ "$(loop preset export | jq -c '.set.suiteMachine | has("setupAt")')" = false ] || fail "preset save or export kept the devbox's setupAt: $out"
+  loop preset save Gone --set '{"suiteMachine": {"kind": "devbox", "size": "4x8", "tag": "conveyor-suite-other", "idleStop": "15m", "box": "gone-box"}}' > /dev/null \
+    && loop preset save Hand --set '{"suiteMachine": {"kind": "devbox", "size": "4x8", "tag": "conveyor-suite-other", "idleStop": "15m", "box": "hand-made", "setupAt": "2020-01-01T00:00:00Z"}}' > /dev/null \
+    && loop preset save Ssh --set '{"suiteMachine": {"kind": "ssh", "target": "box.example.com", "dir": "~/suite"}}' > /dev/null || fail "preset save of Gone, Hand and Ssh failed"
+  before=$(loop control)
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset diff gone) && [ "$(jq -c '[.changes[] | [.key, .kept]]' <<<"$out")" = '[["suiteMachine","kept: the account has no devbox of that name"]]' ] \
+    || fail "preset diff of a devbox the account does not have does not keep the suite machine: $out"
+  out=$(CONVEYOR_PY_VERIFY=1 CONVEYOR_PRESET_MEMBER=1 loop preset apply ssh) && [ "$(jq -c .suiteMachine <<<"$out")" = "$(jq -c .suiteMachine <<<"$before")" ] \
+    || fail "a member's apply changed where the release suite runs: $out"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply hand) \
+    && [ "$(jq -c .suiteMachine <<<"$out")" = '{"kind":"devbox","size":"4x8","tag":"'"$tg"'","idleStop":"15m","box":"hand-made"}' ] \
+    || fail "apply of Hand did not set the box hand-made under this project's tag $tg with no setupAt: $(jq -c .suiteMachine <<<"$out")"
+  before=$(loop control)
+  out=$(CONVEYOR_PY_VERIFY=1 CONVEYOR_PRESET_MEMBER=1 loop preset undo 2>&1); [ $? = 2 ] && [[ $out == *"only an admin undoes"* ]] && [ "$(loop control)" = "$before" ] \
+    || fail "a member's Undo of an apply that changed the suite machine was not refused, or changed the record: $out"
+}
+
+# Bug it catches: an apply of startCollaborator held did not do what `control start collaborator held` does: #8, a
+# collaborator's issue open and queued before it, had no startSeen entry, so the next snapshot held it; or the shell
+# and pylib.control disagree on it (each reads who opened the open issues once).
+t_presetcollab() {
+  local res s
+  startsetup
+  ctl start collaborator queue > /dev/null || fail "start collaborator queue failed: $(ctl)"
+  add "$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8)"
+  loop preset save Collab --set '{"startCollaborator": "held"}' > /dev/null || fail "preset save of Collab failed"
+  res=$(CONVEYOR_PY_VERIFY=1 loop preset apply collab) && [ "$(jq -c '[.startCollaborator, .startSeen]' <<<"$res")" = '["held",[8]]' ] \
+    || fail "apply of startCollaborator held did not add the collaborator's open #8 to startSeen: $res"
+  s=$(loop snapshot) || fail "snapshot exited non-zero"
+  [ "$(jq -c '[.control.held, (.queue.order | map(.issue) | sort)]' <<<"$s")" = '[[],[4,8]]' ] \
+    || fail "after the apply, the collaborator's #8 queued before it was held: $(jq -c '[.control.held, .queue.order]' <<<"$s")"
 }
 
 # Bug it catches: save did not make an id from the name, a second save of yours was no new version, a save could edit
@@ -231,7 +385,7 @@ t_presetsave() {
   setup '[]'
   loop control cap 6 > /dev/null || fail "control cap 6 was refused"
   out=$(loop preset save 'Night shift' --what 'At night.' --from overnight) || fail "preset save failed: $out"
-  [ "$(jq -c '[.id, .version, .from, .set.cap, .set.rules.teststep, (.set | has("held") or has("account"))]' <<<"$out")" = '["night-shift",1,"overnight",6,"on",false]' ] \
+  [ "$(jq -c '[.id, .version, .from, .set.cap, .set.rules.teststep, (.set | has("held") or has("cards"))]' <<<"$out")" = '["night-shift",1,"overnight",6,"on",false]' ] \
     || fail "preset save of the project's rules is not night-shift version 1 with its rules: $out"
   out=$(loop preset save 'Night shift' --id night-shift --set '{"cap": 4}') && [ "$(jq -c '[.id, .version, .what, .from, .set]' <<<"$out")" = '["night-shift",2,"At night.","overnight",{"cap":4}]' ] \
     || fail "a save of night-shift was not version 2 that keeps its what and from: $out"
@@ -266,7 +420,7 @@ t_presetimport() {
   before=$(loop control)
   loop preset export careful > "$STUB/careful.json" || fail "preset export careful failed"
   [ "$(jq -c 'keys' "$STUB/careful.json")" = '["conveyorPreset","from","id","name","set","version","what"]' ] || fail "the export is not of the issue's shape: $(cat "$STUB/careful.json")"
-  [ "$(loop preset export | jq -c '[.id, (.set | has("held") or has("order") or has("account") or has("suiteMachine")), .set.cap]')" = '["these-rules",false,6]' ] \
+  [ "$(loop preset export | jq -c '[.id, (.set | has("held") or has("order") or has("cards") or has("filing")), .set.cap]')" = '["these-rules",false,6]' ] \
     || fail "export of this project's rules holds a project's own setting: $(loop preset export)"
   jq '.set.cap = 0 | .set.rules.foo = true | .set.held = [3]' "$STUB/careful.json" > "$STUB/in.json"
   out=$(loop preset import "$STUB/in.json") || fail "preset import failed: $out"

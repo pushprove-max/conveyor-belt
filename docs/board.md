@@ -678,13 +678,13 @@ The same occurs for **Test before a push**, **Send landed cards to** and **Merge
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
 The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
 row shows a chip that says so and one lane that runs every kind.
-Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. A preset has no
-lanes, so with a preset Lanes shows the lanes for the value in force. If the value copied from a project would remove
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. A preset
+that holds no lanes gives no lanes to copy, so with such a preset Lanes shows the lanes for the value in force. If the value copied would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set. A copied value that would
 remove a lane with kinds is not copied: Cards at once stays at its value now.
 If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
-them. This occurs when Cards at once shows its default, or a value from a preset, which holds no lanes. That value
+them. This occurs when Cards at once shows its default, or a value from a preset that holds no lanes. That value
 would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
@@ -1073,6 +1073,14 @@ commit to push, so its row has no **File on GitHub** either.
 
 The **Presets** panel is the first panel of the Rules tab, above the **Rules** panel. It holds every preset on the
 machine ([Rules presets](configuration.md#rules-presets)).
+
+A preset holds the rules of the Rules tab: Cards at once, Lanes and whether lanes lend themselves, the seats (builder,
+reviewer, judge, Tests, fix and test fix), the Card account and the Review account, Release suite runs on, where new
+issues and a collaborator's new issues start, and the rules of each group, Never build and Serena too. It never holds
+the settings of one card, or the held, released, forced or pinned issues. **Apply** keeps an account that the host
+file does not list, a seat whose CLI is not installed and a devbox for Release suite runs on when this machine has no
+`devbox` command or the account has no devbox of that name. Only an admin changes Release suite runs on: a member's
+**Apply** and **Put back the preset** keep it, and a member's **Undo** of an apply that changed it is refused.
 
 The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
 preset after you applied it, the line counts those rules and shows **Put back the preset**. When the preset is no

@@ -1490,6 +1490,13 @@ pickcall() { # <issue json> <control record> [<seats' models>]
       | {builder, reviewer, judge} | map_values(if type == "object" then {model: (.model | if type == "string" and (test("\\S") | not) then null else . end), effort: (.effort | if . == "" then null else . end), why} else null end)' <<<"$ans" 2>/dev/null) \
     || { PICKANS=''; PICKWHY="the judge's answer held no JSON object of the three seats: ${ans:0:300}"; return 1; }
 }
+# The tag of this project's devbox suite machine, which `control suite-machine devbox` leases it under and a preset's
+# apply writes (lib/preset.sh): a box leased for one project is never another's.
+suitetag() { printf 'conveyor-suite-%s\n' "${REPO//[^A-Za-z0-9._-]/-}"; }
+# suitekeep($o): the devbox suite machine given with the setupAt of the record's machine $o when it is the same box: the
+# same tag and box, and with no box named the same size (a named box has its own size; a new box, or a new size of a
+# tagged box, is a new box). `control suite-machine devbox` and a preset's apply (lib/preset.sh) keep it so.
+SUITEKEEP='def suitekeep($o): if $o.kind == "devbox" and $o.tag == .tag and ($o.box // "") == (.box // "") and ((.box // "") != "" or $o.size == .size) and $o.setupAt then .setupAt = $o.setupAt else . end; '
 # The rule Test step at solo (no Test step while Cards at once is 1) with the rule Only the Test step runs tests on: no
 # test would run before a card lands, so control() and a preset's apply (lib/preset.sh) refuse a record that has both.
 SOLOBAD='teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two back'
@@ -1621,10 +1628,9 @@ control() { # [action [arguments]]
         [[ -z $bx || $bx =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "conveyor: control suite-machine: \"$bx\" is not a devbox name; nothing changed" >&2; return 2; }
         [[ -z $es || $es =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || { echo "conveyor: control suite-machine: \"$es\" is not a time such as 2026-11-20T15:04:00Z; nothing changed" >&2; return 2; }
         # jq reads a --size among its arguments as its own option: the values alone are given.
-        set -- devbox "$x" "conveyor-suite-${REPO//[^A-Za-z0-9._-]/-}" "$es" "$bx"; f='.suiteMachine as $o | .suiteMachine = {kind: "devbox", size: $v[1], tag: $v[2], idleStop: "15m"}
+        set -- devbox "$x" "$(suitetag)" "$es" "$bx"; f="$SUITEKEEP"'.suiteMachine as $o | .suiteMachine = {kind: "devbox", size: $v[1], tag: $v[2], idleStop: "15m"}
           | if $v[4] != "" then .suiteMachine.box = $v[4] else . end
-          | if $v[3] != "" then .suiteMachine.setupAt = $v[3]
-            elif $o.kind == "devbox" and $o.tag == $v[2] and ($o.box // "") == $v[4] and ($v[4] != "" or $o.size == $v[1]) and $o.setupAt then .suiteMachine.setupAt = $o.setupAt else . end'
+          | if $v[3] != "" then .suiteMachine.setupAt = $v[3] else .suiteMachine |= suitekeep($o) end'
       elif [ "${1:-}" = ssh ] && { [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = --dir ]; }; }; then
         [[ $2 =~ ^[A-Za-z0-9._][A-Za-z0-9._@-]*$ ]] || { echo "conveyor: control suite-machine: \"$2\" is not an ssh target (user@host or a host); nothing changed" >&2; return 2; }
         [ $# = 2 ] || { [[ $4 =~ ^(~$|~/|/) ]] && [[ $4 != *$'\n'* ]]; } || { echo "conveyor: control suite-machine: \"$4\" is not ~, a folder under ~/ or a full path; nothing changed" >&2; return 2; }
@@ -1882,7 +1888,7 @@ control() { # [action [arguments]]
         # its place. One opened after the filing hooks' mark is left out: `filing off` or adopted() holds it, as the
         # filing hold says. When who opened them cannot be read, nothing changes.
         p='[]'; [ "$2" = queue ] || [ "$(jq -r .startCollaborator <<<"$c")" != queue ] \
-          || { names && p=$(openissues number,authorAssociation 2>/dev/null | jq -ce --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays | [.[] | select(ownstart($ow) | not) | .number]'); } \
+          || p=$(collabopen) \
           || { echo "conveyor: cannot read who opened the open issues; nothing changed" >&2; return 1; }
         f='.filing as $m | .startCollaborator = $v[1]
            | .startSeen = (.startSeen + ($p | fromjson | map(select($m == null or . <= $m))) | unique)'
@@ -1950,6 +1956,12 @@ ctljq() { # <by> [args]
     | .held = (.held + $h | unique) | .startSeen = (.startSeen + $h | unique)' <<<"$new") && [ -n "$new" ]; } || return 1
   ctlput "$c" "$new" "$by" || return 1
   printf '%s\n' "$new"
+}
+# The open issues a collaborator opened (not the owner's: ownstart, lib/paths.sh), as a JSON list of their numbers;
+# exit 1 when who opened them cannot be read. `start collaborator held` and a preset apply that sets it (presetseen(),
+# lib/preset.sh) add them to startSeen.
+collabopen() {
+  names && openissues number,authorAssociation 2>/dev/null | jq -ce --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays | [.[] | select(ownstart($ow) | not) | .number]'
 }
 # The actions control() has pylib.control make (pylib/control/, part 1 of its port to Python): it reads and checks the
 # record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
