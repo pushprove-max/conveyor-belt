@@ -200,6 +200,39 @@ t_missesstop() {
   [ "$(st 'select(.step == "build") | [.result, .misses.tool, .misses.wait]' | jq -c .)" = "[\"stopped\",{\"n\":1,\"tokens\":1200},$MSNONE]" ] \
     || fail "a build stopped after a1 (tool call), its result 6 minutes later and a2 (cache write 1200), under 5m, gave: $(st 'select(.step == "build")')"
 }
+# Card c7's build (session(), in the background as the loop runs it) stopped by `control stop` (stopped(), called as
+# the loop calls it) in its second try, after that try wrote its init event and before it wrote an answer. The first
+# try writes a tool miss (a1, cache write 1200, 6 minutes after a0's tool call, under 5m) to the transcript, names a1
+# in its output and then ends as <first try's end> says: refused (the model API answers 429) or stalled (no output
+# for `stuck` seconds). FIFOs, not a poll, hold the second try until stopped() has written its line.
+msstoptry() { # <first try's end: refused or stalled>
+  setup '[]'; tune '.tunables.apiPause = 0.02 | .tunables.stuck = 2 | .tunables.reviewPause = 1'; fx_wt : b.txt one
+  msev 'a0 10:00:00 0 1000 tool' 'user 10:06:00 tool' 'a1 10:06:02 0 1200 tool' > "$STUB/ms1" && mkfifo "$STUB/up" "$STUB/go" || fail "the fixtures"
+  jq -cn '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"}}' > "$T/$CASE/settings.json"; echo "$1" > "$STUB/end"
+  jq -cn '{card: "c7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "build"}' >> "$ST/cards.jsonl"
+  cat > "$STUB/build" <<EOF
+n=\$(cat "\$STUB/tries" 2>/dev/null || echo 1); echo \$((n + 1)) > "\$STUB/tries"
+echo '{"type":"system","subtype":"init","session_id":"$TSID"}'
+if [ "\$n" = 1 ]; then
+  d=\${CLAUDE_CONFIG_DIR:-\$HOME/.claude}/projects/\$(pwd -P | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "\$d" && cat "\$STUB/ms1" >> "\$d/$TSID.jsonl"
+  echo '{"type":"assistant","session_id":"$TSID","message":{"id":"a1","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}]}}'
+  [ "\$(cat "\$STUB/end")" = refused ] || exec sleep 60 # sleep: a stalled try, which the engine ends after stuck seconds with no output
+  echo '{"type":"result","is_error":true,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Rate limited\"}}"}'; exit 1
+fi
+exec 4<> "\$STUB/go"; echo up > "\$STUB/up"; read -r -t 60 _ <&4
+echo two >> a.txt; echo '{"type":"result","subtype":"success","is_error":false,"session_id":"$TSID","result":"done","usage":{"input_tokens":3,"output_tokens":1}}'
+EOF
+  fx_in "export HOME=$T/$CASE/home CARD_SETTINGS=$T/$CASE/settings.json; session \"\$FXWT\" 'Build the issue.' > /dev/null & p=\$!
+    read -r -t 60 _ <> '$STUB/up' || echo 'the second try never began'; stopped c7 7; echo go > '$STUB/go'; wait \$p"
+  [ "$(cat "$STUB/tries")" = 3 ] || fail "the build did not run a second try after its first was $1: $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "build") | [.result, .misses]' | jq -cS .)" = "[\"stopped\",{\"prefix\":$MSNONE,\"tool\":{\"n\":1,\"tokens\":1200},\"wait\":$MSNONE}]" ] \
+    || fail "a build whose first try missed (a1: tool, 1200 under 5m) and was $1, stopped in its second try after its init event, gave: $(st 'select(.step == "build")')"
+}
+# Bug it catches: stopped() read the misses of the try running at the stop alone (the output names only its answers),
+# so a build the model API refused (429) after a miss, stopped as its retry began, had a stopped line with no misses.
+t_missesstopapi() { msstoptry refused; }
+# Bug it catches: the same, for a build stopped as the try after a stall began.
+t_missesstopstall() { msstoptry stalled; }
 # Bug it catches: a stalled try's misses, or those of a session that asked the owner, were left off the step's line
 # when BOTHTRIES (lib/review.sh) folded that try into the next; or a fold of tries with no misses made one up.
 t_missesfold() {
