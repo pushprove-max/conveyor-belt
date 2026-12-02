@@ -569,9 +569,10 @@ COVCASES=
 oparts=
 COVTESTS=
 # COVSEL: set when the coverage map chose the tests of a changed file (covof, in pick), for cnarrow (below). COVSTALE:
-# set when a changed function of the file pick reads has a stale row (covof), for covpick in pick. AREAWHOLE: set
+# set when a changed function of the file pick reads has a stale row (covof), for covpick in pick. COVMISS: the changed
+# functions of that file covof left to callersof (a function the map does not hold), for pick. AREAWHOLE: set
 # when the selection holds an engine file's whole area (areaof, or a change to the map's areas), for cnarrow (below).
-COVSEL=; COVSTALE=; AREAWHOLE=
+COVSEL=; COVSTALE=; COVMISS=; AREAWHOLE=
 # CFN: the changed functions of the file pick reads (covof, callersof); RULES: which rule picked each one's tests
 # (rulefor); COVLINES: `<file><TAB><function>` of each one covof picked by its changed lines (covpy), COVBRANCH of
 # each of those picked by the code a changed condition line guards; COVSAME is covlines' (covsh).
@@ -1168,7 +1169,7 @@ callers() {
   while read -r t; do case $t in conveyor/tests/*.test.sh) area[$t]=1; CALLHIT[$t]=1 ;; *) areaof "$t" ;; esac; done \
     < <(awk -v p="$1" '!/^[ \t]*#/ && $0 ~ p { print FILENAME; nextfile }' "${files[@]}" < /dev/null)
 }
-# callersof <file> (issue 1775): when the change of an engine shell file (a .sh file of the map under conveyor/, not
+# callersof <file> [<function>...] (issue 1775; the functions: of the changed ones, those alone, COVMISS in pick): when the change of an engine shell file (a .sh file of the map under conveyor/, not
 # under conveyor/tests/; TXFROM to TXTO) edits, adds or removes its functions alone (FUNCS; its other lines the same
 # but for comments and blanks, TEXT), the test files that name a changed function or a function that calls one (one
 # hop, no more) on a line that is no comment (`#`, or `//` in a Board test: bug, a `//` comment that held the word
@@ -1204,6 +1205,7 @@ callersof() {
   # The functions changed, added or removed: a K line on one side alone, less those whose code is the same (codefns).
   mapfile -t fn < <(grep '^K' <<<"$a"$'\n'"$b" | LC_ALL=C sort | uniq -u | cut -f2 | LC_ALL=C sort -u)
   [ ${#fn[@]} = 0 ] || mapfile -t fn < <(codefns "$f" "$a" "$b" "${fn[@]}")
+  [ $# -lt 2 ] || [ ${#fn[@]} = 0 ] || mapfile -t fn < <(printf '%s\n' "${fn[@]}" | grep -xF -f <(printf '%s\n' "${@:2}"))
   [ ${#fn[@]} -gt 0 ] || return 1
   CFN=${fn[*]}
   sa=$(awk 'sub(/^S\t/, "")' <<<"$a" | awk -v lang=sh "$TEXT") && sb=$(awk 'sub(/^S\t/, "")' <<<"$b" | awk -v lang=sh "$TEXT") || return 1
@@ -1653,13 +1655,14 @@ covsh() {
 # the trace (covpy's same, covlines' COVSAME). The math is pylib.testsel's (covpy). A function the change adds stands as the functions of the changed
 # file that call it, up to 3 calls away (an added caller of an added function looks one call further). An engine case
 # into ccase (the runner's cases), a part of a test file into npart, a whole test file into run. It leaves the changed
-# functions' names in CFN once it has read them. It fails, and the rules after it pick, when there is no map or it cannot be read, the file cannot be read either side, a line outside
-# its functions changed, an added function has no caller the map can stand on, or the map lacks one, lists no case for one,
-# names a unit or test file number twice or one it does not name, or names a test file, an engine case or a part
+# functions' names it picked for in CFN, and in COVMISS those it left to callersof: a changed function the map lacks or
+# lists no case for, or an added one with no caller the map holds. It fails, and the rules after it pick, when there is
+# no map or it cannot be read, the file cannot be read either side, a line outside its functions changed, it leaves
+# every changed function to callersof, or the map names a unit or test file number twice or one it does not name, or names a test file, an engine case or a part
 # (partok) that is not there now.
 covof() {
-  local f=$1 a b sa sb sel t c ac k n body x y z COVPY
-  local -a fn front next
+  local f=$1 a b sa sb sel t c ac k n body x y z held COVPY
+  local -a fn front next by cf=() miss=()
   local -A old=() kb=() use=() seen=()
   [ -n "$TXFROM" ] && [ -s "$COV" ] || return 1
   a=$(git show "$TXFROM:$f" 2>/dev/null) && a=$(awk "$FUNCS" <<<"$a") || return 1
@@ -1676,9 +1679,13 @@ covof() {
   # itself; an added one, for the functions TXFROM has that call it in kb, a call being its name as a whole word.
   while IFS=$'\t' read -r k n body; do [ "$k" != K ] || old[$n]=1; done <<<"$a"
   while IFS=$'\t' read -r k n body; do [ "$k" != K ] || kb[$n]=$body; done <<<"$b"
+  # held: the functions of the file the map has a row with a unit for. A changed function it does not hold, or an
+  # added one with no caller it holds, goes into miss (COVMISS) for callersof, and the rest keep the map's cases (bug: one
+  # such function failed the whole file, so a stale mapped function changed with it lost its map's cases).
+  held=$(jq -rn --arg f "$f" '[inputs | objects | select(.file == $f and has("sum") and ((.units // []) | length > 0)) | .fn] | unique[]' "$COV" 2>/dev/null) || return 1
   for x in "${fn[@]}"; do
-    [ -z "${old[$x]:-}" ] || { use[$x]=1; continue; }
-    front=("$x"); seen=([$x]=1); z=
+    [ -z "${old[$x]:-}" ] || { if grep -qxF -- "$x" <<<"$held"; then use[$x]=1; cf+=("$x"); else miss+=("$x"); fi; continue; }
+    front=("$x"); seen=([$x]=1); z=; by=()
     for _ in 1 2 3; do
       next=()
       for y in "${!kb[@]}"; do
@@ -1686,18 +1693,20 @@ covof() {
         for n in "${front[@]}"; do
           [[ ${kb[$y]} =~ (^|[^A-Za-z0-9_])$n([^A-Za-z0-9_]|$) ]] || continue
           seen[$y]=1
-          if [ -n "${old[$y]:-}" ]; then use[$y]=1; z=1; else next+=("$y"); fi
+          if [ -n "${old[$y]:-}" ]; then by+=("$y"); grep -qxF -- "$y" <<<"$held" && z=1 || z=x; else next+=("$y"); fi
           break
         done
       done
       [ ${#next[@]} -gt 0 ] || break
       front=("${next[@]}")
     done
-    [ -n "$z" ] || return 1
+    [ "$z" = 1 ] || { miss+=("$x"); continue; }
+    for y in "${by[@]}"; do use[$y]=1; done; cf+=("$x")
   done
+  [ ${#use[@]} -gt 0 ] || return 1
   # Of each changed function TXFROM has that the map holds by its lines, the units that ran a changed line, and the
   # map's units of each function use names, by pylib.testsel (covpy).
-  next=(); for x in "${fn[@]}"; do [ -z "${old[$x]:-}" ] || next+=("$x"); done
+  next=(); for x in "${cf[@]}"; do [ -z "${old[$x]:-}" ] || next+=("$x"); done
   covpy "$f" "$a" "${!use[@]}" -- "${next[@]}" && sel=$(jq -r '.units[] | @tsv' <<<"$COVPY") && [ -n "$sel" ] || return 1
   ac=$(allcases)
   while IFS=$'\t' read -r t c; do
@@ -1711,6 +1720,7 @@ covof() {
   [ -n "$COVTESTS" ] || COVTESTS=$(jq -rn '[inputs | objects | select(has("testfile") and has("path")) | .path] | unique[]' "$COV")
   # A stale row (covpy's stale): a changed function TXFROM has whose row's sum is not its sum there. An added one is never stale.
   [ -z "$(jq -r '.stale[]' <<<"$COVPY")" ] || COVSTALE=1
+  CFN=${cf[*]}; COVMISS=${miss[*]}
   parse[$f]=1
 }
 # rulefor <file> <rule> (issue 1775): a line `<file><TAB><function><TAB><rule>` in RULES for each changed function
@@ -1931,11 +1941,11 @@ for f; do
   [ -n "$NOTEXT" ] || ! textonly "$f" || continue
   # A change to functions alone that the coverage map holds: the cases it lists (issue 527), and of the tests below,
   # those the map names nowhere (a test the trace did not run); not its area.
-  cov=; COVSTALE=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; [ -n "$COVSTALE" ] || covpick[$f]=1; }
-  # Else (covof picked nothing; a stale row still picks by the map), a change to functions alone of an engine shell file: the tests that
-  # name them or their callers, and the tests named after the file or listed for it; not its area (issue 1775).
-  cal=; [ -n "$NOTEXT" ] || [ -n "$cov" ] || ! callersof "$f" || cal=1
-  [ -z "$cov$cal" ] || rulefor "$f" "${cov:+covof}${cal:+callersof}"
+  cov=; COVSTALE=; COVMISS=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; rulefor "$f" covof; [ -n "$COVSTALE$COVMISS" ] || covpick[$f]=1; }
+  # Else, or for the changed functions covof left (COVMISS; else the area), a change to functions alone of an engine shell file: the tests
+  # that name them or their callers, and the tests named after the file or listed for it; not its area (issue 1775).
+  cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVMISS" ]; } || ! callersof "$f" $COVMISS || { cal=1; rulefor "$f" callersof; }
+  [ -z "$COVMISS" ] || [ -n "$cal" ] || cov=
   # A change to commands of conveyor.sh alone: the tests that run them (issue 514). A change to the control record's
   # defaults: the tests of the code that reads the keys it changed (issue 530).
   [ -n "$NOTEXT" ] || [ -n "$cov$cal" ] || ! { cmdsof "$f" || keysof "$f"; } || continue
