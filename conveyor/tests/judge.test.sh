@@ -203,7 +203,11 @@ t_judgeweaktest() {
   judging "[$(issue 7 2026-01-01)]"
   printf '%s\n' '[P2] a.txt:1 the test passes with the fix removed' '[P2] a.txt:2 two cards at once' '[P2] a.txt:3 a nit' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 DECLINE: claim wrong: the test fails with the fix removed' 'F2 DECLINE: Rare case: two cards seldom meet' 'F3 DECLINE: a matter of taste' > "$STUB/judge.1"
-  judgeone 7 "$STUB/review"
+  # Bug caught: judged() wrote each declined finding under a lock of its own, one read of the list each. The three
+  # declines of this review take the declined list's lock once (a flock on fd 9 when fd 9 is DECLINED's lock).
+  JUDGEWRAP='flock() { [ ! /dev/fd/9 -ef "$DECLINED.lock" ] || echo locked >> "$T/$CASE/dlocks"; command flock "$@"; }' judgeone 7 "$STUB/review"
+  [ "$(cat "$T/$CASE/dlocks" 2>/dev/null)" = locked ] && [ "$(jq -s length "$ST/declined.jsonl")" = 3 ] \
+    || fail "a review with 3 declined findings did not take the declined lock once: $(cat "$T/$CASE/dlocks" "$ST/declined.jsonl" 2>&1)"
   # The prompt's lines are joined, so a sentence is checked whole across its line breaks.
   p=$(tr '\n' ' ' < "$STUB/judge-asked" | tr -s ' ')
   grep -qF "A finding that a test does not check what its name, its comment or the issue's Done-when says it checks (it passes with the behaviour broken) is a real defect at its level: \"only a test gap\" and \"hypothetical\" are no reason to decline it." <<<"$p" \

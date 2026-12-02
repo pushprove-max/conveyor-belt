@@ -429,7 +429,7 @@ FROMLINE='From: %s, who opened the issue this follows up.'
 # jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches,
 # and as the snapshot's reviewerrates() (lib/snapshot.sh) matches a review's finding to its declined line. Here, as
 # every command loads this file first, so the snapshot has it from any command.
-# shellcheck disable=SC2034 # read by lib/followups.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh, lib/donewhen.sh and lib/snapshot.sh
+# shellcheck disable=SC2034 # read by lib/followups.sh, lib/declinedadd.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh, lib/donewhen.sh and lib/snapshot.sh
 HEALSONE='def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");'
 # That line for open issue <n> (its follow-up's or split part's), or nothing: fromof() of the issue in the open issues
 # the last pick asked GitHub for (ISSUES, asked(): the issue json a card holds has no author). Nothing for the owner's

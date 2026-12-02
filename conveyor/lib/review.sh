@@ -751,10 +751,9 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   else
     # A finding this round does not send to a list leaves it, as an earlier round put it there (healsunput()).
     healsunput "$1" "$wt.judge.said" || echo "conveyor: cannot take the findings of $1 that the judge no longer sorts for a list off that list" >&2; healsseenput "$1" "$2" "$wt.judge.said" || echo "conveyor: cannot tell the self-heals list which of the findings of $1 were seen again" >&2
-    # Each declined finding goes to the declined list (declined()), with its kind when its reason starts with one.
-    while IFS=$'\t' read -r why f kind; do
-      declined "$1" "$2" judge "$why" "$f" ${kind:+"$kind"} || echo "conveyor: cannot write the declined findings of $1 to the declined list" >&2
-    done < <(jq -r '.d[] | select((.accept or .outside) | not) | [.reason, .finding, .kind // ""] | map(gsub("[[:space:]]+"; " ")) | join("\t")' "$wt.judge.said")
+    # The declined findings go to the declined list (declined()) in one write, each with its kind when its reason starts with one.
+    jq -r '.d[] | select((.accept or .outside) | not) | [.reason, .finding, .kind // ""] | map(gsub("[[:space:]]+"; " ")) | join("\t")' "$wt.judge.said" \
+      | declined "$1" "$2" judge - || echo "conveyor: cannot write the declined findings of $1 to the declined list" >&2
     # Each outside finding goes to <worktree>.outside, {finding, reason, effect} a line, once a finding: the card files them when it lands.
     # This round's ruling of a finding replaces an earlier round's: one this round sends to the list, or finds in the
     # change, leaves the file, so it is never both on the list and filed (tofile(), lib/followups.sh). One a batch card
