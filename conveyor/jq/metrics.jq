@@ -153,7 +153,7 @@
     # and d7 (today and the 6 days before it, a bucket a local day), each with prev, the same period before it; and
     # heat, the 7 days by hour. An hour is a clock hour of local time. A running hour is one in which a card landed or
     # a step ran, priced or not, the current hour as a whole one; every other hour is idle and in no rate, and a bucket
-    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, split, fix) or
+    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, split, fix, warm) or
     # a test with seconds, less its wait for a test slot; a test that did not run (skipped, no seconds) and every other
     # line run no hour. A step's dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
     # hour's part cut to 4 places from the step's running sum, so the hours add up to the step; a step
@@ -164,7 +164,7 @@
     # running hours, null with none. byStep: build (a rebuild too), review, judge (the judge of a review, a step of its
     # own in the card's steps, so not in the review's dollars, the judge's call of the rule Pick settings, seats, and of
     # the rule Split large issues, a split line with sec: rows.jq) and
-    # fix; a test runs no model. byOrigin (h24 and d7, not prev): the cards, landed, blocked and usd of each card origin.
+    # fix (a keep-warm ping too: a warm line with a usage, rows.jq, keeps warm the session the fix resumes); a test runs no model. byOrigin (h24 and d7, not prev): the cards, landed, blocked and usd of each card origin.
     # Only the 14 days from $t0p are read.
     # $cs: every card (the retried ones too), with its metrics and its runs' sums; $laterk: the cards a later run of their
     # issue follows, as an object keyed by card ({"<card>": true}); $now; $t0w, $t0p: the midnights that start the 7 days
@@ -174,7 +174,7 @@
       def r4: . * 10000 | round / 10000;
       def lday: strflocaltime("%Y-%m-%d");
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
-      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", fix: "fix"} as $kind
+      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", fix: "fix", warm: "fix"} as $kind
       # Each hour a step from $b to $e ran in, with the share of its seconds in it.
       | def spans($b; $e): if $e <= $b then {h: ($e | hstart), f: 1}
           else range([($b | hstart), $hp] | max; $e; 3600) as $h | (([$h + 3600, $e] | min) - ([$h, $b] | max)) as $o | select($o > 0) | {h: $h, f: ($o / ($e - $b))} end;

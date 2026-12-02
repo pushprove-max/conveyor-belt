@@ -5,7 +5,8 @@ asked (splitcall(), lib/slices.sh: it has sec) is a step of its card, priced at 
 the last 24 hours, into the models the window counts. Bugs caught: a split line was no step of its card, so the split
 judge's calls were priced at $0 in the card's total and missing from the 24 hours; a split line whose judge was not
 asked (no sec, no usage) became an unpriced step, so its card had no total; Metrics (rates() of
-pylib/snapshot/timerates.py and of jq/metrics.jq) left split steps out, so their dollars were $0 in its 24 hours."""
+pylib/snapshot/timerates.py and of jq/metrics.jq) left split steps out, so their dollars were $0 in its 24 hours; and
+left keep-warm pings (warm lines) out, so their dollars were in no step of Metrics, where they belong under fix."""
 import importlib.util
 import json
 import os
@@ -85,6 +86,30 @@ class SplitPriced(unittest.TestCase):
         for who, v in (('timerates.py', got), ('metrics.jq', json.loads(out))):
             self.assertEqual(v, [2, 2, 0, 4],
                              f'{who}: Metrics [24 hours, its judge, the 24 hours before, 7 days] do not count the $2 of each split judge call: {v}')
+
+
+class WarmPriced(unittest.TestCase):
+    def test_warm_ping_under_fix(self):
+        # Bug caught: Metrics' step kinds (KIND of snapshot/timerates.py, $kind of jq/metrics.jq) had no warm, so a
+        # keep-warm ping (a warm line with usage, warmstop(), lib/claudelast.sh) was in its card total but $0 in
+        # Metrics: not in the 24 hours, not under fix. c4-10: one ping answered ($2), one that got no answer (no usage).
+        cards, _ = priced([
+            line('c4-10', 10, 'picked', 3600), line('c4-10', 10, 'warm', 3000, model='j', sec=3, usage=USAGE),
+            line('c4-10', 10, 'warm', 2900, result='failed', model='j', sec=2, reason='the ping got no answer'),
+        ])
+        got = [[s.get('step'), s.get('usd')] for s in cards['c4-10']['steps']]
+        self.assertEqual((cards['c4-10']['usd'], got), (2.0, [['warm', 2.0]]),
+                         'c4-10: the answered ping is not priced in its card total, or the one with no usage is a step')
+        cs = list(cards.values())
+        got = rates(cs, {}, [], [], 60, [], NOW, NOW - 7 * 86400, NOW - 14 * 86400, {}, {}, None)
+        got = [got['h24']['usd'], got['h24']['byStep']['fix']['usd'], got['h24']['byStep']['judge']['usd'], got['h24']['runningHours']]
+        prog = METRICS + ('\nrates($cs; {}; []; []; 60; []; $now; $now - 604800; $now - 1209600; {}; {}; null)'
+                          ' | [.h24.usd, .h24.byStep.fix.usd, .h24.byStep.judge.usd, .h24.runningHours]')
+        out = subprocess.run(['jq', '-nc', '--argjson', 'cs', json.dumps(cs), '--argjson', 'now', str(NOW), prog],
+                             capture_output=True, text=True, check=True).stdout
+        for who, v in (('timerates.py', got), ('metrics.jq', json.loads(out))):
+            self.assertEqual(v, [2, 2, 0, 1],
+                             f'{who}: Metrics [24 hours, its fix, its judge, running hours] do not count the $2 ping under fix: {v}')
 
 
 if __name__ == '__main__':

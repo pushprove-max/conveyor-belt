@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline()
 
 # Puts a claude before the shared stub (moved to $STUB/claude.shared, which answers every other call) that answers a
 # keep-warm ping, a call with no tools that resumes a session (warmping()): its arguments are added to $STUB/pings (its
@@ -152,6 +153,19 @@ EOF
   [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | length > 0)' "$T/$CASE/warmrec" > /dev/null \
     || fail "a ping that found no session was not recorded as one warm line, result failed, with its reason: $(cat "$T/$CASE/warmrec")"
   recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: spent() (SPENTSTEPS, lib/records.sh, and SPEND of pylib/views.py, which CONVEYOR_PY_VERIFY holds to
+# each other) left the dollars of a keep-warm ping out of the card's and the issue's totals, so the dollar limits
+# (usdstop()) did not see them; or priced a ping with no usage, which reached no model. c7: a $5 build, two answered
+# pings ($2 and $1) and one with no usage; c8, the issue's retried card, one $1 ping.
+t_warmpingspent() {
+  setup "[$(issue 7 2026-01-01)]"
+  usdline c7 7 build 5; usdline c7 7 warm 2; usdline c7 7 warm 1; usdline c8 7 warm 1
+  jq -cn --arg repo "${R##*/}" '{card:"c7",issue:7,step:"warm",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"failed",sha:"",reason:"the ping got no answer",repo:$repo,model:"m",sec:2}' >> "$ST/cards.jsonl"
+  CONVEYOR_PY_VERIFY=1 fx_in 'spent c7 7'
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/run.out")" = '{"card":8,"issue":9}' ] \
+    || fail "spent c7 7 <c7: build \$5, warm \$2, warm \$1, warm with no usage; c8: warm \$1> (CONVEYOR_PY_VERIFY=1) is not {card: 8, issue: 9}, rc $RC: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the Board's rows (rows(): pylib/rowsview.py, and jq/rows.jq, which CONVEYOR_PY_VERIFY holds it to)
