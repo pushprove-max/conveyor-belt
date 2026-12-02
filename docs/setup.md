@@ -490,8 +490,8 @@ why and where the service's log is, and it exits with an error. Setup and `conve
 the project to a newer commit than the service's. Setup does this before it writes a new field in the pack. An older
 Conveyor does not know a new field, and it does not run a project whose pack has one. When the service runs a
 command such as `take` itself, the command does not stop the service. It prints the `install-service` command to run.
-While a release run of any project of the service is in progress, setup and `take` do not start the service again,
-because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
+While a release run of any project of the service is in progress, `install-service`, setup and `take` do not start
+the service again, because the restart would stop the run. They print the `install-service` command to run when the run ends, and they exit with an
 error. Setup then writes no new field in the pack.
 
 To restart the service and stop no card, run `conveyor.sh machine-restart`. From then on, no project starts a new
@@ -519,7 +519,9 @@ commit, use `install-service`, as above. To move it and stop no card:
 5. Move the project to the new commit. When its pack follows `main` or the releases, run `conveyor.sh take wait` in
    its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run
    `conveyor.sh install <commit>` for the new commit, then set the pack's `plugin` to it. If `take wait` or `install`
-   fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout.
+   fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout. A paused
+   machine still starts the release run of a failed release whose fixes have landed. If `install-service` says that a
+   release run is in progress, it did not change or restart the service: go to step 6 and try again when the run ends.
 6. Run `conveyor.sh machine resume`.
 
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the

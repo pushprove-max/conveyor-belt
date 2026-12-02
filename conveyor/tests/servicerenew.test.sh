@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the machine's service left on older Conveyor than a project's (#185): install-service starts it again
-# on the project's commit and checks that its loop runs it (setup and take: setupservice.test.sh); an engine that meets
+# on the project's commit and checks that its loop runs it (setup and take: setupservice.test.sh), not while a release
+# run is under way; an engine that meets
 # a pack field its schema does not name says so in its log, and doctor and health say it of the machine's Conveyor.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -32,17 +33,89 @@ t_servicerestart() {
   grep -qF "the machine's Conveyor does not run Conveyor commit $B 1 s after its restart: its loop (pid " <<<"$out" \
     && grep -qF "runs Conveyor commit $A; its log: journalctl --user -u conveyor-machine.service" <<<"$out" || fail "a loop left on the old commit was not said, with why: $out"
 }
-# The same on macOS: the agent names another conveyor.sh, so it is booted out and bootstrapped, not left loaded.
-t_servicerestartmac() {
-  service_start; fakeloops
+# Bug: install-service, run in the upgrade of docs/setup.md (Run) after machine-restart, restarted the machine's service
+# with no look at the release lock: the machine was paused, but a pause holds back cards, not a loop's relfixes(),
+# which had started a release run of a failed release whose fixes landed, and the restart ended the run's suite.
+# What must stay true: no restart of the machine's service ends a release run. The other writer is relfixes(), which
+# marks the run and starts it in one hold of the machine's lock, the release lock free between the two. The weak point:
+# install-service has checked for a run and goes on to write and restart the service. relrace runs the real
+# relfixes() there, with install-service paused in the stub of the service manager at <its first call under the lock>:
+# relfixes() must wait for the lock, and start its run only after the restart (<its restart call>). The waits are on
+# FIFOs, an event barrier: relfixes() says, before it waits, that the lock is held, or it ends and says so.
+# Then, with the run's suite holding the release lock: a second install-service restarts nothing, says why, and leaves
+# <the service's file> as it was, so machine-restart still starts the commit that runs.
+# relrace <stub> <its first call under the lock> <its restart call> <the service's file> [<NAME=value> for install-service]...
+relrace() {
+  local stub=$1 at=$2 restart=$3 file=$4 run=$T/$CASE/cards/release/run.json pid rc l out; shift 4
   bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "install of $B failed"
+  "$STUB/fakeloop" "$A"; tune --arg c "$B" '.plugin.commit = $c'
+  # A failed release-prep of 1.1.0 whose one fix, issue 20 (Release fix: 1.1.0), landed at origin's head.
+  mkdir -p "${run%/*}" && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z", state: "failed"}' > "$run" \
+    && jq -cn '[{number: 20, title: "fix 20", body: "Release fix: 1.1.0", createdAt: "2026-11-19T11:00:00Z"}]' > "$STUB/issues.json" \
+    && git -C "$R" push -q origin HEAD:main && landed 20 | jq -c --arg s "$(git -C "$R" rev-parse HEAD)" '.sha = $s' >> "$ST/cards.jsonl" \
+    || fail "the failed release run was not made"
+  mkfifo "$STUB/at" "$STUB/go" && exec 8<>"$STUB/at" 9<>"$STUB/go" && mv "$STUB/$stub" "$STUB/$stub.real" || fail "the FIFOs were not made, or the $stub stub not moved"
+  printf '#!/bin/sh\n[ "$*" != "%s" ] || { echo at > "$STUB/at"; read -r _ < "$STUB/go"; }\nexec "$STUB/%s.real" "$@"\n' "$at" "$stub" > "$STUB/$stub" \
+    && chmod +x "$STUB/$stub" || fail "the $stub stub was not written"
+  (cd "$R" && exec env "$@" CONVEYOR_MAIN="$R" CONVEYOR_CARDS="$T/$CASE/cards" bash "$SRC/conveyor.sh" install-service > "$STUB/out" 2>&1 8>&- 9>&-) & pid=$!
+  read -r -t 60 -u 8 _ || fail "install-service did not reach $stub $at: $(cat "$STUB/out")"
+  # The run's suite, faked: $STUB/suite <lock> holds the release lock in a process of its own until the case ends.
+  cat > "$STUB/suite" <<'EOF'
+#!/usr/bin/env bash
+for n in {3..255}; do eval "exec $n>&-"; done
+exec 5>>"$1" && flock -n 5 || exit 1
+sleep 600 </dev/null >/dev/null 2>&1 & # sleep: the suite's process, holding the lock until the case ends it
+echo $! >> "$STUB/pids"
+EOF
+  chmod +x "$STUB/suite" || fail "the suite stub was not written"
+  # flock: mlocked()'s wait for the machine's lock says first, when the lock is held, that it waits. bash: release-run
+  # prep as relfixgo() starts it notes its start and starts the faked suite.
+  ( fx_in 'flock() { [ "$*" != "-w 30 4" ] || command flock -n 4 || echo waits > "$STUB/at"; command flock "$@"; }
+      bash() { [ "$2 $3" = "release-run prep" ] || { command bash "$@"; return; }
+        echo "release-run prep $4" >> "$STUB/svc"; "$STUB/suite" "$CARDS/release/lock"; }
+      relfixes'; echo "ended $RC" > "$STUB/at" ) 8>&- 9>&- &
+  read -r -t 60 -u 8 l || fail "relfixes neither waited for the machine's lock nor ended: $(cat "$T/$CASE/run.out")"
+  echo go >&9; wait "$pid"; rc=$?
+  [ "$l" != waits ] || read -r -t 60 -u 8 l || fail "relfixes did not end once install-service let the machine's lock go: $(cat "$T/$CASE/run.out")"
+  out=$(cat "$STUB/out")
+  [ "$rc" = 0 ] && [ "$l" = "ended 0" ] || fail "install-service (exit $rc) or relfixes ($l) failed: $out $(cat "$T/$CASE/run.out")"
+  [ "$(grep -xF -e "$restart" -e "release-run prep 1.1.0" "$STUB/svc")" = "$restart"$'\n'"release-run prep 1.1.0" ] \
+    || fail "relfixes() started release-run prep 1.1.0 before install-service's restart ($restart), so the restart ended the run, or one did not happen: $(cat "$STUB/svc") $out $(cat "$T/$CASE/run.out")"
+  # The stub that pauses is put back first: a write of the file in this refusal is noted, not waited on.
+  mv -f "$STUB/$stub.real" "$STUB/$stub" || fail "the $stub stub was not put back"
+  "$STUB/fakeloop" "$A"; printf 'the file as it was\n' > "$file"; : > "$STUB/svc"
+  out=$(cd "$R" && env "$@" CONVEYOR_MAIN="$R" CONVEYOR_CARDS="$T/$CASE/cards" bash "$SRC/conveyor.sh" install-service 2>&1 8>&- 9>&-) \
+    && fail "install-service exited 0 while the release run of 1.1.0 held the release lock: $out"
+  exec 8>&- 9>&-
+  ! grep -q conveyor-machine "$STUB/svc" && [ "$(cat "$file")" = "the file as it was" ] \
+    && grep -qF "is under way and a restart of the machine's Conveyor would end it: once it ends, run conveyor.sh install-service in $R again" <<<"$out" \
+    || fail "install-service (cd $R; conveyor.sh install-service) restarted or rewrote the machine's service ($file) while a release run held the release lock, or did not say why: $out $(cat "$STUB/svc") $(cat "$file")"
+}
+t_servicerelrun() {
+  service_start; fakeloops
+  relrace systemctl "--user daemon-reload" "systemctl --user restart conveyor-machine.service" "$XDG_CONFIG_HOME/systemd/user/conveyor-machine.service"
+}
+# The same on macOS: the agent is booted out and bootstrapped under the lock.
+t_servicerelrunmac() {
+  service_start; fakeloops; macpath
+  relrace launchctl "bootout gui/$(id -u)/conveyor-machine" "launchctl bootstrap gui/$(id -u) $H/Library/LaunchAgents/conveyor-machine.plist" \
+    "$H/Library/LaunchAgents/conveyor-machine.plist" HOME="$H" PATH="$MACPATH"
+}
+# H: the case's home; MACPATH: PATH with uname saying Darwin, and GNU tools where Homebrew keeps them.
+macpath() {
   H=$T/$CASE/home; b=$STUB/brew; mkdir -p "$STUB/mac" "$b/bin" "$H"; printf '#!/bin/sh\necho Darwin\n' > "$STUB/mac/uname"; chmod +x "$STUB/mac/uname"
   ln -s "$(command -v timeout)" "$b/bin/gtimeout"
   for k in coreutils:timeout coreutils:date coreutils:stat findutils:find gnu-sed:sed grep:grep; do
     mkdir -p "$b/opt/${k%%:*}/libexec/gnubin"; ln -s "$(command -v "${k#*:}")" "$b/opt/${k%%:*}/libexec/gnubin/${k#*:}"
   done
+  MACPATH=$STUB/mac:$b/bin:$PATH
+}
+# The same on macOS: the agent names another conveyor.sh, so it is booted out and bootstrapped, not left loaded.
+t_servicerestartmac() {
+  service_start; fakeloops; macpath
+  bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "install of $B failed"
   "$STUB/fakeloop" "$A"; tune --arg c "$B" '.plugin.commit = $c'
-  out=$(cd "$R" && HOME=$H PATH=$STUB/mac:$b/bin:$PATH bash "$SRC/conveyor.sh" install-service 2>&1) || fail "install-service on macOS on a newer pin exited non-zero: $out"
+  out=$(cd "$R" && HOME=$H PATH=$MACPATH bash "$SRC/conveyor.sh" install-service 2>&1) || fail "install-service on macOS on a newer pin exited non-zero: $out"
   [ "$(grep conveyor-machine "$STUB/svc")" = "launchctl bootout gui/$(id -u)/conveyor-machine"$'\n'"launchctl bootstrap gui/$(id -u) $H/Library/LaunchAgents/conveyor-machine.plist" ] \
     && grep -qF "the machine's Conveyor runs Conveyor commit $B now (pid " <<<"$out" || fail "the agent on the old commit was not booted out and loaded on the new one, or not checked: $out $(cat "$STUB/svc")"
 }

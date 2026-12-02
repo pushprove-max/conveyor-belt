@@ -507,7 +507,7 @@ installservice() {
   # The commit of a machine's loop running older Conveyor than the pin: it is started again on the pin.
   [ -z "$pin" ] || { re=$(machinecommit) && olderthan "$re" "$pin"; } || re=''
   # Per system: the services of before (olds), and how one is stopped (oldstop: 1 when it could not be; one not
-  # running is passed by: oldon) and started again (oldstart), and how the machine's is written and started (machinestart).
+  # running is passed by: oldon) and started again (oldstart), and how the machine's is written and started (machinego).
   if [ "$(uname -s)" = Darwin ]; then
     uid=$(id -u); f=$HOME/Library/LaunchAgents/$name.plist
     for o in "$HOME"/Library/LaunchAgents/conveyor.*.plist; do
@@ -520,7 +520,7 @@ installservice() {
     oldstop() { local l=${1##*/}; l=${l%.plist}; launchctl bootout "gui/$uid/$l" && return
       echo "conveyor: left the per-project agent $l: it could not be stopped; stop it with launchctl bootout gui/$uid/$l, then run install-service again" >&2; return 1; }
     oldstart() { launchctl bootstrap "gui/$uid" "$1"; }
-    machinestart() {
+    machinego() {
       mkdir -p "$(dirname "$f")" "$HOME/Library/Logs" || return 1
       xml() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<<"$1"; }
       cat > "$f" <<PLIST || return 1
@@ -545,9 +545,7 @@ installservice() {
 </dict>
 </plist>
 PLIST
-      if [ -n "$re" ]; then
-        # bootout returns before the old loop has ended; bootstrap is refused until it has.
-        launchctl bootout "gui/$uid/$name" 2>/dev/null; i=0
+      if [ -n "$re" ]; then launchctl bootout "gui/$uid/$name" 2>/dev/null; i=0 # bootstrap is refused until the old loop ends
         until launchctl bootstrap "gui/$uid" "$f" 2>/dev/null; do [ $((i++)) -lt 20 ] || return 1; sleep 0.5; done
       else launchctl print "gui/$uid/$name" >/dev/null 2>&1 || launchctl bootstrap "gui/$uid" "$f"; fi
     }
@@ -564,7 +562,7 @@ PLIST
     oldstop() { systemctl --user disable --now "${1##*/}" && return
       echo "conveyor: left the per-project unit ${1##*/}: it could not be stopped; stop it with systemctl --user disable --now ${1##*/}, then run install-service again" >&2; return 1; }
     oldstart() { systemctl --user enable --now "${1##*/}"; }
-    machinestart() {
+    machinego() {
       mkdir -p "$(dirname "$f")" || return 1
       # systemd expands % in every line and $ in ExecStart: each is doubled to stand for itself. Inside double quotes it
       # reads \ and \" as escapes: qt escapes both.
@@ -590,6 +588,8 @@ UNIT
       systemctl --user daemon-reload && systemctl --user enable --now "$name.service" && { [ -z "$re" ] || systemctl --user restart "$name.service"; }
     }
   fi
+  # A restart on the pin writes the file only under the lock, past servicego() (lib/machine.sh): a refusal changes nothing.
+  machinestart() { if [ -n "$re" ]; then mlocked servicego machinego; else machinego; fi; }
   [ ${#left[@]} = 0 ] || { echo "conveyor: the machine's Conveyor is not started while a per-project loop is left running beside it (${left[*]}): the two would pass the machine cap; no per-project service was stopped" >&2; return 1; }
   # Each removed only once it is stopped and the machine's service runs: a file gone under a running service leaves a
   # second loop, and one gone before the machine's runs leaves its project with none.
@@ -598,7 +598,8 @@ UNIT
     if oldstop "$o"; then stopped+=("$o"); else left+=("${o##*/}"); break; fi
   done
   if [ ${#left[@]} != 0 ]; then why="the machine's Conveyor is not started while a per-project loop is left running beside it (${left[*]}): the two would pass the machine cap"
-  elif ! machinestart; then why="the machine's Conveyor $f could not be started"; else why=''; fi
+  elif machinestart; then why='' # 2: a release run holds the restart (servicego(), lib/machine.sh, said so)
+  else [ $? = 2 ] && why="the machine's Conveyor was not started again on $pin: it still runs Conveyor commit $re" || why="the machine's Conveyor $f could not be started"; fi
   if [ -n "$why" ]; then
     echo "conveyor: $why" >&2
     for o in "${stopped[@]}"; do
