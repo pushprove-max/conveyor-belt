@@ -30,6 +30,16 @@ stopall() {
   mapfile -t a < <(tree "${a[@]}"); kill -KILL "${a[@]}" 2>/dev/null; wk=()
 }
 guard() { trap 'trap "" TERM INT HUP; stopall; [ -z "$gone" ] || rm -rf "$gone"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP; }
+# firstline <fifo> <limit>: line= the first line read from the FIFO within the limit (non-zero: none). The read is a
+# job in wk that the shell waits on with `wait`: bash runs a trap only after a foreground command ends, so a stop
+# (TERM) that came during `$(timeout ... head ...)` ran no cleanup until the read ended (up to its limit), and a KILL
+# in that time left the guard case's run busy on a CPU.
+firstline() {
+  local rc
+  timeout "$2" head -n 1 "$1" > "$1.line" & wk+=("$!")
+  wait "$!"; rc=$?; unset 'wk[-1]'
+  [ $rc = 0 ] && IFS= read -r line < "$1.line"
+}
 wk=() T=$(mktemp -d); gone=$T; guard
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -135,13 +145,37 @@ done
 # check passed with no guard. The read of HOLD is a process under its own timeout (up), started before the stub opens
 # HOLD, so a run that ends before its case leaves no open of this shell's own waiting on it. This shell's own stop
 # (TERM) ends the guard case's tree too: wk names the guard's shell and the read, and the case once it told its pid.
-mkfifo "$T/up" "$T/hold"
+# guardrun <case>: starts the guard case's run <case> (HOLD_UP and HOLD: the FIFOs $T/up<case> and $T/hold<case>, made
+# before) and its read of HOLD, adds both to wk, and waits (firstline) for the case's pid, as line.
+guardrun() {
+  timeout "$up" cat "$T/hold$1" > /dev/null & hp=$!
+  ( gone='' wk=(); guard; export HOLD_UP=$T/up$1 HOLD=$T/hold$1; runone "$1" 600 && wait ) & gp=$!
+  wk+=("$gp" "$hp")
+  firstline "$T/up$1" "$up"
+}
+mkfifo "$T/upw" "$T/holdw" "$T/upg" "$T/holdg"
 up=$(loadlimit 60) end=$(loadlimit 4)
-timeout "$up" cat "$T/hold" > /dev/null & hp=$!
-( gone='' wk=(); guard; export HOLD_UP=$T/up HOLD=$T/hold; runone g 600 && wait ) & gp=$!
-wk=("$gp" "$hp")
-if pid=$(timeout "$up" head -n 1 "$T/up"); then
-  wk+=("$pid"); kill -TERM "$gp"; wait "$gp"; grc=$?; at=$SECONDS
+# A stop (TERM) of the test shell alone as guardrun waits for its run's case (as test-share.sh sends it when the run
+# waits for temp space in share_take) ends the shell within end s, with its read and its run. Bug it catches: with the
+# read in `$(...)`, bash ran the trap only when the read ended, at its limit (up), and a KILL in that time left the run
+# busy for its 600 s. The shell here is a subshell with the guard's traps that runs guardrun w, its run's host file
+# (XDG_CONFIG_HOME) with a share (testTmpMB) no space holds and a wait for room (testTmpWaitSec) past up, so the run
+# waits in share_take and never tells a pid: with a run that told one, the read in `$(...)` ended within end s too, and
+# the check passed with the bug. The write end of upw opens only once the read has the FIFO open, so the TERM comes as
+# the shell waits on it. After the shell's end, a write to upw fails (EPIPE) when no read is left, and no process of
+# the shell's tree at the TERM is left but a zombie (its parent killed, not yet reaped).
+mkdir -p "$T/cfg/conveyor" && echo '{"testTmpMB": 9999999, "testTmpWaitSec": 3600}' > "$T/cfg/conveyor/host.json" \
+  || no "the guardrun check's host file"
+( gone='' wk=(); guard; export XDG_CONFIG_HOME=$T/cfg; guardrun w ) & sp=$!
+wk=("$sp"); exec 9> "$T/upw"; mapfile -t was < <(tree "$sp")
+kill -TERM "$sp"; at=$SECONDS; wait "$sp"; src=$? took=$((SECONDS - at))
+if (trap '' PIPE; echo x >&9) 2>/dev/null; then left=1; else left=0; fi
+exec 9>&-; wk=()
+alive=$(p_procs | awk -v r=" ${was[*]} " 'index(r, " " $1 " ") && !/<defunct>/')
+[ "$src" = 143 ] && [ "$took" -le "$end" ] && [ $left = 0 ] && [ -z "$alive" ] \
+  || no "a stop (TERM) of the test shell as guardrun w waited for its case on $T/upw: its exit was $src (143 wanted), it ended $took s after it ($end s at most), its read was left: $left (0 wanted), and these of its processes were left: ${alive:-none}: $(head -c 1000 "$T/outw" 2>/dev/null)"
+if guardrun g; then
+  pid=$line; wk+=("$pid"); kill -TERM "$gp"; wait "$gp"; grc=$?; at=$SECONDS
   wait "$hp"; hrc=$?; took=$((SECONDS - at))
   [ "$grc" = 143 ] && [ "$hrc" = 0 ] && [ "$took" -le "$end" ] && wk=() \
     || no "a stop (TERM) of the test as its run's case $pid was busy: the test's exit was $grc (143 wanted), and the case ran $took s after it ($end s at most; read exit $hrc, 0 wanted): $(head -c 1000 "$T/outg")"
