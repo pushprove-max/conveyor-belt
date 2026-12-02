@@ -2364,8 +2364,9 @@ ob=$(share_base) || { echo "test-changed: $ob; nothing run"; exit 1; }
 o=$(mktemp "$ob/tmp.XXXXXXXXXX") && [ -n "$o" ] || nostart "test-changed: no temp file could be made in $ob"
 trap 'chmod -R u+w "$o.tmp" 2>/dev/null; rm -rf "$o" "$o".* "${rlist:-}"' EXIT
 # Told to end (a timeout's TERM, a Ctrl-C) before the test files run, the run exits with the signal's status by its
-# EXIT trap above, which removes its temp files. eend (below) takes TERM and INT over once they start. A KILL (a
-# timeout's -k) runs no trap: the traces are removed as each is read (below), so few are left then.
+# EXIT trap above, which removes its temp files. eend (below) takes TERM, INT and HUP over once they start, with the
+# same statuses. A KILL (a timeout's -k) runs no trap: the traces are removed as each is read (below), so few are left
+# then.
 trap 'exit 130' INT; trap 'exit 143' TERM
 # Each test file runs with a share of the temp space and a TMPDIR of its own in $o.tmp, removed when it ends, and
 # with $o.tmp when this run ends (share_run, .conveyor/test-share.sh, as the full suite runs them): a file that writes
@@ -2683,9 +2684,11 @@ eend() {
     [ -z "${shown[$t]:-}" ] || continue
     echo "== $t" >> "$log"; echo "== $t (cases: ${ecases[$t]})"; cat "${eout[$t]}"
   done
-  exit 143
+  exit "$1"
 }
-trap eend TERM INT HUP
+# eend <status>: the exit of the signal that told the run to end (128 + its number), as before the test files start:
+# a Ctrl-C (INT) is 130, a HUP 129, a TERM 143.
+trap 'eend 143' TERM; trap 'eend 130' INT; trap 'eend 129' HUP
 # One that starts waits for one that runs to end while the space cannot hold a share for each (share_noroom), and for
 # the files of other runs while they hold theirs, or for room up to the host file's testTmpWaitSec while none does
 # (share_run, share_take); with still no room, it does not run, with the reason, and $o.tmp/e<n>.noroom (enr) says so:
