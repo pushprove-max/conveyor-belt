@@ -611,6 +611,13 @@ session, and its line shows `resumeLost: true`. A continued fix that stops makin
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
 
+A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same
+sandbox, folders, hooks, model, effort and settings as a new session. It continues it in the same cases: the same
+model, the same time limit and a context under the same limit. When Codex cannot find that session and completes no
+turn, the fix runs one more time as a new session, and its line shows `resumeLost: true`. A Codex build session that
+stops making progress, or that the model API refuses after its first answer, also continues its session once, as a
+Claude build does. The file that Codex keeps for the card's last session stays until the card ends.
+
 The line of a Claude build, fix or rebase in the card's steps shows `misses`: the requests of its sessions that wrote
 its prompt to the cache again, by cause, each with a count (`n`) and the tokens written again (`tokens`). The cause is
 `tool` when a tool call ran for the cache time or longer, `wait` when the session waited that long with no tool call,

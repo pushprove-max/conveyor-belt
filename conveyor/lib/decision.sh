@@ -46,7 +46,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
     || { askspent "$wt" "$4"; echo "the card records could not be read to count the decisions this card asked"; return 1; }
   [ "$k" -lt "$ASKMAX" ] || { askspent "$wt" "$4"; echo "asked more than $ASKMAX decisions"; return 1; }
   q=$(askread "$wt") || { askspent "$wt" "$4"; echo "$q"; return 1; }
-  s=$(jq -ce --argjson f "$4" 'select(.step == "build" and (.id | type == "string" and test("^[0-9A-Za-z-]+$")) and (.model | type == "string" and . != ""))
+  s=$(jq -ce --argjson f "$4" 'select(.step == "build" and (.agent // "claude") == "claude" and (.id | type == "string" and test("^[0-9A-Za-z-]+$")) and (.model | type == "string" and . != ""))
     | {id, seat: {model, agent: "claude", effort: ($f.effort | strings // "")}}' "$wt.claudelast" 2>/dev/null) && id=$(jq -r .id <<<"$s") \
     || { askspent "$wt" "$4"; echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it"; return 1; }
   rm -f "$wt.decided"; record "$c" "$2" decision ok "$(jq -c '{decision: .}' <<<"$q")"

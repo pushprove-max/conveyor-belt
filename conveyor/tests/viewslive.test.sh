@@ -41,7 +41,7 @@ lines() { # <step>...
 # it stands; its live record is copied to $W.seen once <jq test> holds of it, and it is gone once the step ends.
 viewswatched() { # <output file> <step> <model> <jq test>
   # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
-  ( . "$SRC/lib/portable.sh"; eval "$(for f in watch rollout holds; do sed -n "/^$f() {/,/^}/p" "$SRC/lib/session.sh"; done)"; LIVE=0.05 STUCK=600 SESSION_STUCK=600
+  ( . "$SRC/lib/portable.sh"; . "$SRC/lib/claudelast.sh"; eval "$(for f in watch rollout holds; do sed -n "/^$f() {/,/^}/p" "$SRC/lib/session.sh"; done)"; LIVE=0.05 STUCK=600 SESSION_STUCK=600
     (while [ -d "$STUB" ] && [ ! -e "$STUB/go" ]; do sleep 0.05; done) & watch $! "$1" "$W.live" "$2" "$3" ) > "$T/$CASE/run.out" 2>&1 & run=$!
   # A wait on a real process: watch() keeps the live record only while its step runs and removes it as the step ends
   # (a step that has ended leaves it nothing to read), so the record is read while the step is held.
@@ -81,7 +81,7 @@ t_livereview() { livestart; lines picked worktree deps brief start:build 'build:
   printf '%s\n' '{"type":"thread.started","thread_id":"0aa1-b2"}' '{"type":"turn.started"}' > "$W.events"
   printf '%s\n' '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500000,"cached_input_tokens":0,"output_tokens":0}}}}' \
     '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000000,"cached_input_tokens":400000,"output_tokens":500}}}}' > "$f"
-  [ "$(eval "$(sed -n '/^rollout() {/,/^}/p' "$SRC/lib/session.sh")"; rollout "$W.events")" = "$f" ] || fail "rollout() does not find the review's session file"
+  [ "$(. "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^rollout() {/,/^}/p' "$SRC/lib/session.sh")"; rollout "$W.events")" = "$f" ] || fail "rollout() does not find the review's session file"
   viewswatched "$W.events" review gpt-6.1-sol '.usage.input == 600000'
   [ "$(jq -c '[.usage, (.last != null)]' "$W.seen")" = '[{"input":600000,"read":400000,"output":500},true]' ] || fail "the live record of a running review: $(cat "$W.seen")"
   cp "$W.seen" "$W.live"

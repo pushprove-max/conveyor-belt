@@ -355,7 +355,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 - **Second-model review.** A second model reviews each card from P0 to P3 with diff-checked proof lines.
 - **Judge model.** An optional judge screens findings before fixes run, declines invalid claims, and protects chosen kinds. Non-harm findings never block a card.
 - **Follow-ups and outside bugs.** Unrelated bugs and open harm findings become follow-up cards on landing.
-- **Warm fix sessions.** Claude fix sessions resume the cached session to cut repeat cost.
+- **Warm fix sessions.** Claude and Codex fix sessions resume the cached session to cut repeat cost.
 - **Declined findings.** Dismiss or build declined findings on the Board. Conveyor stops reviewers from repeating invalid claims.
 - **Judge replay.** Replay past reviews through another judge model to compare cost and decisions.
 - **Accepted limits.** List trade-offs under `## Accepted limits` in your README so reviewers skip them. A reviewer still reports a listed trade-off when a card's change gives a concrete wrong output because of it.

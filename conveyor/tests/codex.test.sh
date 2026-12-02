@@ -9,35 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# One issue, #7, its builder the Codex model cx-1 the pack allows (models.allowed.codex-builder), its review a GO, a
-# Codex home of the case's own, and a stub `codex`: a review (-o) runs as lib.sh's stub does; `exec --help` names
-# --dangerously-bypass-hook-trust unless $STUB/cx-old is there, and then goes on long, as Codex's does (a check that
-# stops reading at the flag must not read the help it cut short as a Codex without hooks); a session keeps its arguments one a line (cx-args),
-# its folder (cx-pwd) and the prompt it was given on stdin (cx-brief), then runs $STUB/cx-cmd.
-cxsetup() {
-  setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
-  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME/sessions/2026"
-  tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
-  mv "$STUB/codex" "$STUB/codex-review"
-  cat > "$STUB/codex" <<'EOF'
-#!/usr/bin/env bash
-case " $* " in *" -o "*) exec "$STUB/codex-review" "$@" ;; esac
-[ "$1" != --version ] || { echo 'codex-cli 0.167.0'; exit 0; }
-[ "$1" != debug ] || exit 1 # `codex debug models` (the host's report, read before the seat starts) is no session: it lists none
-[ "$1 $2" != "exec --help" ] || { [ -e "$STUB/cx-old" ] || echo '      --dangerously-bypass-hook-trust'; seq -f '      --option-%g' 20000; exit 0; }
-printf '%s\n' "$@" > "$STUB/cx-args"; pwd > "$STUB/cx-pwd"; cat > "$STUB/cx-brief"; . "$STUB/cx-cmd"
-EOF
-  chmod +x "$STUB/codex"
-}
-# The opening of a Codex stream, and the session file Codex keeps for it under its home, holding a running total.
-cxstart() { # <thread id> <input> <cached> <output>
-  echo "{\"type\":\"thread.started\",\"thread_id\":\"$1\"}"
-  echo '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"`--dangerously-bypass-hook-trust` is enabled."}}'
-  echo '{"type":"turn.started"}'
-  echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":$2,\"cached_input_tokens\":$3,\"output_tokens\":$4}}}}" \
-    > "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-$1.jsonl"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart(), cxwarm()
 
 # Bugs: a Codex builder model is run on Claude Code, or Codex runs outside the worktree, on another model or effort,
 # without the card's prompt, with no sandbox, with /tmp or $TMPDIR taken out of the sandbox (the brief's background
@@ -597,4 +569,31 @@ t_codexcachehitreview() {
     for f in two nocache zero none; do x=$(cxhit null "$T/$CASE/out/$f"); printf "%s " "${x:-none}"; done; cxhit "$CXRUN" "$T/$CASE/out/none"'
   [ "$(cat "$T/$CASE/run.out")" = '0.667 0 null none 0.25' ] \
     || fail "REVIEWREAD on two, nocache, zero and none (\$run null), then none with \$run $CXRUN: stats.cacheHit $(cat "$T/$CASE/run.out"), not 0.667 0 null none 0.25"
+}
+
+# Issue 2165. Bugs: a warm Codex fix ran fresh, or resumed (`codex exec resume <thread_id>`) without the sandbox,
+# worktree, write folders, hooks, model, effort or config flags a fresh session has, or its line lacks resumedFix, or the
+# record then lost the thread or its session file (cxwarm() checks the build's record).
+t_codexresume() {
+  cxwarm :; local wt=$T/$CASE/cards/c7 a b; a=$(sed -n 1p "$STUB/cx-calls"); b=$(sed -n 2p "$STUB/cx-calls")
+  [[ $b == "exec -s workspace-write -C $wt "*" --add-dir $wt.briefs resume th-1 --json "* ]] && [ "${b/ resume th-1 --json/}" = "${a/exec --json /exec }" ] \
+    || fail "the warm Codex fix did not resume th-1 with the build's flags:"$'\n'"build: $a"$'\n'"fix:   $b"
+  [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] && grep -qF 'the fix brief' "$STUB/cx-brief" \
+    || fail "the resumed Codex fix's line or prompt: $(cat "$T/$CASE/fix"); $(head -c 300 "$STUB/cx-brief")"
+  [ "$(jq -c '[.id, .agent, .step]' "$T/$CASE/rec")" = '["th-1","codex","fix"]' ] && [ -s "$(cxrollof th-1)" ] \
+    || fail "the record after the resumed fix: $(cat "$T/$CASE/rec"); th-1's session file: $(ls "$(cxrollof th-1)" 2>&1)"
+}
+# Bug: a Codex fix resumed a Claude session's record of the same model name, which Codex cannot resume.
+t_codexresumeclaude() {
+  cxwarm 'cl ".agent = \"claude\""'
+  [[ $(sed -n 2p "$STUB/cx-calls") == "exec --json "* ]] || fail "a Codex fix resumed a Claude record: $(cat "$STUB/cx-calls")"
+}
+# Bug: a resumed Codex fix whose thread Codex no longer keeps (it completed no turn) failed the step, did not run once
+# more fresh, or its line does not say so; or the record still named the lost thread, whose session file stayed.
+t_codexresumelost() {
+  cxwarm 'echo "echo \"thread th-1 not found\" >&2; exit 1" > "$STUB/cx-resume"'
+  [ "$(wc -l < "$STUB/cx-calls")" = 3 ] && [[ $(sed -n 2p "$STUB/cx-calls") == *" resume th-1 "* ]] && [[ $(sed -n 3p "$STUB/cx-calls") == "exec --json "* ]] \
+    || fail "a lost Codex resume did not run once more fresh: $(cat "$STUB/cx-calls")"
+  [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
+  [ "$(jq -r .id "$T/$CASE/rec")" = th-3 ] && [ ! -e "$(cxrollof th-1)" ] || fail "the record after the fresh fix: $(cat "$T/$CASE/rec"); th-1's file: $(ls "$(cxrollof th-1)" 2>&1)"
 }

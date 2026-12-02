@@ -103,8 +103,7 @@ testprogress() { # <output file> [log...]
 # A review's tokens are not in its stream before its turn ends: Codex writes the running total (`token_count`) to the session file it keeps under its home, named after the thread the stream opens with. rollout() finds that file.
 rollout() { # <a review's events file>; prints the session file of that review, nothing when there is none yet
   local id
-  id=$(grep -m 1 '"thread.started"' "$1" 2>/dev/null) && id=$(jq -r '.thread_id // empty' <<<"$id" 2>/dev/null) && [[ $id =~ ^[0-9A-Za-z-]+$ ]] || return 0
-  find "${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name "rollout-*-$id.jsonl" 2>/dev/null | head -n 1
+  id=$(cxthread "$1") || return 0; cxroll "$id" # lib/claudelast.sh
 }
 liveusage() { { if [ $# = 0 ]; then printf '%s' "${WATCHED:-}"; else cat "$1"; fi; } 2>/dev/null | jq -c '.usage | objects | select((.input | type) == "number" and (.output | type) == "number") | {input_tokens: (.input + (.read // 0)), cached_input_tokens: (.read // 0), output_tokens: .output}' 2>/dev/null; } # [live file]: the running total watch() last gave a Codex review's live record from its session file (that live file's, else WATCHED: the last record of the live file watch() just removed), as that file writes it: what a review that ended before its turn did spent, when its session file then holds none; nothing when the record holds no usage
 # A build, fix, rebase or review that makes no progress for STUCK seconds is ended: no new output line (its live
@@ -288,7 +287,7 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 }
 # An OpenCode session's output (`opencode run --format json`) gives the same fields (opencoderead.jq), a Codex session's
 # (`codex exec --json`) too (codexread.jq), and an agy one's (AGYREAD: lib/agy.sh, sourced here, holds its CLI's parts).
-. "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" || return 1 # claudelast.sh: the card's last Claude session, which a fix resumes (claudelast(), fixresume(), fixlost())
+. "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" || return 1 # claudelast.sh: the card's last Claude or Codex session, which a fix resumes (claudelast(), fixresume(), fixlost())
 OPENCODEREAD=$(<"$HERE/jq/opencoderead.jq")
 CODEXREAD=$(<"$HERE/jq/codexread.jq")
 # What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
@@ -501,8 +500,8 @@ newtexts() { # <the name of a variable that holds a prompt>
 RESUMEBRIEF='Your session was cut off (it made no progress for a while, or the model API refused it) and is now resumed. The worktree holds what you did so far: go on with the task from where you stopped, and end as the brief asks.' # what a resumed build session is told first, before its brief again (session1())
 BUILDNOTOOLS=Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow
 sq() { local q="'"; printf "'%s'" "${1//$q/$q\\$q$q}"; } # <word>: it single-quoted for a shell
-builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: claude, opencode, codex or antigravity> [Claude or OpenCode session id to resume]
-  local h a=()
+builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: claude, opencode, codex or antigravity> [Claude or OpenCode session id or Codex thread to resume]
+  local h a=() j=(--json)
   cd "$1" && mkdir -p "$1.briefs" || exit 1; ! "${HERE%/*}/bin/ast-grep" --version >/dev/null 2>&1 || export PATH="${HERE%/*}/bin:$PATH" # PATH: the plugin's bin/ when ast-grep is installed (bin/ast-grep runs), for each CLI, so the session runs `ast-grep` by name: a card session loads no plugin, so its CLI puts no bin/ there
   export CONVEYOR_CARD=${1##*/} CONVEYOR_BRIEFS=$1.briefs CONVEYOR_TESTSTEPONLY=0 CONVEYOR_DEADLINE=$(($(date +%s) + BUILD_TIMEOUT)); ! teststeponly || CONVEYOR_TESTSTEPONLY=1 # DEADLINE: when the session's timeout below ends, for the command guard's wr_deadline(), which refuses a command timeout that reaches it. BRIEFS: kept long outputs (tools/outbrief.sh), gone with the card. TESTSTEPONLY: the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), 1 on, 0 off whatever the loop inherited, for the card's command guard (.claude/hooks/bash-guardrails.sh), which refuses the session's test commands while it is on.
   case $6 in
@@ -514,7 +513,8 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       ! slot_pool >/dev/null 2>&1 || a=(--add-dir "$SLOT_DIR"); a+=(--add-dir "$CONVEYOR_BRIEFS")
       codexargs # its provider, when its route is the proxy
       codexsb workspace-write
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec --json "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
+      [ -z "${7:-}" ] || { a+=(resume "$7" --json); j=(); } # the thread it resumes (session1()): `codex exec <sandbox, folder, write folders> resume <thread_id> --json <the rest> -`, as exec takes those three before its resume command
+      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
     opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1; [ "${ocv:-}" != 2 ] || a=(--standalone --archived); [ -z "${7:-}" ] || a+=(--session "$7") # the session it resumes (session1())
@@ -568,25 +568,25 @@ session1() {
   case $agent in
     opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "" opencode) ;; # ocv: OpenCode's major version, for builder(); fx: the warm OpenCode session a review fix or a test fix resumes (--session)
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
-    codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
+    codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "" codex) ;;
     *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix or a test fix resumes (lib/claudelast.sh)
   esac
   [ "$agent" != codex ] || : > "$1.out.codex" # a try on Codex: apitries() reads its words as Codex's (session() removes it)
   rm -f "$1.spent" "$1.stalled"; serenaargs "$1" "$(serenarole "${3:-build}" "$role")" "$agent" # Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder()
   # The session runs on the cores left for card work (lib/slots.sh slot_keepwords).
-  local KEEP bp p rid ri rd='' rt k wl ws pw; slot_keepwords; pw=$(waittext "$agent" "$2") # pw: the prompt with the wait text of the seat's CLI (waittext(), lib/waittext.sh)
+  local KEEP bp p rid ri rd='' rt k wl ws pw rk=''; slot_keepwords; pw=$(waittext "$agent" "$2") # pw: the prompt with the wait text of the seat's CLI (waittext(), lib/waittext.sh)
   # A session that stalls (watch()) is ended and runs once more after REVIEW_PAUSE, as a review with no verdict does
   # (reviewed()), on what it left in the worktree; the stalled try is firstTry on the step's line (BOTHTRIES), its output kept (outfirst(), lib/records.sh) when it has no price to read, for outkeep() (apitries() does the same for each try the API refused), and stalls counts the stalls. A second stall fails the step. Each try starts with no guard failure (<worktree>.guardfail): one of the stalled try does not count against the next.
-  # A Claude or OpenCode build session cut off by a stall, or by the model API (APIRESUME: apitries()'s retries), is resumed once by the session id its output names (claude --resume, opencode run --session, told RESUMEBRIEF, then the brief, as a session that lost its history still needs the task), not run again from nothing: its line has resumed 1. Only an output that holds an answer of the model (resumeid(), lib/claudelast.sh: an assistant event whose model is not <synthetic>, the name Claude Code gives the note of an API error no model answered; an OpenCode text, tool call or step_finish, OCANSWERED) is resumed: a session cut off before its first answer holds no task, so it runs again from nothing, with the brief. A resumed OpenCode build that gives no answer and names no API error runs once more fresh (fixlost()), its line resumeLost true. A Claude or OpenCode review fix (step fix, seat fix) or test fix (step fix, seat testFix) resumes the card's last session on its CLI while its cache is warm (fixresume(), lib/claudelast.sh), on the same fix prompt: its line has resumedFix true; a resumed try with no result runs once more fresh (fixlost()), its line resumeLost true and no resumedFix; a resumed try that stalls runs again fresh, its line still resumedFix true. When the step ends, <worktree>.claudelast holds its session (claudelast()). With ASKRESUME set, each try resumes that Claude session id: the build session that asked the owner, given the answer (askowner(), lib/decision.sh).
+  # A Claude, OpenCode or Codex build session cut off by a stall, or by the model API (APIRESUME: apitries()'s retries), is resumed once by the session id its output names (claude --resume, opencode run --session, `codex exec resume <thread_id>`, told RESUMEBRIEF, then the brief, as a session that lost its history still needs the task), not run again from nothing: its line has resumed 1. Only an output that holds an answer of the model (resumeid(), lib/claudelast.sh: an assistant event whose model is not <synthetic>, the name Claude Code gives the note of an API error no model answered; an OpenCode text, tool call or step_finish, OCANSWERED; a Codex item other than an error) is resumed: a session cut off before its first answer holds no task, so it runs again from nothing, with the brief. A resumed OpenCode build that gives no answer and names no API error, or a resumed Codex build that completed no turn, runs once more fresh (fixlost()), its line resumeLost true. A Claude, OpenCode or Codex review fix (step fix, seat fix) or test fix (step fix, seat testFix) resumes the card's last session on its CLI while its cache is warm (fixresume(), lib/claudelast.sh), on the same fix prompt: its line has resumedFix true; a resumed try with no result (Codex: no turn) runs once more fresh (fixlost()), its line resumeLost true and no resumedFix; a resumed try that stalls runs again fresh, its line still resumedFix true. When the step ends, <worktree>.claudelast holds its session (claudelast()). With ASKRESUME set, each try resumes that Claude session id: the build session that asked the owner, given the answer (askowner(), lib/decision.sh).
   # What a try left running in the card's folders as it ends (a test it started under timeout, in a process group of its own) is ended then (leftin(), lib/run.sh), before the next try reads the worktree or block() takes it away.
   while :; do
-    sec=$SECONDS; p=$pw rid=${ASKRESUME:-} rt=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx=''; }; rm -f "$1.guardfail"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && ri=$(resumeid "$1.out" "$agent") && rid=$ri p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$pw" rd=1 && { [ "$agent" != opencode ] || rt=1; } # resumeid(): the session of a Claude or OpenCode build cut off after an answer (lib/claudelast.sh); rt: a resumed OpenCode build that finds no session runs once more fresh (fixlost())
+    sec=$SECONDS; p=$pw rid=${ASKRESUME:-} rt=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx=''; }; rm -f "$1.guardfail"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && ri=$(resumeid "$1.out" "$agent") && rid=$ri p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$pw" rd=1 && { [ "$agent" = claude ] || rt=1; } # resumeid(): the session of a Claude, OpenCode or Codex build cut off after an answer (lib/claudelast.sh); rt: a resumed OpenCode or Codex build that finds no session runs once more fresh (fixlost())
     builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$!
     watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID # watch()'s own wait: lost the exit status, and what it said
     ! declare -F leftin >/dev/null || { k=$(for p in $(leftin "${1##*/}"); do freeze "$p"; done); [ -z "$k" ] || kill -KILL $k 2>/dev/null; }; [ "$agent" != opencode ] || ocidkeep "$1" # ocidkeep: the card's OpenCode sessions, which tidy() deletes (ocpurge(), lib/claudelast.sh)
-    # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps (read
-    # and removed, as a review's is).
-    run=''; [ "$agent" != codex ] || { roll=$(rollout "$1.out"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }; }
+    # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps. The last
+    # try's file stays (rk) for a resume (claudelast() keeps or removes it); an earlier try's of another thread goes.
+    run=''; [ "$agent" != codex ] || { roll=$(rollout "$1.out"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); [ -z "$rk" ] || [ "$rk" = "$roll" ] || rm -f "$rk"; rk=$roll; }; }
     # The step's fields, however it ended (SESSIONREAD, OPENCODEREAD, CODEXREAD): one JSON object, always, so the line is always written.
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$read" "$1.out" 2>/dev/null | tail -n 1)
     jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \
@@ -598,7 +598,7 @@ session1() {
     echo "conveyor: card ${1##*/}: its ${3:-build} made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2
     sleep "$REVIEW_PAUSE"; [ ! -e "$1.out.unpriced" ] || outfirst "$1" # after the pause, as apitries() does: a stop in it keeps <worktree>.out once
   done
-  [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" # claudelast: the session a fix after this one resumes (lib/claudelast.sh)
+  [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
   [ "$agent" != claude ] || proxypack
   [[ $agent =~ ^(opencode|antigravity)$ ]] || f=$(routed "$f" "$agent")
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guard-dispatch.sh, guardrun.sh: blocks the card

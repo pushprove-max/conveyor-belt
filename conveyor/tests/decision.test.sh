@@ -333,3 +333,17 @@ t_decisionasks() {
   jq -e '.recordsNewer == true and .needsYou.asks == []' <<<"$out" > /dev/null \
     || fail "the kept snapshot read after the third question still shows the second: $(jq -c '{recordsNewer, asks: .needsYou.asks}' <<<"$out")"
 }
+
+# Issue 2165. Bug it catches: a Codex build's <worktree>.claudelast (its thread, agent codex) was taken for the Claude
+# session that asked, and the answer would resume that thread with claude --resume. askowner() refuses it at once, with
+# no decision line, as it refuses any session that is not a Claude build.
+t_decisioncodex() {
+  local c=c20260101T000000-belt-7
+  setup '[]'; usdcard 7 "$c"
+  mkdir -p "$CARDS/$c/.conveyor" && printf '%s\n' "$ASKJSON" > "$CARDS/$c/.conveyor/decision.json" \
+    && jq -cn '{id: "th-1", agent: "codex", end: 0, ctx: 1, model: "cx-1", account: "", step: "build"}' > "$CARDS/$c.claudelast" \
+    || fail "the asking session's files could not be written"
+  fx_in 'cd "$R" || exit 1; askowner '"$c"' 7 "$CARDS/'"$c"'" "{\"model\":\"cx-1\",\"sec\":1}"; echo "ask: $?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = 'ask: 1' ] && grep -qF 'only a Claude build session can ask' "$T/$CASE/run.out" \
+    && [ -z "$(st 'select(.step == "decision") | .card')" ] || fail "askowner() on a Codex build's record did not refuse it: $(cat "$T/$CASE/run.out")"
+}
