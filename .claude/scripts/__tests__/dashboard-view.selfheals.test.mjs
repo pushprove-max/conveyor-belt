@@ -118,6 +118,18 @@ test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the
   assert.ok(setting && !setting.hidden && !setting.closest('.rules-set').hidden, 'Rules › Self-heals shows the Self-heals expiry setting');
 });
 
+test('Self-heals: a Ctrl-click or Command-click on Rules › Self-heals is left to the browser, to open the link in a new tab', () => {
+  // Bug it catches: the click handler cancelled every click and opened Rules in this tab, so a Ctrl-click or a
+  // Command-click never followed the link's href in a new tab.
+  const { w } = open();
+  ['ctrlKey', 'metaKey'].forEach((key) => {
+    const ev = new w.MouseEvent('click', { bubbles: true, cancelable: true, [key]: true });
+    q(w, '.sh-rules').dispatchEvent(ev);
+    assert.equal(ev.defaultPrevented, false, `a click with ${key} keeps the browser's own action`);
+    assert.equal(w.document.getElementById('tab-selfheals').getAttribute('aria-selected'), 'true', `a click with ${key} keeps this tab on Self-heals`);
+  });
+});
+
 // Bugs it catches (issue 1694): the line that says when the sort of the queued follow-ups ran was on the Declined panel
 // alone; a row, the detail panel, the Dropped list, a Docs row and the batch sheet (its rows and its "Add from other
 // areas" list) showed a finding or the judge's reason with its backticks as plain text, not as the Board's code spans;
