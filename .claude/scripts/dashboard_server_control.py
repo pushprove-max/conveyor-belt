@@ -461,7 +461,7 @@ def note_issue(line):
         text = (text[:cause.start()] + text[cause.end():]).lstrip(', ')
         if not claim:  # the hook put the whole claim in the cause (a [likely] tag): the title is from it, not 'card <card>'
             claim = cause.group('cause')
-    title = globals()['re'].split(r'[,;:.](?=\s|$)', claim.split(' · ')[0], maxsplit=1)[0].strip() or 'Plugin problem'
+    title = ((rep := globals()['re'].match(r'Repeated block: .+? \([0-9]+ cards in [0-9]+ days\)(?=: )', claim)) and rep.group(0)) or globals()['re'].split(r'[,;:.](?=\s|$)', claim.split(' · ')[0], maxsplit=1)[0].strip() or 'Plugin problem'  # a repeated-block note's (repeatnote(), lib/repeats.sh): its signature and count, as the signature holds colons
     if evidence not in ('', '-') and evidence not in text:  # after the title: the Evidence line is no part of it
         text += '\nEvidence: ' + evidence
     if cause and cause.group('cause').strip():

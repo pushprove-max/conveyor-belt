@@ -425,6 +425,9 @@ foremandir() {
     printf '%s/foreman\n' "${STATE%/*}"
   fi
 }
+# The first line of a plugin-bugs.md, as foreman/stop.sh writes it: noprice() and repeatnote() (lib/repeats.sh) put it
+# over the first note of an empty file.
+PLUGINNOTESHEAD='# Plugin problems the Foreman noted (for the conveyor-belt repo)'
 NOPRICE=${STATE%/*}/noprice.json
 NOPRICE_CMD=${CONVEYOR_NOPRICE_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_limit.py" unpriced'} # run as LIMIT_CMD is (lib/paths.sh)
 NOPRICE_K=''
@@ -511,7 +514,7 @@ noprice_() {
           || grep -qxF -- "$m" "${notes%/*}/noprice-noted" 2>/dev/null \
           || { l=$(printf -- '- %s · card - · No built-in price for %s: the belt runs or offers this %s model, and the built-in price table (dashboard_limit.py) has no price for it, so the Board cannot show what it costs · evidence: -' \
               "$(clock)" "$m" "$([[ $m == claude-* ]] && echo Claude || echo Codex)") \
-            && { [ -s "$notes" ] || printf '# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n'; printf '%s\n' "$l"; } >> "$notes"; } 2>/dev/null || continue
+            && { [ -s "$notes" ] || printf '%s\n\n' "$PLUGINNOTESHEAD"; printf '%s\n' "$l"; } >> "$notes"; } 2>/dev/null || continue
         grep -qxF -- "$m" "${notes%/*}/noprice-noted" 2>/dev/null || { printf '%s\n' "$m" >> "${notes%/*}/noprice-noted"; } 2>/dev/null || continue
         printf '%s\t%s\n' "$m" "$l"
       done <<<"$y"; } 9>>"${notes%/*}/noprice.lock")

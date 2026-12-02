@@ -2139,7 +2139,15 @@ While an issue for a signature is open, more blocks with that signature file not
 that you open again. After you close it, only the blocks after its closing count. When 3 new cards are blocked with that signature, Conveyor files a new issue, and
 the new issue names the closed one. At most 3 repeat issues can be open at a time. While 3 are open, nothing more is
 filed: the next block that gets to the count files its issue after one of them is closed. The record of the issues
-filed is `repeats.json` in the state folder.
+filed and the notes written is `repeats.json` in the state folder.
+
+Conveyor files a repeat issue only in the plugin's own repository. In any other project, the project's repository
+has no engine code, so Conveyor files nothing there. It writes one plugin-problem note in the Foreman's
+`plugin-bugs.md`: "Repeated block: <signature> (<n> cards in 30 days): <the newest card's reason>". The Board shows
+the note in its Plugin problems pane. Click File to file it in the plugin's repository, or Dismiss. While the note is
+in `plugin-bugs.md`, more blocks with that signature add nothing. After you file or dismiss it, only the blocks after
+the note count. A note that is still in the file counts as an open repeat issue toward the limit of 3. When the note
+cannot be written, the loop's log says so, and nothing is filed.
 
 ## Bug cards: the new tests fail without the fix
 

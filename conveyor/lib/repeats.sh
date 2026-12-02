@@ -3,9 +3,13 @@
 # REPEAT_DAYS days gets one held issue that names each card, so its cause is fixed once, not once a card. block()
 # (lib/push.sh) calls repeatfile() in the background once the blocked line is written. The count is read from the card
 # records, the retried lines and the ended list (the blocked lines of the window), by the reason's signature
-# (repeatsig()); the record keeps only the issues filed: {filed: [{sig, issue}]}. A signature with an open issue (a
-# reopened older one among them) adds nothing; once all its issues are closed, only the blocks after the newest
-# closing count, and the new issue names that closed one. An issue is filed with the built label until it is held. At REPEAT_OPEN open repeat issues nothing is filed: the next block that reaches the count
+# (repeatsig()); the record keeps only the issues filed and the notes written: {filed: [{sig, issue}], noted: [{sig,
+# time}]}. A signature with an open issue (a reopened older one among them) adds nothing; once all its issues are
+# closed, only the blocks after the newest closing count, and the new issue names that closed one. The issue is filed
+# only in the plugin's own repository (repeatown()): in a host project, whose repository holds no engine code, the
+# report is a plugin-problem note in the Foreman's plugin-bugs.md (repeatnote()), which the Board files to the
+# plugin's repository on the owner's yes or dismisses. A note still there adds nothing, as an open issue; once it is
+# gone, only the blocks after its time count. An issue is filed with the built label until it is held. At REPEAT_OPEN open repeat issues and notes nothing is filed: the next block that reaches the count
 # files once one of them is closed. A block for the owner's yes (yesforms(), lib/records.sh) waits for a yes; it is no
 # failure, and is not counted; nor is a block of a session that changed nothing and said why (NOCHANGE, lib/records.sh),
 # a main-red fix card's whose cases still fail (NCRED) among them: its cause is the one its reply names, one a card;
@@ -25,6 +29,61 @@ repeatsig() { jq -nr --arg r "${1%%$'\n'*}" "$REPEATSIG"' $r | sig'; } # <reason
 repeatsput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }; } # <file> <the record>
 # The state of an issue and when it closed: "<OPEN|CLOSED>\t<closedAt>", or "" when GitHub did not say.
 repeatstate() { timeout 20 gh issue view "$1" --json state,closedAt 2>/dev/null </dev/null | jq -r 'select(.state | IN("OPEN", "CLOSED")) | "\(.state)\t\(.closedAt // "")"' 2>/dev/null; } # <issue>
+# The project is the plugin's own repository: main's origin and the plugin's (manifestrepo(), lib/install.sh), each cut
+# to GitHub's owner/repo, are one, with no regard to case. Fails when they differ or either cannot be read.
+repeatown() {
+  local p o x='^(https://([^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$'
+  p=$(manifestrepo 2>/dev/null) && o=$(git -C "$MAIN" remote get-url origin 2>/dev/null) || return 1
+  o=${o%/}; o=${o%.git}
+  [[ $p =~ $x ]] && p=${BASH_REMATCH[3]} && [[ $o =~ $x ]] && [ "${p,,}" = "${BASH_REMATCH[3],,}" ]
+}
+# The signature's note is in <plugin-bugs.md>: a line "- ... · Repeated block: <sig> (<n> cards in ...", as repeatnote() writes it.
+repeatnoted() { # <plugin-bugs.md> <sig>
+  local l
+  while IFS= read -r l; do
+    [[ $l == "- "* && ${l#*" · Repeated block: $2 ("} =~ ^[0-9]+\ cards\ in\  ]] && return 0
+  done < <(grep -F -- " · Repeated block: $2 (" "$1" 2>/dev/null)
+  return 1
+}
+# The signatures of the repeated-block notes in <plugin-bugs.md>, each once: every project of a Foreman group writes
+# its notes in that one file.
+repeatnotesigs() { # <plugin-bugs.md>
+  { grep -F -- ' · Repeated block: ' "$1" 2>/dev/null || :; } \
+    | jq -Rr 'select(startswith("- ")) | capture(" · Repeated block: (?<s>.+?) \\([0-9]+ cards in [0-9]+ days\\): ").s' | sort -u
+}
+# A host project's report: one plugin-problem note appended to the Foreman's plugin-bugs.md (foremandir(),
+# lib/control.sh), in foreman/stop.sh's line form, under the lock noprice() takes there (noprice.lock), so no note the
+# Board's File or Dismiss rewrites meanwhile is lost; then {sig, time} on the record's noted list. Nothing is filed in
+# the project's repository, the note written or not. The projects of a Foreman group share that file, and each has a
+# repeat record of its own, so under the lock the file itself is read again: a note of the signature there already (another
+# project's) adds none, and the open issues with the notes of other signatures there make the REPEAT_OPEN cap. The
+# note names no path of this machine: its reason has $HOME as ~, and its evidence is the state folder's repeats.json
+# by name, as the Board files the note's text unchanged and refuses a home path.
+repeatnote() { # <record file> <record> <sig> <cards> <now> <open repeat issues>
+  local notes l r out
+  r=$(jq -r '.[-1].reason | split("\n")[0] | .[0:300]' <<<"$4") || return 1
+  [ -z "${HOME:-}" ] || [ "$HOME" = / ] || r=${r//"$HOME/"/\~/}
+  l=$(jq -r --arg s "$3" --arg t "$5" --arg r "$r" --argjson d "$REPEAT_DAYS" \
+    '"- \($t) · card \(.[-1].card) · Repeated block: \($s) (\(length) cards in \($d) days): \($r) · evidence: repeats.json in the state folder"' <<<"$4") || return 1
+  if ! notes=$(foremandir 2>/dev/null)/plugin-bugs.md; then out="the Foreman's folder could not be found"
+  else
+    # Says "there", or the count of open issues and notes when that is the cap, or writes the note and says nothing.
+    out=$( { mkdir -p "${notes%/*}" && { flock -w 30 9 || exit 1
+        ! repeatnoted "$notes" "$3" || { echo there; exit 0; }
+        n=$(( $6 + $(repeatnotesigs "$notes" | grep -cvxF -- "$3") ))
+        [ "$n" -lt "$REPEAT_OPEN" ] || { echo "$n"; exit 0; }
+        { [ -s "$notes" ] || printf '%s\n\n' "$PLUGINNOTESHEAD"; printf '%s\n' "$l"; } >> "$notes"; } 9>>"${notes%/*}/noprice.lock"; } 2>/dev/null) \
+      || out="$notes could not be written"
+  fi
+  case $out in
+    '') ;;
+    there) return 0 ;;
+    *[!0-9]*) echo "conveyor: repeated block \"$3\": no plugin-problem note could be written ($out); nothing filed" >&2; return 1 ;;
+    *) echo "conveyor: repeated block \"$3\": $out repeat issues are open, the most at once; nothing filed until one is closed" >&2; return 0 ;;
+  esac
+  repeatsput "$1" "$(jq -c --arg s "$3" --arg t "$5" '.noted += [{sig: $s, time: $t}]' <<<"$2")" \
+    || { echo "conveyor: repeated block \"$3\": its note is in $notes, but the repeat record could not be written" >&2; return 1; }
+}
 repeatfile() { # <card> <issue> <the reason of its blocked line>
   local f=${STATE%/*}/repeats.json lock rc=0
   local YES LINTYES; yesforms '*'
@@ -38,13 +97,19 @@ repeatfile() { # <card> <issue> <the reason of its blocked line>
 }
 # Under repeatfile()'s lock: the count of the reason's signature and the filing when it reaches REPEAT_CARDS.
 repeatcount() { # <record file> <card> <reason>
-  local f=$1 rec sig n='' s at='' old='' now lines tried ended arch archok='' cards open=0 m title body out c u usd labels
+  local f=$1 rec sig n='' s at='' old='' now lines tried ended arch archok='' cards open=0 m title body out c u usd labels notes=''
   if [ -e "$f" ]; then
-    # Only the shape written below is read: another one is said and nothing is filed, as filing on it could file one issue twice.
-    rec=$(jq -ce 'select(type == "object" and (.filed | type == "array") and all(.filed[]; type == "object" and (.sig | type == "string") and (.issue | type == "number")))' "$f" 2>/dev/null) \
-      || { echo "conveyor: card $2: the repeat record $f is not {filed: [{sig, issue}]}; nothing filed" >&2; return 1; }
-  else rec='{"filed":[]}'; fi
+    # Only the shape written below is read (a record with no noted list, as written before notes, has none): another
+    # one is said and nothing is filed, as filing on it could file one issue twice.
+    rec=$(jq -ce 'select(type == "object" and (.filed | type == "array") and all(.filed[]; type == "object" and (.sig | type == "string") and (.issue | type == "number"))
+        and ((has("noted") | not) or (.noted | type == "array" and all(.[]; type == "object" and (.sig | type == "string") and ([.time | strings | fromdate?] | length == 1)))))
+      | .noted //= []' "$f" 2>/dev/null) \
+      || { echo "conveyor: card $2: the repeat record $f is not {filed: [{sig, issue}], noted: [{sig, time}]}; nothing filed" >&2; return 1; }
+  else rec='{"filed":[],"noted":[]}'; fi
   sig=$(repeatsig "$3") && [ -n "$sig" ] || return 0
+  # The notes of a host project are read in the Foreman's plugin-bugs.md, when the record holds one.
+  [ "$(jq '.noted | length' <<<"$rec")" = 0 ] || notes=$(foremandir 2>/dev/null)/plugin-bugs.md \
+    || { echo "conveyor: repeated block \"$sig\": the Foreman's folder could not be found to read its notes; nothing filed" >&2; return 1; }
   # Each issue filed for the signature, not only the last: one closed and then reopened is open again. Any open one
   # adds nothing; else the count starts at the newest closing, and that issue is the one the new issue names.
   while IFS= read -r n; do
@@ -55,6 +120,10 @@ repeatcount() { # <record file> <card> <reason>
       *) echo "conveyor: repeated block \"$sig\": the state of #$n could not be read; nothing filed" >&2; return 0 ;;
     esac
   done < <(jq -r --arg s "$sig" '[.filed[] | select(.sig == $s) | .issue] | unique | .[]' <<<"$rec")
+  # Its newest note: one still in plugin-bugs.md adds nothing; else the count starts at its time when that is after
+  # the newest closing (no closed issue to name then).
+  s=$(jq -r --arg s "$sig" '[.noted[] | select(.sig == $s) | .time] | max // empty' <<<"$rec")
+  if [ -n "$s" ]; then repeatnoted "$notes" "$sig" && return 0; [[ ! $s > $at ]] || { at=$s old=''; }; fi
   now=$(clock)
   # The blocked lines of the live records, the retried lines and the ended list (archive/ended.jsonl: the end lines of
   # each card the archive run moved out, its blocked line among them, which a card shut two days before still has).
@@ -72,10 +141,15 @@ repeatcount() { # <record file> <card> <reason>
     | group_by(.card) | map(max_by(.time)) | sort_by(.time)' <<<"$ended"$'\n'"$lines"$'\n'"$tried") || return 1
   [ "$(jq length <<<"$cards")" -ge "$REPEAT_CARDS" ] || return 0
   # The open repeat issues: each issue filed for another signature, a reopened older one among them. One whose state is
-  # unread may be open, and counts.
+  # unread may be open, and counts. So does each other signature's note still in plugin-bugs.md (in a host project,
+  # repeatnote() counts every project's notes there in place of these).
   while IFS= read -r m; do
     s=$(repeatstate "$m"); [ "${s%%$'\t'*}" = CLOSED ] || open=$((open + 1))
   done < <(jq -r --arg s "$sig" '[.filed[] | select(.sig != $s) | .issue] | unique | .[]' <<<"$rec")
+  repeatown || { repeatnote "$f" "$rec" "$sig" "$cards" "$now" "$open"; return; }
+  while IFS= read -r m; do
+    ! repeatnoted "$notes" "$m" || open=$((open + 1))
+  done < <(jq -r --arg s "$sig" '[.noted[] | select(.sig != $s) | .sig] | unique | .[]' <<<"$rec")
   [ "$open" -lt "$REPEAT_OPEN" ] || { echo "conveyor: repeated block \"$sig\": $open repeat issues are open, the most at once; nothing filed until one is closed" >&2; return 0; }
   # Each card's cost, as spent() sums it: its sessions, reviews and judge calls (SPENTSTEPS, lib/records.sh) at list price.
   # A card of the ended list or of the retried file may have its step lines in the archive (archrecs()): an archived
