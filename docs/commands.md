@@ -310,6 +310,11 @@ Tests:
 - `card [--release <version>] <title> <body>` is the Foreman's order (`foreman.sh ask <project> card ...`). With the
   rule **Foreman orders** On (**Release fix cards**, with `--release`), it starts a held card with no GitHub issue.
   Otherwise it files an issue and holds it.
+- `mockup <issue> <file>` stores an HTML file as the approved mockup of one issue, as `mockups/<issue>.html` in the
+  state folder (`conveyor.sh state-dir`). The file stays on the build machine and does not go to GitHub. A second
+  store for the same issue replaces the file. A file over 5 MB, or one that does not start with `<` after its blank
+  space, is refused with a reason, and nothing is stored. `-` in place of the file reads it from standard input. The
+  Foreman runs it as `foreman.sh ask <project> mockup <issue> <file>`, which sends the file from the Foreman's machine.
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
