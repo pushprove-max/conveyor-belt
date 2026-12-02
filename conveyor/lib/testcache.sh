@@ -64,7 +64,7 @@ cachesums() { # <worktree>
 # matches: cachereaders() picks it for a change to one of its inputs, and cachehits() never keeps it off. <log>: the
 # run's log, which names a pass of too many inputs (below); <worktree>.test, the card's, when not given.
 cachekeep() { # <worktree> [<log>]
-  local l=() add sums lock r=/dev/null cs h rf
+  local l=() add sums lock r=/dev/null cs h rf tr
   mapfile -t l < <(testlogs "$1"); [ ${#l[@]} -gt 0 ] && grep -qhE $'^TESTRUN (inputs|reads)\t' "${l[@]}" 2>/dev/null || return 0
   h=$(git -C "$1" rev-parse -q --verify HEAD 2>/dev/null) && [ -n "$h" ] || return 0
   [ ! -f "$1.rerun" ] || r=$1.rerun
@@ -88,13 +88,15 @@ cachekeep() { # <worktree> [<log>]
   # Each line `<hash>\t<file>\t<input>...` with the run's commit after its hash, and `-` before the hash of a reads one.
   sums=$(printf '%s\n' "$add" | cachesums "$1" | R=$rf awk -F'\t' -v h="$h" 'BEGIN { n = split(ENVIRON["R"], x, "\n"); for (j = 1; j <= n; j++) rd[x[j]] = 1 }
     { i = index($0, "\t"); print ($2 in rd ? "-" : "") substr($0, 1, i) h substr($0, i) }') && [ -n "$sums" ] || return 1
+  # tr: the tree this run tested, which each line of $TESTLINES it keeps names (lineskeep()); none when it cannot be read.
+  tr=$(git -C "$1" write-tree 2>/dev/null) || tr=''
   { exec {lock}>>"$TESTCACHE.lock"; } 2>/dev/null || return 1
   flock "$lock" || { exec {lock}>&-; return 1; }
   # Each hash once, at its last place; the last TESTCACHE_KEEP lines.
   { cat "$TESTCACHE" 2>/dev/null; printf '%s\n' "$sums"; } | awk -F'\t' 'length { a[++n] = $0; k[n] = $1; at[$1] = n }
     END { for (i = 1; i <= n; i++) if (at[k[i]] == i) print a[i] }' | tail -n "$TESTCACHE_KEEP" > "$TESTCACHE.new" \
     && mv -f "$TESTCACHE.new" "$TESTCACHE" || rm -f "$TESTCACHE.new"
-  lineskeep "$add" "${l[@]}"
+  lineskeep "$add" "$tr" "${l[@]}"
   exec {lock}>&-
 }
 # The files of $TESTCACHE whose hash in the worktree is a kept one, one a line: each passed before with the inputs it

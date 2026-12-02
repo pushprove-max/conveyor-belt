@@ -1560,7 +1560,9 @@ passes whole, Conveyor keeps these lines in `testlines.tsv` in the state folder,
 pass. A change that edits such a file then adds the test file to a card's test list only when the change touches a
 line that the test file ran: it changes or removes one of the lines, or it adds lines at a place whose end ran. A test
 file with no such lines for the changed file, or whose blob is no longer in the repository, gets on the list as
-before. In this repository, the page tests of the Board give these lines for the scripts of the page.
+before. When a fix changes such a file, the card's next test run uses these lines only if they come from a run in
+which the test file and each file it read were the same as in the card's last test run. If not, the test file runs
+again. In this repository, the page tests of the Board give these lines for the scripts of the page.
 A card's test list also gets each test file whose last kept pass read a file that the change touches, or listed a
 folder that the change adds a file to or deletes a file from. Such a file runs whole, also when the card's own change
 selects only some of its cases. This rule does not apply to a changed file that the test map marks as shared (a file

@@ -163,6 +163,11 @@ class Readers(unittest.TestCase):
         self.assertEqual(rd.hunks("K\ts\tb\n@@ -3,0 +4,2 @@\n@@ -9 +11 @@\nK\ts\tc\n!", "d"),
                          {"s\tb": [(3, 0, 2), (9, 1, 1)], "s\tc": None})
         self.assertEqual((rd.passes("", "p"), rd.testlines("", "t")), ({}, {}))
+        # Catches a row that names its run's tree (lib/testlines.sh lineskeep()) refused, or a sixth field of another
+        # shape read as one, unnamed.
+        self.assertEqual(rd.testlines("t\ts\tb\t1-2\t-\t" + "a" * 40, "t"), {("t", "s"): ("b", "1-2", "-")})
+        with self.assertRaisesRegex(rd.Refused, "testlines.tsv line 3:"):
+            rd.testlines("t\ts\tb\t1-2\t-\n\nt\ts\tb\t1-2\t-\t" + "a" * 39, "testlines.tsv")
 
     def test_the_reader_cap_keeps_runners_out_and_recent_failures_first(self):
         # Bug caught: a change to a rules file every mock-card case reads added 36 files to one card.
