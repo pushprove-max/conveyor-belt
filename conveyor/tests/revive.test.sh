@@ -331,6 +331,33 @@ t_shuthungwt() {
   wait $p 2>/dev/null; return 0
 }
 
+# Bug (#2557 follow-up): t_shuthungwt hangs write-tree alone, so a gonewt() that put a mid-batch card's change back
+# with a git reset or apply that never ended, or no longer set GONEHUNG to it (endcard() then reads a plain failure
+# and leaves the card open), passed every test. gonewthung <reset|apply>: gonewt() of a card stopped mid-batch, a stub
+# git on PATH hanging on that subcommand alone and WTGITWAIT 1 s, returns 3 with GONEHUNG set to it, names it on
+# stderr, runs no git command after it and keeps the .lent and the .bpatch.
+gonewthung() {
+  local g gs=$T/$CASE/gitstub c=c20260101T000000-t-7 wt
+  setup "[$(issue 7 2026-01-01)]"; wt=$T/$CASE/cards/$c
+  g=$(command -v git) && mkdir -p "$gs" || fail "no git to wrap"
+  # Every git call is the real git but the named subcommand, which never ends.
+  printf '#!/usr/bin/env bash\nfor a; do [ "$a" != %q ] || exec sleep 600; done\nexec %q "$@"\n' "$1" "$g" > "$gs/git" && chmod +x "$gs/git" # sleep: a git subcommand that hangs
+  git -C "$R" worktree add -q --detach "$wt" && echo two >> "$wt/a.txt" && git -C "$wt" add -A \
+    && git -C "$wt" diff --cached --binary --no-renames > "$wt.bpatch" && git -C "$wt" rev-parse HEAD > "$wt.lent" \
+    && git -C "$wt" reset -q --hard && echo eight > "$wt/m.txt" && git -C "$wt" add -A || fail "no mid-batch worktree for #7"
+  fx_in "PATH=$gs:\$PATH; WTGITWAIT=1; gonewt $c $wt test; echo \"rc=\$? hung=\$GONEHUNG\""
+  grep -qx "rc=3 hung=$1" "$T/$CASE/run.out" \
+    || fail "gonewt $c $wt test, git $1 hung: it did not return 3 with GONEHUNG=$1: $(cat "$T/$CASE/run.out")"
+  grep -qF "git -C $wt $1 " "$T/$CASE/run.out" && grep -qF 'did not end in 1 s; it was stopped' "$T/$CASE/run.out" \
+    || fail "gonewt $c $wt test, git $1 hung: it did not name the git command it stopped: $(cat "$T/$CASE/run.out")"
+  [ -s "$wt.lent" ] && [ -s "$wt.bpatch" ] || fail "gonewt $c $wt test, git $1 hung: it removed the .lent or the .bpatch"
+  # A hung reset runs no apply: the batch's m.txt stays and a.txt has not its change back.
+  [ "$1" != reset ] || { [ -e "$wt/m.txt" ] && ! grep -qx two "$wt/a.txt"; } \
+    || fail "gonewt $c $wt test, git reset hung: a git command ran after it: $(git -C "$wt" status --short)"
+}
+t_gonewtreset() { gonewthung reset; }
+t_gonewtapply() { gonewthung apply; }
+
 # Bug (#2557): endcard() waited for good on a killed process that did not leave. Here ps always shows #7's killed
 # process still there (until 90 s, so a wait with no limit fails here, not in the file's time limit). endcard() names it
 # on stderr after 30 s and still blocks the card.
