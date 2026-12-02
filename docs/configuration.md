@@ -1670,8 +1670,8 @@ its first search of code. It then names a tool for each search: `find_symbol` to
 It sends a search for strings, comments, settings or file names to grep. It can
 use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
-project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex or Antigravity build or fix
-session gets no Serena, and neither does an OpenCode session. An Antigravity review or judge gets Serena from the file
+project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex session gets
+Serena's search tools alone. An Antigravity build or fix session gets no Serena, and neither does an OpenCode session. An Antigravity review or judge gets Serena from the file
 `.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there,
 when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it, that session
 starts without Serena. When Serena is not installed on the build machine, the

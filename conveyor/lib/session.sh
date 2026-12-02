@@ -483,7 +483,7 @@ newtexts() { # <the name of a variable that holds a prompt>
 # Claude: bypass mode, as any other mode asks before a write under .claude/, and a headless session cannot answer, so
 # a tooling card ended with no change; the card hooks (the settings file) still run in this mode. It has none of the
 # tools that schedule, message or start other agents (BUILDNOTOOLS): a headless run with a wakeup pending waits for
-# it, even past its time limit. WebFetch and WebSearch stay open. Its one MCP server is Serena, when the rule Serena names the session's role (serenaargs(), lib/serena.sh: SERENA_A, SERENA_NO and SERENA_SAY); a Codex session gets none, as its guard hook refuses every MCP tool. When a card dollar limit is on, the claude's own --max-budget-usd stops it at the card's dollars left (USDLEFT, usdstop(), lib/records.sh), on a claude that takes the flag (CLAUDE_MB, claudedyn(), lib/control.sh).
+# it, even past its time limit. WebFetch and WebSearch stay open. Its one MCP server is Serena, when the rule Serena names the session's role (serenaargs(), lib/serena.sh: SERENA_A, SERENA_NO and SERENA_SAY); a Codex session gets the same Serena by the same rule, its search tools alone (its guard hook refuses every other MCP tool). When a card dollar limit is on, the claude's own --max-budget-usd stops it at the card's dollars left (USDLEFT, usdstop(), lib/records.sh), on a claude that takes the flag (CLAUDE_MB, claudedyn(), lib/control.sh).
 # OpenCode (README.md, OpenCode builder): `opencode run` in the worktree, the prompt on stdin, its events as JSON
 # lines; --auto approves what nothing denies, as bypass mode does; the config file (ocready()) loads the guard plugin,
 # which runs the same settings file's hooks before each call; the project's own OpenCode config is not read, as a
@@ -514,9 +514,9 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       ! slot_pool >/dev/null 2>&1 || a=(--add-dir "$SLOT_DIR"); a+=(--add-dir "$CONVEYOR_BRIEFS")
       codexargs # its provider, when its route is the proxy
       codexsb workspace-write
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec --json "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
+      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec --json "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
-        --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+        --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
     opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1; [ "${ocv:-}" != 2 ] || a=(--standalone --archived)
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" ;;

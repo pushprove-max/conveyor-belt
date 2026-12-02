@@ -17,9 +17,9 @@ function, and get_symbols_overview before you read a whole file. Use grep for st
 When Serena finds nothing, check with grep before you decide the code is not there."
 SERENAMISS='Serena rule on, but serena is not installed'
 # Serena's tools a session may call: its search tools. Every other one writes, runs a command or changes Serena
-# itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a review or judge, on Codex,
-# Claude or Antigravity, is given SERENAREAD alone (agy/mcp.mjs reads it from the file serenaagy() writes), and a Claude build, fix or
-# testfix session (bypass mode, where only a refusal holds) is refused SERENAWRITE.
+# itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a Codex session of any role,
+# and a Claude or Antigravity review or judge, is given SERENAREAD alone (agy/mcp.mjs reads it from the file serenaagy()
+# writes), and a Claude build, fix or testfix session (bypass mode, where only a refusal holds) is refused SERENAWRITE.
 # The Codex guard hook (codex/guard.mjs) reads this one line as it is: keep it one line of names.
 SERENAREAD=(find_symbol find_referencing_symbols get_symbols_overview)
 # A Claude session gets MCP tools deferred, by name alone, until a ToolSearch call loads them: a session that is not
@@ -60,14 +60,16 @@ excludeadd() { # <worktree> <pattern>
   local x; x=$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "${x%/*}" \
     && { grep -qxF -- "$2" "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && printf '%s\n' "$2" >> "$x"; }; }
 }
-# The session's Serena, when the rule names <role> and the agent is Claude, or Codex or Antigravity for a review or
-# judge (an OpenCode session gets none, nor does a Codex build, fix or testfix session, nor an Antigravity one, whose
+# The session's Serena, when the rule names <role> and the agent is Claude or Codex, or Antigravity for a review or
+# judge (an OpenCode session gets none, nor does an Antigravity build, fix or testfix session, whose
 # guard hook, agy/guard.mjs, refuses every MCP tool): SERENA_A,
 # the arguments that start it, and SERENA_SAY, the line its prompt gets (SERENATIP); SERENA_NO,
 # the tools a Claude build, fix or testfix session is refused (",mcp__serena__<tool>", added to its --disallowedTools);
 # all empty when it gets none. A Claude session gets <worktree>.mcp.json, the one server serena, by --mcp-config, beside
 # its --strict-mcp-config (a Claude review or judge also gets Serena's search tools allowed: in REVIEW_TOOLS's
-# --allowedTools, reviewtools(), lib/review.sh). A Codex session gets the same command by -c settings, after the -c
+# --allowedTools, reviewtools(), lib/review.sh). A Codex session, of any role, gets the same command by -c settings,
+# with Serena's search tools (SERENAREAD) its only enabled_tools, and its guard hook (codex/guard.mjs) refuses any
+# other MCP tool all the same; these -c settings come after the -c
 # settings that turn off every other server (codexmcpoff(), lib/control.sh). An Antigravity session gets it in the
 # worktree's .agents/mcp_config.json (serenaagy()), and no arguments. When the rule names <role> and serena is
 # not on PATH, the session starts without it and the card's log says so.
@@ -76,7 +78,7 @@ serenaargs() { # <worktree> <role> <agent>
   local p a h i o='' t=()
   SERENA_A=() SERENA_SAY='' SERENA_NO=''; rm -f "$1.mcp.json"
   [ "$3" != antigravity ] || serenaagyoff "$1"
-  [ -n "$2" ] && [ "$3" != opencode ] && { [[ $3 != @(codex|antigravity) ]] || [[ $2 == @(review|judge) ]]; } && [[ ,$(serenarule), == *",$2,"* ]] || return 0
+  [ -n "$2" ] && [ "$3" != opencode ] && { [ "$3" != antigravity ] || [[ $2 == @(review|judge) ]]; } && [[ ,$(serenarule), == *",$2,"* ]] || return 0
   p=$(type -P serena) || { echo "conveyor: card ${1##*/}: $SERENAMISS: its $2 session starts without it" >&2; return 0; }
   serenaexclude "$1" || { echo "conveyor: card ${1##*/}: .serena/ could not be added to git's exclude file, so Serena's project files would join the change: its $2 session starts without Serena" >&2; return 0; }
   # --agent-interface tools only for a Serena whose start-mcp-server lists it (read within 10 seconds): Serena 1.x has
