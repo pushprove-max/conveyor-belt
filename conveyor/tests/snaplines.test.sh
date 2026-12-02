@@ -90,10 +90,14 @@ t_snaplinessame() {
 t_snaplinesshort() {
   local D=$T/$CASE n
   mkdir -p "$D" || fail "the case's folder could not be made"
-  eval "$(sed -n '/^linesum() {/,/^}/p' "$SRC/lib/records.sh"; sed -n "/^HEALTHLINE='/,/'$/p" "$SRC/lib/views.sh"; sed -n "/^TESTLINE='/,/'$/p" "$SRC/lib/testfiles.sh")"
-  declare -F linesum > /dev/null && [ -n "$HEALTHLINE" ] && [ -n "$TESTLINE" ] || fail "linesum or its filters were not found in the engine"
+  # Health's filter runs as the view health of pylib.views (pyview()), the others as jq -cR.
+  eval "$(sed -n '/^linesum() {/,/^}/p; /^PYMOD=/,/^import runpy/p; /^pyview() {/,/^}/p' "$SRC/lib/records.sh"; sed -n "/^HEALTHLINE='/,/'$/p" "$SRC/lib/views.sh"; sed -n "/^TESTLINE='/,/'$/p" "$SRC/lib/testfiles.sh")"
+  declare -F linesum pyview > /dev/null && [ -n "$HEALTHLINE" ] && [ -n "$TESTLINE" ] || fail "linesum, pyview or the filters were not found in the engine"
+  # shellcheck disable=SC2034 # read by the engine's pyview(), eval'd above: python3 on this folder, no daemon, no check
+  local CODE=$SRC CONVEYOR_STDB_SOCK='' CONVEYOR_PY_VERIFY=''
   # Each run of a filter: the lines it was given, in $D/read.
   jq() { if [ "$1" = -cR ]; then tee "$D/read" | command jq "$@"; else command jq "$@"; fi; }
+  python3() { tee "$D/read" | command python3 "$@"; }
   for n in HEALTHLINE TESTLINE; do
     { for c in 1 2 3; do snaplines_line "c$c" "$c" picked ok 0$c; snaplines_line "c$c" "$c" test pass 1$c '{"times": {"a.test.sh": 1}}'; done; } > "$D/rec"
     rm -f "$D/rec.sum"
@@ -117,7 +121,7 @@ t_snaplinesshort() {
     [ "$(cat "$D/out")" = "$(command jq -cR "${!n}" "$D/rec")" ] && [ "$(tail -n +2 "$D/rec.sum")" = "$(cat "$D/out")" ] \
       || fail "$n: the summary differs from the filter's reading of the whole file"
   done
-  unset -f jq
+  unset -f jq python3
 }
 
 # Bug: the snapshot priced every card of the history again on each run (dashboard_limit.py cards), and grew with the

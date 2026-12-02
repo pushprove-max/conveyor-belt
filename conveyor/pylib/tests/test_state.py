@@ -4,13 +4,12 @@ Run by conveyor/unit/unit.sh when pylib/state.py or a module named below changes
 unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_state.py."""
 # unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/tables.py
+# unit: conveyor/pylib/tests/rpchelp.py
 import contextlib
 import importlib
 import io
 import json
 import os
-import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -23,8 +22,9 @@ if CONVEYOR not in sys.path:
 schema = importlib.import_module("pylib.schema")
 state = importlib.import_module("pylib.state")
 daemon = importlib.import_module("pylib.daemon")
+rpchelp = importlib.import_module("pylib.tests.rpchelp")
 
-T = "2026-03-01T00:00:00Z"
+T ="2026-03-01T00:00:00Z"
 
 
 def line(step, result="ok", **kw):
@@ -217,11 +217,6 @@ class Check(Folder):
         self.assertEqual(jq, "1\tstep\tbad\n2\tstep\tunknown\n", f"check.jq of {texts}")
 
 
-def frames(*fs):
-    """The stdb_rpc frames (type, payload) as the client sends them: type byte, 4-byte big-endian length, payload."""
-    return b"".join(t + struct.pack(">I", len(p)) + p for t, p in fs)
-
-
 class Daemon(Folder):
     """daemon.request() in this process, on one end of a socket pair, with the daemon's state as start() makes it
     before its first request (each case calls start(), after the modules it registers); that state, the environment
@@ -238,19 +233,7 @@ class Daemon(Folder):
 
     def rpc(self, *fs):
         """The daemon's answer to the call of frames fs: (exit, stdout, stderr)."""
-        a, b = socket.socketpair()
-        with a:
-            a.sendall(frames(*fs))
-            daemon.request(b)
-            got = b""
-            while x := a.recv(1 << 16):
-                got += x
-        out = {b"O": b"", b"R": b"", b"X": b""}
-        while got:
-            n = struct.unpack(">I", got[1:5])[0]
-            out[got[:1]] += got[5:5 + n]
-            got = got[5 + n:]
-        return struct.unpack(">I", out[b"X"])[0], out[b"O"].decode(), out[b"R"].decode()
+        return rpchelp.rpc(daemon, *fs)
 
     def call_of(self, *args, module=None, data=None):
         """The frames of a call of args in this case's folder: 'M' <module> first when module is given, stdin when

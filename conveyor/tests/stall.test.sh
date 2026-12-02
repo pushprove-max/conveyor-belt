@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lostwait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -497,14 +498,11 @@ t_warmfixlosterr() {
 
 # Issue 2021: the shell lost the exit status of a fix session that finished: watch()'s own wait said "pid N is not a
 # child of this shell" and gave 127, and the card was blocked "session failed (exit 127)" with an empty error log. A
-# fresh fix session runs $LOSTBUILD; with LOSTWAIT set, `wait` loses the builder's status as bash does: `wait -n` reaps
-# the builder (session1()'s bp) and says nothing of it, and a `wait` for that pid prints the message and gives 127
-# ($STUB/waitlost marks that it did). The fix's exit is <exit>.
+# fresh fix session runs $LOSTBUILD; with LOSTWAIT set, `wait` loses the builder's status as bash does (LOSTWAITDEF,
+# helpers/lostwait.sh). The fix's exit is <exit>.
 lostwait() { # <exit>
   warmfix 60000 'rm -f "$w.claudelast"; printf "%s\n" "$LOSTBUILD" > "$STUB/build"
-    if [ -n "${LOSTWAIT:-}" ]; then wait() { case " $* " in *" $bp "*) ;; *) builtin wait "$@"; return ;; esac
-      if [ "$1" = -n ]; then builtin wait "$@"; [ "$who" != "$bp" ] || who=""; return 0; fi
-      : > "$STUB/waitlost"; echo "bash: wait: pid $1 is not a child of this shell" >&2; return 127; }; fi' "$1"
+    if [ -n "${LOSTWAIT:-}" ]; then '"$LOSTWAITDEF"'; fi' "$1"
 }
 LOSTERR='jq -cn "{type: \"result\", is_error: true, num_turns: 1, usage: {input_tokens: 10, output_tokens: 5}}"'
 # Bug it catches: a session whose result says it finished, and whose status only the shell lost, blocked the card.

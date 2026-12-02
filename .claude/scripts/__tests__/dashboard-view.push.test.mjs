@@ -386,3 +386,28 @@ for (const state of ['build', 'landed']) {
     assert.deepEqual(await sent(w, () => act(lastRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'sample' }]);
   });
 }
+
+// Bug this guards: with Push on landing off, the engine marks the landed fix card needsYou true (pushError.fix in
+// conveyor/lib/views.sh), and the row told the owner the push waits until a fix lands, though it is on main already.
+test('Health: a failing push whose fix card landed with Push on landing off says it landed, not that a fix must land', () => {
+  const w = boot();
+  const d = shown('sample');
+  Object.assign(d.panels.health.data.records[0], { pushFailingSince: '2026-11-14T07:50:00Z', pushError: { reason: 'exit 1', kind: 'check', check: 'typecheck-web', fix: { card: 'c9-0', state: 'landed', needsYou: true } } });
+  deliver(w, d);
+  const next = lastRow(w).querySelector('.check-next').textContent;
+  assert.doesNotMatch(next, /waits until a fix lands/);
+  assert.match(next, /fix card c9-0 landed\..*If it is off, click Push landed or Push now, then click again\.$/);
+});
+
+// Bug this guards (review finding E1): with Conveyor stopped (loop false), the engine marks the landed fix needsYou
+// true and no loop pushes it (owed() runs only in the loop, conveyor/lib/push.sh), yet the row said Conveyor pushes it
+// next if Push on landing is on.
+test('Health: a failing push whose fix card landed while Conveyor is stopped sends the owner to the push buttons', () => {
+  const w = boot();
+  const d = shown('sample');
+  Object.assign(d.panels.health.data.records[0], { loop: false, state: 'stopped', pushFailingSince: '2026-11-14T07:50:00Z', pushError: { reason: 'exit 1', kind: 'check', check: 'typecheck-web', fix: { card: 'c9-0', state: 'landed', needsYou: true } } });
+  deliver(w, d);
+  const next = lastRow(w).querySelector('.check-next').textContent;
+  assert.doesNotMatch(next, /Conveyor pushes it next/, `loop false, fix landed: ${next}`);
+  assert.equal(next, "Next: Conveyor's fix card c9-0 landed. Conveyor is not running, so it does not push it. To push it, click Push landed or Push now, then click again.");
+});

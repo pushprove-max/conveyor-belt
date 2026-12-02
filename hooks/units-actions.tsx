@@ -120,8 +120,8 @@ export const rowLines = <T extends { w: number }>(lead: number, items: T[], butt
 
 // The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project) and NEEDS YOU, a row each thing: its lead, its
 // buttons, each with its key in dim text, and its tail, laid out by rowLines. The keys of actions.json press the own
-// project's buttons only; another project's and a card's take a click.
-export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, now: number, w: number, ctx: Ctx) {
+// project's buttons only; another project's and a card's take a click. board: the Board's address (State boardUrl).
+export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, now: number, w: number, ctx: Ctx, board = '') {
   const { Box, Text, Button } = ui
   const got = await defsOf($)
   const defs = 'defs' in got ? got.defs : new Map<string, Def>()
@@ -175,7 +175,7 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
     <Box key="actions" flexDirection="column">
       {'error' in got ? <Text color={C.bad}>{got.error}</Text> : null}
       {'error' in fx ? <Text color={C.bad}>{fx.error}</Text> : null}
-      {actionsOf(snap, now, 'fixes' in fx ? fx.fixes : []).map(s => {
+      {actionsOf(snap, now, 'fixes' in fx ? fx.fixes : [], board).map(s => {
         const rows = withGone(s.title, s.rows)
         return (
           <Box key={s.title} flexDirection="column">

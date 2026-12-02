@@ -369,8 +369,10 @@ each cut short. Conveyor writes your home folder as `~`. It leaves out text that
 line that the privacy check's patterns find.
 
 Sometimes the shell loses the exit status of a build or fix session that ended. If the session's result says that it
-finished, the card goes on to review. If the session failed, the reason `session failed (exit <n>)` shows the shell's
-message on the line `the shell said: <message>`, above the last lines of the CLI's error output.
+finished, the card goes on to review. If the session failed, the reason `session failed (exit <n>)` (on Antigravity,
+`agy session failed (exit <n>)`) shows the shell's message on the line `the shell said: <message>`, above the last
+lines of the CLI's error output. For each step, a build, a review or a test run, the card log also shows the shell's
+message.
 
 A failed Codex review has no line of the CLI's output under its reason. The reason names the file that keeps that
 output, such as `<card>.review.events`, in the card's kept folder: `kept/<card>` in the state folder (`conveyor.sh

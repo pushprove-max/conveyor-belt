@@ -145,6 +145,10 @@ export type Suite = { repo: string; kind: string; version: string; step: string;
   coverage: string; suiteResult: string
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
+// A project's release notes drafts in the state folder (the snapshot's release.drafts: each version with a draft, kept
+// there after its release too) and its newest release tag on main (release.tag, '' when none or not read); none from an
+// older engine. The Actions tab's Release notes <version> line reads both (hooks/actions.ts).
+export type Drafts = { repo: string; tag: string; versions: string[] }
 // A project's push (the snapshot's health): running, the push in progress (pushing: stale when its process is gone and
 // it did not end; stage, a key of PUSH_STAGE; line, the newest line of its log), last, the last push that ended
 // (pushLast: by loop, now for Push now, full for Push landed; started false when it never reached a commit, why then;
@@ -157,7 +161,7 @@ export type Push = {
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline).
 export type Pipeline = { repo: string; issue: number; title: string }
 export type Fast = { state: 'none' | 'unread' | 'norecord' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -194,7 +198,8 @@ export type PluginBugs = { n: number; path: string }
 // commits it is behind main (null for a map the project keeps itself).
 export type TestMap = { state: 'running'; done: number; of: number; started: number | null } | { state: 'failed'; why: string } | { state: 'off' } | { state: 'none' }
   | { state: 'made'; sources: number; tests: number; age: number | null }
-export type State = { now: number; snap: Snap | null; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null }
+// boardUrl: the Board's address on this machine (units.tsx boardUrlOf), which the Actions tab's links start with.
+export type State = { now: number; snap: Snap | null; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null; boardUrl?: string }
 
 const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null }
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -357,7 +362,7 @@ const followupsOf = (j: any, repo: string): Followups => {
     next: f.next.map(x => ({ repo, card: one(x.card), title: one(x.title), priority: one(x.priority) })),
   }
 }
-type Rec = { loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; cardsReady: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
+type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; cardsReady: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
 // One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
 // is not an object, or that has no running hour, is idle: its figures are null.
 const isObj = (v: any) => Boolean(v && typeof v === 'object' && !Array.isArray(v))
@@ -516,6 +521,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     judgeDeclined: [j.declined, j.declinedRest].flatMap(l => (Array.isArray(l) ? l : []))
       .filter((x: any) => x && typeof x === 'object' && x.by === 'judge' && time(x.time) !== null)
       .map((x: any) => ({ id: one(x.id), at: time(x.time) as number })),
+    drafts: { repo, tag: one(j.release?.tag), versions: (Array.isArray(j.release?.drafts) ? j.release.drafts : []).filter((v: unknown): v is string => typeof v === 'string') },
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
@@ -664,6 +670,7 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       // Records that keep their state under one folder share a declined list, so a line is counted once by its id.
       judgeDeclined: [...new Map(recs.flatMap(r => r.judgeDeclined).map((d, i) => [d.id || `#${i}`, d.at])).values()],
       suites: recs.flatMap(r => r.suites),
+      drafts: recs.map(r => r.drafts),
       umbrellas: recs.flatMap(r => r.umbrellas),
       pipeline: recs.flatMap(r => r.pipeline),
       // Each record's rates, in the host file's order, by the record's name.

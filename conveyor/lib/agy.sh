@@ -166,14 +166,14 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
   f=$(jq -c '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)
   return 0
 }
-# The reason of an agy session that ended with an exit that is not 0, its stderr's last 60 lines below it. One ended
-# at the step's time limit (timeout's exit 124, or agy's own words for its --print-timeout) says so, naming agy.
+# The first line of the reason of an agy session that ended with an exit that is not 0 (session1() adds what the
+# shell said and the stderr's last 60 lines below it). One ended at the step's time limit (timeout's exit 124, or
+# agy's own words for its --print-timeout) says so, naming agy.
 agyfailed() { # <exit> <worktree>
   if [ "$1" = 124 ] || tail -n 20 "$2.err" 2>/dev/null | grep -Eqi 'print.?timeout'; then
     printf 'agy ended at the step time limit, buildTimeout (%ss), with no answer (%s): in print mode agy can stall with no output on a tool call that asks for a permission\n' \
       "$BUILD_TIMEOUT" "$(exitsaid "$1" "$BUILD_TIMEOUT")"
   else printf 'agy session failed (%s)\n' "$(exitsaid "$1" "$BUILD_TIMEOUT")"; fi
-  tail -n 60 "$2.err" 2>/dev/null
 }
 # doctor's check of agy's sign-in, when agy is on PATH: a Gemini API key (agy's settings file sets modelProvider gemini,
 # and GEMINI_API_KEY is set: either alone does nothing), else the cached sign-in of an interactive agy session. agy

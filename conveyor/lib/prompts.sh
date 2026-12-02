@@ -13,12 +13,12 @@
 # is never picked, follow-up or not. The owner sets and clears it; the loop never does.
 # A string as a regular expression that matches it and nothing else, as jq and grep -E take one.
 RX='def rx: gsub("(?<c>[][\\\\.^$|?*+(){}])"; "\\\(.c)");'
-# A glob of the pack's tests.patterns as a regular expression of a path from the repository root (jq and grep -E take
-# it): * and ? match within one folder name, ** across folders, a glob ending in / matches every file under such a
-# folder, and a glob matches at any depth (after a /) unless it starts with /, which ties it to the root.
+# A glob of tests.patterns as a regular expression of a path from the repository root (jq and grep -E): * and ? match
+# within one folder name, ** across folders (not .*: jq's . misses a path's newline), a glob ending in / every file
+# under such a folder, and a glob matches at any depth (after a /) unless it starts with /, which ties it to the root.
 GLOBRX=$RX'def globrx: (if startswith("/") then "^" else "(^|/)" end) as $a | endswith("/") as $d
   | ltrimstr("/") | [scan("\\*\\*/|\\*\\*|\\*|\\?|[^*?]+")
-    | if . == "**/" then "([^/]*/)*" elif . == "**" then ".*" elif . == "*" then "[^/]*" elif . == "?" then "[^/]" else rx end]
+    | if . == "**/" then "([^/]*/)*" elif . == "**" then "(/|[^/])*" elif . == "*" then "[^/]*" elif . == "?" then "[^/]" else rx end]
   | $a + join("") + (if $d then "" else "$" end);
   def globsrx: "(" + (map(globrx) | join("|")) + ")";'
 # What names sets is kept while the pack's and the schema's text are those it read (NAMED, cleared by packok when either

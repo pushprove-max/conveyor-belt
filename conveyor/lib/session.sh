@@ -249,7 +249,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     fi
     [ $((EPOCHSECONDS - seen)) -ge "$STUCK" ] || continue
     jq -rn --argjson s "$seen" '$s | todate' > "$wt.stalled"; kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break
-  done; WAITSAID='' WAITLOST=''; [ ! -e "$f.wait" ] || { WAITSAID=$(head -n 1 "$f.wait"); ! grep -q 'is not a child of this shell' "$f.wait" || WAITLOST=1; rm -f "$f.wait"; } # what the shell's own wait said (<output file>.wait, read and removed), for session1(): WAITSAID, its first line; WAITLOST=1 when it lost the step's exit status ("pid N is not a child of this shell", exit 127); neither when no wait said anything
+  done; WAITSAID='' WAITLOST=''; [ ! -e "$f.wait" ] || { WAITSAID=$(head -n 1 "$f.wait"); ! grep -q 'is not a child of this shell' "$f.wait" || WAITLOST=1; cat "$f.wait" >&2; rm -f "$f.wait"; } # what the shell's own wait said (<output file>.wait, read, put whole on watch()'s stderr, the card log of every step, and removed), for session1(): WAITSAID, its first line; WAITLOST=1 when it lost the step's exit status ("pid N is not a child of this shell", exit 127); neither when no wait said anything
   # A run given TEST_GIVEN files that ended between two looks (a fast runner that ran more and exited) is counted once more, whole, and file by file (wideeach()): over the count, it is a wide run all the same.
   [ "$4" != test ] || [ -z "${TEST_GIVEN:-}" ] || [ -e "$wt.wide" ] || wideeach "$wt" "$wk" > /dev/null || { mapfile -t logs < <(testlogs "$wt"); wn=$(testprogress "$f" "${logs[@]}" | jq -r --argjson st "$st" '[.run + (.over // 0), .of // $st.list.files // 0] | max' 2>/dev/null); ! [[ $wn =~ ^[0-9]+$ ]] || [ "$wn" -le "$TEST_GIVEN" ] || echo "$wn" > "$wt.wide"; }
   WATCHED=$st; rm -f "$out" "$out.tmp"; return $rc # WATCHED: the last record of the live file, which goes now, for liveusage() in the caller's shell (codexreview()); empty when none was written
@@ -615,7 +615,7 @@ session1() {
     signinstop "${3:-build}"; printf '%s\n' "$NOSTART_WHY"; return 1
   fi
   [ "$agent" != claude ] || routedone 1
-  [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; printf '%s\n' "$(tail -n 60 "$1.err")"; fi; return 1; } # ws: watch()'s own wait, whose words reach no .err
+  [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; fi; [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; printf '%s\n' "$(tail -n 60 "$1.err")"; return 1; } # ws: watch()'s own wait, whose words reach no .err, on every CLI
   echo "session ended with an error result, or with no result"; return 1
 }
 # The exit of a session or review as its reason says it: the timeout is named only when the exit is the timeout's (124).

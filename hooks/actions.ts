@@ -7,9 +7,12 @@
 import { fmtSec } from './elements'
 import { stoppedOf } from './sources'
 import type { Need, Pipeline, Snap, Suite } from './sources'
-// The Board's one source of when Release without tests is offered and for which version (skipOf()): it sets DASH_RELEASE_SKIP.
+// The Board's one source of when Release without tests is offered and for which version (skipOf()), and of a version
+// not above a release tag (notAbove()): it sets DASH_RELEASE_SKIP.
 import '../.claude/dashboard/parts/release-skip.js'
-const skipOf = (globalThis as unknown as { DASH_RELEASE_SKIP: { skipOf: (run: Suite | null, typed: string, tag: string) => { version: string; why: string } | null } }).DASH_RELEASE_SKIP.skipOf
+const { skipOf, notAbove, VERSION } = (globalThis as unknown as { DASH_RELEASE_SKIP: {
+  skipOf: (run: Suite | null, typed: string, tag: string) => { version: string; why: string } | null
+  notAbove: (version: string, tag: string) => boolean; VERSION: RegExp } }).DASH_RELEASE_SKIP
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
@@ -88,8 +91,9 @@ export const parseFixes = (text: string): { fixes: Fix[] } | { error: string } =
 const isPart = (n: Need) => n.issue === 0 && /^Split part of #[1-9][0-9]*$/.test(n.name ?? '') && n.waitsOn === null
 const cards = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`
 
-// fixes: FIXES of panels/needs.js (parseFixes), none when it did not read.
-export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[] => {
+// fixes: FIXES of panels/needs.js (parseFixes), none when it did not read. board: the Board's address (State boardUrl),
+// '' when not known.
+export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''): Section[] => {
   const own = snap.own ?? ''
   // The session's own project's cards, pushes and suites carry no project name (''); its loop carries it.
   const recOf = (repo: string) => repo || own
@@ -130,6 +134,12 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[]
     const rec = (snap.suites ?? []).find(x => recOf(x.repo) === own && x.kind === 'release')
     const sk = rec ? skipOf(rec, '', rec.tag) : null
     const rel = sk && !sk.why ? { version: sk.version, state: rec?.state ?? '' } : null
+    // The release notes not released yet: the newest draft in the state folder above the newest release tag on main (a
+    // draft stays there after its release, and the tag then holds it back). Its line links to them on the Board's
+    // Release panel (#release-notes, panels/release.js), where they are read, edited and saved.
+    const dr = (snap.drafts ?? []).find(x => recOf(x.repo) === own)
+    const notes = (dr?.versions ?? []).filter(v => VERSION.test(v) && !notAbove(v, dr?.tag ?? ''))
+      .reduce((a, v) => (a && notAbove(v, `v${a}`) ? a : v), '')
     const rows: Row[] = [
       { addr: 'push', lead: `${unpushed} landed, not pushed`, tail: '', acts: unpushed > 0 ? [
         ...(full ? [act('push-landed', 'full-test-push', own, 'Push landed', 'run the full suite, then push', 'Push landed started: the full suite runs, then the push.')] : []),
@@ -143,6 +153,11 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[]
       ...(rel ? [{ addr: 'release', lead: `release ${rel.version} · ${rel.state || 'state not read'}`, tail: '',
         // The button's address names the version, so a first press for one never arms the release of the next.
         acts: [act(`release-skip:${rel.version}`, 'release-skip', own, 'Release without tests', `release ${rel.version} without tests`, `Release ${rel.version} started without the test suite.`, [rel.version])] }] : []),
+      // The link, uncut (a cut URL opens nothing), is the line's tail: the terminal opens it. It names the project and
+      // the version (the Board's next release can be another version), and #release-notes, the notes on the Board's
+      // Release panel.
+      ...(notes ? [{ addr: `notes:${notes}`, lead: `Release notes ${notes}`, acts: [],
+        tail: board ? `${board}?${new URLSearchParams(own ? { notesOf: own, notes } : { notes })}#release-notes` : 'on the Board' }] : []),
     ]
     sections.push({ title: `PUSH AND TESTS · ${own}`, rows })
   }

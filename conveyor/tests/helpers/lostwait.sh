@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Case helpers of stall.test.sh and waitsaid.test.sh: a shell that loses the exit status of a step.
+
+# The wait() a case defines in the engine's shell (its commands, fx_in()) to lose the exit status of the step whose pid
+# is $bp (session1()'s builder, or the case's own step), as bash does: `wait -n` reaps the step and says nothing of it,
+# and a `wait` for that pid prints bash's message and gives 127 ($STUB/waitlost marks that it did).
+# shellcheck disable=SC2016,SC2034 # engine commands, expanded in the engine's shell; read by the case files that source this file
+LOSTWAITDEF='wait() { case " $* " in *" $bp "*) ;; *) builtin wait "$@"; return ;; esac
+  if [ "$1" = -n ]; then builtin wait "$@"; [ "$who" != "$bp" ] || who=""; return 0; fi
+  : > "$STUB/waitlost"; echo "bash: wait: pid $1 is not a child of this shell" >&2; return 127; }'

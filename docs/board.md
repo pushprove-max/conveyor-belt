@@ -562,7 +562,8 @@ is.
   **Push now** for the project of the row, the same buttons as in Push and tests. Click one, then click again. A click
   in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
-  cards that landed wait for a push, also when the fix card is on main.
+  cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
+  does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
 - Flaky tests and Test times have their own buttons (above). Each other Health row keeps its next step as text. The
   step is on the machine (sign in, start Conveyor, free disk space, send SIGCONT), is a choice of a value on the Rules
   tab (a reviewer and its model, the account that takes the work, a lower **Cards at once** for **Weekly spend** and
@@ -1337,7 +1338,10 @@ To release from the panel:
 1. Make sure that the field has the version to release.
 2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
    Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
-   No card starts, and nothing waits. The notes show under step 1. For a version whose notes are already on `main`,
+   No card starts, and nothing waits. The notes show under step 1. In `/units`, the line `Release notes <version>`
+   on the actions tab ends with a Board address that names the project and the version and ends in
+   `#release-notes`. That address opens this panel at those notes, under step 1 of that project
+   ([/units](units.md#the-actions-tab)). For a version whose notes are already on `main`,
    step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
    click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. **Save** writes the
    text to `release/<version>.md` in the state folder, and the release writes it into the release commit. **Cancel**

@@ -115,6 +115,19 @@ fi
 d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 4
 printf '%s/dashboard\n' "$d"
 `
+// The Board's address that this machine's browser opens, from board_url in .claude/hooks/lib/board-open.sh, the one
+// place that builds it (the session's port, else the Board's default port). Named once a begin, as the session's
+// environment does not change; a run that fails, or prints anything but one such address, leaves it '' and the next
+// poll asks again.
+const BOARD_URL = String.raw`. "$1" && board_url`
+let boardUrl = ''
+const nameBoardUrl = async ($: EngineInterface, cwd: string) => {
+  if (boardUrl) return boardUrl
+  const r = await $.process.run(['bash', '-c', BOARD_URL, 'board-url', `${$.plugin.root}/.claude/hooks/lib/board-open.sh`], { cwd, timeoutMs: 5000 }).catch(() => undefined)
+  const u = r && r.exitCode === 0 ? r.stdout.trim() : ''
+  boardUrl = /^https:\/\/localhost:[0-9]+\/$/.test(u) ? u : ''
+  return boardUrl
+}
 const NO_FEED_DIR = "units: the live feed's folder was not found (no Board job here, or its state folder cannot be named); reading the host"
 
 let main: string | undefined
@@ -338,6 +351,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     // the fetch's.
     testMap: f ? (f.testMap ?? board.testMap ?? null) : null,
     engine: f ? f.engine : null,
+    boardUrl: await nameBoardUrl($, cwd),
   }
   return { st, fedAt: fed && f ? fed.at : null, fedKey: fed && f ? fed.key : null }
 }
@@ -599,6 +613,7 @@ const begin = async ($: EngineInterface) => {
   foremanSeen = null
   dataOver = null
   limitRead = null
+  boardUrl = ''
   // Where the feed is, learnt here on this machine: waiting for the first fetch to say would leave the feed unread
   // for as long as the host takes to answer it. Not waited for either (the session would start up to 5 s late); the
   // first poll waits on the same run, and the second's check starts once it answers.
@@ -689,7 +704,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {lines(top, 't')}
         {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
-        {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx) : lines(rest, 'p')}
+        {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx, now.boardUrl ?? '') : lines(rest, 'p')}
       </Box>
     )
   }).catch(($, e, next) => next(e))

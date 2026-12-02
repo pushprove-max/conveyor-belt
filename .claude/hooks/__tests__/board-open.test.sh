@@ -145,6 +145,12 @@ check "and the hook returns within its limit (1 s times the load factor), not af
 sleep 2.5
 check "and nothing opens once its check gives up" no "$([ -f "$T/opened" ] && echo yes || echo no)"
 
+# Bug it catches (#2148): /units linked its Release notes <version> line to a Board address of its own, which drifts
+# from the one the session opens. It runs board_url as here (hooks/units.tsx BOARD_URL) and takes only one line,
+# https://localhost:<port>/, with the session's port.
+check "board_url, as /units runs it, prints the address board_open opens, with the session's port" "https://localhost:09443/" \
+  "$(CONVEYOR_DASHBOARD_PORT=09443 bash -c '. "$1" && board_url' board-url "$SRC/.claude/hooks/lib/board-open.sh")"
+
 # A card session opens no Board: it is launched with no setting sources (so no plugin and its SessionStart hook;
 # conveyor/tests codex.test.sh t_codexclaude and opencode.test.sh t_opencodeclaude check the launch args), and the
 # settings it is given carry no such hook (conveyor/tests/rules.test.sh t_packrules).

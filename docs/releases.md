@@ -44,9 +44,13 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    step 4 at once. When the state folder already has notes for the version, the command keeps them and writes no
    draft. When the head of `main` on GitHub already has `docs/releases/<version>.md`, the command writes no draft
    either, and it runs no suite when those notes break the style.
-3. Read the draft and change what you need in the same file. When a note at its top lists the lines that break the
-   style, fix them and delete the note. You commit nothing: `conveyor.sh release` writes the file into its release
-   commit as `docs/releases/<version>.md`.
+3. Open the draft on the Board: the Release panel shows it under step 1 ([The Board](board.md#release)). In
+   `/units`, the Actions tab shows the line `Release notes <version>` while the state folder has a draft of a version
+   that is not released yet. The line ends with a Board address that names the project and the version and ends in
+   `#release-notes`. Open it: the Board opens the Release panel at those notes. Click **Edit**, change what you need,
+   then click **Save**. You can also change the same file in an editor. When a note at its top lists the lines that
+   break the style, fix them and delete the note. You commit nothing: `conveyor.sh release` writes the file into its release commit as `docs/releases/<version>.md`. After the
+   release, the line is not in `/units`.
 4. Then the same command runs the whole test suite (`test.full` in the pack, the
    project's settings, `.conveyor/project.json`) on the head of `main` on GitHub, and posts the result on that commit
    as the commit status `conveyor/release-suite`. You can run `conveyor.sh release-prep <version>` again: it keeps the

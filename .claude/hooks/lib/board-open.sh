@@ -99,9 +99,13 @@ board_once_() {
   rm -rf "$f.lock"
   return 0
 }
+# board_url: the address board_open opens, https://localhost:<port>/, the port read as dashboard.sh reads it. /units
+# links to the Board by the same address (hooks/units.tsx nameBoardUrl).
+board_url() { printf 'https://localhost:%s/\n' "${CONVEYOR_DASHBOARD_PORT:-8790}"; }
 board_open() {
   [ "${CLAUDE_PLUGIN_OPTION_boardAutoOpen:-true}" != false ] || return 0
-  local port=${CONVEYOR_DASHBOARD_PORT:-8790} auth opener=xdg-open url verdict log here main dir
+  local port auth opener=xdg-open url verdict log here main dir
+  url=$(board_url); port=${url%/}; port=${port##*:}
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
   # The main checkout of the one given (a worktree's is its git common dir's), else the one given.
   main=$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
@@ -110,7 +114,6 @@ board_open() {
   [ -z "$dir" ] || ! jq -e '.openAtStart == false' "$dir/open.json" >/dev/null 2>&1 || return 0
   board_once_ "$main" || return 0
   auth=${CONVEYOR_DASHBOARD_AUTH:-$(dirname "${CONVEYOR_RULING_LOG:-$HOME/.claude/rulings/conveyor.jsonl}")/dashboard-auth.json}
-  url=https://localhost:$port/
   [ "$(uname -s)" != Darwin ] || opener=open
   # Only the Board's own login page counts: another service on the port is not the Board. The connection must present
   # the Board's own self-signed certificate, found where dashboard_server.py keeps it (beside the login store), so

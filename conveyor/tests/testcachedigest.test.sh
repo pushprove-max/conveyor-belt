@@ -41,6 +41,30 @@ t_tctools() {
   ) || fail "see above"
 }
 
+# Bug it catches: the default TC_TOOLS left out a linter that .conveyor/test-machine.sh installs on its own into
+# /usr/local/bin (a path the tracer does not record), so after its update a kept pass of the test that runs it
+# (.conveyor/lint-shell.test.sh, .conveyor/lint-ruff.test.sh) still kept that test off. TC_TOOLS stays as sourced.
+# Also: the digest kept only the first line of `--version`, and shellcheck prints its version on the second line (its
+# first is the same in each release), so the stand-ins print the real shape of each tool's `--version`.
+t_tclinters() {
+  local d=$T/$CASE
+  # tcver <tool> <version>: a stand-in for <tool> on PATH whose `--version` prints as the real one does.
+  tcver() { case $1 in
+      shellcheck) printf '#!/bin/sh\nprintf "ShellCheck - shell script analysis tool\\nversion: %s\\nlicense: GNU General Public License, version 3\\n"\n' "$2" ;;
+      *) printf '#!/bin/sh\necho "%s %s"\n' "$1" "$2" ;;
+    esac > "bin/$1" && chmod +x "bin/$1" || fail "the $1 of version $2"; }
+  ( tclib "$d"; cd "$d" || exit 1
+    mkdir bin && PATH=$d/bin:$PATH || fail "the bin folder"
+    tcver shellcheck 0.10.0; tcver ruff 0.17.5
+    tc_store r t.sh m 0 && tc_check r t.sh || fail "tc_check r t.sh with TC_TOOLS='$TC_TOOLS', right after its pass: want a hit, got a miss"
+    tcver shellcheck 0.11.0
+    tc_check r t.sh && fail "tc_check r t.sh with TC_TOOLS='$TC_TOOLS' after shellcheck went from 0.10.0 to 0.11.0 (on the second line of its --version): want a miss, got a hit"
+    tcver shellcheck 0.10.0; tc_check r t.sh || fail "tc_check r t.sh with shellcheck back at 0.10.0: want a hit, got a miss"
+    tcver ruff 0.17.6
+    ! tc_check r t.sh || fail "tc_check r t.sh with TC_TOOLS='$TC_TOOLS' after ruff went from 0.17.5 to 0.17.6: want a miss, got a hit"
+  ) || fail "see above"
+}
+
 # Bugs it catches (#2052 D2): a kept pass that keeps the test off though a file it read changed (F), a path it found
 # missing was made (M), a file was added in a folder it listed (D, an untracked one too, as a glob sees it), or the test
 # file or its command changed; and one that misses on an edit the run never read, so the cache keeps nothing off.
