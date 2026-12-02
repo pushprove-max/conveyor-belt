@@ -27,24 +27,30 @@
 # file, to run that case alone. Each run again waits first, for a bounded time, until the machine is quiet (fullquiet()). It is then judged as the nightly whole test judges a case:
 # - it passed every run alone: flaky, an entry of the flaky-test record (flaky()), its source "full test <commit>";
 #   in a release, none for a file the run stopped at its time limit, as its hang was the run's load.
-# - it failed alone, and every run of it that failed timed out, was killed, or failed with words of the machine or the
-#   network (FULL_OUTSIDE): outside the code, a line of the declined list (declined(), by code) with that reason.
-# - else it is in the code: a fix card, an issue of the pack's second priority (P1) that names the case, its failure
-#   line, its runs alone and the cause. When the commit tested holds landed commits origin lacks, the case is run alone
-#   once more at the commit origin has ($CARDS/fulltest/base): failing there too, it was already failing before them;
-#   passing there, the landed commit that plausibly caused it is the newest of them that changed the case's file, else
-#   the newest of them. With none, it was already failing before them. The issue filed last for the same case, while
-#   it is open, is reused (the same text as a comment), never a second; one GitHub says nothing of files nothing.
+# - it failed alone, and every run of it that failed timed out, was killed, or failed with words of the machine, the
+#   network or a missing program (FULL_OUTSIDE): outside the code, a line of the declined list (declined(), by code)
+#   with that reason.
+# - it failed alone FULL_ALONE of FULL_ALONE times, no run's output matches FULL_OUTSIDE, and a landed commit plausibly
+#   caused it (fullcause()): confirmed in the code, a fix card, an issue of the pack's second priority (P1) that names
+#   the case, its failure line, its runs alone and the cause. When the commit tested holds landed commits origin lacks,
+#   the case is run alone once more at the commit origin has ($CARDS/fulltest/base): failing there too, it was already
+#   failing before them; passing there, the landed commit that plausibly caused it is the newest of them that changed
+#   the case's file, else the newest of them. With none, it was already failing before them. The issue filed last for
+#   the same case, while it is open, is reused (the same text as a comment), never a second; one GitHub says nothing
+#   of files nothing.
+# - else (it also passed alone, matched FULL_OUTSIDE in some runs only, or was already failing before the landed
+#   commits): unconfirmed, with why; no issue is filed (#2524).
 # A run that cannot start (its worktree, its test slots) tested nothing: its line says why (state error).
 # $FULLTEST (fulltest.jsonl) keeps a line for each run as it ends and for each push anyway: time, id (12 hex digits of
 # its own), kind (run or anyway),
 # push (asked to push), sha (the commit run or pushed), state (passed, flaky, failed or error, with reason), exit, cases (a red
 # run's: each {case, line, runs: each run alone, passed, failed, timeout or killed, together: false (a release's
-# rerun only: true when it passed as the failed cases ran again together), verdict: flaky, fix or declined, why,
-# issue, reused}; an anyway line's: those of the red run it pushed over), pushed ({ok, reason}; null: nothing was to be
-# pushed), by (who pushed anyway) and reused (a run's: null for a whole suite, else {sha, time, ran, kept, machine}: the
-# run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's machine: ssh or devbox
-# when that run ran on a box over ssh or a devbox, or kept passes of one (suitekeep()), else local).
+# rerun only: true when it passed as the failed cases ran again together), verdict: flaky, fix, declined or
+# unconfirmed, why, issue, reused}; an anyway line's: those of the red run it pushed over), pushed ({ok, reason}; null:
+# nothing was to be pushed), by (who pushed anyway), reused (a run's: null for a whole suite, else {sha, time, ran,
+# kept, machine}: the run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's
+# machine: ssh or devbox when that run ran on a box over ssh or a devbox, or kept passes of one (suitekeep()), else
+# local) and unconfirmed (a run's: each case neither flaky nor fix, {case, line, why}; none filed an issue).
 # $FULLTEST.running holds {since, sha, how, pid: the run's process} while the lock is held, and, once a red
 # run's failed cases are run alone, counts: the whole run's suiteprog(). Each run's files, with their results and
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
@@ -191,7 +197,10 @@ suiteadd() { # <line>
   ( flock 9 && { jq -cR --arg s "$(jq -r .sha <<<"$1")" 'fromjson? | objects | select(.sha != $s)' "$SUITES" 2>/dev/null; printf '%s\n' "$1"; } \
       | tail -n "$SUITES_KEEP" > "$SUITES.new" && mv -f "$SUITES.new" "$SUITES" ) 9>>"$SUITES.lock"
 }
-FULL_OUTSIDE='ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|Could not resolve host|Network is unreachable|Temporary failure in name resolution|Connection (refused|reset|timed out)|No space left on device|Disk quota exceeded|Cannot allocate memory|out of memory'
+# The words of the machine, the network or a missing program that put a failure alone outside the code (fulljudge()).
+# "No such file or directory" counts only on the line where a shell or env starts a program: a test that cannot open
+# its own file fails in the code.
+FULL_OUTSIDE='ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|Could not resolve host|Network is unreachable|Temporary failure in name resolution|Connection (refused|reset|timed out)|No space left on device|Disk quota exceeded|Cannot allocate memory|out of memory|command not found|exec: [^ ]+: not found|^([^ ]*/)?(da)?sh: [0-9]+: [^ ]+: not found|is not on PATH|spawn [^ ]+ ENOENT|^([^ ]*/)?(env|(ba|da|z)?sh): (line [0-9]+: )?[^ ]+: No such file or directory'
 fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
   local nc=''; [ "${1:-}" != --no-cache ] || { nc=1; shift; }; local how=${1:-run} by=owner cmd lk hk='' sha o='' last=null id=${2:-} dead
   case $#:${1:-} in
@@ -300,7 +309,7 @@ fullpush() { # <commit> <card> <issue>
   else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
 }
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
-  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall=''
+  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
     pushed=$(fullpush "$sha" "$c" "$n")
@@ -352,8 +361,12 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     fi
   fi
   git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt".*
-  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") \
-    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u}')"
+  # Each failed case neither flaky nor confirmed as a code bug (fulljudge()) filed no issue: the line lists it.
+  un=$(jq -c '[.[] | select(.verdict != "flaky" and .verdict != "fix") | {case, line, why}]' <<<"$cases") || un='[]'
+  nu=$(jq length <<<"$un")
+  [ "$nu" = 0 ] || echo "conveyor: full-test: $nu $([ "$nu" = 1 ] && echo 'failure not confirmed as a code bug' || echo 'failures not confirmed as code bugs'): no issue filed"
+  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" \
+    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un}')"
 }
 # The 1-minute load and the CPU count of the machine the tests run on, "<load> <cpus>": this one's, or the box's of a
 # release suite on a box over ssh or a devbox (lib/suitehost.sh hostssh()). Fails when either cannot be read.
@@ -457,7 +470,7 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
       case $r in
         timeout) outside+=("it timed out alone, under load") ;;
         killed) outside+=("it was killed") ;;
-        failed) if v=$(grep -Eio "$FULL_OUTSIDE" "$wt.test" 2>/dev/null | head -n 1) && [ -n "$v" ]; then outside+=("the machine or the network: $v"); else code=1; fi ;;
+        failed) if v=$(grep -Eio -m 1 "$FULL_OUTSIDE" "$wt.test" 2>/dev/null) && v=${v%%$'\n'*} && [ -n "$v" ]; then outside+=("the machine, the network or a missing program: $v"); else code=1; fi ;;
       esac
     done
     [ "$together" = 1 ] || judged=$((judged + 1))
@@ -479,8 +492,16 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
     elif [ -z "$code" ]; then
       v=declined; why="outside the code: $(printf '%s\n' "${outside[@]}" | sort -u | paste -sd';' - | sed 's/;/; /g')"
       declined "full-test-${sha:0:12}" 0 code "$why" "$name: $(jq -r '.line // "failed"' <<<"$u")" 2>/dev/null || why+="; the declined list could not be written"
+    # Confirmed as a code bug only when it failed every run alone, no run's output names a cause outside the code, and
+    # a landed commit plausibly caused it (#2524): any other case files no issue (fullrun() lists it as unconfirmed).
+    elif [ ${#outside[@]} != 0 ]; then
+      v=unconfirmed; why="outside the code in some runs alone: $(printf '%s\n' "${outside[@]}" | sort -u | paste -sd';' - | sed 's/;/; /g')"
+    elif x=$(printf '%s\n' "${runs[@]}" | grep -cx failed); [ "$x" != "$FULL_ALONE" ]; then
+      v=unconfirmed; why="it failed alone $x of $FULL_ALONE times and passed the others"
+    elif cause=$(fullcause "$sha" "$4" "$u"); [[ $cause != "a landed commit plausibly caused it"* ]]; then
+      v=unconfirmed; why=$cause
     else
-      v=fix; cause=$(fullcause "$sha" "$4" "$u")
+      v=fix
       body="The full test suite (the pack's test.full) failed at ${sha:0:12}, and this case fails alone too: the failure is in the code.
 
 Case: $name

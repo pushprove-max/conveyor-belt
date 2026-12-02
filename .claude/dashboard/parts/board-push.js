@@ -44,7 +44,8 @@
     return null;
   }
   // A failed case of a run and what was done with it: its fix card (and why it is not a new one, when it is not), on the
-  // flaky record, or declined with the reason (which says it is outside the code).
+  // flaky record, declined with the reason (which says it is outside the code), or not confirmed as a code bug, with
+  // why (no issue filed).
   function caseItem(x) {
     const h = S.ctx.h, li = h('li', 'board-push-case');
     li.dataset.verdict = String(x.verdict || '');
@@ -53,8 +54,18 @@
     if (x.verdict === 'fix') what = `${num(x.issue) !== null ? `fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'no fix card filed'}${x.why ? `: ${x.why}` : ''}`;
     else if (x.verdict === 'flaky') what = 'flaky: passed alone every time';
     else if (x.verdict === 'declined') what = `declined: ${x.why || 'outside the code'}`;
-    li.append(h('span', 'board-push-name', String(x.case || '')), h('span', 'board-from', what));
+    else if (x.verdict === 'unconfirmed') what = `not confirmed as a code bug, no issue filed${x.why ? `: ${x.why}` : ''}`;
+    li.append(h('span', 'board-push-name', String(x.case || '')), window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
     return li;
+  }
+  // How many failed cases of run x were not confirmed as code bugs (its line's unconfirmed): none filed an issue. null
+  // for a run with none, or a line from before the field.
+  function unconfirmedNote(x) {
+    const n = Array.isArray(x.unconfirmed) ? x.unconfirmed.length : 0;
+    if (!n) return null;
+    const p = S.ctx.h('p', 'board-from', `${n} ${n === 1 ? 'failure' : 'failures'} not confirmed as ${n === 1 ? 'a code bug' : 'code bugs'}: no issue filed`);
+    p.dataset.figure = 'unconfirmed';
+    return p;
   }
   // The last run (or push over a red suite) and its outcome; beside a red run with landed commits to push, Push anyway.
   function lastResult(x) {
@@ -64,6 +75,8 @@
     box.append(S.ctx.chip(x.kind === 'anyway' ? 'pushed anyway' : String(x.state || ''), x.state === 'passed' && x.kind !== 'anyway' ? 'ok' : 'warn'), h('span', 'board-push-head', lastHead(x, at, cases, pushed)));
     const scope = reusedScope(x);
     if (scope) box.append(scope);
+    const unconfirmed = x.kind === 'run' ? unconfirmedNote(x) : null;
+    if (unconfirmed) box.append(unconfirmed);
     if (cases.length) { const ul = h('ul', 'board-push-cases'); cases.forEach((c) => ul.append(caseItem(c))); box.append(ul); }
     const anyway = anywayButton(x, cases);
     if (anyway) box.append(anyway);

@@ -197,6 +197,23 @@ test('Control: a red run lists each failed case and its outcome, and Push anyway
   assert.match(part(w, 'full-test').textContent, new RegExp(`Board user owner pushed over a red suite: pushed ${A.slice(0, 12)}`));
 });
 
+// Bug this guards (#2524): a red run's cases that filed no issue (not confirmed as code bugs) showed as "not judged",
+// and the result did not say how many failures were not confirmed.
+test('Control: a red run says how many failures were not confirmed as code bugs, and each one why', () => {
+  const w = boot({ tab: 'control' });
+  const old = { case: 'old.test: old', line: 'FAIL [old]: off', runs: ['failed', 'failed', 'failed'], verdict: 'unconfirmed', why: 'it was already failing before the landed commits: it fails alone at origin\'s `0c8fefb87e91` too', issue: null, reused: false };
+  const red = { ...RED, cases: [...RED.cases, old], unconfirmed: [RED.cases[2], old].map(({ case: c, line, why }) => ({ case: c, line, why })) };
+  deliver(w, data({ fullTest: { command: true, why: null, running: null, last: red } }));
+  const box = part(w, 'full-test').querySelector('.board-push-last');
+  assert.equal(box.querySelector('[data-figure="unconfirmed"]').textContent, '2 failures not confirmed as code bugs: no issue filed');
+  const li = box.querySelector('.board-push-case[data-verdict="unconfirmed"]');
+  assert.equal(li.textContent, 'old.test: oldnot confirmed as a code bug, no issue filed: it was already failing before the landed commits: it fails alone at origin\'s 0c8fefb87e91 too');
+  assert.equal(li.querySelector('code').textContent, '0c8fefb87e91', 'its why is drawn by the shared text part: a code span, not backticks');
+  // A line from before the field, or with none unconfirmed, says nothing of them.
+  next(w, data({ fullTest: { command: true, why: null, running: null, last: RED } }));
+  assert.equal(part(w, 'full-test').querySelector('[data-figure="unconfirmed"]'), null);
+});
+
 // Bug this guards (#44): a Push landed or Run full test suite that reused an earlier whole-suite run read as a whole
 // suite run, so the owner could not tell that no test ran, or that only some files reran.
 test('Control: a run that reused an earlier run says "Reused the green run of" its time and commit, or how many files reran', () => {

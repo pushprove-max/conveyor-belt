@@ -2349,16 +2349,25 @@ found them, and removes the files that the run added there. This does not includ
 does not make it skip the file in the next run alone. The verdicts:
 
 - passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
-- failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine or
-  the network (a refused or lost connection, a name not resolved, no disk space or quota, no memory): outside the code,
-  recorded as declined with that reason.
-- failed alone in the code: a fix card, an issue at the pack's second priority (P1) with the failure line, its runs
-  alone, and the landed commit that plausibly caused it (the case is run alone once more at the commit origin has: when
-  it passes there, the newest landed commit that changed the case's file, else the newest landed commit), or that it
-  was already failing before them (it fails there too, or no landed commit is unpushed). While the issue filed for the
-  same case is open it is reused, with a comment, never a second one.
+- failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine,
+  the network or a missing program (a refused or lost connection, a name not resolved, no disk space or quota, no
+  memory, `command not found`, `exec: <program>: not found`, `sh: <n>: <program>: not found`, `is not on PATH`,
+  `spawn <program> ENOENT`, or `No such file or directory` on the line where a shell or `env` starts a program):
+  outside the code, recorded as declined with that reason.
+- confirmed as a code bug: it failed alone 3 of 3, no run's output has those words, and a landed commit plausibly
+  caused it (the case is run alone once more at the commit origin has: when it passes there, the newest landed commit
+  that changed the case's file, else the newest landed commit). It gets a fix card, an issue at the pack's second
+  priority (P1) with the failure line, its runs alone and that commit. While the issue filed for the same case is open
+  it is reused, with a comment, never a second one.
+- any other failure (it failed alone and also passed alone, it failed with words outside the code in some runs only,
+  or it was already failing before the landed commits: it fails alone at origin's commit too, or no landed commit is
+  unpushed) is not confirmed as a code bug, and no issue is filed.
 
-The Board lists each failed case and what was done with it.
+Each failed case that is neither flaky nor confirmed, declined ones too, goes under `unconfirmed` on the run's line
+in `fulltest.jsonl`: its case, its failure line and why (the matched words, or why no landed commit is the cause).
+The run's log ends with "<n> failures not confirmed as code bugs: no issue filed". The Board lists each failed case
+and what was done with it, and says how many failures were not confirmed. A release's suite judges its failed cases
+as before: a case that fails alone blocks the release.
 
 ## Test actions
 

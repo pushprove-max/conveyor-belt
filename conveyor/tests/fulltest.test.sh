@@ -109,25 +109,32 @@ t_fullred() {
   [ "$(jq -sc --arg a "$A" 'map([.how, .sha == $a, (.wall | type), (.files | map_values(.result))])' "$ST/suiteruns.jsonl" 2>&1)" \
     = '[["full",true,"number",{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
     || fail "the whole run's files are not kept once for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
-  [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed,failed,failed"],["flaky.test: flips","flaky","passed,passed,passed"],["net.test: fetch","declined","failed,failed,failed"],["old.test: old","fix","failed,failed,failed"]]' ] \
+  [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed,failed,failed"],["flaky.test: flips","flaky","passed,passed,passed"],["net.test: fetch","declined","failed,failed,failed"],["old.test: old","unconfirmed","failed,failed,failed"]]' ] \
     || fail "the failed cases are not judged from three runs alone each: $(fl .cases)"
   # The runs: the whole suite once, three alone for each of the four cases, and one alone at origin's commit for each
   # case in the code (is it the landed commit's?).
   [ "$(grep -c " alone$" "$STUB/fulls")" = 14 ] && [ "$(grep -c "^$O0 alone$" "$STUB/fulls")" = 2 ] || fail "the cases were not run alone as asked: $(cat "$STUB/fulls")"
-  # A fix card each for the two cases in the code, at P1, with the failure, the runs alone and the cause.
-  [ "$(jq -cs 'map([.number, .title, (.labels | map(.name))])' "$STUB/filed")" = '[[100101,"Full test suite fails: code.test: breaks",["bug","P1"]],[100102,"Full test suite fails: old.test: old",["bug","P1"]]]' ] \
-    || fail "the fix cards were not filed one a case in the code: $(cat "$STUB/filed" 2>&1)"
+  # A fix card only for the case a landed commit plausibly broke, at P1, with the failure, the runs alone and the cause.
+  # Bug (#2524): old.test, which fails alone at origin's commit too, also got a fix card, though no landing caused it.
+  [ "$(jq -cs 'map([.number, .title, (.labels | map(.name))])' "$STUB/filed")" = '[[100101,"Full test suite fails: code.test: breaks",["bug","P1"]]]' ] \
+    || fail "an issue was filed for a case no landed commit plausibly caused, or none for the one a landing broke: $(cat "$STUB/filed" 2>&1)"
   c=$(git -C "$R" log -1 --format=%h "$A")
   jq -se --arg c "$c" '.[0].body | contains("Failure: FAIL [breaks]: a.txt holds two") and contains("Runs alone at") and contains("failed, failed, failed")
       and contains("a landed commit plausibly caused it") and contains("\($c) ") and contains("#7")' "$STUB/filed" > /dev/null \
     || fail "the fix card of the case a landing broke does not name its failure, runs and the commit: $(jq -sr '.[0].body' "$STUB/filed")"
-  jq -se '.[1].body | contains("already failing before the landed commits")' "$STUB/filed" > /dev/null || fail "the fix card of an old failure does not say it was failing before: $(jq -sr '.[1].body' "$STUB/filed")"
+  # The cases filed under no issue are on the run's line under unconfirmed, each with why: the old failure with
+  # fullcause()'s text, the network's with its matched text; the run's log ends saying how many.
+  [ "$(ftl '[.unconfirmed[] | [.case, .line, (.why | test("ECONNREFUSED")), (.why | test("^it was already failing before the landed commits"))]]')" \
+    = '[["net.test: fetch","FAIL [fetch]: connect ECONNREFUSED 192.0.2.1:443",true,false],["old.test: old","FAIL [old]: expected 1, got 2",false,true]]' ] \
+    || fail "the unconfirmed cases are not on the run's line with their why: $(ftl .unconfirmed)"
+  [ "$(tail -n 1 "$ST/fulltest.jsonl.log")" = 'conveyor: full-test: 2 failures not confirmed as code bugs: no issue filed' ] \
+    || fail "the run's end line does not count the failures not confirmed: $(tail -n 3 "$ST/fulltest.jsonl.log")"
   # The flaky case is on the flaky-test record; the network's failure is declined with its reason.
   [ "$(jq -c '[.entries[] | [.case, .source]]' "$ST/flaky.json")" = "[[\"flaky.test: flips\",\"full test ${A:0:12}\"]]" ] || fail "the flaky case is not on the flaky record: $(cat "$ST/flaky.json" 2>&1)"
   jq -se 'length == 1 and (.[0] | (.finding | startswith("net.test: fetch")) and (.why | contains("ECONNREFUSED")) and .by == "code")' "$ST/declined.jsonl" > /dev/null \
     || fail "the network's failure is not declined with its reason: $(cat "$ST/declined.jsonl" 2>&1)"
   s=$(loop snapshot --fresh)
-  [ "$(jq -c '.fullTest.last | [.state, (.cases | map(.verdict))]' <<<"$s")" = '["failed",["fix","flaky","declined","fix"]]' ] || fail "the snapshot does not carry the red run: $(jq -c .fullTest <<<"$s")"
+  [ "$(jq -c '.fullTest.last | [.state, (.cases | map(.verdict))]' <<<"$s")" = '["failed",["fix","flaky","declined","unconfirmed"]]' ] || fail "the snapshot does not carry the red run: $(jq -c .fullTest <<<"$s")"
   # Bug: the red run's result is not shown as a release's suite is, with its failed cases by name.
   [ "$(jq -c '[.suites[] | select(.kind == "full test") | [.state, .sha, .failed, .cases, (.ended != null)]]' <<<"$s")" \
     = "[[\"failed\",\"$A\",4,[\"code.test: breaks\",\"flaky.test: flips\",\"net.test: fetch\",\"old.test: old\"],true]]" ] || fail "the snapshot's suites do not show the red run: $(jq -c .suites <<<"$s")"
@@ -153,8 +160,9 @@ EOF
     || fail "a red Push landed whose only failed case passed alone did not push main, or is not recorded flaky: origin $(ftorigin), main $A, $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log" 2>&1)"
   [ "$(jq -c '[.entries[] | .case]' "$ST/flaky.json")" = '["flaky.test: flips"]' ] || fail "the case is not on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
 }
-# <id> <commit>: a red run's line at <commit> (its id given), with t_fullred's cases and verdicts, its fix cases filed as
-# 100101 and 100102. Each case's why is null, so it is not the line t_fullred writes: there fulljudge() gives the
+# <id> <commit>: a red run's line at <commit> (its id given), with t_fullred's cases, its fix cases filed as 100101 and
+# 100102. Unlike t_fullred, old.test is a fix case here (a card filed for it before): t_fullredagain checks that an
+# unconfirmed case's open card gets no comment. Each case's why is null, so it is not the line t_fullred writes: there fulljudge() gives the
 # flaky and the declined case a why. t_fullredagain and t_fullanyway check no why.
 ftredline() {
   jq -cn --arg i "$1" --arg s "$2" '{time: "2026-11-01T00:00:00Z", id: $i, kind: "run", push: true, sha: $s, state: "failed", exit: 1, pushed: null, reused: null,
@@ -167,14 +175,74 @@ t_fullredagain() {
   setup "[$(issue 7 2026-01-01)]"
   tune '.test.full = ". \"$STUB/full-cmd\""'; ftsuite
   ftland; ftredline 0123456789ab "$(ftmain)"
-  # Red again: the open fix card is reused with a comment; one whose state GitHub does not give is not filed again either.
-  echo OPEN > "$STUB/state.100102"; : > "$STUB/state.100101"
+  # Red again: the open fix card is reused with a comment. old.test fails at origin's commit too, so it is not
+  # confirmed as a code bug: its card (100102) gets no comment.
+  echo OPEN > "$STUB/state.100101"; echo OPEN > "$STUB/state.100102"
   # ftended polls: `loop full-test` returns once it has started the run in the background (lib/fulltest.sh), and only
   # the run's own line and its removed .running file show that it has ended; no call returns at its end.
   loop full-test > /dev/null || fail "the second run did not start"; ftended 2
-  [ ! -e "$STUB/filed" ] && [ "$(grep -c '^100102 --body It fails again' "$STUB/comments")" = 1 ] && [ "$(grep -c '^100101 ' "$STUB/comments")" = 0 ] \
-    && [ "$(jq -sc '.[1] | [.cases[] | select(.verdict == "fix") | [.issue, .reused]]' "$ST/fulltest.jsonl")" = '[[100101,true],[100102,true]]' ] \
-    || fail "an open fix card, or one GitHub said nothing of, was not reused: $(cat "$STUB/filed" "$STUB/comments" 2>&1) $(jq -sc '.[1].cases' "$ST/fulltest.jsonl")"
+  [ ! -e "$STUB/filed" ] && [ "$(grep -c '^100101 --body It fails again' "$STUB/comments")" = 1 ] && [ "$(grep -c '^100102 ' "$STUB/comments")" = 0 ] \
+    && [ "$(jq -sc '.[1] | [.cases[] | select(.verdict == "fix") | [.issue, .reused]]' "$ST/fulltest.jsonl")" = '[[100101,true]]' ] \
+    || fail "an open fix card was not reused, or an unconfirmed case's card was commented: $(cat "$STUB/filed" "$STUB/comments" 2>&1) $(jq -sc '.[1].cases' "$ST/fulltest.jsonl")"
+  # One whose state GitHub does not give is not filed again either.
+  : > "$STUB/state.100101"
+  fx_in 'fullfix "code.test: breaks" "It fails."'
+  [ ! -e "$STUB/filed" ] && [ "$(jq -c '[.issue, .reused]' "$T/$CASE/run.out")" = '[100101,true]' ] \
+    || fail "fullfix of code.test: breaks, whose card 100101 GitHub said nothing of, filed a second one: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+}
+
+# Bug this guards (#2524): a machine with no node made 30 test files fail alone with "node: command not found", and
+# the full test filed an issue for each, as if each were a bug in the code.
+t_fullnoprog() {
+  setup "[$(issue 7 2026-01-01)]"
+  local got
+  tune '.test.full = ". \"$STUB/full-cmd\""'
+  # 30 stand-in test files, each failing with no node on the machine, whole and alone (CONVEYOR_TEST_RERUN as ftsuite's).
+  cat > "$STUB/full-cmd" <<'EOF'
+rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log; echo "$(git rev-parse HEAD) ${rr:+alone}" >> "$STUB/fulls"
+for i in $(seq -w 1 30); do
+  f=n$i.test
+  [ -z "$rr" ] || ! grep -qxF "pass"$'\t'"$f" "$rr" || continue
+  echo "== $f"; echo "== $f" >> "$log"; echo "./$f: line 3: node: command not found"; echo "-- FAIL $f" >> "$log"
+done
+exit 1
+EOF
+  # ftended polls: `loop full-test` returns once it has started the run in the background (lib/fulltest.sh), and only
+  # the run's own line and its removed .running file show that it has ended; no call returns at its end.
+  loop full-test > /dev/null || fail "the full test did not start"; ftended 1
+  [ "$(grep -c " alone$" "$STUB/fulls")" = 90 ] || fail "the 30 failed files were not each run alone 3 times: $(grep -c " alone$" "$STUB/fulls")"
+  [ ! -e "$STUB/filed" ] || fail "30 files that failed alone with node: command not found filed an issue: $(cat "$STUB/filed")"
+  got=$(ftl '[.unconfirmed | length, (map(.case) == [range(1; 31) | "n\(if . < 10 then "0" else "" end)\(.).test"]), all(.[]; .why | test("command not found"))]')
+  [ "$got" = '[30,true,true]' ] || fail "the 30 files are not all under unconfirmed with the matched text: $(ftl .unconfirmed)"
+  [ "$(tail -n 1 "$ST/fulltest.jsonl.log")" = 'conveyor: full-test: 30 failures not confirmed as code bugs: no issue filed' ] \
+    || fail "the run's end line does not count the 30 failures not confirmed: $(tail -n 3 "$ST/fulltest.jsonl.log")"
+  # A missing program in any of its shapes is outside the code; "No such file or directory" only on the line where a
+  # shell or env starts a program, not from a file the test itself could not open. Bug: a Board test file run alone
+  # with no node printed only "exec: node: not found" (share_run() in .conveyor/test-share.sh), which no shape matched.
+  fx_in 'for l in "./a.test: line 3: node: command not found" "bash: line 1: exec: node: not found" "sh: 1: node: not found" \
+      "Error: pnpm is not on PATH" "Error: spawn node ENOENT" "FAIL: key not found" \
+      "bash: ./run-tests.sh: No such file or directory" "/usr/bin/env: node: No such file or directory" \
+      "cat: out.txt: No such file or directory" "Error: ENOENT: no such file or directory, open a.json"; do
+    grep -Eio "$FULL_OUTSIDE" <<<"$l" || echo none; done'
+  [ "$(paste -sd'|' "$T/$CASE/run.out")" = 'command not found|exec: node: not found|sh: 1: node: not found|is not on PATH|spawn node ENOENT|none|bash: ./run-tests.sh: No such file or directory|/usr/bin/env: node: No such file or directory|none|none' ] \
+    || fail "FULL_OUTSIDE did not match each missing program's line, and only those: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug this guards (#2524): a case that failed alone only some of the time, or with words outside the code in one run,
+# was filed as a code bug. fulljudge() runs with its runs alone stubbed (each run's result and output in turn), and a
+# cause that would confirm it, so only the runs can keep it from an issue.
+t_fullmixed() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in "fullquiet() { :; }; fullcause() { echo 'a landed commit plausibly caused it: abc'; }
+    fullfix() { echo \"\$1\" >> '$STUB/fixed'; echo '{\"issue\": 1, \"reused\": false}'; }
+    fullalone() { local k; k=\$((\$(cat \"\$1.n\" 2>/dev/null || echo 0) + 1)); echo \$k > \"\$1.n\"
+      case \$k in 2) echo 'read ECONNRESET' > \"\$1.test\" ;; *) : > \"\$1.test\" ;; esac
+      [ \$k = 5 ] && echo passed || echo failed; }
+    fulljudge '$T/$CASE/wt' 0123456789abcdef 'bash t' '{\"files\":[{\"file\":\"a.test\",\"cases\":[{\"name\":\"x\",\"line\":\"x failed\"}]},{\"file\":\"b.test\",\"cases\":[{\"name\":\"y\",\"line\":\"y failed\"}]}]}'"
+  [ ! -e "$STUB/fixed" ] || fail "fulljudge filed an issue for a case it did not confirm: $(cat "$STUB/fixed")"
+  [ "$(jq -c 'map([.case, .verdict, (.runs | join(",")), .why])' "$T/$CASE/run.out")" \
+    = '[["a.test: x","unconfirmed","failed,failed,failed","outside the code in some runs alone: the machine, the network or a missing program: ECONNRESET"],["b.test: y","unconfirmed","failed,passed,failed","it failed alone 2 of 3 times and passed the others"]]' ] \
+    || fail "fulljudge on a.test: x (ECONNRESET in 1 run of 3) and b.test: y (passed 1 run of 3) did not judge both unconfirmed with why: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug this guards: Push anyway pushed over whichever red run was last, not the one its confirm showed. The red runs are
