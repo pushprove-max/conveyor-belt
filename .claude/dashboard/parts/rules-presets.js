@@ -13,7 +13,8 @@
 //   skip it, Apply (Also apply to: each other project its own write and its own Undo), Edit or Duplicate to edit,
 //   Export and Copy the command, and Used by. A seat whose CLI the build machine lacks is kept: Apply leaves it as it is.
 // - The preset editor, on the right in place of the preset picked: name, what it is for, and each rule with the
-//   Board's own control and an In preset box; saves a new version of yours, or a new preset. A built-in is never
+//   Board's own control and an In preset box; of yours, how many rules changed and Save as version <n+1>; else saves a
+//   new preset; Discard changes saves nothing. A built-in is never
 //   edited: Duplicate to edit makes your copy.
 // - A rule row whose value differs from the preset in force says what the preset has, with Put back (presetMarks).
 // A change goes through the tab's run() (its line, above the list, says what was done, with Undo); a read (an export,
@@ -25,7 +26,8 @@
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
-  // open in the editor ({id, name, what, from, version, set, on: the rules in it, builtin}), or null; other: the
+  // open in the editor ({id, name, what, from, version, set, on: the rules in it, builtin, was: the rules of the version
+  // opened, for yours, else null}), or null; other: the
   // editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed.
   const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, other: new Set(), mark: () => {} };
   // Each project's last change sent from this panel, in words, kept in this browser as the line Last change here is,
@@ -209,7 +211,7 @@
     const pairs = flat(p ? p.set : {}).filter(([k]) => RULE.has(k)), mine = !!p && !opts.copy && !p.builtin;
     P.edit = { id: mine ? p.id : null, name: opts.name || (p ? p.name : 'New preset'), what: (p && p.what) || '',
       from: (mine ? p.from : opts.from) || null, version: mine ? p.version : 0,
-      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false };
+      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false, was: mine ? Object.fromEntries(pairs) : null };
     P.skipped = opts.skipped || null;
     P.other.clear();
     draw();
@@ -571,7 +573,7 @@
     const form = h('div', 'pre-form'), field = (label, v, act, fn) => { const l = h('label'), i = h('input', 'field'); i.value = v; i.dataset.act = act; i.setAttribute('aria-label', label);
       i.addEventListener('input', () => fn(i.value)); l.append(h('span', 'board-label', label), i); return l; };
     form.append(field('Name', e.name, 'preset-name', (v) => { e.name = v; P.mark(); }), field('What it is for', e.what, 'preset-what', (v) => { e.what = v; }));
-    main.push(h('p', 'board-from', [e.id ? 'yours' : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form);
+    main.push(h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form);
     if (P.skipped && P.skipped.length) main.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
     main.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
     Object.entries(G).forEach(([g, gname]) => {
@@ -584,17 +586,22 @@
     const acts = h('div', 'rules-ctl'), saves = [];
     // Save is on with a name, and each seat in the preset with a CLI has its model: set as it is typed, with no redraw.
     // A draw puts its Save buttons and hint on the page (parts/rules-place.js), and the mark is the last draw's.
-    const hint = h('span', 'board-from pre-savehint');
+    const hint = h('span', 'board-from pre-savehint'), count = h('span', 'board-from pre-changed');
+    // Of yours, the rules changed against the version opened: one put in or taken out of the preset, or set to
+    // another value. A seat's model typed in counts at once, as Save's mark does.
+    const changed = () => { const was = e.was || {};
+      return Array.from(new Set(Object.keys(was).concat(Array.from(e.on)))).filter((k) => !(k in was) || !e.on.has(k) || !alike(was[k], e.set[k] === undefined ? null : e.set[k])).length; };
     P.mark = () => {
       const seat = SEATS.find((k) => e.on.has(k) && e.set[k] && typeof e.set[k] === 'object' && !String(e.set[k].model || '').trim());
       saves.forEach((b) => { b.disabled = !e.name.trim() || !!seat; });
       hint.textContent = !e.name.trim() ? 'Give the preset a name.' : seat ? `Pick the ${nameOf(seat)}'s model.` : '';
+      if (e.was) { const n = changed(); count.textContent = n ? `${plural(n, 'rule', 'rules')} changed` : 'No rules changed'; }
     };
-    saves.push(button('Save', 'btn-primary', 'preset-save', e.id ? `Save the preset as version ${e.version + 1}` : 'Save the preset', () => save(false)));
+    saves.push(button(e.id ? `Save as version ${e.version + 1}` : 'Save', 'btn-primary', 'preset-save', e.id ? `Save the preset as version ${e.version + 1}` : 'Save the preset', () => save(false)));
     if (e.id) saves.push(button('Save as a new preset', '', 'preset-save-copy', 'Save as a new preset', () => save(true)));
-    acts.append(...saves, hint);
+    acts.append(...(e.was ? [count] : []), ...saves, hint);
     P.mark();
-    acts.append(button('Cancel', 'btn-quiet', 'preset-discard', 'Cancel: discard the changes', () => { P.edit = null; P.skipped = null; draw(); }));
+    acts.append(button('Discard changes', 'btn-quiet', 'preset-discard', 'Discard the changes and close the editor', () => { P.edit = null; P.skipped = null; draw(); }));
     main.push(acts, h('p', 'rules-would', `A save changes no project.${used.length ? ` ${used.join(' and ')} then show "version ${e.version + 1} is ready".` : ''}`));
     const ub = h('p', 'pre-usedby');
     ub.append(h('span', 'board-label', 'Used by'), ' ', used.length ? h('span', null, used.join(', ')) : h('span', 'board-from', 'no project'));

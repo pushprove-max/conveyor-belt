@@ -1006,8 +1006,10 @@ or leaves the Board, the **Also apply to** box is clear again. **Edit** opens yo
 downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
 the projects that use the preset.
 
-In the editor, each rule has its own control and an **In preset** box. **Save** saves the preset. **Save as a new
-preset** saves a copy. **Cancel** closes the editor and saves nothing.
+In the editor, each rule has its own control and an **In preset** box. A line under the name shows the preset that it is
+a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
+and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
+preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets.

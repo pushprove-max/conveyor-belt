@@ -187,6 +187,24 @@ t_presetcheckvals() {
     || fail "presetcheck of review/follow-up, guard 90.5, suiteAtOnce 1000 and P1 twice did not skip all four, or of values control takes skipped one: $out"
 }
 
+# Bug it catches: a save of a new version wrote over the one before, so presets.json kept no earlier version; more
+# than 20 versions of one preset were kept, or the 21st save dropped another than the oldest; a versions field that is
+# not a list made the save fail; or the list gave the versions to every snapshot.
+t_presetversions() {
+  local out
+  setup '[]'
+  # The saves in one engine shell: 21 processes of `loop preset save` would add their start-up to every run.
+  out=$(engine_once '. "$HERE/lib/preset.sh"; presetsave Mine --set "{\"cap\": 1}" > /dev/null || exit 1
+    for i in $(seq 2 21); do presetsave Mine --id mine --set "{\"cap\": $i}" > /dev/null || exit 1; done') || fail "21 saves of Mine failed: $out"
+  [ "$(jq -c '.presets[0] | [.version, .set.cap, (.versions | length), (.versions | map(.version) | first, last), .versions[-1].set.cap]' "$(mine)")" = '[21,21,19,2,20,20]' ] \
+    || fail "after 21 saves, presets.json does not hold version 21 with versions 2 to 20, the oldest dropped: $(jq -c '.presets[0] | {version, set, versions: (.versions | map(.version))}' "$(mine)")"
+  [ "$(loop preset list | jq -c '[.presets[] | select(.id == "mine") | has("versions")]')" = '[false]' ] || fail "the list gives the versions of mine"
+  jq '.presets[0].versions = "not a list"' "$(mine)" > "$STUB/p" && mv "$STUB/p" "$(mine)"
+  out=$(loop preset save Mine --id mine --set '{"cap": 3}') || fail "a save with versions not a list failed: $out"
+  [ "$(jq -c '.presets[0] | [.version, (.versions | map(.version))]' "$(mine)")" = '[22,[21]]' ] \
+    || fail "a save with versions not a list did not start the list again from version 21: $(jq -c '.presets[0]' "$(mine)")"
+}
+
 # Bug it catches: a seat whose CLI this machine lacks was written by apply, or the diff did not mark it kept; or the
 # diff's counts of the rules already the same and of those not in the preset were wrong.
 t_presetdiff() {

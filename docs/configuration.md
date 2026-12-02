@@ -1595,7 +1595,8 @@ commands work in a shell:
 - `conveyor.sh preset putback [<rule>...]`: the rules named, or every rule, back to the values of the preset in
   force,
 - `conveyor.sh preset save <name> [--id <id>] [--what <text>] [--from <id>] [--set <set>]`: with no `--set`, the
-  project's rules now; with `--id`, a new version of your preset,
+  project's rules now; with `--id`, a new version of your preset. `presets.json` keeps the 20 newest versions of each
+  of your presets, and a save after the 20th removes the oldest,
 - `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
   "set"}`, with no account, path or issue number in it; with no id, the project's rules now,
 - `conveyor.sh preset import <file> [--save]`: checks each value and lists each rule it skips; it applies nothing,
