@@ -191,9 +191,10 @@ t_swediff() {
   jq -e '.flipped[0].b.sessions == 6' <<<"$out" > /dev/null || fail "the judge's sessions are not counted: $(jq -c .flipped[0].b <<<"$out")"
   grep -q '"apart":"review"' "$STUB/ask-brief" || fail "the model was not given the facts: $(cat "$STUB/ask-brief")"
   # Bug (#2598): the narration ran a bare claude -p, which loads the user's tools, settings, MCP servers and memory
-  # and keeps a session, for a text answer; or it ran with auto memory on, or not in print mode.
+  # and keeps a session, for a text answer; or it ran with auto memory on, or not in print mode; or --tools or
+  # --setting-sources got a value that is not empty, such as " " (the stub logs each argument quoted, so '' is empty).
   local a; a=$(tail -n 1 "$STUB/ask-args")
-  [[ $a == 'memory:1 -p '* && " $a " == *' --tools  '* && " $a " == *' --setting-sources  '* && " $a " == *' --strict-mcp-config '* && " $a " == *' --no-session-persistence '* ]] \
+  [[ $a == 'memory:1 -p '* && " $a " == *" --tools '' "* && " $a " == *" --setting-sources '' "* && " $a " == *' --strict-mcp-config '* && " $a " == *' --no-session-persistence '* ]] \
     || fail "the narration call is not isolated: claude $a"
   [ "$(cat "$B"/diff/*/*/proj__a-1.txt)" = 'B blocked at review after two NO-GO findings' ] || fail "the reading was not cached: $(ls -R "$B/diff" 2>&1)"
   # Bug: a cached reading was asked for again. The next answer differs, so the reading shown must be the cached one.
