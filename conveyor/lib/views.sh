@@ -79,9 +79,11 @@ quarantine() {
 }
 # A set-aside record that the check accepts now (a writer and jq/check.jq learn a new field in separate commits) goes
 # back into the card records, before the first record whose time is later than its own (a record with no time keeps
-# its place), and leaves $QUARANTINE; one still refused stays there, and health names it. So does one whose card's
-# lines have left the card records (`retry` moved them to the retried file, or the archive run to the archive, whose
-# ended list names the card): put back alone, it would make that finished card look open. They are tested first with
+# its place), and leaves $QUARANTINE; one still refused stays there, and health names it. One whose card's lines have
+# left the card records (put back there alone, it would make that finished card look open) joins them: in the retried
+# file (`retry`) or in the archive file that holds them (the archive run, whose ended list names the card), before its
+# card's first later line there, with its form in the ended list (qarchput()); with no archive file that
+# holds them, it stays (qsplit(), lib/qsplit.sh). They are tested first with
 # no records' lock and no records written (qsay() writes only $QUARANTINE.said, under its own lock); then again under
 # the records' lock (taken here, as for quarantine(), unless the caller holds it: LOCKHELD) and the lock on
 # $STATE.checked.lock, in that order, as a quarantine() or a move while it waits can change what is set aside. A reader
@@ -91,19 +93,9 @@ quarantine() {
 putback() {
   local s
   s=$(qsplit) || { echo "conveyor: cannot read $QUARANTINE, the retried file or the ended list to test the set-aside records again; nothing put back" >&2; return 0; }
-  if [[ $s != back* && $s != *$'\n'back* ]]; then qsay "$s"
+  if ! [[ $'\n'$s =~ $'\n'(back|retried|cards-) ]]; then qsay "$s"
   elif [ -n "${LOCKHELD:-}" ]; then qputback
   else lockedfor "the put-back of a set-aside record" qputback; fi
-}
-# $QUARANTINE's entries, in their order, each as `<what>\t<entry>`: back (to put back), keep (refused) or moved
-# (accepted, but its card's lines have left the card records). It writes no file. The refused entries and the cards
-# that left go to jq on its input, not as arguments: the ended list only grows, and an argument has a size limit.
-qsplit() {
-  local bad gone
-  bad=$(jq -r .record "$QUARANTINE" | jq -Rrn -f "$CODE/jq/check.jq" | cut -f1 | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)') \
-    && gone=$({ stdb ask lines retried && { [ ! -e "$ENDED" ] || cat -- "$ENDED"; }; } | jq -Rnc '[inputs | fromjson? | .card? | strings | {key: ., value: true}] | from_entries') \
-    && { printf '%s\n%s\n' "$bad" "$gone" && cat -- "$QUARANTINE"; } | jq -nr 'input as $bad | input as $gone | [inputs] | to_entries[]
-      | (if (.key + 1) | IN($bad[]) then "keep" elif $gone[.value.record | fromjson | .card] then "moved" else "back" end) + "\t" + (.value | tojson)'
 }
 # The stderr lines of a split (qsplit()): each record put back, and once each one kept for its card's move (split again
 # at each read): its line's cksum then goes in $QUARANTINE.said, under that file's lock; to /dev/null, not. To fd SNAPSAY (snapkeep) when set.
@@ -114,22 +106,27 @@ qsay() { # <split>
     while IFS=$'\t' read -r w e m; do
       [ "$w" != moved ] || [ "$f" = /dev/null ] || { k=$(printf '%s\n' "$e" | cksum) && [[ $'\n'$said$'\n' != *$'\n'$k$'\n'* ]] || continue; printf '%s\n' "$k" >&7; said+=$'\n'$k; }
       printf '%s\n' "$m" >&"${SNAPSAY:-2}"
-    done < <(jq -Rr --arg s "$STATE" --arg q "$QUARANTINE" 'split("\t") | select(.[0] | IN("back", "moved")) | (.[1] | fromjson | .record | fromjson | .card) as $c
-      | .[0] + "\t" + .[1] + "\t" + if .[0] == "back" then "conveyor: a set-aside record of card \($c) passes the record check now; it is back in \($s)"
-        else "conveyor: a set-aside record of card \($c) passes the record check now, but the card'"'"'s lines have left \($s) (retry or the archive run moved them); it stays in \($q)" end' <<<"$1"); } 7>> "$f"
+    done < <(jq -Rr --arg s "$STATE" --arg q "$QUARANTINE" --arg r "$RETRIED" --arg a "$ARCHIVE" 'split("\t") | select(.[0] | IN("keep", null) | not)
+      | (.[1] | fromjson | .record | fromjson | .card) as $c | "conveyor: a set-aside record of card \($c) passes the record check now" as $p
+      | .[0] + "\t" + .[1] + "\t" + if .[0] == "back" then "\($p); it is back in \($s)" elif .[0] == "retried" then "\($p); it is back with the card'"'"'s lines in \($r)"
+        elif .[0] == "moved" then "\($p), but the card'"'"'s lines have left \($s) and no file of \($a) holds them; it stays in \($q)" else "\($p); it is back with the card'"'"'s lines in \($a)/\(.[0]).jsonl.gz" end' <<<"$1"); } 7>> "$f"
 }
 # Under the records' lock: qsplit() again, on what is set aside and moved now, then the records rewritten with the
-# records to put back at their time place, and $QUARANTINE with those that stay (removed when none does, with
-# $QUARANTINE.said; else that file keeps only the lines of the entries that stay). Its files are in a folder of its own
+# records to put back at their time place, those of a moved card in the retried file before its card's first later
+# line, or in its archive file the same way and in the ended list (qarchput(), under the lock a snapshot's copy
+# takes), and $QUARANTINE with those
+# that stay (removed when none does, with $QUARANTINE.said; else that file keeps only the lines of the entries that stay). Its files are in a folder of its own
 # beside the records ($STATE.qput.<random>), so no other check can change or remove them.
 qputback() {
-  local s t
+  local s t f
   s=$(qsplit) || { echo "conveyor: cannot read $QUARANTINE, the retried file or the ended list to test the set-aside records again; nothing put back" >&2; return 1; }
-  [[ $s == back* || $s == *$'\n'back* ]] || { qsay "$s"; return 0; }
+  [[ $'\n'$s =~ $'\n'(back|retried|cards-) ]] || { qsay "$s"; return 0; }
   t=$(mktemp -d "$STATE.qput.XXXXXX") || { echo "conveyor: cannot make a folder beside $STATE to put the set-aside records back; nothing put back" >&2; return 1; }
-  awk -F'\t' -v back="$t/back" -v keep="$t/keep" '$1 == "back" { print $2 > back; next } { print $2 > keep }' <<<"$s" \
+  awk -F'\t' -v t="$t" '$1 ~ /^(back|retried|cards-[0-9]+-[0-9]+)$/ { print $2 > (t "/" $1); next } { print $2 > (t "/keep") }' <<<"$s" \
     && ( flock 5 || exit 1
-      stdb ask -o "$t/all" lines cards && timeplace "$t/back" < "$t/all" > "$t/rest" && stdb rewrite cards < "$t/rest" || exit 1
+      [ ! -e "$t/back" ] || { stdb ask -o "$t/all" lines cards && timeplace "$t/back" < "$t/all" > "$t/rest" && stdb rewrite cards < "$t/rest"; } || exit 1
+      [ ! -e "$t/retried" ] || { stdb ask -o "$t/rall" lines retried && timeplace "$t/retried" card < "$t/rall" > "$t/rrest" && stdb rewrite retried < "$t/rrest"; } || exit 1
+      for f in "$t"/cards-*; do [ ! -e "$f" ] || qarchput "$f" || exit 1; done
       if [ ! -s "$t/keep" ]; then rm -f "$QUARANTINE" "$QUARANTINE.said"
       elif [ -s "$QUARANTINE.said" ]; then
         { flock 7 && while IFS= read -r e; do printf '%s\n' "$e" | cksum; done < "$t/keep" | { grep -xFf - "$QUARANTINE.said" || [ $? = 1 ]; } > "$t/said" \
@@ -138,15 +135,6 @@ qputback() {
     ) 5>>"$STATE.checked.lock" \
     || { echo "conveyor: the set-aside records could not be put back; what the card records held is in $t/all" >&2; return 1; }
   qsay "$s"; rm -rf -- "$t"
-}
-# The card records on stdin, with each entry's record of the file named put before the first record whose time is
-# later than its own; a line with no time, or that is not JSON, keeps its place.
-timeplace() { # <file of $QUARANTINE entries>
-  jq -nRr --slurpfile b "$1" 'def t: [try (fromjson | .time | strings) catch empty] | first;
-    foreach ((inputs | {l: .}), {end: true}) as $x ({p: ($b | map({r: .record, t: (.record | t)}) | sort_by(.t)), o: []};
-      if $x.end then .o = [.p[].r] | .p = []
-      else ($x.l | t) as $t | if $t == null then .o = [$x.l] else .o = [(.p[] | select(.t < $t) | .r), $x.l] | .p |= map(select(.t >= $t)) end end;
-      .o[])'
 }
 # 3: a whole line the check refuses as bad; 4: none, but what it passed holds lines refused only for a name the check
 # does not know (check()).
@@ -505,7 +493,7 @@ HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, f
 # as it reads them again for each blocked card.
 # shellcheck disable=SC2034 # REVIEWBLOCK is read by needsretry() and needsask() in lib/needsask.sh
 REVIEWBLOCK='\Athe fix for \[P[0-3]\][\s\S]* did not hold after [0-9]+ rounds?( \[[\s\S]*\])?\z'
-. "$HERE/lib/standing.sh" && . "$HERE/lib/aliveshut.sh" || return 1 # aliveshut(): health()'s alive.shut
+. "$HERE/lib/standing.sh" && . "$HERE/lib/aliveshut.sh" && . "$HERE/lib/qsplit.sh" || return 1 # aliveshut(): health()'s alive.shut; qsplit(): putback()'s
 REVIEWAGAIN="$HELDIN"'def retrylines($old): [.[], $old[] | select(.step | IN("blocked", "landed", "pushed"))];
   def reviewretried($n; $l): ([$l[] | select(.issue == $n and (.step | IN("landed", "pushed"))) | .time] | max // "") as $land
   | [$l[] | select(.issue == $n and .step == "blocked" and (.retriedAt | type) == "string" and .retriedAt > $land)] as $r

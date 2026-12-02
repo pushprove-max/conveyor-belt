@@ -52,23 +52,70 @@ t_recloop() {
 # and `cards` answered from the copy it took before the put-back, so it left out the record it had just put back.
 # Bug (#1791, review 2): the cards whose lines left went to jq as one argument, so once the ended list's map passed
 # the kernel's limit for one argument (128 KiB on Linux), jq could not start and nothing was put back.
+# Bug (#2614): a record the check accepts now, of a card whose lines `retry` had moved to the retried file, stayed set
+# aside for good, its step gone from the history; it now joins its card's lines in the retried file. Bug (#2614,
+# review): it went to the end of that file, after a later line of its card, and the rows (rows.jq, which read each
+# card's lines in the file's order) gave that step a negative time; it goes before its card's first later line, not
+# before a later line of another card that comes before its card's earlier one (c0-6 here).
+# The record put back to the card records is a review line with proofLines: the check before #1749 refused that form,
+# as it did not know the field (its jq/check.jq, run on this line, names proofLines), and this check accepts it.
 qrec() { echo "{\"card\":\"c0-$1\",\"issue\":$1,\"step\":\"picked\",\"time\":\"2026-11-01T0$1:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"\",\"reason\":\"\"${2:-}}"; }
 t_recputback() {
-  local out err r5
+  local out err r2 r5
   setup '[]'
   printf '%s\n' "$(qrec 1)" '{"card":"c","issue":7,"step":"landed"}' "$(qrec 3)" > "$ST/cards.jsonl"
-  r5=$(qrec 5); echo "${r5/picked/blocked}" > "$ST/retried.jsonl"
+  r5=$(qrec 5); printf '%s\n' "$(qrec 6)" "${r5/T05/T04}" "$(sed 's/T05/T07/; s/picked/blocked/' <<<"$r5")" > "$ST/retried.jsonl"
   mkdir -p "$ST/archive" && awk 'BEGIN { for (i = 0; i < 4000; i++) printf "{\"card\":\"c20261101T000000-conveyor-belt-%d\",\"issue\":%d,\"step\":\"landed\"}\n", i, i }' > "$ST/archive/ended.jsonl"
-  jq -cn --arg ok "$(qrec 2)" --arg bad "$(qrec 4 ',"later":1')" --arg gone "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $ok},
+  r2=$(qrec 2 ',"counts":{"P0":0,"P1":1,"P2":0,"P3":0},"visible":"no","proofLines":{"differs":1,"match":1,"none":0}'); r2=${r2/picked/review}
+  jq -cn --arg ok "$r2" --arg bad "$(qrec 4 ',"later":1')" --arg gone "${r5/picked/deps}" '{line: 2, field: "proofLines", time: "2026-11-02T00:00:00Z", record: $ok},
     {line: 3, field: "later", time: "2026-11-02T00:00:00Z", record: $bad}, {line: 5, field: "rerun", time: "2026-11-02T00:00:00Z", record: $gone}' > "$ST/quarantined.jsonl"
   out=$(loop cards 2> "$STUB/cards.err") || fail "cards failed with a set-aside record the check accepts: $(cat "$STUB/cards.err")"; err=$(cat "$STUB/cards.err")
   jq -e '.cards | any(.card == "c0-2")' <<<"$out" > /dev/null || fail "cards left out the record its own check put back: $out"
   [ "$(jq -r .card "$ST/cards.jsonl" | tr '\n' ' ')" = 'c0-1 c0-2 c0-3 ' ] || fail "the accepted record is not back in the records at its time place: $(cat "$ST/cards.jsonl")"
   grep -qF 'a set-aside record of card c0-2 passes the record check now' <<<"$err" || fail "the check did not name the record it put back: $err"
-  grep -qF "card c0-5 passes the record check now, but the card's lines have left" <<<"$err" || fail "the check did not name the record it kept for its card's move: $err"
-  [ "$(jq -sc 'map(.record | fromjson | .card)' "$ST/quarantined.jsonl")" = '["c0-4","c0-5","c"]' ] \
-    || fail "the quarantine does not hold the refused record, the moved card's record and the line with no time: $(cat "$ST/quarantined.jsonl")"
-  loop health 2> /dev/null | jq -e '.quarantined | map(.line) == [3, 5, 2]' > /dev/null || fail "health does not name only the records still set aside: $(loop health 2>&1)"
+  grep -qF "a set-aside record of card c0-5 passes the record check now; it is back with the card's lines in $ST/retried.jsonl" <<<"$err" \
+    || fail "the check did not name the record it put back in the retried file: $err"
+  [ "$(jq -c '[.card, .step]' "$ST/retried.jsonl" | tr '\n' ' ')" = '["c0-6","picked"] ["c0-5","picked"] ["c0-5","deps"] ["c0-5","blocked"] ' ] \
+    || fail "the moved card's accepted record (c0-5 deps, 05:00) is not in the retried file before its card's later line (blocked, 07:00): $(cat "$ST/retried.jsonl")"
+  [ "$(jq -sc 'map(.record | fromjson | .card)' "$ST/quarantined.jsonl")" = '["c0-4","c"]' ] \
+    || fail "the quarantine does not hold only the refused record and the line with no time: $(cat "$ST/quarantined.jsonl")"
+  loop health 2> /dev/null | jq -e '.quarantined | map(.line) == [3, 2]' > /dev/null || fail "health does not name only the records still set aside: $(loop health 2>&1)"
+}
+
+# Bug (#2614): a record the check accepts now, of a card whose lines the archive run had moved to the archive, stayed
+# set aside for good. It now joins its card's lines in the archive file that holds them (the newer
+# file holds a line that names the card only inside another card's line, so it is not that file). A card that the
+# ended list names but no archive file holds stays set aside, and is named. Bug (#2614, review): the ended list, which
+# the Tests page and `history test` read for an archived card (testlines()), had no line of a test line put back, so
+# its run stayed out of the test history; it gets the archive run's form of it, before its card's later landed line.
+# Bug (#2614, review 2): it went to the end of the archive file, after its card's later landed line, and the rows gave
+# that test step a negative time; it goes before that line. The file is written whole then, so a snapshot that noted
+# its size before (archrecs() with the keys) reads it whole, not a cut gzip stream.
+t_recputbackarch() {
+  local a r6 t6
+  setup '[]'; a=$ST/archive
+  qrec 1 > "$ST/cards.jsonl"; r6=$(qrec 6); t6=$(qrec 6 ',"sec":3,"times":{"a.test.sh":3}' | sed 's/"picked"/"test"/; s/"ok"/"pass"/')
+  mkdir -p "$a" && printf '%s\n' "$(sed 's/T06/T08/; s/picked/landed/' <<<"$r6")" "$(qrec 7 | sed 's/picked/landed/')" > "$a/ended.jsonl"
+  printf '%s\n' "$(qrec 3)" "$r6" "$(sed 's/T06/T08/; s/picked/landed/' <<<"$r6")" | gzip -c > "$a/cards-2026-10.jsonl.gz"
+  qrec 8 ",\"was\":{\"card\":\"c0-6\",\"step\":\"picked\"}" | gzip -c > "$a/cards-2026-11.jsonl.gz"
+  jq -cn --arg r "$t6" --arg s "$(qrec 7)" '{line: 2, field: "times", time: "2026-11-02T00:00:00Z", record: $r},
+    {line: 3, field: "cardKind", time: "2026-11-02T00:00:00Z", record: $s}' > "$ST/quarantined.jsonl"
+  fx_in 'for f in "$ARCHIVE"/cards-*.jsonl.gz; do p_filekey "$f"; done > "$T/$CASE/keys" && putback && testlines | jq -sc "[.[] | select(.times != null) | .card]" \
+    && archrecs "$T/$CASE/keys" | jq -sc "map(.step)"'
+  [ "$RC" = 0 ] || fail "putback failed with an archived card's record set aside: $(cat "$T/$CASE/run.out")"
+  [ "$(gzip -dc "$a/cards-2026-10.jsonl.gz" | jq -c '[.card, .step]' | tr '\n' ' ')" = '["c0-3","picked"] ["c0-6","picked"] ["c0-6","test"] ["c0-6","landed"] ' ] \
+    || fail "the archived card's accepted record (test, 06:00) is not in the archive file that holds its lines before its card's later landed line (08:00): $(gzip -dc "$a/cards-2026-10.jsonl.gz")"
+  grep -qxF '["picked","picked","test","landed","picked"]' "$T/$CASE/run.out" \
+    || fail "archrecs, with the archive files' keys noted before the put-back rewrote one, did not read that file whole: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c '[.card, .step, .times]' "$a/ended.jsonl" | tr '\n' ' ')" = '["c0-6","test",{"a.test.sh":3}] ["c0-6","landed",null] ["c0-7","landed",null] ' ] \
+    || fail "the ended list has no line of the archived card's test line put back, before its card's later landed line: $(cat "$a/ended.jsonl")"
+  grep -qx '\["c0-6"\]' "$T/$CASE/run.out" || fail "testlines (the Tests page's history) left out the archived card's test run put back: $(cat "$T/$CASE/run.out")"
+  [ "$(gzip -dc "$a/cards-2026-11.jsonl.gz" | wc -l)" = 1 ] || fail "the record went to an archive file that holds no line of its card: $(gzip -dc "$a/cards-2026-11.jsonl.gz")"
+  [ "$(jq -sc 'map(.record | fromjson | .card)' "$ST/quarantined.jsonl")" = '["c0-7"]' ] \
+    || fail "the quarantine does not hold only the record whose card no archive file holds: $(cat "$ST/quarantined.jsonl")"
+  grep -qF "card c0-6 passes the record check now; it is back with the card's lines in $a/cards-2026-10.jsonl.gz" "$T/$CASE/run.out" \
+    && grep -qF "card c0-7 passes the record check now, but the card's lines have left" "$T/$CASE/run.out" \
+    || fail "putback did not name the record it put back in the archive, or the one it kept: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (#1791, review 2): the snapshot put the record back after snapcopy() had read the pushes, so a push line put back
@@ -86,12 +133,14 @@ t_recputbacksnap() {
 
 # Bug (#2558): a set-aside record whose card's lines had left the records stays in $QUARANTINE, and each read of the
 # records said its note again: one `retry` printed it 9 times, and every later command again. It is said once in all,
-# and the entry stays set aside; a second such entry set aside later is said once too, and the first not again.
+# and the entry stays set aside; a second such entry set aside later is said once too, and the first not again. The
+# cases of the note set the record's card in the ended list, with no archive file that holds its lines: the one case
+# where such a record stays set aside (#2614).
 t_recmovedonce() {
   local r5 r6 n
   setup '[]'
   qrec 1 > "$ST/cards.jsonl"
-  r5=$(qrec 5); r6=$(qrec 6); printf '%s\n' "${r5/picked/blocked}" "${r6/picked/blocked}" > "$ST/retried.jsonl"
+  r5=$(qrec 5); r6=$(qrec 6); mkdir -p "$ST/archive" && printf '%s\n' "${r5/picked/blocked}" "${r6/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
   # Bug (#2558, review): a check whose stderr is /dev/null (the background snapshot's writer) marked the note said, and
   # no reader ever saw it. The engine itself, not the Zygote's fork, so its stderr is the /dev/null given here.
@@ -120,7 +169,7 @@ t_recmovedsnapquiet() {
   local r5 n
   setup '[]'
   qrec 1 > "$ST/cards.jsonl"
-  r5=$(qrec 5); printf '%s\n' "${r5/picked/blocked}" > "$ST/retried.jsonl"
+  r5=$(qrec 5); mkdir -p "$ST/archive" && printf '%s\n' "${r5/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" snapshot --fresh > /dev/null 2>&1 || fail "a snapshot build with no stderr failed"
   [ ! -s "$ST/quarantined.jsonl.said" ] || fail "a snapshot build with stderr /dev/null marked the moved record's note said: $(cat "$ST/quarantined.jsonl.said")"
@@ -135,7 +184,7 @@ t_recmovedsnapquiet() {
 t_recsaidprune() {
   local r2 r5
   setup '[]'
-  qrec 1 > "$ST/cards.jsonl"; r2=$(qrec 2); r5=$(qrec 5); echo "${r5/picked/blocked}" > "$ST/retried.jsonl"
+  qrec 1 > "$ST/cards.jsonl"; r2=$(qrec 2); r5=$(qrec 5); mkdir -p "$ST/archive" && echo "${r5/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
   loop cards > /dev/null 2> "$T/$CASE/1.err" || fail "cards failed with a moved record set aside: $(cat "$T/$CASE/1.err")"
   grep -qF 'card c0-5 ' "$T/$CASE/1.err" || fail "the first read did not say the moved record's note: $(cat "$T/$CASE/1.err")"
@@ -146,7 +195,7 @@ t_recsaidprune() {
     || fail "the put-back did not name the record put back, or said the note of the record that stays again: $(cat "$T/$CASE/2.err")"
   [ "$(wc -l < "$ST/quarantined.jsonl.said")" = 1 ] && ! grep -q stale "$ST/quarantined.jsonl.said" \
     || fail "the put-back kept a said line of an entry that left the quarantine: $(cat "$ST/quarantined.jsonl.said")"
-  : > "$ST/retried.jsonl"
+  rm -f "$ST/archive/ended.jsonl"
   loop cards > /dev/null 2>&1 || fail "cards failed with the moved record now back"
   [ ! -e "$ST/quarantined.jsonl" ] && [ ! -e "$ST/quarantined.jsonl.said" ] || fail "the put-back of the last entry left \$QUARANTINE or its said file: $(ls "$ST")"
 }
@@ -159,7 +208,7 @@ t_recsaidprune() {
 t_recmovedrace() {
   local d=$T/$CASE r5 n
   setup '[]'
-  qrec 1 > "$ST/cards.jsonl"; r5=$(qrec 5); echo "${r5/picked/blocked}" > "$ST/retried.jsonl"
+  qrec 1 > "$ST/cards.jsonl"; r5=$(qrec 5); mkdir -p "$ST/archive" && echo "${r5/picked/blocked}" > "$ST/archive/ended.jsonl"
   jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
   mkdir -p "$d/bin" && mkfifo "$d/go" || fail "the test's wrappers"
   printf '#!/usr/bin/env bash\n[ $# = 0 ] && [ -n "${HOLD:-}" ] && [ ! -e "$HOLD" ] || exec %q "$@"\nt=$(mktemp) && cat > "$t" || exit 1\n%s\n%q < "$t"; rc=$?; rm -f "$t"; exit $rc\n' \
@@ -245,6 +294,76 @@ t_recputbacklock() {
   [ "$(cat "$d/check.rc")" = 0 ] || fail "the check failed (exit $(cat "$d/check.rc")): $(cat "$d/check.out")"
   [ "$(jq -r .card "$ST/cards.jsonl" | tr '\n' ' ')" = 'c0-1 c0-2 c0-3 c0-4 ' ] || fail "the records do not hold both records put back, at their time place: $(cat "$ST/cards.jsonl")"
   [ ! -e "$ST/quarantined.jsonl" ] || fail "the quarantine file is left with nothing set aside: $(cat "$ST/quarantined.jsonl")"
+}
+
+# Bug (#2614, review): the cards' lines can move while the put-back waits for the records' lock (`retry` to the retried
+# file, the archive run to the archive), and a put-back that used its split from before the lock wrote their records
+# back into the card records, so those cards looked open again. What must stay true: each record goes to where its
+# card's lines are once the lock is taken. The other writers: the real movers, the archive run (archiverun(), its
+# archwrite() under the records' lock) and moveout() (lib/issues.sh: a stopped card back in the queue, turnended(),
+# lib/run.sh, with the same arguments; `retry` puts the set-aside records back itself before it moves), held after the
+# archive run took the lock and before either moved a line; they move once the put-back has made its first split and
+# waits for the lock. Real processes, as only two processes at once show what the waiting one reads.
+# qmoved: the records of c0-5 (blocked, for moveout()) and c0-6 (closed, for the archive run), a set-aside record of
+# each, and the movers started; with the lock taken, $T/$CASE/held is made, and they move once $T/$CASE/go is there.
+qmoved() {
+  local r5 r6
+  export CONVEYOR_STDB_DIRECT=1 # the movers read state.db on disk, as the waiting put-back does
+  setup '[]'
+  r5=$(qrec 5); r6=$(qrec 6)
+  printf '%s\n' "${r5/T05/T04}" "$(sed 's/T05/T07/; s/picked/blocked/' <<<"$r5")" "${r6/T06/T04}" "$(sed 's/T06/T07/; s/picked/closed/' <<<"$r6")" > "$ST/cards.jsonl"
+  jq -cn --arg a "${r5/picked/deps}" --arg b "${r6/picked/deps}" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $a},
+    {line: 3, field: "rerun", time: "2026-11-02T00:00:00Z", record: $b}' > "$ST/quarantined.jsonl"
+  ( fx_load 'ARCHIVE_DAYS=0; eval "real_$(declare -f archwrite)"
+      archwrite() { : > "$T/$CASE/held"; wait_until "[ -e \"$T/$CASE/go\" ]" && real_archwrite "$@" && moveout ".card == \$c" --arg c c0-5; }; archiverun' ) > "$T/$CASE/movers.out" 2>&1 &
+  wait_until "[ -e '$T/$CASE/held' ]" || fail "the archive run never took the records' lock: $(cat "$T/$CASE/movers.out")"
+}
+# Each record is where its card's lines went (c0-6 before its later closed line), put there by the waiting put-back
+# (its output, <file>, names both), none in the card records, and none set aside.
+qmovedok() { # <file>
+  grep -qF "card c0-5 passes the record check now; it is back with the card's lines in $ST/retried.jsonl" "$1" \
+    && grep -qF "card c0-6 passes the record check now; it is back with the card's lines in $ST/archive/cards-2026-11.jsonl.gz" "$1" \
+    || fail "the waiting put-back did not put back both records where their cards' lines moved: $(cat "$1")"
+  [ ! -s "$ST/cards.jsonl" ] || fail "the put-back wrote records of cards whose lines moved while it waited for the lock into the card records: $(cat "$ST/cards.jsonl")"
+  [ "$(jq -c '[.card, .step]' "$ST/retried.jsonl" | tr '\n' ' ')" = '["c0-5","picked"] ["c0-5","deps"] ["c0-5","blocked"] ' ] \
+    || fail "c0-5's record is not in the retried file, where moveout() moved its lines while the put-back waited: $(cat "$ST/retried.jsonl"); movers: $(cat "$T/$CASE/movers.out")"
+  [ "$(gzip -dc "$ST/archive/cards-2026-11.jsonl.gz" | jq -c '[.card, .step]' | tr '\n' ' ')" = '["c0-6","picked"] ["c0-6","deps"] ["c0-6","closed"] ' ] \
+    || fail "c0-6's record is not in the archive file, where the archive run moved its lines while the put-back waited: $(gzip -dc "$ST/archive/cards-2026-11.jsonl.gz" 2>&1); movers: $(cat "$T/$CASE/movers.out")"
+  [ ! -e "$ST/quarantined.jsonl" ] || fail "records put back are still set aside: $(cat "$ST/quarantined.jsonl")"
+}
+t_recputbackmoved() {
+  local d=$T/$CASE
+  qmoved
+  # The engine itself, not the Zygote's fork (`loop`): only a process under $! shows its flock to flocking.
+  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
+  # The check's flock on the records' lock, under the check, or the check's end.
+  wait_until "[ -s '$d/check.rc' ] || flocking $! 9" || { : > "$d/go"; wait; fail "the check never waited for the records' lock: $(cat "$d/check.out")"; }
+  [ ! -s "$d/check.rc" ] || { : > "$d/go"; wait; fail "the check ended while another process held the records' lock: $(cat "$d/check.out")"; }
+  : > "$d/go"; wait
+  [ "$(cat "$d/check.rc")" = 0 ] || fail "the check failed (exit $(cat "$d/check.rc")): $(cat "$d/check.out")"
+  qmovedok "$d/check.out"
+}
+# The same for the snapshot's put-back (records.putback(), pylib/snapshot/records.py): its waited() makes $d/split,
+# then waits for the lock as it does in the snapshot (it polls, so no flock of it shows to flocking).
+t_recputbackmovedpy() {
+  local d=$T/$CASE
+  qmoved
+  (PYTHONPATH=$SRC python3 -c 'import contextlib, sys, types
+from pylib.snapshot import records
+st, real = sys.argv[1], records.waited
+@contextlib.contextmanager
+def waited(*a, **k):
+    open(sys.argv[2], "w").close()
+    with real(*a, **k) as fd:
+        yield fd
+records.waited = waited
+f = types.SimpleNamespace(state=st + "/cards.jsonl", st=st, locklimit=60, path={"QUARANTINE": st + "/quarantined.jsonl", "RETRIED": st + "/retried.jsonl"}.get)
+sys.exit(0 if records.putback(f, sys.stderr) else 1)' "$ST" "$d/split" > "$d/py.out" 2>&1; echo $? > "$d/py.rc") &
+  wait_until "[ -s '$d/py.rc' ] || [ -e '$d/split' ]" || { : > "$d/go"; wait; fail "the snapshot's put-back never waited for the records' lock: $(cat "$d/py.out")"; }
+  [ ! -s "$d/py.rc" ] || { : > "$d/go"; wait; fail "the snapshot's put-back ended while another process held the records' lock: $(cat "$d/py.out")"; }
+  : > "$d/go"; wait
+  [ "$(cat "$d/py.rc")" = 0 ] || fail "the snapshot's put-back failed (exit $(cat "$d/py.rc")): $(cat "$d/py.out")"
+  qmovedok "$d/py.out"
 }
 
 # A card whose build session fails after changing a file: its blocked line, with its kept patch, the files it changed,

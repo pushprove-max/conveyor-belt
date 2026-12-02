@@ -11,12 +11,14 @@ line summary is written (the shell's $STATE.copy, .rows and the others stay its 
 folder are the shell's, with the names it gives them."""
 import contextlib
 import fcntl
+import gzip
 import json
 import os
 import time
 
 from .. import locks, state, tables
 from ..control import core
+from . import testhist
 from .facts import readjson, readtext
 from .jqv import loads as jload
 from .jqv import todate, unique
@@ -173,26 +175,64 @@ def quarantine(f, err):
 
 
 def qsplit(f):
-    """QUARANTINE's entries, each (back, keep or moved, the entry), as qsplit() reads them."""
+    """QUARANTINE's entries, each (keep, back, retried, cards-YYYY-MM or moved, the entry), as qsplit() reads them
+    (lib/qsplit.sh)."""
     es = []
     for l in (readtext(f.path("QUARANTINE")) or "").split("\n"):
         if l.strip():
             es.append(json.loads(l))
     bad = {n for n, _, _ in _schema().check([e.get("record") for e in es])}
     (ret,) = ask(f.st, [("lines", ["retried"])])
-    gone = set()
-    for l in ret + (readtext(os.path.join(f.st, "archive", "ended.jsonl")) or "").split("\n"):
+    a = os.path.join(f.st, "archive")
+    ret, end = qcards(ret), qcards((readtext(os.path.join(a, "ended.jsonl")) or "").split("\n"))
+    out = []
+    for i, e in enumerate(es, 1):
+        c = json.loads(e["record"]).get("card") if i not in bad else None
+        out.append(("keep" if i in bad else "retried" if c in ret else "moved" if c in end else "back", e))
+    return qarch(a, out)
+
+
+def qcards(lines):
+    """qcards(): the cards of the lines (a line that is not a JSON object with a card is skipped)."""
+    out = set()
+    for l in lines:
         try:
             c = json.loads(l).get("card")
         except (ValueError, AttributeError):
             continue
         if isinstance(c, str):
-            gone.add(c)
-    out = []
-    for i, e in enumerate(es, 1):
-        c = json.loads(e["record"]).get("card") if i not in bad else None
-        out.append(("keep" if i in bad else "moved" if c in gone else "back", e))
+            out.add(c)
     return out
+
+
+def archnames(a):
+    """The names of folder a's archive files (cards-YYYY-MM.jsonl.gz: ARCHIVE, lib/records.sh), oldest month first;
+    none when the folder cannot be read."""
+    try:
+        return sorted(n for n in os.listdir(a) if len(n) == len("cards-0000-00.jsonl.gz") and n.startswith("cards-")
+                      and n.endswith(".jsonl.gz") and n[6:10].isdigit() and n[11:13].isdigit() and n[10] == "-")
+    except OSError:
+        return []
+
+
+def qarch(a, s):
+    """qarch(): the split s with each moved entry's kind made the name, with no .jsonl.gz, of the newest archive file
+    in folder a that holds a line of its card; an entry whose card no archive file holds stays moved."""
+    want = {c for w, e in s if w == "moved" and isinstance(c := json.loads(e["record"]).get("card"), str)}
+    if not want:
+        return s
+    pats, home = ['{"card":' + json.dumps(c, ensure_ascii=False) + "," for c in want], {}
+    for p in (os.path.join(a, n) for n in archnames(a)):
+        with gzip.open(p, "rt", encoding="utf-8", errors="replace") as g:
+            for l in g:
+                if any(x in l for x in pats):
+                    try:
+                        c = json.loads(l).get("card")
+                    except (ValueError, AttributeError):
+                        continue
+                    if isinstance(c, str) and c in want:
+                        home[c] = os.path.basename(p)[:-len(".jsonl.gz")]
+    return [(home.get(json.loads(e["record"]).get("card"), "moved") if w == "moved" else w, e) for w, e in s]
 
 
 def qline(e):
@@ -231,52 +271,65 @@ def qnote(f, what, e, q, said, err):
         with contextlib.suppress(OSError):
             q.write(k + "\n")
             q.flush()
+    p = f"conveyor: a set-aside record of card {c} passes the record check now"
     if what == "back":
-        print(f"conveyor: a set-aside record of card {c} passes the record check now; it is back in {f.state}", file=err)
+        print(f"{p}; it is back in {f.state}", file=err)
+    elif what == "retried":
+        print(f"{p}; it is back with the card's lines in {f.path('RETRIED')}", file=err)
+    elif what == "moved":
+        print(f"{p}, but the card's lines have left {f.state} and no file of {os.path.join(os.path.dirname(f.state), 'archive')} "
+              f"holds them; it stays in {f.path('QUARANTINE')}", file=err)
     else:
-        print(f"conveyor: a set-aside record of card {c} passes the record check now, but the card's lines have left "
-              f"{f.state} (retry or the archive run moved them); it stays in {f.path('QUARANTINE')}", file=err)
+        print(f"{p}; it is back with the card's lines in {os.path.join(os.path.dirname(f.state), 'archive', what)}.jsonl.gz", file=err)
 
 
-def timeplace(lines, back):
-    """The lines with each record of back put before the first line whose time is later than its own."""
-    def t(l):
+def timeplace(lines, back, bycard=False):
+    """timeplace(): the lines with each record of back put before the first line whose time is later than its own;
+    bycard, before the first later line of its own card."""
+    def f(l, k):
         try:
-            v = json.loads(l).get("time")
-            return v if isinstance(v, str) else None
+            v = json.loads(l).get(k)
+            return v if k == "card" or isinstance(v, str) else None
         except (ValueError, AttributeError):
             return None
-    p = sorted(({"r": r, "t": t(r)} for r in back), key=lambda x: (x["t"] is not None, x["t"] or ""))
+    p = sorted(({"r": r, "t": f(r, "time"), "c": f(r, "card")} for r in back), key=lambda x: (x["t"] is not None, x["t"] or ""))
     out = []
     for l in lines:
-        lt = t(l)
+        lt, lc = f(l, "time"), f(l, "card")
         if lt is not None:
-            out += [x["r"] for x in p if x["t"] is None or x["t"] < lt]
-            p = [x for x in p if x["t"] is not None and x["t"] >= lt]
+            here = [(x["t"] is None or x["t"] < lt) and (not bycard or x["c"] == lc) for x in p]
+            out += [x["r"] for x, h in zip(p, here) if h]
+            p = [x for x, h in zip(p, here) if not h]
         out.append(l)
     return out + [x["r"] for x in p]
 
 
 def putback(f, err):
-    """putback(): each set-aside record the check accepts now goes back into the records at its time's place."""
+    """putback(): each set-aside record the check accepts now goes back into the records at its time's place, or, when
+    its card's lines have left them, to the retried file or the archive file that holds them, before its card's first
+    later line there, and from the archive to the ended list (qhome())."""
     try:
         s = qsplit(f)
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, EOFError):
         print(f"conveyor: cannot read {f.path('QUARANTINE')}, the retried file or the ended list to test the set-aside "
               "records again; nothing put back", file=err)
         return True
-    if not any(w == "back" for w, _ in s):
+    if all(w in ("keep", "moved") for w, _ in s):
         qsay(f, s, err)
         return True
     with waited(f.state, f.locklimit), locks.held(f.state + ".checked.lock"):
         s = qsplit(f)
-        if any(w == "back" for w, _ in s):
-            (lines,) = ask(f.st, [("lines", ["cards"])])
-            rest = timeplace(lines, [e["record"] for w, e in s if w == "back"])
-            if rewrite(f.st, "cards", "".join(l + "\n" for l in rest).encode("utf-8")) not in (0, None):
+        if not all(w in ("keep", "moved") for w, _ in s):
+            if any(w == "back" for w, _ in s):
+                (lines,) = ask(f.st, [("lines", ["cards"])])
+                rest = timeplace(lines, [e["record"] for w, e in s if w == "back"])
+                if rewrite(f.st, "cards", "".join(l + "\n" for l in rest).encode("utf-8")) not in (0, None):
+                    print("conveyor: the set-aside records could not be put back", file=err)
+                    return False
+            if not qhome(f, s):
                 print("conveyor: the set-aside records could not be put back", file=err)
                 return False
-            keep = [e for w, e in s if w != "back"]
+            keep = [e for w, e in s if w in ("keep", "moved")]
             sp = f.path("QUARANTINE") + ".said"
             if keep:
                 with open(f.path("QUARANTINE"), "w", encoding="utf-8") as q:
@@ -295,6 +348,56 @@ def putback(f, err):
                     os.unlink(sp)
     qsay(f, s, err)
     return True
+
+
+def qhome(f, s):
+    """The records of the split s whose card's lines have left the card records: in the retried file before the first
+    later line of their card (timeplace()), or in each archive file the same way (qarchput(): written whole beside
+    itself, as one gzip member, and moved over it) and in the ended list (qended()). False when the retried file could
+    not be written."""
+    r = [e["record"] for w, e in s if w == "retried"]
+    if r:
+        (lines,) = ask(f.st, [("lines", ["retried"])])
+        if rewrite(f.st, "retried", "".join(l + "\n" for l in timeplace(lines, r, True)).encode("utf-8")) not in (0, None):
+            return False
+    a = os.path.join(f.st, "archive")
+    for m in sorted({w for w, _ in s if w.startswith("cards-")}):
+        rs = [e["record"] for w, e in s if w == m]
+        p = os.path.join(a, m + ".jsonl.gz")
+        # Its bytes as they are: a line that is not UTF-8 is written back unchanged.
+        with gzip.open(p, "rt", encoding="utf-8", errors="surrogateescape", newline="") as g:
+            lines = [l for l in g.read().split("\n") if l != ""]
+        with open(p + ".qput", "wb") as g:
+            g.write(gzip.compress("".join(x + "\n" for x in timeplace(lines, rs, True)).encode("utf-8", "surrogateescape")))
+        os.replace(p + ".qput", p)
+        qended(a, rs)
+    return True
+
+
+ENDSTEPS = ("picked", "landed", "pushed", "closed", "blocked", "split", "amend")
+
+
+def qended(a, rs):
+    """qended(): the form the archive run keeps in the ended list (ENDSEL, then TESTLINE | ENDTEST: lib/archive.sh) of
+    each record of rs, put in folder a's ended.jsonl before the first later line of its card (timeplace()); the list
+    is written beside itself and moved over it."""
+    add = []
+    for r in rs:
+        try:
+            l = json.loads(r)
+        except ValueError:
+            l = None
+        if isinstance(l, dict) and (l.get("step") in ENDSTEPS or l.get("followups") is not None or l.get("grown") is not None):
+            add.append(qline(l))
+        elif (t := testhist.testline(r)) is not None and t.get("step") in ("test", "bugproof", "review"):
+            add.append(qline(t))
+    if not add:
+        return
+    p = os.path.join(a, "ended.jsonl")
+    lines = [l for l in (readtext(p) or "").split("\n") if l != ""]
+    with open(p + ".qput", "w", encoding="utf-8") as o:
+        o.write("".join(l + "\n" for l in timeplace(lines, add, True)))
+    os.replace(p + ".qput", p)
 
 
 def openedby(i, owners):
@@ -413,7 +516,7 @@ def adopt(f, issues, err):
 class Copy:
     """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), pushes,
     yes ([(card, kept folder)]), samples, declined (the lines), redpush, ended (the ended list's text), archat (the
-    archive files, each (path, size)) and control (the control record's bytes, read before the card records; b"" when
+    archive files, each (path, size, inode)) and control (the control record's bytes, read before the card records; b"" when
     there is none, None when it cannot be read)."""
 
     def __init__(self):
@@ -447,14 +550,10 @@ def copy(f, issues, err):
                    ("lines", ["declined"])])
         arch = os.path.join(f.st, "archive")
         k.archat = []
-        try:
-            names = sorted(n for n in os.listdir(arch) if len(n) == len("cards-0000-00.jsonl.gz") and n.startswith("cards-")
-                           and n.endswith(".jsonl.gz") and n[6:10].isdigit() and n[11:13].isdigit() and n[10] == "-")
-        except OSError:
-            names = []
-        for n in names:
+        for n in archnames(arch):
             p = os.path.join(arch, n)
-            k.archat.append((p, os.path.getsize(p)))
+            st = os.stat(p)
+            k.archat.append((p, st.st_size, st.st_ino))
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
     k.pushes = loads(pushes)
     k.yes = [tuple(l.split("\t", 1)) for l in ys if "\t" in l]

@@ -391,6 +391,74 @@ class OpenCards(unittest.TestCase):
                     self.assertTrue(records.putback(f, err))
             self.assertFalse(os.path.exists(q) or os.path.exists(q + ".said"))
 
+    def test_putback_moved_card_joins_its_lines(self):
+        """Bug caught (#2614): the snapshot's putback() kept for good a record the check accepts whose card's lines had
+        left the card records. It joins them in the retried file, or in the archive file that holds a line of that
+        card (not the newer one that names the card only inside another card's line); a card the ended list names but
+        no archive file holds stays set aside, and is named.
+        Also caught (#2614, review): the record went to the end of the retried file, after a later line of its card
+        (c5's blocked line), so the rows gave its step a negative time; it goes before that line, not before c9's
+        later line, which comes before c5's earlier one. An archived card's test line put back had no line in the ended
+        list, which the Tests page reads (testlines()). The archive files were found by a glob of the state folder's
+        path, so a folder named state[1] found none. (A move while putback() waits for the lock: t_recputbackmovedpy,
+        conveyor/tests/recwriters.test.sh, with the real movers.)
+        Also caught (#2614, review 2): in the archive file too it went to the end, after c6's later landed line, and the
+        rows gave the test step a negative time; it goes before that line. The file is written whole then, so a
+        snapshot that noted its size and inode before (archat) reads it whole (rowsio.archived()), not a cut gzip
+        stream."""
+        import contextlib
+        import gzip
+        import io
+        import types
+
+        rowsio = importlib.import_module("pylib.snapshot.rowsio")
+
+        def rec(c, step="picked", h="05", **x):
+            return json.dumps({"card": c, "issue": 1, "step": step, "time": f"2026-11-01T{h}:00:00Z", "tokens": {"claude": 0, "codex": 0},
+                               "result": "ok", "sha": "", "reason": "", **x}, separators=(",", ":"))
+        with tempfile.TemporaryDirectory() as top:
+            d = os.path.join(top, "state[1]")
+            a, q = os.path.join(d, "archive"), os.path.join(d, "quarantined.jsonl")
+            os.makedirs(a)
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5,
+                                      path={"QUARANTINE": q, "RETRIED": os.path.join(d, "retried.jsonl")}.get)
+            with open(os.path.join(a, "ended.jsonl"), "w", encoding="utf-8") as h:
+                h.write(rec("c7", "landed") + "\n")
+            t6 = rec("c6", "test", result="pass", sec=3, times={"a.test.sh": 3})
+            with open(q, "w", encoding="utf-8") as h:
+                h.write("".join(json.dumps({"line": n, "field": "cardKind", "time": "t", "record": r}) + "\n"
+                                for n, r in ((2, rec("c5", "deps")), (3, t6), (4, rec("c7", "deps")))))
+            files = {"cards": [], "retried": [rec("c9", h="06"), rec("c5", h="04"), rec("c5", "blocked", h="07")]}
+            p10 = os.path.join(a, "cards-2026-10.jsonl.gz")
+            with open(p10, "wb") as g:
+                g.write(gzip.compress((rec("c6", h="04") + "\n" + rec("c6", "landed", h="08") + "\n").encode("utf-8")))
+            with open(os.path.join(a, "cards-2026-11.jsonl.gz"), "wb") as g:
+                g.write(gzip.compress(b'{"card":"c8","was":{"card":"c6","step":"picked"}}\n'))
+            with open(os.path.join(a, "ended.jsonl"), "a", encoding="utf-8") as g:
+                g.write(rec("c6", "landed", h="08") + "\n")
+            st = os.stat(p10)
+            noted = [(p10, st.st_size, st.st_ino)]
+            written, err = [], io.StringIO()
+            with mock.patch.object(records, "ask", side_effect=lambda st, qs: [list(files[x[1][0]]) for x in qs]), \
+                    mock.patch.object(records, "waited", lambda *_: contextlib.nullcontext()), \
+                    mock.patch.object(records, "rewrite", side_effect=lambda st, t, data: written.append((t, data.decode())) or 0):
+                self.assertTrue(records.putback(f, err))
+            self.assertEqual(written, [("retried", "".join(l + "\n" for l in (rec("c9", h="06"), rec("c5", h="04"), rec("c5", "deps"),
+                                                                                rec("c5", "blocked", h="07"))))])
+            with gzip.open(p10, "rt", encoding="utf-8") as g:
+                self.assertEqual(g.read().splitlines(), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
+            self.assertEqual(rowsio.archived(noted), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
+            with open(os.path.join(a, "ended.jsonl"), encoding="utf-8") as h:
+                self.assertEqual([(x["card"], x["step"], x.get("times")) for x in map(json.loads, h)],
+                                 [("c7", "landed", None), ("c6", "test", {"a.test.sh": 3}), ("c6", "landed", None)])
+            with gzip.open(os.path.join(a, "cards-2026-11.jsonl.gz"), "rt", encoding="utf-8") as g:
+                self.assertEqual(len(g.read().splitlines()), 1)
+            with open(q, encoding="utf-8") as h:
+                self.assertEqual([json.loads(json.loads(l)["record"])["card"] for l in h], ["c7"])
+            self.assertIn("card c7 passes the record check now, but the card's lines have left", err.getvalue())
+            self.assertIn(f"card c6 passes the record check now; it is back with the card's lines in {a}/cards-2026-10.jsonl.gz",
+                          err.getvalue())
+
 
 class Machine(unittest.TestCase):
     def test_processes_and_disk(self):

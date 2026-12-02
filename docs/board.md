@@ -588,8 +588,11 @@ is.
   know is not set aside: it shows under **Records of a newer engine**. A line with a step that the check does not
   know and a known field of the wrong type is set aside. Each line is in `quarantined.jsonl` in the state folder. When the record is right
   and the check is wrong, fix `conveyor/jq/check.jq` and `conveyor/pylib/schema.py`, which holds the same rules, and keep the line: the next record check puts it back in the card
-  records, in time order, and the row no longer names it. A line whose card was given back with `retry`, or archived,
-  stays set aside, and the output of a command says so once, not again at each later read. When the writer is wrong, fix the writer, then remove the line from that file.
+  records, in time order, and the row no longer names it. A line whose card was given back with `retry` goes into
+  `retried.jsonl`, in time order with the other lines of its card. A line whose card was archived goes into the
+  `archive/cards-YYYY-MM.jsonl.gz` file that holds the other lines of its card, in time order with them, and a test run in it shows on the
+  Tests page and in `history test`. When no archive file holds them, the
+  line stays set aside, and the output of a command says so once, not again at each later read. When the writer is wrong, fix the writer, then remove the line from that file.
 - **Records of a newer engine** in Health shows how many lines of the card records have a field or a step that this
   engine does not know, and the time of the newest one. A newer copy of the engine wrote them, so they stay in the
   card records, and this engine leaves them out. No action is necessary. The row goes away when you update the engine.

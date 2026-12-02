@@ -197,16 +197,16 @@ olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask
 # history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
 # lib/pitfalls.sh) read allrecs, never a step under the card records' lock; the section of past review findings
 # (willcheck(), lib/willcheck.sh) and a card's excerpts and steps (exdetail(), lib/donewhen.sh) read the months they
-# need alone (archsince()): every other reader reads the live
-# records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
-# under the lock an archive run writes them under (snapcopy(), lib/snapshot.sh), it prints those files to those sizes
-# only: a gzip member appended after the copy holds lines the copy holds too.
+# need alone (archsince()): every other reader reads the live records alone. Given a file of the archive files' keys
+# (p_filekey) as the snapshot's copy took them, under the lock an archive run writes them under (snapcopy(),
+# lib/snapshot.sh), it prints those files to those sizes only (a member appended since holds lines the copy holds),
+# or whole one of another inode than its key's (written whole since, a set-aside record put back in it: qarchput()).
 ARCHIVE=${STATE%/*}/archive
 # shellcheck disable=SC2120 # archrows() in lib/snapshot.sh passes the keys
 archrecs() { # [<the archive files' keys>]
-  local f s
+  local f s i j
   if [ -n "${1:-}" ]; then
-    while read -r s _ _ _ f; do head -c "$s" -- "$f" | gzip -dc || return 1; done < "$1"; return
+    while read -r s _ _ i f; do read -r _ _ _ j _ < <(p_filekey "$f") || j=''; if [ "$j" = "$i" ]; then head -c "$s" -- "$f" | gzip -dc; else gzip -dc -- "$f"; fi || return 1; done < "$1"; return
   fi
   for f in "$ARCHIVE"/cards-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || return 1; done
 }
