@@ -501,6 +501,7 @@ class CardRecord(Shape):
     spent: Annotated[Spent, ALT] = ABSENT
     unread: AStr = ABSENT
     retriedAt: Annotated[str, ALT, date] = ABSENT
+    judgedAt: Annotated[str, ALT, date] = ABSENT
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
     paths: AStrs = ABSENT

@@ -31,9 +31,11 @@ t_tctools() {
   ( tclib "$d"; cd "$d" || exit 1
     # shellcheck disable=SC2034 # TC_TOOLS is read by tc_digest()
     TC_TOOLS=tcnode; mkdir bin && PATH=$d/bin:$PATH || fail "the bin folder"
-    printf '#!/bin/sh\necho v24.1.0\n' > bin/tcnode && chmod +x bin/tcnode || fail "the tcnode of version 24.1.0"
+    # Each tcnode prints its version for `--version` alone, as node prints none with no arguments and an empty stdin.
+    # Bug it catches: tc_digest() dropped `--version`, and a tcnode that prints it for any call still showed the update.
+    printf '#!/bin/sh\n[ "$*" != --version ] || echo v24.1.0\n' > bin/tcnode && chmod +x bin/tcnode || fail "the tcnode of version 24.1.0"
     tc_store r t.sh m 0 && tc_check r t.sh || fail "tc_check r t.sh with tcnode v24.1.0, right after its pass: want a hit, got a miss"
-    printf '#!/bin/sh\necho v24.2.0\n' > bin/tcnode; tc_check r t.sh && fail "tc_check r t.sh after tcnode went from v24.1.0 to v24.2.0: want a miss, got a hit"
+    printf '#!/bin/sh\n[ "$*" != --version ] || echo v24.2.0\n' > bin/tcnode; tc_check r t.sh && fail "tc_check r t.sh after tcnode went from v24.1.0 to v24.2.0: want a miss, got a hit"
     rm bin/tcnode; tc_check r t.sh && fail "tc_check r t.sh with no tcnode on PATH: want a miss, got a hit"
     # shellcheck disable=SC2034 # TC_TOOLS is read by tc_digest()
     TC_TOOLS='no/de'; out=$(tc_digest r t.sh m 2>&1) && fail "tc_digest with TC_TOOLS='no/de' succeeded"

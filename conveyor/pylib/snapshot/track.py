@@ -528,7 +528,8 @@ def records(log, label, after, dec, last, why):
         if st == "start" and ln.get("of") != "rebase":
             continue
         sec = None if st == "picked" else alt(ln.get("sec"), None) if st in ("judge", "warm") else alt(ln.get("took"), None)
-        out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": ln.get("time"), **lextra(ln), **lmore(ln)})
+        at = alt(ln.get("judgedAt"), ln.get("time")) if st == "judge" else ln.get("time")  # a judge's step ends when its call ended
+        out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": at, **lextra(ln), **lmore(ln)})
     if label != "" and after != "wait":
         if after in FAILS:
             x = {k: v for k, v in {"state": "failed", "at": g(last, "time"), "why": why}.items() if v is not None and v != ""}

@@ -106,19 +106,28 @@ cachetests() { # <changes>
 # whose test file ran no line of a source kept the row of that source's blob, and another card's edit of that line,
 # which its own test file ran, kept its pass.
 lineshit() { # <worktree> <rows> [<tree>]
-  local t r rows=$2 off='' ip=()
+  local rows=$2 off=''
   if [ -n "${3:-}" ]; then
-    while IFS=$'\t' read -r t r; do
-      [ "$r" != "$3" ] || continue
-      [[ $r =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
-        && mapfile -t ip < <(awk -F'\t' -v f="$t" '$3 == f { l = $0 } END { n = split(l, a, "\t"); for (i = 3; i <= n; i++) print a[i] }' "$TESTCACHE" 2>/dev/null) \
-        && [ ${#ip[@]} -gt 0 ] && git -C "$1" --literal-pathspecs diff --quiet "$r" "$3" -- "${ip[@]}" 2>/dev/null || off+=$t$'\n'
-    done < <(cut -f1,6 <<<"$2" | LC_ALL=C sort -u)
-    [ -z "$off" ] || { printf '%s' "$off"; rows=$(O=$off awk -F'\t' 'BEGIN { n = split(ENVIRON["O"], x, "\n"); for (i = 1; i <= n; i++) o[x[i]] = 1 } !($1 in o)' <<<"$2"); }
+    off=$(linesoff "$1" "$2" "$3"); [ -z "$off" ] || { printf '%s\n' "$off"; rows=$(rowsless "$2" "$off"); }
   fi
   [ -n "$rows" ] || return 0
   jq -Rrn --rawfile d <(cut -f2,3 <<<"$rows" | lineshunks "$1" "${3:-}") -f "$CODE/jq/ranlines.jq" <<<"$rows" 2>/dev/null || cut -f1 <<<"$rows"
 }
+# Of <rows> ($TESTLINES's), the test files, one a line, whose row has no tree, or a tree other than <tree> that differs
+# from it in the test file or an input of the file's last pass in $TESTCACHE (or that cannot be read, or with no pass
+# there): the row is of another version of the test file or of a helper it reads (lineshit() above; rerunread() gives
+# pylib.testsel $TESTLINES less their rows).
+linesoff() { # <worktree> <rows> <tree>
+  local t r ip=()
+  while IFS=$'\t' read -r t r; do
+    [ -n "$t" ] && [ "$r" != "$3" ] || continue
+    [[ $r =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+      && mapfile -t ip < <(awk -F'\t' -v f="$t" '$3 == f { l = $0 } END { n = split(l, a, "\t"); for (i = 3; i <= n; i++) print a[i] }' "$TESTCACHE" 2>/dev/null) \
+      && [ ${#ip[@]} -gt 0 ] && git -C "$1" --literal-pathspecs diff --quiet "$r" "$3" -- "${ip[@]}" 2>/dev/null || printf '%s\n' "$t"
+  done < <(cut -f1,6 <<<"$2" | LC_ALL=C sort -u)
+}
+# <rows> less those of the test files <files> (one a line) names.
+rowsless() { O=$2 awk -F'\t' 'BEGIN { n = split(ENVIRON["O"], x, "\n"); for (i = 1; i <= n; i++) o[x[i]] = 1 } !($1 in o)' <<<"$1"; } # <rows> <files>
 # ranlines.jq's $d (lineshit(); pylib.testsel's hunks, rerunsince()) of the `<source>\t<blob>` lines on stdin: for each
 # once, a line `K\t<source>\t<blob>`, then the hunks of the staged source against that blob, or `!` when the blob
 # cannot be read or, given <tree>, is not the source in <tree>.
@@ -216,6 +225,11 @@ rerunread() { # <worktree> <tree a> <tree b>
       && c=$(owncases "$1" "$f" "$2" "$3") && oc=$(jq -c --arg f "$f" --arg c "$c" '. + {($f): ($c | split("\n"))}' <<<"$oc")
   done < <(awk -F'\t' '$1 ~ /^M/ { print $2 }' <<<"$rd")
   editedhunks "$1" "$rd" "$2" > "$1.rerun.hunks"
+  # And <worktree>.rerun.lines, $TESTLINES less the rows of another version of a test file or of an input of its pass
+  # than <tree a> (linesoff()): pylib.testsel takes a test file with no row of a source as a reader of it. Bug: it read
+  # each row, so another card's row of a test file whose own version ran another line kept the card's pass.
+  local rows; rows=$(cat "$TESTLINES" 2>/dev/null) || rows=''
+  if [ -n "$rows" ]; then rowsless "$rows" "$(linesoff "$1" "$rows" "$2")" > "$1.rerun.lines"; else : > "$1.rerun.lines"; fi
 }
 # pylib.testsel's hunks (rerunread(), readersin()) of <changes> (`<status>\t<file>` lines) in <worktree>: lineshunks()
 # of each $TESTLINES row of a source the change edits (status M), with [<tree>] as lineshunks() reads it; none when

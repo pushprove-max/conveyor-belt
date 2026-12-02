@@ -7,6 +7,7 @@ the bash forms is conveyor/tests/pyviews.test.sh's."""
 # unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/schema.py
 # unit: conveyor/pylib/rowsview.py
+# unit: conveyor/pylib/snapshot/track.py
 # unit: conveyor/pylib/cardruns.py
 # unit: conveyor/pylib/tests/rpchelp.py
 import contextlib
@@ -25,6 +26,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 views = importlib.import_module("pylib.views")
 daemon = importlib.import_module("pylib.daemon")
+track = importlib.import_module("pylib.snapshot.track")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
 
 
@@ -125,6 +127,21 @@ class Rows(unittest.TestCase):
                          ["fix", 3, 1, "fix", [["build", 60], ["review", 60]], [None, 60, 60, 60]])
         self.assertIn('"tokens":{"claude":2.50,"codex":0}', out)
         self.assertIn('"tokens":{"claude":2.5,"codex":0}', out)
+
+    def test_judge_bar_ends_at_judged_at_in_the_python_snapshot(self):
+        """Bug caught: the Python snapshot (this rows view, then snapshot/track.py) drew a judge whose call ended at :45
+        (judgedAt) and whose line was written at :50, after the declined list's lock, as ending at :50: rowsview.py
+        did not keep judgedAt on the log, or track.py did not read it. A judge line with no judgedAt still ends at its
+        time."""
+        lines = [line("picked", time="2026-11-01T00:00:00Z", title="t"),
+                 line("judge", time="2026-11-01T00:00:50Z", of="review", model="m", sec=25, judgedAt="2026-11-01T00:00:45Z"),
+                 line("review", time="2026-11-01T00:00:50Z", result="NO-GO"),
+                 line("judge", time="2026-11-01T00:00:59Z", of="review", model="m", sec=5),
+                 line("review", time="2026-11-01T00:00:59Z", result="GO")]
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        got = [r["at"] for r in track.track(json.loads(out)[0], None, None)["records"] if r["name"].startswith("judge")]
+        self.assertEqual(got, ["2026-11-01T00:00:45Z", "2026-11-01T00:00:59Z"])
 
     def test_kept_states_give_the_rows_of_the_whole_lines(self):
         """Bug caught: a card's row from its kept state (snaprows(), lib/snapshot.sh) and the lines past it is not

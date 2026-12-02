@@ -283,6 +283,7 @@ def _is(*steps):
 
 LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time", "counts", "created")] + [
     ("sec", _when(_is("pushed", *CALLS), "sec")),
+    ("judgedAt", _when(_is("judge"), "judgedAt")),
     ("pr", _when(_is("pushed"), "pr")),
     ("flaky", _when(_is("pushed"), "flaky")),
     ("failed", lambda x, c: g(x.get("spent"), "step") if _step(x) == "blocked" else None),

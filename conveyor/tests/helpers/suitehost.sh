@@ -28,6 +28,20 @@ boxrule() {
 }
 # The suite's body for these cases: it notes where it ran and the files at once it was told, and names two cases and
 # two files as ended, in its log folder and its output, as a runner does.
+# BOXGOT, put before it, keeps the list of test files the suite was told to run (CONVEYOR_SUITE_FILES, a file of the
+# archive a run sends) in $STUB/full-files. boxrerun <commit> makes the run a rerun of some files: a whole-suite line
+# on <commit> (an ancestor of the run's) whose t/a.test.sh failed, and a changed-tests command that selects none, so
+# the list is t/a.test.sh and the files changed since <commit> (suitereuse(), lib/fulltest.sh). boxgot <files> checks it.
+# shellcheck disable=SC2016 # expanded by the suite's shell
+BOXGOT='cp "$CONVEYOR_SUITE_FILES" "$STUB/full-files" || exit 1; '
+boxrerun() { # <commit>
+  jq -cn --arg s "$(git -C "$R" rev-parse "$1")" '{sha: $s, time: "t1", by: "release-prep", machine: "devbox", files: {"t/a.test.sh": "fail", "t/b.test.sh": "ok"}}' > "$ST/suites.jsonl" \
+    && echo '[ -z "${CONVEYOR_TEST_LIST:-}" ] || : > "$CONVEYOR_TEST_LIST"' > "$STUB/test-cmd" || fail "the earlier suite run could not be seeded"
+}
+# Bug it catches: the archive reached the suite without the list of files to run, so the box ran the whole suite.
+boxgot() { # <the files, one a line>
+  [ "$(cat "$STUB/full-files" 2>&1)" = "$1" ] || fail "the suite on the box was not told the files to run again, $1, from the run's archive: $(cat "$STUB/full-files" 2>&1); $(cat "$T/$CASE/cards/release/run.log" 2>&1)"
+}
 BOXSUITE='pwd > "$STUB/full-pwd"; echo "$CONVEYOR_SUITE_AT_ONCE" > "$STUB/full-atonce"; mkdir -p "$CONVEYOR_TEST_LOG/cases/ok" && touch "$CONVEYOR_TEST_LOG/cases/ok/alpha" "$CONVEYOR_TEST_LOG/cases/ok/beta"; printf "TESTRUN files=2\n-- ok t/a.test.sh\n-- ok t/b.test.sh\n"'
 
 # The stand-in devbox of the cases below: no case reaches a Namespace account. It notes each argument in $STUB/devbox-args, each call in $STUB/devbox-calls,

@@ -685,7 +685,7 @@ lightok() { # <worktree>
 # The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
 # judge seat (judgeseat()). It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the tree of the card's first ruling>]]]
-  local wt=$3 ja before outside readat j why f back fu area light stood=''
+  local wt=$3 ja before outside readat j why f back fu area light stood='' je='' jr
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
     || { healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2; printf '%s\n' "$5"; return 0; }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
@@ -701,7 +701,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! { light=$(judgelight) && lightok "$wt" || light=''
-      j=$(CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); }; then stood=1
+      j=$(CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
   # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
   # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
@@ -780,8 +780,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   # The judge's line keeps the findings of the last fix round it was given (back: fixedbefore()'s lines, with their
   # E<n> ids), which the judge replay (lib/replay.sh) gives its judge in turn: the rounds file is not kept with the records.
   # It keeps the declined lines it was given (before, [] for none) and when it read them (read, before seatwait()): a
-  # decline made or replaced while the judge waited for its CLI is newer than the list it read, and replay leaves it out.
-  jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" '. + {judge: ($j[0] | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} end
+  # decline made or replaced while the judge waited for its CLI is newer than the list it read, and replay leaves it out. And judgedAt (je), when its call ended, before the lists' writes wait for their locks: the Board's judge bar ends there.
+  jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" --arg je "$je" '. + {judge: ($j[0] | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} + (if $je == "" then {} else {judgedAt: $je} end) end
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the

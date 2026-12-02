@@ -81,7 +81,8 @@ t_testcacheinput() {
   cachestep c8 'echo three >> a.txt' || fail "the second card's test step failed: $(cat "$T/$CASE/c8.out" "$T/$CASE/cards/c8.test" 2>&1)"
   [ "$(sed -n 's/^c8 //p' "$STUB/ran" | sort | tr '\n' ' ')" = "a.test.sh b.test.sh " ] \
     || fail "the second card did not run a.test.sh after its input changed: $(cat "$STUB/ran")"
-  ! grep -q 'passed before with the same inputs' "$T/$CASE/cards/c8.testlog/cache" 2>/dev/null \
+  # Bug it catches: the log says `kept from the run at <sha>` (cacheoff()'s wording) of a file that ran.
+  ! grep -q $'^TESTRUN why\t[^\t]*\tkept from the run at ' "$T/$CASE/cards/c8.testlog/cache" 2>/dev/null \
     || fail "the run's log says a file was kept off: $(cat "$T/$CASE/cards/c8.testlog/cache")"
   # #1619: its log says why no pass of a.test.sh is used. Bug it catches: a file whose inputs changed ran with no reason given.
   grep -qxF $'TESTRUN why\ta.test.sh\tits inputs changed since its last pass, so the test runs again' "$T/$CASE/cards/c8.testlog/cache" \

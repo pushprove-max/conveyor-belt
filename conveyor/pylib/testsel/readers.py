@@ -47,7 +47,7 @@ def passes(text: str, name: str) -> dict[str, list[str]]:
 
 def testlines(text: str, name: str) -> dict[tuple[str, str], tuple[str, str, str]]:
     """$TESTLINES: (test file, source) to (blob, lines, gaps). A sixth field, when there is one, is the tree of the
-    run (lineskeep()), which only lineshit() reads, with git."""
+    run (lineskeep()), which only linesoff() reads, with git: rerunsince() gives a copy less the rows it puts off."""
     shape = "`<test file>\\t<source>\\t<blob>\\t<lines>\\t<gaps>[\\t<tree>]`"
     rows = _tsv(text, name, 5, shape, 6)
     for n, line in enumerate(text.split("\n"), 1):

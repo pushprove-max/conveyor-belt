@@ -144,3 +144,37 @@ for n, phases in runs.items():
   [ "$(grep -c '^TESTRUN cases=3$' "$T/$CASE/w.test")" = 2 ] || fail "pytest: the count was not one TESTRUN cases=3 line for each of the two files: $(cat "$T/$CASE/w.test")"
   rpcheck pytest 6 4 2 t/test_a.py test_one
 }
+
+# rpnone <reporter>: the run counted 1 case as it collected and that case ended with no mark, so cases/ is there and
+# empty: testrec() (lib/testrun.sh) reads an empty cases/ as no case ran and shows no total.
+rpnone() {
+  grep -q '^TESTRUN cases=1$' "$T/$CASE/w.test" && [ -d "$T/$CASE/w.testlog/cases" ] && [ -z "$(find "$T/$CASE/w.testlog/cases" -type f)" ] \
+    || fail "$1: a run whose 1 counted case skipped at setup did not count it, make cases/, or left a mark: $(cat "$T/$CASE/w.test"; find "$T/$CASE/w.testlog" 2>&1)"
+  [ ! -e "$T/$CASE/cases" ] || fail "$1 with CONVEYOR_TEST_LOG unset made a cases folder in the run's own folder"
+}
+# Bug it catches: pytest counts at collection, and with no case marked it made no cases/, so the Tests bar kept the
+# collected count of a run whose only selected case was skipped at setup.
+t_reporterpytestnone() {
+  rprun python3 -c '
+import sys, types
+sys.path.insert(0, sys.argv[1])
+import conveyor_pytest as c
+N = types.SimpleNamespace
+n = "t/test_b.py::test_setupskip"
+item = N(nodeid=n, get_closest_marker=lambda name: None)
+c.pytest_collection_finish(N(items=[item], config=N(pluginmanager=N(get_plugin=lambda x: None))))
+c.pytest_runtest_logreport(N(nodeid=n, when="setup", passed=False, failed=False, skipped=True))
+c.pytest_runtest_logfinish(n, None)' "$SRC/tools/reporters"
+  rpnone pytest
+}
+# Bug it catches: Vitest counts at collection, and with no case marked it made no cases/, so the Tests bar kept the
+# collected count of a run whose only selected case was skipped as it ran.
+t_reportervitestnone() {
+  rprun node --input-type=module -e '
+    import { resolve } from "node:path";
+    const { default: R } = await import(process.argv[1]);
+    const r = new R();
+    r.onCollected([{ filepath: resolve("a.test.ts"), tasks: [{ id: "1", name: "one", mode: "run" }] }]);
+    r.onTaskUpdate([["1", { state: "skip" }]]);' "$SRC/tools/reporters/vitest.mjs"
+  rpnone vitest
+}

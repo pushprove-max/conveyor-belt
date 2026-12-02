@@ -490,8 +490,9 @@ so on), at medium effort. The Board's Judge row offers every installed CLI, says
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
 or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or with two decision lines, is accepted. A line that starts with the finding's number but is not a decision, such as `F1 is a real problem`, does not cancel the finding's one decision line. The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
-line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and its result is `ok`,
-or `failed` with `reason`, the text of why. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
+line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and `judgedAt`,
+the time the judge's call ended. Its result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
+judge's bar to end at `judgedAt`, not at the line's `time`. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
 The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
 leave no `judge` line.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
@@ -1013,8 +1014,10 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   (`CONVEYOR_TEST_LOG`) with the lines `TESTRUN files=<n> of=<m>`, `TESTRUN cases=<n> of=<m>` and
   `TESTRUN kept=<n>`; a count no line gives is null.
 - `caseTotal`: how many cases the run counted as it ran them, the sum of the `TESTRUN cases=<n>` lines in its output
-  (each reporter above prints them there). It is absent when there are none or they add up to 0. The card's Tests bar
-  shows it after the run ends.
+  (each reporter above prints them there). When the runner marks the cases that end (a `cases` folder in the log
+  folder), it is the count of the cases in `cases/ok` and `cases/failed`, so a case skipped at setup does not count and a
+  timed-out case counts once. It is absent when there are no such lines, they add up to 0, or the runner marked no case
+  as ended. The card's Tests bar shows it after the run ends.
 - `ended`: `passed`, `failed` (a case failed), `killed` (by a signal), `timed out`, or `nothing selected` (it passed
   having selected no test file).
 - `why`: why each file ran, `{"<file>": [reasons]}`, on a first run and a run again alike, when the runner says (below).

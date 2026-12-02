@@ -25,7 +25,7 @@ def diagok: type == "object" and (keys - ["cli", "compactions", "serviceTier", "
     elif .key == "toolsExtra" then .value | type == "object" and all(.[]; type == "number") else .value | type == "number" end);
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
-  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
+  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "judgedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
   "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
@@ -86,6 +86,8 @@ def ok: . as $r | (keys - known) == need
         # reused: a test line's says it reused a pass (true); a review line's is the time of the review it reuses.
         and (if .step == "test" then (.reused // false | type == "boolean") else (.reused // "2000-01-01T00:00:00Z" | fromdate | type == "number") end)
         and (.retriedAt // "2000-01-01T00:00:00Z" | fromdate | type == "number")
+        # judgedAt: when a judge's call ended (judged(), lib/review.sh), on its judge line.
+        and (.judgedAt // "2000-01-01T00:00:00Z" | fromdate | type == "number")
         # speedcheck: the version of the speed check that blocked the card; retriedWhy: why the loop retried it itself;
         # retriedBy: who gave it back (retry(), lib/issues.sh).
         and (.speedcheck // 0 | type == "number") and (.retriedWhy // "" | type == "string") and (.retriedBy // "" | type == "string")
@@ -355,7 +357,7 @@ def typed:
   and ((has("bookSec") | not) or (.bookSec | type == "number" and . >= 0))
   and ((has("willcheckLockSec") | not) or (.willcheckLockSec | type == "number" and . >= 0))
   and ((has("willcheckSec") | not) or (.willcheckSec | type == "number" and . >= 0))
-  and (.retriedAt | alt(date)) and (.reused | alt(type == "boolean" or date))
+  and (.retriedAt | alt(date)) and (.judgedAt | alt(date)) and (.reused | alt(type == "boolean" or date))
   and (.refused | alt(type == "string" and startswith("refused full run: "))) and (.lane | alt(type == "number" and . >= 1 and . == floor))
   and (.counts | alt(type == "object" and keys == ["P0", "P1", "P2", "P3"] and all(type == "number")))
   and (.tests | alt(type == "object" and all(. == null or type == "number")))

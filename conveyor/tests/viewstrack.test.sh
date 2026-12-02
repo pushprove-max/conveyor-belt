@@ -339,6 +339,22 @@ t_trackjudge() {
     || fail "the review's record has not the 30 seconds since the build with the judge's line before it, or the failed judge is not drawn failed with its reason and its own 25 seconds: $out"
 }
 
+# A judge whose call ended at :45 (judgedAt, judged()), its line written at :50 once the declined list's lock was free.
+# Bug caught: the judge's record ended at its line's time, so the Board drew its bar 5 seconds late, start and end.
+# A judge line with no judgedAt (an older line) still ends at its time.
+t_trackjudgeat() {
+  local out
+  jq -nc 'def g($s; $t; $x): {card: "c1", issue: 7, step: $s, time: "2026-11-01T00:00:\($t)Z", result: "ok", tokens: {claude: 0, codex: 0}, reason: ""} + $x;
+    g("picked"; "00"; {}), g("judge"; "50"; {of: "review", model: "m", sec: 25, judgedAt: "2026-11-01T00:00:45Z"}), g("review"; "50"; {result: "NO-GO"}),
+    g("judge"; "59"; {of: "review", model: "m", sec: 5}), g("review"; "59"; {result: "GO"})' > "$T/$CASE/rec" \
+    && jq -cs --argjson max 3 --arg nodeps "" --arg yes "" --arg lintyes "" --arg shut "" --arg ownshut "" --arg engshut "" -f "$SRC/jq/rows.jq" "$T/$CASE/rec" > "$T/$CASE/rows" \
+    || fail "the rows of the fixture could not be made"
+  out=$(jq -c "$(<"$SRC/jq/track.jq")"' sort_by(.card)[] | track(null; null) | [.records[] | select(.name | startswith("judge")) | .at]' "$T/$CASE/rows") \
+    || fail "the track of a card with two judge lines could not be drawn: $out"
+  [ "$out" = '["2026-11-01T00:00:45Z","2026-11-01T00:00:59Z"]' ] \
+    || fail "a judge line with judgedAt :45 written at :50, and one with none at :59, are not drawn to end at :45 and :59: $out"
+}
+
 # A judge line is a step of the card's steps, which the Board prices by step and model (dashboard_limit_pricing.py)
 # and the snapshot's metrics timeline lists. Bugs caught: fold() left the judge line out of the steps, so the judge's
 # tokens and cost were in no total; and a judge step taking the review's 30 seconds in place of its own 12.

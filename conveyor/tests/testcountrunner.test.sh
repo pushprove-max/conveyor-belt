@@ -130,7 +130,8 @@ t_caserecnojq() {
   ( export CONVEYOR_TEST_LOG=$d/log CASE_RED=$d/red PATH=$d/bin:$PATH CASE_RUNFILE=$'dir\\one".test.sh'; T=$d/t CASE=$name; run_case ) > "$d/out" 2>&1
   [ ! -e "$d/jqcalls" ] || fail "run_case started jq $(wc -l < "$d/jqcalls") time(s) for case $(printf %q "$name"): $(cat "$d/out")"
   [ "$(wc -l < "$d/log/results/$name")" = 1 ] || fail "the record of case $(printf %q "$name") is not one line: $(cat "$d/log/results/$name")"
-  jq -e --arg c "$name" --arg f $'dir\\one".test.sh' '.case == $c and .file == $f and .result == "fail" and (.sec | type == "number" and . >= 0) and (keys == ["case", "file", "result", "sec"])' \
+  # Slurped (-s), so the line must hold one JSON value. Bug it catches: `null {...}` on one line passed, as jq -e reads the last value only.
+  jq -se --arg c "$name" --arg f $'dir\\one".test.sh' 'length == 1 and (.[0] | type == "object" and .case == $c and .file == $f and .result == "fail" and (.sec | type == "number" and . >= 0) and (keys == ["case", "file", "result", "sec"]))' \
     "$d/log/results/$name" > /dev/null || fail "the record of case $(printf %q "$name") is not valid JSON {file, case, result, sec}: $(cat "$d/log/results/$name")"
   # Its odd data, written by caserec() alone: a name with a newline and a control character, no time, a time that is
   # not a number, a whole one, and the ends ok and timeout; each row <case>|<file>|<end>|<microseconds>|<record>.

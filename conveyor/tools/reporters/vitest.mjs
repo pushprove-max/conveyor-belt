@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // A Vitest reporter that gives a card's test step its case progress (conveyor/README.md, The test step): it prints
-// `TESTRUN cases=<n>` once per test file as the file's cases are collected, and writes one empty file per ended case in
+// `TESTRUN cases=<n>` once per test file as the file's cases are collected (and makes $CONVEYOR_TEST_LOG/cases), and writes one empty file per ended case in
 // $CONVEYOR_TEST_LOG/cases/ok/ or cases/failed/, named by the sha1 of "<test file>\t<case full name>". A skipped or
 // todo case writes no mark, and is not counted. With CONVEYOR_TEST_LOG unset it prints and writes nothing. Given
 // beside Vitest's own reporter: `--reporter=default --reporter=./.conveyor/reporters/vitest.mjs`.
@@ -23,6 +23,8 @@ export default class ConveyorReporter {
   count(file, n) {
     if (this.counted.has(file)) return;
     this.counted.add(file);
+    // cases/ says this run marks its ended cases, so a run whose counted cases all skip at setup shows no total.
+    try { mkdirSync(join(this.log, 'cases'), { recursive: true }); } catch { /* the run goes on */ }
     process.stdout.write(`TESTRUN cases=${n}\n`);
   }
 
