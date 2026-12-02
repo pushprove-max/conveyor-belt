@@ -79,6 +79,9 @@ test('belt3d: each card is in its lane or bay with its number, and the header st
   assert.equal(b3(w).querySelector('.b3-bc[data-issue="24"] .b3-s').textContent, 'waits on #20, queued', 'a waiting card says what it waits on and where that is');
   // The header strip: every state's count is the number of its lanes or bay cards.
   assert.deepEqual(['run', 'blocked', 'queued', 'waiting', 'held', 'landed'].map((k) => count(w, k)), [3, 2, 2, 1, 1, 2]);
+  // Issue 2633: the landed count is of the newest landed cards the snapshot keeps (the Just landed bay), not the day's.
+  // Bug it catches: it read "Landed 20" beside a Landed today of 442, as if it were the day's count.
+  assert.equal(b3(w).querySelector('.b3-k-landed').textContent, 'Just landed2', 'the legend says the count is of the just landed cards');
   assert.equal(count(w, 'run'), lanes(w).filter((l) => !l[1]).length);
   assert.equal(count(w, 'blocked'), lanes(w).filter((l) => l[1]).length);
   BAY_KINDS.forEach((k, j) => assert.equal(count(w, k), f.cards.filter((c) => c.bay === j).length, `${k}: the count is its bay's cards`));

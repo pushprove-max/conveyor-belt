@@ -1040,9 +1040,13 @@ q '.panels.cost.data.cards | .perCard == null and .weekUsd == 14' "a record with
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.landedCount = 21' <<<"$C")" "$C_URL" 0
 run
 q '.panels.landed.data | .count == 22 and (.cards | length) == 2' "the landed part counts every card of the day (1 + 21), not the 2 kept cards"
+# Issue 2633. Bug it catches: with Show at one project, the Landed today panel had no count of that project's own, so it
+# counted its rows (the newest kept) or took every project's count. byRepo gives each record's landedCount.
+q '.panels.landed.data | ([.byRepo[].count] | sort) == [1, 21] and (.byRepo | length) == 2' "the landed part gives each record its own count (1 and 21)"
 answer "$P" "$P_URL" 1794000000 "$(jq -c 'del(.landedCount)' <<<"$C")" "$C_URL" 0
 run
 q '.panels.landed.data | .count == null and (.cards | length) == 2' "a record with no landedCount leaves the landed count unknown, never the other record's alone"
+q '.panels.landed.data | [.byRepo[].count] | sort == [null, 1]' "a record with no landedCount has a null count of its own; the other keeps its 1"
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.queue = {next: null, held: null}' <<<"$C")" "$C_URL" 0
 run
 # Bug: filtered to the project whose issues were listed, the page still had no queue: the part held only the unknown

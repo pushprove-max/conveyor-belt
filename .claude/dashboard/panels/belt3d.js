@@ -33,7 +33,8 @@
   // The step of a belt card's `step`, when its track does not say.
   const AT = { brief: 0, build: 0, review: 1, fix: 2, tests: 3, waiting: 4, landing: 4, push: 5, issue: 5 };
   const KIND = { run: 'Running', blocked: 'Stuck', waiting: 'Waiting on a card', held: 'Held', queued: 'Queued', landed: 'Landed' };
-  const HEAD = { run: 'Running', blocked: 'Stuck', waiting: 'Waiting', held: 'Held', queued: 'Queued', landed: 'Landed' };
+  // landed counts the newest landed cards the snapshot keeps, not the day's count (Landed today): so "Just landed", as its bay.
+  const HEAD = { run: 'Running', blocked: 'Stuck', waiting: 'Waiting', held: 'Held', queued: 'Queued', landed: 'Just landed' };
   const BAYS = [['queued', 'Queued'], ['waiting', 'Waiting on a card'], ['held', 'Held'], ['landed', 'Just landed']];
   const MARK = { done: '✓', now: '▶', skipped: '–', failed: '✕', todo: '' };
   const SIGN = { done: '✓', skipped: '–', failed: '✕' };

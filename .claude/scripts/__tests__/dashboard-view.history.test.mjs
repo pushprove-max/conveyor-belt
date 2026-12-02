@@ -22,7 +22,9 @@ test('Landed, Metrics, Cost and Declined lay in the older entries from the histo
   h.cost.data.cards.perCard.push({ ...old, todayUsd: 9, weekUsd: 9, state: 'landed' });
   h.declined.data.rest.push({ repo: 'sample', id: 'dold00000000a', time: iso(T0 - 9000000), card: 'c1-2', issue: 2, url: `${P}/2`, finding: '[P2] c.txt:1 an older line', by: 'code', why: 'old', built: null, dismissed: { time: iso(T0), by: 'owner' } });
   w.historyBody = { updatedAt: iso(T0), panels: h };
-  deliver(w, full());
+  // The live part counts the day's 3 landings (landedCount) though it keeps only the newest 2 rows; the panel count is that.
+  const live = () => { const d = full(); d.panels.landed.data.count = 3; return d; };
+  deliver(w, live());
   await settle(); await settle();
   assert.equal(w.historyAsks, 1, 'four panels drawn, one ask');
   assert.deepEqual(rows(w, 'landed'), ['Landed one', 'Fixed before', 'Older card'], 'Landed: the older card of the day after the live ones, each once');
@@ -33,7 +35,7 @@ test('Landed, Metrics, Cost and Declined lay in the older entries from the histo
   assert.equal(rows(w, 'cost').length, 5);
   assert.ok(rows(w, 'declined').includes('[P2] c.txt:1 an older line'), `Declined: the older line under every line: ${rows(w, 'declined')}`);
   // A new live part a moment later draws the panels again, with the history it has: no second ask.
-  next(w, full());
+  next(w, live());
   await settle();
   assert.equal(w.historyAsks, 1);
   assert.ok(rows(w, 'landed').includes('Older card'));

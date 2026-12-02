@@ -30,6 +30,7 @@ test('a collapsed panel: 5 panel messages add nothing to its body, its count cha
   const part = clone(data.panels.landed);
   for (let i = 1; i <= 5; i += 1) {
     part.data.cards = cards.concat(Array.from({ length: i }, (_, k) => ({ ...clone(cards[0]), card: `c-new-${k}` })));
+    part.data.count = part.data.cards.length;  // the day's count comes with its cards, as the snapshot's landedCount does
     es.emit('panel', { id: 'landed', part: clone(part), updatedAt: iso(T0) });
     tick(w, 1000);
     assert.equal(body.querySelectorAll('*').length, before, `panel message ${i}: no element is added inside the hidden body`);

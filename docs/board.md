@@ -77,12 +77,17 @@ see a thing and act on it there. Rules holds each thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
-line. **Cost today** and **Needs you** always show. The machine head shows "N of M cards building now".
+line. **Cost today** and **Needs you** always show. The machine head shows "N of M machine slots in use": the slots
+that all projects use, of the machine's limit. A card that lands uses a slot, but **Cards building** does not count it
+against the card cap, so the two figures can differ.
 When the all-projects daily dollar limit is on ([All projects](#all-projects)), the machine head shows "$412.30
 today, every project, of $800.00 all-projects limit", and **Cost today** shows "of $800.00" after its figure. On a
 phone, the folded machine line ends "$412.30 of $800.00 today".
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
-give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it.
+give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it. The
+**Landed today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
+tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
+"cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
 
 When the Board opens, it gets the data of the project that it shows (with every project shown, the project that it
 steers). It gets another project's data when you show that project, the data of all projects when you open the Rules tab, and the Self-heals list when you open the

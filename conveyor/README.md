@@ -3099,7 +3099,8 @@ card's crate on the step it is in. Each lane has the card's number and title at 
 runs one test file, its lane names the file by its short name: hover over the card or click it to see the full path. Stuck cards (blocked, or
 waiting for your yes) are in red lanes below, with the reason. Four bays along the bottom hold the queued issues, those
 waiting on another card (and on which), the held ones and the cards that just landed. The header strip counts each state
-and each step. Hover a card for its full title; click it for its six steps and their times, its review rounds, why it
+and each step. Its **Just landed** count is of the newest landed cards that the snapshot keeps, not of the day: the
+**Landed today** tile gives the count of the day. Hover a card for its full title; click it for its six steps and their times, its review rounds, why it
 is stuck or what it waits on, and its cost. It reads the snapshot's cards and nothing else, and draws only while it is
 in view; with motion off nothing glides and the belts stand still.
 

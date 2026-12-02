@@ -6,7 +6,7 @@
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept, next } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept, next, clone } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -255,4 +255,66 @@ test('the Landed today tile shows the whole day\'s count, not the kept cards', (
   none.panels.landed.data.count = null;
   next(w, none);
   assert.equal(fig(w, 'landed'), '—', 'a part with no count shows a dash');
+});
+
+// Issue 2633: the Cards building tile counts cards against the card cap, a landing card (offCap) not among them; the
+// machine head counts the machine's slots in use, a landing card among them. Bug it catches: both said "cards
+// building" over "of N", so "2 of 3 Cards building" and "3 of 3 cards building now" read as two counts of one thing.
+test('the Cards building tile and the machine head never give two figures for cards building', () => {
+  const w = boot();
+  const data = full();
+  Object.assign(data.panels.machine.data, { cap: 3, used: 3 });
+  data.panels.belt.data.cards.push({ ...data.panels.belt.data.cards[0], card: 'c1-99', issue: 99, step: 'landing', landed: false, offCap: true });
+  deliver(w, data);
+  const machine = w.document.getElementById('machine-head').textContent.replace(/\s+/g, ' ');
+  assert.equal(fig(w, 'belt'), '2 of 3', 'the tile: two cards of the card cap, the landing card not counted');
+  assert.match(machine, /3 of 3 machine slots in use/, `the machine head names its figure as slots: ${machine}`);
+  assert.doesNotMatch(machine, /cards building/i, `only the tile says cards building: ${machine}`);
+  // The phone's folded line names its figure as slots too: "3 of 3 cards" there read as a second count of cards.
+  const folded = w.document.querySelector('#machine-head .machine-fold > span').textContent;
+  assert.match(folded, /· 3 of 3 slots ·/, `the folded machine line says slots: ${folded}`);
+});
+
+// Issue 2633: the Landed today tile shows the snapshot's landedCount, which counts landings: the card that split its
+// issue keeps its row in Landed today but landed nothing. Bug it catches: the panel counted its rows, the split's card
+// too, so for the same data the tile said 398 and the panel 442. The sum is of the same cards: the split card's own
+// cost ($9 here) put under "2 cards" read as the cost of those landings.
+test('the Landed today tile and its panel give one count for the same data, a split card in neither', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  const data = full();
+  const cards = data.panels.landed.data.cards;
+  cards.unshift({ ...cards[1], card: 'c9-91', issue: 91, title: 'Split one', usd: 9, split: { result: 'split', slices: 2, filed: [101, 102], cards: null } });
+  data.panels.landed.data.count = 2;  // landedCount of these rows: the landed card and the already-fixed one
+  deliver(w, data);
+  const p = panel(w, 'landed');
+  assert.ok(p.querySelector('li[data-key="sample/c9-91"]'), 'the split card keeps its row');
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['2', '2', '2 cards, $3.00 at list prices'], 'the tile, the panel count and the panel sum ($2.50 + $0.50), for three rows of which one is a split card');
+  // A part with no count (a record that gave none): the tile is a dash, and the panel counts its landing rows.
+  const none = clone(data);
+  none.panels.landed.data.count = null;
+  next(w, none);
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['—', '2', '2 cards, $3.00 at list prices'], 'no count: the panel counts the 2 landing rows, the split card not among them');
+});
+
+// Issue 2633: the snapshot keeps the newest rows of the day and sends the day's count beside them; the older rows come
+// later from the history. Bug it catches: the panel counted the rows it had read, so before the history came the tile
+// said 21 and the panel 20 (here 9 and 2), and the sum of the newest rows read as the day's. With Show at one project,
+// the panel counts that project's landings (the part's byRepo), not the rows nor every project's.
+test('the Landed today panel gives the day\'s count before the history comes, and a project\'s own under Show', () => {
+  const two = ['sample', 'widgetshop'];
+  const data = full();
+  data.panels.machine.data.repos = two;
+  Object.assign(data.panels.board.data, { repos: two, others: { widgetshop: { ...data.panels.board.data, repo: 'widgetshop' } } });
+  Object.assign(data.panels.landed.data, { count: 9, byRepo: { sample: { count: 4 }, widgetshop: { count: 5 } } });
+  data.panels.landed.data.cards.push({ ...data.panels.landed.data.cards[0], repo: 'widgetshop', card: 'c8-3', issue: 3, title: 'Widget landed' });
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  deliver(w, data);
+  const p = panel(w, 'landed');
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['9', '9', '9 cards, cost not read for every card yet'], 'every project: 3 rows read of the day\'s 9 landings');
+  pickProject(w, 'widgetshop');
+  assert.deepEqual([p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['5', '5 cards, cost not read for every card yet'], 'Show at widgetshop: its 5 landings, 1 row read');
 });
