@@ -193,6 +193,12 @@ HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
 # HEALSHEALTRY: an empty file, touched when a pass failed; the pass does not run again within the hour after its time.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.healtry
+# The pass that closes the open self-heals entries main now fixes, after landings (healsfixed(), lib/healsrejudge.sh):
+# HEALSFIXEDMARK the time of the last landed card record it finished, then the ids of the entries it already asked of
+# the next one, one a line, when a pass could ask only part of them (healsfixedpick()); HEALSFIXEDTRY an empty file touched when
+# a pass failed (no pass within the hour after its time); HEALSFIXEDLOCK its lock, so one pass runs at a time.
+# shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
+HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfheals.fixedtry HEALSFIXEDLOCK=${STATE%/*}/selfheals.fixed.lock
 # The ways a self-heals finding heals, as the judge is told them (JUDGE, lib/review.sh; healsrejudge()).
 # shellcheck disable=SC2034 # read by lib/review.sh and lib/healsrejudge.sh
 HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that

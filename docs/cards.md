@@ -890,6 +890,10 @@ finding on a later card (its Proof aside), or rules it `harm` because its Proof 
 the entry is then of that card, so the next batch card waits for it. An entry that leaves is kept, with the date and the reason
 `expired`. The Self-heals tab shows these entries under "Dropped entries", and the Rules tab sets the days. A finding that the judge sorts to the list again takes its entry back. An entry
 that a shut batch card gave back counts its days from that day, like any other. The docs list has no expiry.
+An entry that a landed card fixes on main leaves the list after that landing, of any effect. After a card lands, the loop
+checks each open entry whose finding names a file that the card changed. An entry stays when main still has the line its
+Proof quotes. Otherwise the judge says whether main still has the problem. A fixed entry shows under "Dropped entries" as
+"fixed on main by" and the id of that card. An entry that a batch card holds is not checked, and the docs list is not checked.
 Nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`

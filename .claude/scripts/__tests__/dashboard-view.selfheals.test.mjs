@@ -535,6 +535,17 @@ test('Self-heals: an entry that is dropped adds its row to the open dropped entr
   assert.match(q(w, '.sh-dropped-link').textContent, /\(2\)/, 'the Dropped button counts the entries now');
 });
 
+// Bug it catches: an entry a landed card fixed on main (dropped why fixed, filed the card's id) read "fixed as <card>",
+// as if it was filed as that card, not that the card fixed it.
+test('Self-heals: a dropped entry that main fixes shows "fixed on main by <card>" in the Dropped list', () => {
+  const { w, data } = open();
+  next(w, redata(data, (x) => {
+    x.dropped = [entry('h0000000000e3', { time: iso(T0 - 4 * DAY), area: 'area:board', effect: 'harm', why: 'w', finding: '[P2] new.js:2 a late wait', dropped: { time: iso(T0 - DAY), why: 'fixed', filed: 'c9-9' } })];
+  }));
+  q(w, '.sh-dropped-link').click();
+  assert.equal(q(w, '.sh-dropped > li .sh-gone-why').textContent, 'fixed on main by c9-9');
+});
+
 // Bug it catches: .sh-detail scrolls inside itself on a wide window, and picking another entry drew the new detail in
 // the same panel at the old scroll, so the new entry opened partway down. A refresh of the same entry keeps the scroll.
 test('Self-heals: a newly picked entry opens its detail panel at the top; a refresh of the same entry keeps its scroll', () => {

@@ -570,10 +570,11 @@
   }
   // A dropped entry, in the Dropped entries and in the harm tile's rows: its title, where and why it left, and its notes.
   function goneEl(e) {
-    const li = h('li', e.dropped.why === 'harm' ? 'sh-harm' : null), meta = h('p', 'sh-row-meta'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm' };
+    const li = h('li', e.dropped.why === 'harm' ? 'sh-harm' : null), meta = h('p', 'sh-row-meta'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm', fixed: 'fixed on main' };
     li.dataset.key = goneKey(e);  // the row of a drop, kept through a refresh
+    // filed: the card it was filed as (harm), or the landed card that fixed it (fixed).
     meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`),
-      h('span', 'sh-gone-why', `${WHY[e.dropped.why] || e.dropped.why}${e.dropped.filed ? ` as ${typeof e.dropped.filed === 'number' ? `#${e.dropped.filed}` : e.dropped.filed}` : ''}`),
+      h('span', 'sh-gone-why', `${WHY[e.dropped.why] || e.dropped.why}${e.dropped.filed ? ` ${e.dropped.why === 'fixed' ? 'by' : 'as'} ${typeof e.dropped.filed === 'number' ? `#${e.dropped.filed}` : e.dropped.filed}` : ''}`),
       S.ctx.since(e.dropped.time, ' ago'));
     li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...notesOf(e));
     return li;

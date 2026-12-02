@@ -475,6 +475,10 @@ An entry of the self-heals list that no batch card holds, and that nobody saw ag
 (`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at each turn.
+An open entry that a landed card fixes on main leaves the list after that landing, of any effect. After a landing, the loop checks each open entry whose
+finding names a file that the card changed: the entry stays when main still has the line its Proof quotes, and else the judge says whether main still has
+the problem. A fixed entry moves to `healsdropped.jsonl` with the reason `fixed` and the id of the landed card. An entry that a batch card holds is not checked,
+and the docs list is not checked. A failed judge call stops the check for an hour.
 
 `conveyor.sh control judge <cli> <model> [effort]` names the judge (a CLI installed on the host, the reviewer's too,
 and any model, listed by that CLI or not: docs/configuration.md, Models); a judge set to the reviewer's CLI is used, of the same
