@@ -124,23 +124,22 @@ lessshared() {
   s=$(sharedin "$1" "$2")
   if [ -z "$s" ]; then printf '%s\n' "$2"; else awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$s") <(printf '%s\n' "$2"); fi
 }
+# The math is pylib.testsel readers' (pyreaders(), lib/testlines.sh, #2193). Not for a file most tests read (the test map's shared,
+# sharedin(), above; READSHARED names them for the list's note, SHAREDREAD). Bug: a card that changed
+# conveyor/tests/lib.sh ran 97 test files, 95 of them whole: each case file's last pass read it. Not a file a run would
+# start with no case (NOCASEOFF, nocaseask()).
 # shellcheck disable=SC2034,SC2154 # READWHOLE is read by listcmd() (lib/testrun.sh), and lk is its own
 readersin() { # <worktree>
   local f c rs=()
   READADD=(); READOUT=(); READCAP=''; READWHOLE=''; READLINKS=0; READSHARED=''
   [ -s "$TESTCACHE" ] && c=$(git -C "$1" -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- 2>/dev/null) && [ -n "$c" ] || return 0
-  # Not for a file most tests read (sharedin(), above; READSHARED names them for the list's note, SHAREDREAD). Bug: a
-  # card that changed conveyor/tests/lib.sh ran 97 test files, 95 of them whole: each case file's last pass read it.
-  READSHARED=$(sharedin "$1" "$c"); [ -z "$READSHARED" ] || c=$(lessshared "$1" "$c")
-  [ -n "$c" ] || return 0
-  while IFS= read -r f; do
-    [ -f "$1/$f" ] || continue
-    [ -z "${NOCASEOFF:-}" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue # a run would start it with no case (nocaseask())
-    if [ ${#fs[@]} != 0 ] && grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")"; then
-      cut -f1 <<<"${TEST_CASES:-}" | grep -qxF -- "$f" || continue
-      TEST_CASES=$(awk -F'\t' -v f="$f" '$1 != f' <<<"$TEST_CASES"); TEST_CASES=${TEST_CASES:+$TEST_CASES$'\n'}; READWHOLE=1
-    else rs+=("$f"); fi
-  done < <(cachereaders "$c" "$1")
+  pyreaders "$1" "$c" || return 0
+  READSHARED=$(jq -r '.shared[]' <<<"$READERS")
+  [ "$(jq -r .read <<<"$READERS")" = true ] || return 0
+  while IFS= read -r f; do # on the list with only some cases: it runs whole, as a case it does not name can read the file
+    TEST_CASES=$(awk -F'\t' -v f="$f" '$1 != f' <<<"$TEST_CASES"); TEST_CASES=${TEST_CASES:+$TEST_CASES$'\n'}; READWHOLE=1
+  done < <(jq -r '.whole[]' <<<"$READERS")
+  mapfile -t rs < <(jq -r '.add[]' <<<"$READERS")
   readcap "${rs[@]}"; runnersout
 }
 # The cases of the test file <file> that the staged change in <worktree> adds or changes (listcmd(), #414), A to Z, one
@@ -611,47 +610,47 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 # Fails (2), the whole selection to run, when HEAD moved and a file of the card's change that main did not change
 # differs: the session that brought the change onto main (the rebuild, the port) edited it outside what main changed,
 # a merge in doubt. Given <merged files> on another HEAD (fastfitonly(): the fast resolver's), only they drop passes and are `changed` and `main` lines (#2172), and RERUN_FF names them.
+# The math is pylib.testsel rerun's (conveyor/pylib/testsel/rerun.py, #2193): rerunsince() gives it what git gives
+# (its Facts: each left out when it cannot be read, in the order below, so it fails as below), the files of the last
+# passes and their lines ($TESTCACHE, $TESTLINES, the hunks of each source a fix edits: lineshunks()), and writes the
+# list it prints. Under CONVEYOR_PY_VERIFY=1 its bash twin (rerunsh()) gives the same exit and list, or it fails (1).
 # shellcheck disable=SC2034 # RERUN_WHY and RERUN_FF are read by tests() in lib/testrun.sh
 rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged files>]
-  local ot ob ch m='' c rd co ff=''
+  local ot ob ch='' m='' c='' rd='' co='' sh='' ff='' oc='{}' has=() f rc=0 why q # rerunread() sets co, sh and oc
   RERUN_WHY='no list of what the last run passed'; RERUN_FF=''
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
   [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || { keptprune "$1"; return 0; }
-  RERUN_WHY="the last run's list names no tree or commit to compare with"
-  [ -n "$3" ] && [ -n "$4" ] && [ -n "$ot" ] && [ -n "$ob" ] || return 1
-  RERUN_WHY="the tree last tested ($ot) cannot be compared with the tree now"
-  ch=$(treediff "$1" "$ot" "$4") || return 1
-  if [ "$ob" != "$3" ]; then
-    RERUN_WHY="the commit last tested on ($ob) cannot be compared with HEAD"
-    m=$(treediff "$1" "$ob" "$3") && c=$(treediff "$1" "$ob" "$ot" && treediff "$1" "$3" "$4") || return 1
-    ch=$(grep -xF -f <(grep . <<<"$c") <<<"$ch")
-    [ -z "$(grep -vxF -f <(grep . <<<"$m") <<<"$ch")" ] || return 2; [ -z "${5:-}" ] || ! ff=$(fastfitonly "$1" "$5" "$c" "$m" "$4") || m=$(grep -xF -f <(printf '%s\n' "$ff") <<<"$m"); RERUN_FF=$ff
+  rm -f "$1.rerun.ffwhy" "$1.rerun.hunks"
+  if [ -n "$3" ] && [ -n "$4" ] && [ -n "$ot" ] && [ -n "$ob" ] && ch=$(treediff "$1" "$ot" "$4") && has+=(changed) \
+    && { [ "$ob" = "$3" ] || { m=$(treediff "$1" "$ob" "$3") && has+=(main) && c=$(treediff "$1" "$ob" "$ot" && treediff "$1" "$3" "$4") && has+=(card); }; }; then
+    # fastfitonly()'s line on stderr is said once pylib.testsel finds no merge in doubt (2), as it ran after that check.
+    [ "$ob" = "$3" ] || [ -z "${5:-}" ] || ! ff=$(fastfitonly "$1" "$5" "$c" "$m" "$4" 2> "$1.rerun.ffwhy") || has+=(fastfit)
+    # The files that differ between the two trees (status), and what rerunread() (lib/testlines.sh) reads of them.
+    if rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null); then has+=(status); rerunread "$1" "$ot" "$4"; fi
   fi
-  # A test file whose last pass on record read a file that differs between the two trees (cachereaders(), #1619) keeps
-  # no `pass`, `ok` or `fail` line, so it runs whole though the command selects none of it (runfiles()): bug, a fix
-  # that changed a file a passed test read kept that pass, and runfiles() left the test off. A linked test file keeps
-  # its pass: the `changed` lines make the command run the links of each changed file (.conveyor/test-changed.sh).
-  # As readersin() reads a change: not for a file most tests read (lessshared()), and a reader of a file the fix edits
-  # only when the fix touches a line its pass ran ($TESTLINES, lineshit()). Bug: a 1-line fix to a Board script dropped
-  # the pass of each page test that imports it, though none of them ran that line. Only a $TESTLINES row of the source
-  # as the tree last tested has it is read: another card's row is of another version of the file.
-  RERUN_WHY="the files that differ between the tree last tested ($ot) and the tree now cannot be read"
-  rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) || return 1
-  # A file whose change between the two trees is of comments or whitespace alone (codesame(), lib/testlines.sh) is left
-  # out of both: it drops no pass and is no `changed` line. Bug (#2140): a fix that edited only comments ran again each
-  # test of the files it touched. On a HEAD that moved, the check for a merge in doubt (2, above) still reads each file. So is each file the fast resolver did not merge (ff).
-  co=$(cut -f2 <<<"$rd" | codesame "$1" "$ot" "$4"; [ -z "$ff" ] || cut -f2 <<<"$rd" | grep -vxF -f <(printf '%s\n' "$ff"))
-  [ -z "$co" ] || { rd=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$co") <(printf '%s\n' "$rd"))
-    ch=$(grep -vxF -f <(printf '%s\n' "$co") <<<"$ch"); }
-  # rd: the lines kept (rerunkeep(), lib/testlines.sh: a test file edited inside some cases alone keeps its others).
-  rd=$(lessshared "$1" "$rd") && rd=$(rerunkeep "$1" "$rd" "$ot" "$4") || return 1
-  RERUN_WHY="the list for this run could not be written"
-  # tested: the tree last tested, from which .conveyor/test-changed.sh (casesof) picks the cases of a changed case file.
-  { printf 'change\t%s\nbase\t%s\ntree\t%s\ntested\t%s\n' "$2" "$3" "$4" "$ot"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
-    awk length <<<"$rd"; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
-    && mv -f "$1.rerun.new" "$1.rerun" || return 1
-  keptprune "$1"
+  q=$(jq -cn --arg r "$1.rerun" --arg change "$2" --arg head "$3" --arg tree "$4" --arg has "${has[*]}" --arg ch "$ch" --arg m "$m" --arg c "$c" \
+    --arg rd "$rd" --arg co "$co" --arg sh "$sh" --arg ff "$ff" --argjson oc "$oc" --arg p "$TESTCACHE" --arg l "$TESTLINES" --arg h "$1.rerun.hunks" \
+    --argjson w "$(cachewhole "$1")" 'def files: split("\n") | map(select(. != "")); def given($k; v): if $has | split(" ") | any(.[]; . == $k) then v else null end;
+    {rerun: $r, change: $change, head: $head, tree: $tree, changed: given("changed"; $ch | files), main: given("main"; $m | files),
+     card: given("card"; $c | files), status: given("status"; $rd | files | map(split("\t"))), same: ($co | files), fastfit: given("fastfit"; $ff | files),
+     shared: ($sh | files), owncases: $oc, passes: $p, testlines: $l, hunks: $h, whole: $w}') \
+    && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.testsel rerun <<<"$q" > "$1.rerun.new" 2> "$1.rerun.why" || rc=$?
+  why=$(cat "$1.rerun.why" 2>/dev/null)
+  [ "$rc" = 2 ] || { RERUN_FF=$ff; [ ! -s "$1.rerun.ffwhy" ] || cat "$1.rerun.ffwhy" >&2; }
+  if [ "${CONVEYOR_PY_VERIFY:-}" = 1 ]; then
+    rerunsh "$1" "$2" "$3" "$4" "$ot" "$ob"; f=$?
+    [ "$f" = "$rc" ] && { [ "$rc" != 0 ] || cmp -s "$1.rerun.sh" "$1.rerun.new"; } || {
+      printf 'conveyor: CONVEYOR_PY_VERIFY: rerunsince() of %s: pylib.testsel rerun gives exit %s, its bash twin (rerunsh()) %s\n' "$1" "$rc" "$f" >&2
+      [ "$rc$f" != 00 ] || diff "$1.rerun.sh" "$1.rerun.new" >&2; rc=4; why='pylib.testsel rerun and its bash twin differ (CONVEYOR_PY_VERIFY)'; }
+  fi
+  rm -f "$1.rerun.why" "$1.rerun.ffwhy" "$1.rerun.hunks" "$1.rerun.sh"
+  case $rc in
+    0) mv -f "$1.rerun.new" "$1.rerun" || { RERUN_WHY="the list for this run could not be written"; return 1; }; keptprune "$1"; return 0 ;;
+    1|2) RERUN_WHY=$why ;;
+    *) RERUN_WHY="the list for this run could not be made (exit $rc): ${why:-no why}"; rc=1 ;;
+  esac
+  rm -f "$1.rerun.new"; return "$rc"
 }
 # <worktree>.keptat (keptadd()) keeps only the files the card's list (<worktree>.rerun) keeps a `pass` or `ok` line of: bug, a pass the list dropped kept its commit there, so a run that stopped before the file named
 # it "kept from the run at <sha>" (testrec()); bug, on a list rerunsince() keeps as it is (a retried card's, its .keptat saved with it: resumeplan(), lib/card.sh) too. One that is no object is dropped (keptadd()).
@@ -747,7 +746,7 @@ nocaseask() { # <worktree> <testsel's output>
   c=$(git -C "$1" -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- 2>/dev/null) || c=''
   [ -z "$c" ] || c=$(lessshared "$1" "$c") # as readersin() reads the change
   rm -f "$1.nocase" "$1.capsel" "$1.also"
-  { [[ $2 != *$'\n'* ]] || printf '%s\n' "${2#*$'\n'}"; changelinks "$1"; [ ! -s "$TESTCACHE" ] || [ -z "$c" ] || cachereaders "$c" "$1"
+  { [[ $2 != *$'\n'* ]] || printf '%s\n' "${2#*$'\n'}"; changelinks "$1"; [ ! -s "$TESTCACHE" ] || [ -z "$c" ] || { pyreaders "$1" "$c" && jq -r '.readers[]' <<<"$READERS"; }
     [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM"; } | grep . | LC_ALL=C sort -u > "$1.capfiles"
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin() (lib/cardlist.sh). With no file the list could hold, the command gets no file list (its own selection), and is still asked for ALSOADD.
   if (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_NOCASE=$1.nocase CONVEYOR_TEST_ALSO=$1.also CONVEYOR_TEST_RERUN='' \

@@ -160,6 +160,22 @@ t_skiptestsfixfirst() {
   done
 }
 
+# Bug it catches: skip-tests fix after a first try in which a.test.sh and b.test.sh went past their own time limit
+# (ownLimit) gave a fix round whose brief named neither when the run again did not: the brief listed only the failed
+# files, and its output tail is the run again's. The run again fails a case of b.test.sh and names no a.test.sh. The
+# brief lists b.test.sh's case once and a.test.sh as past its own time limit.
+t_skiptestsfixlimit() {
+  ckpt after_build
+  echo '{"exit":124,"failures":{"of":2,"files":[],"timeout":null,"ownLimit":["a.test.sh","b.test.sh"]}}' > "$FXWT.first" \
+    && printf '%s\n' '== b.test.sh' 'FAIL [two]: it broke' > "$FXWT.test" || fail "c7's first try and run again could not be written"
+  fx_in 'o=$(ownfails "$FXWT" "{\"of\":1,\"files\":[{\"file\":\"b.test.sh\",\"cases\":[{\"name\":\"two\",\"line\":\"FAIL [two]: it broke\"}]}],\"timeout\":null}") \
+    && testfixprompt CARD "$FXWT" 1 "$o" > "$T/$CASE/prompt"'
+  [ "$RC" = 0 ] || fail "the fix round's brief could not be made (exit $RC): $(cat "$T/$CASE/run.out")"
+  local got want=$'- b.test.sh: FAIL [two]: it broke\n- a.test.sh: went past its own time limit'
+  got=$(sed -n '/^# The failing cases/,/^$/p' "$T/$CASE/prompt" | sed '1d;$d')
+  [ "$got" = "$want" ] || fail "for a first try with ownLimit a.test.sh and b.test.sh and a run again failing b.test.sh's case two, the fix brief lists $got, not: $want"
+}
+
 # Bug it catches: the Board's Skip tests buttons (On the belt) followed the card's step and its run's live count of
 # failed cases, not what skip-tests takes. Land showed on a card that waits for a test slot or runs its tests before
 # its first review, and fix showed there too. Fix went away in the run again after a failed first try, and never came

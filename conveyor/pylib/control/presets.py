@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`conveyor.sh preset` list, show, diff, apply, putback and undo in Python, as lib/preset.sh makes them (presetlist(),
+presetget(), presetdiff(), presetapply(), presetputback(), presetundo()): the same answer, and the same write of the
+control record (core.write(), as ctlput() writes it). A value is checked as presetcheck() checks it: by the control
+record's own checks (core: load_control() and unwhole(), as ctlcheck()) and a seat as `control model` checks it.
+
+What the files cannot tell is the caller's (the keys of pylib/control/__init__.py): presets0 and presets (PRESETS0 and
+PRESETS), presettop and presetrules (PRESETTOP and PRESETRULES), efforts and clinames (EFFORTS and CLINAMES), missing
+(the CLIs not installed on this host, presetdiff()'s), clock (CONVEYOR_NOW) and top (the newest issue's number). An
+apply, putback or undo that opens or ends a New issues span with no top= exits 3 and changes nothing: the caller reads
+that number from GitHub (presetnewest(), lib/preset.sh) and asks again with it.
+"""
+import os
+import re
+
+from ..schema import SchemaError, load_control
+from .checks import isnum, unwhole
+from .core import Refused, clock, dump, load, merge, read, readfile, write
+from .jq import Fails, alt, canon, dot, first, getpath, index, same, setpath, text
+from .rules import SOLOBAD, TESTSKIPBAD, testrulesbad, trio
+from .seats import KIND, MODEL
+
+PRESETID = r"^[a-z0-9][a-z0-9-]{0,63}$"
+SEATS = ("model", "reviewer", "judge", "tests")
+NEEDTOP = 3
+
+
+def pflat(s):
+    """PRESETJQ's pflat: the set s as [{key, path, value}], its top keys first, then its rules."""
+    r = alt(dot(s, "rules"), {})
+    if not isinstance(s, dict) or not isinstance(r, dict):
+        raise Fails("a set is an object whose rules are an object")
+    return [*({"key": k, "path": [k], "value": v} for k, v in s.items() if k != "rules"),
+            *({"key": k, "path": ["rules", k], "value": v} for k, v in r.items())]
+
+
+def pset(es):
+    """PRESETJQ's pset: the entries es as a set again."""
+    s = {}
+    for e in es:
+        s = setpath(s, e["path"], e["value"])
+    return s
+
+
+def pseat(e):
+    return len(e["path"]) == 1 and e["path"][0] in SEATS
+
+
+def whole(c, o):
+    """ctlcheck(), lib/control.sh: whether the record c, the defaults' keys under it, is whole."""
+    c = merge(o["defaults"], c)
+    try:
+        load_control(c)
+    except SchemaError:
+        return False
+    return unwhole(c, o) is None
+
+
+def seatwhy(e, o):
+    """presetcheck()'s why of the seat entry e; None when it is taken."""
+    v = e["value"]
+    if v is None:
+        return None
+    if not isinstance(v, dict) or sorted(set(v) - {"effort"}) != ["cli", "model"] or not isinstance(v["cli"], str) \
+            or v["cli"] not in o["clinames"]:
+        return "not a seat: it names a CLI Conveyor runs, a model and an effort"
+    if not isinstance(v["model"], str) or not re.search(f"^{MODEL.pattern}$", v["model"]):
+        return "not a model name"
+    ef = v.get("effort")
+    if ef is not None and v["cli"] == "opencode" and e["key"] == "model":
+        return "an OpenCode builder takes no effort: name the model alone"
+    if ef is not None and index(alt(dot(o["efforts"], v["cli"]), []), ef) is None:
+        return f"{v['cli']} takes no effort {text(ef, dump)}"
+    return None
+
+
+def nodup(v):
+    """jq's length == (unique | length) of the list v."""
+    return len(v) == len({canon(x) for x in v})
+
+
+def why(e, o, d):
+    """presetcheck()'s why the entry e of a set is left out; None when it is taken."""
+    k, p, v = e["key"], e["path"], e["value"]
+    if p[0] == "rules" and k not in o["presetrules"] or p[0] != "rules" and k not in o["presettop"]:
+        held = len(p) == 1 and k in d or p[0] == "rules" and k in d["rules"]
+        return "a preset never holds it: it belongs to one project or one machine" if held else "this version of Conveyor has no such rule"
+    bad = f"not a value this rule takes: {dump(v)}"
+    if pseat(e):
+        return seatwhy(e, o)
+    if k == "start":
+        return None if v in ("queue", "held") else "not queue or held"
+    if k == "guard" and v is not None and not (isnum(v) and v == int(v)):
+        return bad
+    if k == "suiteAtOnce" and not (isnum(v) and v == int(v) and v <= 999):
+        return bad
+    if k == "judgeAlways" and (not isinstance(v, list) or not nodup(v)
+                               # search with ^ and $, as jq's test() in lib/preset.sh: both let a last newline pass.
+                               or any(not isinstance(x, str) or not re.search(f"^{KIND.pattern}$", x) for x in v)):
+        return "not a list of finding kinds, each 1 to 40 letters, digits, - or _, none twice"
+    if k == "judgeRare" and (not isinstance(v, list) or not nodup(v)):
+        return "not a list of P0 to P3, none twice"
+    return None
+
+
+def check(s, o):
+    """presetcheck(): {set: the set s's rules taken, skipped: [{key, why}]}; Fails when s is not a set."""
+    d = o["defaults"]
+    es = []
+    for e in pflat(s):
+        e = {**e, "why": why(e, o, d)}
+        if e["why"] is None and pseat(e) and e["value"] is not None:
+            v = e["value"]
+            e["value"] = {"cli": v["cli"], "model": v["model"], "effort": alt(v.get("effort"), None)}
+        es.append(e)
+    if any(e["path"] == ["rules", "teststep"] and e["value"] == "solo" and e["why"] is None for e in es):
+        es = [{**e, "why": SOLOBAD} if e["path"] == ["rules", "teststeponly"] and e["value"] is True else e for e in es]
+    rest = [e for e in es if e["why"] is None and e["key"] != "start" and not pseat(e)]
+    bad = []
+    if not whole(merge(d, pset(rest)), o):
+        bad = [e["key"] for e in rest if not whole(setpath(d, e["path"], e["value"]), o)]
+    es = [{**e, "why": f"not a value this rule takes: {dump(e['value'])}"} if e["why"] is None and e["key"] in bad else e for e in es]
+    return {"set": pset([e for e in es if e["why"] is None]), "skipped": [{"key": e["key"], "why": e["why"]} for e in es if e["why"] is not None]}
+
+
+def ispreset(p):
+    """presetsmine()'s test of a preset of yours: an id, a name, a version and a set."""
+    return isinstance(p, dict) and isinstance(p.get("id"), str) and re.search(PRESETID, p["id"]) is not None \
+        and isinstance(p.get("name"), str) and len(p["name"]) > 0 and isnum(p.get("version")) and p["version"] >= 1 \
+        and p["version"] == int(p["version"]) and isinstance(p.get("set"), dict)
+
+
+def readvalue(path):
+    """The JSON value of the file at path (core.load()); None when it does not read as one."""
+    try:
+        return load(readfile(path).decode("utf-8"))
+    except (OSError, UnicodeDecodeError, Refused):
+        return None
+
+
+def mine(o):
+    """presetsmine(): your presets, checked: {presets, unread, skipped: [{id, key, why}]}."""
+    path = o["presets"]
+    if not os.path.exists(path):
+        return {"presets": [], "unread": f"{path} cannot be read: there is no such file yet, so only the built-in presets are listed", "skipped": []}
+    f = readvalue(path)
+    if not (isinstance(f, dict) and same(f.get("conveyorPreset"), 1) and isinstance(f.get("presets"), list)):
+        return {"presets": [], "unread": f"{path} cannot be read: it is not a presets file, so only the built-in presets are listed", "skipped": []}
+    out, sk = [], []
+    for p in f["presets"]:
+        if not ispreset(p):
+            pid = p.get("id") if isinstance(p, dict) and isinstance(p.get("id"), str) else None
+            sk.append({"id": pid, "key": None, "why": "not a whole preset: it needs an id, a name, a version and a set"})
+            continue
+        try:
+            c = check(p["set"], o)
+        except Fails:
+            continue
+        what, src = alt(p.get("what"), ""), alt(p.get("from"), None)
+        out.append({**{k: v for k, v in p.items() if k != "versions"}, "set": c["set"], "builtin": False,
+                    "what": what if isinstance(what, str) else "", "from": src if isinstance(src, str) else None})
+        sk += [{"id": p["id"], **x} for x in c["skipped"]]
+    return {"presets": out, "unread": None, "skipped": sk}
+
+
+def builtins(o):
+    """The built-in presets (PRESETS0), each marked builtin; Refused (1) when they cannot be read."""
+    try:
+        ps = dot(readvalue(o["presets0"]), "presets")
+        if not isinstance(ps, (list, dict)):
+            raise Fails("no list of presets")
+        out = []
+        for p in ps.values() if isinstance(ps, dict) else ps:
+            if p is not None and not isinstance(p, dict):
+                raise Fails("a preset is not an object")
+            out.append({**(p or {}), "builtin": True})
+        return out
+    except Fails as e:
+        raise Refused(f"conveyor: the built-in presets, {o['presets0']}, cannot be read") from e
+
+
+def record(o):
+    """The control record as ctl prints it, and its file's own held list (core.read())."""
+    return read(o["control"], o["defaults"], o)
+
+
+def listing(o):
+    """presetlist(): {file, unread, presets (the built-ins first), skipped, here (the preset in force, or null)}."""
+    b, m = builtins(o), mine(o)
+    try:
+        c = record(o)[0]
+    except Refused:
+        c = None
+    every, h = b + m["presets"], alt(dot(c, "preset"), None)
+    here = None
+    if h is not None:
+        p = first([x for x in every if same(x.get("id"), dot(h, "id"))])
+        s = dot(h, "set")
+        changed = [] if p is None or not isinstance(s, dict) else [e["key"] for e in pflat(s) if not same(getpath(c, e["path"]), e["value"])]
+        here = {"id": dot(h, "id"), "version": dot(h, "version"), "at": dot(h, "at"),
+                "name": None if p is None else alt(p.get("name"), None), "now": None if p is None else alt(p.get("version"), None),
+                "changed": changed}
+    return {"file": o["presets"], "unread": m["unread"], "presets": every, "skipped": m["skipped"], "here": here}
+
+
+def get(o, i):
+    """presetget(): the preset of the id i, as the list has it; Refused (1) when there is none."""
+    nonesuch = f"conveyor: there is no preset {i} (conveyor.sh preset list names them); nothing changed"
+    try:
+        p = first([x for x in listing(o)["presets"] if same(x.get("id"), i)])
+    except Refused as e:
+        raise Refused(f"{e}\n{nonesuch}") from e
+    if not isinstance(p, dict):
+        raise Refused(nonesuch)
+    return p
+
+
+def pairkept(c, x, k, v, why):
+    """PRESETSOLO's pairkept(c; x; k; v; why): the changes x with each one that would make the record c hold the rule
+    k at v and teststeponly on together kept, with why."""
+    def aft(r):
+        m = [e for e in x if e["kept"] is None and e["path"] == ["rules", r]]
+        return m[0]["after"] if m else getpath(c, ["rules", r])
+    if not (same(aft(k), v) and same(aft("teststeponly"), True)):
+        return x
+    return [{**e, "kept": why} if e["kept"] is None and (e["path"] == ["rules", k] and same(e["after"], v)
+                                                        or e["path"] == ["rules", "teststeponly"] and same(e["after"], True)) else e for e in x]
+
+
+def diff(c, p, o):
+    """presetdiff(): what applying the preset p to the record c would change."""
+    f, ch = pflat(dot(p, "set")), []
+    for e in f:
+        now = getpath(c, e["path"])
+        if not same(now, e["value"]):
+            gone = pseat(e) and e["value"] is not None and dot(e["value"], "cli") in o["missing"]
+            ch.append({"key": e["key"], "path": e["path"], "now": now, "after": e["value"], "kept": "kept: the CLI is not installed" if gone else None})
+    ch = pairkept(c, pairkept(c, ch, "teststep", "solo", f"kept: refused, {SOLOBAD}"), "testskip", True, f"kept: refused, {TESTSKIPBAD}")
+    return {"id": p["id"], "name": p.get("name"), "version": p.get("version"), "changes": ch,
+            "same": [e["key"] for e in f if same(getpath(c, e["path"]), e["value"])], "notin": len(o["presettop"]) + len(o["presetrules"]) - len(f)}
+
+
+def newest(c, x, o):
+    """presettop(): the newest issue's number (top=) when the entries x open or end a New issues span, else 0;
+    Refused with NEEDTOP when they do and the caller gave none."""
+    if not any(e["path"] == ["start"] and not same(e["after"], c["start"]) for e in x):
+        return 0
+    if o.get("top") is None:
+        raise Refused("", NEEDTOP)
+    return o["top"]
+
+
+def put(c, x, top, pf):
+    """presetput(): the record c with the entries x written into it (start through its span) and its preset pf."""
+    for e in x:
+        if e["path"] != ["start"]:
+            c = setpath(c, e["path"], e["after"])
+        elif same(e["after"], "held") and not same(c["start"], "held"):
+            c = {**c, "start": "held", "startHeld": [*c["startHeld"], {"from": top, "to": None}]}
+        elif not same(c["start"], e["after"]):
+            if not c["startHeld"]:
+                raise Fails("Out of bounds negative array index")
+            c = {**c, "start": "queue", "startHeld": [*c["startHeld"][:-1], setpath(c["startHeld"][-1], ["to"], top)]}
+    return {**c, "preset": pf}
+
+
+def save(o, c, new, held, what, err):
+    """presetwrite(): the new record, checked as control checks one, written once (core.write()); Refused (2) when
+    the checks refuse it."""
+    if not whole(new, o):
+        raise Refused(f"conveyor: preset {what}: the control record it would make is refused by the record's checks; nothing changed", 2)
+    w = testrulesbad(new, trio(c))
+    if w:
+        raise Refused(f"conveyor: preset {what}: {w}; nothing changed", 2)
+    return write(o["control"], dump(c), new, held, (o["holdlog"], f"preset {what}", clock(o.get("clock"))), err)
+
+
+def applied(o, c, held, p, w, sk, err):
+    """presetapply_(): the changes of the preset p ({id, version, set}) but the rules sk, written once, the record's
+    preset field set; w is apply or putback."""
+    d = diff(c, p, o)
+    x = [{**e, "kept": "skipped" if e["key"] in sk else None} for e in d["changes"] if e["kept"] is None]
+    x = [{"key": e["key"], "path": e["path"], "after": e["after"]}
+         for e in pairkept(c, pairkept(c, x, "teststep", "solo", "refused"), "testskip", True, "refused") if e["kept"] is None]
+    top = newest(c, x, o)
+    st = p["set"]
+    if w == "apply":
+        left = [e["path"] for e in d["changes"] if e["path"] not in [y["path"] for y in x]]
+        st = pset([e for e in pflat(p["set"]) if e["path"] not in left])
+    pre = dot(c, "preset")
+    if pre is not None and not isinstance(pre, dict):
+        raise Fails("cannot delete a field of a preset that is not an object")
+    was = {"preset": None if pre is None else {k: v for k, v in pre.items() if k != "was"}}
+    for e in x:
+        was = setpath(was, e["path"], getpath(c, e["path"]))
+    pf = {"id": p["id"], "version": p.get("version"), "at": clock(o.get("clock")), "set": st, "was": was}
+    return save(o, c, put(c, x, top, pf), held, f"{w} {text(p['id'], dump)}", err)
+
+
+def apply(o, args, err):
+    """presetapply(): apply <id> [--version <n>] [--skip <rule>]..."""
+    p, rest, sk, v = get(o, args[0]), args[1:], [], ""
+    while len(rest) >= 2 and (rest[0] == "--skip" or rest[0] == "--version" and re.fullmatch("[1-9][0-9]{0,8}", rest[1])):
+        sk, v = (sk + [rest[1]], v) if rest[0] == "--skip" else (sk, rest[1])
+        rest = rest[2:]
+    if rest:
+        raise Refused("usage: conveyor.sh preset apply <id> [--version <n>] [--skip <rule>]...", 2)
+    if v and text(p.get("version"), dump) != v:
+        raise Refused(f"conveyor: preset {text(p['id'], dump)} is at version {text(p.get('version'), dump)} now, not the version "
+                      f"{v} that was previewed: preview it again; nothing changed", 2)
+    c, held = record(o)
+    return applied(o, c, held, p, "apply", sk, err)
+
+
+def putback(o, args, err):
+    """presetputback(): put back each rule named (none named: every rule) of the set the preset in force applied."""
+    c, held = record(o)
+    pre = dot(c, "preset")
+    if not isinstance(pre, dict) or not isinstance(pre.get("set"), dict):
+        raise Refused("conveyor: no preset in force to put back; nothing changed")
+    p = {"id": pre.get("id"), "version": pre.get("version"), "set": pre["set"]}
+    try:
+        keys = [e["key"] for e in pflat(p["set"])]
+    except Fails:
+        keys = []
+    return applied(o, c, held, p, "putback", [k for k in keys if k not in args] if args else [], err)
+
+
+def undo(o, args, err):
+    """presetundo(): each rule the last apply changed back to its value before, and the preset in force before."""
+    if args and (len(args) != 2 or args[0] != "--at"):
+        raise Refused("usage: conveyor.sh preset undo [--at <time>]", 2)
+    c, held = record(o)
+    pre = dot(c, "preset")
+    if args and not same(dot(pre, "at"), args[1]):
+        said = "no preset is in force" if pre is None else f"the apply in force is {text(pre.get('id'), dump)} at {text(pre.get('at'), dump)}"
+        raise Refused(f"conveyor: the last preset apply is not the one made at {args[1]}: {said}; nothing changed", 2)
+    was = dot(pre, "was")
+    try:
+        if not isinstance(was, dict):
+            raise Fails("no was")
+        x = [{"key": e["key"], "path": e["path"], "after": e["value"]} for e in pflat({k: v for k, v in was.items() if k != "preset"})]
+    except Fails as e:
+        raise Refused("conveyor: no preset apply to undo; nothing changed") from e
+    new = put(c, x, newest(c, x, o), was.get("preset"))
+    return save(o, c, new, held, "undo", err)
+
+
+def run(o, a, args, err):
+    """The preset action a with args: the text it prints."""
+    if a == "list":
+        return dump(listing(o))
+    if a == "show":
+        return dump(get(o, args[0]))
+    if a == "diff":
+        p = get(o, args[0])
+        return dump(diff(record(o)[0], p, o))
+    return {"apply": apply, "putback": putback, "undo": undo}[a](o, args, err)

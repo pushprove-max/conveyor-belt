@@ -59,6 +59,19 @@ t_keptcomment() {
 
 <sub>Card c7 · \`<state>/kept/c7/c7.patch\` · built on ${head:0:7}</sub>" ] || fail "the comment does not end with the Next line and the footer: $(tail -n 3 <<<"$body")"
 }
+# The Next line of a card that waits for the yes and keeps the issue body its review read (visgate(), lib/card.sh).
+# Bug it catches: a second sentence ("If the issue's section ... changes first, the next card is built from nothing.")
+# followed the approved one sentence.
+t_keptcommentbody() {
+  local next reason="visible to customers or staff: needs the owner's yes: guests see a new Pay button"
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept
+  printf '%s\n' '{"body":"Add a Pay button."}' > "$FXWT.body"
+  REASON=$reason fx_in 'block c7 7 "$FXWT" "$REASON"'
+  [ "$RC" = 0 ] || fail "block c7 7 <worktree> '$reason' failed: $(cat "$T/$CASE/run.out")"
+  next=$(grep '^\*\*Next:\*\*' "$STUB/comments")
+  [ "$next" = "**Next:** \`conveyor.sh retry 7\` builds the next card from the kept work (1 file, 1 KB), or from nothing if the issue's section of what customers or staff will see changes first." ] \
+    || fail "block c7 7 <worktree with a kept body> '$reason': the Next line is not the one sentence with the visible-section clause: $next"
+}
 # The comment block() posts on the issue of a last review that still holds a P0 (cardfix(), lib/card.sh). Bug it
 # catches: its headline did not say a P0 blocked the card, or its P0, cut at 300 characters in the reason, was not
 # quoted whole from the review.

@@ -5,6 +5,8 @@
 # name selected it for a new file: a staged hooks/new.sh with no SPDX line ran no test that fails on it.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com

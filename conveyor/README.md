@@ -161,11 +161,13 @@ its own, and the Board's Rules tab sets them in its Judge row.
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
   100; `0` turns the pause off (`conveyor.sh control rules blockrun=<0-100>`; [Blocked cards in a row](../docs/configuration.md#blocked-cards-in-a-row)).
+- `mutwhen` and `mutmin`: the rule Mutation checks, `off` or `test`, and its minimum score, a whole number from 1 to
+  100 (`conveyor.sh control rules mutwhen=<off|test>` and `mutmin=<1-100>`; [Mutation checks](#mutation-checks)).
 - `cardusd` and `issueusd`: the dollars a card, and all the cards of one issue together, can spend before a session
   does not start and the card is blocked, a whole number from 1 to 100000, or `off`
   (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)).
 
-Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it
@@ -953,6 +955,8 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   on main counts a card that ran the case so.
 - `refused`: `refused full run: <the reason seen>`, when the step refused to run the whole selection (below, When a
   full test run is allowed).
+- `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
+  `test` and the check ran (below, Mutation checks).
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
   file that failed with no case line has `output`: the last lines that the file printed, up to 1500 characters. Only
   the first 20 such files of a run can have it, and a file that printed nothing has none.
@@ -2345,16 +2349,25 @@ found them, and removes the files that the run added there. This does not includ
 does not make it skip the file in the next run alone. The verdicts:
 
 - passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
-- failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine or
-  the network (a refused or lost connection, a name not resolved, no disk space or quota, no memory): outside the code,
-  recorded as declined with that reason.
-- failed alone in the code: a fix card, an issue at the pack's second priority (P1) with the failure line, its runs
-  alone, and the landed commit that plausibly caused it (the case is run alone once more at the commit origin has: when
-  it passes there, the newest landed commit that changed the case's file, else the newest landed commit), or that it
-  was already failing before them (it fails there too, or no landed commit is unpushed). While the issue filed for the
-  same case is open it is reused, with a comment, never a second one.
+- failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine,
+  the network or a missing program (a refused or lost connection, a name not resolved, no disk space or quota, no
+  memory, `command not found`, `exec: <program>: not found`, `sh: <n>: <program>: not found`, `is not on PATH`,
+  `spawn <program> ENOENT`, or `No such file or directory` on the line where a shell or `env` starts a program):
+  outside the code, recorded as declined with that reason.
+- confirmed as a code bug: it failed alone 3 of 3, no run's output has those words, and a landed commit plausibly
+  caused it (the case is run alone once more at the commit origin has: when it passes there, the newest landed commit
+  that changed the case's file, else the newest landed commit). It gets a fix card, an issue at the pack's second
+  priority (P1) with the failure line, its runs alone and that commit. While the issue filed for the same case is open
+  it is reused, with a comment, never a second one.
+- any other failure (it failed alone and also passed alone, it failed with words outside the code in some runs only,
+  or it was already failing before the landed commits: it fails alone at origin's commit too, or no landed commit is
+  unpushed) is not confirmed as a code bug, and no issue is filed.
 
-The Board lists each failed case and what was done with it.
+Each failed case that is neither flaky nor confirmed, declined ones too, goes under `unconfirmed` on the run's line
+in `fulltest.jsonl`: its case, its failure line and why (the matched words, or why no landed commit is the cause).
+The run's log ends with "<n> failures not confirmed as code bugs: no issue filed". The Board lists each failed case
+and what was done with it, and says how many failures were not confirmed. A release's suite judges its failed cases
+as before: a case that fails alone blocks the release.
 
 ## Test actions
 
@@ -2586,7 +2599,23 @@ the text as it comes, and each result it lists has its text after the action end
 
 A mutation check asks: does a test file fail when the code it tests is wrong? It makes small changes (mutants) to
 the source files the test file covers, runs the test file on each one, and records which mutants the test file
-caught. Mutation checks never run in a card's steps, and never slow a card's test step.
+caught. With the rule Mutation checks off, which is the default, mutation checks never run in a card's steps, and
+never slow a card's Test step.
+
+With the rule at `test` (`conveyor.sh control rules mutwhen=test`), the Test step checks each test file that the card
+adds or changes, after the card's selected tests pass. A card that waits to land in a batch gets the same check when
+its tests pass while it waits, so a batch never lands a card that did not pass it. Each such file gets the check below,
+run on the card's change in the copy `<card>.mut` beside the card's worktree, which is removed when the check ends or
+when the card is shut. These runs take the card's
+test slots, and nothing stops them. A file's score is the mutants it caught, as a percent of the mutants with a
+result. When a file scores under `mutmin` (`conveyor.sh control rules mutmin=<1-100>`, 70 at first), the Test step
+fails. Its reason names the file, its score and each mutant that it did not catch, as `source:line: before ->
+after`, and the card's test fix round gets that reason. A file with no score passes: one that does not pass with no
+mutant, one that covers no shell, JavaScript or TypeScript source, and one with no mutant that gave a result. The test
+line keeps the check as `mutation`: for each file, `file`, `seed`, `tried`, `killed`, `survived`, `noresult`, `score`,
+and `why` when it has no score. With the rule Skip the Test step on, the check does not run, and the skipped test
+line says so. Each mutant adds one run of the test file to the card's Test step, so the rule costs up to 21 runs of
+each changed test file.
 
 `conveyor.sh mutate <test file>` checks one test file of main now. A path that is not a test file of main (a file
 whose own name has `.test.` or `.spec.` in it, or a file the pack's own `tests.patterns` match) is refused (exit 2), and so is a second check while one runs. One
@@ -2608,7 +2637,7 @@ check:
   catch the mutant. The result is killed (the test file failed), survived (it passed) or no result (it timed out, or
   did not run).
 
-A mutant starts only when no card of the project is in its build or test step, no test run of any project on the
+A mutant of `conveyor.sh mutate` or of the idle queue starts only when no card of the project is in its build or test step, no test run of any project on the
 machine asks for a test slot or holds one. When a card of any project goes into its test step, which asks for a
 test slot, the mutant that runs is stopped at once, with every process it started, and its slot is free for the
 card. The check then stops. It resumes later from its next mutant, on the same commit and with
@@ -2980,7 +3009,7 @@ at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, 
 ## Python modules
 
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
-in `tables.py`), the daemon that serves the calls of the state database, of the views and the control record's core actions on one socket (`daemon.py`, also started by
+in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
 the wrong type stops the view, which names the line and the field; with `CONVEYOR_PY_VERIFY=1`, each view is also
@@ -2988,7 +3017,11 @@ read the old way, and an answer that is not the same fails), the typed schemas o
 `controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`), the copy of main's test files that follows no
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,
-`stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`). They use the Python 3 standard library only, and need no build step. The engine runs each one by
+`stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`, the seat and account actions
+`model`, `reviewer`, `judge`, `tests`, `card`, `account` and `review-account`, the commands `conveyor.sh preset list`,
+`show`, `diff`, `apply`, `putback` and `undo`, and what a session runs on: the seats in force, the models allowed, the
+model settings of the Board, the route through a proxy, the route's key, Codex's provider and the folder of an
+account). They use the Python 3 standard library only, and need no build step. The engine runs each one by
 its module name, with the engine folder on the path:
 
 ```
@@ -2998,16 +3031,21 @@ PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module> <argument>...
 `PYMOD` (in `conveyor/lib/records.sh`) runs the module as `python3 -m` does, but it never loads a module from the
 folder where the command runs. A `pylib` folder in your checkout is never run in place of the engine's own.
 
-When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the core actions of the control record ask that daemon,
+When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` ask that daemon,
 as the state database's calls do, and start no Python of their own.
 
-The core actions of the control record refuse a `control.json` that holds a number past 2^53, a number other than 0
+The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold
 exactly. The message names the place of that number. Change that number, then run the action
 again. A number such as `50.0` is kept as it is written. To compare these actions with the shell's own, set
-`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh control`. Each action then runs both ways, on one clock. When the exit
-codes, the bytes they print or the bytes of `control.json` are not the same, the command says how they differ and
-exits 1. The shell's change stays, and the action ends as it does without the check.
+`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh control` or `conveyor.sh preset`. These actions then run both ways:
+the `control` actions that `CTLPY` in `conveyor/lib/control.sh` names, and the `preset` actions `list`, `show`, `diff`,
+`apply`, `putback` and `undo`. The two ways use one clock and one read of the newest issue number. The other actions,
+such as `preset save`, `export`, `import` and `delete`, run only in the shell. When the exit codes, the bytes they print or the bytes of `control.json` are not the same, the command says
+how they differ and exits 1. The shell's change stays, and the action ends as it does without the check. With
+`CONVEYOR_PY_VERIFY=1` in the engine's environment, each seat, route, key and account a session asks for is also
+worked out both ways. When the two are not the same, stderr says which one differs, but not its value (a key can be
+in it), and the session gets no answer for it.
 
 The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conveyor/unit/unit.sh` runs them with
 `unittest` when the module changes, and all of them when `unit.sh` changes. A failed case makes `unit.sh` exit 1.

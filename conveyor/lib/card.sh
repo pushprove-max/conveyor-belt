@@ -8,7 +8,7 @@
 . "$HERE/lib/slices.sh" || exit 1
 . "$HERE/lib/modelpick.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
-. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup())
+. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" && . "$HERE/lib/mutate.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup()); mutate.sh: the Test step's mutation check (mutstep())
 began() { # <card> <issue> <what begins> [<more fields of the start line, a JSON object>]
   local e=''; [ -n "${4:-}" ] || [ "$3" != test ] || [ -z "${tbefore:-}" ] || set -- "$1" "$2" "$3" "$(jq -cn --arg b "$tbefore" '{before: $b}')" # a test step's start line in pretest() (lib/cardland.sh: tbefore), as settle()'s in its fit onto main there, is marked before: "review", so the Board draws no landing (track.jq)
   switchcode "$1" "$3"; rm -f "$CARDS/$1.firsttry" "$CARDS/$1.firsttry.new" "$CARDS/$1.reviewed"; capmark "$1" "$3" # capmark(): lib/run.sh
@@ -157,12 +157,12 @@ testfixprompt() { # <card prompt> <worktree> <the test run's exit> [the failures
   # Each failing case with its file and the place it failed, first. A case's line ends with ` (at <file>:<line>: <text>)`
   # when the output gave a stack; a shell case gives none, so its place is the line of its t_<name>() in its file, or, in a
   # standalone test file with no such function, the first line that names the case as `[<name>]` or in quotes (where it
-  # prints its FAIL, or hands its name to the check that does). A failed file that names no case has its own at. Then the raw end of the output, under its own heading.
+  # prints its FAIL, or hands its name to the check that does). A failed file that names no case has its own at. Then each file its own time limit stopped (testfails() ownLimit, with a first try's: ownfails(), lib/skiptests.sh) that no failed file names, as the output's end may not. Then the raw end of the output, under its own heading.
   while IFS=$'\037' read -r file name line; do
     [ -n "$file" ] || continue
     if [ -n "$name" ] && [[ $line != *" (at "* ]] && n=$(awk -v p="t_$name() {" -v q="[$name]" -v s="'$name'" -v d="\"$name\"" 'index($0, p) == 1 { print NR; t = 1; exit } !m && (index($0, q) || index($0, s) || index($0, d)) { m = NR } END { if (!t && m) print m }' "$2/$file" 2>/dev/null) && [ -n "$n" ]; then line+=" (at $file:$n)"; fi
     f+="- $file${line:+: $line}"$'\n'
-  done < <([ -z "${4:-}" ] || jq -r '.files[]? | .file as $f | if (.cases // []) != [] then .cases[] | [$f, (.name // ""), .line] elif .at then [$f, "", .at] else [$f, "", ""] end | join("\u001f")' <<<"$4" 2>/dev/null)
+  done < <([ -z "${4:-}" ] || jq -r '[.files[]?.file] as $l | ((.files[]? | .file as $f | if (.cases // []) != [] then .cases[] | [$f, (.name // ""), .line] elif .at then [$f, "", .at] else [$f, "", ""] end), (.ownLimit? | arrays | .[] | strings | select(IN($l[]) | not) | [., "", "went past its own time limit"])) | join("\u001f")' <<<"$4" 2>/dev/null)
   [ -z "$f" ] || f=$'\n\n# The failing cases of the changed tests, each with its file and the place it failed:\n'"$f"
   printf '%s' "$(attemptsin "$1" "${5:-}")$f"$'\n\n# The changed tests fail (exit '"$3"$'): fix that and nothing else. The end of the test output:\n'"$(tail -n 200 "$2.test" 2>/dev/null | tr -d '\000')"
 }
@@ -289,7 +289,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local route # route: where a failed test run goes (testroute())
   local cr # cr: a failed test line's carried and partial part (testlist.sh carriedrec())
   local mainsec=0 mwon # mwon: main's commit and the cases it waits on there (mainred.sh mainwait()); mainsec: the seconds it has waited for main to change or for the machine (mainwaited(), holdwaited()); its landed line's waitSec adds them to waitsec
-  local repaired='' lane queued='' tskip='' # tskip: why cardtest() skipped this pass's Test step (testskip(), read once before the run), so a rule changed during a run that passed does not record it as skipped; repaired: the repair lane passed its test step (mainred.sh repairlane()), or a main-red fix card's failures are other entries' (cardland.sh redelse()), saying how; lane: its exit; queued: another card had the landing turn (gather()), so it waits for the next batch
+  local repaired='' lane queued='' tskip='' tmut='' # tmut: settle()'s failed run (trc) is its mutation check's, so cardlanding() keeps MUTLINE and MUTWHY for cardfailed(); tskip: why cardtest() skipped this pass's Test step (testskip(), read once before the run), so a rule changed during a run that passed does not record it as skipped; repaired: the repair lane passed its test step (mainred.sh repairlane()), or a main-red fix card's failures are other entries' (cardland.sh redelse()), saying how; lane: its exit; queued: another card had the landing turn (gather()), so it waits for the next batch
   local ins rr # ins, rr: the review's instructions, and fix when it reviews the fix alone (donewhen.sh rereview()), reused when the last review stands (reusable())
   local ph pf pb pl vy vl=null # ph, pf: the hash and the files of the change's lint policy diff (lintpolicy()); pb: the body kept by the card it resumes; pl: the pack's lint field; vl, vy: the approval lines that are yeses to a visible change, and their count, after a stop for lint policy alone (cardready(): vislines())
   local go sx # go, sx: what the step that returned says follows (above), and its exit

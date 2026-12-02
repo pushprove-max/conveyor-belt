@@ -20,6 +20,8 @@
 # (`main fail <case>`, `main <case>`, $STUB/rerun.main); there, as on a clean tree, only the files a `fail` line names run.
 rerunsetup() {
   setup "$(jq -cs . <(issue 7 2026-01-01))"
+  # Each rerunsince() of the case also runs its bash twin (rerunsh()), and fails when pylib.testsel's list differs (#2193).
+  export CONVEYOR_PY_VERIFY=1
   # The stub runs each file's cases past a failed one (it does not read CONVEYOR_TEST_FAILFAST): it is a runner of the
   # rule Stop a card's tests at the first failure off. With the rule on, the run again runs each failed file whole
   # (t_failfastrerun, failfast.test.sh), and these cases' lists of what passed and what failed would have that line too.

@@ -230,10 +230,42 @@ p_callersstale() {
   [ "$got" = wthree ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh other(): callersof' "$T/out" \
     && ok "a changed function the coverage map does not hold runs the tests callersof gives" \
     || no "lib/w.sh other(), not in the map, 'echo other' to ': other': ran '$got', want 'wthree' by callersof: $(cat "$T/out")"
+  # Bug it catches: a change to a stale mapped function and to one the map does not hold, in the same file, failed the
+  # map as a whole, so callersof picked for both (wcmd, wtwo, wup for target()) and the map's case wone ran by chance.
+  # The mapped function keeps the map's cases; the other alone gets callersof's tests.
+  edit 's/echo uno/: uno/'; got=$(ran)
+  [ "$got" = "wone wthree" ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh target(): covof' "$T/out" \
+    && grep -qxF 'coverage map rule: conveyor/lib/w.sh other(): callersof' "$T/out" \
+    && ok "a stale mapped function changed with one the map does not hold runs the map's cases, the other callersof's" \
+    || no "lib/w.sh target() (stale row) 'echo uno' to ': uno' and other() (no row) 'echo other' to ': other': ran '$got', want 'wone wthree', target() by covof, other() by callersof: $(cat "$T/out")"
+  # The same with a function the change adds that no mapped function calls (fresh()): it gets callersof's tests alone.
+  git -C "$R" checkout -q -- conveyor/lib/w.sh; edit 's/echo uno/: uno/'; printf 'fresh() {\n  echo fresh\n}\n' >> "$R/conveyor/lib/w.sh"; got=$(ran)
+  [ "$got" = "wfour wone" ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh target(): covof' "$T/out" \
+    && grep -qxF 'coverage map rule: conveyor/lib/w.sh fresh(): callersof' "$T/out" \
+    && ok "a stale mapped function changed with an added uncalled function runs the map's cases, the added one callersof's" \
+    || no "lib/w.sh target() (stale row) 'echo uno' to ': uno' and fresh() added: ran '$got', want 'wfour wone', target() by covof, fresh() by callersof: $(cat "$T/out")"
   git -C "$R" checkout -q -- conveyor/lib/w.sh; printf 'fresh() {\n  echo fresh\n}\n' >> "$R/conveyor/lib/w.sh"; got=$(ran)
   [ "$got" = wfour ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh fresh(): callersof' "$T/out" \
     && ok "a function the change adds that no mapped function calls runs the tests callersof gives" \
     || no "lib/w.sh fresh() added, called by no mapped function: ran '$got', want 'wfour' by callersof: $(cat "$T/out")"
+  # As in the proof, the stale mapped function calls the one the map does not hold: target() calls other(), and
+  # wfive.test.sh names target() but its stale row does not list it. Bug it catches: callersof for other() skipped its
+  # caller target() as mapped, so wfive, a test that reaches other() through target(), did not run.
+  git -C "$R" checkout -q -- conveyor/lib/w.sh; printf 't_wfive() {\n  target\n}\n' > "$R/conveyor/tests/wfive.test.sh"
+  echo '{"area": "w", "test": "wfive.test.sh"}' >> "$R/.conveyor/engine-areas.json"; git -C "$R" add -A; git -C "$R" commit -qm wfive
+  edit 's/echo uno/other/; s/echo other/: other/'; got=$(ran)
+  [ "$got" = "wfive wone wthree" ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh target(): covof' "$T/out" \
+    && grep -qxF 'coverage map rule: conveyor/lib/w.sh other(): callersof' "$T/out" \
+    && ok "a function the map does not hold, called by a stale mapped one, runs the tests that name its mapped caller" \
+    || no "lib/w.sh target() (stale row) 'echo uno' to 'other' and other() (no row) 'echo other' to ': other': ran '$got', want 'wfive wone wthree', target() by covof, other() by callersof with its caller target(): $(cat "$T/out")"
+  # Bug it catches: when callersof cannot pick for the function covof left (a line outside the functions of lib/v.sh
+  # calls other()), only the map's case for target() ran, and nothing ran for other(). Its area (with wfive) runs.
+  git -C "$R" checkout -q -- conveyor/lib/w.sh; echo other > "$R/conveyor/lib/v.sh"; git -C "$R" commit -qam vother
+  edit 's/echo uno/: uno/; s/echo other/: other/'; got=$(ran)
+  [ "$got" = "wcmd wfive wfour wone wthree wtwo wup" ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh target(): covof' "$T/out" \
+    && grep -qxF 'coverage map rule: conveyor/lib/w.sh other(): area' "$T/out" \
+    && ok "a function covof leaves that callersof cannot pick for runs its area, the mapped one the map's cases" \
+    || no "lib/w.sh target() (stale row) and other() (no row, called outside the functions of lib/v.sh) changed: ran '$got', want area w, target() by covof, other() by area: $(cat "$T/out")"
 }
 
 for p in callers callersalso callersmany callerstop callersstartup callerstable callerscomment doctests callersstale; do part "$p"; done

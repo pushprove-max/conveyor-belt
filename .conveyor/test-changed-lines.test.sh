@@ -14,6 +14,8 @@ AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
 # The loop's test step sets these: left set, the scratch test-changed.sh runs below would select the card's files too.
 unset CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_LOG CONVEYOR_TEST_FILELIST CONVEYOR_TEST_RERUN CONVEYOR_TEST_CASES
+# Each covof below also runs its bash twin (covsh), and a run whose pylib.testsel answer differs stops (#2193).
+export CONVEYOR_PY_VERIFY=1
 bad=0; n=0
 ok() { n=$((n + 1)); echo "ok $n - $1"; }
 no() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
@@ -25,6 +27,8 @@ no() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/lib" "$R/conveyor/tests"
 cp "$HERE/coverage.sh" "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$R/.conveyor/"
 cp "$ROOT/conveyor/lib/portable.sh" "$ROOT/conveyor/lib/loadfactor.sh" "$ROOT/conveyor/lib/code.awk" "$R/conveyor/lib/"
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=$ROOT/conveyor
 printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"outside": "conveyor/lib/loadfactor.sh"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' \
   '{"area": "g", "file": "conveyor/lib/g.sh"}' '{"area": "g", "file": "conveyor/lib/h.sh"}' '{"area": "g", "test": "b.test.sh"}' \
   '{"area": "g", "test": "d.test.sh"}' '{"area": "g", "file": "conveyor/conveyor.sh"}' > "$R/.conveyor/engine-areas.json"
@@ -58,9 +62,10 @@ done
 mapat() { # <sha>: the map, committed
   bash "$HERE/coverage.sh" --write 2026-11-27T00:00:00Z "$F/sums" "$F/runs" "$F/lines" "$1" > "$M" && git -C "$R" add -A && git -C "$R" commit -qm map
 }
-# cases: the engine cases test-changed.sh runs for the working tree's change (its log's TESTRUN case lines), sorted.
+# cases: the engine cases test-changed.sh runs for the working tree's change (its log's TESTRUN case lines), sorted;
+# its exit status in $F/rc.
 cases() {
-  rm -rf "$F/log"; mkdir "$F/log"; (cd "$R" && CONVEYOR_TEST_LOG=$F/log bash .conveyor/test-changed.sh) > "$F/out" 2>&1
+  rm -rf "$F/log"; mkdir "$F/log"; (cd "$R" && CONVEYOR_TEST_LOG=$F/log bash .conveyor/test-changed.sh) > "$F/out" 2>&1; echo $? > "$F/rc"
   sed -n 's/^TESTRUN case	conveyor\/tests\/a.test.sh	//p' "$F/log/test-changed.log" | LC_ALL=C sort | paste -sd ' ' -
 }
 mapat "$SHA" || no "the map could not be written"
@@ -71,6 +76,34 @@ got=$(cases)
 [ "$got" = "c01 c02" ] && grep -qxF 'coverage map rule: conveyor/lib/f.sh big(): lines' "$F/out" \
   && ok "a change to a line two of a function's 60 cases ran runs those two, by the rule lines" \
   || no "line 4 of big() changed (run by c01, c02): ran '$got': $(cat "$F/out")"
+# #2193: covof's math is pylib.testsel's (covpy), and under CONVEYOR_PY_VERIFY=1 (as each run here) its bash twin
+# (covsh) gives the same answer or the run stops. Bug it catches: a twin never compared, so this file's runs prove no
+# parity; the twin's answer used in place of pylib.testsel's; or a run that names the mismatch and still exits 0
+# (its exit is checked, not only its lines). The twin here reads no changed line (no covlines);
+# the scratch test-changed.sh so edited is a changed shell file of the run too, which the run may read first.
+cp "$R/.conveyor/test-changed.sh" "$F/tc.sh" && sed -i.bak 's/^  covlines "\$f" "\$a" "\$@"$/  :/' "$R/.conveyor/test-changed.sh" \
+  && rm -f "$R/.conveyor/test-changed.sh.bak" && ! cmp -s "$F/tc.sh" "$R/.conveyor/test-changed.sh" || no "the scratch twin could not be made to differ"
+got=$(cases)
+[ -z "$got" ] && [ "$(cat "$F/rc")" = 1 ] && grep -qE '^test-changed: CONVEYOR_PY_VERIFY: covof of [^ ]+: pylib.testsel gives \{.*\}, its bash twin \(covsh\) \{.*\}; nothing run$' "$F/out" \
+  && ok "under CONVEYOR_PY_VERIFY=1, a bash twin whose answer differs from pylib.testsel's stops the run, naming both" \
+  || no "line 4 of big() changed, the twin reading no line: ran '$got', exit $(cat "$F/rc"), want 1: $(cat "$F/out")"
+got=$(CONVEYOR_PY_VERIFY=0 cases)
+[ "$got" = "c01 c02" ] && ok "with no CONVEYOR_PY_VERIFY, the selection is pylib.testsel's (the twin, which reads no line, is not run)" \
+  || no "line 4 of big() changed, CONVEYOR_PY_VERIFY=0: ran '$got', want 'c01 c02': $(cat "$F/out")"
+cp "$F/tc.sh" "$R/.conveyor/test-changed.sh"
+# #2193: a coverage map pylib.testsel refuses (a merge marker left in it) is left out, as the bash selector left it, and
+# the run says the line it refused. Bugs it catches: the refusal was dropped, so nothing said why the map chose nothing;
+# and (E8) a fallback that drops or adds cases: the run selects what it selects with no map at all, and under
+# CONVEYOR_PY_VERIFY=1 its bash twin, which reads no broken map either, is compared too (a differing twin exits 1).
+git -C "$R" rm -q "$M" && git -C "$R" commit -qm 'no map' -- "$M" && want=$(cases) && git -C "$R" reset -q HEAD~1 \
+  && git -C "$R" checkout -q -- "$M" && [ -n "$want" ] || no "the selection with no map could not be read: '$want'"
+printf '<<<<<<< HEAD\n' >> "$M" && git -C "$R" commit -qm 'a broken map' -- "$M" || no "the broken map could not be committed"
+got=$(cases)
+[ "$(cat "$F/rc")" = 0 ] && [ "$got" = "$want" ] \
+  && grep -qE '^test-changed: pylib.testsel cov of conveyor/lib/f.sh refused its input: testsel: coverage.jsonl line [0-9]+: no JSON$' "$F/out" \
+  && ok "a coverage map with a broken line is left out, and the run names the line" \
+  || no "line 4 of big() changed, a merge marker in the map: ran '$got', want '$want' (no map), exit $(cat "$F/rc"), want 0 and the refused line: $(cat "$F/out")"
+git -C "$R" reset -q HEAD~1 && git -C "$R" checkout -q -- "$M"
 git -C "$R" checkout -q -- conveyor/lib/f.sh
 # A line no command started on in the trace (`else`, line 5) stands as the nearest lines before and after it that have
 # rows: 4 and 6. (A comment added to it would be a comment-only change, which runs no test at all.)

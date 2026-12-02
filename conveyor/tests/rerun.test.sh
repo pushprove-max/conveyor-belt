@@ -263,6 +263,8 @@ t_rerunfailpart() {
 ffsetup() {
   local b0 b1 f; w=$T/$CASE/cards/c7
   setup '[]'
+  # Each rerunsince() of the case also runs its bash twin (rerunsh()), and fails when pylib.testsel's list differs (#2193).
+  export CONVEYOR_PY_VERIFY=1
   printf '%s\n' x1 x2 > "$R/x.sh"; echo y1 > "$R/y.sh"; for f in xt yt zt; do echo "echo $f" > "$R/$f.test.sh"; done
   cachelistsetup x.sh y.sh {xt,yt,zt}.test.sh
   b0=$(git -C "$w" rev-parse HEAD) && printf '%s\n' card x2 > "$w/x.sh" && git -C "$w" add -A \
@@ -291,6 +293,25 @@ t_rerunfastfit() {
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(cat "$T/$CASE/kept")" = 'pass yt.test.sh|pass zt.test.sh|changed x.sh|main x.sh' ] \
     || fail "after the fast resolver merged x.sh alone (.fastfit: x.sh), the list did not keep the passes of yt.test.sh and zt.test.sh, with x.sh its only changed and main file (exit $(cat "$T/$CASE/rc")): $(cat "$T/$CASE/kept" "$T/$CASE/run.out")"
   [ ! -e "$w.fastfit" ] || fail "the run left <worktree>.fastfit for a later run to read again"
+}
+
+# #2193: rerunsince()'s math is pylib.testsel rerun's, and under CONVEYOR_PY_VERIFY=1 (as each case here) its bash
+# twin (rerunsh()) gives the same exit and list, or rerunsince() keeps no list (exit 1, RERUN_WHY says why) and names
+# both exits. Bug it catches: a twin never compared, so the cases here prove no parity; or the twin's list kept in place
+# of pylib.testsel's. The twin here keeps no pass (rerunkeep() prints none).
+t_rerunpyverify() {
+  local run
+  ffsetup; printf '%s\n' "$ft" x.sh > "$w.fastfit"
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  run='rerunkeep() { :; }; rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)" "$(cat "$wt.fastfit")"; echo "$?: $RERUN_WHY" > "$T/$CASE/rc"'
+  LASTPASS=$'xt.test.sh\tx.sh\nyt.test.sh\ty.sh\nzt.test.sh\tzt.test.sh' cachelistrun "$run"
+  [ "$(cat "$T/$CASE/rc")" = '1: the list for this run could not be made (exit 4): pylib.testsel rerun and its bash twin differ (CONVEYOR_PY_VERIFY)' ] \
+    && grep -qF "CONVEYOR_PY_VERIFY: rerunsince() of $w: pylib.testsel rerun gives exit 0, its bash twin (rerunsh()) 0" "$T/$CASE/run.out" \
+    && cmp -s "$w.rerun" "$T/$CASE/rerun0" \
+    || fail "a twin that keeps no pass did not stop the list, or it was not named: $(cat "$T/$CASE/rc" "$T/$CASE/run.out" "$w.rerun")"
+  LASTPASS=$'xt.test.sh\tx.sh\nyt.test.sh\ty.sh\nzt.test.sh\tzt.test.sh' CONVEYOR_PY_VERIFY=0 cachelistrun "$run"
+  [ "$(cut -d: -f1 "$T/$CASE/rc")" = 0 ] && [ "$(grep -E $'^(pass|changed|main)\t' "$w.rerun" | tr '\t' ' ' | paste -sd'|')" = 'pass yt.test.sh|pass zt.test.sh|changed x.sh|main x.sh' ] \
+    || fail "with no CONVEYOR_PY_VERIFY, the list is not pylib.testsel's (or the twin, which keeps no pass, ran): $(cat "$T/$CASE/rc" "$T/$CASE/run.out" "$w.rerun")"
 }
 
 # A merge in doubt (<worktree>.whole: a session edited the card outside the conflicts), a list that names a file main

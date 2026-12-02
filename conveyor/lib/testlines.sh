@@ -97,7 +97,7 @@ cachereaders() { # <changes> [<worktree>] [<tree>]
 # whose test file ran no line of a source kept the row of that source's blob, and another card's edit of that line,
 # which its own test file ran, kept its pass.
 lineshit() { # <worktree> <rows> [<tree>]
-  local p b d='' t r rows=$2 off='' ip=()
+  local t r rows=$2 off='' ip=()
   if [ -n "${3:-}" ]; then
     while IFS=$'\t' read -r t r; do
       [ "$r" != "$3" ] || continue
@@ -108,14 +108,21 @@ lineshit() { # <worktree> <rows> [<tree>]
     [ -z "$off" ] || { printf '%s' "$off"; rows=$(O=$off awk -F'\t' 'BEGIN { n = split(ENVIRON["O"], x, "\n"); for (i = 1; i <= n; i++) o[x[i]] = 1 } !($1 in o)' <<<"$2"); }
   fi
   [ -n "$rows" ] || return 0
+  jq -Rrn --rawfile d <(cut -f2,3 <<<"$rows" | lineshunks "$1" "${3:-}") -f "$CODE/jq/ranlines.jq" <<<"$rows" 2>/dev/null || cut -f1 <<<"$rows"
+}
+# ranlines.jq's $d (lineshit(); pylib.testsel's hunks, rerunsince()) of the `<source>\t<blob>` lines on stdin: for each
+# once, a line `K\t<source>\t<blob>`, then the hunks of the staged source against that blob, or `!` when the blob
+# cannot be read or, given <tree>, is not the source in <tree>.
+lineshunks() { # <worktree> [<tree>]
+  local p b d=''
   while IFS=$'\t' read -r p b; do
     d+="K"$'\t'"$p"$'\t'"$b"$'\n'
-    if [ -n "${3:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$3:$p" 2>/dev/null)" != "$b" ]; then d+='!'$'\n'
+    if [ -n "${2:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$2:$p" 2>/dev/null)" != "$b" ]; then d+='!'$'\n'
     elif git -C "$1" cat-file -e "$b" 2>/dev/null; then
       d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show ":$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
     else d+='!'$'\n'; fi
-  done < <(cut -f2,3 <<<"$rows" | LC_ALL=C sort -u)
-  jq -Rrn --rawfile d <(printf '%s' "$d") -f "$CODE/jq/ranlines.jq" <<<"$rows" 2>/dev/null || cut -f1 <<<"$rows"
+  done < <(LC_ALL=C sort -u)
+  printf '%s' "$d"
 }
 # Of the files named on stdin (one a line) that differ between <tree a> and <tree b> in <worktree>, those whose change
 # is of comments or whitespace alone (#2140), one a line: a .sh, .js, .mjs or .py file on both trees, not the same on
@@ -184,4 +191,106 @@ rerunkeep() { # <worktree> <changes> <tree a> <tree b>
       n = split(K, x, "\n"); for (i = 1; i <= n; i++) { split(x[i], y, "\t"); kf[y[1]] = 1; e[x[i]] = 1 } }
     $1 != "pass" && $1 != "ok" && $1 != "fail" { next }
     { if ($2 in kf) { if (!($1 == "ok" && (($2 "\t" $3) in e))) print } else if (!($2 in d)) print }' "$1.rerun"
+}
+# What rerunsince() (lib/testlist.sh) gives pylib.testsel rerun of the files that differ between <tree a>, the tree last
+# tested, and <tree b>, the tree now (its rd, `<status>\t<file>` lines), into its locals: those whose change is of
+# comments or whitespace alone (co: codesame()), those most tests read (sh: sharedin()), the cases of each test file
+# the fix edited of which <worktree>.rerun keeps `ok` lines and no `pass` line ({<file>: [<case>]}: oc, owncases()), and
+# in <worktree>.rerun.hunks the hunks of each source it edits that $TESTLINES holds the lines of (lineshunks(), with
+# <tree a>: a row not of the tree last tested is `!`).
+# shellcheck disable=SC2034,SC2154 # co, sh, oc and rd are rerunsince()'s locals
+rerunread() { # <worktree> <tree a> <tree b>
+  local f c
+  co=$(cut -f2 <<<"$rd" | codesame "$1" "$2" "$3"); sh=$(sharedin "$1" "$rd")
+  while IFS= read -r f; do
+    awk -F'\t' -v f="$f" '$2 == f { if ($1 == "ok") o = 1; else if ($1 == "pass") p = 1 } END { exit !(o && !p) }' "$1.rerun" 2>/dev/null \
+      && c=$(owncases "$1" "$f" "$2" "$3") && oc=$(jq -c --arg f "$f" --arg c "$c" '. + {($f): ($c | split("\n"))}' <<<"$oc")
+  done < <(awk -F'\t' '$1 ~ /^M/ { print $2 }' <<<"$rd")
+  editedhunks "$1" "$rd" "$2" > "$1.rerun.hunks"
+}
+# pylib.testsel's hunks (rerunread(), readersin()) of <changes> (`<status>\t<file>` lines) in <worktree>: lineshunks()
+# of each $TESTLINES row of a source the change edits (status M), with [<tree>] as lineshunks() reads it; none when
+# $TESTCACHE or $TESTLINES is empty.
+editedhunks() { # <worktree> <changes> [<tree>]
+  [ -s "$TESTCACHE" ] && [ -s "$TESTLINES" ] || return 0
+  awk -F'\t' 'NR == FNR { s[$0] = 1; next } ($2 in s) { print $2 "\t" $3 }' \
+    <(awk -F'\t' '$1 ~ /^M/ { print $2 }' <<<"$2") "$TESTLINES" | lineshunks "$1" "${3:-}"
+}
+# pyreaders <worktree> <changes> (`<status>\t<file>` lines): pylib.testsel readers' answer into READERS
+# (conveyor/pylib/testsel/__main__.py readers(), #2193; lib/testlist.sh readersin() and nocaseask()): readers, the test
+# files whose last pass read a file of the changes less the test map's shared files (cachereaders()); of them, add,
+# those still there that the list (fs, TEST_CASES, NOCASEOFF) does not hold, and whole, those it holds with only some
+# cases; shared, those files; read false when each change is one. It gives it $TESTCACHE, $TESTLINES and the hunks of
+# each source the change edits (editedhunks()). Fails, saying why on stderr, when pylib.testsel refuses a line of them
+# (exit 3, naming it) or cannot run; under CONVEYOR_PY_VERIFY=1, when its bash twin (readerssh()) gives another
+# answer, saying both.
+# shellcheck disable=SC2154 # fs is listcmd()'s
+pyreaders() { # <worktree> <changes>
+  local q t rc=0
+  READERS=''
+  editedhunks "$1" "$2" > "$1.readers.hunks"
+  q=$(jq -cn --arg w "$1" --arg c "$2" --arg s "$(mapread "$1" 2>/dev/null | jq -r '.shared // [] | .[] | strings' 2>/dev/null)" \
+      --arg fs "$(printf '%s\n' "${fs[@]}")" --arg cs "$(cut -f1 <<<"${TEST_CASES:-}")" --arg n "${NOCASEOFF:-}" --arg p "$TESTCACHE" \
+      --arg l "$TESTLINES" --arg h "$1.readers.hunks" --argjson wh "$(cachewhole "$1")" 'def files: split("\n") | map(select(. != ""));
+      {worktree: $w, changes: ($c | files | map(split("\t") | .[0:2])), shared: ($s | files), fs: ($fs | files), cases: ($cs | files | unique),
+       nocase: ($n | files), passes: $p, testlines: $l, hunks: $h, whole: $wh}') \
+    && READERS=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.testsel readers <<<"$q" 2> "$1.readers.why") || rc=$?
+  [ "$rc" = 0 ] || echo "conveyor: pylib.testsel readers could not read the readers of the change in $1 (exit $rc), so the list adds none: $(cat "$1.readers.why" 2>/dev/null)" >&2
+  if [ "$rc" = 0 ] && [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] && t=$(readerssh "$1" "$2") && [ "$t" != "$(jq -c '{readers, shared, add, whole, read}' <<<"$READERS")" ]; then
+    echo "conveyor: CONVEYOR_PY_VERIFY: the readers of the change in $1: pylib.testsel readers gives $READERS, its bash twin (readerssh()) $t, so the list adds none" >&2; rc=4
+  fi
+  rm -f "$1.readers.hunks" "$1.readers.why"
+  [ "$rc" = 0 ]
+}
+# pyreaders()'s bash twin (#2193): readersin()'s math as it was before pylib.testsel, printed as pylib.testsel readers
+# prints it. Run under CONVEYOR_PY_VERIFY=1 alone.
+# shellcheck disable=SC2154 # fs is listcmd()'s
+readerssh() { # <worktree> <changes>
+  local f c=$2 s a=() w=() r=() rd=false
+  s=$(sharedin "$1" "$c"); [ -z "$s" ] || c=$(lessshared "$1" "$c")
+  if [ -n "$c" ]; then rd=true
+    while IFS= read -r f; do
+      r+=("$f")
+      [ -f "$1/$f" ] || continue
+      [ -z "${NOCASEOFF:-}" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
+      if [ ${#fs[@]} != 0 ] && grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")"; then
+        ! grep -qxF -- "$f" <<<"$(cut -f1 <<<"${TEST_CASES:-}")" || w+=("$f")
+      else a+=("$f"); fi
+    done < <(cachereaders "$c" "$1")
+  fi
+  jq -cn --arg r "$(printf '%s\n' "${r[@]}")" --arg s "$s" --arg a "$(printf '%s\n' "${a[@]}")" --arg w "$(printf '%s\n' "${w[@]}")" --argjson d "$rd" \
+    'def files: split("\n") | map(select(. != "")); {readers: ($r | files), shared: ($s | files), add: ($a | files), whole: ($w | files), read: $d}'
+}
+# rerunsince()'s bash twin (#2193): its math as it was before pylib.testsel, on the facts rerunsince() read (its ch,
+# m, c, rd, co, ff and has, read from its locals), the list into <worktree>.rerun.sh, and its exit (1, 2) as
+# rerunsince()'s. Run under CONVEYOR_PY_VERIFY=1 alone, so rerunsince() fails when the two differ.
+# shellcheck disable=SC2154 # ch, m, c, rd, co, ff and has are rerunsince()'s locals
+rerunsh() { # <worktree> <the staged change's id> <HEAD> <tree> <the tree last tested> <the commit last tested on>
+  local ch=$ch m=$m rd=$rd co=$co
+  [[ " ${has[*]} " == *" changed "* ]] || return 1
+  if [ "$6" != "$3" ]; then
+    [[ " ${has[*]} " == *" card "* ]] || return 1
+    ch=$(grep -xF -f <(grep . <<<"$c") <<<"$ch")
+    [ -z "$(grep -vxF -f <(grep . <<<"$m") <<<"$ch")" ] || return 2; [ -z "$ff" ] || m=$(grep -xF -f <(printf '%s\n' "$ff") <<<"$m")
+  fi
+  # A test file whose last pass on record read a file that differs between the two trees (cachereaders(), #1619) keeps
+  # no `pass`, `ok` or `fail` line, so it runs whole though the command selects none of it (runfiles()): bug, a fix
+  # that changed a file a passed test read kept that pass, and runfiles() left the test off. A linked test file keeps
+  # its pass: the `changed` lines make the command run the links of each changed file (.conveyor/test-changed.sh).
+  # As readersin() reads a change: not for a file most tests read (lessshared()), and a reader of a file the fix edits
+  # only when the fix touches a line its pass ran ($TESTLINES, lineshit()). Bug: a 1-line fix to a Board script dropped
+  # the pass of each page test that imports it, though none of them ran that line. Only a $TESTLINES row of the source
+  # as the tree last tested has it is read: another card's row is of another version of the file.
+  [[ " ${has[*]} " == *" status "* ]] || return 1
+  # A file whose change between the two trees is of comments or whitespace alone (codesame()) is left out of both: it
+  # drops no pass and is no `changed` line. Bug (#2140): a fix that edited only comments ran again each test of the
+  # files it touched. On a HEAD that moved, the check for a merge in doubt (2, above) still reads each file. So is each file the fast resolver did not merge (ff).
+  co=$([ -z "$co" ] || printf '%s\n' "$co"; [ -z "$ff" ] || cut -f2 <<<"$rd" | grep -vxF -f <(printf '%s\n' "$ff"))
+  [ -z "$co" ] || { rd=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$co") <(printf '%s\n' "$rd"))
+    ch=$(grep -vxF -f <(printf '%s\n' "$co") <<<"$ch"); }
+  # rd: the lines kept (rerunkeep(): a test file edited inside some cases alone keeps its others).
+  rd=$(lessshared "$1" "$rd") && rd=$(rerunkeep "$1" "$rd" "$5" "$4") || return 1
+  # tested: the tree last tested, from which .conveyor/test-changed.sh (casesof) picks the cases of a changed case file.
+  { printf 'change\t%s\nbase\t%s\ntree\t%s\ntested\t%s\n' "$2" "$3" "$4" "$5"; [ "$6" = "$3" ] || printf 'from\t%s\n' "$6"
+    awk length <<<"$rd"; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.sh"
 }

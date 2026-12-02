@@ -83,7 +83,8 @@ t_visibleyes() {
   # Bugs: the blocked card's change is thrown away with its worktree; the comment does not name the kept patch.
   k=$(st 'select(.issue == 8 and .step == "blocked") | "\($ENV.ST)/\(.kept)"'); old=$(st 'select(.issue == 8 and .step == "blocked") | .card')
   grep -qx '+two' "$k/$old.patch" && [ "$(cat "$k/$old.base")" = "$head" ] && [ -s "$k/$old.review" ] && [ -s "$k/$old.trailers" ] || fail "the blocked card's patch, the commit it was built on and its review are not in the kept folder: $(ls "$k" 2>&1)"
-  grep -qF "builds the next card from the kept work (2 files, 1 KB)." "$STUB/comments" && grep -qxF "<sub>Card $old · \`<state>/kept/${k##*/}/$old.patch\` · built on ${head:0:7}</sub>" "$STUB/comments" || fail "the block comment does not name the kept patch and its size: $(cat "$STUB/comments")"
+  # Bug: the card keeps the issue body (visgate()), and the Next line had a second sentence on a rewrite of the issue.
+  grep -qxF "**Next:** \`conveyor.sh retry 8\` builds the next card from the kept work (2 files, 1 KB), or from nothing if the issue's section of what customers or staff will see changes first." "$STUB/comments" && grep -qxF "<sub>Card $old · \`<state>/kept/${k##*/}/$old.patch\` · built on ${head:0:7}</sub>" "$STUB/comments" || fail "the block comment does not name the kept patch and its size: $(cat "$STUB/comments")"
   # Retried without the approval line, the card waits again, still with no build and no review, and keeps its work.
   # Real retry and turns: what is proved is that the next card picks up the kept patch from the records and the
   # kept folder, which only a turn after `retry` does.

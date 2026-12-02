@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""python3 -S -m pylib.testsel <select | rerun>, run in conveyor/, one JSON request object on stdin.
+"""python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers>, run in conveyor/, one JSON request object on
+stdin.
 
 select prints the <worktree>.testlist object (lib/cardlist.sh listcmd(), listown()): its mode, files, by, age,
 reasons, left, why, cases, notTests, noCase and sharedRead; why's sentences are lib/prompts.sh's texts, read from
@@ -20,7 +21,15 @@ there. Its request:
   changed since the list was tested (MAINFROM).
 rerun prints the list for a run again (rerunsince()): its request names rerun: <worktree>.rerun, change, head,
 tree, and the Facts of rerun.py by their names, with passes, testlines, hunks and whole as above; exit 1 or 2 as
-rerunsince() fails, its why on stderr. A request or file of a shape it does not know: exit 3, naming the line.
+rerunsince() fails, its why on stderr. lib/testlist.sh rerunsince() runs it.
+cov prints covof's math of one changed shell file (cov(), below; .conveyor/test-changed.sh covpy runs it): its request
+names map, file, fns (the functions the map stands on), old (the changed functions TXFROM has) with their sums there,
+and ranges, hunks, main and guards as a coverage file of select's.
+narrow prints the narrowing decisions of .conveyor/test-changed.sh (narrow(), below; its narrowpy runs it): which
+linked engine case files run whole, cnarrow, and the runner cases of a file main changed.
+readers prints readersin()'s math (readers(), below; lib/testlist.sh readersin() runs it): the test files whose last
+pass read a changed file that the list adds, those on it that run whole, and the changed files most tests read.
+A request or file of a shape it does not know: exit 3, naming the line.
 """
 import json
 import os
@@ -86,6 +95,64 @@ def _readers(req: dict):
     return last, whole, lambda ch: set(rd.readers(ch, last, whole, rec, hs))
 
 
+def _lines(rows: sl.Rows, c: dict) -> tuple[dict[str, dict], list[str]]:
+    """covlines of one file (c: {file, ranges, hunks, main, guards}, as select's coverage files): ({fn: {u, b}}, the
+    units that ran its changed lines; the functions whose changed lines stand at the map's commit: COVSAME)."""
+    q = {}
+    for fn, (s, e) in c.get("ranges", {}).items():
+        lines = sl.changed_lines([tuple(h) for h in c.get("hunks", [])], s, e)
+        at = sl.lines_at([tuple(h) for h in c.get("main", [])], s, e, lines) if lines else None
+        if at:
+            q[fn] = {"lo": at[0], "hi": at[1], "lines": at[2]}
+    return sl.line_units(rows, c["file"], q, c.get("guards", {})), list(q)
+
+
+def cov(req: dict) -> dict:
+    """covof's math of one changed file (.conveyor/test-changed.sh covpy): covlines (_lines) on the request's file,
+    then the map's units of its functions (fns) or of their changed lines, and the drift of those TXFROM has (old,
+    with their sums there). held false names why the map cannot stand for the change (NotHeld), with no units."""
+    rows = sl.read_map(_text(req.get("map")), "coverage.jsonl")
+    lu, same = _lines(rows, req)
+    out = {"lines": sorted(lu), "branch": sorted(k for k, v in lu.items() if v["b"]), "same": same}
+    try:
+        got = sl.cov_units(rows, req["file"], req.get("fns", []), {k: v["u"] for k, v in lu.items()})
+    except sl.NotHeld as e:
+        return out | {"held": False, "why": str(e)}
+    stale = sl.cov_stale(rows, req["file"], req.get("old", []), req.get("sums", {}), same)
+    return out | {"held": True, "units": [list(p) for p in got], "stale": stale}
+
+
+def _strs(v, name: str) -> list[str]:
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise Refused(f"the request: {name} is no list of strings")
+    return v
+
+
+def narrow(req: dict) -> dict:
+    """The narrowing decisions of .conveyor/test-changed.sh (narrowpy), each of the request's keys answered:
+    linked ({map, files: {file: {by, cases}}, picked}): whole, the linked engine case files that run whole (pickend);
+    cnarrow ({covsel, areawhole, runner, cases}): cnarrow, a bool; fresh ({cases, full}): cases, those of a file main
+    changed that run, null when none (freshen)."""
+    out: dict = {}
+    if (lk := req.get("linked")) is not None:
+        fs = lk["files"]
+        if not isinstance(fs, dict):
+            raise Refused("the request: linked files is no object")
+        for t, v in fs.items():
+            _strs(v["by"], f"the files that link {t}")
+            if v["cases"] is not None:
+                _strs(v["cases"], f"the cases of {t}")
+        out["whole"] = sl.linked_whole(fs, _strs(lk["picked"], "picked"),
+                                       lambda: sl.runner_cases(sl.read_map(_text(lk.get("map")), "coverage.jsonl")))
+    if (c := req.get("cnarrow")) is not None:
+        if not all(isinstance(c[k], bool) for k in ("covsel", "areawhole", "runner")):
+            raise Refused("the request: cnarrow's covsel, areawhole and runner are no bools")
+        out["cnarrow"] = sl.case_narrow(c["covsel"], c["areawhole"], c["runner"], _strs(c["cases"], "cnarrow cases"))
+    if (f := req.get("fresh")) is not None:
+        out["cases"] = sl.fresh_cases(_strs(f["cases"], "fresh cases"), _strs(f["full"], "fresh full"))
+    return out
+
+
 def _coverage(req: dict, exists) -> list[tuple[str, str]] | None:
     """The (test file, case) pairs the coverage map selects for the change (case "": the whole file), None when it
     holds none of its files (NotHeld)."""
@@ -94,13 +161,8 @@ def _coverage(req: dict, exists) -> list[tuple[str, str]] | None:
         return None
     rows, out = sl.read_map(_text(cov.get("map")), "coverage.jsonl"), []
     for c in cov.get("files", []):
-        f, q = c["file"], {}
-        for fn, (s, e) in c.get("ranges", {}).items():
-            lines = sl.changed_lines([tuple(h) for h in c.get("hunks", [])], s, e)
-            at = sl.lines_at([tuple(h) for h in c.get("main", [])], s, e, lines) if lines else None
-            if at:
-                q[fn] = {"lo": at[0], "hi": at[1], "lines": at[2]}
-        lov = {k: v["u"] for k, v in sl.line_units(rows, f, q, c.get("guards", {})).items()}
+        f = c["file"]
+        lov = {k: v["u"] for k, v in _lines(rows, c)[0].items()}
         try:
             got = sl.cov_units(rows, f, c["fns"], lov)
         except sl.NotHeld as e:
@@ -149,6 +211,46 @@ def _reasons(req, fs, pairs, add, also, readers_of):
     return out
 
 
+def _readers_in(changes, shared, last, readers_of, exists, nocase, fs, case_files) -> dict | None:
+    """readersin()'s math: readers, the test files whose last pass read a file of <changes> less those most tests read
+    (<shared>, the test map's); of them, each still there and not in <nocase>: add, those not on the list (<fs>);
+    whole, those on it with only some of their cases (<case_files>), which run whole; and shared, the changed files
+    <shared> names. None when there are no passes or no changes; read false when each change is a shared file:
+    readersin() adds nothing."""
+    if not (last and changes):
+        return None
+    ps = set(shared)
+    sh = sorted({p for _, p in changes if p in ps})
+    ch = rd.less_shared(changes, sh)
+    if not ch:
+        return {"readers": [], "shared": sh, "add": [], "whole": [], "read": False}
+    rs, add, whole, fs, case_files = sorted(readers_of(ch)), [], [], set(fs), set(case_files)
+    for f in rs:
+        if not exists(f) or f in nocase:
+            continue
+        if f in fs:
+            if f in case_files:
+                whole.append(f)
+            continue
+        add.append(f)
+    return {"readers": rs, "shared": sh, "add": add, "whole": whole, "read": True}
+
+
+def readers(req: dict) -> dict:
+    """readersin() (lib/testlist.sh): _readers_in() of the request's changes ([[status, file]]), shared, fs, cases
+    (the files on the list with only some cases), nocase, with passes, testlines, hunks and whole as select's, and
+    worktree, where a test file is one only while it is there. read false: it adds nothing (readersin() returns)."""
+    last, _, readers_of = _readers(req)
+    changes = [(s, p) for s, p in req.get("changes", [])]
+
+    def exists(p):
+        return os.path.isfile(os.path.join(req["worktree"], p))
+    got = _readers_in(changes, _strs(req.get("shared", []), "shared"), last, readers_of, exists,
+                      set(_strs(req.get("nocase", []), "nocase")), _strs(req.get("fs", []), "fs"),
+                      _strs(req.get("cases", []), "cases"))
+    return got or {"readers": [], "shared": [], "add": [], "whole": [], "read": False}
+
+
 class _List:
     """listcmd()'s list as it is made: fs, TEST_CASES (cases), CAPNOTE (note) and the counts the note reads."""
 
@@ -176,20 +278,14 @@ class _List:
 
     def readers_in(self, readers_of, last: dict, lk: list[str]):
         """readersin(), readcap()."""
-        if not (last and self.changes):
+        got = _readers_in(self.changes, self.req.get("shared", []), last, readers_of, self.exists, self.nocase,
+                          self.fs, self.case_files())
+        if got is None:
             return
-        ps = set(self.req.get("shared", []))
-        self.shared = sorted({p for _, p in self.changes if p in ps})
-        ch, rs = rd.less_shared(self.changes, self.shared), []
-        for f in sorted(readers_of(ch)) if ch else []:
-            if not self.exists(f) or f in self.nocase:
-                continue
-            if f in self.fs:
-                if f in self.case_files():
-                    self.whole(f)
-                    self.readwhole = True
-                continue
-            rs.append(f)
+        self.shared, rs = got["shared"], got["add"]
+        for f in got["whole"]:
+            self.whole(f)
+            self.readwhole = True
         r = sl.read_cap(rs, self.req.get("suiteRunners", []), self.n, self.failed, lk)
         self.radd, self.rout, self.rlinks = list(r["add"]), list(r["out"]), int(r["links"])
         self.fs += self.radd
@@ -382,15 +478,16 @@ def rerun(req: dict) -> tuple[int, str, str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1 or argv[0] not in ("select", "rerun"):
-        print("usage: python3 -S -m pylib.testsel <select | rerun> < request.json", file=sys.stderr)
+    run = {"select": select, "cov": cov, "narrow": narrow, "readers": readers}
+    if len(argv) != 1 or argv[0] not in (*run, "rerun"):
+        print("usage: python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers> < request.json", file=sys.stderr)
         return 3
     try:
         req = json.load(sys.stdin)
         if not isinstance(req, dict):
             raise Refused("the request line 1: no JSON object")
-        if argv[0] == "select":
-            print(json.dumps(select(req), separators=(",", ":"), ensure_ascii=False))
+        if argv[0] != "rerun":
+            print(json.dumps(run[argv[0]](req), separators=(",", ":"), ensure_ascii=False))
             return 0
         rc, text, why = rerun(req)
     except (ValueError, KeyError, TypeError) as e:  # Refused and NotHeld are ValueErrors

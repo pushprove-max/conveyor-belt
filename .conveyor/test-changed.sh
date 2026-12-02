@@ -569,12 +569,13 @@ COVCASES=
 oparts=
 COVTESTS=
 # COVSEL: set when the coverage map chose the tests of a changed file (covof, in pick), for cnarrow (below). COVSTALE:
-# set when a changed function of the file pick reads has a stale row (covof), for covpick in pick. AREAWHOLE: set
+# set when a changed function of the file pick reads has a stale row (covof), for covpick in pick. COVMISS: the changed
+# functions of that file covof left to callersof (a function the map does not hold), for pick. AREAWHOLE: set
 # when the selection holds an engine file's whole area (areaof, or a change to the map's areas), for cnarrow (below).
-COVSEL=; COVSTALE=; AREAWHOLE=
+COVSEL=; COVSTALE=; COVMISS=; AREAWHOLE=
 # CFN: the changed functions of the file pick reads (covof, callersof); RULES: which rule picked each one's tests
-# (rulefor); COVLINES: `<file><TAB><function>` of each one covof picked by its changed lines (covlines), COVBRANCH of
-# each of those picked by the code a changed condition line guards.
+# (rulefor); COVLINES: `<file><TAB><function>` of each one covof picked by its changed lines (covpy), COVBRANCH of
+# each of those picked by the code a changed condition line guards; COVSAME is covlines' (covsh).
 CFN=; RULES=; declare -A COVLINES=() COVBRANCH=() COVSAME=()
 # RANKED: the test files hooklibtests gave, one a line, most of the library's users first, and the TESTS_OF of an
 # outside file or an engine case file TESTS_OF lists (pick): the list (CONVEYOR_TEST_LIST, below) names them first, in this order.
@@ -1168,7 +1169,7 @@ callers() {
   while read -r t; do case $t in conveyor/tests/*.test.sh) area[$t]=1; CALLHIT[$t]=1 ;; *) areaof "$t" ;; esac; done \
     < <(awk -v p="$1" '!/^[ \t]*#/ && $0 ~ p { print FILENAME; nextfile }' "${files[@]}" < /dev/null)
 }
-# callersof <file> (issue 1775): when the change of an engine shell file (a .sh file of the map under conveyor/, not
+# callersof <file> [<function>...] (issue 1775; the functions: of the changed ones, those alone, COVMISS in pick): when the change of an engine shell file (a .sh file of the map under conveyor/, not
 # under conveyor/tests/; TXFROM to TXTO) edits, adds or removes its functions alone (FUNCS; its other lines the same
 # but for comments and blanks, TEXT), the test files that name a changed function or a function that calls one (one
 # hop, no more) on a line that is no comment (`#`, or `//` in a Board test: bug, a `//` comment that held the word
@@ -1204,6 +1205,7 @@ callersof() {
   # The functions changed, added or removed: a K line on one side alone, less those whose code is the same (codefns).
   mapfile -t fn < <(grep '^K' <<<"$a"$'\n'"$b" | LC_ALL=C sort | uniq -u | cut -f2 | LC_ALL=C sort -u)
   [ ${#fn[@]} = 0 ] || mapfile -t fn < <(codefns "$f" "$a" "$b" "${fn[@]}")
+  [ $# -lt 2 ] || [ ${#fn[@]} = 0 ] || mapfile -t fn < <(printf '%s\n' "${fn[@]}" | grep -xF -f <(printf '%s\n' "${@:2}"))
   [ ${#fn[@]} -gt 0 ] || return 1
   CFN=${fn[*]}
   sa=$(awk 'sub(/^S\t/, "")' <<<"$a" | awk -v lang=sh "$TEXT") && sb=$(awk 'sub(/^S\t/, "")' <<<"$b" | awk -v lang=sh "$TEXT") || return 1
@@ -1478,7 +1480,8 @@ codefns() {
         END { exit !f }' <<<"$hk" || echo "$x"
   done
 }
-# covlines <file> <FUNCS output of it at TXFROM> <function>... (issue 1830): of each function the map holds by its
+# covlines <file> <FUNCS output of it at TXFROM> <function>... (issue 1830), now run by covsh alone (covpy's bash twin,
+# under CONVEYOR_PY_VERIFY=1; pylib.testsel's _lines() does its math for covof): of each function the map holds by its
 # lines (its `line` rows: coverage.sh, for a function more than 50 units ran), the units that ran a line the change
 # (TXFROM to TXTO) changed, into LOV ({<function>: [<unit>, ...]}), and `<file><TAB><function>` into COVLINES, so the
 # run names the rule `lines` (or `branch`: COVBRANCH too). A changed line is read on its old side (a line added after
@@ -1494,19 +1497,13 @@ codefns() {
 # or the commit is not here, main changed a line of the function since the trace, the change touches none of its
 # lines, or the map has no line row of it.
 covlines() {
-  local f=$1 a=$2 sha src d h x s e lo hi lines g r q='{}'
+  local f=$1 a=$2 x s e lo hi lines r q='{}'
   shift 2
-  [ $# -gt 0 ] || return 0
-  sha=$(jq -rn '[inputs | objects | .sha? // empty] | first // empty' "$COV" 2>/dev/null)
-  [ -n "$sha" ] && git cat-file -e "$sha^{commit}" 2>/dev/null && src=$(git show "$TXFROM:$f" 2>/dev/null) || return 0
-  # The change's hunks as its code changed, old side (codehunks), and main's from the map's commit to TXFROM, both
-  # sides, each marked when it changes code.
-  d=$(codehunks sh "$f") || return 0
-  h=$(TXTO=$TXFROM; TXFROM=$sha; codehunks sh "$f" both) || return 0
+  covin "$f" "$a" "$@" || return 0
   for x; do
-    read -r s e < <(fnrange "$src" "$a" "$x") || continue
+    read -r s e < <(jq -r --arg n "$x" '.[$n] // empty | @tsv' <<<"$COVIN_R") && [ -n "$e" ] || continue
     lines=$(awk -F'\t' -v s="$s" -v e="$e" 'NF { c = ($2 == "" ? 1 : $2); lo = $1; hi = (c == 0 ? $1 + 1 : $1 + c - 1)
-        for (i = lo; i <= hi; i++) if (i >= s && i <= e) print i }' <<<"$d" | LC_ALL=C sort -un | paste -sd, -)
+        for (i = lo; i <= hi; i++) if (i >= s && i <= e) print i }' <<<"$COVIN_D" | LC_ALL=C sort -un | paste -sd, -)
     [ -n "$lines" ] || continue
     # Each line as the map's commit had it (at): less what main's hunks before it added; a line of a hunk of comment
     # lines main added is the hunk's place there (half a line after the line before, when the hunk replaced none). x:
@@ -1521,7 +1518,7 @@ covlines() {
         return l - d }
       NF { n++; os[n] = $1; oc[n] = $2; ns[n] = $3; nc[n] = $4; k[n] = $5 }
       END { for (i = 1; i <= n; i++) if (k[i] && (nc[i] == 0 ? (ns[i] >= s && ns[i] < e) : (ns[i] <= e && ns[i] + nc[i] - 1 >= s))) { print "x"; exit }
-        m = split(L, w, ","); o = at(s) "\t" at(e) "\t"; for (i = 1; i <= m; i++) o = o (i > 1 ? "," : "") at(w[i]); print o }' <<<"$h")
+        m = split(L, w, ","); o = at(s) "\t" at(e) "\t"; for (i = 1; i <= m; i++) o = o (i > 1 ? "," : "") at(w[i]); print o }' <<<"$COVIN_H")
     [ "$lo" != x ] || continue
     # Its code is as the map's commit had it: its row is not stale for a sum that main's comments changed (covof).
     COVSAME[$f$'\t'$x]=1
@@ -1529,11 +1526,7 @@ covlines() {
       '$q + {($n): {lines: ($l | split(",") | map(tonumber)), lo: $lo, hi: $hi}}') || return 0
   done
   [ "$q" != '{}' ] || return 0
-  # The lines each condition line guards, at the map's commit ({<line>: [<line>, ...]}): none when it cannot be read.
-  g=$(git show "$sha:$f" 2>/dev/null | awk "$GUARDS" 2>/dev/null \
-    | jq -cRn '[inputs | split("\t") | {key: .[0], value: (.[1] | split(",") | map(tonumber))}] | from_entries' 2>/dev/null)
-  [ -n "$g" ] || g='{}'
-  r=$(jq -cn --arg f "$f" --argjson q "$q" --argjson g "$g" '[inputs | objects | select(.file == $f and has("line"))] as $r
+  r=$(jq -cn --arg f "$f" --argjson q "$q" --argjson g "$COVIN_G" '[inputs | objects | select(.file == $f and has("line"))] as $r
     | $q | with_entries(.key as $n | .value as $v
       | ([$r[] | select(.fn == $n and .line >= $v.lo and .line <= $v.hi)] | sort_by(.line)) as $L
       | .value = (if $L == [] then null else [$v.lines[] as $l | [$L[] | select(.line == $l)] as $x
@@ -1548,22 +1541,128 @@ covlines() {
   for x in $(jq -r 'keys[]' <<<"$LOV"); do COVLINES[$f$'\t'$x]=1; done
   for x in $(jq -r 'to_entries[] | select(.value.b) | .key' <<<"$r"); do COVBRANCH[$f$'\t'$x]=1; done
 }
+# covpy <file> <FUNCS output of it at TXFROM> <function the map stands on>... -- <changed function TXFROM has>...
+# (#2193): covof's math by pylib.testsel cov (conveyor/pylib/testsel/__main__.py), which it puts in COVPY: of each
+# changed function TXFROM has, the units that ran a changed line, by covlines' rules (lines, branch: COVLINES and
+# COVBRANCH, set here), then the map's units of each function it stands on or of their changed lines (units, map
+# order), and those of the changed functions whose row is stale (stale). covpy reads only what git gives: the
+# functions' lines at TXFROM, the change's hunks, main's since the map's commit and the guards there, none when the
+# map has no sha or that commit is not here. Fails (covof fails too, and the rules after it pick) when the map does
+# not hold the change (held false) or has a line pylib.testsel refuses (exit 3: tsel names the line). A pylib.testsel
+# that cannot run stops the run. Under CONVEYOR_PY_VERIFY=1 its bash twin (covsh) gives the same answer, or the run
+# stops: of a map pylib.testsel refuses, that it does not hold the change (held false).
+covpy() {
+  local f=$1 a=$2 u=() x k
+  shift 2; while [ "$1" != -- ]; do u+=("$1"); shift; done; shift
+  covin "$f" "$a" "$@" || :
+  COVPY='{"held": false, "refused": true, "lines": [], "branch": []}'
+  tsel cov "$(jq -cn --arg m "$PWD/$COV" --arg f "$f" --arg u "$(printf '%s\n' "${u[@]}")" --arg o "$(printf '%s\n' "$@")" --arg t "$(sumsof <<<"$a")" \
+      --argjson r "$COVIN_R" --arg d "$COVIN_D" --arg h "$COVIN_H" --argjson g "$COVIN_G" 'def rows: split("\n") | map(select(. != "") | split("\t"));
+      {map: $m, file: $f, fns: [$u | rows[][0]], old: [$o | rows[][0]], sums: ($t | rows | map({key: .[0], value: .[1]}) | from_entries),
+       ranges: $r, hunks: ($d | rows | map([(.[0] | tonumber), (if (.[1] // "") == "" then null else .[1] | tonumber end)])),
+       main: ($h | rows | map((.[0:4] | map(tonumber)) + [.[4] == "1"])), guards: $g}')" "of $f" && COVPY=$TSEL
+  while IFS=$'\t' read -r k x; do
+    case $k in l) COVLINES[$f$'\t'$x]=1 ;; b) COVBRANCH[$f$'\t'$x]=1 ;; esac
+  done < <(jq -r '(.lines[] | "l\t" + .), (.branch[] | "b\t" + .)' <<<"$COVPY")
+  [ "${CONVEYOR_PY_VERIFY:-}" != 1 ] || tsverify "covof of $f" "$(jq -c "$COVFORM" <<<"$COVPY")" \
+    "$(covsh "$f" "$a" "${u[@]}" -- "$@" | jq -c --argjson r "$(jq '.refused // false' <<<"$COVPY")" 'if $r then {held} else . end')" covsh
+  jq -e .held <<<"$COVPY" > /dev/null
+}
+# covin <file> <FUNCS output of it at TXFROM> <function>...: what covpy and covlines (its bash twin's) read of the
+# change of a file, from git alone: COVIN_R, the functions' lines at TXFROM ({<function>: [<start>, <end>]}); COVIN_D,
+# the change's hunks as its code changed, old side (codehunks); COVIN_H, main's from the map's commit (its `sha`) to
+# TXFROM, both sides, each marked when it changes code; COVIN_G, the lines each condition line guards at the map's
+# commit ({<line>: [<line>, ...]}: none when it cannot be read). Fails, with none of them, when no function is given,
+# the map has no sha, that commit is not here or the change cannot be read.
+covin() {
+  local f=$1 a=$2 sha src x s e
+  shift 2
+  COVIN_R='{}'; COVIN_D=; COVIN_H=; COVIN_G='{}'
+  [ $# -gt 0 ] && sha=$(jq -rn '[inputs | objects | .sha? // empty] | first // empty' "$COV" 2>/dev/null) && [ -n "$sha" ] \
+    && git cat-file -e "$sha^{commit}" 2>/dev/null && src=$(git show "$TXFROM:$f" 2>/dev/null) && COVIN_D=$(codehunks sh "$f") \
+    && COVIN_H=$(TXTO=$TXFROM; TXFROM=$sha; codehunks sh "$f" both) || { COVIN_D=; COVIN_H=; return 1; }
+  for x; do
+    read -r s e < <(fnrange "$src" "$a" "$x") || continue
+    COVIN_R=$(jq -cn --argjson r "$COVIN_R" --arg n "$x" --argjson s "$s" --argjson e "$e" '$r + {($n): [$s, $e]}') || continue
+  done
+  COVIN_G=$(git show "$sha:$f" 2>/dev/null | awk "$GUARDS" 2>/dev/null \
+    | jq -cRn '[inputs | split("\t") | {key: .[0], value: (.[1] | split(",") | map(tonumber))}] | from_entries' 2>/dev/null) \
+    && [ -n "$COVIN_G" ] || COVIN_G='{}'
+}
+# tsel <cov | narrow> <request> <what it is of, for its lines>: pylib.testsel's answer to the request
+# (conveyor/pylib/testsel/__main__.py) into TSEL. Fails when pylib.testsel refuses the request or a file it names (exit
+# 3), saying on stderr the line it refused (bug: a coverage map with a broken line was left out with no word of where);
+# a pylib.testsel that cannot run stops the run. Its pylib/ is in CONVEYOR_TESTSEL_CODE, else in the conveyor/ folder
+# beside this script's .conveyor/: a test that runs a copy of this script in a scratch checkout names the engine's
+# there, as the scratch checkout holds no pylib/.
+tsel() {
+  local rc
+  TSEL=$(cd "${CONVEYOR_TESTSEL_CODE:-${BASH_SOURCE[0]%/*}/../conveyor}" && python3 -B -S -m pylib.testsel "$1" <<<"$2" 2>&1); rc=$?
+  [ "$rc" != 3 ] || { echo "test-changed: pylib.testsel $1 $3 refused its input: $TSEL" >&2; return 1; }
+  [ "$rc" = 0 ] || { echo "test-changed: pylib.testsel $1 $3 could not run (exit $rc): $TSEL; nothing run" >&2; exit 1; }
+}
+# tsverify <what> <pylib.testsel's answer> <its bash twin's> <the twin's name>: under CONVEYOR_PY_VERIFY=1, the run
+# stops (exit 1) when the two differ, naming both.
+tsverify() {
+  [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] && [ "$2" != "$3" ] || return 0
+  echo "test-changed: CONVEYOR_PY_VERIFY: $1: pylib.testsel gives $2, its bash twin ($4) $3; nothing run" >&2; exit 1
+}
+# COVFORM, a jq program: covpy's answer in the form covsh prints, for CONVEYOR_PY_VERIFY=1: the units as TSV lines,
+# each once, and the function lists A to Z; of a map pylib.testsel refused, held alone.
+COVFORM='if .refused then {held} else {held, units: (if .held then [.units[] | @tsv] else null end),
+  stale: (if .held then .stale | sort else null end), lines: (.lines | sort), branch: (.branch | sort), same: (.same | sort)} end'
+# covsh: covpy's bash twin, given its arguments (#2193): covlines and covof's jq math as they were before pylib.testsel,
+# its answer printed in covpy's form (COVFORM). Run under CONVEYOR_PY_VERIFY=1 alone, in a subshell, as it sets
+# COVLINES, COVBRANCH and COVSAME of its own.
+covsh() {
+  local f=$1 a=$2 u=() LOV='{}' sel h=false x ts rs st=''
+  shift 2; while [ "$1" != -- ]; do u+=("$1"); shift; done; shift
+  COVLINES=(); COVBRANCH=(); COVSAME=()
+  covlines "$f" "$a" "$@"
+  # The map's form (coverage.sh): its test files and units by number, each number named once (else two maps were
+  # merged and no number can be trusted), and each function's rows with the numbers of the units that ran it, or of a
+  # function in LOV, the units that ran its changed lines.
+  sel=$(jq -rn --arg f "$f" --argjson lov "$LOV" --arg s "$(printf '%s\n' "${u[@]}")" '[inputs | objects] as $m | [$s | split("\n")[] | select(. != "")] as $fs
+    | [$m[] | select(has("testfile") and has("path"))] as $tf | [$m[] | select(has("unit"))] as $un
+    | (reduce $tf[] as $x ({}; .[$x.testfile | tostring] = $x.path)) as $p
+    | (reduce $un[] as $x ({}; .[$x.unit | tostring] = [$p[$x.testfile | tostring], $x.case // ""])) as $u
+    | [$m[] | select(.file == $f and has("sum"))] as $rows
+    | if ($p | length) == ($tf | length) and ($u | length) == ($un | length)
+        and all($fs[]; . as $n | [$rows[] | select(.fn == $n)] | any((.units // []) | length > 0))
+      then [$rows[] | select(.fn as $n | any($fs[]; . == $n)) | (.fn as $n | $lov[$n] // .units)[] | $u[tostring]]
+        | if all(.[]; . != null and .[0] != null) then .[] | @tsv else error("not held") end
+      else error("not held") end' "$COV" 2>/dev/null) && [ -n "$sel" ] && h=true
+  # A stale row: a changed function TXFROM has whose row's sum is not its sum there, unless main changed only its
+  # comment lines since the trace (COVSAME).
+  ts=$(sumsof <<<"$a")
+  rs=$(jq -rn --arg f "$f" 'inputs | objects | select(.file == $f and has("sum")) | "\(.fn)\t\(.sum)"' "$COV" 2>/dev/null)
+  for x; do
+    [ -z "${COVSAME[$f$'\t'$x]:-}" ] || continue
+    [ "$(awk -F'\t' -v n="$x" '$1 == n { print $2; exit }' <<<"$ts")" = "$(awk -F'\t' -v n="$x" '$1 == n { print $2; exit }' <<<"$rs")" ] || st+=$x$'\n'
+  done
+  jq -cn --arg f "$f" --argjson h "$h" --arg sel "$sel" --arg st "$st" --arg l "$(printf '%s\n' "${!COVLINES[@]}")" \
+    --arg b "$(printf '%s\n' "${!COVBRANCH[@]}")" --arg s "$(printf '%s\n' "${!COVSAME[@]}")" '
+    def names: split("\n") | map(select(startswith($f + "\t")) | ltrimstr($f + "\t")) | sort;
+    {held: $h, units: (if $h then reduce ($sel | split("\n")[] | select(. != "")) as $x ([]; if index([$x]) then . else . + [$x] end) else null end),
+     stale: (if $h then $st | split("\n") | map(select(. != "")) | sort else null end), lines: ($l | names), branch: ($b | names), same: ($s | names)}'
+}
 # covof <file> (issue 527): when the change of a shell file (TXFROM to TXTO) edits or removes its functions alone (FUNCS;
 # its other lines the same but for comments and blanks, TEXT), and the coverage map ($COV) holds each of them with at
 # least one case: the cases it lists for them. The map's row of a function stands for it whatever its sum: one changed
 # since the trace runs the cases that ran it then, not the tests callersof gives, and covof sets COVSTALE when the row's
 # sum is not the function's sum at TXFROM (sumsof), so pick does not take the file as one the map picked whole
 # (covpick). A row is not stale when main changed only comment and blank lines of its function since
-# the trace (COVSAME, covlines). A function the change adds stands as the functions of the changed
+# the trace (covpy's same, covlines' COVSAME). The math is pylib.testsel's (covpy). A function the change adds stands as the functions of the changed
 # file that call it, up to 3 calls away (an added caller of an added function looks one call further). An engine case
 # into ccase (the runner's cases), a part of a test file into npart, a whole test file into run. It leaves the changed
-# functions' names in CFN once it has read them. It fails, and the rules after it pick, when there is no map or it cannot be read, the file cannot be read either side, a line outside
-# its functions changed, an added function has no caller the map can stand on, or the map lacks one, lists no case for one,
-# names a unit or test file number twice or one it does not name, or names a test file, an engine case or a part
+# functions' names it picked for in CFN, and in COVMISS those it left to callersof: a changed function the map lacks or
+# lists no case for, or an added one with no caller the map holds. It fails, and the rules after it pick, when there is
+# no map or it cannot be read, the file cannot be read either side, a line outside its functions changed, it leaves
+# every changed function to callersof, or the map names a unit or test file number twice or one it does not name, or names a test file, an engine case or a part
 # (partok) that is not there now.
 covof() {
-  local f=$1 a b sa sb sel t c ac k n body x y z ts rs LOV='{}'
-  local -a fn front next
+  local f=$1 a b sa sb sel t c ac k n body x y z held COVPY
+  local -a fn front next by cf=() miss=()
   local -A old=() kb=() use=() seen=()
   [ -n "$TXFROM" ] && [ -s "$COV" ] || return 1
   a=$(git show "$TXFROM:$f" 2>/dev/null) && a=$(awk "$FUNCS" <<<"$a") || return 1
@@ -1580,9 +1679,13 @@ covof() {
   # itself; an added one, for the functions TXFROM has that call it in kb, a call being its name as a whole word.
   while IFS=$'\t' read -r k n body; do [ "$k" != K ] || old[$n]=1; done <<<"$a"
   while IFS=$'\t' read -r k n body; do [ "$k" != K ] || kb[$n]=$body; done <<<"$b"
+  # held: the functions of the file the map has a row with a unit for. A changed function it does not hold, or an
+  # added one with no caller it holds, goes into miss (COVMISS) for callersof, and the rest keep the map's cases (bug: one
+  # such function failed the whole file, so a stale mapped function changed with it lost its map's cases).
+  held=$(jq -rn --arg f "$f" '[inputs | objects | select(.file == $f and has("sum") and ((.units // []) | length > 0)) | .fn] | unique[]' "$COV" 2>/dev/null) || return 1
   for x in "${fn[@]}"; do
-    [ -z "${old[$x]:-}" ] || { use[$x]=1; continue; }
-    front=("$x"); seen=([$x]=1); z=
+    [ -z "${old[$x]:-}" ] || { if grep -qxF -- "$x" <<<"$held"; then use[$x]=1; cf+=("$x"); else miss+=("$x"); fi; continue; }
+    front=("$x"); seen=([$x]=1); z=; by=()
     for _ in 1 2 3; do
       next=()
       for y in "${!kb[@]}"; do
@@ -1590,31 +1693,21 @@ covof() {
         for n in "${front[@]}"; do
           [[ ${kb[$y]} =~ (^|[^A-Za-z0-9_])$n([^A-Za-z0-9_]|$) ]] || continue
           seen[$y]=1
-          if [ -n "${old[$y]:-}" ]; then use[$y]=1; z=1; else next+=("$y"); fi
+          if [ -n "${old[$y]:-}" ]; then by+=("$y"); grep -qxF -- "$y" <<<"$held" && z=1 || z=x; else next+=("$y"); fi
           break
         done
       done
       [ ${#next[@]} -gt 0 ] || break
       front=("${next[@]}")
     done
-    [ -n "$z" ] || return 1
+    [ "$z" = 1 ] || { miss+=("$x"); continue; }
+    for y in "${by[@]}"; do use[$y]=1; done; cf+=("$x")
   done
-  # Of each changed function TXFROM has that the map holds by its lines, the units that ran a changed line (LOV).
-  next=(); for x in "${fn[@]}"; do [ -z "${old[$x]:-}" ] || next+=("$x"); done
-  covlines "$f" "$a" "${next[@]}"
-  # The map's form (coverage.sh): its test files and units by number, each number named once (else two maps were
-  # merged and no number can be trusted), and each function's rows with the numbers of the units that ran it, or of a
-  # function in LOV, the units that ran its changed lines.
-  sel=$(jq -rn --arg f "$f" --argjson lov "$LOV" --arg s "$(printf '%s\n' "${!use[@]}")" '[inputs | objects] as $m | [$s | split("\n")[] | select(. != "")] as $fs
-    | [$m[] | select(has("testfile") and has("path"))] as $tf | [$m[] | select(has("unit"))] as $un
-    | (reduce $tf[] as $x ({}; .[$x.testfile | tostring] = $x.path)) as $p
-    | (reduce $un[] as $x ({}; .[$x.unit | tostring] = [$p[$x.testfile | tostring], $x.case // ""])) as $u
-    | [$m[] | select(.file == $f and has("sum"))] as $rows
-    | if ($p | length) == ($tf | length) and ($u | length) == ($un | length)
-        and all($fs[]; . as $n | [$rows[] | select(.fn == $n)] | any((.units // []) | length > 0))
-      then [$rows[] | select(.fn as $n | any($fs[]; . == $n)) | (.fn as $n | $lov[$n] // .units)[] | $u[tostring]]
-        | if all(.[]; . != null and .[0] != null) then .[] | @tsv else error("not held") end
-      else error("not held") end' "$COV" 2>/dev/null) && [ -n "$sel" ] || return 1
+  [ ${#use[@]} -gt 0 ] || return 1
+  # Of each changed function TXFROM has that the map holds by its lines, the units that ran a changed line, and the
+  # map's units of each function use names, by pylib.testsel (covpy).
+  next=(); for x in "${cf[@]}"; do [ -z "${old[$x]:-}" ] || next+=("$x"); done
+  covpy "$f" "$a" "${!use[@]}" -- "${next[@]}" && sel=$(jq -r '.units[] | @tsv' <<<"$COVPY") && [ -n "$sel" ] || return 1
   ac=$(allcases)
   while IFS=$'\t' read -r t c; do
     [ -f "$t" ] || return 1
@@ -1625,13 +1718,9 @@ covof() {
     if [ -z "$c" ]; then run[$t]=1; elif [ "$t" = conveyor/conveyor.test.sh ]; then ccase[$c]=1; else npart[$t]+=$'\n'$c; fi
   done <<<"$sel"
   [ -n "$COVTESTS" ] || COVTESTS=$(jq -rn '[inputs | objects | select(has("testfile") and has("path")) | .path] | unique[]' "$COV")
-  # A stale row: a changed function TXFROM has whose row's sum is not its sum there. An added one is never stale.
-  ts=$(sumsof <<<"$a")
-  rs=$(jq -rn --arg f "$f" 'inputs | objects | select(.file == $f and has("sum")) | "\(.fn)\t\(.sum)"' "$COV" 2>/dev/null)
-  for x in "${fn[@]}"; do
-    [ -n "${old[$x]:-}" ] && [ -z "${COVSAME[$f$'\t'$x]:-}" ] || continue
-    [ "$(awk -F'\t' -v n="$x" '$1 == n { print $2; exit }' <<<"$ts")" = "$(awk -F'\t' -v n="$x" '$1 == n { print $2; exit }' <<<"$rs")" ] || COVSTALE=1
-  done
+  # A stale row (covpy's stale): a changed function TXFROM has whose row's sum is not its sum there. An added one is never stale.
+  [ -z "$(jq -r '.stale[]' <<<"$COVPY")" ] || COVSTALE=1
+  CFN=${cf[*]}; COVMISS=${miss[*]}
   parse[$f]=1
 }
 # rulefor <file> <rule> (issue 1775): a line `<file><TAB><function><TAB><rule>` in RULES for each changed function
@@ -1699,8 +1788,62 @@ doctests() {
     esac
   done < <(git grep -lF -e "${d##*/}" ${g:+-e "$g"} -- '*.test.sh' '*.test.mjs' '*.test.py' '*.test.ts' '*.test.tsx' 2>/dev/null)
 }
-# mapcases <engine case file>: whether the coverage map holds each case of the file as a unit of the engine's runner
-# (a case added since the trace is in no row, so the map cannot say what it reaches).
+# narrowpy <linked | cnarrow | fresh> [<cases>] (#2193): a narrowing decision of the selection, by pylib.testsel
+# narrow (conveyor/pylib/testsel/select.py linked_whole, case_narrow, fresh_cases); under CONVEYOR_PY_VERIFY=1 its
+# bash twin's answer is the same, or the run stops (tsverify). A request pylib.testsel refuses stops the run: this
+# script made it.
+#   linked (pickend): area[<file>] for each linked engine case file (larea) that runs whole;
+#   cnarrow: cnarrow (below), from COVSEL, AREAWHOLE, run[the runner] and cases;
+#   fresh <cases> (freshen): NCASES, the runner cases (none: the runner whole) a file main changed brings within the
+#   change's selection (fullcases); fails when it brings none.
+narrowpy() {
+  local t f s q a b w='def w: split(" ") | map(select(. != ""));'
+  case $1 in
+    linked)
+      q=$(for t in "${!larea[@]}"; do
+          printf 'T\t%s\n' "$t"
+          while IFS= read -r f; do [ -z "$f" ] || printf 'L\t%s\t%s\n' "$t" "$f"; done <<<"${larea[$t]}"
+          [ ! -f "$t" ] || { printf 'H\t%s\n' "$t"; sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$t" | awk -v t="$t" '{ print "C\t" t "\t" $0 }'; }
+        done | jq -cRn --arg m "$PWD/$COV" --arg p "$(printf '%s\n' "${!covpick[@]}")" '[inputs | split("\t")] as $x
+          | {linked: {map: $m, picked: ($p | split("\n") | map(select(. != ""))), files: (reduce $x[] as $l ({};
+              .[$l[1]] |= ((. // {by: [], cases: null}) | if $l[0] == "L" then .by += [$l[2]] elif $l[0] == "H" then .cases = []
+                elif $l[0] == "C" then .cases += [$l[2]] else . end)))}}') ;;
+    cnarrow)
+      q=$(jq -cn --arg cs "$COVSEL" --arg aw "$AREAWHOLE" --arg r "${run[conveyor/conveyor.test.sh]:-}" --arg c "$cases" \
+        "$w"'{cnarrow: {covsel: ($cs != ""), areawhole: ($aw != ""), runner: ($r != ""), cases: ($c | w)}}') ;;
+    fresh) q=$(jq -cn --arg c "$2" --arg f "$fullcases" "$w"'{fresh: {cases: ($c | w), full: ($f | w)}}') ;;
+  esac
+  tsel narrow "$q" "$1" || exit 1
+  case $1 in
+    linked)
+      a=$(jq -c .whole <<<"$TSEL")
+      [ "${CONVEYOR_PY_VERIFY:-}" != 1 ] || tsverify "the linked case files that run whole" "$a" "$(for t in "${!larea[@]}"; do
+          s=; while IFS= read -r f; do [ -z "$f" ] || [ -n "${covpick[$f]:-}" ] || s=1; done <<<"${larea[$t]}"
+          [ -z "$s" ] && mapcases "$t" || echo "$t"
+        done | LC_ALL=C sort | jq -cRn '[inputs]')" mapcases
+      while IFS= read -r t; do area[$t]=1; done < <(jq -r '.whole[]' <<<"$TSEL") ;;
+    cnarrow)
+      a=$(jq -r 'if .cnarrow then 1 else "" end' <<<"$TSEL")
+      b=; [ -z "$COVSEL" ] || [ -n "$AREAWHOLE" ] || { [ -n "${run[conveyor/conveyor.test.sh]:-}" ] && [ -z "$cases" ]; } || b=1
+      tsverify cnarrow "'$a'" "'$b'" "the cnarrow rule"
+      cnarrow=$a ;;
+    fresh)
+      a=$(jq -r 'if .cases == null then "-" else .cases | join(" ") end' <<<"$TSEL")
+      if [ "${CONVEYOR_PY_VERIFY:-}" = 1 ]; then
+        if [ -z "$fullcases" ]; then b=$2
+        elif [ -z "$2" ]; then b=$fullcases
+        else b=$(comm -12 <(tr ' ' '\n' <<<"$2" | grep . | sort -u) <(tr ' ' '\n' <<<"$fullcases" | grep . | sort -u) | tr '\n' ' ')
+          [ -n "$b" ] || b=-
+        fi
+        tsverify "the runner cases of a file main changed" "$a" "$(tr ' ' '\n' <<<"$b" | grep . | paste -sd ' ' -)" comm
+      fi
+      [ "$a" != - ] || return 1
+      NCASES=$(jq -r '.cases | map(. + " ") | add // ""' <<<"$TSEL") ;;
+  esac
+}
+# mapcases <engine case file> (narrowpy linked's bash twin, under CONVEYOR_PY_VERIFY=1): whether the coverage map holds
+# each case of the file as a unit of the engine's runner (a case added since the trace is in no row, so the map cannot
+# say what it reaches).
 mapcases() {
   [ -n "$COVCASES" ] || COVCASES=$(jq -rn '[inputs | objects] as $m
     | ($m[] | select(has("path") and .path == "conveyor/conveyor.test.sh") | .testfile) as $n
@@ -1798,11 +1941,11 @@ for f; do
   [ -n "$NOTEXT" ] || ! textonly "$f" || continue
   # A change to functions alone that the coverage map holds: the cases it lists (issue 527), and of the tests below,
   # those the map names nowhere (a test the trace did not run); not its area.
-  cov=; COVSTALE=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; [ -n "$COVSTALE" ] || covpick[$f]=1; }
-  # Else (covof picked nothing; a stale row still picks by the map), a change to functions alone of an engine shell file: the tests that
-  # name them or their callers, and the tests named after the file or listed for it; not its area (issue 1775).
-  cal=; [ -n "$NOTEXT" ] || [ -n "$cov" ] || ! callersof "$f" || cal=1
-  [ -z "$cov$cal" ] || rulefor "$f" "${cov:+covof}${cal:+callersof}"
+  cov=; COVSTALE=; COVMISS=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; rulefor "$f" covof; [ -n "$COVSTALE$COVMISS" ] || covpick[$f]=1; }
+  # Else, or for the changed functions covof left (COVMISS; else the area), a change to functions alone of an engine shell file: the tests
+  # that name them or their callers, and the tests named after the file or listed for it; not its area (issue 1775).
+  cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVMISS" ]; } || ! callersof "$f" $COVMISS || { cal=1; rulefor "$f" callersof; }
+  [ -z "$COVMISS" ] || [ -n "$cal" ] || cov=
   # A change to commands of conveyor.sh alone: the tests that run them (issue 514). A change to the control record's
   # defaults: the tests of the code that reads the keys it changed (issue 530).
   [ -n "$NOTEXT" ] || [ -n "$cov$cal" ] || ! { cmdsof "$f" || keysof "$f"; } || continue
@@ -1825,15 +1968,13 @@ pickend
 }
 # The end of pick, once each changed file is read: its linked case files, its parts and the engine runner's cases.
 pickend() {
-local f t s
+local t
 # A linked engine case file (larea) runs whole, but when the coverage map picked the change of each file that links it
 # (covpick) and holds each of its cases (mapcases): the map then gives the cases of it that reach the changed
 # functions, as it does in place of the file's area (issue 1829: a link of mainred.sh ran models.test.sh and five
-# more case files whole for a change to verdicts(), which none of their 70 cases runs).
-[ -n "$NOTEXT" ] || { for t in "${!larea[@]}"; do
-    s=; while IFS= read -r f; do [ -z "$f" ] || [ -n "${covpick[$f]:-}" ] || s=1; done <<<"${larea[$t]}"
-    [ -z "$s" ] && mapcases "$t" || area[$t]=1
-  done; larea=(); covpick=(); }
+# more case files whole for a change to verdicts(), which none of their 70 cases runs). pylib.testsel decides it
+# (narrowpy linked).
+[ -n "$NOTEXT" ] || { [ ${#larea[@]} = 0 ] || narrowpy linked; larea=(); covpick=(); }
 # A part the coverage map selected runs as a part, unless this pick, or another, selected its file whole (run, here).
 [ -n "$NOTEXT" ] || { for t in "${!run[@]}"; do twhole[$t]=1; done
   for t in "${!npart[@]}"; do run[$t]=1; tparts[$t]+=${npart[$t]}; done; }
@@ -1926,7 +2067,8 @@ else selmake; fi
 # not its functions alone left out a busy test file that held no chosen case, and the engine, which reads a linked file
 # left out as a narrowed list, ran each of the 88 case files of bugproof.sh's area past its cap.
 # BYLIST: the other files the loop's list brings that the selection above did not choose, which the list names last.
-cnarrow=; [ -z "$COVSEL" ] || [ -n "$AREAWHOLE" ] || { [ -n "${run[conveyor/conveyor.test.sh]:-}" ] && [ -z "$cases" ]; } || cnarrow=1
+# pylib.testsel decides it (narrowpy cnarrow).
+cnarrow=; narrowpy cnarrow
 declare -A BYLIST=()
 while IFS= read -r t; do
   case $t in
@@ -2017,12 +2159,9 @@ freshen() { # <reason> <only within the change's selection: 1, or empty> <file>.
         # though the card's list omits them. Not in a one-file run (ONE): it runs its file alone, and the loop stops a
         # run that starts a file beyond its list.
         [ -n "${full[$t]:-}" ] || { [ -z "$ONE" ] && [ "$f" = "$MAP" ] && [[ " $MAPTESTS " == *" $t "* ]]; } || continue
-        if [ "$t" = conveyor/conveyor.test.sh ] && [ -n "$fullcases" ]; then
-          if [ -z "$c" ]; then c=$fullcases
-          else c=$(comm -12 <(tr ' ' '\n' <<<"$c" | grep . | sort -u) <(tr ' ' '\n' <<<"$fullcases" | grep . | sort -u) | tr '\n' ' ')
-            [ -n "$c" ] || continue
-          fi
-        fi
+        # Of the runner, the cases both select (none of one: the other's), by pylib.testsel (narrowpy fresh); none, it
+        # brings no case.
+        if [ "$t" = conveyor/conveyor.test.sh ]; then narrowpy fresh "$c" || continue; c=$NCASES; fi
       fi
       if [ "$t" = conveyor/conveyor.test.sh ]; then
         if [ -z "${fresh[$t]:-}" ]; then fcases=$c

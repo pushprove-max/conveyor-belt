@@ -88,11 +88,53 @@ presetsmine() {
   jq -cn --argjson p "$out" --argjson s "$sk" '{presets: $p, unread: null, skipped: $s}'
 }
 
+# pylib.control makes list, show, diff, apply, putback and undo (presets.py of pylib/control/: presetpy()); the
+# functions named *sh below are the shell's own, which CONVEYOR_PY_VERIFY checks it against (pysame() and pyboth(),
+# lib/control.sh).
+# Its preset <action> on the record at <file> (CONTROL, or a copy of it), each hold it drops logged to <hold log>:
+# what it prints, and its exit. An apply, putback or undo that opens or ends a New issues span reads the newest issue's
+# number (presetnewest()), then asks again with it.
+presetpy() { # <file> <hold log> <action> [args]
+  local cl=() x rc n
+  for x in $CLINAMES; do command -v "${CLIBIN[$x]:-$x}" >/dev/null || cl+=("$x"); done
+  presetcall "$1" "$2" "${cl[*]}" '' "${@:3}"; rc=$?
+  [ "$rc" = 3 ] || return "$rc"
+  n=$(presetnewest) || return 1
+  presetcall "$1" "$2" "${cl[*]}" "$n" "${@:3}"
+}
+presetcall() { # <file> <hold log> <CLIs not installed> <newest issue or ""> <action> [args]
+  ctlrun preset "$1" "$CODE/lib/control-defaults.json" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
+    cardidre="$CARDIDRE" holdlog="$2" clock="${CONVEYOR_NOW:-}" presets0="$PRESETS0" presets="$PRESETS" presettop="$PRESETTOP" \
+    presetrules="$PRESETRULES" efforts="$EFFORTS" clinames="$CLINAMES" missing="$3" ${4:+"top=$4"} -- "${@:5}"
+}
+# list, show <id> or diff <id>: what it prints, and its exit.
+presetread() { pysame "preset $1" presetask presetsh "$@"; } # <list | show | diff> [<id>]
+presetask() { presetpy "$CONTROL" "$HOLDLOG" "$@"; }
+# apply, putback or undo, under the lock: the record written once, as control writes it (synced with CTLSYNC set,
+# ctlput()), then the loop wakes.
+presetwrites() { # <apply | putback | undo> [args]
+  local rc
+  if [ -n "${CONVEYOR_PY_VERIFY:-}" ]; then pyboth "preset $1" lib/preset.sh presetpy presetsh "$@"; rc=$?; [ "$rc" != 3 ] || rc=1; return "$rc"; fi
+  presetpy "$CONTROL" "$HOLDLOG" "$@" || return
+  [ -z "${CTLSYNC:-}" ] || ctlsync || return 1
+  wakeloop
+}
+presetsh() { # <list | show | diff | apply | putback | undo> [args]
+  local p c a=$1; shift
+  case $a in list) presetlistsh ;; show) presetgetsh "$1" ;; diff) p=$(presetgetsh "$1") && c=$(ctl) && presetdiff "$c" "$p" ;;
+    apply) presetapplysh "$@" ;; putback) presetputbacksh "$@" ;; undo) presetundosh "$@" ;; esac
+}
+presetlist() { presetread list; }
+presetget() { presetread show "$1"; } # <id>
+presetapply() { presetwrites apply "$@"; } # <id> [--version <n>] [--skip <rule>]...
+presetputback() { presetwrites putback "$@"; } # [<rule>]...
+presetundo() { presetwrites undo "$@"; } # [--at <time>]
+
 # Every preset, the built-ins first: {file, unread, presets: [... builtin], skipped, here}. here: this project's
 # preset in force ({id, version, at, name (null: no preset of that id now), version now, changed: the rules of the
 # set it applied, the record's preset.set, that this record no longer has at that value: a save of a newer version
 # changes none of them}), or null.
-presetlist() {
+presetlistsh() {
   local m b c
   b=$(jq -c '.presets | map(. + {builtin: true})' "$PRESETS0" 2>/dev/null) || { echo "conveyor: the built-in presets, $PRESETS0, cannot be read" >&2; return 1; }
   m=$(presetsmine) || return 1
@@ -105,9 +147,9 @@ presetlist() {
 }
 
 # One preset by id, as the list has it; exit 1, saying so, when there is none.
-presetget() { # <id>
+presetgetsh() { # <id>
   local p
-  p=$(presetlist | jq -ce --arg i "$1" '.presets | map(select(.id == $i)) | first | objects') \
+  p=$(presetlistsh | jq -ce --arg i "$1" '.presets | map(select(.id == $i)) | first | objects') \
     || { echo "conveyor: there is no preset $1 (conveyor.sh preset list names them); nothing changed" >&2; return 1; }
   printf '%s\n' "$p"
 }
@@ -150,6 +192,12 @@ presetput() { # <control record> <entries> <top> <preset field>
 # The newest issue's number, when <entries> change start (a span opens or ends there); 0 when they do not.
 presettop() { # <control record> <entries>
   jq -en --argjson c "$1" --argjson x "$2" 'any($x[]; .path == ["start"] and .after != $c.start)' >/dev/null || { echo 0; return; }
+  presetnewest
+}
+# Read once in a CONVEYOR_PY_VERIFY run (pyonce(), lib/control.sh): an issue that opens between its two sides' reads
+# would make them differ.
+presetnewest() { pyonce newest presetnewestgh; }
+presetnewestgh() {
   timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers' \
     || { echo "conveyor: cannot read the newest issue number, which New issues start in needs; nothing changed" >&2; return 1; }
 }
@@ -167,9 +215,9 @@ presetwrite() { # <the record as read> <the new record> <what>
 # whose CLI is not installed, a rule the record's checks refuse with the record's own rules). With --version, only
 # while the preset is at that version: the preview was of it, and a save since (another Board, a shell) is not what
 # the owner saw.
-presetapply() { # <id> [--version <n>] [--skip <rule>]...
+presetapplysh() { # <id> [--version <n>] [--skip <rule>]...
   local p v='' sk=()
-  p=$(presetget "$1") || return 1; shift
+  p=$(presetgetsh "$1") || return 1; shift
   while [ $# -gt 0 ]; do
     case $1 in --skip) [ $# -ge 2 ] || break; sk+=("$2") ;; --version) [ $# -ge 2 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || break; v=$2 ;; *) break ;; esac; shift 2
   done
@@ -180,7 +228,7 @@ presetapply() { # <id> [--version <n>] [--skip <rule>]...
 }
 # Under the lock: put back each rule named (none named: every rule) of the set the preset in force applied (the
 # record's preset.set), not of a newer version: that is an apply of the new version, which the owner chooses.
-presetputback() { # [<rule>]...
+presetputbacksh() { # [<rule>]...
   local c p sk=()
   c=$(ctl) || return 1
   p=$(jq -ce '.preset | objects | select((.set | type) == "object") | {id, version, set}' <<<"$c") \
@@ -212,7 +260,7 @@ presetapply_() { # <preset> <apply|putback> [<rule to skip>]...
 # Under the lock: Undo of the last apply: each rule it changed back to its value before, and the preset in force before.
 # With --at, only while the last apply is the one made at that time (the record's preset.at): the Board's Undo of its
 # own apply never undoes one made since, from a shell or another Board.
-presetundo() { # [--at <time>]
+presetundosh() { # [--at <time>]
   local c x top new pf
   [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --at ]; } || { echo "usage: conveyor.sh preset undo [--at <time>]" >&2; return 2; }
   c=$(ctl) || return 1

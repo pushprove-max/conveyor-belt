@@ -4,8 +4,8 @@
 # The helpers are named mu*: every case file is sourced into one shell, so a name another file uses would replace its.
 # The setup of a check: a pool of one test slot of the case's own; main holds src.sh, whose line 3 is
 # `if [ "$a" -lt 3 ]`, k.test.sh, which checks the boundary (2 is small, 3 is big), and s.test.sh, which calls the
-# function and asserts nothing. Each sources src.sh by a path that starts with $(dirname "$0"). The test command runs
-# the file its list names, after it writes the line the mutant changed (base with none) to $STUB/mut-runs, and, as a
+# function and asserts nothing. Each sources src.sh by a path that starts with $(dirname "$0"). The test command, in a
+# check's worktree (cards/mutate/<id>, or a card's Test step check's cards/<card>.mut), runs the file its list names, after it writes the line the mutant changed (base with none) to $STUB/mut-runs, and, as a
 # runner that selects tests by the change does, with a change every other test file its list does not name as passed;
 # with $STUB/mut-hold, its third run is a card of another project that asks for a slot: it holds an ask in the shared
 # pool (slot_ask()), then runs until it is ended ($STUB/mut-pid). A card's own test run writes to $STUB/asks a line
@@ -32,7 +32,7 @@ if [ -n "$d" ]; then for t in $(git ls-files '*.test.sh'); do
 done; fi
 exit $rc
 EOF
-  echo 'case $PWD in */cards/mutate/*) . "$STUB/mut-cmd" ;; *) echo x >> "$STUB/tests"
+  echo 'case $PWD in */cards/mutate/* | */cards/*.mut) . "$STUB/mut-cmd" ;; *) echo x >> "$STUB/tests"
     for a in "$STUB"/../slots/asks/[0-9]*; do [ -e "$a" ] && ! flock -n "$a" true && echo asked; done >> "$STUB/asks"; : ;; esac' > "$STUB/test-cmd"
   mkdir -p "$T/$CASE/cards"
 }

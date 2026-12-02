@@ -46,13 +46,32 @@ class Coverage(unittest.TestCase):
         # The changed lines' units (covlines' LOV) stand for the function's.
         self.assertEqual(sl.cov_units(rows(), X, ["f"], {"f": [12]}), [(RUNNER, "beta")])
 
-    def test_a_map_that_cannot_stand_is_not_held(self):
-        # Bug caught: a merged map (a number named twice) or a function with no case selected from wrong numbers.
-        for extra, fns in (([{"unit": 11, "testfile": 1}], ["f"]), ([{"testfile": 2, "path": "b"}], ["f"]),
-                           ([], ["h"]), ([{"file": X, "fn": "h", "sum": "s", "units": [99]}], ["h"]),
-                           ([{"file": X, "fn": "h", "sum": "s", "units": []}], ["h"])):
-            with self.subTest(extra=extra, fns=fns), self.assertRaises(sl.NotHeld):
+    def test_a_map_that_lists_no_case_is_not_held(self):
+        # Bug caught: a function with no case selected nothing, where the rules after the map pick.
+        for extra in ([], [{"file": X, "fn": "h", "sum": "s", "units": []}]):
+            with self.subTest(extra=extra), self.assertRaises(sl.NotHeld):
+                sl.cov_units(rows(extra), X, ["h"])
+
+    def test_a_line_whose_numbers_cannot_be_trusted_is_refused_naming_it(self):
+        # Catches E9 (#2193): a merged map (a number named twice) or a unit the map does not name was left out with
+        # no word of its line (NotHeld, which the selector does not report), so the user could not find it.
+        for extra, fns, why in (([{"unit": 11, "testfile": 1}], ["f"], "unit number 11 is named twice"),
+                                ([{"testfile": 2, "path": "b"}], ["f"], "test file number 2 is named twice"),
+                                ([{"file": X, "fn": "h", "sum": "s", "units": [99]}], ["h"],
+                                 "unit 99 of h names no test file")):
+            with self.subTest(why=why), self.assertRaisesRegex(rd.Refused, f"^coverage.jsonl line 10: {why}"):
                 sl.cov_units(rows(extra), X, fns)
+
+    def test_units_of_another_shape_are_refused_naming_the_line(self):
+        # Catches E2 (#2193): a row's units as a string ("11") were read as its characters, so the map selected unit 1
+        # alone where the bash selector held no map; and a line row so, or one with no line number or no units.
+        with self.assertRaisesRegex(rd.Refused, "coverage.jsonl line 10: the units of h are no list"):
+            sl.cov_units(rows([{"file": X, "fn": "h", "sum": "s", "units": "11"}]), X, ["h"])
+        q = {"f": {"lines": [6], "lo": 1, "hi": 9}}
+        for bad in ({"file": X, "fn": "f", "line": 6, "units": "7"}, {"file": X, "fn": "f", "line": 6, "units": [True]},
+                    {"file": X, "fn": "f", "line": "6", "units": [7]}, {"file": X, "fn": "f", "line": 6}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(rd.Refused, "coverage.jsonl line 10: "):
+                sl.line_units(rows([bad]), X, q, {})
 
     def test_coverage_drift_marks_a_row_whose_sum_moved(self):
         # Bug caught: a row traced on another version of the function stood as current, so the map picked the file.
@@ -114,7 +133,40 @@ class HubLines(unittest.TestCase):
         self.assertIsNone(sl.line_units(rows(HUB), X, {"f": {"lines": [5], "lo": 20, "hi": 30}}, {}).get("f"))
 
 
-LAST = {"t/a.test.sh": ["src/x.sh", "src/y.sh"], "t/b.test.sh": ["src/"],
+class Narrowing(unittest.TestCase):
+    """.conveyor/test-changed.sh's narrowing decisions (narrowpy, #2193), each as its bash twin made it."""
+
+    def test_a_linked_case_file_runs_by_the_maps_cases_only_when_the_map_stands_for_it(self):
+        # Catches pickend's rule (issue 1829) lost: a linked case file ran by the map's cases though a file that links
+        # it was not picked by the map, a case of it is not in the map, or it is not there; or ran whole when it could.
+        a, b, c, d = (f"conveyor/tests/{x}.test.sh" for x in "abcd")
+        linked = {a: {"by": [X], "cases": ["alpha", "beta"]}, b: {"by": [X, "y.sh"], "cases": ["alpha"]},
+                  c: {"by": [X], "cases": ["alpha", "gamma"]}, d: {"by": [X], "cases": None}}
+        read = []
+        self.assertEqual(sl.linked_whole(linked, [X], lambda: read.append(1) or sl.runner_cases(rows())), [b, c, d])
+        self.assertEqual(read, [1], "the map is read once")
+        # A map that holds no case of the runner narrows none, and one no file can narrow by is not read.
+        self.assertEqual(sl.linked_whole({a: linked[a]}, [X], set), [a])
+        self.assertEqual(sl.linked_whole({b: linked[b]}, [X], lambda: self.fail("read")), [b])
+
+    def test_cnarrow_holds_only_for_a_map_selection_with_no_whole_area_or_runner(self):
+        # Catches issue 1723's cnarrow lost (a map's selection that never narrowed a card's run) or set where the
+        # selection holds a whole area or the whole runner (the engine's cap then ran past every linked file).
+        self.assertTrue(sl.case_narrow(True, False, False, []))
+        self.assertTrue(sl.case_narrow(True, False, True, ["c1"]))
+        for args in ((False, False, False, []), (True, True, False, []), (True, False, True, [])):
+            with self.subTest(args=args):
+                self.assertFalse(sl.case_narrow(*args))
+
+    def test_a_file_main_changed_brings_only_the_runner_cases_both_select(self):
+        # Catches freshen running a case main's file selects that the change's own selection does not hold.
+        self.assertEqual(sl.fresh_cases(["z", "b", "a"], ["a", "b", "c"]), ["a", "b"])
+        self.assertIsNone(sl.fresh_cases(["z"], ["a"]))
+        self.assertEqual(sl.fresh_cases([], ["a", "b"]), ["a", "b"])
+        self.assertEqual(sl.fresh_cases(["z"], []), ["z"])
+
+
+LAST = {"t/a.test.sh":["src/x.sh", "src/y.sh"], "t/b.test.sh": ["src/"],
         "conveyor/tests/c.test.sh": ["conveyor/lib/z.sh", "conveyor/tests/d.test.sh", "e.txt"],
         "t/big.test.sh": ["src/x.sh", "a", "b", "c"]}
 
@@ -175,6 +227,22 @@ class Readers(unittest.TestCase):
         self.assertEqual(got, {"runners": ["./r.sh"], "add": ["t3", "t1"], "out": ["t2"], "links": 1, "all": 3})
         self.assertEqual(sl.read_cap(["t1"], [], 2, [], [])["out"], [])
         self.assertEqual(sl.read_cap([], [], 2, [], [])["add"], [])
+
+    def test_readers_in_adds_new_readers_and_runs_listed_partial_ones_whole(self):
+        # Catches E7 (#2193): readersin()'s math (lib/testlist.sh) stayed in bash. A reader not on the list is added,
+        # one on it with only some cases runs whole, one on it whole stays so; a file gone or a NOCASEOFF one is left
+        # out; a change to a shared file (lib.sh) brings no reader and is named in shared.
+        rs = {"a.test.sh", "b.test.sh", "c.test.sh", "gone.test.sh", "n.test.sh"}
+        got = cli._readers_in([("M", "e.txt"), ("M", "lib.sh")], ["lib.sh", "z"], {"x": []},
+                              lambda ch: rs if ch == [("M", "e.txt")] else set(), lambda p: p != "gone.test.sh",
+                              {"n.test.sh"}, ["b.test.sh", "c.test.sh"], ["b.test.sh"])
+        self.assertEqual(got, {"readers": sorted(rs), "shared": ["lib.sh"], "add": ["a.test.sh"],
+                               "whole": ["b.test.sh"], "read": True})
+        # Each change shared: no reader, not read (readersin() returns); no passes or no change: None.
+        self.assertEqual(cli._readers_in([("M", "lib.sh")], ["lib.sh"], {"x": []}, lambda ch: rs, bool, set(), [], []),
+                         {"readers": [], "shared": ["lib.sh"], "add": [], "whole": [], "read": False})
+        self.assertIsNone(cli._readers_in([("M", "e.txt")], [], {}, lambda ch: rs, bool, set(), [], []))
+        self.assertIsNone(cli._readers_in([], [], {"x": []}, lambda ch: rs, bool, set(), [], []))
 
 
 LINKS = {"src/x.sh": ["t/a.test.sh", "t/gone.test.sh", "t/a.test.sh#bad case", "t/c.test.sh#one", 7],
@@ -386,6 +454,32 @@ class Cli(unittest.TestCase):
                                      "main": [], "guards": {"5": [6]}}]})
         self.assertEqual((got["reasons"], got["cases"]), ({"t/c.test.sh": "cov:src/h.sh", "t/a.test.sh": "cov:src/h.sh"},
                                                           [{"file": "t/c.test.sh", "case": "history"}]))
+
+    def test_cov_gives_covof_its_units_rules_and_drift(self):
+        # Catches covof's math (.conveyor/test-changed.sh covpy) losing the hub line's branch rule, the drift of a row
+        # whose sum moved, or a map said to hold a function it lists no case for.
+        req = {"map": f"{self.wt}/cov.jsonl", "file": "src/h.sh", "fns": ["f"], "old": ["f"], "sums": {"f": "s2"},
+               "ranges": {"f": [4, 8]}, "hunks": [[5, None]], "main": [], "guards": {"5": [6]}}
+        rc, out, err = self.run_cli("cov", req)
+        self.assertEqual((rc, json.loads(out)), (0, {"lines": ["f"], "branch": ["f"], "same": ["f"], "held": True,
+                                                     "units": [["t/c.test.sh", "history"]], "stale": []}), err)
+        self.assertEqual(json.loads(self.run_cli("cov", req | {"ranges": {}})[1]), {
+            "lines": [], "branch": [], "same": [], "held": True,
+            "units": [["t/c.test.sh", "history"], ["t/c.test.sh", "other"]], "stale": ["f"]})
+        self.assertEqual(json.loads(self.run_cli("cov", req | {"fns": ["g"], "ranges": {}})[1]),
+                         {"lines": [], "branch": [], "same": [], "held": False, "why": "src/h.sh: the map lists no case for g"})
+
+    def test_narrow_answers_each_decision_and_refuses_a_request_it_does_not_know(self):
+        # Catches the CLI test-changed.sh's narrowpy runs dropping a decision's key, or reading a request of another
+        # shape (cases as one string) as one it knows.
+        rc, out, err = self.run_cli("narrow", {
+            "linked": {"map": f"{self.wt}/cov.jsonl", "picked": ["src/h.sh"],
+                       "files": {"t/x.test.sh": {"by": ["src/h.sh"], "cases": ["history"]}}},
+            "cnarrow": {"covsel": True, "areawhole": False, "runner": False, "cases": []},
+            "fresh": {"cases": ["b", "a"], "full": ["a"]}})
+        self.assertEqual((rc, json.loads(out)), (0, {"whole": ["t/x.test.sh"], "cnarrow": True, "cases": ["a"]}), err)
+        rc, out, err = self.run_cli("narrow", {"fresh": {"cases": "a b", "full": []}})
+        self.assertEqual((rc, out, err), (3, "", "testsel: the request: fresh cases is no list of strings\n"))
 
     def test_the_cards_own_files_run_first_with_their_changed_cases(self):
         # Catches E2: the card's own test file, given by the map too, was left off the list. Catches E4: the list of a

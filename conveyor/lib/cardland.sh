@@ -129,7 +129,7 @@ cardlanding() {
     if [ -n "$trc" ]; then
       # Its own tests failed while it waited (batches on only: settle(), lib/claim.sh), or it broke the tests of the
       # batch that took it: that run's exit and output are its own. No run of its own tests is on this pass (own: testlist.sh carriedrec(), slowrec()).
-      rc=$trc; trc=''; own=''; tskip=''; rm -f "$wt.ready" # the owner's skip-tests fix of its run as it waited (settle(): TEST_OWNSKIP) stays, for cardfailed()
+      rc=$trc; trc=''; own=''; tskip=''; [ -n "${tmut:-}" ] || MUTLINE='[]' MUTWHY=''; tmut=''; rm -f "$wt.ready" # the owner's skip-tests fix of its run as it waited (settle(): TEST_OWNSKIP) stays, for cardfailed(); so does settle()'s failed mutation check (tmut)
     else
       go=end; cardtest; sx=$?
       case $go in '') go=end ;; again) go=end; continue ;; end) return $sx ;; *) return ;; esac
@@ -151,10 +151,10 @@ cardlanding() {
     # With the rule Skip the Test step on (cardtest()) no test ran: the line's result is skipped, and its reason says so.
     # The rule is as cardtest() read it before the run (tskip), not as it is now: one changed during a run that passed is no skip. The owner's skip-tests land (TESTSKIPOWNER) adds skipped: "owner" and the seconds its run took (skiprec(), lib/skiptests.sh).
     if [ -n "$tskip" ]; then record "$c" "$n" test skipped "$(skiprec "$tskip" "${sec:-0}")"
-    elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}')"
+    elif [ -n "$repaired" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --arg r "$repaired" '$x[0] + {reason: $r}' | mutmark)"
     elif [ -n "$ran" ]; then record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --argjson b "${TEST_BATCH:-null}" \
-      --slurpfile s <([ -z "$own" ] && echo '{}' || slowrec "$wt") '$x[0] + $r[0] + $s[0] | if $b then .selected += $b else . end')"
-    else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec")"; fi
+      --slurpfile s <([ -z "$own" ] && echo '{}' || slowrec "$wt") '$x[0] + $r[0] + $s[0] | if $b then .selected += $b else . end' | mutmark)"
+    else record "$c" "$n" test pass "$(reusedrec "$wt" "$sec" | mutmark)"; fi # mutmark: the mutation check's field (mutgate(), lib/mutate.sh)
     # The test rules read the line just recorded (lib/testrules.sh): with their switch off, they file nothing.
     [ -z "$ran" ] || testrulespass > /dev/null
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
@@ -207,7 +207,7 @@ mergeparse() {
 # project's checks; then its changed tests, alone or in a batch. go: '' (the run ended, its exit in rc), again (the
 # failed product check is its run's result) or next.
 cardtest() {
-  mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
+  MUTLINE='[]' MUTWHY=''; mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
   # The landing gate (lintgate(), lib/lint.sh), before any check or test: a fix of lint findings goes round to a review, a last review (lfix), and back here, where a finding left on the change
   # that fix left blocks. Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.
   lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" land; sx=$?; [ $sx != 2 ] || lintfixed=1 # lintfixed: the review after this fix gets no P1 fix round (afterreview(), lib/card.sh)
@@ -244,7 +244,7 @@ cardtest() {
   # the card does not wait for a red main, where it would run nothing. The step ends as a pass of a card alone does,
   # and cardlanding() writes its test line, result skipped. So too, skipped by the owner, while the owner's skip-tests land holds for its change (ownland(), lib/skiptests.sh), after main moved too.
   tskip=''
-  if { ownland "$wt" && tskip=$TESTSKIPOWNER; } || { testskip "$c" && tskip=$TESTSKIPPED; }; then [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)
+  if { ownland "$wt" && tskip=$TESTSKIPOWNER; } || { testskip "$c" && tskip=$TESTSKIPPED$(mutskipped); }; then [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null)
     sec=0; rc=0; ran=''; own=''; apart=''; queued=''; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"; go=''; return
   fi
   mainredhold; rc=$?; [ $rc = 9 ] || return $rc; [ -z "$away" ] || away=$(git rev-parse "refs/heads/$BRANCH" 2>/dev/null) # main red: the step waits (mainredhold())
@@ -270,8 +270,8 @@ cardtest() {
     [ $t != 3 ] || { ran=1; batch "$c" "$wt" "${mates[@]}"; rc=$?; }
   fi
   sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which a batch's run or norun() clears from TEST_WAIT
-  # The owner's skip-tests ended its run, its batch's or its batch's run again on a moved main (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed().
-  [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1
+  # The owner's skip-tests ended its run, its batch's or its batch's run again on a moved main (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed(). A run that passed: the rule Mutation checks at Test step checks the card's changed test files (mutstep(), lib/mutate.sh), and a file under its minimum fails the step.
+  [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1; [ $rc != 0 ] || { mutstep "$wt"; rc=$?; [ $rc != 2 ]; } || { block "$c" "$n" "$wt" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return; }
   # It broke its batch, or its patch did not apply on the cards before it there: the cards that passed land without it,
   # its landing turn ended (landmates(), lib/claim.sh).
   if { [ $rc != 0 ] || [ -n "$apart" ]; } && [ ${#mates[@]} != 0 ]; then
@@ -442,7 +442,7 @@ cardfailed() {
   # Its own run's files kept as passed and not run, and those it ran some cases of (testlist.sh carriedrec()): the
   # step that ran them whole is an earlier one. A run the owner's skip-tests fix ended (ownfix: cardtest()) is no void run and runs nothing on main: its failures so far go to the fix round.
   cr='{}'; [ -z "$own" ] || cr=$(carriedrec "$wt"); local ownfix=''; [ "${TEST_OWNSKIP:-}" != fix ] || ownfix=1; TEST_OWNSKIP=''
-  if [ -z "$ownfix" ] && t=$(voidrun "$wt" "$rc"); then
+  if [ -z "$ownfix$MUTWHY" ] && t=$(voidrun "$wt" "$rc"); then
     [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] && hostwaited "$wt" || voids=$((voids + 1))
     record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
       '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
@@ -450,14 +450,14 @@ cardfailed() {
     echo "conveyor: card $c: its test run gave no result ($t): the test step runs again"
     go=again; return
   fi
-  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}") # with its first try's failures (lib/skiptests.sh)
+  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "$MUTWHY" ] || out='' # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
   # What still did not pass runs on main first (mainred.sh verdicts()): each failure's verdict goes on the test line.
-  [ -z "$ownfix" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
+  [ -z "$ownfix$MUTWHY" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
   # Where the failed run goes (testroute()). The machine is at fault (mainred.sh verdicts(): machine, issue 221), with no
   # failure the card's: its test line is `held`, not `fail` (the card's test step is not counted as failed), and it
   # waits for the machine hold (below).
   route=$(testroute verdicts "$t")
-  record "$c" "$n" test "$([ "$route" = machine ] && echo held || echo fail)" "$(failline "$wt" "$rc" "$sec" "${out:-null}" "$t" "$cr" | beforemark | jq -c --argjson o "${ownfix:-0}" 'if $o == 1 then . + {skipped: "owner"} else . end')"
+  record "$c" "$n" test "$([ "$route" = machine ] && echo held || echo fail)" "$(failline "$wt" "$rc" "$sec" "${out:-null}" "$t" "$cr" | beforemark | mutmark | jq -c --argjson o "${ownfix:-0}" 'if $o == 1 then . + {skipped: "owner"} else . end')"
   testrulespass > /dev/null
   # A failure that is the card's, or one whose verdicts could not be read (the empty list above), taken as the card's:
   # whether main moved, and the fix round, are read after the test rules ran.

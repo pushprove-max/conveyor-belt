@@ -14,6 +14,8 @@
 # and a later case leaves a mark as it starts or goes on: no mark is left, and the file fails.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
 . "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

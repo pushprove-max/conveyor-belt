@@ -10,6 +10,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t
 # The loop's test step sets CONVEYOR_TEST_FILELIST (the file of the card's changed test files) and CONVEYOR_TEST_RERUN: left set,
 # every scratch run below would select the card's files as well as its own.
 unset CONVEYOR_TEST_LOG CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_FILELIST CONVEYOR_TEST_RERUN
+# Each covof of a scratch run also runs its bash twin (covsh), and a run whose pylib.testsel answer differs stops (#2193).
+export CONVEYOR_PY_VERIFY=1
 # The checks are in parts (p_<name>) that run side by side, each in a scratch folder of its own (T, part below): each
 # says ok or not ok, and the lines are numbered once every part has ended, in the order the parts started.
 ok() { echo "ok - $1"; }
@@ -23,6 +25,8 @@ R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests"
 # the real ones is time paid ~100 times a file run (test-lint.test.sh checks that a run runs the lint).
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$R/.conveyor/"; : > "$R/.conveyor/test-lint.sh"; : > "$R/.conveyor/no-browser-tests.sh"; : > "$R/.conveyor/no-records-split.sh"
 mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 cat > "$R/.conveyor/engine-areas.json" <<'EOF'
 {"outside": "conveyor/README.md"}
 {"outside": "conveyor/lib/code.awk"}
