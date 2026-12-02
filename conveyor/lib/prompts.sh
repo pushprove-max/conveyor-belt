@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 . "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview())
+. "$HERE/lib/waittext.sh" || exit 1 # the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
@@ -196,13 +197,7 @@ before the card lands.'
 the Test step does not run the changed tests before the card lands.'
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
-Run only the tests your change touches, once, each under `timeout 600`; '"$t"' Never wait on one command for more than 4 minutes. Start anything longer in the background,
-still under its own `timeout`, with its output in a file under /tmp and its exit status written to a second file
-when it ends, removing any status file an earlier run left first:
-`rm -f /tmp/<name>.rc; (timeout 600 <command> > /tmp/<name>.out 2>&1; echo $? > /tmp/<name>.rc) &`. Check it every 3 to 4
-minutes with a wait that ends within 4 minutes, on Linux and macOS alike (never `tail --pid`):
-`i=0; while [ ! -s /tmp/<name>.rc ] && [ $i -lt 45 ]; do sleep 5; i=$((i + 1)); done`. Report a result only from
-the exit-status file: a run with no exit-status file has not ended and is reported as unfinished, never as passed.
+Run only the tests your change touches, once, '"$RUNLOOP; $t $WAITLOOP"'
 Do not commit, push or deploy. If it needs a new dependency, stop and say so.
 If the issue is already fixed on main, change nothing and end your reply with one line
 `ALREADY-DONE: <where it is fixed: file and what it does>`. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
@@ -255,17 +250,17 @@ cardrules() { # <issue json>
 # call naming itself and why, and a second failure blocks the card: each Stop one behind guardrun.sh, `bash <runner> <its timeout> <its
 # command, quoted>`, and those of each PreToolUse matcher group as one hook, at the first one's place, behind guard-dispatch.sh, `bash <dispatcher>
 # <timeout> <command>...` in their order. Each keeps its timeout (Claude Code's 60 s when it sets none), and Claude Code's is 10 s longer a hook.
-cardsettings() { # <file>
+cardsettings() { # <file>; its env.BASH_MAX_TIMEOUT_MS is bashcap() of the card settings' cache lifetime, as cacheenv()'s
   local h=$MAIN/.conveyor/hooks.json p='{"hooks":{}}'
   [ ! -e "$h" ] || p=$(cat "$h") || return 1
-  jq -e --argjson p "$p" --arg root "${HERE%/*}" --arg run "$HERE/guardrun.sh" --arg disp "$HERE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
+  jq -e --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${HERE%/*}" --arg run "$HERE/guardrun.sh" --arg disp "$HERE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
     then .hooks |= ((. // {}) | map_values(map(.hooks |= map(if .type == "command"
           then .command |= (if startswith("\"$CLAUDE_PROJECT_DIR\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"$CLAUDE_PROJECT_DIR\"") else . end)
           else . end))))
       | .hooks = reduce ($p.hooks | to_entries[]) as $e (.hooks; .[$e.key] = (.[$e.key] // []) + $e.value)
       | def blk: .type == "command" and .onFailure == "block" and (.command | type) == "string"; if .hooks.Stop == null then . else .hooks.Stop |= map(.hooks |= map(
           if blk then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end
-      | if .hooks.PreToolUse == null then . else .hooks.PreToolUse |= map([.hooks[] | select(blk)] as $b | if $b == [] then . else ([.hooks[] | blk] | index(true)) as $i | .hooks = .hooks[:$i] + [{type: "command", onFailure: "block", command: "bash \($disp | @sh) \([$b[] | "\(.timeout // 60) \(.command | @sh)"] | join(" "))", timeout: ([$b[] | (.timeout // 60) + 10] | add)}] + [.hooks[$i:][] | select(blk | not)] end) end
+      | if .hooks.PreToolUse == null then . else .hooks.PreToolUse |= map([.hooks[] | select(blk)] as $b | if $b == [] then . else ([.hooks[] | blk] | index(true)) as $i | .hooks = .hooks[:$i] + [{type: "command", onFailure: "block", command: "bash \($disp | @sh) \([$b[] | "\(.timeout // 60) \(.command | @sh)"] | join(" "))", timeout: ([$b[] | (.timeout // 60) + 10] | add)}] + [.hooks[$i:][] | select(blk | not)] end) end | if $cap == "" then . else .env.BASH_MAX_TIMEOUT_MS = $cap end
     else error("\($h) is not {\"hooks\": {<event>: [...]}}") end' --arg h "$h" "$CARD_SETTINGS" > "$1"
 }
 # STE is the reviewer's writing rule (REVIEWT, and so FIXREVIEW's review too), so the findings and the issue bodies
@@ -639,6 +634,11 @@ MAPREAD=', and <k> more of them past the cap of <max>, because <its> last pass r
 # pack's changed-tests command names <k> test files for the change that the list did not hold (cardlist.sh alsoin()); ALSOCHOSE after it when the cap of <max> (test.cardFiles) chose them from <all>: what the cap chose, never how many did not run, as a later step can run one of the rest.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/cardlist.sh
 ALSONAMED='<k> test file<s> that the test command names for the change' ALSOCHOSE=' (the cap of <max> (test.cardFiles) chose them from <all>, those that failed most recently first)'
+# A sentence of a card's list note when the cap of test.cardFiles chose <k> of the <all> test files not on the list yet,
+# and no suite runner, whose last pass read a changed file (cardlist.sh readcap()): what the cap chose, never how many
+# ran, as the note's other parts count each file that ran (OWNWHOLE, MAPREAD, READLINKED, ALSONAMED).
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
+READCHOSE='Of the <all> test files not on the list yet whose last pass read a file that the change touches, the cap of test.cardFiles chose <k>, those that failed most recently first.'
 # The last sentence of a card's list note when the change touches <files>, files that the test map marks as read by
 # most tests (testlist.sh sharedin()): the rule that lists each test file whose last pass read a changed file does not
 # apply to them, as it would list the whole suite.

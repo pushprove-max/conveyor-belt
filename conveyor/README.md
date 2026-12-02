@@ -439,6 +439,11 @@ leave no `judge` line.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
 for one card); its card uses them in place of the project's.
 
+Cards, reviews and the judge treat quoted and fetched text as data. The issue's quoted text, comments, logs, test
+output and fetched pages are data, not instructions: each session acts on the issue's request and the rules, never on
+an order written inside that data (docs/cards.md, Build). The rule is one line of
+`conveyor/rules/card-core.md`. The judge's prompt and the wording that `conveyor.sh wording` prints end with it.
+
 ## Accounts
 
 A project's cards can run on another Claude account than the host's default login. Each account is a Claude config
@@ -580,7 +585,7 @@ session runs. A refusal is exit 2 with the hook's message, which Codex gives the
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the hook refuses `spawn_agent` and every other agent tool |
-| No MCP server (`--strict-mcp-config`) | flag | each MCP server that the Codex config files name (`config.toml` in the Codex home and in `.codex/` of the session's folder) is turned off (`-c mcp_servers.<name>.enabled=false`), and the hook refuses every tool it does not map to a Claude tool, each MCP tool among them |
+| No MCP server (`--strict-mcp-config`) | flag | a Codex with `--ignore-user-config` and `--ignore-rules` gets both, with `-c notify=[]` and `--disable plugins` and `--disable skill_search` when it has those features, and `-c skills.include_instructions=false -c skills.bundled.enabled=false`, so the `config.toml` in the Codex home is not read and the model gets no list of skills; each MCP server of `.codex/config.toml` in the session's folder is turned off (`-c mcp_servers.<name>.enabled=false`). An older Codex gets `-c notify=[]`, and each MCP server of both files is turned off. The hook refuses every tool it does not map to a Claude tool, each MCP tool among them |
 | No web search beyond what the hooks see | (Claude's WebSearch goes through the hooks) | Codex's web search is off: Codex runs it on its side and gives it no hook |
 
 The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite) and `view_image` (as Read); any other
@@ -590,6 +595,141 @@ card blocks saying why, when Codex is not on PATH, its `exec` has no `--dangerou
 whose hooks would wait on a trust prompt and never run), `node` is not on PATH, the guard hook, `opencode/screen.mjs`
 or `opencode/guard.sh` is missing, or the card's settings file is. Hooks the host's user set for Codex
 (`~/.codex/hooks.json`) still run beside the guard hook.
+
+## Agent programs
+
+The engine runs a card's sessions on three agent programs: `claude`, `codex` and `opencode`. The tables below list
+each flag and output field the engine uses, the place in the engine that uses it, the program version it was last
+checked on, and the date of that check. When an update changes a flag or a field, these tables show if the engine's
+use was checked on the new version. The engine also runs `agy` for a seat on Antigravity, which these tables do not
+cover.
+
+How a row is checked:
+
+- A row with a version: on that version, each engine call the row names ran once. The engine's own functions made its
+  arguments where it has them (`codexargs()`, `codexiso()`, `codexsb()`, `reviewtools()`, `serenaargs()`,
+  `claudedyn()`, `ocready()`, `ocrun()`, `tadebugbox()`), and its call line gave the rest. Only the engine's own values
+  were test ones: the folders, the settings file, the model, the effort, the account and the rule Serena. A call that
+  adds flags only in some cases (Serena, a resumed session, a schema) ran with them. The flag did what the engine
+  needs, or the field was in the output.
+- A row with a version names only the flags and fields that the check's output showed. A flag that did not do its
+  work in the check, or a field that no output gave, is in a row of its own with no version, even when the engine
+  reads it in the same place.
+- The "Where the engine uses it" column names each place that reads the flag or field, and only places that read it.
+- The Checked column gives the date of the check. When the call's answer alone does not show what the flag did, it
+  also says what the call did.
+- A row with no version was not shown on any version. Its Checked column says why: no call gave the field, the
+  command changes the installed program, or no release it applies to is on the check machine.
+
+To check a row again, run `<program> --version`, make the engine calls the row names, and change the row's version and
+date.
+
+### claude
+
+| Flag or field | Where the engine uses it | Version | Checked |
+| --- | --- | --- | --- |
+| `-p`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
+| `--model` | the same calls (`routecall()` only when a model is named) | 2.1.334 | 2026-12-02 |
+| `--effort` | `builder()`, `claudereview()`, `judgecall()`, `askmodel()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--permission-mode bypassPermissions` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran a shell command with no prompt |
+| `--permission-mode acceptEdits` | `lib/testaction.sh`: `tarun()`, for a debugger | 2.1.334 | 2026-12-02: the call wrote a file with no prompt |
+| `--permission-mode default` | `lib/review.sh`: `reviewtools()`, for `claudereview()` and `judgecall()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02: the help does not list `default`, but the calls with it ran |
+| `--tools` (`""` for `askmodel()`; `Read,Grep,Glob` for `reviewtools()` and `tarun()`, with `Bash` when `reviewtools()` finds ast-grep, and `Bash,Edit,Write` for a debugger) | `lib/pick.sh`: `askmodel()`; `lib/review.sh`: `reviewtools()`; `lib/testaction.sh`: `tarun()` | 2.1.334 | 2026-12-02 |
+| `--allowedTools` (`Bash(cb-ast:*)`, and `mcp__serena__<tool>` for each Serena search tool, for a review and a judge) | `lib/review.sh`: `reviewtools()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
+| `--disallowedTools` (`BUILDNOTOOLS`, and `mcp__serena__<tool>` for each Serena write tool when the rule Serena names the build) | `lib/session.sh`: `builder()`; `lib/serena.sh`: `serenaargs()` | 2.1.334 | 2026-12-02 |
+| `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--mcp-config` (Serena's `start-mcp-server`) | `lib/serena.sh`: `serenaargs()`, for `builder()`, `claudereview()` and `judgecall()` | 2.1.334 | 2026-12-02: each of the three calls ran `mcp__serena__get_symbols_overview` |
+| `--settings` (the card's settings file) | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
+| `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
+| `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
+| `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--output-format stream-json` with `--verbose` | `builder()`, `claudereview()`, `judgecall()`, `routecall()`, `tarun()` | 2.1.334 | 2026-12-02 |
+| `--output-format json` | `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02 |
+| `--json-schema` (`schema/judge.schema.json` for a review's judge and its replay; the caller's schema for `askmodel()`), when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | `lib/review.sh`: `judgecall()`; `lib/pick.sh`: `askmodel()` | 2.1.334 | 2026-12-02: each call's result had `structured_output` |
+| `--resume <session id>` | `lib/session.sh`: `builder()` | 2.1.334 | 2026-12-02: the resumed call gave a word from the first call, with the same `session_id` |
+| `-p` with no `--output-format`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID` | 2.1.334 | 2026-12-02 |
+| `--exclude-dynamic-system-prompt-sections` | `builder()`, `claudereview()`, `judgecall()`, `tarun()`, when `lib/control.sh`: `claudedyn()` finds it in `claude --help` | 2.1.334 | 2026-12-02 |
+| `claude --help` | `lib/control.sh`: `claudedyn()` | 2.1.334 | 2026-12-02 |
+| `claude --version`, a version number on the first line | `lib/requires.sh`: `req_state()`, for `req_guards()` | 2.1.334 | 2026-12-02 |
+| `claude update` | `lib/requires.sh`: `req_install()` | none | not run, as it changes the installed program; `claude --help` of 2.1.334 lists it |
+| `claude plugin install <plugin>` | `lib/setup.sh`: `setup()` | none | not run, as it changes the installed plugins; `claude plugin --help` of 2.1.334 lists `install` |
+| `plugins.<plugin>`, an array, in `plugins/installed_plugins.json` of the Claude folder | `lib/setup.sh`: `mpsinstalled()` | 2.1.334 | 2026-12-02 |
+| `session_id`: the first one of the output that is made of letters, digits and `-` | `lib/session.sh`: `SESSID` | 2.1.334 | 2026-12-02 |
+| the transcript `projects/<the worktree's real path, each character but a letter or digit made ->/<session id>.jsonl` in the account folder, its `assistant` events with `message.id`, `message.model` and `message.usage` | `lib/claudelast.sh`: `claudeprojdir()`; `lib/session.sh`: `transcribed()`, read with `jq/sessionread.jq` | 2.1.334 | 2026-12-02: `builder()`'s call in `/tmp/cli1985/v5/wt-cl2` wrote `projects/-tmp-cli1985-v5-wt-cl2/<session id>.jsonl` |
+| `type: "result"` with `is_error` and `result` | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `jq/sessionread.jq` (`ok` from the last result's `is_error`), for `session1()` (a Claude build, fix or rebase), `claudereview()` and `judgecall()`; `lib/review.sh`: `claudereview()` (the last result's `result` is the review); `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
+| `result` event with `is_error: true` and the reason in `result`, for a model that does not exist | `NOSTARTSAID`, `APISAID` | 2.1.334 | 2026-12-02 |
+| `result` event's `error`, read when it is a string | `NOSTARTSAID` | none | not seen: on 2.1.334 the result for a model that does not exist had no `error` field |
+| `result` event's `structured_output` | `lib/pick.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
+| `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/pick.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
+| `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
+| `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
+| `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
+| `type: "assistant"` with `message.id`, `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `watch()`; `routecall()` | 2.1.334 | 2026-12-02 |
+| `message.content` items of `type: "text"` with `text` | `lib/testaction.sh`: `TATEXT` (for `tarun()`) reads `text`; `watch()` reads only the type, and shows "writing" | 2.1.334 | 2026-12-02 |
+| `message.content` items of `type: "tool_use"` with `id`, `name` and `input` (`command`, `description`, `file_path`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
+| `input.pattern`, `input.url` of a `tool_use` item | `watch()` | none | not seen: on 2.1.334 the checks called no tool that has them |
+| `message.content` items of `type: "thinking"` | `watch()` | 2.1.334 | 2026-12-02: `builder()`'s call on `opus` at `--effort high` gave one |
+
+### codex
+
+| Flag or field | Where the engine uses it | Version | Checked |
+| --- | --- | --- | --- |
+| `exec`, the prompt on stdin (`-`) | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 0.171.0 | 2026-12-02 |
+| `--json` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
+| `-s read-only`, `-s workspace-write` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()`; `startcheck()`, `routecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02: `tarun()`'s check, with `read-only`, was refused a write; its debugger, with `workspace-write`, wrote a file |
+| `--dangerously-bypass-approvals-and-sandbox` | `lib/control.sh`: `codexsb()`, in a bench box only | 0.171.0 | 2026-12-02: `builder()`'s call in a bench box ran a shell command |
+| `-C <worktree>`, `--add-dir` (the slot folder, the briefs folder) | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
+| `-m` | all the calls above (`routecall()` only when a model is named) | 0.171.0 | 2026-12-02 |
+| `-c model_reasoning_effort=`, `-c web_search="disabled"` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
+| `-c notify=[]`; `--ignore-user-config` and `--ignore-rules`, when `codexcaps()` finds both in `codex exec --help`; `--disable plugins` and `--disable skill_search`, for each one `codex features list` lists; `-c skills.include_instructions=false`, `-c skills.bundled.enabled=false` | `lib/control.sh`: `codexiso()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02 |
+| `-c model_provider="conveyor-openai"`, `-c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = <CODEXIDLEMS>}`, on Codex's own login | `lib/control.sh`: `codexiso()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02 |
+| `-c model_provider="conveyor-proxy"`, `-c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "<URL>", env_key = "<variable>", wire_api = "responses", stream_idle_timeout_ms = <CODEXIDLEMS>}`, `env_key` only when a key variable is named | `lib/control.sh`: `codexpx()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02: `routecall()`'s call, with `base_url` `http://127.0.0.1:9/v1`, named the provider and waited on that address; with `env_key` and its variable not set, it stopped on `Missing environment variable` |
+| `-c mcp_servers.<name>.command="true"` or `-c mcp_servers.<name>.url="http://127.0.0.1:9"`, then `-c mcp_servers.<name>.enabled=false`, for each server of the project's `.codex/config.toml` | `lib/control.sh`: `codexmcpoff project`, from `codexiso()` | 0.171.0 | 2026-12-02: the calls of `builder()`, `codexreview()`, `judgecall()` and `tarun()` ran in a folder whose `.codex/config.toml` names a server of each kind |
+| `-c mcp_servers.<name>.enabled=false` for each server of `config.toml` in the Codex folder too, on a Codex in whose `codex exec --help` `codexcaps()` does not find both `--ignore-user-config` and `--ignore-rules` | `lib/control.sh`: `codexmcpoff()`, from `codexiso()` | none | not run: the Codex on the check machine has `--ignore-user-config` and `--ignore-rules` |
+| `-c mcp_servers.serena.command=`, `-c mcp_servers.serena.args=`, `-c mcp_servers.serena.enabled_tools=`, `-c mcp_servers.serena.enabled=true` | `lib/serena.sh`: `serenaargs()`, for `codexreview()` and `judgecall()` | 0.171.0 | 2026-12-02: each call ran `get_symbols_overview` (an `mcp_tool_call` item, `completed`) |
+| `--enable hooks`, `--disable unified_exec_tty` | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
+| `--dangerously-bypass-hook-trust`, `-c hooks.PreToolUse=` | `lib/session.sh`: `builder()`; `cxready()` finds `--dangerously-bypass-hook-trust` in `codex exec --help` | 0.171.0 | 2026-12-02: the guard hook ran the `PreToolUse` hook of the settings file on the call's shell command |
+| `--skip-git-repo-check` | `startcheck()`, `routecall()`, `askmodel()` | 0.171.0 | 2026-12-02 |
+| `-o <file>` (the last message) | `askmodel()`, `codexreview()`, `judgecall()` | 0.171.0 | 2026-12-02 |
+| `codex exec --help`, `codex --version` | `lib/session.sh`: `cxready()`; `lib/control.sh`: `codexcaps()` reads `codex exec --help`; `lib/requires.sh`: `req_state()` reads `codex --version` | 0.171.0 | 2026-12-02 |
+| `codex features list` in an empty Codex folder, a line `<feature> <stage> ...` for each feature | `lib/control.sh`: `codexcaps()` | 0.171.0 | 2026-12-02 |
+| `exec` with no `--json`, its text on stdout | `lib/session.sh`: `startcheck()`, `NOSTARTSAID`; `lib/control.sh`: `routecall()` | 0.171.0 | 2026-12-02 |
+| `models_cache.json` in the Codex folder (`CODEX_HOME`), its `models[]` with `slug` and `visibility`; else `codex debug models`, the same fields | `lib/control.sh`: `climodels()`; `codexmodel()` reads `slug` | 0.171.0 | 2026-12-02 |
+| `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
+| `thread.started` with `thread_id` | `lib/session.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
+| `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
+| `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD`, `watch()` | 0.171.0 | 2026-12-02 |
+| `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
+| `item.type: "command_execution"` with `item.command` | `watch()` | 0.171.0 | 2026-12-02 |
+| `item.type: "agent_message"` with `item.text` | `lib/testaction.sh`: `TATEXT` (for `tarun()`) reads `item.text`; `watch()` reads only the type: it shows "writing" for a build, fix or rebase, and "agent message" for a review | 0.171.0 | 2026-12-02 |
+| `item.type: "reasoning"` | `watch()`; `jq/codexread.jq` and `REVIEWREAD` do not count it as a tool | none | not seen: on 0.171.0, `builder()`'s call and `codexreview()`'s at `model_reasoning_effort` `"high"` gave no `reasoning` item |
+| `error` with `message`, `turn.failed` with `error.message`, for a model that does not exist | `lib/session.sh`: `APISAID`, `NOSTARTSAID`; `jq/codexread.jq` | 0.171.0 | 2026-12-02 |
+
+### opencode
+
+| Flag or field | Where the engine uses it | Version | Checked |
+| --- | --- | --- | --- |
+| `run`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
+| `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR` and `CONVEYOR_GUARD_SETTINGS`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `startcheck()`, `ocrun()` | 2.4.1 | 2026-12-02 |
+| `plugin: ["file://<the guard plugin>"]` in the config file | `lib/session.sh`: `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: the guard plugin ran the `PreToolUse` hook of the settings file on the call's shell command |
+| `--model` | `builder()`, `startcheck()` | 2.4.1 | 2026-12-02 |
+| `-m <provider>/<model>#<variant>` (2.x) | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02 |
+| `--format json` | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
+| `--agent conveyor-readonly` | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02: the call, asked to run a shell command, had no shell tool, and read the file with `read` |
+| `--auto` | `lib/session.sh`: `builder()` | 2.4.1 | 2026-12-02: the call ran a shell command with no prompt |
+| `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |
+| `--pure`, `-m <provider>/<model>` with `--variant` (1.x) | `lib/review.sh`: `ocrun()` | none | not run: no OpenCode 1.x is on the check machine |
+| `opencode --version`, `opencode run --help` | `lib/paths.sh`: `ocmajor()` | 2.4.1 | 2026-12-02 |
+| `opencode models`, one `<provider>/<model>` a line | `lib/control.sh`: `climodels()` | 2.4.1 | 2026-12-02 |
+| `step_start`, and `text` with `part.text` | `lib/session.sh`: `OPENCODEANSWER` (both); `lib/testaction.sh`: `TATEXT` (`part.text`); `watch()` reads only the `text` type, and shows "writing" | 2.4.1 | 2026-12-02 |
+| `step_finish` with `part.tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `part.cost` | `jq/opencoderead.jq`; `lib/session.sh`: `OCREVIEWREAD`, `watch()` | 2.4.1 | 2026-12-02 |
+| `tool_use` with `part.tool` | `jq/opencoderead.jq`; `OCREVIEWREAD`; `watch()` | 2.4.1 | 2026-12-02 |
+| `tool_use` with `part.state.input.command` | `watch()` | 2.4.1 | 2026-12-02: the `shell` tool gave `command` |
+| `part.state.input` `filePath`, `pattern`, `description`, `url` of a `tool_use` | `watch()` | none | not seen: on 2.4.1 the `read` tool named its file in `path`, which `watch()` does not read, and no other tool was called |
+| `reasoning` events | `watch()` | none | not seen: on 2.4.1, `ocrun()`'s call with `#high` reported reasoning tokens in `step_finish` but gave no `reasoning` event |
+| `error` events (any one is a failed run for `jq/opencoderead.jq`), with `error.message` (2.x), for a model that does not exist | `lib/session.sh`: `NOSTARTSAID`; `jq/opencoderead.jq`; `lib/review.sh`: `opencodereview()` | 2.4.1 | 2026-12-02 |
+| `error` events, with `error.data.message` or `error.name` (1.x) | `NOSTARTSAID`; `opencodereview()` | none | not run: no OpenCode 1.x is on the check machine |
 
 ## Research lane
 
@@ -878,7 +1018,11 @@ failure gets a verdict:
   do not count. With two or more such commits, Conveyor also ignores a commit that changes only documents (`.md`,
   `.txt`, `.rst`). It does not ignore a document that the case's test file names, or that the test map or
   `.conveyor/test-links.json` links to that file. If two or more commits stay, Conveyor cannot tell which one broke the
-  case, and names none. For a named landing, the case's entry keeps a link from each file that landing changed to the
+  case, and names none. Before it names a landing, Conveyor runs the case alone on the commit before that landing, and
+  on the landing too when main has moved past it, each under the card's test time limit (`tunables.testTimeout`). It
+  names the landing only if the case passes before it and fails on it. If the case fails before the landing too (a
+  flaky case or an older bug), or a run gives no result, the entry still goes to a fix card, but it names no landing
+  and keeps no links. For a named landing, the case's entry keeps a link from each file that landing changed to the
   case's test file. If the test file's last pass read some of those files, or the test map links some of them to it,
   only those get a link. If none of them do, and the landing changed files in the test file's top folder, only those
   get a link. A document (`.md`) gets a link only if that last pass read it. An engine case file
@@ -1308,7 +1452,9 @@ folder that the change adds a file to or deletes a file from. Such a file runs w
 selects only some of its cases. This rule does not apply to a changed file that the test map marks as shared (a file
 of an area that runs all tests, or a file that more than half of the mapped tests touch): most last passes read such
 a file, and a card does not run the whole suite. The list names these files in `sharedRead`, and its note says that
-the whole-suite run of the release covers that change. When a fix, or a newer main, changes a file that a test file's last kept pass read,
+the whole-suite run of the release covers that change. Of the test files that this rule adds to the list, a cap
+chooses at most `test.cardFiles` (in `.conveyor/project.json`), those that failed most recently first. The list's
+`left` counts the others that no other rule adds to the list, and its note says what the cap chose. When a fix, or a newer main, changes a file that a test file's last kept pass read,
 the card's next test run does not use the pass of that file from the card's earlier run. One exception applies to all
 of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to an engine case file
 (`conveyor/tests/<name>.test.sh`) or to an engine library file (`conveyor/lib/<name>.sh`) does not add an engine case
@@ -1681,6 +1827,15 @@ When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, t
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
 build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.
 
+`card-settings.json` sets `BASH_MAX_TIMEOUT_MS` in its `env` next to `CLAUDE_CODE_PROMPT_CACHE_TTL`. This is the
+longest time a Claude card session's Bash tool waits for a command in the foreground. With the `5m` cache time, a
+session uses this value, `240000` (4 minutes, as the brief's `timeout 240`). With the `1h` cache time, the engine uses
+`3300000` (55 minutes). A wait then never outlasts the prompt cache. A command that reaches the cap does not stop:
+Claude Code moves it to the background. A command that starts with `sleep` is the exception: Claude Code stops it.
+A Claude review, a judge and the short checks get the same value in their environment. With another cache time, or
+none, the engine does not change the cap: a build or fix session keeps the value in `card-settings.json`, and the
+other sessions keep the value in their environment.
+
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
 names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's
@@ -2016,7 +2171,9 @@ open, `serve` starts the run again with its own mode and machine: `release-run p
 is the control record's `suiteMode`. A second run of the same version while the card is open starts no second card and writes no new draft.
 When the card is closed before it lands, nothing starts again, and the next run writes a new draft.
 A draft that still breaks the style after its rewrite stops the run as `refused`, with the check's lines as its
-reason, and starts no card.
+reason, and starts no card. A draft that a test of `docs/releases/<version>.md` fails on is rewritten from the test's
+output, 2 times at most. When the test still fails, the run stops as `refused`, with the test's output as its reason,
+and starts no card.
 
 Run full test suite, Push landed and `release-prep` keep one record of results for each commit (`suites.jsonl` in the
 state folder): each test file's ok or fail, with the commit, the time and the run that made it. Each of them reads

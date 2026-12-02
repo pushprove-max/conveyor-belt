@@ -120,6 +120,10 @@ The same second output starts with the rules on working with the owner. Every pr
 13. An issue with a `## What to build` section needs a `## Design` section that settles what that section leaves open.
     When a `## Done when` line asks the docs or the brief for a flat rule, the `## Design` section has an `Exceptions:`
     line that names each case the rule does not cover.
+14. Each message to you starts with the outcome.
+15. The last message of a turn makes sense alone: it names the outcome, its effect and any decision it asks of you.
+    A wake reply of "Idle" keeps its fixed form, for 14 and 15.
+16. A link to an issue, a pull request or a commit is copied from a command's output, never built by hand.
 
 The Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
 checkout, `/conveyor-belt:setup --foreman` sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to `1h` in the `env` of

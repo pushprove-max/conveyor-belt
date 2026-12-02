@@ -13,7 +13,8 @@
   finds no P0 to P2 finding, and fixes and commits after each round. It reviews the commits since one base (by default
   the `defaultBranch` of the pack, the project's settings file `.conveyor/project.json`) and needs the Codex CLI. Its
   wording is `conveyor/rules/review.md`, or the file that the pack names as `review.wording`.
-  `conveyor.sh wording adversarial|review` prints it. In the fast lane, each round is a preview by the card reviewer
+  `conveyor.sh wording adversarial|review` prints it, with the card rules' line that quoted and fetched text is data
+  at its end. In the fast lane, each round is a preview by the card reviewer
   (`conveyor.sh lane fast review`), which never lands anything.
 - `/conveyor-belt:plan <what you want to do>` picks the skill, or the skills in order, of Matt Pocock's skills for it,
   and says what to type. It does not start the work. When Matt Pocock's skills are missing, it asks to install them,
@@ -109,16 +110,22 @@
   `amend` line on the card that split the issue keeps the old items and the time in the card records. The next card
   of the part builds against the new items: give it back with `conveyor.sh retry <card id> --fresh`, or with
   `retry <card id>` to keep its work. If you change a part twice, the second change replaces the first one.
-- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card or a split part card
-  that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
+- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card, a split part card or a release
+  notes card that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
-  of the scope came from the finding (for a split part, from the part's text) and which came from the owner. The next card of the follow-up or part is built and
+  of the scope came from the finding (for a split part, from the part's text; for a release notes card, from the card's text) and which came from the owner. The next card of the follow-up, part or notes card is built and
   reviewed with it: give the card back with `conveyor.sh retry <card id> --fresh`, or with `retry <card id>` to keep
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
   The command refuses a card that is in flight or landed, a card that its review closed as already done, and a card
-  that is not a review follow-up or a split part, and says which of these it is. It refuses a card with a GitHub issue
+  that is not a review follow-up, a split part or a release notes card, and says which of these it is. It refuses a card with a GitHub issue
   too, and prints only its usage line: edit the text of that issue instead. When it refuses, it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
+- `conveyor.sh decide <card id> <option number>` answers a card that waits for your decision: its build session asked
+  a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
+  card's `decision` line in the card records holds the question and the options, in order from 1. The same build session
+  then goes on, with the option you chose as its next message. The command refuses a number that is not one of the
+  options, and a card that has an answer already. When it refuses, it changes nothing and exits 2. To stop the card
+  instead, use `conveyor.sh shut <card id>`.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.

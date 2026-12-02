@@ -20,6 +20,9 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
+# The read-manifest tracer's settings stay set for this file's own process, so its reads of the scripts it copies
+# (below) reach its run's manifest; only the runs of the scratch runner (run, below) take them off or set their own.
+OUTMAN=${CONVEYOR_DEPS_OUT:-}
 unset CONVEYOR_TEST_LOG CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_FILE CONVEYOR_TEST_FILELIST BASH_ENV CONVEYOR_TEST_RERUN CONVEYOR_TEST_SLOT CONVEYOR_TEST_SLOTS CONVEYOR_TEST_POOL
 fails=0
 no() { echo "not ok - $1"; fails=1; }
@@ -34,12 +37,20 @@ no() { echo "not ok - $1"; fails=1; }
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests" "$R/conveyor/lib" "$R/hooks" "$R/tools" "$T/bin"
 echo 'git -C "$PWD/hooks/../tools/../conveyor/lib/../.." ls-files -z > /dev/null' > "$R/hooks/l.test.sh"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
-mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
-printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/read.sh"}' '{"area": "a", "file": "conveyor/unread.sh"}' \
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$HERE/../conveyor/lib/testcache.sh" "$R/conveyor/lib/"
+# Under the read-manifest tracer (test.cache "manifest"), the run's manifest names the scripts this file tests. Bug it
+# catches: the file took the tracer's settings off its own process, its manifest named neither, and the test cache kept
+# its pass after a change to either.
+[ ! -f "$OUTMAN" ] || { grep -qxF 'F .conveyor/test-changed.sh' "$OUTMAN" && grep -qxF 'F conveyor/lib/testcache.sh' "$OUTMAN"; } \
+  || no "after cp of $HERE/test-changed.sh and conveyor/lib/testcache.sh, the manifest $OUTMAN does not name both"
+printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"outside": "conveyor/lib/testcache.sh"}' '{"area": "a", "file": "conveyor/read.sh"}' '{"area": "a", "file": "conveyor/unread.sh"}' \
   '{"area": "a", "file": "conveyor/lib/x.sh"}' '{"area": "a", "test": "a.test.sh"}' '{"area": "b", "test": "b.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; printf 't_bone() {\n  :\n}\n' > "$R/conveyor/tests/b.test.sh"
-echo 'exit 0' > "$R/conveyor/conveyor.test.sh"
-printf '%s\n' 'cat conveyor/read.sh > /dev/null' 'ls conveyor/lib > /dev/null' 'readlink link.md > /dev/null' '[ -x tools/run.sh ]' > "$R/hooks/r.test.sh"
+# The engine's runner and hooks/r.test.sh, given MANFIX (deprun, below), add its lines to their CONVEYOR_DEPS_OUT, as the
+# read-manifest tracer writes the reads of a file's run there.
+mf='[ -z "${MANFIX:-}" ] || cat "$MANFIX" >> "$CONVEYOR_DEPS_OUT"'
+printf '%s\n' "$mf" 'exit 0' > "$R/conveyor/conveyor.test.sh"
+printf '%s\n' 'cat conveyor/read.sh > /dev/null' 'ls conveyor/lib > /dev/null' 'readlink link.md > /dev/null' "$mf" '[ -x tools/run.sh ]' > "$R/hooks/r.test.sh"
 echo one > "$R/conveyor/read.sh"; echo one > "$R/conveyor/unread.sh"; echo one > "$R/conveyor/lib/x.sh"; ln -s conveyor/read.sh "$R/link.md"
 echo one > "$R/tools/run.sh"; chmod +x "$R/tools/run.sh"; echo one > "$R/tools/exec.sh"; echo one > "$R/tools/stat.sh"; echo 'test("u", () => {});' > "$R/hooks/u.test.ts"
 echo '{"test": {"files": {"conveyor/conveyor.test.sh": {"wholeOnly": true}}}}' > "$R/.conveyor/project.json"
@@ -50,6 +61,7 @@ git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
 # path, to its -o file and runs the command.
 cat > "$T/bin/strace" <<'EOF'
 #!/usr/bin/env bash
+echo "$*" >> "${STRACECALLS:-/dev/null}"
 o=
 while [ $# -gt 0 ]; do case $1 in -o|-e) [ "$1" != -o ] || o=$2; shift 2 ;; -*) shift ;; *) break ;; esac; done
 [ "$o" != /dev/null ] || exit 0
@@ -66,10 +78,12 @@ chmod +x "$T/bin/claude"
 # a test step, with the strace stub when given a trace; prints its log's inputs line, the file's name and its inputs.
 # It runs the runner on one test file, as the record is made there: the strace probe, the wrapping of the file's
 # command and inputsof are parts of the script that cannot be called alone, and only a run of a test file through
-# them writes the line the engine reads.
+# them writes the line the engine reads. The tracer settings of this file's own run are taken off: the scratch runner
+# gets DOUT and DROOT as its CONVEYOR_DEPS_OUT and CONVEYOR_DEPS_ROOT (deprun, below), or none.
 run() {
   mkdir -p "$T/$1"
-  (cd "$R" && env ${2:+PATH="$T/bin:$PATH" TRACEFIX="$2"} CONVEYOR_TEST_LOG="$T/$1" bash .conveyor/test-changed.sh --file "${3:-hooks/r.test.sh}") > "$T/$1.out" 2>&1
+  (cd "$R" && env -u CONVEYOR_DEPS_OUT -u CONVEYOR_DEPS_ROOT ${DOUT:+"CONVEYOR_DEPS_OUT=$DOUT"} ${DROOT:+"CONVEYOR_DEPS_ROOT=$DROOT"} \
+    ${2:+PATH="$T/bin:$PATH" TRACEFIX="$2"} CONVEYOR_TEST_LOG="$T/$1" bash .conveyor/test-changed.sh --file "${3:-hooks/r.test.sh}") > "$T/$1.out" 2>&1
   echo $? > "$T/$1.rc"
   sed -n 's/^TESTRUN inputs\t//p' "$T/$1/test-changed.log" 2>/dev/null | tr '\t' ' '
 }
@@ -171,6 +185,114 @@ got=$(CONVEYOR_TEST_NOTRACE=1 run notrace "$T/trace")
 got=$(run escaped "$T/trace2")
 [ -z "$got" ] && [ "$(cat "$T/escaped.rc")" = 0 ] && grep -qxF -- '-- ok hooks/r.test.sh' "$T/escaped/test-changed.log" \
   || no "given the trace $T/trace2, with an escaped path, the run named inputs or did not pass: '$got', exit $(cat "$T/escaped.rc"): $(cat "$T/escaped.out")"
+
+# Each trace is removed once its inputs line is written, not when the run ends. Bug it catches (#2201): an engine case
+# file's trace (<run's temp file>.e<k>.trace) stayed while the run's later files ran, and a file's trace (.trace)
+# while the run went on, each up to hundreds of MB. A run of a change (a.test.sh and the new hooks/obs.test.sh, in a
+# copy of the scratch repo): hooks/obs.test.sh, run after the engine case file, lists the engine traces still there
+# (its TMPDIR is <run's temp file>.tmp/f<n>, share_run); and a cat in PATH, at the runner's read of
+# <run's temp file>.fcpu (each read) after the inputs line of hooks/obs.test.sh, says whether that file's .trace is still there.
+cp -a "$R" "$T/rc" && printf 't_aone() {\n  true\n}\n' > "$T/rc/conveyor/tests/a.test.sh" || no "the scratch repo could not be copied to $T/rc"
+printf '%s\n' 'o=${TMPDIR%/*}; o=${o%.tmp}' '{ echo ran; for f in "$o".e*.trace; do [ ! -e "$f" ] || echo "kept $f"; done; } > "$OBSOUT"' > "$T/rc/hooks/obs.test.sh"
+mkdir -p "$T/catbin"
+printf '%s\n' '#!/usr/bin/env bash' 'case ${1:-} in *.fcpu) if [ -e "${1%.fcpu}.trace" ]; then echo "kept ${1%.fcpu}.trace"; else echo gone; fi >> "$CATSEEN" ;; esac' \
+  "exec $(command -v cat) \"\$@\"" > "$T/catbin/cat"
+chmod +x "$T/catbin/cat"; mkdir -p "$T/clean"
+(cd "$T/rc" && env -u CONVEYOR_DEPS_OUT -u CONVEYOR_DEPS_ROOT PATH="$T/catbin:$T/bin:$PATH" TRACEFIX="$T/trace3" OBSOUT="$T/clean.obs" CATSEEN="$T/clean.cat" \
+  CONVEYOR_TEST_LOG="$T/clean" bash .conveyor/test-changed.sh) > "$T/clean.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qxF -- '-- ok conveyor/tests/a.test.sh' "$T/clean/test-changed.log" && grep -qxF -- '-- ok hooks/obs.test.sh' "$T/clean/test-changed.log" \
+  && [ "$(grep -c '^TESTRUN inputs' "$T/clean/test-changed.log")" = 2 ] || no "the run of a change to conveyor/tests/a.test.sh and hooks/obs.test.sh, given the trace $T/trace3, did not pass both with their inputs, exit $rc: $(cat "$T/clean.out")"
+[ "$(cat "$T/clean.obs" 2>&1)" = ran ] \
+  || no "given the trace $T/trace3, the engine case file conveyor/tests/a.test.sh's trace was still there when hooks/obs.test.sh ran after it: $(cat "$T/clean.obs" 2>&1)"
+[ "$(sort -u "$T/clean.cat" 2>&1)" = gone ] \
+  || no "given the trace $T/trace3, hooks/obs.test.sh's trace was still there after its inputs line, at the runner's read of its .fcpu: $(cat "$T/clean.cat" 2>&1)"
+
+# A run told to end (TERM, as a timeout tells it) before its test files start exits 143 and removes its temp files
+# (#2201: they stay in the temp space when no trap removes them). Bug it catches: a TERM trap there that ignores the TERM
+# or ends the run with no removal. The slots file (CONVEYOR_TEST_SLOTS), which share_init reads once the run's temp folder <its temp file>.tmp is made,
+# names the run's temp file and sends the TERM.
+printf '%s\n' "[ ! -d \"\${o:-}.tmp\" ] || { echo \"\$o\" > '$T/term.o'; kill -TERM \$\$; }" > "$T/termslots.sh"
+CONVEYOR_TEST_SLOTS=$T/termslots.sh run term > /dev/null; to=$(cat "$T/term.o" 2>/dev/null); left=
+[ -z "$to" ] || left=$(ls -d "$to" "$to".* 2>/dev/null)
+[ -n "$to" ] && [ "$(cat "$T/term.rc")" = 143 ] && [ -z "$left" ] \
+  || no "given a TERM from the slots file $T/termslots.sh, the run of hooks/r.test.sh did not exit 143 or left its temp files: temp file '$to', exit $(cat "$T/term.rc"), left: ${left:-}: $(cat "$T/term.out")"
+
+# Under the read-manifest tracer of this checkout (a card's run with test.cache "manifest": CONVEYOR_DEPS_OUT, and
+# CONVEYOR_DEPS_ROOT the checkout), the runner starts no strace and names the inputs from the manifest. Bug it catches:
+# each file ran under strace as well, and a test file that starts many shells took 12 minutes in place of 30 seconds.
+# deprun <name> <manifest> <root> [<test file>]: run, with CONVEYOR_DEPS_ROOT <root>, the strace stub (on $T/trace) in
+# PATH, each strace call to $T/<name>.calls, and MANFIX <manifest>, the reads of the file's run (its runner's
+# CONVEYOR_DEPS_OUT gets them, as the tracer writes them). The run's own manifest, $T/<name>.run (CONVEYOR_DEPS_OUT),
+# starts with $RUNREAD, by default `F .git/index`: as the tracer, loaded into the runner too (lib/fileeach.sh), writes
+# the runner's own `git ls-files` there. With no LD_PRELOAD: where this file itself runs under the tracer, the tracer
+# would add the nested run's own reads to the fixture manifests.
+deprun() {
+  local n=$1 m=$2 rt=$3; shift 3; printf '%s\n' "${RUNREAD:-F .git/index}" > "$T/$n.run"
+  LD_PRELOAD='' DOUT=$T/$n.run DROOT=$rt MANFIX=$m STRACECALLS=$T/$n.calls run "$n" "$T/trace" "$@"
+}
+# The manifest: tracked files read (link.md a link), the test file itself, .git/HEAD, two paths looked for and not
+# found, the listed folders conveyor/lib and the root, and a path outside the checkout (X).
+printf '%s\n' 'F conveyor/read.sh' 'F hooks/r.test.sh' 'F .git/HEAD' 'F tools/run.sh' 'F link.md' 'M hooks/package.json' \
+  'M tools/gone.json' 'D conveyor/lib' 'D .' 'X /opt/elsewhere/lib.so' > "$T/m"
+mwant="hooks/r.test.sh $(printf '%s\n' ./ conveyor/lib/ conveyor/read.sh hooks/package.json link.md tools/gone.json tools/run.sh | LC_ALL=C sort | paste -sd' ')"
+# Its inputs from its own manifest alone, though the run's names the runner's read of the Git index. Bug it catches:
+# the runner read the run's manifest, where its own `git ls-files` named the index, and no passing file named inputs.
+# The run's manifest then holds the file's reads too. Bug it catches: the test cache kept the run on the runner's reads.
+got=$(deprun man "$T/m" "$R")
+[ "$got" = "$mwant" ] && [ ! -s "$T/man.calls" ] && [ "$(cat "$T/man.rc")" = 0 ] \
+  || no "given the manifest $T/m and CONVEYOR_DEPS_ROOT=$R, the inputs line is '$got', not '$mwant', or strace ran ($(cat "$T/man.calls" 2>/dev/null)), exit $(cat "$T/man.rc"): $(cat "$T/man.out")"
+grep -qxF 'F conveyor/read.sh' "$T/man.run" && grep -qxF 'F .git/index' "$T/man.run" \
+  || no "given the manifest $T/m, the run's manifest $T/man.run does not hold both the file's reads and its own: $(cat "$T/man.run")"
+# The same in a worktree, whose runner's read of its Git index is an X line. Bug it catches: as above, in the worktree
+# a card runs in.
+git -C "$R" worktree add -q "$T/w" 2> /dev/null; gd=$(git -C "$T/w" rev-parse --absolute-git-dir); gd=$(cd "$gd" && pwd -P)
+got=$(R=$T/w RUNREAD="X $gd/index" deprun manwtrun "$T/m" "$T/w")
+[ "$got" = "$mwant" ] && [ "$(cat "$T/manwtrun.rc")" = 0 ] \
+  || no "given the manifest $T/m in the worktree $T/w, its runner's read of $gd/index in the run's manifest, the inputs line is '$got', not '$mwant', exit $(cat "$T/manwtrun.rc"): $(cat "$T/manwtrun.out")"
+# An engine case file run with every case it holds names its inputs from its own manifest. Bug it catches: only a file
+# run alone had its own manifest, and an engine case file named no inputs, or those of the files run beside it.
+printf '%s\n' 'F conveyor/tests/a.test.sh' 'F conveyor/read.sh' > "$T/m.engine"
+got=$(deprun manengine "$T/m.engine" "$R" conveyor/tests/a.test.sh)
+[ "$got" = "conveyor/tests/a.test.sh conveyor/read.sh" ] && [ ! -s "$T/manengine.calls" ] && [ "$(cat "$T/manengine.rc")" = 0 ] \
+  && grep -qxF 'F conveyor/read.sh' "$T/manengine.run" \
+  || no "given the manifest $T/m.engine, the engine case file conveyor/tests/a.test.sh named '$got', not its reads, ran strace or did not add them to $T/manengine.run, exit $(cat "$T/manengine.rc"): $(cat "$T/manengine.out")"
+# CONVEYOR_DEPS_ROOT another folder (the tracer of the checkout around a scratch repository): the strace path as
+# before, its inputs from the trace. Bug it catches: a nested run took its outer run's manifest for its own reads.
+got=$(deprun other "$T/m" "$T")
+[ "$got" = "hooks/r.test.sh conveyor/lib/ conveyor/lib/x.sh conveyor/read.sh hooks/package.json link.md nope tools/exec.sh tools/gone.json tools/run.sh tools/stat.sh" ] \
+  && [ -s "$T/other.calls" ] && [ "$(cat "$T/other.rc")" = 0 ] \
+  || no "given the manifest $T/m and CONVEYOR_DEPS_ROOT=$T (not the checkout), the run did not trace with strace: '$got', exit $(cat "$T/other.rc"): $(cat "$T/other.out")"
+# A file here that is not tracked (node_modules, linked from main) read (F), or a folder with no tracked file listed
+# (D): a reads line with the same list, and no inputs line. Bug it catches: a pass kept on inputs that do not name the
+# dependency's files.
+{ cat "$T/m"; echo 'F node_modules/jsdom/package.json'; } > "$T/m.ut"; { cat "$T/m"; echo 'D node_modules'; } > "$T/m.utd"
+for c in ut utd; do
+  got=$(deprun "man$c" "$T/m.$c" "$R"); rd=$(sed -n 's/^TESTRUN reads\t//p' "$T/man$c/test-changed.log" 2>/dev/null | tr '\t' ' ')
+  [ -z "$got" ] && [ "$rd" = "$mwant" ] && [ "$(cat "$T/man$c.rc")" = 0 ] \
+    || no "given the manifest $T/m.$c ($(tail -n1 "$T/m.$c"), not tracked), inputs '$got' and reads '$rd', not none and '$mwant', exit $(cat "$T/man$c.rc"): $(cat "$T/man$c.out")"
+done
+# The manifest reads the Git index (a git ls-files, a git diff), the line of an in-repo path with a newline (X), a
+# line the test cache's reader refuses (of no known shape, or a folder with a trailing /), or it is empty: no inputs or
+# reads line, and the file still passes. Bug it catches: a test that lists the tracked files through Git kept its pass
+# when a file was added; and a line the test cache refuses was read as a path.
+{ cat "$T/m"; echo 'F .git/index'; } > "$T/m.index"; { cat "$T/m"; printf 'X %s/a\\nb\n' "$(cd "$R" && pwd -P)"; } > "$T/m.x"
+{ cat "$T/m"; echo 'Q conveyor/read.sh'; } > "$T/m.shape"; { cat "$T/m"; echo 'D conveyor/'; } > "$T/m.slash"; : > "$T/m.empty"
+for c in index x shape slash empty; do
+  n=man$c; m=$T/m.$c
+  deprun "$n" "$m" "$R" > /dev/null; rd=$(grep -c '^TESTRUN \(inputs\|reads\)' "$T/$n/test-changed.log")
+  [ "$rd" = 0 ] && [ ! -s "$T/$n.calls" ] && [ "$(cat "$T/$n.rc")" = 0 ] && grep -qxF -- '-- ok hooks/r.test.sh' "$T/$n/test-changed.log" \
+    || no "given the manifest $m ($(tail -n1 "$m")), the run named inputs or reads ($rd lines), ran strace or did not pass, exit $(cat "$T/$n.rc"): $(cat "$T/$n.out")"
+done
+for c in 'shape:Q conveyor/read.sh' 'slash:D conveyor/'; do
+  grep -q "line 11, is not a read manifest line: ${c#*:}\$" "$T/man${c%%:*}.out" \
+    || no "given the manifest $T/m.${c%%:*}, whose line 11 is '${c#*:}', the run did not name that line: $(cat "$T/man${c%%:*}.out")"
+done
+# A worktree whose file read its Git index (an X line): no line. Bug it catches: the worktree a card runs in read the
+# index through Git, the manifest named it outside the checkout, and the pass stood on inputs with no folder.
+{ cat "$T/m"; echo "X $gd/index"; } > "$T/m.wt"
+R=$T/w deprun manwt "$T/m.wt" "$T/w" > /dev/null; rd=$(grep -c '^TESTRUN \(inputs\|reads\)' "$T/manwt/test-changed.log")
+[ "$rd" = 0 ] && [ "$(cat "$T/manwt.rc")" = 0 ] && grep -qxF -- '-- ok hooks/r.test.sh' "$T/manwt/test-changed.log" \
+  || no "given the manifest $T/m.wt in the worktree $T/w, which reads its index $gd/index, the run named inputs or reads ($rd lines) or did not pass, exit $(cat "$T/manwt.rc"): $(cat "$T/manwt.out")"
 
 # With the host's own strace, where it can trace here (not where this file runs traced): the real trace gives the same
 # reads, so the runner's strace options and its reading of strace's lines agree.

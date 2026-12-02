@@ -77,8 +77,8 @@
 # does a type error HEAD's copy of the plugin does not have (below).
 # In one-file mode in a test step these checks run once a tree, and later runs of that tree reuse their result.
 # In a test step, each test file it runs whole (an engine case file with every case it holds, but a plugin test file)
-# runs under strace where the host can trace, and when it passes, its log names the files it read (`TESTRUN inputs`,
-# issue 1619: TRACE, below).
+# runs under strace where the host can trace (not under the read-manifest tracer of this checkout, whose manifest it
+# reads in its place), and when it passes, its log names the files it read (`TESTRUN inputs`, issue 1619: TRACE, below).
 # A Board test file run so also names the lines it ran of each page script (`TESTRUN lines`: linesof), and a change to
 # a page script then lists it only when the change touches one of those lines (ranlines, and the engine's
 # cachereaders()).
@@ -271,8 +271,38 @@ FNR == 1 { end = "" }
 end != "" { l = $0; if (dash) sub(/^\t+/, "", l); if (l == end) end = ""; next }
 /^[A-Za-z_][A-Za-z0-9_]*\(\) *[{(]/ { k = $0; sub(/\(.*/, "", k)
   if (!((k, FILENAME) in seen)) { seen[k, FILENAME] = 1; nf[k]++; at[k] = at[k] (nf[k] > 1 ? ", " : "") FILENAME } }
-{ end = opener($0) }
+index($0, "<<") { end = opener($0) }
 END { for (k in nf) if (nf[k] > 1) print k "(): defined in " nf[k] " case files (" at[k] "); a whole run sources them all, so one replaces the others: rename it" }'
+# SRCLINE and SRCSCAN (issue 2173): of the `<file>:<line>:<text>` lines grep -Hn prints for SRCLINE, each line of the
+# case files and helpers with a `.` or `source` command (at its start, or after a blank, `;`, `&`, `|`, `(`, `{` or
+# `!`: `true && . <file>` too) whose line names helpers/ or BASH_SOURCE, `e<TAB><file><TAB><path>` for a line in the
+# one form mapcheck reads, `. "$(dirname "${BASH_SOURCE[0]}")/<path>"` alone (a comment may follow), the path taken
+# from the file's folder; nothing for a line where such a command is only in its comment; and `x<TAB><file>:<line>:
+# ...` for any other, which mapcheck cannot follow and so refuses: a helper's own `helpers/<name>.sh` (a
+# helpers/helpers/ path) too.
+SRCLINE='(^|[[:space:];&|({!])(\.|source)[[:space:]].*(helpers/|BASH_SOURCE)'
+SRCSCAN='{ f = $0; sub(/:.*/, "", f); n = substr($0, length(f) + 2); l = n; sub(/^[0-9]+:/, "", l); sub(/:.*/, "", n)
+  sub(/^[ \t]+/, "", l); c = l; sub(/(^|[ \t])#.*/, "", c)
+  if (l ~ /^(\.|source)[ \t]+"\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)\/(helpers\/)?[a-z0-9_-]+\.sh"([ \t]+#.*)?$/ &&
+      !(f ~ /\/helpers\/[^\/]*$/ && l ~ /\)\/helpers\//)) {
+    p = l; sub(/^[^)]*\)\//, "", p); sub(/".*/, "", p); d = f; sub(/\/[^\/]*$/, "", d); print "e\t" f "\t" d "/" p }
+  else if (c ~ /(^|[ \t;&|({!])(\.|source)[ \t].*(helpers\/|BASH_SOURCE)/)
+    print "x\t" f ":" n ": a line that sources a helper in a form the check of " map " cannot follow (write it . \"$(dirname \"${BASH_SOURCE[0]}\")/helpers/<name>.sh\" on a line of its own): " l }'
+# caselists (issue 2173): once a run, the files of conveyor/tests/ the engine's test runner loads that are here (tracked
+# or new, not ignored): TF, tests/lib.sh, each case file and each helper, in git's order; CF, the case files; HF, the
+# helpers. -z: a path git would quote (a name of other than ASCII letters) is read as the file it names.
+TF=(); CF=(); HF=(); CLREAD=
+caselists() {
+  local a=() f
+  [ -z "$CLREAD" ] || return 0
+  CLREAD=1
+  mapfile -d '' -t a < <(git ls-files -z -co --exclude-standard conveyor/tests \
+    | grep -zE '^conveyor/tests/(lib\.sh|[^/]+\.test\.sh|helpers/[^/]+\.sh)$')
+  for f in "${a[@]}"; do
+    [ -e "$f" ] || continue
+    TF+=("$f"); case $f in conveyor/tests/helpers/*) HF+=("$f") ;; *.test.sh) CF+=("$f") ;; esac
+  done
+}
 mapcheck() {
   local bad
   [ -n "$AMAP" ] && bad=$(git ls-files -co --exclude-standard conveyor | while read -r f; do [ -e "$f" ] && echo "$f"; done \
@@ -305,9 +335,26 @@ mapcheck() {
   # A function two case files define (#871: watched() in views.test.sh and stall.test.sh, of other arguments): the
   # runner, conveyor/conveyor.test.sh, sources every case file before any case runs, so the later file's replaces the
   # other's for the cases of both.
-  local cf=() f
-  while read -r f; do [ -e "$f" ] && cf+=("$f"); done < <(git ls-files -co --exclude-standard 'conveyor/tests/*.test.sh' | grep -E '^conveyor/tests/[^/]+\.test\.sh$')
-  [ ${#cf[@]} = 0 ] || bad=$bad${bad:+$'\n'}$(awk -v q="'" "$FNSCAN" "${cf[@]}" | sort)
+  caselists
+  [ ${#CF[@]} = 0 ] || bad=$bad${bad:+$'\n'}$(awk -v q="'" "$FNSCAN" "${CF[@]}" | sort)
+  # A helper a case file sources, itself or through another helper (issue 2173; #2054: setupprogress.test.sh reaches
+  # helpers/install.sh through helpers/setup.sh): the helper's area lists the case file, or its tests are "all";
+  # else a change to the helper runs none of the file's cases. testcountrunner.test.sh's t_helperareas checked it
+  # only as a test file, so a card could land a source line with no map line and a later card found main red.
+  # $g: each file to the files it sources; $ht: each helper to the tests of each area that names it.
+  [ -z "$AMAP" ] || [ ${#CF[@]} = 0 ] || bad=$bad${bad:+$'\n'}$(grep -HnE "$SRCLINE" "${CF[@]}" "${HF[@]}" | awk -v map="$MAP" "$SRCSCAN" \
+    | jq -Rrn --argjson m "$AMAP" --arg map "$MAP" '[inputs | split("\t")] as $l
+      | ($l[] | select(.[0] == "x") | .[1]),
+        (reduce ($l[] | select(.[0] == "e")) as $e ({}; .[$e[1]] += [$e[2]]) as $g
+        | (reduce ($m.areas[] | .tests as $ts | .files[] | select(startswith("conveyor/tests/helpers/")) | [., $ts])
+            as $p ({}; .[$p[0]] += [$p[1]])) as $ht
+        | def reach: . as $s | ([$s[] | $g[.] // [] | .[]] | unique - $s) as $n | if $n == [] then $s else $s + $n | reach end;
+          [$l[] | select(.[0] == "e") | .[1] | select(test("^conveyor/tests/[^/]+[.]test[.]sh$"))] | unique[] as $t
+        | ($t | split("/")[-1]) as $b
+        | ([$t] | reach) - [$t] | .[] | select(test("^conveyor/tests/helpers/[^/]+[.]sh$")) as $h
+        | if $ht[$h] == null then "\($t): sources \($h), which no area of \($map) names; its area lists the case files that source it"
+          elif any($ht[$h][]; . == "all" or (arrays | any(. == $b))) then empty
+          else "\($t): sources \($h) (itself or through another helper), but the area of \($map) that names the helper does not list \($b): a change to the helper would not run it" end)')
   bad=${bad%$'\n'}
   [ -z "$bad" ] || { echo "engine area map check failed:"; echo "$bad"; return 1; }
 }
@@ -350,9 +397,42 @@ metarunners() {
   done
 }
 if [ "${1:-}" = --check ]; then mapcheck; r=$?; covage; metarunners; exit $r; fi
-mapfile -t changed < <({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+# -z (issue 2173): a path git would quote (a name of other than ASCII letters) is read as the file it names, not as
+# git's quoted spelling, which names no file, so the checks below skipped it.
+mapfile -d '' -t changed < <({ git diff -z --name-only HEAD; git ls-files -z --others --exclude-standard; } | sort -zu)
+# scannerhere <path>: 0 when the scanner a check runs is here; 1 when it is not, nor at HEAD (the repository has no such
+# check); 2, saying so, when HEAD has it and the tree has not (issue 2173: a change that removes it passed its check).
+scannerhere() {
+  [ ! -f "$1" ] || return 0
+  git cat-file -e "HEAD:$1" 2>/dev/null || return 1
+  echo "$1: the scanner of a check is at HEAD, but this change removes it, so the check cannot run"; return 2
+}
+# fnclashcheck, with the map check in checks() (issue 2173: testcountrunner.test.sh's t_casefnclash ran only as a test
+# file, so a card could land a clash and a later card found main red): conveyor/tools/fnclash.sh on tests/lib.sh, each
+# case file and each helper, which the engine's test runner loads into one shell; a name two files define, or one file
+# twice, fails it. A repository with no fnclash.sh at HEAD or here has no such check; one the change removes fails it.
+fnclashcheck() {
+  local out
+  scannerhere conveyor/tools/fnclash.sh || return $(($? - 1))
+  caselists
+  [ ${#TF[@]} -gt 0 ] && ! out=$(bash conveyor/tools/fnclash.sh "${TF[@]}" 2>&1) || return 0
+  echo "a function name defined twice in the files the engine's test runner loads (conveyor/tools/fnclash.sh):"; echo "$out"; return 1
+}
+# spdxcheck, with the map check in checks() (issue 2173: spdx.test.sh, which reads every tracked file, ran only as a
+# test file): .conveyor/spdx.sh on the files the change adds or changes that are there, which skips the files of other
+# kinds; a source file without the SPDX line in its comment form fails it. A repository with no spdx.sh at HEAD or
+# here has no such check; one the change removes fails it.
+spdxcheck() {
+  local ff=() f out
+  scannerhere .conveyor/spdx.sh || return $(($? - 1))
+  for f in "${changed[@]}"; do [ ! -f "$f" ] || ff+=("$f"); done
+  [ ${#ff[@]} -gt 0 ] && ! out=$(bash .conveyor/spdx.sh "${ff[@]}" 2>&1) || return 0
+  echo "a source file this change adds or changes does not start with the SPDX-License-Identifier: Apache-2.0 line in its comment form (.conveyor/spdx.sh):"
+  echo "$out"; return 1
+}
 # checks: the checks every run makes (the unit cases of the changed engine files, the map check, the test lint, no browser
-# tests, no records split, shellcheck, the plugin's validate when the change touches it), printing what they
+# tests, no records split, no function name the engine's test runner loads twice, the SPDX line of the changed source
+# files, shellcheck, the plugin's validate when the change touches it), printing what they
 # find; exit 1 when one fails. In one-file mode in a test step they run once a tree (below), not on every run.
 checks() {
 local rc=0 scfiles scrc scout keep new f pv pvout moved pvhead pvmain
@@ -368,6 +448,8 @@ bash .conveyor/no-browser-tests.sh || rc=1
 # No engine code splits a whole card records file in jq (no-records-split.sh, issue 1427: one such jq held the records'
 # lock for minutes and stopped the belt), with the map check too.
 bash .conveyor/no-records-split.sh || rc=1
+fnclashcheck || rc=1
+spdxcheck || rc=1
 # The shellcheck of each changed .sh file, with the map check too (issue 525): a warning or error (-S warning) on a
 # line the change added or changed (every line of a new file) fails the run, printed with its file and line; one on a line it
 # did not touch does not (the engine's files hold old ones). shellcheck runs through .conveyor/lint-shell.sh, the
@@ -2281,6 +2363,11 @@ nostart() {
 ob=$(share_base) || { echo "test-changed: $ob; nothing run"; exit 1; }
 o=$(mktemp "$ob/tmp.XXXXXXXXXX") && [ -n "$o" ] || nostart "test-changed: no temp file could be made in $ob"
 trap 'chmod -R u+w "$o.tmp" 2>/dev/null; rm -rf "$o" "$o".* "${rlist:-}"' EXIT
+# Told to end (a timeout's TERM, a Ctrl-C) before the test files run, the run exits with the signal's status by its
+# EXIT trap above, which removes its temp files. eend (below) takes TERM, INT and HUP over once they start, with the
+# same statuses. A KILL (a timeout's -k) runs no trap: the traces are removed as each is read (below), so few are left
+# then.
+trap 'exit 130' INT; trap 'exit 143' TERM
 # Each test file runs with a share of the temp space and a TMPDIR of its own in $o.tmp, removed when it ends, and
 # with $o.tmp when this run ends (share_run, .conveyor/test-share.sh, as the full suite runs them): a file that writes
 # past its share fails alone, and one starts only when the space holds its share (#1238).
@@ -2331,16 +2418,41 @@ fshare() { # <test file> <command>...
 # file: one plugin test run runs them all, so its trace cannot tell which file read what, and the test map picks them.
 # When it passes, its log names what it read (inputsof): the engine keeps that with the pass, keeps the file off a later run
 # while those files are the same, and runs it for a change to one of them (conveyor/README.md, Test file
-# times, the paragraph "The test results cache"). With no such strace, no file names its inputs, and the test map picks it as before. strace runs apart from
+# times, the paragraph "The test results cache"). With no such strace and no read-manifest tracer of this checkout (below), no file names
+# its inputs, and the test map picks it as before. strace runs apart from
 # the file's process (-D), so the file ends as it would untraced, not when the last process it left behind ends. It
 # traces each call that takes a path (%file): a test can read a file with no open (a readlink, a stat, an access check
 # or an exec of it). It traces the calls that failed too: a lookup of a file that is not there (a package.json that
 # Node looks for) changes what the test does once that file is added.
 # CONVEYOR_TEST_NOTRACE set (the run before a push, for a file whose list of inputs is fresh: lib/pushrun.sh pushfile())
 # traces nothing: the trace would give the list the engine already holds.
+# A run under the read-manifest tracer of this checkout (CONVEYOR_DEPS_OUT, with CONVEYOR_DEPS_ROOT this checkout: a
+# card's run with test.cache "manifest", lib/fileeach.sh) runs no strace: the tracer already writes what the run read
+# to that manifest, and its log names the inputs from there (DEPS, inputsof_deps below). Bug: each file ran under both,
+# and strace made a test file that starts many shells (test-changed-map.test.sh) take 12 minutes in place of 30 seconds
+# and write a trace of over a gigabyte. Under the tracer of another folder (a test's scratch repository) it runs strace.
+# A file it runs whole writes a manifest of its own (CONVEYOR_DEPS_OUT set on the file's command alone, below), so the
+# reads of this script (its own `git ls-files`, which reads the index) and of the files it runs beside it are not taken
+# for the file's; depsback then adds that manifest to the run's, which the test cache keeps (lib/testcache.sh).
 TRACE=(strace -D -f -qq --seccomp-bpf -y -e trace=%file -o)
-if [ -d "${CONVEYOR_TEST_LOG:-}" ] && [ -z "${CONVEYOR_TEST_NOTRACE:-}" ] && command -v strace > /dev/null 2>&1 && tp=$("${TRACE[@]}" /dev/null true 2>&1) && [ -z "$tp" ]; then :
+# depsback <manifest>: the lines of a file's own manifest added to the run's (DEPS), so the run's still names what it read.
+depsback() { [ -z "$DEPS" ] || [ ! -f "$1" ] || cat "$1" >> "$DEPS"; }
+DEPS=; INPUTSOF=inputsof
+if [ -d "${CONVEYOR_TEST_LOG:-}" ] && [ -z "${CONVEYOR_TEST_NOTRACE:-}" ] && [ -n "${CONVEYOR_DEPS_OUT:-}" ] && [ -n "${CONVEYOR_DEPS_ROOT:-}" ] \
+  && { [ "$CONVEYOR_DEPS_ROOT" = "$PWD" ] || [ "$(cd "$CONVEYOR_DEPS_ROOT" 2> /dev/null && pwd -P)" = "$(pwd -P)" ]; }; then
+  DEPS=$CONVEYOR_DEPS_OUT; INPUTSOF=inputsof_deps; TRACE=()
+elif [ -d "${CONVEYOR_TEST_LOG:-}" ] && [ -z "${CONVEYOR_TEST_NOTRACE:-}" ] && command -v strace > /dev/null 2>&1 && tp=$("${TRACE[@]}" /dev/null true 2>&1) && [ -z "$tp" ]; then :
 else TRACE=(); fi
+# inputsgit: the tracked files of this checkout to $o.tracked, and the caller's g and c set to its Git folder and its
+# common Git folder (a worktree's is the main checkout's), each by its real path; fails when Git cannot say.
+inputsgit() {
+  git -c core.quotePath=false ls-files > "$o.tracked" && g=$(git rev-parse --absolute-git-dir) && g=$(cd "$g" && pwd -P) \
+    && c=$(git rev-parse --path-format=absolute --git-common-dir) && c=$(cd "$c" && pwd -P)
+}
+# The awk rule that reads $o.tracked (T): f, each tracked file; d, each folder that holds one, as <folder>/ (./ the root).
+INPUTS_TRACKED='FILENAME == T { f[$0] = 1; d["./"] = 1; n = split($0, a, "/"); p = ""; for (i = 1; i < n; i++) { p = p a[i] "/"; d[p] = 1 }; next }'
+# inputsline <inputs|reads> <test file> <list>: the log line of the file's inputs, the list sorted.
+inputsline() { printf 'TESTRUN %s\t%s%s\n' "$1" "$2" "$(LC_ALL=C sort <<<"$3" | awk 'length { printf "\t%s", $0 }')"; }
 # inputsof <test file> <trace>: its `TESTRUN inputs<TAB><file><TAB><input>...` line, from the trace: each tracked file
 # of this checkout that a call read, by the path the call was given (a symbolic link as itself, not its target) and, for
 # an open, by the path of the file it opened; and each folder holding a tracked file that it opened, as <folder>/ (./
@@ -2369,9 +2481,8 @@ else TRACE=(); fi
 # that Node looked for beside it picked no test.
 inputsof() {
   local in g c k=inputs rc=0
-  [ -s "$2" ] && git -c core.quotePath=false ls-files > "$o.tracked" && g=$(git rev-parse --absolute-git-dir) && g=$(cd "$g" && pwd -P) \
-    && c=$(git rev-parse --path-format=absolute --git-common-dir) && c=$(cd "$c" && pwd -P) || return 1
-  in=$(awk -v r="$(pwd -P)" -v r2="$PWD" -v t="$1" -v T="$o.tracked" -v G="$g" -v C="$c" '
+  [ -s "$2" ] && inputsgit || return 1
+  in=$(awk -v r="$(pwd -P)" -v r2="$PWD" -v t="$1" -v T="$o.tracked" -v G="$g" -v C="$c" "$INPUTS_TRACKED"'
     function norm(p,  n, a, s, i, k, o) {
       n = split(p, a, "/"); k = 0
       for (i = 1; i <= n; i++) { if (a[i] == "" || a[i] == ".") continue; if (a[i] == "..") { if (k) k--; continue }; s[++k] = a[i] }
@@ -2410,7 +2521,6 @@ inputsof() {
       # An exec: whether the program q runs now is a git ls-files of the tracked paths alone (lists, of the line it began on).
       if (c ~ /^execve/ && st == "ok") ls[q] = pv[q]
       add(x, c ~ /^open/, st, q) }
-    FILENAME == T { f[$0] = 1; d["./"] = 1; n = split($0, a, "/"); p = ""; for (i = 1; i < n; i++) { p = p a[i] "/"; d[p] = 1 }; next }
     /O_WRONLY/ { next }
     { pid = $1; at = r }
     match($0, /AT_FDCWD<[^>]*>/) { cwd[pid] = substr($0, RSTART + 9, RLENGTH - 10) }
@@ -2432,7 +2542,33 @@ inputsof() {
     match($0, /^[0-9]+ +<\.\.\. [a-z0-9_]+ resumed>/) && (pid in px) { c = pc[pid]; x = px[pid]; delete pc[pid]; delete px[pid]; done(pid, c, x, $0) }
     END { if (bad) exit 1; if (all) for (x in d) use[x] = 1; for (x in use) print x; exit ut ? 3 : 0 }' "$o.tracked" "$2") || rc=$?
   [ $rc = 0 ] || { [ $rc = 3 ] && k=reads; } || return 1
-  printf 'TESTRUN %s\t%s%s\n' "$k" "$1" "$(LC_ALL=C sort <<<"$in" | awk 'length { printf "\t%s", $0 }')"
+  inputsline "$k" "$1" "$in"
+}
+# inputsof_deps <test file> <manifest>: the same line as inputsof's, from the read manifest of a run under the tracer
+# (DEPS, above; its lines in conveyor/tools/libconveyor_deps.c). F <path>: a tracked file is an input, and one that is
+# not tracked makes it a `TESTRUN reads` line; a folder only looked at is none. M <path>: a path looked for and not
+# found is an input. D <path>: a folder that holds a tracked file and was listed is an input, <path>/ (./ for D .), and
+# any other makes it a reads line. Not the file itself, nor .git. No line for a manifest that read this checkout's Git
+# index or its objects (an F line in a main checkout; an X line, a path outside it, in a worktree): the tracer cannot
+# tell a `git ls-files` that lists the tracked paths alone, so the pass stands on no inputs. Nor for an X line of a path
+# here (one with a newline, which no tracked path matches), nor for a manifest the test cache's reader refuses
+# (conveyor/lib/testcache.sh tc_lines(): a line of any other shape, which it names, or no line).
+inputsof_deps() {
+  local in g c l k=inputs rc=0
+  l=$(STATE=${STATE:-} && . "${BASH_SOURCE[0]%/*}/../conveyor/lib/testcache.sh" && tc_lines "$2") && inputsgit || return 1
+  in=$(awk -v r="$(pwd -P)" -v r2="$PWD" -v t="$1" -v T="$o.tracked" -v G="$g" -v C="$c" "$INPUTS_TRACKED"'
+    function git(a) { return a == G "/index" || index(a, C "/objects/") == 1 }
+    { k = substr($0, 1, 2); x = substr($0, 3) }
+    k == "X " { if (git(x) || x == r || x == r2 || index(x, r "/") == 1 || index(x, r2 "/") == 1) bad = 1; next }
+    git(r "/" x) { bad = 1; next }
+    x ~ /^\.git(\/|$)/ || x == t { next }
+    k == "M " { use[x] = 1; next }
+    k == "D " { if (x == ".") use["./"] = 1; else if ((x "/") in d) use[x "/"] = 1; else ut = 1; next }
+    x in f { use[x] = 1; next }
+    !(x == "." || (x "/") in d) { ut = 1 }
+    END { if (bad) exit 1; for (x in use) print x; exit ut ? 3 : 0 }' "$o.tracked" - <<<"$l") || rc=$?
+  [ $rc = 0 ] || { [ $rc = 3 ] && k=reads; } || return 1
+  inputsline "$k" "$1" "$in"
 }
 # failstop [--in <line>] <command>...: runs it, its output and errors to this run's output. With FAILFAST (a card's
 # run that stops at its first failure), it ends the command and all it started (its own process group) at the first
@@ -2548,9 +2684,11 @@ eend() {
     [ -z "${shown[$t]:-}" ] || continue
     echo "== $t" >> "$log"; echo "== $t (cases: ${ecases[$t]})"; cat "${eout[$t]}"
   done
-  exit 143
+  exit "$1"
 }
-trap eend TERM INT HUP
+# eend <status>: the exit of the signal that told the run to end (128 + its number), as before the test files start:
+# a Ctrl-C (INT) is 130, a HUP 129, a TERM 143.
+trap 'eend 143' TERM; trap 'eend 130' INT; trap 'eend 129' HUP
 # One that starts waits for one that runs to end while the space cannot hold a share for each (share_noroom), and for
 # the files of other runs while they hold theirs, or for room up to the host file's testTmpWaitSec while none does
 # (share_run, share_take); with still no room, it does not run, with the reason, and $o.tmp/e<n>.noroom (enr) says so:
@@ -2578,9 +2716,10 @@ for t in $(printf '%s\n' "${!ecases[@]}" | LC_ALL=C sort); do
     ereap
   done
   for c in ${ecases[$t]}; do printf 'TESTRUN case\t%s\t%s\n' "$t" "$c" >> "$log"; done
-  # It runs under strace when this run traces (TRACE, inputsof above) and it runs every case it holds (etr: its trace).
-  et=(); [ ${#TRACE[@]} = 0 ] || [ "$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$t" | LC_ALL=C sort -u | paste -sd' ' -)" != "${ecases[$t]}" ] \
-    || { etr[$t]=$o.e$k.trace; et=("${TRACE[@]}" "${etr[$t]}"); }
+  # It runs under strace when this run traces (TRACE, inputsof above) and it runs every case it holds (etr: its trace;
+  # under the read-manifest tracer, DEPS, its own manifest, and no strace).
+  et=(); [ ${#TRACE[@]} = 0 ] && [ -z "$DEPS" ] || [ "$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$t" | LC_ALL=C sort -u | paste -sd' ' -)" != "${ecases[$t]}" ] \
+    || if [ -n "$DEPS" ]; then etr[$t]=$o.e$k.deps; rm -f "${etr[$t]}"; et=(env "CONVEYOR_DEPS_OUT=${etr[$t]}"); else etr[$t]=$o.e$k.trace; et=("${TRACE[@]}" "${etr[$t]}"); fi
   [ -z "$slots" ] || slot_take
   # Its output file is opened inside, so one that cannot be made (a temp space out of inodes) is SHARE_NOSTART, a file
   # that did not start, as share_run's folder is.
@@ -2634,7 +2773,10 @@ for t in "${order[@]}"; do
     # they run at once), for the times the loop records of a test file (conveyor/README.md, The test step).
     [ ! -s "${eout[$t]}.times" ] || awk -F'\t' 'NF == 3 { printf "TESTRUN sec\tconveyor/tests/%s\t%s\t%s\n", $1, $2, $3 }' "${eout[$t]}.times" >> "$log"
     marked "$t" || r=FAIL; metaran "$t" || r=FAIL
-    [ -z "${etr[$t]:-}" ] || [ $r != ok ] || inputsof "$t" "${etr[$t]}" >> "$log"
+    [ -z "${etr[$t]:-}" ] || depsback "${etr[$t]}"
+    # Its trace is removed once read, or once its file failed: a trace can be hundreds of MB, and the run's later
+    # files would else run beside it until the run ends.
+    [ -z "${etr[$t]:-}" ] || { [ $r != ok ] || "$INPUTSOF" "$t" "${etr[$t]}" >> "$log"; rm -f "${etr[$t]}"; }
   else
     # Its CPU seconds are those share_run measures of the file's own process tree (SHARE_CPU, .conveyor/test-share.sh:
     # not the guard's, nor those of what this script starts around the file). A plugin test file, which more than one
@@ -2647,8 +2789,10 @@ for t in "${order[@]}"; do
     # run that never ends keeps the passes of its other cases (testlist.sh rerunlist()).
     p=$(fparts "$t")
     [ -z "$p" ] || tr , '\n' <<<"$p" | grep . | while IFS= read -r c; do printf 'TESTRUN case\t%s\t%s\n' "$t" "$c"; done >> "$log"
-    # It runs under strace when this run traces (TRACE, inputsof above) and it runs whole (trc), but a plugin test file.
-    tf=; [ ${#TRACE[@]} = 0 ] || [ -n "$p" ] || [[ $t == *.ts || $t == *.tsx ]] || { trc=1; tf=$o.trace; rm -f "$tf"; }
+    # It runs under strace when this run traces (TRACE, inputsof above) and it runs whole (trc), but a plugin test file;
+    # under the read-manifest tracer (DEPS), with no strace, and tf is its own manifest.
+    tf=; [ ${#TRACE[@]} = 0 ] && [ -z "$DEPS" ] || [ -n "$p" ] || [[ $t == *.ts || $t == *.tsx ]] \
+      || if [ -n "$DEPS" ]; then tf=$o.deps; rm -f "$tf"; mk+=("CONVEYOR_DEPS_OUT=$tf"); else trc=1; tf=$o.trace; rm -f "$tf"; fi
     # A node test file it traces, run with every case: its case workers write the lines they ran of each page script
     # (ld: CONVEYOR_TEST_LINES), which its log names when it passes (linesof).
     ld=; [ -z "$tf" ] || [[ $t != *.mjs ]] || { nodecases "$t"; [ ${#nargs[@]} != 0 ] || { ld=$o.lines; rm -rf "$ld"; mkdir "$ld" || ld=; }; }
@@ -2667,7 +2811,9 @@ for t in "${order[@]}"; do
       *) failstop fshare "$t" env "${mk[@]}" ${p:+"CONVEYOR_SHELL_TEST_CASE=$p"} ${nocase[$t]:+"CONVEYOR_SHELL_TEST_CASE= "} bash "$t" ;;
     esac 2>&1 | tee "$o"; st=${PIPESTATUS[0]}; [ "$st" = 0 ] || r=FAIL; [ "$st" != "$SHARE_NOSTART" ] || ns=1
     marked "$t" || r=FAIL; metaran "$t" || r=FAIL
-    [ -z "$tf" ] || [ $r != ok ] || inputsof "$t" "$tf" >> "$log"; trc=
+    [ -z "$tf" ] || depsback "$tf"
+    # Its trace is removed once read, or once its file failed, as an engine case file's is (above).
+    [ -z "$tf" ] || { [ $r != ok ] || "$INPUTSOF" "$t" "$tf" >> "$log"; rm -f "$tf"; }; trc=
     [ -z "$ld" ] || { [ $r != ok ] || linesof "$t" "$ld" >> "$log"; rm -rf "$ld"; }
     times >> "$o.cpu"; unset SHARE_CPU
     # Its own time and CPU seconds, for the times the loop records of a test file (conveyor/README.md, The test step); not

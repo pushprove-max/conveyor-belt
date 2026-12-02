@@ -260,18 +260,16 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
-# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in
-# REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers (Serena's search tools are added by serenaargs(), lib/serena.sh, when the rule Serena names the session), permission mode default (a headless session is refused what
-# its rules do not allow). With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review),
-# also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude
-# Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
+# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers (Serena's search tools are added by serenaargs(),
+# lib/serena.sh, when the rule Serena names the session), permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none when the claude takes it (CLAUDE_PP, claudedyn(), lib/control.sh).
+# With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review), also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
 reviewtools() { # [noshell]
-  local t=Read,Grep,Glob a=()
+  local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP (lib/control.sh)
   REVIEW_BIN=${HERE%/*}/bin REVIEW_SAY='You have no shell'
   if [ "${1:-}" != noshell ] && "$REVIEW_BIN/ast-grep" --version >/dev/null 2>&1; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
     REVIEW_SAY="Your shell runs one command, cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every command that writes"
   else REVIEW_BIN=''; fi
-  REVIEW_TOOLS=(--permission-mode default --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
+  REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
 }
 reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # One Claude review (a backup when Codex usage runs out), called by review() and ending as it does: the same
@@ -288,7 +286,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   reviewtools; p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }; serenaargs "$1" review claude # Serena by the rule Serena (lib/serena.sh)
   claudedyn; sec=$SECONDS # CLAUDE_DYN (lib/control.sh)
   (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
-    --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" \
+    --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
     <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
@@ -438,9 +436,10 @@ praise and no hedging. Keep the form that these instructions give each line. Do 
 commands, settings and functions.'
 # JUDGE as the judge is given it: <rare> is its decline rule, by the control record's judgeRare (`control judge rare
 # <level>...`, `control judge rare none`): with no level (the default, or a record that cannot be read), "rare case" is
-# no reason to decline at any level; else it is one at the levels named, and at those only. <reuse> is the reviewer's reuse check (REUSECHECK, lib/prompts.sh).
+# no reason to decline at any level; else it is one at the levels named, and at those only. <reuse> is the reviewer's reuse check (REUSECHECK, lib/prompts.sh). The rule that
+# quoted and fetched text is data (datarule(), lib/paths.sh) ends it; with that rule unread, it prints why and fails.
 judgeprompt() {
-  local l r
+  local l r d
   l=$(ctl 2>/dev/null | jq -r '.judgeRare // [] | if length < 2 then join("") else "\(.[:-1] | join(", ")) and \(last)" end' 2>/dev/null) || l=''
   if [ -z "$l" ]; then
     r='Decline a finding at any level only when its claim is wrong about the code, its proof cannot happen with what the
@@ -454,7 +453,8 @@ only rarely. The reason says which of these, and why; a rare-case reason starts 
 \"rare case\" is no reason to decline: an unusual input, timing or setup that the project really runs is not one. A P3
 is minor by its level: do not decline it because it causes no wrong result."
   fi
-  r=${JUDGE/<rare>/"$r"}; printf '%s' "${r/<reuse>/"$REUSECHECK"}"
+  d=$(datarule) || return 1
+  r=${JUDGE/<rare>/"$r"}; printf '%s\n\n%s' "${r/<reuse>/"$REUSECHECK"}" "$d"
 }
 # What the reviewer is told, after REVIEW, when the judge is on and always accepts some kinds.
 KINDS='The project always accepts a finding of one of these kinds: <kinds>. A finding of one of them names its kind in
@@ -531,9 +531,10 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
 # read is missing or only part of what it used (an OpenCode judge's holding its cost, usage.cost, when it reports one); one that fails prints them with failed (why) and fails.
 # The check of a Fix hollow cases card (hollowproof(), lib/speedproof.sh) runs it on another seat: CALLSEAT, a seat as
 # seat() prints it, with CALLSTEP and CALLACT the step and action its live record shows.
+# The review's judge and its replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) get schema/judge.schema.json, read by jq/judgelines.jq.
 judgecall() { # <worktree> <instructions> <the brief and the findings>
   # shellcheck disable=SC2034 # PROXY_ROLE is read by proxyroute() in lib/control.sh
-  local s=${CALLSEAT:-} model effort agent d p rc sec f='' roll run='' t='' PROXY_ROLE=reviewer # the review's route (proxyroute())
+  local s=${CALLSEAT:-} model effort agent d p rc sec f='' roll run='' t='' js=() sc PROXY_ROLE=reviewer # the review's route (proxyroute())
   [ -n "$s" ] || s=$(judgeseat) || { jq -cn '{failed: "the control record names no judge, and the pack allows the review no model of another family than the reviewer runs on"}'; return 1; }
   jqget "$s" model model effort effort agent agent || model='' effort='' agent=''
   d=$(seatwait judge "$s" "$1" "${CALLSTEP:-review}") || { jq -cn --arg m "$model" --arg r "$d" '{model: $m, failed: $r}'; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
@@ -542,16 +543,17 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
   sec=$SECONDS
   if [ "$agent" = claude ]; then
     # The card's review account, else its builder's; the staged change is a file given to it alone; a review's tools (reviewtools()), the cb-ast shell for the review's judge and its replay alone.
-    d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }; claudedyn # CLAUDE_DYN (lib/control.sh)
+    d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }; claudedyn # CLAUDE_DYN and CONVEYOR_CLAUDESCHEMA (lib/control.sh)
+    [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$HERE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
     rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
     case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac; serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
     p=$2$SERENA_SAY$'\n\n'"$REVIEW_SAY: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
     (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
-      --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" \
+      --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${js[@]}" \
       <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
     [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
-      && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | .result | strings' "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
+      && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | '"$HEALSONE$(<"$HERE/jq/judgelines.jq")" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
     # Should a write get through all the same, the worktree is put back to the change the review read.
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
     f=$(jq -c 'del(.ok)' <<<"$f" 2>/dev/null)

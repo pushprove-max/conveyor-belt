@@ -7,65 +7,82 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
 . "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-AT=@
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
-# The loop's test step sets CONVEYOR_TEST_FILELIST (the file of the card's changed test files) and CONVEYOR_TEST_RERUN: left set,
-# every scratch run below would select the card's files as well as its own.
-unset CONVEYOR_TEST_LOG CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_FILELIST CONVEYOR_TEST_RERUN
-# The checks are in parts (p_<name>) that run side by side, each in a scratch folder of its own (T, part below): each
-# says ok or not ok, and the lines are numbered once every part has ended, in the order the parts started.
-ok() { echo "ok - $1"; }
-no() { echo "not ok - $1"; }
+# The scratch repo, ok/no, ran and part are in test-changed.lib.sh.
+. "$HERE/test-changed.lib.sh"
 
-# A scratch repo: the real script, a map of two areas and a core, case files a and b, and a runner stub that
-# records which cases it was asked for (ALL when none was named). Each part starts from its own copy of it, as
-# committed ($T/r, its map also in $T/map, read as one object: test-changed.sh --map).
-R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests"
-# The test lint and the browser check, which every run starts, are empty here: no part checks them, and each run of
-# the real ones is time paid ~100 times a file run (test-lint.test.sh checks that a run runs the lint).
-cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$R/.conveyor/"; : > "$R/.conveyor/test-lint.sh"; : > "$R/.conveyor/no-browser-tests.sh"; : > "$R/.conveyor/no-records-split.sh"
-mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
-cat > "$R/.conveyor/engine-areas.json" <<'EOF'
-{"outside": "conveyor/README.md"}
-{"outside": "conveyor/lib/code.awk"}
-{"area": "core", "file": "conveyor/core.sh"}
-{"area": "core", "tests": "all"}
-{"area": "a", "file": "conveyor/x.sh"}
-{"area": "a", "test": "a.test.sh"}
-{"area": "b", "file": "conveyor/y.jq"}
-{"area": "b", "test": "b.test.sh"}
-EOF
-# A map read as one object (test-changed.sh --map), written back one fact a line.
-lines() {
-  jq -c '(.outside[] | {outside: .}), (.areas | to_entries[] | .key as $a | .value | (.files[] | {area: $a, file: .}),
-    (.tests | if . == "all" then {area: $a, tests: "all"} else (. // [])[] | {area: $a, test: .} end), (.why // empty | {area: $a, why: .}))'
+# hold_parts <part>...: in this subshell, each named part calls held, which waits at the part's own gate until it is
+# let go. held first adds the part to $B/on (the parts started and not ended), writes how many are there to
+# $B/most, and says on $B/ready that it is held. Each time part waits for a slot, every part started so far has
+# first said it is held, then only the newest one not let go is let go: so no part ends before every part started
+# with it has counted it, and the largest count in $T/most is the most parts that ran at once, at every wait and
+# not only the first. As the newest part goes first, the parts end in an order that is not their start order.
+hold_parts() {
+  mkfifo "$T/ready" && exec {HOLD_READY_FD}<> "$T/ready" && mkdir "$T/on" || return 1
+  declare -gA HOLD_FD=(); HOLD_SEEN=0; HOLD_FREED=" "; local p fd
+  for p in "$@"; do mkfifo "$T/gate-$p" && exec {fd}<> "$T/gate-$p" || return 1; HOLD_FD[$p]=$fd; done
+  read() { [ "$*" != "-r -u $PART_FD" ] || hold_next; builtin read "$@"; }
 }
-(cd "$R" && bash .conveyor/test-changed.sh --map) > "$T/scratch.json" || { echo "not ok - the scratch map could not be read"; exit 1; }
-printf 't_aone() {\n  :\n}\nt_atwo() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"
-printf 't_bone() {\n  :\n}\n' > "$R/conveyor/tests/b.test.sh"
-echo 'echo "${CONVEYOR_SHELL_TEST_CASE:-ALL}" >> "${0%/*}/../ran"' > "$R/conveyor/conveyor.test.sh"
-echo one > "$R/conveyor/core.sh"; echo one > "$R/conveyor/x.sh"; echo one > "$R/conveyor/y.jq"; echo doc > "$R/conveyor/README.md"
-# The runner stub's run of every case file is a meta-runner's (issue 584): a card mode in the pack lets it run whole
-# here, so the parts below see which runs are whole.
-echo '{"test": {"files": {"conveyor/conveyor.test.sh": {"cardMode": "CONVEYOR_RUNNER_STUB=1"}}}}' > "$R/.conveyor/project.json"
-echo ran > "$R/.gitignore"
-git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
-# ran: the cases the runner stub was asked for, its runs' lines sorted and joined (each engine case file runs on its
-# own, side by side, so a selection of two files is two runs, in either order).
-ranlines() { LC_ALL=C sort "$1" 2>/dev/null | awk '{ gsub(/ +/, " "); sub(/ $/, ""); printf "%s%s", (NR > 1 ? " " : ""), $0 } END { print "" }'; }
-ran() { rm -f "$R/ran"; (cd "$R" && bash .conveyor/test-changed.sh) > "$T/out" 2>&1; echo $? > "$T/rc"; ranlines "$R/ran"; }
-mran2() { ran | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//'; }
-sorted() { tr ' ' '\n' | grep . | sort | tr '\n' ' '; }
-# part <name>: p_<name> in the background, in $T/<name> with its own copy of the scratch repo (R); its output in
-# $T/<name>.res, and $T/<name>.end once it ran to its end.
-PARTS=()
-part() {
-  PARTS+=("$1")
-  (B=$T; T=$T/$1; mkdir "$T" && cp -a "$B/r" "$T/r" && cp "$B/scratch.json" "$T/map" || exit 1; R=$T/r
-    # A name with no p_ function (a typo in the list) fails, rather than skipping its cases with no result.
-    declare -F "p_$1" > /dev/null || { echo "not ok - no part p_$1"; exit 1; }
-    "p_$1"; : > "$B/$1.end") > "$T/$1.res" 2>&1 &
+held() {
+  : > "$B/on/$1"; local on=("$B"/on/*); echo "${#on[@]}" >> "$B/most"
+  echo "$1" > "$B/ready"; builtin read -r _ < "$B/gate-$1"; rm -f "$B/on/$1"
+}
+# hold_ready: waits until each part started so far has said it is held; a part that stopped before it, or never
+# started, fails the case (in $T/most.err) rather than waits for ever.
+hold_ready() {
+  while [ "$HOLD_SEEN" -lt "${#PARTS[@]}" ]; do
+    builtin read -r -t "$(loadlimit 30)" -u "$HOLD_READY_FD" _ \
+      || { echo "only $HOLD_SEEN of the parts ${PARTS[*]} said they were held" >> "$T/most.err"; return 1; }
+    HOLD_SEEN=$((HOLD_SEEN + 1))
+  done
+}
+hold_free() { printf 'go\n' >&"${HOLD_FD[$1]}"; HOLD_FREED+="$1 "; }
+# hold_next: at a slot wait, lets the newest started part go, once every started part is held.
+hold_next() {
+  local i; hold_ready
+  for ((i = ${#PARTS[@]} - 1; i >= 0; i--)); do
+    [[ $HOLD_FREED == *" ${PARTS[i]} "* ]] || { hold_free "${PARTS[i]}"; return; }
+  done
+}
+# let_go: after the parts start, lets every part still held go, once each one is held: so a part that never waited
+# for a slot still counts every part it started with, and the check fails rather than waits for ever.
+let_go() { local p; hold_ready; for p in "${PARTS[@]}"; do [[ $HOLD_FREED == *" $p "* ]] || hold_free "$p"; done; }
+# most: the largest count of parts that ran at once, or the error that stopped the count.
+most() { [ ! -s "$T/most.err" ] && sort -n "$T/most" 2>&1 | tail -n 1 || cat "$T/most.err"; }
+# part's cap (issue 2200): with CONVEYOR_TEST_PART_JOBS=2, parts c3, c4 and c5 each wait for a slot, and no more than
+# 2 parts ever run at once. Bug it catches: a cap that started a part before it waited for a slot, a part that waited
+# once and then started the rest with no wait, or a wait that missed a part that had ended (wait -n on a list of ids)
+# and so never started the next one. The parts end c2, c3, c4, then c1 and c5 (hold_parts), so results must print
+# them in the order they started, not the order they ended, and still fail a part that wrote no .end. This part
+# starts real parts because the cap is what part does when its jobs run: a call of one helper cannot show it.
+p_partcap() {
+  (cp "$T/map" "$T/scratch.json" && hold_parts c1 c2 c3 c4 c5 || exit 1
+    # shellcheck disable=SC2034 # PARTS is read by results, in test-changed.lib.sh
+    PARTS=(); export CONVEYOR_TEST_PART_JOBS=2
+    p_c1() { held c1; ok c1; }; p_c2() { held c2; ok c2; }; p_c3() { held c3; ok c3; }
+    p_c4() { held c4; ok c4; }; p_c5() { held c5; exit 3; }
+    for p in c1 c2 c3 c4 c5; do part "$p"; done; let_go
+    # In this shell, not in $(): wait in a command substitution cannot wait for this shell's parts.
+    results > "$T/cap.out"; rc=$?; out=$(cat "$T/cap.out")
+    want=$(printf '%s\n' "ok 1 - c1" "ok 2 - c2" "ok 3 - c3" "ok 4 - c4" "not ok 5 - part c5 did not run to its end")
+    [ "$(most)" = 2 ] && ok "CONVEYOR_TEST_PART_JOBS=2: at most 2 of 5 parts ran at once, at each slot wait" \
+      || no "CONVEYOR_TEST_PART_JOBS=2, parts c1 to c5: the most parts that ran at once: $(most)"
+    [ "$out" = "$want" ] && [ "$rc" != 0 ] && ok "under the cap, results prints the parts in start order and fails one with no .end" \
+      || no "under the cap, results printed (exit $rc): $out") || no "the cap's parts stopped before their checks (exit $?)"
+}
+# part's cap on odd input: CONVEYOR_TEST_PART_JOBS=0 is no count (the cap is 4, not 0 or 1), and slots copied from
+# the shell this subshell came from ($$, with its count of parts) are not this shell's: part opens its own.
+p_partcapodd() {
+  (cp "$T/map" "$T/scratch.json" && hold_parts o1 o2 o3 o4 o5 || exit 1
+    # shellcheck disable=SC2034 # PARTS, PART_OWN and PART_N are read by part and results, in test-changed.lib.sh
+    PARTS=() PART_OWN=$$ PART_N=99; export CONVEYOR_TEST_PART_JOBS=0
+    p_o1() { held o1; ok o1; }; p_o2() { held o2; ok o2; }; p_o3() { held o3; ok o3; }
+    p_o4() { held o4; ok o4; }; p_o5() { held o5; ok o5; }
+    for p in o1 o2 o3 o4 o5; do part "$p"; done; let_go
+    results > "$T/odd.out"; rc=$?
+    [ "$(most)" = 4 ] && ok "CONVEYOR_TEST_PART_JOBS=0 and copied slots: 4 of 5 parts ran at once, and o5 waited for a slot" \
+      || no "CONVEYOR_TEST_PART_JOBS=0, PART_OWN=\$\$, PART_N=99, parts o1 to o5: the most parts that ran at once: $(most)"
+    [ "$rc" = 0 ] && [ "$(grep -c '^ok ' "$T/odd.out")" = 5 ] && ok "every odd-input part ran to its end" \
+      || no "odd-input parts (exit $rc): $(cat "$T/odd.out")") || no "the odd-input parts stopped before their checks (exit $?)"
 }
 
 # This checkout's own map: every engine source file is in exactly one area.
@@ -467,9 +484,5 @@ p_cpuload() {
 }
 
 for p in checkout area selected boardcount shellcount ended realstate filter named owned ownedpy partsh partpy handlers handlersname deleted mapadd \
-  mapareas maplinks mapmove mapcore emptyarea casefile caseshared casetimeout scnew scold enginetime cputime cpuload badline union; do part "$p"; done
-wait
-for p in "${PARTS[@]}"; do
-  cat "$T/$p.res"
-  [ -e "$T/$p.end" ] || echo "not ok - part $p did not run to its end"
-done | awk '/^(not )?ok - / { n++; sub(/ - /, " " n " - ") } { print } /^not ok / { bad = 1 } END { exit bad }'
+  mapareas maplinks mapmove mapcore emptyarea casefile caseshared casetimeout scnew scold enginetime cputime cpuload badline union partcap partcapodd; do part "$p"; done
+results

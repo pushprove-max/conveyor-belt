@@ -10,30 +10,11 @@ set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 fail() { echo "FAIL [spdx]: $*" >&2; exit 1; }
 
-# missing <repo>: each source file of the git repository at <repo> without the header, one a line.
+# missing <repo>: each source file of the git repository at <repo> without the header, one a line (.conveyor/spdx.sh,
+# which test-changed.sh's checks() also runs on the files a change adds or changes); it fails when they cannot be read.
 missing() {
-  local f b
-  local -a src=()
-  while IFS= read -r -d '' f; do
-    b=${f##*/}
-    case $f in
-      .claude/dashboard/vendor/*) ;;
-      *.sh | *.py | *.js | *.mjs | *.cjs | *.ts | *.tsx | *.css | *.html | .github/*.yml | .github/*.yaml) src+=("$f") ;;
-      *) [[ $b != *.* ]] && [ "$(head -c 2 "$1/$f")" = '#!' ] && src+=("$f") ;;
-    esac
-  done < <(git -C "$1" ls-files -z) || return 2
-  [ ${#src[@]} -gt 0 ] || return 0
-  (cd "$1" && awk '
-    BEGIN { H = "SPDX-License-Identifier: Apache-2.0" }
-    function want(f) {
-      if (f ~ /\.(js|mjs|cjs|ts|tsx)$/) return "// " H
-      if (f ~ /\.css$/) return "/* " H " */"
-      if (f ~ /\.html$/) return "<!-- " H " -->"
-      return "# " H
-    }
-    FNR == 1 && (/^#!/ || (FILENAME ~ /\.html$/ && tolower($0) ~ /^<!doctype /)) { next }
-    { if ($0 != want(FILENAME)) print FILENAME; nextfile }
-  ' "${src[@]}")
+  (cd "$1" && bash "$SRC/.conveyor/spdx.sh")
+  [ $? -lt 2 ]
 }
 
 # The repository itself.
@@ -55,8 +36,12 @@ printf 'name: x\n' > "$T/.github/workflows/bad.yml"
 printf '#!/bin/sh\necho run\n' > "$T/bin/tool"
 printf 'export const x = 1\n' > "$T/.claude/dashboard/vendor/lib.js"
 printf '# Notes\n' > "$T/notes.md"
+# Bug they catch: an empty file, or a shebang line with nothing after it, has no header, but the check read no line to
+# compare and named neither.
+: > "$T/empty.py"
+printf '#!/usr/bin/env bash\n' > "$T/onlybang.sh"
 git -C "$T" init -q && git -C "$T" add -A || fail "the fixture repository could not be made"
 out=$(missing "$T" | sort | tr '\n' ' ')
-[ "$out" = '.github/workflows/bad.yml bad.py bin/tool late.js wrongform.css ' ] \
-  || fail "the check named [$out], not the five fixture files without the header in their form"
+[ "$out" = '.github/workflows/bad.yml bad.py bin/tool empty.py late.js onlybang.sh wrongform.css ' ] \
+  || fail "the check named [$out], not the seven fixture files without the header in their form"
 echo "ok [spdx]: every source file starts with the SPDX header; a fixture file without it is named"

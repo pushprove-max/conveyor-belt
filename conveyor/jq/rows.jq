@@ -21,6 +21,9 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
           elif $s.wr then "review" else "build" end) elif $l.step | IN("build", "fix", "rebase") then "review"
          # A pass before the first review (before: "review", pretest(), lib/cardland.sh) goes on to that review, not to the landing.
          elif $l.step == "test" then (if $l.result == "fail" then "fix" elif $l.before == "review" then "review" else "landing" end)
+         # A build session's question to the owner (askowner(), lib/decision.sh): the card waits for the answer, in its build.
+         # The answer writes a build start line, so the card is in its build again from then on.
+         elif $l.step == "decision" then "decision"
          elif $l.step != "review" then "picked" elif $l.result == "GO" then "landing"
          elif $l.result != "NO-GO" then "review" elif $r < $max and ($s.rf | not) then "fix" else "landing" end) as $at
       # name: what a main-red fix card (issue 0, its picked line naming main's commit: mainred.sh redpick()) is shown as, in place
@@ -29,7 +32,7 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
       # branch that names no issue (issue 0, its picked line naming the branch: pickbranch(), lib/lane.sh), "Branch: <branch>"; null for any other card, which is shown by its issue.
       | {card: $f.card, issue: $f.issue, name: (($f.mainRed | strings | "Main is red (\(.[0:12]))") // ($f.testFile | strings | "Tests page: \(.)") // $f.noIssue
           // (if $f.issue == 0 then $f.branch | strings | "Branch: \(.)" else null end) // null), title: ($f.title // ""), step: ($end.step // $at),
-         stage: ({picked: 0, build: 1, fix: 3, landing: 5}[$at] // (if $r + (if $l.step == "review" then 0 else 1 end) > 1 then 4 else 2 end)),
+         stage: ({picked: 0, build: 1, decision: 1, fix: 3, landing: 5}[$at] // (if $r + (if $l.step == "review" then 0 else 1 end) > 1 then 4 else 2 end)),
          reviews: $r, startedAt: $f.time, stepAt: $s.gt,
          # seats: the judge's call of the rule Pick settings before the card (pickjudge(), lib/modelpick.sh), priced as a step of its own.
          # The sessions, reviews and judge calls (stepline), then the ones a blocked line says failed (spentline).

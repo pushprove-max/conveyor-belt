@@ -497,17 +497,25 @@ suites() {
   printf '%s\n' "$r" "$fr" | jq -cs 'map(objects | del(.main))'
 }
 # What the Release panel shows of main (docs/board.md): the newest vX.Y.Z tag, the commits since it (count; the newest
-# 100, {sha, subject}), the version to release next, whether main holds its notes (docs/releases/<next>.md), written
+# 50, {sha, subject}; the panel says how many older ones it does not list), the version to release next, whether main
+# holds its notes (docs/releases/<next>.md), written
 # (every X.Y.Z of a docs/releases/<X.Y.Z>.md on main, for a version the owner types instead), main's head, and
 # releases: whether the project releases with Conveyor (main holds docs/releases/, where release-prep's notes go).
 # The next version is the newest docs/releases/<X.Y.Z>.md higher than the tag, else the tag's next minor (the next
 # version after the newest release). plugin.json's version is not read: it can name a version with no notes.
+# It is kept in $STATE.release beside its key (main's head, the newest tag's name and object, main's docs/releases/
+# tree) and made again only when the key changed: no git log, rev-list or jq on each snapshot of an unchanged main.
 relhigher() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; } # <X.Y.Z> <X.Y.Z>
 releasemain() {
-  local h tag='' base next v w='' t rel=false re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' a b
+  local h tag='' to='' o k ok='' c base next v w='' t rel=false re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' a b
   h=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { echo null; return; }
   # The shell reads each list git gives (the newest tag first; the notes' names): no grep, sed, tail or awk of its own.
-  while IFS= read -r t; do [[ $t =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && { tag=$t; break; }; done < <(git tag -l --sort=-version:refname 'v*')
+  while read -r t o; do
+    t=${t#refs/tags/}; [[ $t =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && { tag=$t; to=$o; break; }
+  done < <(git tag -l --sort=-version:refname --format='%(refname) %(objectname)' 'v*')
+  k="$h $tag $to $(git rev-parse -q --verify "$h:docs/releases" 2>/dev/null)"
+  { IFS= read -r ok && IFS= read -r c; } 2>/dev/null < "$STATE.release" || :
+  if [ "$ok" = "$k" ] && [[ $c == \{* ]]; then printf '%s\n' "$c"; return; fi
   base=${tag#v}; base=${base:-0.0.0}
   while IFS= read -r t; do
     rel=true; t=${t#docs/releases/}; [[ $t == *.md && ${t%.md} =~ $re ]] && w+=${t%.md}$'\n'
@@ -516,10 +524,12 @@ releasemain() {
   v=${w##*$'\n'}
   if [ -n "$v" ] && relhigher "$v" "$base"; then next=$v
   else IFS=. read -r a b _ <<<"$base"; next="$a.$((10#$b + 1)).0"; fi
-  git log -n 100 --format='%H%x09%s' "${tag:+$tag..}$h" 2>/dev/null | jq -Rcs --arg h "$h" --arg t "$tag" --arg n "$next" --argjson rel "$rel" --arg w "$w" \
+  c=$(git log -n 50 --format='%H%x09%s' "${tag:+$tag..}$h" 2>/dev/null | jq -Rcs --arg h "$h" --arg t "$tag" --arg n "$next" --argjson rel "$rel" --arg w "$w" \
     --argjson c "$(git rev-list --count "${tag:+$tag..}$h" 2>/dev/null || echo null)" --argjson nt "$([[ $'\n'$w$'\n' == *$'\n'"$next"$'\n'* ]] && echo true || echo false)" \
     '{tag: (if $t == "" then null else $t end), count: $c, commits: [split("\n")[] | select(. != "") | split("\t") | {sha: .[0], subject: (.[1:] | join("\t"))}],
-      next: $n, notes: $nt, written: [$w | split("\n")[] | select(. != "")], head: $h, releases: $rel}'
+      next: $n, notes: $nt, written: [$w | split("\n")[] | select(. != "")], head: $h, releases: $rel}') || return
+  { printf '%s\n%s\n' "$k" "$c" > "$STATE.release.$$" && mv -f "$STATE.release.$$" "$STATE.release"; } 2>/dev/null || rm -f "$STATE.release.$$"
+  printf '%s\n' "$c"
 }
 # The drift watch of the snapshot's copy of the records (bench/drift.sh --json), else null. It reads the worktree lines
 # (the engine commits, in order) and the cards that ended, and a card writes no line that it reads after its end line:
@@ -1002,7 +1012,7 @@ queuedfarkeep() {
   queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
 }
 snapshot() (
-  next=null; held=null; built=null; queue=null; yes=$YES
+  next=null; built=null; queue=null; yes=$YES
   lintyes=$LINTYES
   # A stop (TERM, INT, HUP) ends the snapshot once the command it runs has ended. A reader's timeout sends TERM to the
   # whole process group; one that comes as the shell starts a command reaches the shell after the fork and never the
@@ -1251,7 +1261,9 @@ snapshot() (
   ft=$({ tail -n 1 "$FULLTEST" 2>/dev/null || :; } | jq -cs --arg ft "$ft" --slurpfile r <(printf '%s' "$fr") '$r[0] as $r | {command: ($ft != ""),
       why: (if $ft == "" then "the pack names no full test suite (test.full)" else null end), running: $r, last: (map(objects) | last)}' 2>/dev/null) || ft=null
   # The whole-suite runs and main as the Release panel shows it (suites(), releasemain()).
+  # The release goes to jq as a file ($d/rl), not an argument: its commits are the largest of the snapshot's parts.
   su=$(suites) || su='[]'; rl=$(releasemain) || rl=null; dr=$(driftof "$d"); rq=$(redqueued)
+  printf '%s\n' "${rl:-null}" > "$d/rl" || exit 1
   packget foreman.waitWake ww 2>/dev/null && [[ $ww =~ ^[1-9][0-9]*$ ]] || ww=10
   packget push.landAs pla 2>/dev/null || pla=''
   packget push.prMerge ppm 2>/dev/null || ppm=''
@@ -1277,11 +1289,11 @@ snapshot() (
          tid: (try ([$e[] | select(.id | type == "string") | {key: .id, value: {card: (.card // null), all: ([.id, .card] + (.was // []) | map(strings))}}] | from_entries) catch {}),
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
-    --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
+    --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
     --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile cp "$cardparents" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
-    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
+    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $rl[0] as $rl | $built[0] as $built | $q[0] as $q
     | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE$LANEUNSERVED$SPLITGROWN$PLAINSHUT"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
     def usd: if length == 0 then 0 elif any(.usd == null) then null else map(.usd) | add * 10000 | round / 10000 end;

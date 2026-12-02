@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its 11 cases waits there for a test
+# The limit is the whole file's in a card's test step (lib/fileeach.sh), and each of its 14 cases waits there for a test
 # slot of its own. They run in some 16 s one after another, but on a busy step the waits for slots took the file past
 # 120 s (times the load factor) with no case failed: all 3 flaky sightings were that time-out (#1772).
 # Engine cases: a Claude call that runs without the card settings (--setting-sources "" and no --settings) gets the
 # card settings' prompt cache lifetime, so it does not write its cache at the 1-hour price; a build session keeps the
-# value of its own settings file. The step line's cacheFirst (the cache read and write of a session's first answer) is
+# value of its own settings file. Both get the Bash tool's wait cap for that lifetime (BASH_MAX_TIMEOUT_MS). The step line's cacheFirst (the cache read and write of a session's first answer) is
 # read, kept over the tries of a step, and passed by the record check.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -22,13 +22,14 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 ttlsetup() {
   setup "[$(issue 7 2026-01-01)]"; printf '%s\n' "$GO" > "$STUB/review.1"
   unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ENABLE_TOOL_SEARCH
-  export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
+  export CLAUDE_CODE_PROMPT_CACHE_TTL=1h; unset BASH_MAX_TIMEOUT_MS
   # stub: the shared claude stub does not log its environment or the settings file it was given
   cat > "$STUB/claude" <<'EOF'
 #!/usr/bin/env bash
 cat > /dev/null; f=''
 while [ $# -gt 0 ]; do [ "$1" != --settings ] || f=$2; shift; done
 echo "env=${CLAUDE_CODE_PROMPT_CACHE_TTL:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // "unset"' "$f")" >> "$STUB/ttl"
+echo "env=${BASH_MAX_TIMEOUT_MS:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.BASH_MAX_TIMEOUT_MS // "unset"' "$f")" >> "$STUB/cap"
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
 EOF
   chmod +x "$STUB/claude"
@@ -61,6 +62,31 @@ t_ttlreview() {
 t_ttlcheck() { ttlone 'startcheck "{\"seat\": \"reviewer\", \"cli\": \"claude\", \"model\": \"m\", \"account\": \"\"}"'; }
 # Bug: the route check of a Claude seat (doctor, setup) wrote its cache at the 1-hour price.
 t_ttlroute() { ttlone 'routecall claude m'; }
+# <cache lifetime or ''> <the build's settings cap> <the review's env cap>: with card settings of that cache lifetime
+# (the repository's card-settings.json for 5m, a copy that keeps its 240000 cap otherwise), a build session's
+# settings file and then a Claude review's environment, in the same worktree, hold those Bash wait caps
+# (BASH_MAX_TIMEOUT_MS), in $STUB/cap.
+capboth() {
+  ttlsetup
+  if [ "$1" != 5m ]; then
+    jq --arg t "$1" 'if $t == "" then del(.env.CLAUDE_CODE_PROMPT_CACHE_TTL) else .env.CLAUDE_CODE_PROMPT_CACHE_TTL = $t end' \
+      "$SRC/card-settings.json" > "$T/$CASE/cs.json" && export CONVEYOR_CARD_SETTINGS=$T/$CASE/cs.json
+  fi
+  ttleng 'w=$CARDS/c20260101T000000-r-7 && git -C "$MAIN" worktree add -q --detach "$w" && cardsettings "$w.settings" && session "$w" go \
+    && claudereview "$w" brief instructions m low' \
+    || fail "the build or the review failed with cache lifetime '$1': $(cat "$T/$CASE/out")"
+  [ "$(cat "$STUB/cap" 2>/dev/null)" = "env=unset settings=$2"$'\n'"env=$3 settings=none" ] \
+    || fail "with cache lifetime '$1', the build's settings cap is not $2 or the review's env cap is not $3: $(cat "$STUB/cap" 2>&1) $(cat "$T/$CASE/out")"
+}
+# Bug: a card session's Bash tool could wait 10 minutes in the foreground, past its 5-minute prompt cache: the build
+# and the review are both capped at the brief's 4 minutes.
+t_cap5m() { capboth 5m 240000 240000; }
+# Bug: with the 1-hour cache, a cap fixed at 4 minutes (the file's own 240000) would stay: both get 55 minutes, from
+# the cache lifetime, the same in the build's settings and the review's environment.
+t_cap1h() { capboth 1h 3300000 3300000; }
+# Card settings with no cache lifetime (bashcap() gives another one, such as 30m, the same nothing) add no cap: the
+# review keeps the environment it has, and the build keeps the cap its settings file has.
+t_capnone() { capboth '' 240000 unset; }
 # The build session is given the 5-minute value by its settings file, not by the environment: the engine adds nothing
 # to its environment, so the file's value is what it runs with.
 t_ttlbuild() {

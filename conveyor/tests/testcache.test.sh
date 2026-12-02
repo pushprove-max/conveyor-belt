@@ -395,7 +395,7 @@ t_testcachefix() {
   t1=$(git -C "$w" write-tree) && printf 'change\told\nbase\t%s\ntree\t%s\npass\tr.test.sh\nfail\tr.test.sh\tone\npass\tq.test.sh\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" \
     && echo two >> "$w/e.txt" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'r.test.sh\te.txt' cachelistrun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
-  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(sed 1,3d "$w.rerun")" = $'pass\tq.test.sh\nchanged\te.txt' ] \
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(sed 1,4d "$w.rerun")" = $'pass\tq.test.sh\nchanged\te.txt' ] \
     || fail "after a fix changed e.txt, which r.test.sh's last pass read, the list still keeps r.test.sh, or lost q.test.sh's pass (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 

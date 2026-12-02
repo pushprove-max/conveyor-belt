@@ -720,21 +720,22 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
     fi; r=$?; rm -f "$b"; [ "$r" = 0 ] || return 0
   done
 }
-# One answer from a model with no tools: the builder's CLI on the last model the pack's models.allowed lists for that
-# CLI (none listed, the builder's own), at <effort>, <seconds> at most, run in <folder> (a scratch folder the caller
-# removes), the answer left in <folder>/answer. Returns the CLI's exit (124: the timeout); when no CLI could be
-# started, or a Claude seat sent back an error or an empty answer, 1 (or its exit) with why on stdout (nothing else
-# is printed there). With ASKSEAT=judge it runs on the judge's seat, its own CLI and model (the split check,
-# lib/slices.sh); ASKSEAT=reviewer, the reviewer's (doctor's check, askcheck()).
-askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt>
-  local d=$1 p=$5 s a agent model acct rc
+# One answer from a model with no tools: the builder's CLI on the last model the pack's models.allowed lists for that CLI (none
+# listed, the builder's own), at <effort>, <seconds> at most, run in <folder> (a scratch folder the caller removes), the answer
+# left in <folder>/answer. Returns the CLI's exit (124: the timeout); when no CLI could be started, or a Claude seat sent back an
+# error or an empty answer, 1 (or its exit) with why on stdout (nothing else is printed there). With ASKSEAT=judge it runs on the
+# judge's seat, its own CLI and model (the split check, lib/slices.sh); ASKSEAT=reviewer, the reviewer's (doctor's check,
+# askcheck()). <a JSON schema> (its text) goes to a claude that takes --json-schema (claudedyn(), lib/control.sh): its answer is
+# then its structured_output, as JSON, when it gives one. Other CLIs, and a claude without the flag, are asked as with none.
+askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> [<a JSON schema>]
+  local d=$1 p=$5 s a agent model acct rc js=() so=false
   s=$(seat "${ASKSEAT:-builder}" "$4") && jqget "$s" agent agent model model && modelsallowed a \
     || { echo "no ${ASKSEAT:-builder} model"; return 1; }
   [ -n "${ASKSEAT:-}" ] || model=$(jq -r --arg g "$agent" --arg m "$model" "$OKMODELS"'okmodels("builder")[$g] // [] | last // $m' <<<"$a") || model=''
   case $agent in
-    claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }
+    claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }; claudedyn; [ -z "${6:-}" ] || [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || { js=(--json-schema "$6"); so=true; } # CLAUDE_HL (lib/control.sh)
       (cd "$d" && proxyenv && cacheenv && acctrun "$acct" && exec timeout --kill-after=10 "$2" claude -p --model "$model" --effort "$3" --tools "" \
-        --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json <<<"$p" > "$d/raw" 2> "$d/err" 8>&- 9>&-); rc=$? ;;
+        --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json "${CLAUDE_HL[@]}" "${js[@]}" <<<"$p" > "$d/raw" 2> "$d/err" 8>&- 9>&-); rc=$? ;;
     codex) model=$(codexmodel "$model") || { echo "$model"; return 1; }
       # The model id a family name resolved to, for a caller that records the call by the model it ran on (pickcall()).
       printf '%s\n' "$model" > "$d/model"
@@ -753,13 +754,12 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt>
   a=$d/answer; [ "$agent" != claude ] || a=$d/raw
   ! loginfallback "$rc" "$agent" "$a" "$d/err" || { PROXY_NOW=1 askmodel "$@"; return; }
   [ "$agent" = claude ] || return $rc
-  # Claude's JSON answer: its result is the answer. One that is an error, or an empty result, fails the call with
-  # why, as a Claude seat can exit 0 with an empty result and no error (issue 800); with no JSON, a call that failed
-  # returns its exit, for the caller to name.
+  # Claude's JSON answer: its result is the answer (asked with a schema, its structured_output, as JSON, when it has one). One that is
+  # an error, or an empty result, fails the call with why, as a Claude seat can exit 0 with an empty result and no error (issue 800); with no JSON, a call that failed returns its exit, for the caller to name.
   s=$(jq -Rn '[inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last // empty' "$d/raw" 2>/dev/null) || s=''
   [ -n "$s" ] || [ "$rc" = 0 ] || return $rc
-  if [ -n "$s" ] && jq -e '(.is_error != true) and (.result | type == "string" and test("\\S"))' <<<"$s" >/dev/null 2>&1; then
-    jq -j '.result' <<<"$s" > "$d/answer"; return $rc
+  if [ -n "$s" ] && jq -e --argjson so "$so" '(.is_error != true) and (($so and .structured_output != null) or (.result | type == "string" and test("\\S")))' <<<"$s" >/dev/null 2>&1; then
+    jq -j --argjson so "$so" 'if $so and .structured_output != null then .structured_output | if type == "string" then . else tojson end else .result end' <<<"$s" > "$d/answer"; return $rc
   fi
   a=$(cliwords "$(tail -n 20 "$d/err" 2>/dev/null)" | jq -Rrs 'split("\n") | map(select(. != "")) | join("; ")')
   jq -rn --argjson j "${s:-null}" --arg s "${ASKSEAT:-builder}" --arg rc "$rc" --arg w "$(cliwords "$(jq -r '.result | strings' <<<"${s:-null}")" | paste -sd ' ' -)" --arg e "$a" '

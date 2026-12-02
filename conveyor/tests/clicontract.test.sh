@@ -33,6 +33,32 @@ t_contractclaude() {
   ctask 'echo "{\"ok\":1}" > "$STUB/claude-answer"' || fail "askmodel failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] || fail "askmodel did not give the claude stub's answer: $(cat "$T/$CASE/out")"
 }
+# Bug: askmodel() given a JSON schema does not pass it to a claude that takes --json-schema, or reads the result's text
+# and not its structured_output; or passes it to a claude that does not take the flag (it would refuse the call), or to
+# any claude when no schema is given (a caller that reads text gets JSON).
+t_contractclaudeschema() {
+  # stub: answers as Claude Code does: structured_output only when --json-schema is given; its arguments kept
+  cread 'printf "%s\n" "#!/usr/bin/env bash" "echo \"\$*\" >> \"\$STUB/asked\"; cat > /dev/null" \
+      "jq -cn --arg a \"\$*\" '"'"'{type: \"result\", is_error: false, result: \"text\"} + (if \$a | test(\"--json-schema \") then {structured_output: {ok: 1}} else {} end)'"'"'" > "$STUB/claude" \
+    && for x in 1:"{\"type\":\"object\"}" 0:"{\"type\":\"object\"}" 1:; do d=$T/$CASE/ask${x%%:*}${#x} && mkdir -p "$d" && CONVEYOR_CLAUDESCHEMA=${x%%:*} askmodel "$d" 60 low "" question "${x#*:}" && echo "${x%%:*} $(cat "$d/answer")"; done'
+  [ "$(cat "$T/$CASE/out")" = $'1 {"ok":1}\n0 text\n1 text' ] \
+    || fail "askmodel with a schema (claude takes --json-schema: 1, not: 0), then with none, did not give structured_output, then text, then text: $(cat "$T/$CASE/out")"
+  [ "$(grep -c -- '--json-schema {"type":"object"}' "$STUB/asked")" = 1 ] && head -n 1 "$STUB/asked" | grep -q -- '--json-schema' \
+    || fail "askmodel passed --json-schema other than once, on the call with a schema to a claude that takes it: $(cat "$STUB/asked")"
+}
+# Bug: claudedyn() does not read --json-schema from claude --help, so a claude that takes it never gets a schema; or,
+# with CONVEYOR_CLAUDEDYN known and CONVEYOR_CLAUDESCHEMA not (a shell started before the second was kept), it reads no
+# help, and the second stays unknown; or it reads the help again once both are known. A near name (--json-schemas) is no flag.
+t_contractclaudeschemahelp() {
+  # stub: --help prints $STUB/help and counts the call, as claudedyn() reads it
+  cread 'printf "%s\n" "#!/usr/bin/env bash" "echo help >> \"\$STUB/helps\"; cat \"\$STUB/help\"" > "$STUB/claude"
+    echo "  --json-schema <schema>   JSON Schema for structured output" > "$STUB/help"
+    unset CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA; claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA"
+    echo "  --json-schemas <x>" > "$STUB/help"; CONVEYOR_CLAUDEDYN=1; unset CONVEYOR_CLAUDESCHEMA; claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA"
+    claudedyn; echo "$CONVEYOR_CLAUDEDYN$CONVEYOR_CLAUDESCHEMA"'
+  [ "$(cat "$T/$CASE/out")" = $'01\n00\n00' ] && [ "$(wc -l < "$STUB/helps")" = 2 ] \
+    || fail "claudedyn() on a help with --json-schema, then (CONVEYOR_CLAUDESCHEMA unset) one with --json-schemas, then with both known, did not give 01, 00, 00 with 2 help reads: $(cat "$T/$CASE/out") reads: $(cat "$STUB/helps" 2>&1)"
+}
 # Bug: askmodel() reads a Codex seat's answer from the file its -o flag names; a codex stub that writes it elsewhere fails
 # every call on a Codex seat.
 t_contractcodex() {

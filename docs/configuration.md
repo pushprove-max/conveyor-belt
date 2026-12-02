@@ -316,7 +316,9 @@ the Board shows this note with the step. Each test file that `.conveyor/test-lin
 also runs, whole. This is true also when the changed file is a test file of which the change touches only one case:
 that change can make another test file run in full. The card also runs at most 5 of the test files linked to the
 other files of the change, as below, and the note says how many ran and how many did not. A test file past that
-limit also runs when its last pass read a file that the change touches, and the note counts it apart. A file that
+limit also runs when its last pass read a file that the change touches, and the note counts it apart. Of the test
+files that a last pass adds in this way, the card runs at most `test.cardFiles` (in `.conveyor/project.json`), those
+that failed most recently first, and the note says so. A file that
 most test files read, such as a shared test helper, does not count here: a last pass that read only such a file
 does not make its test file run.
 
@@ -443,8 +445,9 @@ The check of a bug card on main's code runs at most `test.cardFiles` test files 
 more are linked, the files that failed most recently in a test step run first. The same setting caps a card's
 Test step. Of the more test files that `test.command` names for the change, the cap chooses at most `test.cardFiles`. Of a
 list that `test.command` narrows, it chooses at most 3 times `test.cardFiles`. Each time, it chooses the files that failed most
-recently first. Another rule can still run a file that the cap did not choose: a link, its last pass,
-`CONVEYOR_TEST_ALSO` or a case of it that failed in the last run. The card's own test files always run. The list's
+recently first. Another rule can still run a file that the cap of the narrowed list did not choose: a link, its last
+pass, a case of it that failed in the last run, or the cap of the more test files. A file that the cap of the
+narrowed list did not choose, and that no other rule runs, does not run. The card's own test files always run. The list's
 `left` counts the files that did not run.
 
 The run before a push and the test map can run one test file with `test.command` when the pack has no
@@ -1400,7 +1403,8 @@ proxy.
   Claude gets the key as its API key (`x-api-key`), never as a Bearer token.
 
 Conveyor gives Codex's route to each Codex session as Codex's own provider settings, so Codex's `config.toml` does
-not change. With no `codexProxy`, Codex uses the provider that its own `config.toml` names. A key that Codex keeps
+not change. With no `codexProxy`, Codex uses its own login. A Codex with `--ignore-user-config` does not read
+`config.toml`, so the provider that the file names is not used. An older Codex uses that provider. A key that Codex keeps
 itself, from `codex login --with-api-key`, is Codex's own login: the `subscription` route.
 
 The host file never holds a key, only the name of its variable. Each session reads the key when it starts, from the

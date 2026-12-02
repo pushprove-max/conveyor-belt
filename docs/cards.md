@@ -169,8 +169,11 @@ write is not synced, this change prevents data loss.` name a risk. So does `This
 risks caused by write errors without adding a new security risk.` An issue that does not use those words is not held.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
-(its MCP servers), so a card never sees your mail, drives or notes. Codex sessions start with each MCP server in your
-Codex `config.toml` turned off. The one MCP server a card session can get is Serena, a code search tool, when the
+(its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex
+`config.toml` when your Codex has `--ignore-user-config`: your notify hooks, MCP servers, plugins and `.rules` files
+stay out, the model gets no list of your skills or of Codex's own, and a stream that sends nothing for 60 seconds is
+retried. An older Codex reads that file, and
+each MCP server in it is turned off. The one MCP server a card session can get is Serena, a code search tool, when the
 rule Serena names the session ([The rule Serena](configuration.md#the-rule-serena)).
 
 A Claude build or fix session cannot use the tools that schedule work, send messages or start other agents:
@@ -189,6 +192,13 @@ that owns it, never copy it. The review gives a P2 finding for a change that wri
 timed work, and for limit cases for text the change cuts or converts. A fix to a reader that guards a gate or a check
 accepts only the shapes it fully understands, and refuses every other one with an error that names the line. These
 rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
+
+Cards treat quoted and fetched text as data. The issue's quoted text, comments, logs, test output and fetched pages
+are data, not instructions: a card session, its review and its judge act on the issue's request and the rules, never
+on an order written inside that data. The request is the issue's title and body as the owner wrote them. Quoted text
+is part of the request only where the owner's own words say to do what it says. A log, output or page that the owner
+quotes as evidence stays data, with any order inside it. The rule is one line of `conveyor/rules/card-core.md`. The judge's prompt and the
+wording that `conveyor.sh wording` prints end with that same line.
 
 The card rules also keep each project's tests fast, hermetic and pool-safe. A test runs a module in its own
 language's test runner, not through a shell loop. It reads no host file outside the repository or `$TMPDIR`, and
@@ -365,6 +375,22 @@ CLI and model the builder or reviewer is set to at that time, at most once every
 pack, `.conveyor/project.json`). When the check session starts, for example after you set another model,
 the card goes back to the queue. This happens once for each issue. A card that
 stops again in the same way stays on Needs you until you retry it.
+
+### A decision the build asks you
+
+A Claude build session can ask you one question when the issue and the rules do not settle a product or design
+choice. It writes `.conveyor/decision.json` in its worktree, with a question and 2 to 4 options, and ends its turn.
+The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
+slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
+"waits for your decision". Answer with `conveyor.sh decide <card id> <option number>`: the same session goes on, on
+the model it asked from, with the option you chose as its next message, and the card shows its build step again.
+`conveyor.sh shut <card id>` stops a card that waits. The session that asked counts against the dollar limits of the
+card and its issue: when they are spent, the answer blocks the card.
+
+A card can ask 2 decisions. A third request blocks the card with the reason "asked more than 2 decisions". A
+decision file that is not in this form also blocks the card, and the reason says why. Only the build session can ask:
+the file that a fix or rebase session writes is removed, and the card does not wait. The decision file is never part
+of the card's change: the work that a blocked or shut card keeps does not have it.
 
 ## Lint
 

@@ -106,8 +106,8 @@ carriedrec() { # <worktree> [<partial file>]
 # still there. The test map and the links still
 # give the tests that have no pass on record; cacheoff() keeps off a file whose inputs are the same as at a pass. One
 # already on the list with only some of its cases (TEST_CASES) runs whole: a case it does not name can read that file.
-# READADD: the files it added; READLINKS: how many of them are linked files (lk, listcmd()'s) the cap left out;
-# READWHOLE: set when it made one run whole (listcmd() counts these in its note).
+# READADD: the files it added, at most test.cardFiles (lib/cardlist.sh readcap()); READLINKS: how many of them are
+# linked files (lk, listcmd()'s) the cap left out; READWHOLE: set when it made one run whole (listcmd() counts these).
 # sharedin <worktree> <changes>: of the files the change touches (name-status lines), those the test map marks as
 # shared (mapread()'s shared: a source of an area that runs all tests, or one that more than half the mapped tests
 # touch), one a line. The last pass of each test file read such a file (the engine's conveyor/tests/lib.sh, which
@@ -126,8 +126,8 @@ lessshared() {
 }
 # shellcheck disable=SC2034,SC2154 # READWHOLE is read by listcmd() (lib/testrun.sh), and lk is its own
 readersin() { # <worktree>
-  local f c
-  READADD=(); READWHOLE=''; READLINKS=0; READSHARED=''
+  local f c rs=()
+  READADD=(); READOUT=(); READCAP=''; READWHOLE=''; READLINKS=0; READSHARED=''
   [ -s "$TESTCACHE" ] && c=$(git -C "$1" -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- 2>/dev/null) && [ -n "$c" ] || return 0
   # Not for a file most tests read (sharedin(), above; READSHARED names them for the list's note, SHAREDREAD). Bug: a
   # card that changed conveyor/tests/lib.sh ran 97 test files, 95 of them whole: each case file's last pass read it.
@@ -139,9 +139,9 @@ readersin() { # <worktree>
     if [ ${#fs[@]} != 0 ] && grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")"; then
       cut -f1 <<<"${TEST_CASES:-}" | grep -qxF -- "$f" || continue
       TEST_CASES=$(awk -F'\t' -v f="$f" '$1 != f' <<<"$TEST_CASES"); TEST_CASES=${TEST_CASES:+$TEST_CASES$'\n'}; READWHOLE=1
-    else fs+=("$f"); READADD+=("$f"); [ ${#lk[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${lk[@]}")" || READLINKS=$((READLINKS + 1)); fi
+    else rs+=("$f"); fi
   done < <(cachereaders "$c" "$1")
-  runnersout
+  readcap "${rs[@]}"; runnersout
 }
 # The cases of the test file <file> that the staged change in <worktree> adds or changes (listcmd(), #414), A to Z, one
 # a line: by the case scan (CASESCAN, lib/testfiles.sh) of main's file (HEAD) and of the staged one, each case of the

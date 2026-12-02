@@ -165,6 +165,7 @@ SELFCHECK='- Before you end, read your staged change once as the reviewer will, 
 ODDDATA='- Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.'
 GATEREADER='- A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.'
 TESTKEPT='- Change an existing test only when the issue changes the behaviour it protects, or asks for that test to change or go. Never delete, skip or weaken one so that it passes.'
+MEMORYRULE='- Change `CLAUDE.md` or `AGENTS.md`, or a file they link, only to correct text that your change made wrong, or where the issue asks for that change. Never add to them for any other cause: each later session in the project reads them again.'
 DOCSRULE='- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
   change.'
 # The build prompt cardopen() makes (cardprompt() with the rules of cardrules()), for a card of issue 7, to $T/$CASE/prompt.
@@ -238,11 +239,15 @@ t_selfchecknopack() {
   [ "$(promptholds "$SELFCHECK")" = 1 ] && [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] && [ "$(promptholds "$TESTKEPT")" = 1 ] \
     || fail "a pack with no card rules of its own does not get the self-check, the two review rules and the keep-existing-tests rule: $(cat "$T/$CASE/prompt")"
   ! grep -qF 'A change to what a user sees' "$T/$CASE/prompt" || fail "a pack with no card rules of its own gets this project's docs rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
+  # Bug (#1981): no card rule named a project's memory files, so a card added lines to CLAUDE.md or AGENTS.md that
+  # every later session in that project read again. The core rules, which reach every project, limit such edits, and
+  # still let a card make any change to them that its issue asks for (a removal too, not only an addition).
+  [ "$(promptholds "$MEMORYRULE")" = 1 ] || fail "a pack with no card rules of its own does not get the memory-file rule once: $(grep -n 'AGENTS.md' "$T/$CASE/prompt")"
 }
 
 # Bug: a card session waited on one command for longer than its saved context lasts (five minutes of silence), so the
-# next turn paid for the whole context again; and a run still going was reported as passed. The header every session
-# starts with gives the four-minute rule, the background form with an output file and an exit-status file, a wait that
+# next turn paid for the whole context again; and a run still going was reported as passed. The header a session on
+# a CLI other than claude starts with (waittext()) gives the four-minute rule, the background form with an output file and an exit-status file, a wait that
 # ends within four minutes and runs on Linux and macOS alike, and says a run that has not ended is never passed.
 longwait() { # <the brief a build session was given>
   local h w b c n s seg ok='sleep timeout date stat find sed grep flock'
@@ -278,11 +283,49 @@ longwait() { # <the brief a build session was given>
   timeout 0.5 bash -c "${b//\/tmp\/<name>/$T/$CASE} ${w//\/tmp\/<name>/$T/$CASE}" && fail "the wait read an earlier run's status: $b $w"
   [ ! -e "$T/$CASE.rc" ] || fail "an earlier run's status file is still there while the run goes on: $b"
 }
+# Bug (#1980): a claude card session checked a long run every 3 to 4 minutes, each check a new turn that sent its whole
+# context again, where the Bash tool's background run wakes the session once, when the command ends. A claude
+# session's brief (build and fix alike) tells it to use that run, to wait for its end notice and never to poll, keeps
+# the exit-status file rule, and holds no wait loop. That wait is silent, so a command with a 10-minute timeout
+# outlived the five-minute prompt cache: every command, the tests the header names too, stays under 4 minutes.
+bgwait() { # <the brief a claude session was given>
+  local h
+  h=$(tr '\n' ' ' < "$1")
+  grep -qF 'Never let one command run for more than 4 minutes, in the foreground or in the background.' <<<"$h" && grep -qF 'run_in_background' <<<"$h" \
+    && grep -qF 'Then wait for the notice that it ended: never poll it with a wait loop' <<<"$h" || fail "the claude brief $1 does not tell the session to wait for the end notice of the Bash tool's background run: $h"
+  ! grep -qF 'every 3 to 4' <<<"$h" && ! grep -qF 'i=0; while' <<<"$h" || fail "the claude brief $1 still tells the session to poll: $h"
+  # fixed limit: the brief's own text, which the case looks for word for word
+  grep -qF 'Run only the tests your change touches, once, each under `timeout 240`;' <<<"$h" && ! grep -qF 'timeout 600' <<<"$h" \
+    || fail "the claude brief $1 lets a command run past the 4-minute bound: $h"
+  # fixed limit: the brief's own text, which the case looks for word for word
+  grep -qF '`rm -f /tmp/<name>.rc; timeout 240 <command> > /tmp/<name>.out 2>&1; echo $? > /tmp/<name>.rc`' <<<"$h" \
+    && grep -qF 'a run with no exit-status file has not ended and is reported as unfinished, never as passed' <<<"$h" \
+    || fail "the claude brief $1 lost the exit-status file rule: $h"
+}
+
+# Bug (#1980): the per-CLI wait text reached a session on another CLI. A codex or opencode session has no background
+# run that wakes it, so its prompt keeps the header's wait loop as it is (checked whole by longwait()); a claude one
+# gets the background-run text in its place. The header is made as card() makes it, then given to waittext() as
+# session1() gives it, for each CLI.
+t_waitcli() {
+  local c
+  setup "[]"
+  fx_in 'header off'
+  [ "$RC" = 0 ] || fail "header failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  cp "$T/$CASE/run.out" "$T/$CASE/header"
+  for c in codex opencode; do
+    fx_in 'waittext '"$c"' "$(header off)"'
+    cmp -s "$T/$CASE/header" "$T/$CASE/run.out" || fail "waittext $c changed the header: $(diff "$T/$CASE/header" "$T/$CASE/run.out")"
+  done
+  longwait "$T/$CASE/run.out"
+  fx_in 'waittext claude "$(header off)"'
+  bgwait "$T/$CASE/run.out"
+}
 
 # Bug (#628): a build session ran whole area files and ran failing cases again on a second checkout of HEAD, with sleep
 # loops waiting on them, until it hit its time limit; the Test step does both jobs, and no rule told the session so.
 # The prompt a build session and a fix session are given holds the three lines that say what to run and what not to.
-# The build brief's header is checked by longwait() on the same run.
+# The build and fix briefs' headers, both on the claude stub, are checked by bgwait() on the same run.
 t_ownruns() {
   local f l
   setup "[$(issue 7 2026-01-01)]"
@@ -293,8 +336,8 @@ t_ownruns() {
   loop run --only 7 >/dev/null || fail "run exited non-zero"
   [ -s "$STUB/brief.1" ] && grep -qF '# Reviewer findings: fix these findings' "$STUB/brief.2" \
     || fail "no build brief, or the second session was no fix session: $(cat "$STUB/sessions" 2>&1)"
-  longwait "$STUB/brief.1"
   for f in "$STUB/brief.1" "$STUB/brief.2"; do
+    bgwait "$f"
     for l in '- Run only the cases the change adds or changes, by name: `bash conveyor/conveyor.test.sh <case>`. Also run the existing cases that cover the changed code. For a project with no case runner, run the test file the change touches.' \
       '- Do not run a whole area file, the whole suite, or many files to look for failures. The Test step selects and runs them.' \
       '- Do not run tests on a second checkout of HEAD or main to find out whether a failure was there before. The Test step does that run on main.'; do

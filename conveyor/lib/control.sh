@@ -700,10 +700,12 @@ clis() {
 # The prompt cache lifetime of a Claude call that runs without the card settings (--setting-sources "" and no
 # --settings): the judges, a Claude review, the short checks. Without it such a call writes its cache at the 1-hour
 # price. The value is the one the card settings give a build or fix session (env.CLAUDE_CODE_PROMPT_CACHE_TTL); a
-# call with no such value in them keeps the environment it has.
+# call with no such value in them keeps the environment it has. With it goes the Bash tool's wait cap for that
+# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session.
 cacheenv() {
-  local t; t=$(jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 2>/dev/null)
+  local t c; t=$(cardttl); c=$(bashcap "$t")
   [ -z "$t" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=$t
+  [ -z "$c" ] || export BASH_MAX_TIMEOUT_MS=$c
 }
 # Claude Code's --exclude-dynamic-system-prompt-sections, as the array CLAUDE_DYN, when the claude on PATH lists it in
 # its --help: the flag keeps the worktree's path and git status out of the system prompt, so a session of one kind (a
@@ -711,16 +713,33 @@ cacheenv() {
 # worktree as one of that kind in another. A claude that does not list it (an older one would refuse a flag it does not
 # know), or gives no help, gets an empty array. The help is read once, in an empty scratch folder (a claude stand-in
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
-# CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after.
+# CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
+# help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
+# CONVEYOR_CLAUDESCHEMA (1 or 0), kept and exported as CONVEYOR_CLAUDEDYN is. It also says, in CONVEYOR_CLAUDEHEADLESS
+# (three digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
+# --no-chrome and --permission-prompts: the array CLAUDE_HL holds each of the first two it takes (a build, a Claude
+# review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash command and
+# no Chrome), and CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh).
+# Any one of the three answers not of its form reads the help again.
 claudedyn() {
-  local h='' d
-  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] ]]; then
+  local h='' d f hl=''
+  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01] ]]; then
     if d=$(mktemp -d 2>/dev/null); then h=$(cd "$d" && timeout 60 claude --help 2>/dev/null < /dev/null) || :; rm -rf "$d"; fi
     grep -qE -- '(^|[[:space:],])--exclude-dynamic-system-prompt-sections([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEDYN=1 || CONVEYOR_CLAUDEDYN=0
-    export CONVEYOR_CLAUDEDYN
+    grep -qE -- '(^|[[:space:],])--json-schema([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDESCHEMA=1 || CONVEYOR_CLAUDESCHEMA=0
+    for f in --disable-slash-commands --no-chrome --permission-prompts; do
+      grep -qE -- "(^|[[:space:],])$f([[:space:],=]|\$)" <<<"$h" && hl+='1' || hl+='0'
+    done
+    CONVEYOR_CLAUDEHEADLESS=$hl
+    export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS
   fi
-  # shellcheck disable=SC2034 # CLAUDE_DYN is read by lib/session.sh, lib/review.sh and lib/testaction.sh
+  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
+  CLAUDE_HL=() CLAUDE_PP=()
+  [ "${CONVEYOR_CLAUDEHEADLESS:0:1}" != 1 ] || CLAUDE_HL+=(--disable-slash-commands)
+  [ "${CONVEYOR_CLAUDEHEADLESS:1:1}" != 1 ] || CLAUDE_HL+=(--no-chrome)
+  # shellcheck disable=SC2034
+  [ "${CONVEYOR_CLAUDEHEADLESS:2:1}" != 1 ] || CLAUDE_PP=(--permission-prompts none)
 }
 # Models through an API proxy. Claude's: card sessions run with --setting-sources "", so a base URL in the user's
 # settings.json never reaches them; the host file's claudeProxy, else the pack's models.claudeProxy, names it and the
@@ -871,20 +890,76 @@ proxyenv() {
 # API, its env_key the variable keyEnv names when its key is found (routekey()), exported in the session's subshell
 # this is called in, so a key the service's bare environment lacks still reaches Codex. A proxy (not kind api) with no
 # key found is given the stand-in key (NOKEY) in NOKEYENV, so Codex never sends it the machine's own login. On every
-# route, each MCP server the Codex config files name is turned off after them (codexmcpoff()).
+# route the session is kept apart from the host user's Codex setup (codexiso()): a Codex that can reads no
+# $CODEX_HOME/config.toml (its notify hooks, MCP servers, plugins and provider) and gives no skill, else each MCP server the Codex
+# config files name is turned off (codexmcpoff()).
 CODEXPROV=conveyor-proxy
+# The provider of a session on Codex's own login when Codex reads no user config: Codex's built-in OpenAI provider
+# (no base_url: Codex picks it by the login, as for its own) with a bounded wait for a silent stream (CODEXIDLEMS), as
+# the built-in one cannot be given (Codex refuses a setting of a built-in provider id).
+CODEXLOGIN=conveyor-openai
+CODEXIDLEMS=60000 # a stream that sends nothing for this long is cut and retried (Codex's own default is 300000)
 # Serena, the one MCP server a card session may get, by the rule Serena (serenaargs()), after codexmcpoff()'s settings.
 . "$HERE/lib/serena.sh" || return 1
 NOKEYENV=CONVEYOR_PROXY_NOKEY
 codexargs() {
   local p b k
-  CODEX_PX=(); [ "$(proxyroute codex)" = proxy ] || { codexmcpoff; return 0; }
+  CODEX_PX=(); [ "$(proxyroute codex)" = proxy ] || { codexiso; return 0; }
   p=$(codexproxyset); b=$(jq -r '.baseUrl | strings' <<<"$p"); k=$(jq -r '.keyEnv | strings' <<<"$p")
-  [ -n "$b" ] || { codexmcpoff; return 0; }
+  [ -n "$b" ] || { codexiso; return 0; }
   routekey "$p"
   if [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "$KEY_V" ]; then declare -gx "$k=$KEY_V"
   elif [ -z "$KEY_V" ] && [ "$(jq -r .kind <<<"$p")" != api ]; then k=$NOKEYENV; declare -gx "$k=$NOKEY"; else k=''; fi
-  codexpx "$b" "$k" && codexmcpoff
+  codexpx "$b" "$k" && codexiso
+}
+# What the Codex on PATH can do, in CODEX_CAPS, words of: isolate (its exec has --ignore-user-config and
+# --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them). Read
+# with exec --help, then features list on an empty CODEX_HOME (a config.toml that Codex cannot load makes features
+# list fail, and a session reads no such file), each within 60 s. A full read is kept, keyed on the file the codex on
+# PATH leads to (p_filekey of p_realpath), in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
+# (the key's line, then the answer's) for the sessions' subshells: a Codex updated in place is read again. A Codex that
+# is not there, or whose help cannot be read, can do none of it; such a read is not kept.
+CODEX_CAPS_K=() # the key, then the answer
+codexcaps() {
+  local p k h f d c='' ok=1 a b s=${STATE:+${STATE%/*}/codexcaps}
+  CODEX_CAPS=''; p=$(type -P codex) || return 0
+  k=$(p_filekey "$(p_realpath "$p")") || k=''
+  if [ -n "$k" ]; then
+    [ "${#CODEX_CAPS_K[@]}" = 2 ] && [ "${CODEX_CAPS_K[0]}" = "$k" ] && { CODEX_CAPS=${CODEX_CAPS_K[1]}; return 0; }
+    [ -n "$s" ] && { IFS= read -r a && IFS= read -r b; } 2>/dev/null < "$s" && [ "$a" = "$k" ] \
+      && { CODEX_CAPS=$b; CODEX_CAPS_K=("$k" "$b"); return 0; }
+  fi
+  # Read whole first, as cxready() does: a grep that stops at its first match would end Codex's output early.
+  h=$(timeout 60 codex exec --help 2>/dev/null) || h=''
+  if grep -qE -- '(^|[[:space:]])--ignore-user-config([[:space:],=]|$)' <<<"$h" && grep -qE -- '(^|[[:space:]])--ignore-rules([[:space:],=]|$)' <<<"$h"; then
+    c=isolate; f='' ok=''
+    d=$(mktemp -d) && { f=$(CODEX_HOME=$d timeout 60 codex features list 2>/dev/null) && ok=1; rm -rf "$d"; }
+    c+=$(awk '($1 == "plugins" || $1 == "skill_search") && NF >= 2 && $2 != "removed" && !s[$1]++ { printf " %s", $1 }' <<<"$f")
+  fi
+  CODEX_CAPS=$c
+  [ -n "$k" ] && [ -n "$h" ] && [ -n "$ok" ] || return 0
+  CODEX_CAPS_K=("$k" "$c")
+  [ -z "$s" ] || { printf '%s\n%s\n' "$k" "$c" > "$s.$BASHPID" && mv -f -- "$s.$BASHPID" "$s"; } 2>/dev/null || rm -f -- "$s.$BASHPID"
+}
+# Appends to CODEX_PX what keeps a session apart from the host user's Codex setup: -c notify=[] (no notify hook of the
+# user's runs on a card's turns) on every Codex; and, on a Codex that can (codexcaps()), --ignore-user-config (no
+# $CODEX_HOME/config.toml: its MCP servers, plugins and provider; the login is still read from CODEX_HOME),
+# --ignore-rules (no execpolicy .rules files), --disable plugins and --disable skill_search when it has them, no skill
+# in the model's context (Codex still finds the skills of $HOME/.agents/skills and $CODEX_HOME/skills, and its bundled
+# ones: skills.include_instructions=false keeps their list out, skills.bundled.enabled=false the bundled ones), and, on
+# Codex's own login (no provider in CODEX_PX yet), the provider CODEXLOGIN; then only the project's .codex/config.toml
+# servers are turned off (codexmcpoff project). A Codex that cannot reads the user's config, and each server of both
+# files is turned off (codexmcpoff).
+codexiso() {
+  local c
+  codexcaps; CODEX_PX+=(-c 'notify=[]')
+  [[ " $CODEX_CAPS " == *" isolate "* ]] || { codexmcpoff; return 0; }
+  CODEX_PX+=(--ignore-user-config --ignore-rules)
+  for c in plugins skill_search; do [[ " $CODEX_CAPS " != *" $c "* ]] || CODEX_PX+=(--disable "$c"); done
+  CODEX_PX+=(-c skills.include_instructions=false -c skills.bundled.enabled=false)
+  [[ " ${CODEX_PX[*]} " == *' model_provider='* ]] \
+    || CODEX_PX+=(-c "model_provider=\"$CODEXLOGIN\"" -c "model_providers.$CODEXLOGIN={name = \"OpenAI\", wire_api = \"responses\", requires_openai_auth = true, stream_idle_timeout_ms = $CODEXIDLEMS}")
+  codexmcpoff project
 }
 # A card session loads no MCP server of the Codex config, as a Claude one loads none of the user's (--strict-mcp-config);
 # Serena, when the rule Serena names a review or judge, is turned on after these settings (serenaargs()). Codex reads [mcp_servers.<name>]
@@ -893,10 +968,12 @@ codexargs() {
 # the end of CODEX_PX. Codex reads the project file only in a project it trusts, and it does not start when a -c
 # setting makes a server with no command or url; so a name that only the project file has also gets a stand-in of its
 # own kind before that (command="true", or url="http://127.0.0.1:9" for a server with a url): a server that is turned
-# off and never starts, whether Codex reads that file or not.
-codexmcpoff() {
-  local n k h p
-  h=$(codexmcpnames "${CODEX_HOME:-$HOME/.codex}/config.toml" | sed 's/ .*/ -/'); p=$(codexmcpnames "$PWD/.codex/config.toml")
+# off and never starts, whether Codex reads that file or not. With project, for a Codex that reads no home config
+# (codexiso()), the home file is not read and each project server gets its stand-in.
+codexmcpoff() { # [project]
+  local n k h='' p
+  [ "${1:-}" = project ] || h=$(codexmcpnames "${CODEX_HOME:-$HOME/.codex}/config.toml" | sed 's/ .*/ -/')
+  p=$(codexmcpnames "$PWD/.codex/config.toml")
   while read -r n k; do
     [ "$k" = - ] || CODEX_PX+=(-c "mcp_servers.$n.$k")
     CODEX_PX+=(-c "mcp_servers.$n.enabled=false")
@@ -933,7 +1010,7 @@ codexsb() { # <sandbox mode: read-only or workspace-write>
 # variable named when one is.
 codexpx() { # <base URL> [key variable]
   # shellcheck disable=SC2034 # read by lib/pick.sh, lib/review.sh, lib/session.sh and lib/testaction.sh
-  CODEX_PX=(-c "model_provider=\"$CODEXPROV\"" -c "model_providers.$CODEXPROV={name = \"$CODEXPROV\", base_url = $(jq -rn --arg b "$1" '$b | @json')$([ -z "${2:-}" ] || printf ', env_key = "%s"' "$2"), wire_api = \"responses\"}")
+  CODEX_PX=(-c "model_provider=\"$CODEXPROV\"" -c "model_providers.$CODEXPROV={name = \"$CODEXPROV\", base_url = $(jq -rn --arg b "$1" '$b | @json')$([ -z "${2:-}" ] || printf ', env_key = "%s"' "$2"), wire_api = \"responses\", stream_idle_timeout_ms = $CODEXIDLEMS}")
 }
 # One real call on <cli> (claude or codex), as a check session makes it: in an empty folder, under 120 s, with no
 # project settings, Claude on the account folder in CALL_ACCT (acctrun(); none: the default login), and with none of
@@ -959,7 +1036,7 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
     fi
     CODEX_PX=()
     if [ -n "${3:-}" ]; then { [ -n "$k" ] && [ -n "$v" ] && export "$k=$v"; } || k=''; codexpx "$(jq -r '.baseUrl | strings' <<<"$3")" "$k"; fi
-    codexmcpoff # no MCP server, as a session (codexargs())
+    codexiso # apart from the user's Codex setup, as a session (codexargs())
     exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" ${2:+-m "$2"} - <<<"Reply with the one word OK." 2>&1); rc=$?
   rm -rf "$d"
   if [ "$1" = claude ]; then
@@ -982,10 +1059,12 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
 }
 # Codex's: the top-level model_provider of Codex's config.toml and that provider's base_url and env_key, as
 # "<name>\037<base_url>\037<env_key>"; nothing when the file names no provider. A provider with no base_url is direct.
-# A session the host file's codexProxy routes (proxyroute codex) is given that one instead (codexargs()).
+# A session the host file's codexProxy routes (proxyroute codex) is given that one instead (codexargs()). A Codex that
+# reads no config.toml in a session (codexcaps() isolate) runs on its own login there (codexiso()), so nothing.
 codexproxy() {
   local f=${CODEX_HOME:-$HOME/.codex}/config.toml
   [ "$(proxyroute codex)" != proxy ] || { jq -j --arg n "$CODEXPROV" '"\($n)\u001f\(.baseUrl // "")\u001f\(.keyEnv // "")\n"' <<<"$(codexproxyset)"; return 0; }
+  codexcaps; [[ " $CODEX_CAPS " != *" isolate "* ]] || return 0
   [ -r "$f" ] || return 0
   # Each line as tokens: a quoted string (s), a bare word (b) or one of {}[]=,. ; a key is dotted and quoted or not, a
   # value an inline table (read into its keys, at any depth), an array (skipped) or a scalar.

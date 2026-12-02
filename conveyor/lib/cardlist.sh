@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
-  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY=''
+  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -46,7 +46,7 @@ listcmd() { # <worktree> [report args]
     [ ${#SELOUT[@]} = 0 ] || selx=$(printf '%s\n' "${SELOUT[@]}" | grep -cvxF -f <(printf '%s\n' "${lk[@]}")) || :
     # Past the cap, each linked file .conveyor/test-links.json links to a changed file (testlist.sh linkskept(), KEPTLINKS).
     linkskept "$1"
-    # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619).
+    # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619; readcap()).
     readersin "$1"
     # Each case a link names (`<file>#<case>`, linkcasesin()), its file not on the list run for it alone.
     linkcasesin "$1"
@@ -85,25 +85,25 @@ listcmd() { # <worktree> [report args]
     [ "$f" = 0 ] || { s=their; [ "$f" != 1 ] || s=its; f=${MAPREAD/'<k>'/$f}; f=${f/'<max>'/$mmax}; c+=${f/'<its>'/$s}; }
     if [ -n "$CAPNOTE" ]; then CAPNOTE+=", and $c"; else CAPNOTE="the card ran $c"; fi
   fi
-  CAPLEFT=$(leftout "${ma[@]}" "${ALSOOFF[@]}")
+  CAPLEFT=$(leftout "${ma[@]}" "${ALSOOFF[@]}" "${READOUT[@]}")
   if [ ${#ALSOFILES[@]} != 0 ]; then
     TEST_CASES+=$ALSOCASES; c=${ALSONAMED/'<k>'/${#ALSOFILES[@]}}; c=${c/'<s>'/$([ ${#ALSOFILES[@]} = 1 ] || echo s)}$ALSOCAP
     case $CAPNOTE in '') CAPNOTE="the card ran $c" ;; *.) CAPNOTE+=" It also ran $c." ;; *) CAPNOTE+=", and $c" ;; esac
   fi
+  # What readcap() chose, a sentence of its own; those it left out (READOUT) are in the left above.
+  [ -z "$READCAP" ] || capsentence "$READCAP"
   # The files of the change that most tests read (READSHARED, testlist.sh readersin()): no test file was listed only
   # because its last pass read one, and the note says the release's whole run covers that change (SHAREDREAD).
-  if [ -n "$READSHARED" ]; then
-    c=${SHAREDREAD/'<files>'/$(paste -sd, - <<<"$READSHARED" | sed 's/,/, /g')}
-    case $CAPNOTE in '') CAPNOTE=$c ;; *.) CAPNOTE+=" $c" ;; *) CAPNOTE+=". $c" ;; esac
-  fi
-  # A list the cap cut (capd: how many testcap() left out) keeps its note when the links, the last passes or the
-  # command brought each file back (CAPLEFT 0): bug, a change to foreman.sh alone ran its 9 linked files with no note.
+  [ -z "$READSHARED" ] || capsentence "${SHAREDREAD/'<files>'/$(paste -sd, - <<<"$READSHARED" | sed 's/,/, /g')}"
+  # A list the cap cut (capd: how many testcap() left out; READCAP: readcap() did) keeps its note when the links, the
+  # last passes or the command brought each file back (CAPLEFT 0): bug, a change to foreman.sh alone ran its 9 linked
+  # files with no note, and one whose command named each reader the cap left out lost the note of that cap.
   # A test runner the change touches (TESTRUNNERS) is on no list: notTests says why.
   [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
   # Why each file is on the list (listreasons(): reasons, with rerun:<case> of failsleft()).
   rs={}; [ ${#fs[@]} = 0 ] || rs=$(listreasons "$1") || return 1
-  jq -cn --argjson rs "$rs" --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end + if $n == 0 then {} else {reasons: $rs} end
-    + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} elif $cd > 0 then {why: $c} else {} end
+  jq -cn --argjson rs "$rs" --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg rc "$READCAP" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end + if $n == 0 then {} else {reasons: $rs} end
+    + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} elif $cd > 0 or $rc != "" then {why: $c} else {} end
     + ([$cs | split("\n")[] | select(. != "") | split("\t") | {file: .[0], case: .[1]}] | if . == [] then {} else {cases: ., why: $c} end)
     + ([$rn | split("\n")[] | select(. != "") | {file: ., why: $rf}] | if . == [] then {} else {notTests: .} end)
     + ([$nc | split("\n")[] | select(. != "")] | if . == [] then {} else {noCase: .} end)
@@ -171,7 +171,7 @@ listown() { # <worktree>
       else fs+=("$f"); fi
     done
     linkcasesin "$1"
-    readersin "$1" # each file whose last pass read a file the change touches, whole (testlist.sh, #1619), before the note's counts
+    readersin "$1" # each file whose last pass read a file the change touches, whole, up to test.cardFiles added (testlist.sh, #1619), before the note's counts
     # A map file the cap left out (ma, less ms) that readersin() adds runs: MAPREAD counts it (mran), MAPLEFT does not
     # (listcmd(), leftout(); bug: the note said it did not run), and OWNWHOLE counts no map file (bug: it counted each as a file of the card's own).
     mran=${#ms[@]}
@@ -210,7 +210,7 @@ partkept() { # <worktree>
     !s[$0]++' <(printf '%s\n' "$TEST_CASES") "$1.rerun" > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun" || rm -f "$1.rerun.new"
 }
 # The pack's test.cardFiles, a whole number above 0, else 50: how many test files a cap chooses at most, not how many a card runs (testrun.sh
-# testcap(); alsoin(), below; and 3 times it, testlist.sh selfirst()).
+# testcap(); alsoin(), below; testlist.sh readersin(); and 3 times it, testlist.sh selfirst()).
 cardfiles() {
   local n
   packget test.cardFiles n 2>/dev/null && [[ $n =~ ^[1-9][0-9]*$ ]] || n=50
@@ -222,6 +222,31 @@ leftout() { # <file>...
   local c
   c=$(printf '%s\n' "$@" | grep . | LC_ALL=C sort -u | grep -cvxF -f <(printf '%s\n' "${fs[@]}")) || :
   echo "${c:-0}"
+}
+# capsentence <sentence>: listcmd()'s note (CAPNOTE) with <sentence> added, after a full stop.
+capsentence() { # <sentence>
+  case $CAPNOTE in '') CAPNOTE=$1 ;; *.) CAPNOTE+=" $1" ;; *) CAPNOTE+=". $1" ;; esac
+}
+# readcap <file>...: of the test files testlist.sh readersin() would add to the list (fs, listcmd()'s), each suite
+# runner (runnersout() takes it off and names it in RUNOFF, so it takes no place of the cap) and at most test.cardFiles
+# (cardfiles()) of the rest, those that failed most recently first (testcap()). Bug: a change to
+# conveyor/rules/card-core.md, which each mock-card case file reads, added 36 files. READADD: the files it added;
+# READLINKS: how many of them are linked files (lk); READOUT: those the cap left out, which listcmd() counts in the
+# list's left (leftout()) unless a later step adds one; READCAP: the note's sentence of what the
+# cap chose (READCHOSE), never how many ran or did not run.
+# shellcheck disable=SC2034,SC2154 # READOUT and READCAP are read by listcmd(), and lk is its own
+readcap() { # <file>...
+  local f rs=() CAPFILES=() CAPLEFT CAPNOTE
+  for f in "$@"; do
+    if [ -n "${SUITERUNNERS:-}" ] && grep -qxF -- "${f#./}" <<<"$SUITERUNNERS"; then fs+=("$f"); else rs+=("$f"); fi
+  done
+  [ ${#rs[@]} = 0 ] || CAPMAX=$(cardfiles) CAPFIRST=0 testcap "${rs[@]}"
+  for f in "${CAPFILES[@]}"; do
+    fs+=("$f"); READADD+=("$f"); [ ${#lk[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${lk[@]}")" || READLINKS=$((READLINKS + 1))
+  done
+  [ "${CAPLEFT:-0}" != 0 ] || return 0
+  mapfile -t READOUT < <(printf '%s\n' "${rs[@]}" | grep -vxF -f <(printf '%s\n' "${CAPFILES[@]}"))
+  READCAP=${READCHOSE/'<all>'/${#rs[@]}}; READCAP=${READCAP/'<k>'/${#CAPFILES[@]}}
 }
 # linkcasesin <worktree>: each case testlist.sh changecases() gives runs. Its file, when the list (fs, listcmd()'s)
 # does not hold it, is added with only those cases (TEST_CASES); when the list holds it with only some cases named (the

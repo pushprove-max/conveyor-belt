@@ -11,7 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 
 # Bug it catches: doctor() dropped the return of doctormerge(), so it passed with merge commits off. The test project of
-# t_landmergeoff (landas.test.sh) fails doctor for other reasons, which hides that. Here it is the sample set up with
+# t_landmergeoff (landmerge.test.sh) fails doctor for other reasons, which hides that. Here it is the sample set up with
 # its pin (doctordone), whose doctor passes, so the merge setting alone gives the exit: 1 when it is false, 0 when it
 # is true, and 0 when GitHub gives no answer.
 t_landmergeexit() {

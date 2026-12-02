@@ -97,3 +97,80 @@ t_judgesnapfixes() {
   [ "$(jq -c '[.landed[] | [.issue, .fixes]]' <<<"$out")" = '[[9,1]]' ] \
     || fail "a fix before any review is not counted as a fix round of the landed card: $(jq -c '[.landed[] | [.issue, .fixes, (.rounds | map(.fixed))]]' <<<"$out")"
 }
+
+# Bug: a Claude judge answers in free text, and a line that does not hold the exact `F<n> ACCEPT|DECLINE|OUTSIDE:` form
+# leaves its finding undecided, so it is accepted unread. A claude that takes --json-schema (CONVEYOR_CLAUDESCHEMA=1,
+# claudedyn()) must be given the judge's schema, and its structured_output must become the lines judged() reads: each
+# kind and cost kept, a reason on two lines made one, a decision with no whole-number n dropped (its finding undecided).
+# The result's text here is no decision line, so a judge that reads it in place of structured_output decides nothing.
+t_judgeschema() {
+  judging "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' '[P2] a.txt:2 a second claim. Proof: a.txt:2' '[P2] b.txt:1 an old bug. Proof: b.txt:1' \
+    '[P2] a.txt:2 a fourth claim. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'I judged the findings.' > "$STUB/judge.1"
+  jq -cn '{structured_output: {decisions: [
+    {n: 1, decision: "ACCEPT", effect: "harm", reason: "the word\n is wrong", cost: "none"},
+    {n: 2, decision: "DECLINE", decline_kind: "claim wrong", reason: "the line says otherwise"},
+    {n: 3, decision: "OUTSIDE", effect: "harm", reason: "harm: b.txt is older than the change"},
+    {n: 4.5, decision: "DECLINE", decline_kind: "other", reason: "no such finding"}]}}' > "$STUB/judge-extra"
+  CONVEYOR_CLAUDESCHEMA=1 judgeone 7 "$STUB/review"
+  # The schema the claude was given (its last argument) must allow each decision judged() reads, as the whole answer
+  # {decisions: [<it>]}, and refuse an ACCEPT with no cost, which judged() cannot read. No JSON Schema validator is on
+  # the host: ok() below checks a value against the keywords it lists, from the schema's root down, and fails on a
+  # schema that uses any other keyword (or an additionalProperties that is not false), so no rule goes unchecked.
+  local sch ok x; sch=$(sed -n 's/.* --json-schema //p' "$STUB/judges")
+  ok='def is($t): $t == type or ($t == "integer" and type == "number" and . == floor);
+    def ok($s): . as $v
+      | ($s | keys - ["description", "type", "required", "additionalProperties", "properties", "items", "anyOf", "enum", "minimum", "pattern"]) as $u
+      | if $u != [] or ($s | has("additionalProperties") and .additionalProperties != false) then error("ok() does not check the keywords \($u | tojson) or an additionalProperties that is not false: \($s | tojson)")
+        else ($s.type == null or is($s.type)) and ($s.enum == null or any($s.enum[]; . == $v))
+          and ($s.minimum == null or type != "number" or . >= $s.minimum) and ($s.pattern == null or type != "string" or test($s.pattern))
+          and ($s.anyOf == null or any($s.anyOf[]; . as $a | $v | ok($a))) and (type != "array" or $s.items == null or all(.[]; ok($s.items)))
+          and (type != "object" or (all(($s.required // [])[]; . as $k | $v | has($k))
+            and all(keys[]; . as $k | if $s.properties[$k] != null then $v[$k] | ok($s.properties[$k]) else $s.additionalProperties != false end))) end;'
+  x="[$(jq -c '.structured_output.decisions[:3][]' "$STUB/judge-extra" | paste -sd ,),"'{"n":1,"decision":"ACCEPT","effect":"cleanup","reason":"the name misleads"}]'
+  [ "$(jq -c --argjson x "$x" "$ok"'. as $s | [$x[] | {decisions: [.]} | ok($s)]' <<<"$sch" 2>&1)" = '[true,true,true,false]' ] \
+    || fail "the schema a Claude judge whose claude takes --json-schema was given ($sch) does not allow the three readable decisions of judge-extra and refuse an ACCEPT with no cost: $(cat "$STUB/judges")"
+  # Bug: the check read only decisions.items.anyOf, so a schema whose decisions is a string, which refuses every
+  # judge answer, still passed. ok() must refuse each decision under that schema.
+  [ "$(jq -c --argjson x "$x" "$ok"'(.properties.decisions.type = "string") as $s | [$x[] | {decisions: [.]} | ok($s)]' <<<"$sch" 2>&1)" = '[false,false,false,false]' ] \
+    || fail "ok() allowed a judge decision under the schema given ($sch) with decisions made a string, which refuses every answer: $(jq -c --argjson x "$x" "$ok"'(.properties.decisions.type = "string") as $s | [$x[] | {decisions: [.]} | ok($s)]' <<<"$sch" 2>&1)"
+  [ "$(jf 7 '.judge | [(.accepted | map([.n, .reason, .cost, .effect])), (.declined | map([.n, .reason, .kind])), (.outside | map([.n, .reason, .effect]))] | tojson')" \
+    = '[[[1,"the word is wrong","none","harm"],[4,"the judge gave no line for this finding that could be read",null,null]],[[2,"claim wrong: the line says otherwise","claim wrong"]],[[3,"b.txt is older than the change","harm"]]]' ] \
+    || fail "the judge's structured_output (judge-extra: $(cat "$STUB/judge-extra")) was not read as its decision lines: $(jf 7 '.judge | tojson')"
+}
+
+# Bug: the judge's schema (F<n> decisions) goes to each judgecall() step, so the fast resolver (fix), the self-heals
+# sort (sort) and the hollow-case check (build), which ask for answers of their own, are made to answer in decisions.
+# Only the review's judge and its replay get it. The steps are called in one engine shell, as `conveyor.sh run` loads it.
+t_judgeschemasteps() {
+  setup "[$(issue 7 2026-01-01)]"
+  # stub: one line per call, 1 when it was given --json-schema, else 0; any call answers one result line.
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null; case " $* " in *" --json-schema "*) echo 1 ;; *) echo 0 ;; esac >> "$STUB/calls"
+echo '{"type":"result","is_error":false,"result":"done","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
+EOF
+  chmod +x "$STUB/claude"; mkdir -p "$T/$CASE/cards"
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_CLAUDESCHEMA=1; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+    w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && echo two >> "$w/a.txt" && git -C "$w" add a.txt || exit 1
+    for k in review replay fix sort build; do CALLSTEP=$k CALLSEAT='{"agent":"claude","model":"m","effort":"low"}' judgecall "$w" judge "F1 a finding" > /dev/null || exit 1; done ) \
+    || fail "a judgecall() step failed: $(cat "$STUB/calls" 2>&1)"
+  [ "$(paste -sd ' ' "$STUB/calls")" = '1 1 0 0 0' ] \
+    || fail "the judge steps review, replay, fix, sort and build were not given --json-schema as 1 1 0 0 0: $(paste -sd ' ' "$STUB/calls" 2>&1)"
+}
+
+# Bug: the judge reads only structured_output, so a claude with no --json-schema (one that would refuse the flag) or a
+# result with no structured_output decides nothing. c7's claude lists no --json-schema: it is not given the flag, and
+# its text is read. c8's takes it, but its result holds no structured_output: its text is read.
+t_judgeschematext() {
+  judging "[$(issue 7 2026-01-01), $(issue 8 2026-01-01)]"; printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 ACCEPT: harm: the word is wrong. Cost to every card: none' > "$STUB/judge.1"; cp "$STUB/judge.1" "$STUB/judge.2"
+  CONVEYOR_CLAUDESCHEMA=0 judgeone 7 "$STUB/review"; CONVEYOR_CLAUDESCHEMA=1 judgeone 8 "$STUB/review"
+  [ "$(grep -c -- '--json-schema' "$STUB/judges")" = 1 ] && sed -n 2p "$STUB/judges" | grep -q -- '--json-schema' \
+    || fail "the judge of a claude with no --json-schema (c7) was given it, or one that takes it (c8) was not: $(cat "$STUB/judges")"
+  for n in 7 8; do
+    [ "$(jf "$n" '.judge.accepted | map([.n, .reason, .cost, .effect]) | tojson')" = '[[1,"the word is wrong","none","harm"]]' ] \
+      || fail "c$n: the judge's text answer ($(cat "$STUB/judge.1")) was not read: $(jf "$n" '.judge | tojson')"
+  done
+}

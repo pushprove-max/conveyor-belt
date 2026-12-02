@@ -222,6 +222,18 @@ t_own() {
   ! grep -qE 'did not fit|Read the rest' <<<"$st" && [ "$(grep -c STATEBODY <<<"$st")" = 16 ] && [ "$(grep -c RULESBODY <<<"$st")" = 10 ] \
     && grep -qF "$(head -n 1 "$SRC/owner-rules.md")" <<<"$st" && [ "$n" -le 9000 ] \
     || fail "this repository's own start without --rules-apart ($n bytes) does not hold the owner rules, 10 lines of rules and 16 of state: $(grep -E 'did not fit|Read the rest' <<<"$st" | cut -c1-200)"
+  # Bug it catches (#1983): the start said how to ask the owner, not how to write to them, so a Foreman's last message
+  # could leave out the outcome or the decision asked, and a link built by hand could point at the wrong issue.
+  # Each rule is checked as its whole line (a rule cut short or reworded fails) and its lead phrase as a count of
+  # matches, not of lines (a phrase twice on one line fails).
+  local r p
+  for r in '14. Lead each message to the owner with the outcome.' \
+    "15. A turn's last message stands alone: the outcome, its effect, any decision asked. 14-15 skip a wake's \"Idle\"." \
+    "16. Copy a link (issue, PR, commit) from a command's output, never build it."; do
+    p=${r:4:30}
+    [ "$(grep -cxF -- "$r" <<<"$st")" = 1 ] && [ "$(grep -oF -- "$p" <<<"$st" | wc -l | tr -d ' ')" = 1 ] \
+      || fail "this repository's own start without --rules-apart has the whole rule '$r' $(grep -cxF -- "$r" <<<"$st") times and '$p' $(grep -oF -- "$p" <<<"$st" | wc -l | tr -d ' ') times, not once each"
+  done
 }
 # oldsample <case>: t_old's sample in a new fixture: every kind on, as this repository's pack has them (the largest start
 # a project makes), auto on, 15 open decisions, 10 lines of rules and 16 of state.

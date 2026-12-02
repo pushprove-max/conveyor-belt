@@ -47,6 +47,24 @@ done
 for f in conveyor/README.md .github/ISSUE_TEMPLATE/; do
   [ -e "$SRC/$f" ] && grep -qF "]($f)" "$SRC/CONTRIBUTING.md" || fail "$f is missing, or CONTRIBUTING.md does not link it"
 done
+# Bug (#1982): the core card rules only grew, as no author was told a size ceiling or where a new rule goes. A rule for
+# authors has no behaviour to run (and no test counts the words, by the owner's order), so its text is checked: the
+# ceiling, and the placement order with each file it names there.
+c=$SRC/CONTRIBUTING.md
+grep -qF 'The core file stays at 1,600 words or fewer' "$c" || fail "CONTRIBUTING.md states no ceiling for card-core.md"
+# Each item is checked whole, with its number, so a swap of two items' texts (each rule and its place) fails too.
+mapfile -t got < <(grep -E '^  [0-9]+\. A rule ' "$c")
+exp=("A rule for every card of every project goes in \`conveyor/rules/card-core.md\`."
+  "A rule for every card of one project goes in that project's \`.conveyor/card-rules.md\`."
+  "A rule for the cards of one area goes in that area's rule file"
+  "A rule that a session can find by reading the code or the docs goes in none of these.")
+[ "${#got[@]}" = 4 ] || fail "CONTRIBUTING.md has ${#got[@]} numbered rule places, not 4"
+for i in 0 1 2 3; do
+  [[ ${got[i]-} == "  $((i + 1)). ${exp[i]}"* ]] || fail "CONTRIBUTING.md's rule place $((i + 1)) is not \"${exp[i]}\" (it is: ${got[i]-none})"
+done
+for f in conveyor/rules/card-core.md .conveyor/card-rules.md .conveyor/project.json; do
+  [ -e "$SRC/$f" ] && grep -qF "\`$f\`" "$c" || fail "$f is missing, or CONTRIBUTING.md's placement rule does not name it"
+done
 grep -q 'Contributor Covenant' "$SRC/CODE_OF_CONDUCT.md" || fail "the code of conduct is not the Contributor Covenant"
 # The visuals: the brand, the badges and the diagram are shown (the owner removed the demo video). Bug: a picture
 # dropped from the README.

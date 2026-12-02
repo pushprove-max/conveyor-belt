@@ -425,15 +425,17 @@ stepsusd() {
 # the rate of the day of its line (its time, which a blocked line's step and a judge call take from it). The issue's
 # are from the card records and the retried lines of the issue (this repository's). A total is null when one of its steps
 # has no price or its lines could not be read, and the issue's is null for issue 0, which has no cards beside the card's
-# own: no limit is checked on a null total (usdstop(), below). Both are rounded to the cent.
+# own: no limit is checked on a null total (usdstop(), below). Both are rounded to the cent. SPENTMORE, when set, is
+# one step line of the card not yet in the records (a build session that asked the owner: askowner(), lib/decision.sh),
+# counted in both.
 SPENTSTEPS='[.[] | objects | .time as $t
   | (if .step | IN("seats", "build", "review", "fix", "rebase") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
   | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: $t})]'
 spent() { # <card> <issue>
   local c i='' l
-  c=$(stdb ask card "$1" 2>/dev/null) && c=$(jq -cs "$SPENTSTEPS" <<<"$c" 2>/dev/null | stepsusd) || c=null
+  c=$(stdb ask card "$1" 2>/dev/null) && c=$(jq -cs "$SPENTSTEPS" <<<"$c${SPENTMORE:+$'\n'$SPENTMORE}" 2>/dev/null | stepsusd) || c=null
   if [[ ${2:-0} =~ ^[1-9][0-9]*$ ]]; then
-    l=$({ stdb ask issue cards "$2" && stdb ask issue retried "$2"; } 2>/dev/null) && i=$(jq -cs --arg repo "$REPO" "map(objects | select(.repo == \$repo)) | $SPENTSTEPS" <<<"$l" 2>/dev/null | stepsusd)
+    l=$({ stdb ask issue cards "$2" && stdb ask issue retried "$2"; } 2>/dev/null) && i=$(jq -cs --arg repo "$REPO" "map(objects | select(.repo == \$repo)) | $SPENTSTEPS" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" 2>/dev/null | stepsusd)
   fi
   jq -cn --argjson c "$c" --argjson i "${i:-null}" 'def cent: if . == null then null else (. * 100 | round) / 100 end; {card: ($c | cent), issue: ($i | cent)}'
 }

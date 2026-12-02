@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The fix card of a red main commit or a blocked push: its entry made for a push block (pushred()), its title (REDTITLE,
-# redtitles()) and what stands in for its issue (redissue()). Sourced by lib/mainred.sh, and by commands/heals.sh
+# redtitles()), what stands in for its issue (redissue()) and the run that proves the landing its entry names (blamed()). Sourced by lib/mainred.sh, and by commands/heals.sh
 # (healsred(), lib/heals.sh).
 # A push that failed its check (kind check: pushone(), lib/push.sh) holds every landing back until main moves
 # (checkheld()), as a red main does: main's commit holds a change the check refuses. Its fix card is made as a main-red one
@@ -72,6 +72,29 @@ redissue() { # <card, or main's commit>
 # (cardready(), lib/cardland.sh) reads the policy hash the last one's stop kept, as the owner's yes covers that diff.
 redwas() { # <card>
   [ -n "$1" ] && jq -r --arg c "$1" 'first(.reds[]? | select(.card == $c)) | (.was // [])[] | strings' "$MAINRED" 2>/dev/null
+}
+# The time limit of a run on main (mainprobe(), blamed()): the card's own (testTimeout), never none (issue 420).
+mainlim() { local lim=${TEST_TIMEOUT:-}; [[ $lim =~ ^[1-9][0-9]*$ ]] || { packget tunables.testTimeout lim 2>/dev/null && [[ $lim =~ ^[1-9][0-9]*$ ]]; } || lim=3600; echo "$lim"; }
+# Whether the landing brokeby() names broke <case> (mainred(), issue 2174; verdicts(), for brokeMain): run alone (redrun()) under mainlim(), the case
+# passes on the landing's parent commit, and fails on the landing itself when that is not <main's commit> (where it
+# failed already). Each run is in a worktree of its own of that commit ($CARDS/mainrun/<card>.blame), as bugproof.sh
+# redproof() runs a fix card's cases. Fails when the case fails on the parent (it was broken before: a flake or an
+# older bug), passes on the landing, gives no result, or cannot run (a landing with no parent, a worktree that cannot
+# be made): a guess no run proves names no landing, so none of its files is linked to the test.
+blamed() { # <card> <case> <its file> <its name in the file, or ""> <main's commit> <the landing's commit> <the files that define it>...
+  local mwt=$CARDS/mainrun/$1.blame p cs c want v
+  p=$(git rev-parse -q --verify "$6^1^{commit}" 2>/dev/null) && [ -n "$p" ] \
+    && cs=$(jq -cn --arg n "$2" --arg f "$3" --arg k "$4" '[{name: $n, file: $f, files: $ARGS.positional, case: $k}]' --args "${@:7}") \
+    || { echo "conveyor: main is red: $2: landing ${6:0:12} has no parent commit to run it on, so it is not named" >&2; return 1; }
+  for c in "$p pass" "$6 fail"; do
+    read -r c want <<<"$c"
+    [ "$want" = pass ] || [ "$(git rev-parse -q --verify "$c^{commit}" 2>/dev/null)" != "$(git rev-parse -q --verify "$5^{commit}" 2>/dev/null)" ] || continue
+    v=$({ git worktree remove --force "$mwt"; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
+      && git worktree add -q --detach "$mwt" "$c" && deps "$mwt"; } > /dev/null 2>&1 < /dev/null \
+      && scoped TEST_HARD "$(mainlim)" redrun "$mwt" "$cs" | jq -r '.[0].verdict // ""') || v=''
+    git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null
+    [ "$v" = "$want" ] || { echo "conveyor: main is red: $2: run alone at ${c:0:12}, it did not ${want} (${v:-no result}), so landing ${6:0:12} is not named as its cause" >&2; return 1; }
+  done
 }
 # The titles of the main-red fix cards as their entries are now ({<card>: "Main is red: <cases>"}): the Board shows a
 # case added while the card runs (mainred()), which its picked line's title does not name.

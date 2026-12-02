@@ -17,7 +17,8 @@
 # docs/releases/<version>.md in the release notes style (tools/notes-check.sh): `release` releases the commit with the
 # notes. When the head has no notes, release-prep has a model write a draft of them in that style (relnotes()), from
 # the issues landed and the commits since the newest vX.Y.Z tag (with no tag, an overview from the README and docs), to <state>/release/<version>.md (each line
-# checked against the issues and commits it names, reltrace(); a draft the style check refuses is rewritten once, relfix()) and prints its path. A draft that passes the style check goes to main as a card (relnotescard()), and the run
+# checked against the issues and commits it names, reltrace(); a draft the style check refuses is rewritten once, relfix(); one the tests of
+# docs/releases/<version>.md fail is rewritten up to 2 times, reltested()) and prints its path. A draft that passes the style check goes to main as a card (relnotescard()), and the run
 # waits on it: once the card lands, release-prep starts again by itself and runs the suite (a run while the card is under way waits on it again with no new draft, relnoteskept()); a draft that still breaks the style stops the run, for the owner to edit and commit as docs/releases/<version>.md. It tags and releases nothing. With Land as pr and Merge PR release (lib/push.sh), it runs on
 # the remote's head of the landing branch while that holds a commit the default branch lacks, and `release` checks that
 # head (release-prep's pass is on it) and merges the landing pull request only when every check passed (a refused merge
@@ -95,7 +96,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -108,12 +109,12 @@ RELRULES='- No file, script or function names, no paths, no issue or pull reques
   the Board (for example "Conveyor'"'"'s doctor check"), not by the file that runs it.'
 # The prompt that has the model rewrite a draft the style check refuses (relfix()); the draft and the check's findings
 # are added after it.
-RELFIX='These release notes break the release notes style: the style check refuses the lines it lists below the notes.
-Rewrite those lines so they keep to the style, and keep every other line as it is.
-'"$RELRULES"'
-- A line that ends with its sources in square brackets (for example "[#12]") keeps them as they are: they are not
+RELFIXEND='- A line that ends with its sources in square brackets (for example "[#12]") keeps them as they are: they are not
   part of the style, and they are taken off before anyone reads the notes.
 Answer with the whole notes alone, in Markdown, and nothing else.'
+RELFIX='These release notes break the release notes style: the style check refuses the lines it lists below the notes.
+Rewrite those lines so they keep to the style, and keep every other line as it is.
+'"$RELRULES"$'\n'"$RELFIXEND"
 # The prompt that has the model check a draft's lines against their sources (reltrace()); each line, numbered, and the
 # text of its sources are added after it.
 RELTRACE='Each numbered line below is a line of release notes, given with the issues and commits it names as its sources.
@@ -148,11 +149,13 @@ Answer with the notes alone, in Markdown, and nothing else.'
 # subjects, merges left out, each with its trailing (#N) taken off. An issue gh cannot read is left out, with a
 # warning; its commit's subject is still given. Each issue is given with its number and each subject with its commit's
 # short hash, which the model names after each line (RELNOTES). An answer most of whose lines name no source is asked for once more with its sources (relsources(), lib/relsrc.sh), and
-# the draft is then traced to them (reltrace()) and checked by the style check (relfix()); each answer is kept in <version>.raw.md beside <file> (relraw()). With no last tag (the first release): from <commit>'s README and docs alone (relfirst()), no commit or issue, and no trace.
-# Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is its first line) or the draft cannot be traced.
+# the draft is then traced to them (reltrace()), checked by the style check (relfix()) and by the tests of
+# docs/releases/<version>.md on <commit> (reltested()); each answer is kept in <version>.raw.md beside <file> (relraw()). With no last tag (the first release): from <commit>'s README and docs alone (relfirst()), no commit or issue, and no trace.
+# Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is its first line), the draft cannot be traced, or a test still fails on it (reltested()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
   local subj ns n j iss js='' p nums hs t first
-  if [ -z "$2" ]; then relask "$(relfirst "$1" "$3")" "$4" || return 1; relfix "$4"; relheadsrefuse "$3" "$4" "$1"; return; fi
+  if [ -z "$2" ]; then relask "$(relfirst "$1" "$3")" "$4" || return 1; t=$(relfix "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
+    printf '%s%s' "$t" "$p"; relheadsrefuse "$3" "$4" "$1"; return; fi
   subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
     && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
   nums=$(grep -oE '(\(#[0-9]+\)$|^Closes #[0-9]+)' <<<"$ns" | grep -oE '[0-9]+' | sort -un)
@@ -165,7 +168,8 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
   relask "$p" "$4.raw" || return 1; relraw "$4" "$4.raw" 'the draft'; relsources "$4" "$p"
   first=$(grep -m 1 -v '^[[:space:]]*$' "$4.raw" | cut -c 1-200) # read before reltrace() replaces the raw answer with its kept lines
   t=$(reltrace "$4.raw" "$4" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$t"; return 1; }; jq -e 'length > 0' "${4%.md}.sources.json" > /dev/null || { rm -f "$4.raw"; echo "the model gave no notes: $first"; return 1; }
-  p=$(relfix "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; printf '%s%s' "$t" "$p"; rm -f "$4.raw"; relheadsrefuse "$3" "$4" "$1"
+  p=$(relfix "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; t+=$p
+  p=$(reltested "$1" "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; printf '%s%s' "$t" "$p"; rm -f "$4.raw"; relheadsrefuse "$3" "$4" "$1"
 }
 # The draft <raw> traced to the release's issues (<issues>: those its commits name that gh read, a JSON array of
 # {number, title, body}) and commits (<commit hashes>, one a line) since <last tag>, and written to <file>. Each line
@@ -231,26 +235,21 @@ relask() { # <prompt> <file>
   rm -rf "$d"
 }
 # The notes draft <file> checked by the style check (tools/notes-check.sh). When the check refuses lines, the model
-# rewrites them once (RELFIX, given the draft and the check's findings), and the rewrite is checked again. A draft
-# traced to its sources (reltrace(): given <raw>, its lines with their sources, and the trace's issues, commits and last
-# tag) is rewritten from <raw>, and the rewrite is traced again before it is the draft, so a line the rewrite adds or
-# changes is kept only when its sources support it, and the side file names the rewrite's lines. Prints the trace's
+# rewrites them once (relrewrite(), lib/reltests.sh, with RELFIX, given the draft and the check's findings; a traced
+# draft as relrewrite() says, from <raw>), and the rewrite is checked again. Prints the trace's
 # words on the rewrite, then nothing when the draft passes; else " The draft breaks the release notes style: <the
 # findings>.", and the draft is kept with those findings in a note at its top. Fails, with why on stdout, when the
 # traced rewrite keeps no line with a source (a refusal; the reason is its first line that is not a heading).
 relfix() { # <file> [<raw> <issues> <commit hashes> <last tag>]
-  local f=$1 out rc why first
+  local f=$1 out rc why
   out=$("$HERE/tools/notes-check.sh" "$f"); rc=$?
   [ "$rc" != 0 ] || return 0
   if [ "$rc" = 1 ]; then
-    if [ $# = 1 ]; then
-      why=$(relask "$RELFIX"$'\n\n# The notes\n\n'"$(cat "$f")"$'\n\n# The lines the style check refuses\n\n'"$out" "$f.fix") \
-        && mv "$f.fix" "$f" || echo "conveyor: release-prep: the draft could not be rewritten to the style: $why" >&2
-      rm -f "$f.fix"
-    elif why=$(relask "$RELFIX"$'\n\n# The notes\n\n'"$(cat "$2")"$'\n\n# The lines the style check refuses\n\n'"$out" "$2") \
-      && relraw "$f" "$2" 'the style rewrite' && first=$(grep -m 1 -vE '^[[:space:]]*(#.*)?$' "$2" | cut -c 1-200) && why=$(reltrace "$2" "$f" "$3" "$4" "$5"); then
-      jq -e 'length > 0' "${f%.md}.sources.json" > /dev/null || { echo "the model gave no notes in its style rewrite: $first"; return 1; }; printf '%s' "$why" # no sourced line: a refusal, passed by the style check as it stands
-    else echo "conveyor: release-prep: the draft could not be rewritten to the style: $why" >&2; fi
+    why=$(relrewrite "$RELFIX" 'The lines the style check refuses' "$out" style "$@"); case $? in
+      0) printf '%s' "$why" ;;
+      2) echo "$why"; return 1 ;; # no sourced line: a refusal, passed by the style check as it stands
+      *) echo "conveyor: release-prep: the draft could not be rewritten to the style: $why" >&2 ;;
+    esac
     out=$("$HERE/tools/notes-check.sh" "$f"); rc=$?
     [ "$rc" != 0 ] || return 0
   fi
