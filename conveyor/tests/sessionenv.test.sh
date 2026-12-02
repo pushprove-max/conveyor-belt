@@ -564,3 +564,26 @@ t_fixdeltalost() {
   deltaok "$STUB/brief-resumed" "the resumed try"
   fullok "$STUB/brief" brief "the fresh try after a lost resume"
 }
+
+# Issue 2597. Bug it catches: the start check of a Claude seat (startcheck()) loaded every built-in tool's schema, as it
+# was given no --tools "", or lost its model, its account's folder or its retry through the fallback proxy with it. The
+# stub fails the login on the subscription, as an expired one does, and answers through the proxy.
+t_startchecktools() {
+  setup '[]'; tune '.models.claudeProxy = {baseUrl: "http://192.0.2.1:4141", roles: {builder: "fallback", reviewer: "fallback"}}'
+  export XDG_CONFIG_HOME=$T/$CASE/config; mkdir -p "$XDG_CONFIG_HOME/conveyor" "$T/$CASE/acct2"
+  jq -cn --arg d "$T/$CASE/acct2" '{accounts: [{name: "second", configDir: $d}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY
+  # stub: the shared claude stub logs neither an empty argument nor the route and account folder a call runs on
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null; printf '%s|%s|%s\n' "${ANTHROPIC_BASE_URL:-subscription}" "${CLAUDE_CONFIG_DIR:-none}" "$(printf '%q ' "$@")" >> "$STUB/calls"
+[ -n "${ANTHROPIC_BASE_URL:-}" ] || { echo '{"type":"result","is_error":true,"result":"OAuth session expired and could not be refreshed","num_turns":1}'; exit 1; }
+echo OK
+EOF
+  chmod +x "$STUB/claude"
+  local c='startcheck "{\"seat\": \"builder\", \"cli\": \"claude\", \"model\": \"m\", \"account\": \"second\"}"'
+  fx_in "$c && echo checked"
+  local a="|$T/$CASE/acct2|-p --model m --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence "
+  [ "$(cat "$STUB/calls" 2>/dev/null)" = "subscription$a"$'\n'"http://192.0.2.1:4141$a" ] && grep -qx checked "$T/$CASE/run.out" \
+    || fail "$c on an expired login did not ask with --tools '' on model m and account second, then again through the proxy: $(cat "$STUB/calls" "$T/$CASE/run.out" 2>&1)"
+}

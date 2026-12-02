@@ -8,7 +8,7 @@
 # Each --output-format answers in the shape Claude Code prints, so a call that asks for the wrong one is not read:
 # json, the one result object (with --verbose, every event in one JSON array); stream-json, which fails with no
 # --verbose as Claude Code does, an init event and then the result line; text, the text alone.
-# --version is doctor's requirement check; --help is claudedyn()'s. A call with no tools is no session; any other call is a session: its
+# --version is doctor's requirement check; --help is claudedyn()'s. A call with no tools is no session, but for the one-word check; any other call is a session: its
 # prompt is kept in a file of its own, which its $STUB/build reads as "$STUB/brief" (two sessions at once each read
 # their own), and is copied to $STUB/brief for a case that reads it after the run; its arguments are added to
 # $STUB/sessions, and $STUB/build runs in the worktree.
@@ -24,13 +24,15 @@ answer() { # <the result line>: printed in the shape $fmt asks for (a text answe
     *) printf '%s\n' "$1" ;;
   esac
 }
-case " $* " in *" --tools  "*) cat > /dev/null
+STUB_BRIEF=$STUB/session-brief.$$; cat > "$STUB_BRIEF"
+# The one-word check (startcheck(), routecall()) has no tools too, but runs as a session, so a case sets its login in $STUB/build.
+case " $* " in *" --tools  "*) [ "$(cat "$STUB_BRIEF")" = "Reply with the one word OK." ] || { rm -f "$STUB_BRIEF"
   [ ! -f "$STUB/claude-delay" ] || sleep "$(cat "$STUB/claude-delay")"
   a=$(cat "$STUB/claude-answer" 2>/dev/null || echo OK)
   if [ $fmt = text ]; then printf '%s\n' "$a"
   else answer "$(jq -cn --arg r "$a" '{type: "result", is_error: false, subtype: "success", result: $r, num_turns: 1}')"; fi
-  exit "$(cat "$STUB/claude-rc" 2>/dev/null || echo 0)" ;; esac
-STUB_BRIEF=$STUB/session-brief.$$; cat > "$STUB_BRIEF"; cp "$STUB_BRIEF" "$STUB_BRIEF.last" && mv "$STUB_BRIEF.last" "$STUB/brief"
+  exit "$(cat "$STUB/claude-rc" 2>/dev/null || echo 0)"; } ;; esac
+cp "$STUB_BRIEF" "$STUB_BRIEF.last" && mv "$STUB_BRIEF.last" "$STUB/brief"
 echo "$*" >> "$STUB/sessions"; eval "$(sed 's|\$STUB/brief"|$STUB_BRIEF"|g' "$STUB/build")"
 # A session asked for no stream and no JSON gets text, as Claude Code prints it.
 [ $fmt != text ] || { echo done; exit 0; }

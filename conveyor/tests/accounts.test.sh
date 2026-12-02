@@ -46,3 +46,22 @@ t_accountsnext() {
   [ "$(cat "$STUB/acct")" = "$T/$CASE/acct1" ] || fail "the next card did not take the changed account: $(cat "$STUB/acct")"
   acctnomail
 }
+
+# Issue 2597. Bug it catches: the route check of a Claude seat (routecall(), as doctor and setup make it) loaded every
+# built-in tool's schema, as it was given no --tools "", or lost its stream (--output-format stream-json --verbose)
+# and with it the warning of a route whose every answer reports usage 0.
+t_routecalltools() {
+  setup '[]'
+  # stub: the shared claude stub logs no empty argument; this one streams an answer of usage 0
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null; printf '%q ' "$@" > "$STUB/args"
+echo '{"type":"assistant","message":{"usage":{"input_tokens":0,"output_tokens":0}}}'
+echo '{"type":"result","is_error":false,"result":"OK","num_turns":1}'
+EOF
+  chmod +x "$STUB/claude"
+  fx_in 'routecall claude m 2> "$T/$CASE/err"'
+  [ "$(cat "$STUB/args" 2>/dev/null)" = "-p --model m --tools '' --setting-sources '' --strict-mcp-config --no-session-persistence --output-format stream-json --verbose " ] \
+    && grep -qx works "$T/$CASE/run.out" && grep -q '^warning: claude reports token usage 0 in every answer of its stream' "$T/$CASE/err" \
+    || fail "routecall claude m did not ask with --tools '' on a stream, or gave no usage-0 warning: $(cat "$STUB/args" "$T/$CASE/run.out" "$T/$CASE/err" 2>&1)"
+}

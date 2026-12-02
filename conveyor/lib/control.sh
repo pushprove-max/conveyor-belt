@@ -1130,7 +1130,7 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
       if [ -n "${3:-}" ]; then export ANTHROPIC_BASE_URL; ANTHROPIC_BASE_URL=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$3")
         if [ -z "$v" ]; then :; elif [ "$(jq -r .kind <<<"$3")" = api ]; then export ANTHROPIC_API_KEY="$v"; else export ANTHROPIC_AUTH_TOKEN="$v"; fi
       fi
-      exec timeout --kill-after=10 120 claude -p ${2:+--model "$2"} --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose <<<"Reply with the one word OK." 2>&1
+      exec timeout --kill-after=10 120 claude -p ${2:+--model "$2"} --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose <<<"Reply with the one word OK." 2>&1
     fi
     CODEX_PX=()
     if [ -n "${3:-}" ]; then { [ -n "$k" ] && [ -n "$v" ] && export "$k=$v"; } || k=''; codexpx "$(jq -r '.baseUrl | strings' <<<"$3")" "$k"; fi
