@@ -422,6 +422,9 @@ class Health(unittest.TestCase):
 
 
 class Loaders(unittest.TestCase):
+    # A card record line, with its step and sha to fill.
+    LINE = '{"card":"c1","issue":5,"step":"%s","time":"2026-11-01T06:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"%s","reason":"","repo":"r"}\n'
+
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
@@ -433,7 +436,7 @@ class Loaders(unittest.TestCase):
     def test_healthlines(self):
         """The card records and the retried lines are read from the state database in this process, as health reads
         them; a table with no file is no lines (bug: the builders read the records through jq again)."""
-        line = '{"card":"c1","issue":5,"step":"%s","time":"2026-11-01T06:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"%s","reason":"","repo":"r"}\n'
+        line = self.LINE
         self.put("cards.jsonl", line % ("picked", "") + line % ("landed", "abc"))
         rec, old = snap.healthlines(self.dir)
         self.assertEqual([x["step"] for x in rec], ["picked", "landed"])
@@ -456,7 +459,10 @@ class Loaders(unittest.TestCase):
         or reader left on jq, which this test did not call)."""
         def refuse(*_a, **_k):
             raise AssertionError("a builder started a program")
-        self.put("cards.jsonl", "")
+        # A record in each table, so healthlines() parses one under the guard (bug: a parse path that starts jq only
+        # when it has records passes on an empty table).
+        self.put("cards.jsonl", self.LINE % ("picked", ""))
+        self.put("retried.jsonl", self.LINE % ("blocked", ""))
         self.put("control.json", '{"held": [3]}')
         self.put("host.json", '{"accounts": [{"name": "one"}]}')
         facts = control.options(["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c.*$", "serena=build"], needed=())
@@ -477,6 +483,7 @@ class Loaders(unittest.TestCase):
                      lambda: health.cores(["2"], 6, ""), lambda: health.testslots(1, 4)]
             got = [f() for f in calls]
         self.assertTrue(all(x is not None for x in got), got)
+        self.assertEqual([[x["step"] for x in t] for t in got[0]], [["picked"], ["blocked"]])
 
 
 if __name__ == "__main__":
