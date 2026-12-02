@@ -424,3 +424,16 @@ umbrellaback() { # <issue> [fresh]
   rm -f "$e"
   return "$rc"
 }
+# gh_write()'s GHGATE for umbrellas()' close (lib/slices.sh) of an umbrella with slices plainly shut (CUT, of
+# umbrellas(): their current cards, PLAINSHUT in lib/grow.sh): the card records lock, left in GHGATEFD and held until gh
+# has ended (as idlegate(), lib/push.sh), and each card still has its plain shut line. A `retry <umbrella>`
+# (umbrellaback(), above, under that lock) moves it to the retried records. Bug: a retry that ended after umbrellas()
+# read the records queued the slice again, and the umbrella still closed.
+umbrellagate() {
+  local ok
+  { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD" || { echo "conveyor: the card records lock could not be taken" >&2; return 1; }
+  ok=$(endedrecs && echo && recs) && ok=$(jq -s --arg c "${CUT:-}" --arg shut "$SHUT" --arg own "$OWNSHUT" "$PLAINSHUT"'. as $in | ($c | split(" ") - [""]) as $c
+    | $c != [] and all($c[]; . as $d | any($in[]; .card == $d and plainshut($shut; $own)))' <<<"$ok" 2>/dev/null) || { echo "conveyor: the card records could not be read again before the close" >&2; return 1; }
+  [ "$ok" = true ] && return 0
+  echo "conveyor: a slice card it names as shut (${CUT:-none named}) was given back since this turn read the records, so it waits for that slice again" >&2; return 1
+}

@@ -119,6 +119,33 @@ t_slicesdoneretryrace() {
     || fail "umbrellas() closed or released #7 after retry 7 queued its slice C again (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }
 
+# Review E8 (#2040 follow-up). Bug it catches: umbrellas() read the records, then a `retry 7` (umbrellaback(), under
+# the lock) that ended before GitHub's close queued C again, and the close was still sent with no read again. The case
+# runs the real retry inside the turn's gh_write(), after umbrellas() read the records and before its gate and gh.
+t_slicesdoneretrygate() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  fx_in 'eval "sd_$(declare -f gh_write)"; gh_write() { loop retry 7 > "$STUB/retry.out" 2>&1 || exit 8; sd_gh_write "$@"; }; umbrellas "$(asked)"'
+  grep -qF "conveyor: slice 3 of #7, card $SDC, is given back: it was shut without landing" "$STUB/retry.out" \
+    || fail "retry 7 inside the close of #7 did not give back slice C, shut: $(cat "$STUB/retry.out" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    && grep -qF "#7 is an umbrella whose follow-ups have all landed, are already done on main or were shut, and it could not be closed (conveyor: a slice card it names as shut ($SDC) was given back" "$T/$CASE/run.out" \
+    || fail "umbrellas() closed or released #7, or did not say why not, after retry 7 queued slice C again between its read and the close (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: umbrellagate() let the card records lock go before gh had ended, so a `retry 7` (which takes that
+# lock) could queue C again while gh still sent the close. The gh stub's close (close-cmd) tries the lock without a wait.
+t_slicesdonegatelock() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  printf 'if flock -n %q true; then echo free; else echo held; fi > %q\n' "$ST/cards.jsonl" "$STUB/lock-at-close" > "$STUB/close-cmd"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && [ "$(cat "$STUB/lock-at-close" 2>/dev/null)" = held ] \
+    || fail "umbrellas() did not close #7 with C plainly shut while it held the card records lock over gh's close (exit $RC, lock at the close: $(cat "$STUB/lock-at-close" 2>&1)): $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
 # Review E4 (#2040). Bug it catches: C landed as a commit main does not hold, then `land-branch C` gave the slice the
 # new card L (slicetake(): its entry's card L, C in its was), and L was shut. umbrellas() reads C's landing as not
 # landed and L's plain shut as the slice's end, so it closes #7 and says `retry 7` builds C again; but umbrellaback()
