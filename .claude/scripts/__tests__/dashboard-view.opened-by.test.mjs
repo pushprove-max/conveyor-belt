@@ -67,7 +67,7 @@ test('Rules › Picking: Your issues, Collaborators\' issues (sends start collab
   deliver(w, d);
   const rules = panel(w, 'rules');
   const row = (k) => rules.querySelector(`.rules-row[data-rule="${k}"]`);
-  assert.match(row('start').textContent, /^Your issues start in/);
+  assert.match(row('start').textContent, /^Your new issues start in/);
   assert.match(row('start-collaborator').textContent, /^Collaborators' issues start in/);
   assert.match(row('start-outside').textContent, /^Outside issues.*always starts held/);
   assert.deepEqual(['start-collaborator-queue', 'start-collaborator-held'].map((a) => act(rules, a).getAttribute('aria-pressed')), ['false', 'true']);

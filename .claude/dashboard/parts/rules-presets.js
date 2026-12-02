@@ -45,34 +45,36 @@
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
     'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'healsdays', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
-  // Each rule: its key, name, what it does, its group in the editor (a key of SETS, panels/rules.js), and its choices ([value, words]: the Rules tab's,
-  // with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
+  // Each rule: its key, name, what it does (null for a rule whose Rules row has them in ROWCOPY, panels/rules.js, filled from there when
+  // rules.js asks for the part), its group in the editor (a key of SETS, panels/rules.js), and its choices ([value, words], or
+  // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels) or kinds
   // (kinds) have a control of their own, and Combined run is due a UTC time of day too, as on the Rules tab.
   const RULES = [
     ['cap', 'Cards at once', 'The most cards on the belt at one time.', 'belt', { step: [1, 100], from: 6, off: 'Off' }],
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
     ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'testing', { step: [1, 999], from: 2 }],
-    ['suiteMode', 'Release suite mode', 'One by one or in parallel.', 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
-    ['teststep', 'Test step', "The step that runs a card's test files before it lands.", 'testing', [['on', 'On'], ['solo', 'Off with 1 card']]],
+    ['suiteMode', null, null, 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
+    ['teststep', null, null, 'testing', [['solo', 'On', 'Off with 1 card'], ['on', 'Off', 'On']]],
     ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON],
-    ['teststeponly', 'Only the Test step runs tests', 'A build or fix session runs no test command.', 'testing', ON],
-    ['testskip', 'Skip the Test step', "A card's Test step runs no tests.", 'testing', ON],
+    ['teststeponly', null, null, 'testing', ON],
+    // The record keeps rules.testskip (true skips the step), shown the other way round, as on the Rules tab.
+    ['testskip', 'Run the Test step', "A card's Test step runs the tests of its change.", 'testing', [[false, 'On', 'Off'], [true, 'Off', 'On']]],
     ['P0', 'Build P0 issues', 'P0 issues are picked.', 'queue', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'queue', ON],
     ['P2', 'Build P2 issues', 'P2 issues are picked.', 'queue', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'queue', ON],
     ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'queue', ON],
-    ['start', 'Your issues start in', 'Queue or Held.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
+    ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]],
     ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['pick', 'Settings by card group',"The judge picks each card's group and builder.", 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
+    ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
-    ['push', 'Push on landing', 'The loop pushes each landing.', 'landing', ON],
+    ['push', 'Auto-push landed cards', 'The loop pushes each landing.', 'landing', ON],
     ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
-    ['prMerge', 'Merge PR', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
+    ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
     ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
-    ['pushbatch', 'Push after a combined test run', 'Landings wait and are pushed together.', 'landing', ON],
+    ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON],
     ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
     ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'landing', [['linked', 'Linked'], ['all', 'All']]],
     ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
@@ -507,7 +509,7 @@
   function editChoices(k, name, kind, cur, inP, put) {
     const h = S.ctx.h, all = typeof cur === 'number' && !kind.some(([v]) => same(v, cur)) ? kind.concat([[cur, fmt(k, cur)]]) : kind;
     const sorted = all.slice().sort((a, b) => (a[0] === null ? -1 : b[0] === null ? 1 : typeof a[0] === 'number' && typeof b[0] === 'number' ? a[0] - b[0] : 0));
-    const out = [seg(name, ...sorted.map(([v, w]) => choice(w, `preset-set-${k}-${w}`, `${name}: ${w}`, inP && same(cur, v), () => put(v))))];
+    const out = [seg(name, ...sorted.map(([v, w, was = w]) => choice(w, `preset-set-${k}-${was}`, `${name}: ${w}`, inP && same(cur, v), () => put(v))))];
     if (k !== 'pushbatchwhen') return out;
     const t = h('input', 'field'), l = h('label', 'rules-suite-field');
     t.type = 'time'; t.value = typeof cur === 'string' ? cur : ''; t.dataset.act = 'preset-set-pushbatchwhen-at'; t.setAttribute('aria-label', `${name}: at a UTC time of day`);
@@ -663,6 +665,7 @@
 
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER } = shared);
+    [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
     return { presetMarks, presetsPanel };
   });
 })();

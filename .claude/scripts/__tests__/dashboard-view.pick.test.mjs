@@ -211,8 +211,9 @@ test('Rules: Pick settings keeps the focus in the row after Remove, the last Add
   assert.equal(w.document.activeElement.getAttribute('aria-pressed'), 'true', 'Save gone off: the focus goes to the setting\'s switch');
 });
 
-// Bugs this guards (#1358): the seats showed with the setting Off; the description lost its first word ("code puts").
-test('Rules: Pick settings hides the seats with the setting Off and its text starts with Conveyor', () => {
+// Bugs this guards (#1358): the seats showed with the setting Off; the description lost its first word. (#2536): the
+// description is the plain one that names the Judge's choice.
+test('Rules: Auto-pick models by card group hides the seats with the setting Off and its text starts with Let the Judge', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, picked(LISTS));
   assert.ok(seatOf(w, 'builder'), 'On shows the seats');
@@ -220,7 +221,7 @@ test('Rules: Pick settings hides the seats with the setting Off and its text sta
   d.panels.rules.data.control.rules.pick = 'off';
   next(w, d);
   assert.equal(seatOf(w, 'builder'), null, 'Off shows no seat');
-  assert.match(ruled(w).querySelector('[data-rule="pick"] .rules-what').textContent, /^Conveyor puts each card in a group/);
+  assert.match(ruled(w).querySelector('[data-rule="pick"] .rules-what').textContent, /^Let the Judge choose Builder, Reviewer and Judge models for each card group/);
   next(w, picked(LISTS));
   assert.ok(seatOf(w, 'builder'), 'On shows them again');
 });
@@ -291,7 +292,7 @@ test("Board: a card shows the seats it runs on, a row each, and the Judge's reas
   const shadow = card('landed', 10);
   assert.deepEqual(Array.from(shadow.querySelectorAll('.board-seat'), (r) => parts(r)[2]), ["project's", "project's", "project's"], 'a Shadow pick is not the seats the card runs on');
   const lines = (el, k) => Array.from(el.querySelectorAll(`.board-seat[data-seat="${k}"] .why-block .why-line`), (l) => l.textContent);
-  assert.deepEqual(lines(shadow, 'builder'), ['The Judge chose claude-opus-5-5 · high; the card does not run on it, as the rule Settings by card group is in Shadow.', 'A wide change.'],
+  assert.deepEqual(lines(shadow, 'builder'), ['The Judge chose claude-opus-5-5 · high; the card does not run on it, as the rule Auto-pick models by card group is in Shadow.', 'A wide change.'],
     "a Shadow card keeps the Judge's reason, and says the card does not run on its seat");
   assert.deepEqual(lines(shadow, 'judge').slice(-1), ['Clamped: low is not one of the efforts the judge may take on claude-sonnet-5-5 (medium, high): claude-sonnet-5-5 at medium']);
   const trial = card('landed', 11);

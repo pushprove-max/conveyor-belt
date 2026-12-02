@@ -29,7 +29,7 @@ test('Rules: one row a rule on the left, what the snapshot says they produce on 
     'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
     'healsdays', 'docsweeps', 'harmbatch']);
   assert.deepEqual(['start-queue', 'start-held'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'Your issues start in: Queue, the default');
-  assert.match(ruled(w).querySelector('[data-rule="start"]').textContent, /Your issues start in/);
+  assert.match(ruled(w).querySelector('[data-rule="start"]').textContent, /Your new issues start in/);
   for (const r of ruled(w).querySelectorAll('.rules-row')) assert.ok(r.querySelector('.rules-what').textContent, `${r.dataset.rule} says what it does`);
   const tog = (k) => act(rulesP(w), `rule-${k}`).getAttribute('aria-pressed');
   assert.deepEqual(['P0', 'P1', 'P2', 'followups'].map(tog), ['true', 'true', 'true', 'true']);

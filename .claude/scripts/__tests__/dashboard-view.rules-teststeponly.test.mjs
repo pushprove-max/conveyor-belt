@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rule "Only the Test step runs tests": the control record's rules.teststeponly, sent as
+// The Rules tab's rule "Run tests in the Test step only": the control record's rules.teststeponly, sent as
 // `control rules teststeponly=<on|off>`. Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,13 +20,13 @@ const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).m
 // Bug this guards: the Board had no switch for the rule, so the owner could not keep a card's sessions from running
 // tests; the row was outside the Testing & checks group beside the other test rules; the rule showed On while the record
 // (and the engine's default) had it off; a choice sent the wrong word, or Undo did not put the earlier setting back.
-test('Rules: Only the Test step runs tests is in Testing & checks beside the other test rule, Off by default, and a choice sends it', async () => {
+test('Rules: Run tests in the Test step only is in Testing & checks beside the other test rule, Off by default, and a choice sends it', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.teststeponly;
   assert.equal(dflt, false, 'the rule starts off');
   const w = boot({ tab: 'rules' });
   deliver(w, data(dflt));
   assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="teststep"] + [data-rule="teststeponly"]'), 'the row is in Testing & checks, right after Test step');
-  assert.match(row(w).textContent, /Only the Test step runs tests/);
+  assert.match(row(w).textContent, /Run tests in the Test step only/);
   assert.equal(act(rulesP(w), 'teststeponly-off').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'teststeponly-on').click()), [{ action: 'rules', args: ['teststeponly=on'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'rules', args: ['teststeponly=off'], repo: 'sample' }], 'Undo puts Off back');
@@ -38,7 +38,7 @@ test('Rules: Only the Test step runs tests is in Testing & checks beside the oth
 });
 
 // Bug this guards: a record from an engine before the rule was sent a rule its engine refuses.
-test('Rules: Only the Test step runs tests, unknown to the record, is not sent', () => {
+test('Rules: Run tests in the Test step only, unknown to the record, is not sent', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data(undefined));
   assert.match(row(w).textContent, /needs a newer Conveyor/);

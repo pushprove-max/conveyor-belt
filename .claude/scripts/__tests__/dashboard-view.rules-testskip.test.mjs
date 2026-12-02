@@ -42,6 +42,9 @@ test('Rules: the Run the Test step row is in Testing & checks before Test step, 
   assert.equal(act(rulesP(w), 'testskip-step-off').getAttribute('aria-pressed'), 'false');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-step-on').click()), [], 'the setting in force is not sent again');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'testskip-step-off').click()), [{ action: 'rules', args: ['testskip=on'], repo: 'sample' }], 'Off sends testskip=on');
+  // Bug this guards: Last change here said the rule's stored word, "Run the Test step on", after a click on Off.
+  const said = rulesP(w).querySelector('.rules-last-what').textContent;
+  assert.ok(said.includes('Run the Test step off') && !said.includes('Run the Test step on'), `the line names the switch as the row shows it: ${said}`);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'rules', args: ['testskip=off'], repo: 'sample' }], 'Undo puts On back');
   next(w, data(true, false));
   assert.equal(act(rulesP(w), 'testskip-step-off').getAttribute('aria-pressed'), 'true', 'testskip on shows Off');

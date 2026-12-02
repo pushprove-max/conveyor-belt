@@ -5,7 +5,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let KIND, MODEL, KINDS_MAX, STANDING, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+  let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
     fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, presetMarks, rulesSerena, rulesPushBatch, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, rulesLanes, capSend;
@@ -367,15 +367,15 @@
     el.append(row('judge-always', 'Findings the Judge always accepts','Finding kinds the Judge accepts every time.', always, kindForm));
   }
   function rulesAccounts(el, c) {
-    // Account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
+    // Card account: the Claude account of the host's accounts this project's cards use, and one for its reviews when the
     // reviewer is Claude. A change reaches the cards started after it; a card in flight keeps its own.
-    el.append(row('account', 'Account', 'cards started after a change', accountCtl('Account', 'account', c.account, "the build machine's own login")));
-    el.append(row('review-account', 'Review account', 'Used only by Claude reviewers.', accountCtl('Review account', 'review-account', c.reviewAccount, 'the Account')));
+    el.append(row('account', 'Card account', 'Claude login for new cards. Running cards keep their current login.', accountCtl('Card account', 'account', c.account, "the build machine's own login")));
+    el.append(row('review-account', 'Review account', 'Separate Claude login for reviews. Used only when the Reviewer runs on Claude.', accountCtl('Review account', 'review-account', c.reviewAccount, 'the Card account')));
 
-    // Your issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
+    // Your new issues start in, Collaborators' issues start in and Outside issues (rules-moves.js).
     rulesStart(el, c);
   }
-  // Wait for the issues it depends on, Push on landing and Approve visible changes: the words under each name say what
+  // Wait for the issues it depends on, Auto-push landed cards and Approve visible changes: the words under each name say what
   // it does, whichever choice is set; what Off means shows beside the switch only while Off is set. An engine that
   // does not know one (its record has no depGuard, rules.push or rules.visible) is sent neither choice.
   const offLine = (on, text) => (on ? null : S.ctx.h('span', 'board-from rules-off', `off: ${text}`));
@@ -390,14 +390,14 @@
     el.append(row('dep-guard', 'Wait for the issues it depends on', 'an issue waits while one it depends on is open',
       seg('Wait for the issues it depends on', gOn, gOff), knows ? offLine(guardOn, 'Conveyor can build a waiting issue all the same') : newer(knows)));
 
-    // Push on landing: On pushes each card once it lands; Off (the default, control-defaults.json) lands only, and what landed waits for
+    // Auto-push landed cards: On pushes each card once it lands; Off (the default, control-defaults.json) lands only, and what landed waits for
     // Push landed on the Board.
     const pushOn = r.push !== false, pushKnown = typeof r.push === 'boolean';
-    const pOn = choice('On', 'push-on', 'Push on landing: on', pushOn, () => { if (!pushOn) send('rules', ['push=on'], null, ['rules', ['push=off']]); });
-    const pOff = choice('Off', 'push-off', 'Push on landing: off', !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
+    const pOn = choice('On', 'push-on', 'Auto-push landed cards: on', pushOn, () => { if (!pushOn) send('rules', ['push=on'], null, ['rules', ['push=off']]); });
+    const pOff = choice('Off', 'push-off', 'Auto-push landed cards: off', !pushOn, () => { if (pushOn) send('rules', ['push=off'], null, ['rules', ['push=on']]); });
     pOn.disabled = pOff.disabled = !pushKnown;
-    el.append(row('push', 'Push on landing', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Push after a combined test run is On',
-      seg('Push on landing', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
+    el.append(row('push', 'Auto-push landed cards', 'Conveyor pushes each card when it lands, or the cards together after their combined test run when Batch pushes after combined tests is On',
+      seg('Auto-push landed cards', pOn, pOff), pushKnown ? offLine(pushOn, 'land only: cards land on main, and Push landed on the Overview tab pushes them') : newer(pushKnown)));
   }
   function rulesLand(el, c) {
     const h = S.ctx.h;
@@ -409,26 +409,26 @@
     lMain.disabled = lPr.disabled = !landK;
     el.append(row('land-as', 'Send landed cards to', 'where the push sends the cards that landed',
       seg('Send landed cards to', lMain, lPr), landK ? (land === 'pr' ? h('span', 'board-from', 'one pull request from conveyor/landing collects the cards; merge it to close their issues') : null) : newer(landK)));
-    // Merge PR: who merges that pull request. Button (the default): only you, with Merge the pull request on the Overview tab; Release:
+    // Merge pull request: who merges that pull request. Button (the default): only you, with Merge the pull request on the Overview tab; Release:
     // the release merges it before it tags; Idle: Conveyor merges it when nothing is on the belt and nothing can be
     // picked, once the test files linked to its cards succeed. The record's value, else the pack's (prNow).
     const pm = prNow(c), pmK = prKnown();
     const pms = [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle']].map(([v, t]) =>
-      choice(t, `pr-merge-${v}`, `Merge PR: ${PRMERGE[v]}`, pm === v, () => { if (pm !== v) send('pr-merge', [v], null, ['pr-merge', [pm]]); }));
+      choice(t, `pr-merge-${v}`, `Merge pull request: ${PRMERGE[v]}`, pm === v, () => { if (pm !== v) send('pr-merge', [v], null, ['pr-merge', [pm]]); }));
     pms.forEach((b) => { b.disabled = !pmK; });
-    el.append(row('pr-merge', 'Merge PR', 'who merges the pull request of Send landed cards to',
-      seg('Merge PR', ...pms), pmK ? h('span', 'board-from', `merged ${PRMERGE[pm]}`) : newer(pmK)));
+    el.append(row('pr-merge', 'Merge pull request', 'who merges the pull request of Send landed cards to',
+      seg('Merge pull request', ...pms), pmK ? h('span', 'board-from', `merged ${PRMERGE[pm]}`) : newer(pmK)));
   }
   function rulesCheck(el, c, r) {
     // Test before a push: On (the default of a new pack) runs the test files linked to the landings since the last
-    // push before each push, and a file that fails holds it; Off pushes with no test first, but not while Push after a combined test run is On,
+    // push before each push, and a file that fails holds it; Off pushes with no test first, but not while Batch pushes after combined tests is On,
     // whose run still comes first (and the line says so). The pack's push.check sets it until a change here, which the control record keeps over the pack.
     const checkOn = pushCheckOn(c), checkKnown = typeof S.d.pushCheck === 'boolean';
     const cOn = choice('On', 'push-check-on', 'Test before a push: on', checkOn, () => { if (!checkOn) send('push-check', ['on']); });
     const cOff = choice('Off', 'push-check-off', 'Test before a push: off', !checkOn, () => { if (checkOn) send('push-check', ['off']); });
     cOn.disabled = cOff.disabled = !checkKnown;
     el.append(row('push-check', 'Test before a push', 'the test files linked to the landings run before each push, and one that fails holds the push',
-      seg('Test before a push', cOn, cOff), checkKnown ? offLine(checkOn, r.pushbatch === true ? 'Push after a combined test run is On, so its tests still run before each push' : 'a push runs no test first') : newer(checkKnown)));
+      seg('Test before a push', cOn, cOff), checkKnown ? offLine(checkOn, r.pushbatch === true ? 'Batch pushes after combined tests is On, so its tests still run before each push' : 'a push runs no test first') : newer(checkKnown)));
     // Approve visible changes: On stops a card whose change customers or staff will see until its
     // issue, or a parent issue it inherits the yes from (follow-ups and split slices), has a `Visible change approved:` line; Off (the default) lets it land without one, and says so beside the switch, so a
     // landed visible change is not read as approved.
@@ -503,13 +503,13 @@
   }
   function rulesPick(el, d, r) {
     const h = S.ctx.h;
-    // Settings by card group (the pack's pick): Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
+    // Auto-pick models by card group (the pack's pick): Shadow records each card's group, the builder the rule chooses and the Judge's seats, and builds
     // on the builder as before; On builds and reviews the card on the Judge's seats, and lets a card of an eligible
     // group build on the group's challenger as a trial (lib/modelpick.sh); Off (the default) records none. An engine
     // whose record has no rules.pick is sent none of them.
     const pickAt = ['off', 'shadow', 'on'].includes(r.pick) ? r.pick : null;
     const pickTo = (v, label) => {
-      const b = choice(label, `pick-${v}`, `Settings by card group:${label.toLowerCase()}`, pickAt === v, () => { if (pickAt !== v) send('rules', [`pick=${v}`], null, ['rules', [`pick=${pickAt}`]]); });
+      const b = choice(label, `pick-${v}`, `${ROWCOPY.pick[0]}: ${label.toLowerCase()}`, pickAt === v, () => { if (pickAt !== v) send('rules', [`pick=${v}`], null, ['rules', [`pick=${pickAt}`]]); });
       b.disabled = pickAt === null;
       return b;
     };
@@ -518,8 +518,8 @@
     // no bound on that side. A snapshot with no packPick shows none.
     const lists = pickShown(), ms = d.modelSettings && typeof d.modelSettings === 'object' ? d.modelSettings : {};
     const effs = d.packPick && typeof d.packPick === 'object' && d.packPick.efforts && typeof d.packPick.efforts === 'object' ? d.packPick.efforts : {};
-    el.append(row('pick', 'Settings by card group', 'Conveyor puts each card in a group before its build, and the Judge chooses its builder, reviewer and judge from the models you let it give each seat, each in its effort range; a seat you set for a card always wins',
-      seg('Settings by card group', pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
+    el.append(row('pick', ...ROWCOPY.pick,
+      seg(ROWCOPY.pick[0], pickTo('off', 'Off'), pickTo('shadow', 'Shadow'), pickTo('on', 'On')),
       pickAt === null ? newer(false) : pickAt === 'off' ? offLine(false, 'no pick is recorded')
         : h('span', 'board-from rules-off', pickAt === 'shadow' ? 'shadow: the pick is recorded, and the card builds on its builder as before'
           : 'on: the card builds and is reviewed on the Judge\'s seats. A card of an eligible group can build on the group\'s challenger as a trial, one trial card at a time, and is reviewed on the project\'s reviewer and judge. A seat you set for a card always wins'),
@@ -538,7 +538,7 @@
     }));
     return models;
   }
-  // The three seats of Settings by card group side by side, with the one Save and Cancel under them. lists: the pack's pick
+  // The three seats of Auto-pick models by card group side by side, with the one Save and Cancel under them. lists: the pack's pick
   // lists as shown. Unsaved changes stay in S.pickDraft over a redraw, and mark the box data-draft (the setup keeps no
   // row as shown with one: onbConfirm). Save sends only the seats that changed (`pick models`; clear when none is listed).
   function pickSeats(lists, ms, effs) {
@@ -548,7 +548,7 @@
     const save = button('Save', 'btn-primary', 'pick-save', 'Save the models the pick may give each seat', () => {
       // One batch for the seats that changed, each undone by its saved list; a refused seat keeps its draft.
       const mine = picks.filter((P) => P.changed());
-      run(mine.map((P) => ['pick-models', P.words(P.cur, true)]), `Settings by card group:${mine.map((P) => P.k).join(', ')}`,
+      run(mine.map((P) => ['pick-models', P.words(P.cur, true)]), `Auto-pick models by card group: ${mine.map((P) => P.k).join(', ')}`,
         () => mine.forEach((P) => S.pickDraft.delete(P.dk)), mine.map((P) => ['pick-models', P.words(P.saved, false)]));
     });
     const cancel = button('Cancel', 'btn-quiet', 'pick-cancel', 'Put the models the pick may give each seat back as saved',
@@ -561,7 +561,7 @@
   }
   // A list as one string, to tell whether a seat's list changed (the order of the models does not count).
   const pickKey = (o) => JSON.stringify(Object.keys(o).sort().map((id) => [id, (o[id] && o[id].min) || '', (o[id] && o[id].max) || '']));
-  // Seat k's box in Settings by card group:its head, a table of the models the pick may give it, and an Add a model menu.
+  // Seat k's box in Auto-pick models by card group: its head, a table of the models the pick may give it, and an Add a model menu.
   // sync() tells the row a list changed. Returns the box (el), the list as picked (cur) and saved, its words, changed().
   function pickSeat(k, lists, ms, effs, sync) {
     const h = S.ctx.h, name = k[0].toUpperCase() + k.slice(1), one = h('div', 'rules-pick-seat'), saved = lists && lists[k] && typeof lists[k] === 'object' ? lists[k] : {};
@@ -725,7 +725,7 @@
     return el;
   }
   window.DASH_APP.part('rules-rows', function (shared) {
-    ({ KIND, MODEL, KINDS_MAX, STANDING, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
+    ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,

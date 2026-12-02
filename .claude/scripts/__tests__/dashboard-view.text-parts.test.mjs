@@ -24,10 +24,10 @@ test("Health: a long 'Next:' text draws one list item a sentence, with its Next:
   const w = boot({ list: ['health'] });
   deliver(w, data);
   const next = dd(w, 'Last push').querySelector('.check-next');
-  const said = "Next: Conveyor's fix card c20261115T115900-sample-0 is at build. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Push on landing is on. If it is off, use Push now.";
+  const said = "Next: Conveyor's fix card c20261115T115900-sample-0 is at build. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Auto-push landed cards is on. If it is off, use Push now.";
   assert.equal(next.querySelector(':scope > .board-label').textContent, 'Next:', `the label of ${said}`);
   assert.deepEqual(items(next), ["Conveyor's fix card c20261115T115900-sample-0 is at build. ", 'The push waits until a fix lands on main. ',
-    'When that card lands, Conveyor pushes if Push on landing is on. ', 'If it is off, use Push now.'], `one item a sentence of ${said}`);
+    'When that card lands, Conveyor pushes if Auto-push landed cards is on. ', 'If it is off, use Push now.'], `one item a sentence of ${said}`);
   assert.equal(next.textContent, said, 'the words are kept as written');
   const one = dd(w, 'Records set aside').querySelector('.check-next');
   assert.ok(one.textContent.length >= 150 && !one.querySelector('ul'), `one sentence stays a line: ${one.textContent}`);

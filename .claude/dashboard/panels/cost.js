@@ -233,7 +233,7 @@ window.DASH_APP.panel({
           li.dataset.flagged = x.card; li.dataset.key = `flagged:${x.repo}|${x.card}`;
           ul.append(li);
         });
-        out.push(h('h3', 'group-title', 'Settings by card group: trials'), ul);
+        out.push(h('h3', 'group-title', 'Auto-pick models by card group: trials'), ul);
       }
       if (Array.isArray(c.replays)) c.replays.forEach((r) => { if (r && typeof r.repo === 'string') out.push(replayBox(r, ctx)); });
     } else out.push(ctx.unread(`The Board could not read the card costs, so it shows none. ${ctx.retry}`, d.cardsError), ctx.restartButton());

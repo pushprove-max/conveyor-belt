@@ -306,7 +306,7 @@ window.DASH_APP.panel({
     // already retried, has no buttons: what happens next is said under the failure.
     const blockedRow = (c, li, head, meta, n, again) => {
       const { lead, rest } = ctx.failureShort(c), acts = !c.push && !again;
-      const does = h('p', 'hint retry-does', c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.`
+      const does = h('p', 'hint retry-does', c.push && c.check ? `Land a fix for ${c.check} on main. It does not retry until main moves. Then Conveyor pushes again by itself if Auto-push landed cards is on. If it is off, use Push now.`
         : c.push ? 'Conveyor pushes again by itself when the cause has a fix. You do not need to retry.'
           : again ? `${n} is back in the queue. A new card builds it in its turn.` : `Retry puts ${n} back in the queue, and a new card builds it in its turn.`);
       // The Foreman's note and its age, above why the card failed: "Foreman: <note>", or "Waits for your answer: <note>".

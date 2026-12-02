@@ -276,7 +276,7 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
   add.value = add.options[1].value; add.dispatchEvent(new w.Event('change', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-pick').click()), [], 'onboard-keep-pick with a model added sends nothing');
   assert.equal(rowOf(w, 'pick').dataset.set, 'false', 'onboard-keep-pick with a model added does not set Pick settings');
-  assert.match(note(), /Settings by card group: save or cancel the change on screen first/);
+  assert.match(note(), /Auto-pick models by card group: save or cancel the change on screen first/);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with a model added sends nothing');
   assert.equal(step(w), '2. Models & AI', 'onboard-next with a model added stays on the step');
   act(box(w), 'pick-cancel').click();

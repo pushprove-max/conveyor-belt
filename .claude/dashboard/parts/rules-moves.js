@@ -5,7 +5,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let AREA, STANDING, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
+  let AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
     PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw;
 
   // ---- the issues an action here moved (Queue, Hold, a label removed, and their Undo) ----
@@ -65,12 +65,15 @@
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
-  const accountWords = (a, action) => `${action === 'account' ? 'account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Automatic docs sweeps', harmbatch: 'Harm batches', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit' };
+  const accountWords = (a, action) => `${action === 'account' ? 'card account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Auto-push landed cards', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Run tests in the Test step only', testskip: 'Run the Test step', teststep: 'Skip Test step at 1 card at once', pushbatch: 'Batch pushes after combined tests', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Auto-pick models by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Auto-file docs sweeps', harmbatch: 'Auto-file harm batches', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit' };
   // The five switches of Skip GitHub issues for (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
-  // When the run of Push after a combined test run starts (rules.pushbatchwhen), and which tests it runs (rules.pushbatchtests).
+  // The rules whose name says the other way round of their value: Run the Test step is On while testskip is off, and
+  // Skip Test step at 1 card at once is On while teststep is solo. Their words name the switch as the Rules tab shows it.
+  const FLIP = { testskip: { on: 'off', off: 'on' }, teststep: { solo: 'on', on: 'off' } };
+  // When the run of Batch pushes after combined tests starts (rules.pushbatchwhen), and which tests it runs (rules.pushbatchtests).
   const BATCH_WORDS = {
     pushbatchwhen: (o) => `combined test run ${/^\d+$/.test(o) ? `after ${o} landings` : `at ${o} UTC`}`,
     pushbatchtests: (o) => `combined test run on ${o === 'all' ? 'every test file' : 'the linked test files'}`,
@@ -79,7 +82,7 @@
   const serenaWords = (o) => (o === 'off' ? 'Serena off' : `Serena in ${o.split(',').join(', ')} sessions`);
   const WORDS = {
     rules: (a) => a.map((x) => { const [k, o] = x.split('='); return isArea(k) ? `${o === 'off' ? 'never build' : 'build'} ${k}`
-      : k === 'serena' ? serenaWords(o) : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no GitHub issue ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${o}`; }).join(', '),
+      : k === 'serena' ? serenaWords(o) : own(BATCH_WORDS, k) ? BATCH_WORDS[k](o) : own(NOISSUE_WORDS, k) ? `${NOISSUE_WORDS[k]} with no GitHub issue ${o === 'off' ? 'on' : 'off'}` : `${own(RULE_WORDS, k) ? RULE_WORDS[k] : k} ${own(FLIP, k) && own(FLIP[k], o) ? FLIP[k][o] : o}`; }).join(', '),
     cap: (a) => (a[0] === 'off' ? 'at once: the default' : `at once ${a[0]}`),
     lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),
@@ -170,7 +173,7 @@
     r.rules = r.rules && typeof r.rules === 'object' ? r.rules : {};
     a.forEach((x) => {
       const [key, o] = String(x).split('=');
-      if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Settings by card group keep their word: off, shadow or on
+      if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Auto-pick models by card group keep their word: off, shadow or on
       if (key === 'healsdays' || key === 'followupdepth') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; the follow-up depth cap
       if (key === 'cardusd' || key === 'issueusd' || key === 'dayusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
@@ -383,15 +386,15 @@
     if (S.unarm) window.clearTimeout(S.unarm);
     S.unarm = window.setTimeout(() => { if (S.armed === n) { S.armed = null; draw(); } }, ARM_MS);
   }
-  // Where new issues start, by who opened them (openedby, lib/paths.sh). Your issues start in: Queue or Held (start;
+  // Where new issues start, by who opened them (openedby, lib/paths.sh). Your new issues start in: Queue or Held (start;
   // a follow-up is queued, unless the filing mark holds it: lib/control.sh adopted()). Collaborators' issues start in:
   // Queue or Held (startCollaborator, `control start collaborator queue|held`; drawn disabled, "needs a newer
   // Conveyor", for a record without it). Outside issues: always Held, one pressed part that does nothing.
   function rulesStart(el, c) {
     const h = S.ctx.h, start = c.start === 'held' ? 'held' : 'queue';
-    el.append(row('start', 'Your issues start in', 'Follow-ups enter the queue. A follow-up filed while a Foreman command files issues is held.',
-      seg('Your issues start in', choice('Queue', 'start-queue', 'Your issues start in the Queue', start === 'queue', () => { if (start !== 'queue') send('start', ['queue'], null, ['start', ['held']]); }),
-        choice('Held', 'start-held', 'Your issues start in Held', start === 'held', () => { if (start !== 'held') send('start', ['held'], null, ['start', ['queue']]); }))));
+    el.append(row('start', ...ROWCOPY.start,
+      seg(ROWCOPY.start[0], choice('Queue', 'start-queue', 'Your new issues start in the Queue', start === 'queue', () => { if (start !== 'queue') send('start', ['queue'], null, ['start', ['held']]); }),
+        choice('Held', 'start-held', 'Your new issues start in Held', start === 'held', () => { if (start !== 'held') send('start', ['held'], null, ['start', ['queue']]); }))));
     const known = c.startCollaborator === 'queue' || c.startCollaborator === 'held', co = c.startCollaborator === 'queue' ? 'queue' : 'held';
     const cq = choice('Queue', 'start-collaborator-queue', "Collaborators' issues start in the Queue", known && co === 'queue', () => { if (co !== 'queue') send('start', ['collaborator', 'queue'], null, ['start', ['collaborator', 'held']]); });
     const ch = choice('Held', 'start-collaborator-held', "Collaborators' issues start in Held", known && co === 'held', () => { if (co !== 'held') send('start', ['collaborator', 'held'], null, ['start', ['collaborator', 'queue']]); });
@@ -408,10 +411,10 @@
   // Self-heals expiry: the days an entry of the Self-heals list may go unfixed, unfiled and unseen before it leaves the list
   // (the record's rules.healsdays, 1 to 3650): 7, 14, 30, 60 and 90 days, and the days in force when they are another (set
   // with the command), the days in force pressed. Clicking them sends nothing. A record without it is drawn disabled and
-  // is sent none. Undo sends the days it had (undoOf). Under it, Automatic docs sweeps (the record's rules.docsweeps):
+  // is sent none. Undo sends the days it had (undoOf). Under it, Auto-file docs sweeps (the record's rules.docsweeps):
   // On, the loop files a docs sweep card for an area of the Docs list (healssweep(), lib/heals.sh); Off, the default,
   // leaves that to File docs sweep card. A record without the rule is drawn disabled and is sent neither choice. Under
-  // that, Harm batches (the record's rules.harmbatch), drawn the same way: On, the loop files a harm batch card for an
+  // that, Auto-file harm batches (the record's rules.harmbatch), drawn the same way: On, the loop files a harm batch card for an
   // area of the Self-heals list with parked harm entries (healsharmbatch(), lib/healsharmbatch.sh); Off, the default, files none.
   // Follow-up depth: the follow-up depth cap (the record's rules.followupdepth, 1 to 5; fudepthcap(), lib/paths.sh):
   // the card of an issue at that depth files no deeper follow-up. Buttons 1 to 5, the cap in force pressed; clicking it
@@ -437,7 +440,7 @@
         b.disabled = !known;
         return b;
       })), known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor')));
-    const sw = 'Automatic docs sweeps', swOn = r.docsweeps === true, swKnown = typeof r.docsweeps === 'boolean';
+    const sw = 'Auto-file docs sweeps', swOn = r.docsweeps === true, swKnown = typeof r.docsweeps === 'boolean';
     const wOn = choice('On', 'docsweeps-on', `${sw}: on`, swOn, () => { if (swKnown && !swOn) send('rules', ['docsweeps=on'], null, ['rules', ['docsweeps=off']]); });
     const wOff = choice('Off', 'docsweeps-off', `${sw}: off`, swKnown && !swOn, () => { if (swOn) send('rules', ['docsweeps=off'], null, ['rules', ['docsweeps=on']]); });
     wOn.disabled = wOff.disabled = !swKnown;
@@ -445,7 +448,7 @@
       : swOn ? null : S.ctx.h('span', 'board-from rules-off', 'off: the loop files none, and File docs sweep card on the Self-heals tab still files one');
     el.append(row('docsweeps', sw, 'the loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area',
       seg(sw, wOn, wOff), swLine));
-    const hb = 'Harm batches', hbOn = r.harmbatch === true, hbKnown = typeof r.harmbatch === 'boolean';
+    const hb = 'Auto-file harm batches', hbOn = r.harmbatch === true, hbKnown = typeof r.harmbatch === 'boolean';
     const hOn = choice('On', 'harmbatch-on', `${hb}: on`, hbOn, () => { if (hbKnown && !hbOn) send('rules', ['harmbatch=on'], null, ['rules', ['harmbatch=off']]); });
     const hOff = choice('Off', 'harmbatch-off', `${hb}: off`, hbKnown && !hbOn, () => { if (hbOn) send('rules', ['harmbatch=off'], null, ['rules', ['harmbatch=on']]); });
     hOn.disabled = hOff.disabled = !hbKnown;
@@ -530,7 +533,7 @@
     });
   }
   window.DASH_APP.part('rules-moves', function (shared) {
-    ({ AREA, STANDING, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
+    ({ AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,

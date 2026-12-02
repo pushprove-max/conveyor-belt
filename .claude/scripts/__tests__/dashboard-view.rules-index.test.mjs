@@ -58,7 +58,7 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
   assert.deepEqual(shownSets(w), ['landing'], 'a group with no match hides');
   assert.ok(['push', 'push-check'].every((k) => shownRules(w).includes(k)), shownRules(w).join());
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('[data-rule="push"] .board-label, [data-rule="push-check"] .board-label'), (x) => x.textContent),
-    ['Push on landing', 'Test before a push']);
+    ['Auto-push landed cards', 'Test before a push']);
   assert.equal(rulesP(w).querySelector('.rules-none').hidden, true);
   typeFind(w, 'Weekly');
   assert.deepEqual(shownRules(w), ['guard'], 'by its label, in any case');

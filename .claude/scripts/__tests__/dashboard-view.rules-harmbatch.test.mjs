@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's row "Harm batches" in the group Automation & Foreman: the control record's rules.harmbatch (whether the loop
+// The Rules tab's row "Auto-file harm batches" in the group Automation & Foreman: the control record's rules.harmbatch (whether the loop
 // files harm batch cards, healsharmbatch() in lib/healsharmbatch.sh), sent as `control rules harmbatch=on|off`.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
@@ -19,14 +19,14 @@ function data(v) {
 // Bugs this guards: rules.harmbatch had no row on the Board, so only `control rules harmbatch=on|off` could turn it
 // on; or the row had no help text or was not in Automation & Foreman; or the default (false) showed On; or On sent nothing or
 // another rule; or an engine before the rule was sent a choice it refuses.
-test('Rules: Harm batches is a row of Automation & Foreman with its help text, Off for harmbatch false, and On sends harmbatch=on', async () => {
+test('Rules: Auto-file harm batches is a row of Automation & Foreman with its help text, Off for harmbatch false, and On sends harmbatch=on', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data(false));
   const r = () => rulesP(w).querySelector('[data-rule="harmbatch"]');
   const press = () => ['on', 'off'].map((o) => act(rulesP(w), `harmbatch-${o}`).getAttribute('aria-pressed'));
   assert.ok(r(), 'harmbatch is a row of the Rules tab');
   assert.equal(r().closest('.rules-set').dataset.set, 'automation', 'the row is in Automation & Foreman');
-  assert.match(r().textContent, /Harm batches/);
+  assert.match(r().textContent, /Auto-file harm batches/);
   assert.match(r().querySelector('.rules-what').textContent, /harm batch card of up to 10 parked harm entries/);
   assert.equal(r().dataset.keys, 'rules.harmbatch');
   assert.deepEqual(press(), ['false', 'true'], 'harmbatch false (the default) shows Off');

@@ -5,24 +5,24 @@
 // Rules (the owner chose mockup B, indexed settings, #861): under the head, a search box and an index of seven groups (SETS) on the left, the group picked on the right, each in parts under a heading
 // of their own; with search text, every rule that matches, by group (index()). One row a rule, each with what it does and its control; a choice of two or more is one segmented control (seg). The
 // rows, each in the group and part SETS gives it: Builder and Reviewer (CLI, model and effort), Judge (on or off, CLI, model and effort), Findings the Judge always accepts (the finding kinds the
-// judge always accepts, with the kinds the review prompt names to pick from), Account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
+// judge always accepts, with the kinds the review prompt names to pick from), Card account, Review account, Serena (the card sessions that start with Serena, a checkbox a role, with what the build machine
 // found: parts/rules-suite.js). Cards at once, Pause at the weekly Claude limit (Off, 90%, 95%, 98%, beside the weekly limit's use), Test files at once (a stepper for the record's suiteAtOnce, 1 to
 // 999; a note when it is above the machine's test slots, which it runs at; "needs a newer Conveyor" for a record without it), Release suite mode (the record's suiteMode: One by one or In parallel,
 // what a release takes when its press names no mode; "needs a newer Conveyor" for a record without it), Release suite runs on (the record's suiteMachine: This machine, a Namespace Devbox or a Linux
-// box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Only the Test step runs tests (the
-// record's rules.teststeponly: On or Off; parts/rules-suite.js), Run the Test step (the rule Skip the Test step, the record's rules.testskip: On is testskip off, Off is testskip on;
+// box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Run tests in the Test step only (the
+// record's rules.teststeponly: On or Off; parts/rules-suite.js), Run the Test step (the record's rules.testskip: On is testskip off, Off is testskip on;
 // parts/rules-suite.js), Mutation checks (the record's rules.mutwhen and, when not Off, rules.mutmin; no row for a record without them; parts/rules-suite.js), Reserved cores (shown, not set here: the
 // machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep cores; with "Test limits are on the Tests page.", #520), Build issues (P0, P1, P2, P3,
-// Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your issues start in and Collaborators' issues start in (Queue
+// Follow-ups), Never build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your new issues start in and Collaborators' issues start in (Queue
 // or Held), Outside issues (Held), Wait for the issues it depends on (On or Off; drawn disabled, "needs a newer engine", for a project whose control record has no depGuard), Split large issues (Off,
-// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit), Settings by card group (Off, Shadow or
+// Shadow or On; disabled the same way for a record with no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit), Auto-pick models by card group (Off, Shadow or
 // On; disabled the same way for a record with no rules.pick; and each seat's allowed models, each with a checkbox and its lowest and highest effort, and Save, for a snapshot with packPick),
-// Self-heals expiry (days), Automatic docs sweeps (On or Off), Card, Issue and Project daily dollar limit (Off, dollars or Other; no row for a record without the limit). Push on landing (On or Off;
+// Self-heals expiry (days), Auto-file docs sweeps (On or Off), Card, Issue and Project daily dollar limit (Off, dollars or Other; no row for a record without the limit). Auto-push landed cards (On or Off;
 // disabled the same way for a record with no rules.push), Send landed cards to (Main or Pull request, the record's landAs or else the pack's; disabled the same way for a record with no landAs), Merge
-// PR (Button, Release or Idle, the record's prMerge or else the pack's; disabled the same way for a record with no prMerge), Test before a push (On or Off: the record's pushCheck, else the pack's
-// push.check; disabled the same way for a snapshot with no pushCheck), Push after a combined test run (On or Off: the record's rules.pushbatch, with when its run starts and which tests it runs,
+// pull request (Button, Release or Idle, the record's prMerge or else the pack's; disabled the same way for a record with no prMerge), Test before a push (On or Off: the record's pushCheck, else the pack's
+// push.check; disabled the same way for a snapshot with no pushCheck), Batch pushes after combined tests (On or Off: the record's rules.pushbatch, with when its run starts and which tests it runs,
 // rules.pushbatchwhen and pushbatchtests; parts/rules-suite.js), Approve visible changes (On or Off; disabled the same way for a record with no rules.visible), one row a standing kind of routine yes
-// the Foreman takes without asking (the pack's auto.standing: Requested fix, Review follow-up, Release check, Fixed block, Review retry, each On or Off; disabled the same way for a snapshot with no
+// the Foreman takes without asking (the pack's auto.standing: Requested fix, Review follow-up, Release check, Fixed block, Auto-retry review findings, each On or Off; disabled the same way for a snapshot with no
 // standing), then Skip GitHub issues for: Tests page actions (On or Off: On, a Tests page action starts its card with no GitHub issue, the record's rules.testissues false, #1330; disabled the same
 // way for a record with no rules.testissues). The order of the issues is set in Held
 // and queued issues (panels/board.js), not here.
@@ -82,8 +82,10 @@
     ['review-followup', 'Review follow-up', 'a follow-up that only finishes or corrects a card you approved is queued'],
     ['release-check', 'Release check', 'a failed check in a release you asked for gets one fix card, then the release goes on'],
     ['fixed-block', 'Fixed block', 'a card blocked by a cause that a landed fix removed waits on that fix and is tried again'],
-    ['review-retry', 'Review retry', 'the review blocks no card on a finding: the card lands, and the finding becomes a follow-up. A card that the records still show blocked by its review is tried again one time for each issue, with no turn of the Foreman, unless its reason names a reserved word or an item of your profile'],
+    ['review-retry', 'Auto-retry review findings', 'Land cards and turn review findings into follow-ups instead of blocking. Retry older review-blocked cards once without waking the Foreman.'],
   ];
+  // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
+  const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'] };
   // The seven groups of the Rules panel, the setup's steps (rules-setup.js) and the Presets editor (rules-presets.js), in
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
@@ -650,7 +652,7 @@
   const relength = () => S.at.forEach((p) => p.ctx.relength());
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
-  const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, SETS, partOf, ARM_MS,
+  const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, SETS, partOf, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };

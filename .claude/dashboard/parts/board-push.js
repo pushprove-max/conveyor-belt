@@ -188,7 +188,7 @@
     if (merge) el.append(merge);
     // One help line, under the first reason a button cannot work (none while each one can).
     const why = el.querySelector('.board-push-why');
-    if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', 'With the rule Push on landing On (Rules page), Conveyor pushes each card by itself.'));
+    if (why) why.insertAdjacentElement('afterend', h('p', 'board-from help-line', 'With the rule Auto-push landed cards On (Rules page), Conveyor pushes each card by itself.'));
     return el;
   }
   const cannot = (text) => S.ctx.h('span', 'board-from board-push-why', `Cannot work now: ${text}.`);
@@ -218,12 +218,12 @@
     const nothing = un === null ? 'the Board does not know which landed cards wait for a push' : !un.length ? 'nothing that landed waits for a push' : null;
     push.disabled = !!(off || nothing);
     // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files linked to the
-    // landings first, when Test before a push or Push after a combined test run is on, or every test file but the
+    // landings first, when Test before a push or Batch pushes after combined tests is on, or every test file but the
     // suite runners when pushbatchtests is all (pushtests(), lib/pushrun.sh), then the project's pre-push hook), with
     // no full test run. It needs no suite in the pack, so only a run under way
     // or nothing to push stops it.
     const nowOff = f && f.command !== true ? null : off;
-    const pushNow = guarded(key('push-now'), 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Push after a combined test run is on, the test files linked to the landings run first. When Push after a combined test run has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', go('push-now', []));
+    const pushNow = guarded(key('push-now'), 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Batch pushes after combined tests is on, the test files linked to the landings run first. When Batch pushes after combined tests has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', go('push-now', []));
     pushNow.disabled = !!(nowOff || nothing);
     return { push, pushNow, whyNot: [...new Set([off, nothing, nowOff].filter(Boolean))] };
   }
