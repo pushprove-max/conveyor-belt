@@ -113,6 +113,22 @@ t_recmovedonce() {
   [ "$n" = 1 ] && ! grep -qF 'card c0-5 ' "$T/$CASE/2.err" || fail "the second moved record was said $n times, not once, or the first was said again: $(cat "$T/$CASE/2.err")"
 }
 
+# Bug (#2609 slice 2): a snapshot build's stderr goes to a file (snapkeep, commands/snapshot.sh, which records a failed
+# build's error), so a build whose caller's stderr is /dev/null (the background writer) no longer looked like one to
+# qsay, and marked the moved record's note said: no reader ever saw it. A build with stderr then says it once.
+t_recmovedsnapquiet() {
+  local r5 n
+  setup '[]'
+  qrec 1 > "$ST/cards.jsonl"
+  r5=$(qrec 5); printf '%s\n' "${r5/picked/blocked}" > "$ST/retried.jsonl"
+  jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" snapshot --fresh > /dev/null 2>&1 || fail "a snapshot build with no stderr failed"
+  [ ! -s "$ST/quarantined.jsonl.said" ] || fail "a snapshot build with stderr /dev/null marked the moved record's note said: $(cat "$ST/quarantined.jsonl.said")"
+  loop snapshot --fresh > /dev/null 2> "$T/$CASE/err" || fail "the snapshot build with stderr failed: $(head -c 300 "$T/$CASE/err")"
+  n=$(grep -cF "card c0-5 passes the record check now, but the card's lines have left" "$T/$CASE/err")
+  [ "$n" = 1 ] || fail "the snapshot build with stderr, after one with none, said the moved record's note $n times, not once: $(cat "$T/$CASE/err")"
+}
+
 # Bug (#2558): $QUARANTINE.said kept the line of an entry put back, so the same record set aside again for its card's
 # move was never said. A put-back keeps only the lines of the entries that stay, and removes the file with $QUARANTINE.
 # Bug (#2558, review): a put-back that dropped the lines of the entries that stay said their notes again.

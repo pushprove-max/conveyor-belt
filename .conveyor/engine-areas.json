@@ -1951,6 +1951,7 @@
 {"area": "cmd-shut", "test": "adopt.test.sh"}
 {"area": "cmd-shut", "test": "revive.test.sh"}
 {"area": "cmd-snapshot", "test": "testcards.test.sh"}
+{"area": "cmd-snapshot", "test": "snapfail.test.sh"}
 {"area": "cmd-snapshot", "file": "conveyor/commands/snapshot.sh"}
 {"area": "cmd-snapshot", "test": "accounts.test.sh"}
 {"area": "cmd-snapshot", "test": "accountsflight.test.sh"}

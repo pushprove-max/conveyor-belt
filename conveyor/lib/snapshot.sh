@@ -743,8 +743,8 @@ snaprows() { # <records file> <kept> <to> [<lineage> <size>]
   if [ "$n" = "$size" ]; then rf=$3.sum skip=1
   else
     if [ "$n" -lt 0 ] && [ "$size" != 0 ]; then
-      if [ -s "$3.sum" ]; then echo "conveyor: the snapshot is being made anew from the whole card records (a retry or a resume rewrote them, or the engine changed); this one takes longer" >&2
-      else echo "conveyor: the snapshot is being made from the whole card records (no summary of them is kept yet); this one takes longer" >&2; fi
+      if [ -s "$3.sum" ]; then echo "conveyor: the snapshot is being made anew from the whole card records (a retry or a resume rewrote them, or the engine changed); this one takes longer" >&"${SNAPSAY:-2}"
+      else echo "conveyor: the snapshot is being made from the whole card records (no summary of them is kept yet); this one takes longer" >&"${SNAPSAY:-2}"; fi
     fi
     if [ "$n" -ge 0 ]; then
       # The new lines (the bytes up to the size alone), the cards they name, the kept state of each (none for a new
@@ -1118,7 +1118,7 @@ snapshot() (
   # shellcheck disable=SC2034 # read by health (lib/views.sh), which conveyor.sh sources beside this file
   # The plan of Record test times joins health (timesadd(), lib/setup.sh), while the last card test runs recorded none.
   h=$(ISSUESJSON=${issues:-null}; health) && h=$(timesadd "$h") && printf '%s\n' "$h" > "$d/health" || exit 1
-  snaprows "$READ_OLD" "$RETRIED.rows" "$d/old" 2>/dev/null || { echo "conveyor: $RETRIED does not read as card records; stopping" >&2; exit 1; }
+  SNAPSAY=2 snaprows "$READ_OLD" "$RETRIED.rows" "$d/old" 2>/dev/null || { echo "conveyor: $RETRIED does not read as card records; stopping" >&2; exit 1; }
   models=$(jq -c .models <<<"$h"); settings=$(modelsettings "$control"); ACCT=$(ctlacct "$control")
   # A main-red fix card is titled from its entry as it is now (redfix.sh redtitles()), so a case added while it runs shows.
   # One card a line: the pricing below prices only the lines that changed since the last snapshot.
@@ -1988,12 +1988,13 @@ snapshot() (
   # while the card is blocked or open. metrics.origins, the card origins of the 24 hours and the 7 days (byOrigin of
   # metrics.rates.h24 and .d7), is in the history and not in the cksum: it moves with the clock as well, and no list
   # the Board reads from the history holds it.
+  # A history not written is a notice, not the build's error (SNAPSAY, snapkeep): the build goes on.
   hs=''
-  { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards, origins: {h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin},
+  { { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards, origins: {h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin},
         blockedSpend: .metrics.blockedSpend, splitOutcome: .metrics.splitOutcome},
       cost: {cards: .cost.cards, unpriced: .cost.unpriced}, declinedRest, pushedCards}' "$d/full" > "$hf" \
       && hs=$(jq -c 'del(.metrics.cards[]?.metrics | .. | objects | .waitMaxSec, .runSec) | del(.metrics.origins)' "$hf") && hs=$(printf '%s\n' "$hs" | cksum | tr ' ' -) && mv -f "$hf" "$HISTORY"; } \
-    || { hs=''; rm -f "${hf:-}"; echo "conveyor: cannot write $HISTORY; the history the Board reads is the last one written" >&2; }
+    || { hs=''; rm -f "${hf:-}"; echo "conveyor: cannot write $HISTORY; the history the Board reads is the last one written" >&2; }; } 2>&"${SNAPSAY:-2}"
   # Past the cut, landed keeps every card still on the belt (the Board puts one landed today in Landed, not Building),
   # and branches the newest row of each lane's change (lanekeys), so a lane left as it was is still told it landed.
   jq -c --argjson k "$SNAPKEEP" --argjson p "$PUSHKEEP" --argjson lk "$(lanekeys)" --arg hs "$hs" '((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 90000) as $day

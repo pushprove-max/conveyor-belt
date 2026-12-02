@@ -129,9 +129,14 @@ window.DASH_APP.panel({
         low ? r.state : off ? 'not meant to run' : null, r.newest ? 'last step recorded' : 'no step recorded', r.newest ? ctx.since(r.newest, ' ago') : null);
       if (low) loop.next = 'Free space on the disk that holds the cards folder. Picks start again on their own once free space is over the floor.';
       if (!r.loop && !off) loop.next = `Start Conveyor again on ${ctx.machine}: its machine command starts every project.`;
-      // The kept snapshot this view is read from (conveyor.sh snapshot), shown only when it is over a minute old.
-      const snapAt = typeof r.snapshotAt === 'string' ? Date.parse(r.snapshotAt) : NaN;
-      if (!Number.isNaN(snapAt) && Date.now() - snapAt > 60000) {
+      // The kept snapshot this view is read from (conveyor.sh snapshot), shown only when it is over a minute old, or while the builds since it
+      // fail (snapshotFailed {since, error}), as `foreman status` says it (#2609: an hour-old snapshot showed the belt paused while it ran).
+      const snapAt = typeof r.snapshotAt === 'string' ? Date.parse(r.snapshotAt) : NaN, sf = r.snapshotFailed;
+      if (sf && typeof sf === 'object' && typeof sf.error === 'string') {
+        const said = `the snapshot could not be made since ${typeof sf.since === 'string' ? sf.since : 'an unknown time'}: ${sf.error}`;
+        check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Failing', 'bad'), ctx.text.fill(h('span', 'detail'), said, r.repoUrl || null, new Set(), 'why')).next =
+          `The Board shows the last snapshot that was made. Run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine} to see the whole error.`;
+      } else if (!Number.isNaN(snapAt) && Date.now() - snapAt > 60000) {
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
       } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + 60000);

@@ -3029,7 +3029,10 @@ not make a new snapshot for up to 5 minutes after the last one: it dates the las
 not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that
 waited make one new snapshot between them, and each prints it. A project with no snapshot yet gets its first one that way. The Board's Health panel and
-/units show the age of a snapshot that is more than a minute old.
+/units show the age of a snapshot that is more than a minute old. When a new snapshot cannot be made, the last one
+gets `snapshotFailed`: `since`, the time of that last snapshot, and `error`, the first line of the error. The Board's
+Health panel and `conveyor.sh foreman status` then say "the snapshot could not be made since <time>: <error>". The
+next snapshot that is made has no `snapshotFailed`.
 
 Every snapshot also writes those lists whole to `history.json` in the state folder, and `conveyor.sh history` prints
 that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards. These times grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page

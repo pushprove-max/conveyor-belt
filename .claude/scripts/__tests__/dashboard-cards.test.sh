@@ -165,7 +165,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "control": {"mode": "pause", "cap": null, "guard": 90, "held": [30], "order": [], "rules": {"P0": true, "P1": true, "P2": true, "followups": true, "never": ["area:infra"], "healsdays": 30}, "model": null, "reviewer": null, "judgeOn": true, "suiteMachine": {"kind": "ssh", "target": "dev@192.0.2.7", "dir": "~/suite"}},
   "modelSettings": {"builder": {"model": "claude-x", "effort": "medium", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-x"], "efforts": ["low"]},
     "judge": {"model": "claude-j", "effort": "high", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-j"], "efforts": ["high"], "default": "claude-j"}},
-  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z",
+  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z", "snapshotFailed": {"since": "2026-11-05T00:00:02Z", "error": "jq: Argument list too long"},
   "health": {"state": "paused", "reason": "the loop says why", "unchecked": 2, "guard": {"at": 90, "reading": 42, "readAt": "'"$(ago 60)"'", "missing": false}, "cycles": [[40, 41]],
     "engineStopped": {"pid": 1234, "since": "2026-11-05T00:00:00Z", "pids": [1234, 1235]},
     "pressure": {"state": "Busy", "cpu": 45.5, "memory": 1.5, "wakeMs": 0.2, "freeMB": null, "why": "CPU pressure 45.5% is at or above 40%"},
@@ -282,6 +282,10 @@ q '[.panels.health.data.records[] | .unchecked] == [2, null] and .panels.rules.d
 pin=$(( $(jq -rn '"2026-11-05T00:00:02Z" | fromdate') - 1 ))  # the pin's answer, 12:00:01 by this machine's clock
 early() { jq -e --argjson pin "$pin" "($1 | fromdate) as \$r | \$r < \$pin and \$r >= \$pin - 59" <(json) >/dev/null; }
 q '[.panels.health.data.records[] | .snapshotAt] == ["2026-11-05T00:00:02Z", null]' "the kept snapshot's time reaches Health; a snapshot that does not say has none"
+# Bug it catches (#2609): the builds after the kept snapshot failed, and Health had no way to say so: the failure
+# (snapshotFailed) must reach its record, and a snapshot with none gives null.
+q '[.panels.health.data.records[] | .snapshotFailed] == [{since: "2026-11-05T00:00:02Z", error: "jq: Argument list too long"}, null]' \
+  "the kept snapshot's failed builds (snapshotFailed) reach Health; a snapshot with none has null"
 early .panels.rules.data.readAt || fail "with the host 2 s ahead and its reply 2 s slow, the Rules part's readAt is not before the pin's answer at snapshotAt 2026-11-05T00:00:02Z less 1 s (nor within 60 s of it): $(json | jq -c .panels.rules.data.readAt)"
 # The Board part is dated the same way: dated by data.js, a pin was dropped by a live update that still carried the
 # record read before it (Held and queued issues showed the old order, and the next move sent it).

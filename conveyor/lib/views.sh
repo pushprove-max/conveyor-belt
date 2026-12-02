@@ -106,14 +106,14 @@ qsplit() {
       | (if (.key + 1) | IN($bad[]) then "keep" elif $gone[.value.record | fromjson | .card] then "moved" else "back" end) + "\t" + (.value | tojson)'
 }
 # The stderr lines of a split (qsplit()): each record put back, and once each one kept for its card's move (split again
-# at each read): its line's cksum then goes in $QUARANTINE.said, under that file's lock; to a stderr of /dev/null, not.
+# at each read): its line's cksum then goes in $QUARANTINE.said, under that file's lock; to /dev/null, not. To fd SNAPSAY (snapkeep) when set.
 qsay() { # <split>
   local w e m k said f=/dev/null
-  [[ $'\n'$1 != *$'\n'moved$'\t'* ]] || [ /dev/stderr -ef /dev/null ] || ! { : >> "$QUARANTINE.said"; } 2> /dev/null || f=$QUARANTINE.said
+  [[ $'\n'$1 != *$'\n'moved$'\t'* ]] || [ "/dev/fd/${SNAPSAY:-2}" -ef /dev/null ] || ! { : >> "$QUARANTINE.said"; } 2> /dev/null || f=$QUARANTINE.said
   { [ "$f" = /dev/null ] || { flock 7 && said=$(cat -- "$f"); } || f=/dev/null
     while IFS=$'\t' read -r w e m; do
       [ "$w" != moved ] || [ "$f" = /dev/null ] || { k=$(printf '%s\n' "$e" | cksum) && [[ $'\n'$said$'\n' != *$'\n'$k$'\n'* ]] || continue; printf '%s\n' "$k" >&7; said+=$'\n'$k; }
-      printf '%s\n' "$m" >&2
+      printf '%s\n' "$m" >&"${SNAPSAY:-2}"
     done < <(jq -Rr --arg s "$STATE" --arg q "$QUARANTINE" 'split("\t") | select(.[0] | IN("back", "moved")) | (.[1] | fromjson | .record | fromjson | .card) as $c
       | .[0] + "\t" + .[1] + "\t" + if .[0] == "back" then "conveyor: a set-aside record of card \($c) passes the record check now; it is back in \($s)"
         else "conveyor: a set-aside record of card \($c) passes the record check now, but the card'"'"'s lines have left \($s) (retry or the archive run moved them); it stays in \($q)" end' <<<"$1"); } 7>> "$f"
