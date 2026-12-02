@@ -20,7 +20,7 @@
 # exits 4, unless the word before it is a bare option of gh's that takes the next word as its value (`--title '-b is a
 # flag'`), and that option is no option's value itself.
 dw_bodies() {
-  local rest=${1//$'\\\n'/} pre=$2 ask=$3 w=$4 cv=$5 fo='(-f|-F|--field|--raw-field)[[:space:]=]+' at n v s m p='' pv='' iv rt='' rc hr=''
+  local rest=${1//$'\\\n'/} pre=$2 ask=$3 w=$4 cv=$5 fo=$GH_FIELDOPT at n v s m p='' pv='' iv rt='' rc hr=''
   [ "${6-}" != 1 ] || hr="|${w}?<<<[[:space:]]*"
   s=$rest
   while [ -n "$s" ]; do
@@ -67,6 +67,9 @@ dw_bodies() {
 }
 # GH_VALOPT: a bare option word of gh's that takes the next word as its value (`--title`, `-t`: whole, with no value of
 # its own, as `-b<v>` has).
+# GH_FIELDOPT: a `gh api` field option and the blank or `=` before its `<name>=<value>` word (`-f body=x`), as the body
+# readers find a `body=` field (dw_bodies, inline_bodies).
+GH_FIELDOPT='(-f|-F|--field|--raw-field)[[:space:]=]+'
 GH_VALOPT='^(-[abFfHlmpqRTtX]|--(title|body|body-file|assignee|label|milestone|project|repo|template|recover|field|raw-field|header|method|input|jq))$'
 # owned <text> <option> <word>: 0 when the option word found right after the text (a `--body`, `-b<v>` or `-f`, matched
 # whole from the text start by a body reader: inline_bodies, the cat bodies of filing_part, dw_bodies) is the value of

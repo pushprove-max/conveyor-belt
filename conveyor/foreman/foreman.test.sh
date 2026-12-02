@@ -132,8 +132,10 @@ grep -qF 'on a wake that a push is blocked' <<<"$out" && grep -qF '## A blocked 
   && grep -qF '"a repeat of that block, not a new one" is the same block' <<<"$out" || fail "foreman.sh procedures does not print the push-block steps, or the start does not send the Foreman to them: $out"
 # Bug: the only push line the procedures gave said the check passes, also for the push that went on with its pre-push
 # hook skipped (push.sh pushes again with --no-verify once the failing tests pass alone), so the Foreman told the owner
-# a check passed that never ran to a pass.
-grep -qF 'When the same wake says "push went on: the pre-push hook failed", the hook was skipped and the check did not pass: reply with the one line "Push went through: the pre-push hook was skipped, as its failing tests passed alone."' <<<"$out" \
+# a check passed that never ran to a pass. Bug caught (review F4): that line was given only when the same wake also
+# said the push went through, so a push flaky wake alone (the hook failed once and its tests passed alone before any
+# block) got no push line. The procedures are text the Foreman's model reads, so their text is the behaviour here.
+grep -qF 'A wake that says "push went on: the pre-push hook failed" (a push flaky wake, alone or with the wake "the push went through") means the hook was skipped and the check did not pass: reply with the one line "Push went through: the pre-push hook was skipped, as its failing tests passed alone.", and not the line that says the check passes.' <<<"$out" \
   || fail "foreman.sh procedures gives no push line for a push that went on with its pre-push hook skipped: $out"
 # Bug (review of issue 1683): the start's wake rule owed only what needs the owner and the Done-without-asking lines,
 # so it told the Foreman to answer the wake that the push went through with Idle.

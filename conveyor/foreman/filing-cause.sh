@@ -600,18 +600,18 @@ at_dir() {
 # no space before `<<<` (`-<<<'...'`), so a word may touch it. filing_part does not call it when the body is a file (fb).
 IB_TEXT='' IB_RAW=0
 inline_bodies() {
-  local s=$1 pre=$2 ask=$3 w=$4 rest n at r i ats=() hr=''
-  IB_TEXT=''; [ "${5-}" != 1 ] || hr="|${w}?<<<[[:space:]]*"
-  rest=${s//$'\\\n'/}
-  while [[ $rest =~ ${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=${hr}) ]]; do
+  local s=$1 pre=$2 ask=$3 w=$4 rest n at r i ats=() hr='' fv=''
+  IB_TEXT=''; [ "${5-}" != 1 ] || hr="|${w}?<<<[[:space:]]*"; rest=${s//$'\\\n'/}
+  while [[ $rest =~ ${pre}(${ask}|--body[[:space:]]+|-b[[:space:]]*|(--body|-b)=${hr}|${GH_FIELDOPT}) ]]; do
     n=${#BASH_REMATCH[0]} i=${#BASH_REMATCH[1]}; at=$n; r=${s:0:at}; r=${r//$'\\\n'/}
     while [ "${#r}" -lt "$n" ]; do at=$((at + n - ${#r})); r=${s:0:at}; r=${r//$'\\\n'/}; done
-    owned "${rest:0:i}" "${rest:i:n-i}" "$w" || otherfd "${rest:i:n-i}" || ats=("$at" "${ats[@]}"); rest=${rest:0:i}
+    if owned "${rest:0:i}" "${rest:i:n-i}" "$w" || otherfd "${rest:i:n-i}"; then :; elif [[ ${rest:i:n-i} =~ ^${GH_FIELDOPT}$ ]]; then [ -n "$fv" ] || { r=$(shell_word "$(breaks "${s:at}")"); [[ $r != body=* ]] || fv=$r; }; else ats=("$at" "${ats[@]}"); fi; rest=${rest:0:i}
   done
   # The body is the last body word alone, as gh files the last of a repeated `--body` (an earlier one with a line never
   # stands in), and as Bash joins its quotes (`'-'$'\t~~~'` is `-`, a tab and `~~~`): the text around it (a title's
-  # `$'x\nBenefit: y'`) is none of it. With no body option found, all the text but its here-strings (nohere) is read, and either quote may open the body.
-  IB_RAW=0; [ "${#ats[@]}" -gt 0 ] || { IB_TEXT=$(unfenced 1 '' "$(breaks "$(nohere "$s")")")$'\n' IB_RAW=1; return 0; }
+  # `$'x\nBenefit: y'`) is none of it. With no body option, the last `gh api` field `body=<text>` (fv, read as Bash gives it to gh, as dw_bodies reads it) is the body: a `body=` or a quote in its text (`See body=Benefit: x`) starts no line. With neither (or a `body=@<file>` field), all the text but its here-strings (nohere) is read, and either quote may open the body.
+  IB_RAW=0; [ "${#ats[@]}" -gt 0 ] || [[ $fv != body=* || $fv == body=@* ]] || { IB_TEXT=$(unfenced 0 '' "${fv#body=}")$'\n'; return 0; }
+  [ "${#ats[@]}" -gt 0 ] || { IB_TEXT=$(unfenced 1 '' "$(breaks "$(nohere "$s")")")$'\n' IB_RAW=1; return 0; }
   IB_TEXT=$(unfenced 0 '' "$(shell_word "$(breaks "${s:ats[-1]}")")")$'\n'
 }
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
@@ -766,8 +766,8 @@ no_benefit() { filing_each issue_no_benefit; }
 # filing (a curl with no body written in it, a GraphQL mutation, a subcommand made by an expansion with no body) are
 # held, not refused: they may only read issues, and their body cannot be read. A body word Bash has read, or a curl or
 # wget post's JSON `body` (rest_post), starts a line only at its start or after a newline: a quote or `body=` in its
-# text (`See "Benefit: a row".`) starts none. Command text read whole (FT_RAW 1: no body option, as `gh api -f body=`)
-# starts one after the quote that opens the body or a field's `body=` too, where a quote closes the body: no text.
+# text (`See "Benefit: a row".`) starts none; so is a `gh api` `-f body=<text>` field (inline_bodies). Command text read whole (FT_RAW 1: no body
+# option or field the readers find, as `-fbody=`) starts one after the quote that opens the body or a field's `body=` too, where a quote closes the body: no text.
 issue_no_benefit() {
   local b=$'(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]'
   issue_files || return 1

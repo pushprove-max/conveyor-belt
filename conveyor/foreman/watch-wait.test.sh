@@ -79,7 +79,10 @@ fixture ten "$(jq -cn --arg at "$AT" --arg cases "$CASES" '{health: '"$HEALTH"',
   {card: "c47", issue: 47, step: "tests", live: {action: "waiting for main to change: src/a.test.ts: \($cases) fail on main at 0123456789ab too", at: $at}}],
   queue: {next: [], cards: ['"${TEN%,}"']}}')" '{}'
 check 'a wait for main beside ten held fix cards wakes' poll ten 10
-check 'its line names all ten held fix cards, the tenth too' has ten 'fix card c20261127T102410-conveyor-belt-0 is held for the owner'
+# Bug caught (review F2): checking the tenth id alone passed a wake that dropped any of the first nine; the line must
+# hold all ten, in order, after the wait.
+TENHELD=$(for i in $(seq -w 1 10); do printf 'fix card c20261127T1024%s-conveyor-belt-0 is held for the owner; ' "$i"; done)
+check 'its line names all ten held fix cards, the first nine and the tenth' has ten "ten: #47 has waited 10 minutes on main to change; ${TENHELD%; }"
 check 'the case list that does not fit in 600 characters is cut' nope grep -qF 'case 01 of the long list' "$T/ten.wake"
 
 # A card waiting at its claim on a same-file card (health waitingOnCard) since $AT, that card in review; the belt's

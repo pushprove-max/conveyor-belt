@@ -212,6 +212,10 @@ filed "gh issue create --title x --body 'Benefit: a row.' --title y>/dev/null -b
 nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title</dev/null> /dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
 nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title</dev/null> /dev/null -b\"\$(cat good.md)\""
 nobenefit "gh issue create --title x --body 'Details.' --title</dev/null> /dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+# Bug caught (review F1): the cases above only check refusals. A valid body followed by that title takes the quoted
+# `'-b title'` as the title; filing_words kept `--title</dev/null>` one word, so the `/dev/null` Bash takes for the `>`
+# target was a third gh word and the project target reader refused the valid filing.
+filed "gh issue create --title x --body \$'Benefit: a row.\\n## Done when\\n- The row shows.' --title</dev/null> /dev/null '-b title'"
 # Bug caught: the cases above give the real body a `Benefit:` line, so a benefit check that read the `-b` word gh takes
 # for the title (inline_bodies without owned) still passed them. Here only that word has one (`--title -b...` with no
 # redirect: filing-escape.test.sh).

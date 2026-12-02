@@ -450,6 +450,11 @@ for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api 
   [ -z "$out" ] || lastonly || fail "a body file after a non-ASCII title was not read in locale $u; command: $c; output: $out"
 done
 nobenefit "gh api repos/example/alpha/issues -F title=x -F body=@$T/bad.md"
+# Bug caught (review F3): with no body option the check read the command whole, where a `body=` inside the field's
+# Markdown started a line, so `See body=Benefit:` passed; the last `body=` field is read as gh is given it.
+nobenefit "gh api repos/example/alpha/issues -f title=x -f body=\$'See body=Benefit: example\n## Done when\n- The row shows.'"
+nobenefit "gh api repos/example/alpha/issues -f body=\$'Benefit: a row.\n## Done when\n- The row shows.' -f body='See body=Benefit: x'"
+filed "gh api repos/example/alpha/issues -f body='See body=Benefit: x' -f body=\$'Benefit: a row.\n## Done when\n- The row shows.'"
 # Bug (E3): another command's `--body-file` gave a `gh api` post the Benefit line its own body file does not have.
 nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api repos/example/alpha/issues -F body=@$T/bad.md"
 # Bug (E3): `gh issue create` or `gh api` in a later printf's words was taken for the filing command, so its
