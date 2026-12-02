@@ -807,7 +807,11 @@ example a fix card of a red main, are not counted.
   it filed them, the next card of the issue does this when it starts, with each setting of Split large issues, or
   Conveyor blocks that card. It does this only for the new slices whose text names the card that stopped. An earlier
   slice that is still open or that you opened again, or another slice that you edited to take the same files, does not
-  get the hold. This is also true if you changed the slice number in its first line. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
+  get the hold. This is also true if you changed the slice number in its first line. If the stopped card recorded
+  no plan of its slices (an older version of Conveyor), or more slices name it than it planned (for example, you
+  copied a slice into a new issue), Conveyor cannot know which slice replaces the closed one. It then holds each open
+  slice that names the stopped card, whatever files the slice lists. These slices do not get `Depends on:` lines from
+  the closed slice. Release each of them that can start. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
   takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the
   issue, or it cannot close an earlier slice. If Conveyor cannot hold the new slices

@@ -6,7 +6,9 @@
 # opened with a slice's note neither blocks the card, nor is closed as a slice, nor counts in a filing's places; a slice
 # the owner edited in both its note and its file heading is still found by the card its first line names; a closed
 # slice passes its hold on only for the files it took when it was closed; a slice of a filing that the owner closed
-# keeps its place, so the open slice after it keeps its own. The helpers (grownagain, big, GROWN) are slices.test.sh's; openonly and
+# keeps its place, so the open slice after it keeps its own; when the records cannot show which open slice a stopped
+# card filed in place of a closed one, each one it may be is held, whatever files it lists, and of the closed slice's
+# files only those a held slice lists are handed. The helpers (grownagain, big, GROWN) are slices.test.sh's; openonly and
 # editfiled are slicesgrownedit.test.sh's, killatfile is splitresume.test.sh's, each in its helpers/ file, which
 # this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -131,4 +133,61 @@ t_slicesgrownclosedforged() {
   [ "$RC" = 0 ] && [ "$(jq -c '[.held | index(100102, 100103) != null]' "$ST/control.json")" = '[false,true]' ] \
     && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]}]' ] \
     || fail "splitcheck c9 7, given the closed #100100 (opened by an outside author, its note naming c8) and #100102 edited to take src/s1.sh, did not hand the hold of #100101 to #100103 alone (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The finding's proof: c8's start line is as an engine wrote it before the plan of its slices was recorded (replaces
+# with no slices), and after the upgrade the owner edits #100102 (filed for src/s2.sh) to take src/s1.sh too; the
+# owner also renames the file heading of #100103, the real replacement, so its files cannot be read (files [],
+# growopen()). Bug caught (review): with no plan, growresume() chose by each slice's files as listed now, so c9 held
+# the sibling #100102 alone and left #100103 unheld. Which one c8 filed in #100101's place cannot be known: c9 holds
+# both for the owner, names both as handed, and says why.
+t_slicesgrownnoplanedit() {
+  closedsibling
+  jq -c 'if .card == "c8" and .step == "start" and .replaces then del(.slices) else . end' "$ST/cards.jsonl" > "$STUB/cards.noplan" \
+    && cp "$STUB/cards.noplan" "$ST/cards.jsonl" || fail "c8's plan could not be taken off its start line"
+  editfiled 100102 'sub("- src/s2.sh"; "- src/s1.sh\n- src/s2.sh")'
+  editfiled 100103 'sub("## The files of that change this slice builds again"; "## Files")'
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held | index(100102, 100103) != null]' "$ST/control.json")" = '[true,true]' ] \
+    && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100102,100103]}]' ] \
+    && grep -qF 'held #100102, #100103: the records cannot show' "$T/$CASE/run.out" \
+    || fail "splitcheck c9 7, c8's start line holding no plan, #100102 (filed for src/s2.sh) edited to take src/s1.sh and the file heading of #100103 renamed, did not hold both and name both as handed (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# Then, with c8's plan on record, the owner copies #100103 (src/s1.sh) into a third open issue, #100104, whose note
+# names c8 too, and edits #100103 to list src/s2.sh in place of src/s1.sh. Bug caught (review): three slices name c8,
+# more than the two it planned, so growresume() chose by the files each lists now, and c9 held the copy #100104 alone.
+# c9 holds all three for the owner and names them as handed.
+t_slicesgrowncopyplan() {
+  local x
+  closedsibling
+  x=$(jq -c 'select(.number == 100103) | .number = 100104' "$STUB/filed") && [ -n "$x" ] && printf '%s\n' "$x" >> "$STUB/filed" \
+    || fail "#100104 could not be opened"
+  editfiled 100103 'sub("- src/s1.sh"; "- src/s2.sh")'
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held | index(100102, 100103, 100104) != null]' "$ST/control.json")" = '[true,true,true]' ] \
+    && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100102,100103,100104]}]' ] \
+    || fail "splitcheck c9 7, #100104 a copy of #100103 beside c8's two-slice plan and #100103 edited to list src/s2.sh, did not hold all three and name them as handed (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# As in t_slicesgrownhandedpart, the owner held #100101 (src/s1.sh and src/s2.sh), and c7 is killed after it files
+# #100102 (src/s1.sh) and before the slice for src/s2.sh; c7's start line is as an engine wrote it before the plan of
+# its slices was recorded (replaces with no slices). Bug caught (review): with no plan, c8 named each file c7 named,
+# src/s2.sh too, as handed to #100102, so c9 filed the slice for src/s2.sh (#100104) with no hold. c8 holds #100102 and
+# hands only the src/s1.sh it lists; c9 holds #100104, and #100103, filed in place of the held #100102.
+t_slicesgrownnoplanpart() {
+  grownagain "$(jq -c '.slices = [.slices[0] + {files: ["src/s1.sh"]}, .slices[0] + {title: "two", files: ["src/s2.sh"]}]' <<<"$GROWN")" \
+    'locked control hold 100101 > /dev/null || exit 8; killatfile 2; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh","src/s2.sh"]'
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    || fail "c7 was not killed after it filed #100102 and before its second slice (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -c 'if .card == "c7" and .step == "start" and .replaces then del(.slices) else . end' "$ST/cards.jsonl" > "$STUB/cards.noplan" \
+    && cp "$STUB/cards.noplan" "$ST/cards.jsonl" || fail "c7's plan could not be taken off its start line"
+  openonly
+  fx_in 'splitcheck c8 7'
+  [ "$RC" = 0 ] && [ "$(st 'select(.card == "c8" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100102]}]' ] \
+    && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && grep -qF 'held #100102: the records cannot show' "$T/$CASE/run.out" \
+    || fail "splitcheck c8 7, c7's start line holding no plan and only #100102 (src/s1.sh) filed, did not hold #100102 and hand it src/s1.sh alone (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  fx_in 'session() { echo "{}"; }; checked() { :; }; growcheck c9 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 2 ] && [ "$(grownwhy)" = '["split",[100103,100104],[100102],"the tests apart"]' ] && [ "$(jq -c '.held | [index(100103) != null, index(100104) != null]' "$ST/control.json")" = '[true,true]' ] \
+    || fail "growcheck c9 7 did not hold #100104, filed for src/s2.sh of the held #100101, and #100103, in place of the held #100102 (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
