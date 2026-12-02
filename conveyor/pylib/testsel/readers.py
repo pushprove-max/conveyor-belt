@@ -8,7 +8,7 @@ from collections.abc import Iterable
 
 ENG = re.compile(r"^conveyor/tests/[^/]+\.test\.sh$")
 LIB = re.compile(r"^conveyor/lib/[^/]+\.sh$")
-TST = re.compile(r"(^|/)[^/]+\.test\.(sh|mjs|py)$")
+TST = re.compile(r"(^|/)[^/]+\.test\.[^/]+$")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 Change = tuple[str, str]
 Hunks = dict[str, list[tuple[int, int, int]] | None]

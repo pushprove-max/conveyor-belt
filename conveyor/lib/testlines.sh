@@ -37,7 +37,7 @@ lineskeep() { # <passes> <log>...
 # engine case file: the runner sources every case file to find its cases (conveyor.test.sh: `. tests/*.test.sh`), so
 # the trace of each one names every other one, and its folder, as read, and a change to one case file picked every
 # engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). No test file (a path
-# that ends .test.sh, .test.mjs or .test.py) that changes brings another test file as its reader either: a change to
+# named <name>.test.<any type>: .test.sh, .test.tsx) that changes brings another test file as its reader either: a change to
 # conveyor/e2e.test.sh picked 16 test files whose traces named it, one of them a case file that failed on main. Only
 # the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file. A case file's own read of
 # another (testcountrunner.test.sh's check of function names) cannot be told from the runner's, so it brings no
@@ -64,7 +64,7 @@ cachereaders() { # <changes> [<worktree>] [<tree>]
   # and lineshit() says whether the change touches one of them.
   out=$(C=$1 awk -F'\t' -v LR="$lr" -v W="$(cachewhole "${2:-${MAIN:-.}}")" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
     function src(p) { return eng(p) || p ~ /^conveyor\/lib\/[^\/]+\.sh$/ }
-    function tst(p) { return p ~ /(^|\/)[^\/]+\.test\.(sh|mjs|py)$/ }
+    function tst(p) { return p ~ /(^|\/)[^\/]+\.test\.[^\/]+$/ }
     function mark(p, e, t) { ch[p] = 1; if (t) return; ct[p] = 1; if (!e) cx[p] = 1 }
     function hit(p, e, t, f) { return e ? (p in cx) : t ? ((p in ct) || (p == f && (p in ch))) : (p in ch) }
     BEGIN { n = split(ENVIRON["C"], l, "\n")

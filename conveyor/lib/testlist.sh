@@ -675,7 +675,7 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
 # link of an engine case file or library file to an engine case file, whose pass names each of those files whatever it
 # runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file to another test file
-# (a path that ends .test.sh, .test.mjs or .test.py), and a link to a test file whose last pass names more inputs than
+# (a file named <name>.test.<type>, of any type), and a link to a test file whose last pass names more inputs than
 # cachewhole() allows. Prints nothing when the file cannot be read.
 linkslive() { # <worktree>
   jq -c --rawfile t <(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u) \

@@ -131,6 +131,17 @@ class Readers(unittest.TestCase):
         self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 4), ["t/a.test.sh", "t/big.test.sh"])
         self.assertEqual(rd.readers([], LAST, 3), [])
 
+    def test_a_test_file_of_any_type_brings_no_reader_and_keeps_its_link(self):
+        # Bug caught: an edit to hooks/sources.test.tsx picked each test whose pass read it (a fixture copy of hooks/), and
+        # its link to such a test was dropped, as only .test.sh, .test.mjs and .test.py named a test file.
+        last = {"t/v.test.sh": ["hooks/sources.test.tsx", "hooks/u.test.d.ts", "hooks/s.tsx"]}
+        for p in ("hooks/sources.test.tsx", "hooks/u.test.d.ts"):
+            with self.subTest(changed=p):
+                self.assertEqual(rd.readers([("M", p)], last, 3), [])
+        self.assertEqual(rd.readers([("M", "hooks/s.tsx")], last, 3), ["t/v.test.sh"])
+        links = {"hooks/sources.test.tsx": ["t/v.test.sh"], "hooks/s.tsx": ["t/v.test.sh"]}
+        self.assertEqual(sl.links_live(links, ["t/v.test.sh"]), {"hooks/sources.test.tsx": ["t/v.test.sh"], "hooks/s.tsx": []})
+
     def test_lines_on_record_narrow_a_reader_of_an_edited_file(self):
         # Bug caught: each page test that read a script ran for a change to one function none of them ran.
         rec = {("t/a.test.sh", "src/x.sh"): ("b1", "3-5", "5")}
