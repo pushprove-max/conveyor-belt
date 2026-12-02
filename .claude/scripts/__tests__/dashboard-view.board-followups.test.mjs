@@ -50,8 +50,8 @@ test('follow-ups: the belt and Queue heads count them, Queue lists the queued on
   assert.deepEqual(chipsIn(head), ['4 follow-ups, 1 held'], `the Queue head, for the cards ${JSON.stringify(d.panels.board.data.cards.map((c) => c.card))} and #20`);
   assert.ok(head.querySelector('.chip-info svg.ico'), 'the Queue chip has its icon');
   const gs = groups(w);
-  assert.deepEqual(gs.map((g) => [g.querySelector('summary').textContent, g.open]), [['Follow-up cards to build next (2)', true], ['Held follow-up cards (1)', true]]);
-  assert.deepEqual(gs.map((g) => Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card)), [['c9-y', 'c9-x'], ['c9-z']], 'the pinned card first, then record order');
+  assert.deepEqual(gs.map((g) => [g.querySelector('summary').textContent, g.open]), [['Follow-up cards to build next (2)', true], ['Held follow-up cards (1)', true], ['Cards with no GitHub issue to build next (1)', true]]);
+  assert.deepEqual(gs.map((g) => Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card)), [['c9-y', 'c9-x'], ['c9-z'], ['c9-t']], 'the pinned card first, then record order; the test fix c9-t in a group of its own');
   const lines = splits(w);
   assert.equal(lines.length, 2, 'the line of open issues, then the line of follow-ups');
   assert.deepEqual(Array.from(lines[1].children, (s) => s.textContent), ['6 follow-up cards', '2 on the belt', '2 queued', '1 held', '1 follow-up issues queued']);
@@ -75,7 +75,7 @@ test('follow-ups: a queued card draws its finding as a level chip, its words and
   held.open = false;
   held.dispatchEvent(new w.Event('toggle'));
   next(w, snapshot(T0 + 15000));
-  assert.deepEqual(groups(w).map((g) => [g.dataset.group, g.open]), [['followups-next', true], ['followups-held', false]], 'the held group, closed, after a refresh');
+  assert.deepEqual(groups(w).map((g) => [g.dataset.group, g.open]), [['followups-next', true], ['followups-held', false], ['cards-next', true]], 'the held group, closed, after a refresh');
 });
 
 // Bug it catches (E3): Unpin in Queue redraws the Board from its answer, not from a snapshot, and the reordered group
@@ -150,7 +150,7 @@ test('follow-ups: with none open, no chip, group or split line', () => {
   deliver(w, d);
   assert.deepEqual(chipsIn(panel(w, 'belt').querySelector('.panel-acts')), [], 'no chip on the belt head');
   assert.deepEqual(chipsIn(column(w, 'queue').querySelector('.board-head')), [], 'no chip on the Queue head');
-  assert.equal(groups(w).length, 0, 'no group');
+  assert.deepEqual(groups(w).map((g) => g.dataset.group), ['cards-next'], 'no follow-up group: the test fix c9-t alone, in the group of cards with no issue');
   assert.equal(splits(w).length, 1, 'the line of open issues alone');
 });
 
@@ -186,4 +186,43 @@ test('follow-ups: Start now on a card with no issue in Held and Queue sends now 
   const row = (key) => panel(w, 'belt').querySelector(`li[data-key="${key}"]`).textContent;
   assert.ok(row('sample:c9-a').includes('beyond the cap: control now c9-a'), `c9-a, no issue, beyond "control now": ${row('sample:c9-a')}`);
   assert.ok(/beyond the cap: control now(?! c9)/.test(row('sample:c9-41')), `c9-41, issue #41, beyond "control now": ${row('sample:c9-41')}`);
+});
+
+// Bug it catches: Queue drew only the follow-up cards with no GitHub issue, so the unheld first slice of a split
+// filed as cards (cardKind issue, no dependency) was not in Queue and had no Start now, though pick takes it next.
+// Its later slice waits on it, a held slice stays in Held only, and a slice already on the belt and a second copy of
+// one id are not drawn again; the test fix c9-t, which pick can start, is listed too.
+test('cards with no issue: Queue lists the ready ones of any kind with Start now, and Start now sends now with the card id', async () => {
+  const w = boot({ tab: 'control' }), d = snapshot(), b = d.panels.board.data;
+  const slice = (card, title, over) => fu(card, title, { cardKind: 'issue', kind: 'Split part of #30', ...over });
+  b.cards.push(slice('c9-s1', 'Slice one'), slice('c9-s2', 'Slice two', { waitsFor: ['c9-s1'] }), slice('c9-s3', 'Slice three', { held: true }),
+    slice('c9-s1', 'Slice one again'), slice('c9-a', 'On the belt'));
+  b.control.order = ['c9-s1'];
+  deliver(w, d);
+  const queue = column(w, 'queue'), g = queue.querySelector('details.queue-group[data-group="cards-next"]');
+  assert.ok(g, `a group of the ready cards with no issue in Queue, for the cards ${JSON.stringify(b.cards.map((x) => [x.card, x.cardKind, x.held, x.waitsFor]))}`);
+  assert.equal(g.querySelector('summary').textContent, 'Cards with no GitHub issue to build next (2)');
+  assert.deepEqual(Array.from(g.querySelectorAll(':scope > ol.rows.numbered > li'), (li) => li.dataset.card), ['c9-s1', 'c9-t'], 'the pinned slice first, then record order');
+  const li = g.querySelector('li[data-card="c9-s1"]');
+  assert.deepEqual([li.querySelector('.row-meta .issue').textContent, chipsIn(li.querySelector('.row-meta'))], ['Split part of #30', []], 'its kind, and no Follow-up chip');
+  assert.ok(column(w, 'held').querySelector('li[data-card="c9-s3"]') && !queue.querySelector('li[data-card="c9-s3"]'), 'the held slice c9-s3 in Held only');
+  const start = () => act(column(w, 'queue').querySelector('details[data-group="cards-next"] li[data-card="c9-s1"]'), 'now');
+  start().click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'one click on Start now of c9-s1 sends nothing');
+  w.reply = record({ held: [], mode: 'run' });
+  start().click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['c9-s1'], repo: 'sample' } }], 'the second click on Start now of c9-s1 sends now c9-s1');
+});
+
+// Bug it catches: with no issue and no follow-up card queued, Queue said "Nothing queued" over a ready slice it lists.
+test('cards with no issue: with no issue queued, Queue does not say "Nothing queued" over a card to build next', () => {
+  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  b.queue = []; b.control.order = [];
+  b.cards = [fu('c9-s1', 'Slice one', { cardKind: 'issue', kind: 'Split part of #30' })];
+  deliver(w, d);
+  const col = column(w, 'queue');
+  assert.equal(col.querySelector('.board-queue-empty'), null, `no empty line, with the queue [] and the cards ${JSON.stringify(b.cards)}: ${col.textContent}`);
+  assert.deepEqual(groups(w).map((x) => x.dataset.group), ['cards-next']);
 });

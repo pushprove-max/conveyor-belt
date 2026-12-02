@@ -1074,8 +1074,9 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
   issue**.
 - Under its issues, the Queue column of **Held and queued issues** shows the review follow-up cards in two open
   groups: **Follow-up cards to build next (N)**, the cards that are not held and can start, and **Held follow-up
-  cards (N)**, the held ones. A card that a rule skips, or that waits on an open issue, is in neither group, also
-  when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
+  cards (N)**, the held ones. A third open group, **Cards with no GitHub issue to build next (N)**, shows the other
+  cards with no GitHub issue that are not held and can start, such as a part of a split issue. A card that a rule
+  skips, or that waits on an open issue, is in none of these groups, also when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
   comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
   queued". When the filter hides every issue and follow-up card in Queue, Queue shows "Nothing queued matches the
@@ -1152,7 +1153,7 @@ stopped project, a loop that does not run, the weekly-limit guard and the daily 
 which one stops it and how to start the picks again.
 
 A card with no GitHub issue also has **Start now**, in the group **Held cards with no GitHub issue** of Held and in the
-follow-up groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
+groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its row in On the belt shows "beyond the cap: control now" and the card id.
 

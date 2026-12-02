@@ -20,15 +20,26 @@
   // the follow-ups. A card, held or not, that a rule skips (rule), that waits on an open issue (waitsFor) or that waits
   // for a release is in none: pick passes it over (readyCards(), parts/rules-produce.js). A card on the belt that the
   // queue still lists counts on the belt only. A list that is not one is empty.
+  const ready = (x) => !x.rule && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && !x.release;
+  // The queued cards with no GitHub issue (cards) that keep keeps and that can start (ready), in pick order (order).
+  function inPick(cards, order, keep) {
+    const o = Array.isArray(order) ? order : [];
+    return objs(cards).filter((x) => keep(x) && ready(x)).map((x, i) => [x, place(o, x), i])
+      .sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] < b[1] ? -1 : 1)).map(([x]) => x);
+  }
   function followups(lists) {
     const seen = new Set(), keys = (x) => [typeof x.card === 'string' && x.card ? `card:${x.card}` : null, Number.isInteger(x.issue) && x.issue > 0 ? `issue:${x.issue}` : null].filter(Boolean);
     const once = (x) => { const k = keys(x); if (!k.length || k.some((y) => seen.has(y))) return false; k.forEach((y) => seen.add(y)); return true; };
-    const ready = (x) => !x.rule && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && !x.release;
-    const order = Array.isArray(lists.order) ? lists.order : [];
     const belt = objs(lists.belt).filter((x) => x.followup === true && x.landed !== true).filter(once);
-    const cards = objs(lists.cards).filter((x) => x.cardKind === 'followup' && ready(x)).map((x, i) => [x, place(order, x), i])
-      .sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] < b[1] ? -1 : 1)).map(([x]) => x).filter(once);
+    const cards = inPick(lists.cards, lists.order, (x) => x.cardKind === 'followup').filter(once);
     return { belt, next: cards.filter((x) => x.held !== true), held: cards.filter((x) => x.held === true), issues: objs(lists.queue).filter((x) => x.followup === true).filter(once) };
   }
-  globalThis.DASH_FOLLOWUPS = { place, followups };
+  // The queued cards with no GitHub issue of every other kind (a slice of a split, a test fix) that pick takes: not
+  // held and ready, in pick order, each card id once. A card the belt (lists.belt) holds is on the belt, not queued.
+  function readyCards(lists) {
+    const seen = new Set(objs(lists.belt).map((x) => x.card).filter((c) => typeof c === 'string' && c));
+    return inPick(lists.cards, lists.order, (x) => x.cardKind !== 'followup' && x.held !== true)
+      .filter((x) => typeof x.card === 'string' && x.card && !seen.has(x.card) && seen.add(x.card));
+  }
+  globalThis.DASH_FOLLOWUPS = { place, followups, readyCards };
 })();
