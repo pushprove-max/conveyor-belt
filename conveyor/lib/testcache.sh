@@ -142,18 +142,20 @@ cacheoff() { # <worktree>
 # off, each test file that pass kept (<worktree>.ready kept, testlist.sh passlist() and keptadd(): each at the commit
 # of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
 # of only documentation sets with no run (docstested()), nor its units, which hold passes of files the card did not
-# select (<worktree>.rerun); no why when the pass names no file.
+# select (<worktree>.rerun); no why when the pass names no file. Its slotWait is the step's wait for test slots
+# (TEST_STEPWAIT, stepwait() below), its mutation check's among them (mutstep(), lib/mutate.sh), as testrec() writes it.
 reusedrec() { # <worktree> <sec>
-  jq -c --argjson s "$2" '{sec: $s, usage: {input:0,write:0,write1h:0,read:0,output:0}, reused: true}
-    + ((.kept | objects | select(. != {}) | {why: .}) // {})' "$1.ready" 2>/dev/null \
-    || jq -cn --argjson s "$2" '{sec: $s, usage: {input:0,write:0,write1h:0,read:0,output:0}, reused: true}'
+  local b
+  b=$(jq -cn --argjson s "$2" --arg sw "${TEST_STEPWAIT:-}" \
+    '{sec: $s, slotWait: ($sw | tonumber? // null), usage: {input:0,write:0,write1h:0,read:0,output:0}, reused: true}') || return
+  jq -c --argjson b "$b" '$b + ((.kept | objects | select(. != {}) | {why: .}) // {})' "$1.ready" 2>/dev/null || printf '%s\n' "$b"
 }
 # stepwait(): a test step's wait for test slots over all its runs (TEST_STEPWAIT, its test line's slotWait: testrec(),
 # lib/testrun.sh), the growth of TEST_SLOTS (tests()) over the step. Its own run's wait counts though a batch's run or
 # norun() then clears TEST_WAIT, so the running hours (rates(), jq/metrics.jq) leave it out. `start` as the step's timer
 # starts, `end` as it stops; `none` for a step whose time is not its own runs' (an end with no start does the same).
 stepwait() { # start|end|none
-  # shellcheck disable=SC2034 # TEST_STEPWAIT is read in testrec(), lib/testrun.sh
+  # shellcheck disable=SC2034 # TEST_STEPWAIT is read in testrec(), lib/testrun.sh, and reusedrec() above
   if [ "$1" = start ]; then TEST_STEPWAIT=''; TEST_STEPAT=${TEST_SLOTS:-0}
   elif [ "$1" = end ] && [ -n "${TEST_STEPAT:-}" ]; then TEST_STEPWAIT=$((${TEST_SLOTS:-0} - TEST_STEPAT)); TEST_STEPAT=''
   else TEST_STEPWAIT=''; TEST_STEPAT=''; fi
