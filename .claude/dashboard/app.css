@@ -1202,8 +1202,9 @@ strong.text-pill { font-weight: 700; }
 .pre-row-off .rules-seg, .pre-row-off .rules-key { opacity: .45; }
 .pre-form { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .pre-form label { display: grid; gap: var(--sp-1); }
-/* Wide screen: the preset picked, or the editor, stays in view as the cards scroll, and scrolls in its place. */
-@media (min-width: 1101px) { .pre-detail { position: sticky; top: var(--sp-3); max-height: calc(100vh - 2 * var(--sp-3)); overflow: auto; } }
+/* Wide screen: the preset picked, or the editor, stays in view below the sticky head (--head-h) as the cards scroll,
+   and scrolls in its place. */
+@media (min-width: 1101px) { .pre-detail { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2)); overflow: auto; } }
 /* Tablet: the list, then the preset picked under it; with none picked that side is not drawn. */
 @media (max-width: 1100px) { .pre-two { grid-template-columns: minmax(0, 1fr); } .pre-detail[data-empty="true"] { display: none; } }
 /* Phone: one preset card a line, a diff row two lines (the rule; now → with the preset), and each control 44px high. */

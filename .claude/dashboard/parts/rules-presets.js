@@ -483,7 +483,7 @@
     hl.append(...highlights(p.set).map((t) => S.ctx.chip(t, 'quiet')));
     const used = h('span', u.length ? 'pre-used' : 'board-from pre-used', u.length ? u.join(', ') : 'no project'); used.title = `Used by ${used.textContent}`;
     foot.append(countChip(rec, p), h('span', 'board-label', 'Used by'), used);
-    card.append(head, h('p', 'pre-sum', p.what || ''), hl, foot);
+    card.append(head, window.DASH_APP.text.fill(h('p', 'pre-sum'), p.what || '', null, new Set(), 'notes'), hl, foot);
     return card;
   }
   // The right side: the editor while one is open, the preset picked, or what to do with none picked.
@@ -500,7 +500,7 @@
     el.dataset.preset = p.id;
     top.append(h('h3', 'pre-title', p.name), h('span', 'board-from', kindOf(p)), countChip(rec, p), button('Close', 'btn-quiet pre-close', 'preset-close', `Close ${p.name}`, () => { P.id = null; P.skip.clear(); draw(); }));
     const out = RULES.length - flat(p.set).filter(([k]) => RULE.has(k)).length, n = d.same.length;
-    el.append(top, h('p', 'pre-what', p.what || ''), diffTable(d),
+    el.append(top, window.DASH_APP.text.fill(h('p', 'pre-what'), p.what || '', null, new Set(), 'notes'), diffTable(d),
       h('p', 'board-from', `${plural(n, 'rule', 'rules')} of the preset already ${n === 1 ? 'has' : 'have'} its value. ${plural(out, 'rule', 'rules')} not in the preset ${out === 1 ? 'stays as it is' : 'stay as they are'}.`));
     // What the Test step will do after it: with teststep solo, the overlap note while Cards at once is above 1. The test
     // before a push is said only while Test before a push is On after it (not a row cleared, nor the pack's setting).
