@@ -39,6 +39,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         # The test map's build runs the whole suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
+        # The suite plan starts a Tests seat session, sets the pack, host file and control record, or files cards: an admin's.
+        if not machine and body['action'].startswith('suite-plan') and not globals()['is_admin'](user):
+            return self.reply(403, 'only an admin plans the suite, applies its settings or files its cards')
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
         if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not globals()['is_admin'](user):
             return self.reply(403, 'only an admin changes the test command')
@@ -53,9 +56,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         # A judge replay's run calls the judge with the host's model account once a review: an admin's. Its estimate calls no model.
         if not machine and body['action'] == 'replay' and body['args'][-1] != '--estimate' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin runs a judge replay')
-        # A Tests page action on a list of files is answered one result a file; only it may be over MAX_CONTROL_BODY.
+        # A Tests page action on a list of files is answered one result a file; only it may be over MAX_CONTROL_BODY,
+        # and a suite plan's filing, whose edited texts may be up to SUITE_FILE_BODY (the base part's).
         files = None if machine else test_files(body['action'], body['args'])
-        if int(length) > MAX_CONTROL_BODY and not files:
+        if int(length) > globals()['SUITE_FILE_BODY' if not machine and body['action'] == 'suite-plan-file' else 'MAX_CONTROL_BODY'] and not files:
             return self.send_error(413)
         if self.authed() != user:  # a logout, revoke or removal while the body was on its way
             return self.reply(401, 'log in to steer the loop')
@@ -125,9 +129,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
         # Compare's answer is the whole comparison (totals, the tasks, each flipped task's facts); a Start's and a check's
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
-        # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines); the ruling row keeps its last line.
+        # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
+        # apply or filing (a line a setting or card); the ruling row keeps its last line.
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) \
-            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action == 'preset'
+            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file')
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row.

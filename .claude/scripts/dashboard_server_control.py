@@ -314,8 +314,8 @@ def control_ok(body):
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
         # (REDCARD comes from the base part, run in this namespace: globals() names it where a linter reads this file alone.)
         return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
-    if a == 'part':  # Needs you's Change Done-when on a blocked split part (part_ok(), the base part)
-        return globals()['part_ok'](v)
+    if a == 'part' or a.startswith('suite-plan'):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part)
+        return globals()['part_ok'](v) if a == 'part' else globals()['suite_plan_ok'](a, v)
     return False
 
 
@@ -624,8 +624,8 @@ def control_script(action, args, main, today, record=None, user=None):
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
         return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('preset', 'part'):  # preset_script() or part_script(), the base part's, run in this namespace
-        return globals()[action + '_script'](args, conv)
+    if action in ('preset', 'part', 'suite-plan', 'suite-plan-apply', 'suite-plan-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, run in this namespace
+        return globals()[action + '_script'](args, conv) if action in ('preset', 'part') else globals()['suite_plan_script'](action, args, conv, record or main)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':

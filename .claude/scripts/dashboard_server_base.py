@@ -136,7 +136,8 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # flaky off`, which files no issue), test-close (an issue closed with a comment, then `conveyor.sh flaky closed`) and test-issue (`conveyor.sh testissue`: an issue filed about a file with the title and body sent,
 # such as an Optimize issue, "Optimize the test file <file>"); testaction judge, explain or run and test-issue also take a list of
 # files (test-issue: a file, title and body each), one action or issue a file, and answer JSON {results: [{file, id} or
-# {file, refused}]}, one a file in the list's order,
+# {file, refused}]}, one a file in the list's order; suite-plan, suite-plan-apply and suite-plan-file (the suite plan,
+# an admin's alone: suite_plan_ok(), below),
 # with its arguments as strings, each checked here before any command is built from it. Every action carries repo:
 # the record of conveyor/host.json it is for (the Board and the Rules tab steer every record on the host, and Needs you
 # lists every record's cards); the command then runs on that record's checkout, so an issue number is never read as
@@ -337,6 +338,8 @@ HEALS_HARM_MAX = 10  # the most entries one heals harm files (one card each, wit
 # depends reads the open issues and writes the issue's body, each through gh (the write under gh-write's 60 s timeout).
 CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, 'close': 60,'start': 90, 'build': 60, 'heals': 60, 'depends': 120,
                    'testaction': 60, 'testmap': 60, 'test-close': 60, 'test-issue': 60, 'card-issue': 150,  # card-issue files and closes, each under gh-write's 60 s; testaction and testmap stop wait up to 40 s for the end
+                   'suite-plan': 60, 'suite-plan-apply': 60,  # suite-plan stop waits as testaction stop; apply waits for the control lock
+                   'suite-plan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
                    'replay': 60,  # the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
@@ -714,6 +717,55 @@ def part_script(args, conv):
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
     return (f'f=$(mktemp) || exit 1; printf "%s\\n" {q(args[2])} > "$f"; {conv} part {q(args[0])} amend --done-when "$f"; '
             'rc=$?; rm -f "$f"; exit $rc')
+
+
+# The Tests page's suite plan (an admin's alone; conveyor/lib/suiteplan.sh checks each value again): suite-plan [--target
+# <min>] starts `testaction suite-plan`, suite-plan stop <id> stops it; suite-plan-apply <id> <setting>... sets the
+# plan's TOGGLE values of the settings checked (`suite-plan apply`: the values are the record's, never sent);
+# suite-plan-file <id> [--cards <n>,...] [--edit <n> <title> <body>]... files the cards selected, each edited one with
+# the title and text sent (`suite-plan file`). Its edited texts may pass MAX_CONTROL_BODY, up to SUITE_FILE_BODY, which
+# still fits one argument of the host's command (Linux takes 128 KiB).
+SUITE_FILE_BODY = 4 * MAX_CONTROL_BODY
+SUITE_CARDS = re.compile(r'[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*')  # the card numbers of a plan, as spfile() takes them
+SUITE_SETTING = re.compile(r'[A-Za-z][A-Za-z.]{0,39}')  # a setting's name; the host takes only the ones a plan can set
+
+
+def suite_plan_ok(a, v):
+    """Whether the args are one suite plan action's (a: suite-plan, suite-plan-apply or suite-plan-file)."""
+    if a == 'suite-plan':
+        return v == [] or (len(v) == 2 and ((v[0] == '--target' and re.fullmatch(r'[1-9][0-9]{0,3}', v[1]) is not None)
+                                            or (v[0] == 'stop' and RUN_ID.fullmatch(v[1]) is not None)))
+    if a == 'suite-plan-apply':
+        return len(v) >= 2 and RUN_ID.fullmatch(v[0]) is not None and len(set(v[1:])) == len(v) - 1 and all(SUITE_SETTING.fullmatch(x) for x in v[1:])
+    return a == 'suite-plan-file' and len(v) >= 1 and RUN_ID.fullmatch(v[0]) is not None and suite_file_rest_ok(v[1:])
+
+
+def suite_file_rest_ok(v):
+    """Whether v is --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
+    as a test-issue's, a text of printable lines with a character that is not a space."""
+    cards, edited = False, set()
+    while v:
+        if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
+            cards, v = True, v[2:]
+        elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
+              and said_ok(v[2]) and len(v[2]) <= 200 and v[3].strip() and all(x.isprintable() for x in v[3].split('\n'))):
+            edited.add(v[1])
+            v = v[4:]
+        else:
+            return False
+    return True
+
+
+def suite_plan_script(action, args, conv, home):
+    """The command of one checked suite plan action. Filing runs in the record's checkout <home> (gh finds its
+    repository there), with no Foreman mark, as test-issue's: the owner pressed the button."""
+    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    words = ' '.join(q(x) for x in args)
+    if action == 'suite-plan':
+        return f'{conv} testaction stop {q(args[1])}' if args[:1] == ['stop'] else f'{conv} testaction suite-plan {words}'.rstrip()
+    if action == 'suite-plan-apply':
+        return f'{conv} suite-plan apply {words}'
+    return f'cd {q(home)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} suite-plan file {words}'
 
 
 def preset_script(args, conv):

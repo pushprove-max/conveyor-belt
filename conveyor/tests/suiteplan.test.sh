@@ -189,3 +189,52 @@ t_spfilelock() {
   [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["Share one fixture","Drop a sleep"]' ] && [ "$(tarec $id '.filed | tojson')" = '{"2":"#100101","4":"#100102"}' ] \
     || fail "two suite-plan file runs of $id at once filed a card twice, or lost one: $(cat "$STUB/filed") $(cat "$ST/testactions/$id.json")"
 }
+
+# Bugs caught: `suite-plan file --edit` filed the record's title and text and not the ones the owner edited, or wrote
+# the edit into the record; an edit of a card not chosen, or a text with no `## Done when` item, was taken.
+t_spfileedit() {
+  tasetup; local id=0000000000c1 out
+  spplan
+  out=$(loop suite-plan file $id --cards 2 --edit 2 'One line' 2>&1); [ $? = 2 ] && grep -qF 'usage: conveyor.sh suite-plan file <id>' <<<"$out" \
+    || fail "suite-plan file $id --cards 2 --edit 2 with no text was not refused: $out"
+  out=$(loop suite-plan file $id --cards 4 --edit 2 'Share it' $'Once.\n\n## Done when\n- once' 2>&1); [ $? = 2 ] \
+    && grep -qF 'card 2 is edited but is not one to file: not in the plan, not chosen or filed before; nothing filed' <<<"$out" \
+    || fail "suite-plan file $id --cards 4 --edit 2, card 2 not chosen, was not refused: $out"
+  out=$(loop suite-plan file $id --cards 2 --edit 2 'Share it' 'Once.' 2>&1); [ $? = 2 ] \
+    && grep -qF 'the text of card 2 of the suite plan 0000000000c1 has no ## Done when section with an item, which an issue needs; nothing filed' <<<"$out" \
+    || fail "suite-plan file $id --cards 2 --edit 2 with a text with no Done when item was not refused: $out"
+  [ ! -s "$STUB/filed" ] || fail "a refused suite-plan file --edit filed an issue: $(cat "$STUB/filed")"
+  out=$(loop suite-plan file $id --cards 2,1 --edit 2 'Share it once' $'Make it once, edited.\n\n## Done when\n- once') || fail "suite-plan file $id --cards 2,1 --edit 2 failed: $out"
+  [ "$(jq -sc 'map([.title, .body])' "$STUB/filed")" = '[["Share it once","Make it once, edited.\n\n## Done when\n- once"],["Pool the runner","Pool it.\n\nDepends on: #100101\n\n## Done when\n- pooled"]]' ] \
+    || fail "suite-plan file $id --edit 2 did not file card 2 with its edited title and text, and card 1 as the record has it: $(cat "$STUB/filed")"
+  [ "$(tarec $id '.cards[1].title')" = 'Share one fixture' ] || fail "suite-plan file --edit changed the record's card: $(tarec $id '.cards[1] | tojson')"
+}
+
+# Bugs caught: `suite-plan apply` set a value the browser sent, or one its setting does not take; it set some settings
+# and then refused another, so a refused apply changed the pack; a setting went to the wrong file (testTmpfs is the
+# host file's, suiteAtOnce the control record's, the others the pack's test settings).
+t_spapply() {
+  tasetup; local id=0000000000c1 out pack
+  spplan && jq -c '.toggles = [{setting: "test.cache", value: "manifest", reason: "r"}, {setting: "test.shellAccel", value: "true", reason: "r"},
+    {setting: "test.poolCommand", value: "bash tools/pool.sh", reason: "r"}, {setting: "testTmpfs", value: "false", reason: "r"}, {setting: "suiteAtOnce", value: "6", reason: "r"}]' \
+    "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
+  pack=$(cat "$R/.conveyor/project.json")
+  out=$(loop suite-plan apply $id test.cache test.cache 2>&1); [ $? = 2 ] && grep -qF 'usage: conveyor.sh suite-plan apply' <<<"$out" || fail "suite-plan apply with a setting named twice was not refused: $out"
+  out=$(loop suite-plan apply $id test.command 2>&1); [ $? = 2 ] && grep -qF 'usage: conveyor.sh suite-plan apply' <<<"$out" || fail "suite-plan apply of test.command, no setting a plan sets, was not refused: $out"
+  jq -c '.toggles[0].value = "fast" | .toggles[3].value = "/nonexistent-folder"' "$ST/testactions/$id.json" > "$ST/testactions/0000000000c2.json" || fail "the plan could not be written"
+  out=$(loop suite-plan apply 0000000000c2 test.shellAccel test.cache 2>&1); [ $? = 2 ] && grep -qF 'sets test.cache to "fast": it must be manifest or off; nothing set' <<<"$out" \
+    || fail "suite-plan apply of test.shellAccel true, then test.cache fast, was not refused: $out"
+  out=$(loop suite-plan apply 0000000000c2 testTmpfs 2>&1); [ $? = 2 ] \
+    && grep -qF "sets testTmpfs to \"/nonexistent-folder\": the host file's testTmpfs ($XDG_CONFIG_HOME/conveyor/host.json) is '/nonexistent-folder', a folder this user cannot write; nothing set" <<<"$out" \
+    || fail "suite-plan apply of testTmpfs /nonexistent-folder was not refused with testtmpfs()'s reason, naming the real host file: $out"
+  [ "$(cat "$R/.conveyor/project.json")" = "$pack" ] || fail "a refused suite-plan apply changed the pack: $(cat "$R/.conveyor/project.json")"
+  jq -c 'del(.toggles[4])' "$ST/testactions/$id.json" > "$ST/testactions/0000000000c3.json" || fail "the plan could not be written"
+  out=$(loop suite-plan apply 0000000000c3 suiteAtOnce 2>&1); [ $? = 2 ] && grep -qF 'the suite plan 0000000000c3 has no TOGGLE of suiteAtOnce; nothing set' <<<"$out" \
+    || fail "suite-plan apply of a setting the plan has no TOGGLE of was not refused: $out"
+  out=$(loop suite-plan apply $id suiteAtOnce testTmpfs test.poolCommand test.shellAccel test.cache) || fail "suite-plan apply $id failed: $out"
+  [ "$(jq -c '.test | [.cache, .shellAccel, .poolCommand]' "$R/.conveyor/project.json")" = '["manifest",true,"bash tools/pool.sh"]' ] \
+    || fail "suite-plan apply did not set the pack's test settings to the plan's values: $(jq -c .test "$R/.conveyor/project.json")"
+  [ "$(jq -c .testTmpfs "$XDG_CONFIG_HOME/conveyor/host.json")" = false ] || fail "suite-plan apply did not set the host file's testTmpfs to false: $(cat "$XDG_CONFIG_HOME/conveyor/host.json")"
+  [ "$(loop control | jq -c .suiteAtOnce)" = 6 ] || fail "suite-plan apply did not set the control record's suiteAtOnce to 6: $(loop control | jq -c .suiteAtOnce)"
+  grep -qxF 'Set suiteAtOnce to 6 in the control record' <<<"$out" || fail "suite-plan apply did not say what it set: $out"
+}

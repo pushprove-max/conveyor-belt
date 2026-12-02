@@ -325,9 +325,13 @@ Tests:
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
-- `suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of a suite plan that ended done, all of them or the
-  numbers you give, in wave order. Each card gets a `Depends on:` line for each card that it needs
+- `suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a suite plan that
+  ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
+  that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own
   (`conveyor/README.md`, Test actions).
+- `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
+  that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
+  `suiteAtOnce` (`conveyor/README.md`, Test actions).
 - `card [--release <version>] <title> <body>` is the Foreman's order (`foreman.sh ask <project> card ...`). With the
   rule **Foreman orders** On (**Release fix cards**, with `--release`), it starts a held card with no GitHub issue.
   Otherwise it files an issue and holds it.

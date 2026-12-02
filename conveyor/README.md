@@ -2432,6 +2432,20 @@ also refuses when a card has no `## Done when` section with a `- <item>` line, o
 GitHub issue: an issue waits only on issues. When a card cannot be filed, the command stops at that card (exit 1).
 The cards before it stay filed.
 
+`--edit <n> <title> <body>` (once for each card) files card `<n>` with that title and body in place of the plan's
+own. The record keeps the plan's own text. The title is one line. The command refuses (exit 2) and files nothing when
+card `<n>` is not one that it files now, or when the body has no `## Done when` section with a `- <item>` line,
+whatever the rule is.
+
+`conveyor.sh suite-plan apply <id> <setting>...` sets each setting that you name to the value of its `TOGGLE` line in
+the plan `<id>`, which must have ended done. You name the settings, and the values come from the plan. The settings
+are `testTmpfs` (in the host file: `auto`, `false` or a folder from `/` that the test runs can use), `test.cache`
+(`manifest` or `off`), `test.shellAccel` (`true` or `false`), `test.poolCommand` (a command), all three in the pack,
+and `suiteAtOnce` (a whole number from 1 to 999, as `control atonce` sets it). The command first checks every value.
+It refuses (exit 2) and sets nothing when a setting is not one of these or is named twice, when the plan has no
+`TOGGLE` line for it, or when its value is not one that the setting takes. It prints one line for each setting that
+it sets. When a write fails, it stops (exit 1), and the settings that it set before stay set.
+
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
 `test.fileCommand`, on main as it is at the ask, in a worktree of that commit (removed when the run ends), on one of the
