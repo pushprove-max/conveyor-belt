@@ -292,9 +292,9 @@ class Routes(Base):
         """Bug caught: acctdir()'s port took the first object with the name even when its configDir is empty (jq
         passes it over), or did not put ~/ and a relative folder under home."""
         h = self.put_host({"accounts": [{"name": "w", "configDir": ""}, {"name": "w", "configDir": "~/w"}, {"name": "r", "configDir": "r/d"}]})
-        self.assertEqual((routes.folder(h, "w", "/home/u"), routes.folder(h, "r", "/home/u"), routes.folder(h, "x", "/home/u")),
-                         ("/home/u/w", "/home/u/r/d", None))
-        rc, out, _ = control_ask("acctenv", f"host={h}", "name=x", "home=/home/u")
+        self.assertEqual((routes.folder(h, "w", "/home/dev"), routes.folder(h, "r", "/home/dev"), routes.folder(h, "x", "/home/dev")),
+                         ("/home/dev/w", "/home/dev/r/d", None))
+        rc, out, _ = control_ask("acctenv", f"host={h}", "name=x", "home=/home/dev")
         self.assertEqual((rc, out), (1, f"the account x this card started on is not in the host file's accounts ({h})\n"))
 
 

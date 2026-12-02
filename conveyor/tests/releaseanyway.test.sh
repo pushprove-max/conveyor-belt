@@ -161,3 +161,24 @@ t_relskipstale() {
     and .mode == null and .files == null and .suiteResult == null' "$RUN" > /dev/null \
     || fail "the record of release-run skip 9.9.9 --by owner keeps the failed suite of ${old:0:12} against ${O:0:12}: $(cat "$RUN")"
 }
+# Release 1.18.0. Bug: release-run skip took no --allow-commit, so a pushed commit with a privacy hit the owner keeps
+# (only a history rewrite could remove it) stopped a release with no suite, with no way past it. The hit in a commit
+# not named still stops it, and the release keeps the commits passed over and who said so, as release's (t_cutallow).
+t_relskipallow() {
+  local O RUN out a b AT=@
+  relskipnotes 9.9.9; RUN=$T/$CASE/cards/release/run.json
+  tune 'del(.privacy)' || fail "the fixture could not be made"
+  a=$(git -C "$R" commit -q --allow-empty -m "fix: ask someone${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
+    && b=$(git -C "$R" commit -q --allow-empty -m "fix: ask other${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
+    && git -C "$R" push -q origin main || fail "the fixture could not be made"
+  out=$(loop release-run skip 9.9.9 --by owner --allow-commit "${a:0:12}" 2>&1); [ $? = 1 ] \
+    && grep -q "privacy check finds something in commits since v1.0.0: ${b:0:12} (run" <<<"$out" || fail "a hit in a commit not named was passed over, or the named one still refused: $out"
+  [ -z "$(git -C "$T/$CASE/origin" tag -l v9.9.9)" ] || fail "a refused release-run skip --allow-commit was tagged"
+  out=$(loop release-run skip 9.9.9 --by owner --allow-commit "${a:0:12}" --allow-commit 2>&1); [ $? = 2 ] && grep -q 'usage: conveyor.sh release-run' <<<"$out" \
+    || fail "release-run skip with an --allow-commit that names no commit was taken: $out"
+  out=$(loop release-run skip 9.9.9 --by owner --allow-commit "${a:0:12}" --allow-commit "${b:0:12}" 2>&1) || fail "release-run skip with only named, pushed hits was refused: $out"
+  grep -qF "passes over its hits in $b $a, on origin/main, by owner" <<<"$out" && [ -n "$(git -C "$T/$CASE/origin" tag -l v9.9.9)" ] && [ ! -e "$STUB/full-at" ] \
+    || fail "release-run skip did not say what it passed over, was not tagged, or ran the suite: $out"
+  jq -e --arg a "$a" --arg b "$b" '.state == "released" and .skipped.by == "owner" and .allowed == {by: "owner", commits: [$b, $a]}' "$RUN" > /dev/null \
+    || fail "the record of release-run skip does not keep the commits passed over and who said so: $(cat "$RUN")"
+}

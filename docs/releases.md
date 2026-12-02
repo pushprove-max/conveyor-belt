@@ -403,7 +403,8 @@ user, as `<who>`.
 ## A release without the test suite
 
 Use this only when the owner says so. Run `conveyor.sh release-run skip <version> --by <who>`, with the name of the
-person who decided. It stops, and changes nothing, when there are no notes (the state folder has no
+person who decided. Add `--allow-commit <sha>` for each pushed commit whose privacy hits the owner keeps, as
+[Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds) says. It stops, and changes nothing, when there are no notes (the state folder has no
 `release/<version>.md` with text, and `main` on GitHub has no `docs/releases/<version>.md`), or when the tag
 `v<version>` exists. Then it stops the release run of that version, as `release-run stop <version>`
 does, and runs `release` with no suite. All the other checks of step 5 apply, and so do the release hold and the
