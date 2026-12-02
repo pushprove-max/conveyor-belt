@@ -433,7 +433,7 @@ STEPS = get_args(Step)
 
 class CardRecord(Shape):
     """One line of the card records. The fields with no default are the ones every line has (check.jq's need); each
-    other one is a field check.jq knows (its known), of the type check.jq tests whatever the step. check.jq's
+    other one is a field check.jq knows (its known), of the type check.jq tests whatever the step (its typed). check.jq's
     comments say what each field records and which step writes it."""
     card: str
     issue: float
@@ -650,12 +650,14 @@ def why(r):
 
 def kind(r):
     """check.jq's kind: unknown when only a name this schema does not know refuses the line (a newer engine wrote it:
-    a field, or a step whose line's other required fields pass), else bad."""
+    a field, or a step whose line's other required fields pass and whose every known field is of its type: check.jq's
+    typed), else bad."""
     if not isinstance(r, dict):
         return "bad"
     k = {x: v for x, v in r.items() if x in FIELDS}
     s = k.get("step")
-    return "unknown" if good(k) or (isinstance(s, str) and s not in STEPS and all(needok(k, f) for f in NEED if f != "step")) \
+    return "unknown" if good(k) or (isinstance(s, str) and s not in STEPS and all(needok(k, f) for f in NEED if f != "step")
+                                     and all(conform(FIELDS[f], v) for f, v in k.items() if f != "step")) \
         else "bad"
 
 

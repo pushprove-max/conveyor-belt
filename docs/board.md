@@ -544,7 +544,8 @@ is.
   shows.
 - **Records set aside** in Health names each line of the card records that the record check set aside as broken,
   with its line number and the field it refused. A line refused only for a field or a step that the check does not
-  know is not set aside: it shows under **Records of a newer engine**. Each line is in `quarantined.jsonl` in the state folder. When the record is right
+  know is not set aside: it shows under **Records of a newer engine**. A line with a step that the check does not
+  know and a known field of the wrong type is set aside. Each line is in `quarantined.jsonl` in the state folder. When the record is right
   and the check is wrong, fix `conveyor/jq/check.jq` and `conveyor/pylib/schema.py`, which holds the same rules, and keep the line: the next record check puts it back in the card
   records, in time order, and the row no longer names it. A line whose card was given back with `retry`, or archived,
   stays set aside. When the writer is wrong, fix the writer, then remove the line from that file.

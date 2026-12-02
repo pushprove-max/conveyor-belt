@@ -527,7 +527,7 @@ t_checkjqkind() {
   local b='{"card":"c7","issue":7,"reason":"","result":"ok","sha":"","step":"picked","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0}' f got
   f=${b/picked/future}
   got=$(printf '%s\n' "$b,\"zzzNew\":1,\"yyyNew\":[]}" "$f}" "$f,\"zzzNew\":1}" "$b,\"zzzNew\":1,\"lane\":\"x\"}" "${b/\"sha\":\"\"/\"sha\":5},\"zzzNew\":1}" \
-    "${f/\"sha\":\"\"/\"sha\":5}}" '{"step":"future"}' junk '[1]' | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1,3 | tr '\t\n' ': ')
-  [ "$got" = '1:unknown 2:unknown 3:unknown 4:bad 5:bad 6:bad 7:bad 8:bad 9:bad ' ] \
-    || fail "the record check, given 1 two new keys, 2 step future, 3 both, 4 a new key and lane \"x\", 5 a new key and sha 5, 6 step future and sha 5, 7 step future alone, 8 junk and 9 [1], gave the kinds: $got"
+    "${f/\"sha\":\"\"/\"sha\":5}}" '{"step":"future"}' junk '[1]' "$f,\"sec\":\"9\"}" | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1,3 | tr '\t\n' ': ')
+  [ "$got" = '1:unknown 2:unknown 3:unknown 4:bad 5:bad 6:bad 7:bad 8:bad 9:bad 10:bad ' ] \
+    || fail "the record check, given 1 two new keys, 2 step future, 3 both, 4 a new key and lane \"x\", 5 a new key and sha 5, 6 step future and sha 5, 7 step future alone, 8 junk, 9 [1] and 10 step future and sec \"9\" (a known field of the wrong type: bad, so it is set aside), gave the kinds: $got"
 }

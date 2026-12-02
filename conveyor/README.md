@@ -310,7 +310,8 @@ is not JSON, has a required field missing or has a value of the wrong type. A li
 field or a step it does not know stays in `cards.jsonl`, because a newer copy of the engine wrote it. The loop's
 pick, the snapshot, the Board, `conveyor.sh cards` and `conveyor.sh health` leave that line out, and Health shows `<n> card records have
 fields or steps this engine does not know (newest <time>): a newer engine wrote them; this engine skips them`. When
-you update this engine to one that knows the field or step, it reads the line again.
+you update this engine to one that knows the field or step, it reads the line again. A line with a step it does not
+know and a known field of the wrong type, such as `"sec": "9"`, is broken, so it goes to `quarantined.jsonl`.
 
 The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
 check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
