@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The engine's daemon: it serves the calls of its Python modules on one Unix socket, with no process start for each
+call. Each call is one connection in the stdb_rpc wire format (tools/sh-accel/conveyor_builtins.c).
+
+Usage: python3 -S -m pylib.daemon <sock>    (state.py --daemon <sock> runs it too)
+
+A call: 'M' <module>, optional, first (with none, the module is state); 'F' <folder>; 'A' <arg> for each arg; 'D';
+then, when the module reads the call's stdin (its reads(args)), 'I' <stdin bytes> until 'E'. A call whose module
+does not read its stdin is answered without waiting for its end. The answer is the call's stdout ('O'), its stderr ('R')
+and its exit code ('X'), as a call of the module run on its own gives them. A module the daemon does not serve, and
+any other frame order, are refused with exit 2. The daemon prints "ready" on stdout once it listens, and runs until a
+SIGTERM or SIGINT; the socket file is removed then. A path it is given (the folder, a path in the args that the
+module checks with mine()) must be absolute, and not under /dev or /proc: it has not the caller's working folder or
+files.
+
+Modules (MODULES): state, the state database (pylib/state.py: see its usage). A module is added with one call of
+register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
+call sends stdin, and setup() runs once before the daemon listens. A module reads the call's stdin with stdin().
+"""
+import collections
+import io
+import os
+import sqlite3
+import struct
+import sys
+import threading
+from typing import Any
+
+# A module the daemon serves: run(folder, args) -> exit code, reads(args) -> whether the call sends stdin, setup().
+Module = collections.namedtuple("Module", "run reads setup")
+MODULES = {}
+# Each request's own (threading.local), set in start(): its stdin (data), stdout (out) and stderr (err); None outside
+# the daemon.
+REQ: Any = None
+
+
+def fail(msg):
+    print("daemon.py: " + msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def register(name, run, reads=lambda args: False, setup=lambda: None):
+    """The module name, served by run (see the usage); a later call of the same name takes its place."""
+    MODULES[name] = Module(run, reads, setup)
+
+
+def stdin():
+    """The call's stdin: the request's in the daemon, else this process's."""
+    return REQ.data if REQ is not None else sys.stdin.buffer.read()
+
+
+def mine(path):
+    """path; in the daemon it must be absolute and not under /dev or /proc, as a relative path or a /dev/fd/<n> names
+    the caller's own working folder or open file, which the daemon has not: another path is refused (fail())."""
+    if REQ is not None and (not os.path.isabs(path) or path.split("/")[1] in ("dev", "proc")):
+        fail(f"the daemon has not the caller's working folder or open files: not an absolute path outside /dev and /proc: {path}")
+    return path
+
+
+class Stream:
+    """sys.stdout or sys.stderr in the daemon: the request's own (REQ.out, REQ.err) in a request's thread, else real."""
+    def __init__(self, name, real):
+        self.name, self.real = name, real
+
+    def __getattr__(self, a):
+        s = getattr(REQ, self.name, None)
+        return getattr(self.real if s is None else s, a)
+
+
+def frame(c):
+    """The next frame of the connection c, as (type, payload); (None, b"") when it ends first."""
+    got = []
+    for n in (5, None):
+        b = bytearray()
+        n = n or struct.unpack(">I", got[0][1:])[0]
+        while len(b) < n:
+            x = c.recv(min(n - len(b), 1 << 20))
+            if not x:
+                return None, b""
+            b += x
+        got.append(bytes(b))
+    return got[0][:1], got[1]
+
+
+def frames(c, more, end, what):
+    """The payloads of the frames of type more that come next on c, up to the frame of type end; another frame (or
+    the end of the connection) is refused (fail()), what naming the part of the call that belongs there."""
+    got = []
+    t, p = frame(c)
+    while t == more:
+        got.append(p)
+        t, p = frame(c)
+    if t != end:
+        fail(f"the daemon got the frame {t!r} where {what} belongs")
+    return got
+
+
+def called(c):
+    """The call read from the connection c (see the usage), as (module, folder, args); the stdin it sends is REQ.data.
+    A module not in MODULES, or any other frame order, is refused (fail())."""
+    t, folder = frame(c)
+    name = "state"
+    if t == b"M":
+        name = os.fsdecode(folder)
+        if name not in MODULES:
+            fail(f"the daemon serves no module {name!r}, only: {' '.join(sorted(MODULES))}")
+        t, folder = frame(c)
+    if t != b"F":
+        fail(f"the daemon got the frame {t!r} where the state folder belongs")
+    m = MODULES[name]
+    args = [os.fsdecode(p) for p in frames(c, b"A", b"D", "an arg or the end of the args")]
+    folder = mine(os.fsdecode(folder))
+    if m.reads(args):
+        REQ.data = b"".join(frames(c, b"I", b"E", "stdin or its end"))
+    return m, folder, args
+
+
+def request(c):
+    """One call on the connection c (called()), answered as the module run on its own answers it: 'O' <stdout>,
+    'R' <stderr>, 'X' <exit code>. A database or file error that would end the module with a traceback ends the call
+    with 1."""
+    REQ.data, REQ.out, REQ.err = None, io.StringIO(), io.StringIO()
+    try:
+        m, folder, args = called(c)
+        code = m.run(folder, args)
+    except SystemExit as x:
+        code = x.code if isinstance(x.code, int) else 0 if x.code is None else 1
+    except (sqlite3.Error, OSError, ValueError, LookupError):
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        code = 1
+    try:
+        for t, s in ((b"O", REQ.out), (b"R", REQ.err)):
+            b = s.getvalue().encode("utf-8", "surrogateescape")
+            if b:
+                c.sendall(t + struct.pack(">I", len(b)) + b)
+        c.sendall(b"X" + struct.pack(">I", 4) + struct.pack(">I", code))
+    except OSError:
+        pass  # the caller is gone: no one reads the answer
+    finally:
+        c.close()
+
+
+def start():
+    """The daemon's state before its first request: REQ, each module's setup(), and sys.stdout and sys.stderr as each
+    request's own (Stream)."""
+    global REQ
+    REQ = threading.local()
+    for m in MODULES.values():
+        m.setup()
+    sys.stdout, sys.stderr = Stream("out", sys.stdout), Stream("err", sys.stderr)
+
+
+def serve(path):
+    """The daemon (see the usage), on the Unix socket path, until a SIGTERM or SIGINT; the socket file is removed then."""
+    import signal
+    import socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.bind(path)
+    except OSError:
+        # A socket file no daemon listens on (one killed) is taken; one a daemon listens on, or a file of another
+        # kind, is not.
+        import stat
+        if not stat.S_ISSOCK(os.stat(path).st_mode):
+            fail(f"{path} is there and is not a socket")
+        try:
+            socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).connect(path)
+            fail(f"a daemon already listens on {path}")
+        except ConnectionRefusedError:
+            os.remove(path)
+            s.bind(path)
+    s.listen(64)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    start()
+    print("ready", file=sys.__stdout__, flush=True)
+    try:
+        while True:
+            c, _ = s.accept()
+            threading.Thread(target=request, args=(c,), daemon=True).start()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        s.close()
+        os.remove(path)
+
+
+# The state module (pylib/state.py). Its databases are in memory (CONVEYOR_STDB_MEM=1, which setup sets): one for
+# each of the last MEMMAX state folders served, made from the files at their first call, as a lost state.db is. The
+# files stay the truth, written as a call of its own writes them. The calls of one folder run one at a time (staterun).
+def statemod():
+    from . import state
+    return state
+
+
+def statesetup():
+    st = statemod()
+    os.environ["CONVEYOR_STDB_MEM"] = "1"
+    st.tables.MEMLOCK, st.tables.NEWLOCK, st.DAEMON = threading.Lock(), threading.Lock, sys.modules[__name__]
+
+
+def staterun(folder, args):
+    """The exit of state.main() on args, in folder's turn (one call of a folder at a time): its database's transaction
+    is never left open."""
+    st = statemod()
+    e = st.memory(folder, 1)
+    try:
+        with e[1]:
+            try:
+                return st.main(["state.py", folder] + args)
+            finally:
+                if e[0] and e[0].in_transaction:
+                    e[0].rollback()
+    finally:
+        st.memory(folder, -1)
+
+
+# Only append and rewrite read stdin: another call answers without waiting for its end.
+register("state", staterun, lambda args: args[:1] in (["append"], ["rewrite"]), statesetup)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        fail("usage: python3 -S -m pylib.daemon <sock>")
+    sys.exit(serve(sys.argv[1]))

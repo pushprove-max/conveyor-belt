@@ -2958,7 +2958,8 @@ at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, 
 
 ## Python modules
 
-The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, also its daemon,
+The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
+in `tables.py`), the daemon that serves the calls of the state database on one socket (`daemon.py`, also started by
 `state.py --daemon`), the typed schemas of the card records and the control record (`schema.py`, and
 `controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`) and the copy of main's test files that follows no

@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """state.py append's refusal of a misspelled or mistyped card line, state.py check, and the readers of pylib/schema.py.
-Run by conveyor/unit/unit.sh when pylib/state.py changes (PYTHONPATH=conveyor python3 -S -m unittest), or from the
-repository's root: python3 -S -m unittest conveyor/pylib/tests/test_state.py."""
+Run by conveyor/unit/unit.sh when pylib/state.py or a module named below changes (PYTHONPATH=conveyor python3 -S -m
+unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_state.py."""
+# unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/tables.py
 import contextlib
 import importlib
 import io
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,6 +22,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 schema = importlib.import_module("pylib.schema")
 state = importlib.import_module("pylib.state")
+daemon = importlib.import_module("pylib.daemon")
 
 T = "2026-03-01T00:00:00Z"
 
@@ -121,9 +126,9 @@ class Folder(unittest.TestCase):
     def call(self, *args, data=b""):
         """state.py <folder> <args> in this process, its stdin data: (exit, stdout, stderr). The database connections
         the call opened are closed after it, as its process's end closes them."""
-        out, err, dbs, real = io.StringIO(), io.StringIO(), [], state.connect
+        out, err, dbs, real = io.StringIO(), io.StringIO(), [], state.tables.connect
         with mock.patch.object(state, "stdin", return_value=data), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch.object(state, "connect", side_effect=lambda f: dbs.append(real(f)) or dbs[-1]), \
+                mock.patch.object(state.tables, "connect", side_effect=lambda f: dbs.append(real(f)) or dbs[-1]), \
                 mock.patch.dict(os.environ, {"CONVEYOR_STDB_MEM": ""}):
             try:
                 rc = state.main(["state.py", self.folder, *args])
@@ -196,6 +201,88 @@ class Check(Folder):
         rc, _, err = self.call("check", "samples")
         self.assertEqual(rc, 2)
         self.assertIn("check reads the card lines (cards, retried) alone: samples", err)
+
+
+def frames(*fs):
+    """The stdb_rpc frames (type, payload) as the client sends them: type byte, 4-byte big-endian length, payload."""
+    return b"".join(t + struct.pack(">I", len(p)) + p for t, p in fs)
+
+
+class Daemon(Folder):
+    """daemon.request() in this process, on one end of a socket pair, with the daemon's state as start() makes it
+    before its first request (each case calls start(), after the modules it registers); that state, the environment
+    and sys.stdout and sys.stderr are put back after each case."""
+    def setUp(self):
+        super().setUp()
+        for p in (mock.patch.object(daemon, "REQ", None), mock.patch.object(state, "DAEMON", None),
+                  mock.patch.object(state.tables, "MEMLOCK", state.tables.MEMLOCK), mock.patch.object(state.tables, "NEWLOCK", state.tables.NEWLOCK),
+                  mock.patch.dict(state.MEMS, clear=True), mock.patch.dict(os.environ), mock.patch.dict(daemon.MODULES),
+                  mock.patch.object(sys, "stdout", sys.stdout), mock.patch.object(sys, "stderr", sys.stderr)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(lambda: [e[0].close() for e in state.MEMS.values() if e[0]])
+
+    def rpc(self, *fs):
+        """The daemon's answer to the call of frames fs: (exit, stdout, stderr)."""
+        a, b = socket.socketpair()
+        with a:
+            a.sendall(frames(*fs))
+            daemon.request(b)
+            got = b""
+            while x := a.recv(1 << 16):
+                got += x
+        out = {b"O": b"", b"R": b"", b"X": b""}
+        while got:
+            n = struct.unpack(">I", got[1:5])[0]
+            out[got[:1]] += got[5:5 + n]
+            got = got[5 + n:]
+        return struct.unpack(">I", out[b"X"])[0], out[b"O"].decode(), out[b"R"].decode()
+
+    def call_of(self, *args, module=None, data=None):
+        """The frames of a call of args in this case's folder: 'M' <module> first when module is given, stdin when
+        data is."""
+        fs = ([(b"M", module)] if module is not None else []) + [(b"F", self.folder.encode())]
+        fs += [(b"A", a.encode()) for a in args] + [(b"D", b"")]
+        return fs + ([(b"I", data), (b"E", b"")] if data is not None else [])
+
+    def test_dispatches_to_state_with_or_without_the_module_frame(self):
+        """Bug caught: the daemon moved out of state.py answers state's calls otherwise than state.py --daemon did. A
+        call with no 'M' frame (the stdb_rpc client's) and one that names the module state both reach state.main(),
+        stdin and all, from a database in memory (no state.db), and write the file as a call of its own does."""
+        daemon.start()
+        self.assertEqual(self.rpc(*self.call_of("append", "samples", data=b'{"x":1}\n')), (0, "", ""))
+        self.assertEqual(self.rpc(*self.call_of("ask", "lines", "samples", module=b"state")), (0, '{"x":1}\n', ""))
+        self.assertEqual((self.file("samples"), os.path.exists(os.path.join(self.folder, "state.db"))), (b'{"x":1}\n', False))
+        rc, _, err = self.rpc(*self.call_of("ask", "-o", "rel", "lines", "samples"))
+        self.assertEqual(rc, 2, f"ask -o rel through the daemon: {err}")
+        self.assertIn("not an absolute path outside /dev and /proc: rel", err)
+
+    def test_refuses_a_module_it_does_not_serve(self):
+        """Bug caught: a call that names a module no card has added yet (or an empty name) runs as a state call, or
+        hangs; the daemon refuses it with 2 at its 'M' frame, before it reads one more, names the module and the ones
+        it serves, and writes nothing. Only the 'M' frame is sent: a socket closed with frames left unread is reset,
+        and its answer lost."""
+        daemon.start()
+        for name in (b"control", b""):
+            rc, out, err = self.rpc((b"M", name))
+            self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: state", err)
+        self.assertEqual(os.listdir(self.folder), [])
+
+    def test_serves_a_module_a_later_card_registers(self):
+        """Bug caught: a module can only be served by changing the daemon. One register() call, before start(), adds
+        it: start() runs its setup() once, as it does state's, its calls reach its run(), with stdin when its reads()
+        asks for it, and state's calls still reach state."""
+        setups = []
+
+        def run(folder, args):
+            print(folder, *args, daemon.stdin().decode().strip(), *setups)
+            return 7
+        daemon.register("echo", run, lambda args: args == ["in"], lambda: setups.append("set"))
+        daemon.start()
+        self.assertEqual((setups, state.DAEMON), (["set"], daemon), "start() did not run each module's setup once")
+        self.assertEqual(self.rpc(*self.call_of("in", module=b"echo", data=b"hi")), (7, f"{self.folder} in hi set\n", ""))
+        self.assertEqual(self.rpc(*self.call_of("ask", "lines", "samples")), (0, "", ""))
 
 
 class Load(unittest.TestCase):
