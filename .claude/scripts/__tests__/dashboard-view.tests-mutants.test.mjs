@@ -82,6 +82,19 @@ test('Tests mutants: Mutation check on 3 selected files posts one ask with those
   assert.equal(stateOf(w, X), `Queued: place ${at} in the idle queue, ${at - 1} ahead. A check starts only when no card needs a test slot.`);
 });
 
+// Bug it catches: the connection dropped after the 200 came, while its text was read, and the bar marked both files
+// refused, though the build machine had queued them. The row's Run and the Tests settings' Save read the answer the
+// same way (send(), parts/tests-mutation.js; the Save in panels/tests.js).
+test('Tests mutants: Mutation check whose 200 loses its text on the way shows the files queued, not refused', async () => {
+  const w = show();
+  [MERGE, X].forEach((f) => act(rowOf(w, f), 'select').click());
+  w.reply = { ok: true, status: 200, text: () => Promise.reject(new TypeError('network error')) };
+  act(tp(w).querySelector('.tests-selbar'), 'bulk-mutate').click();
+  await settle();
+  assert.equal(tp(w).querySelectorAll('.tests-selbar .tests-refused').length, 0, 'no file is marked refused after a 200');
+  assert.deepEqual([cellOf(w, MERGE).textContent, cellOf(w, X).textContent], ['14 / 20 · queued', '3 / 4 · queued'], 'both rows show the files queued');
+});
+
 // Bug it guards (D3): an Optimize issue whose body did not name the mutants its tests did not catch, so its card could not
 // add the assertions that catch them.
 test('Tests mutants: the Optimize preview of a file with survivors names each one in its body', () => {

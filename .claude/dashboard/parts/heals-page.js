@@ -90,11 +90,12 @@
     const n = a.replace(/^[^:/]*:/, ''), i = n.indexOf('/');
     return i > 0 ? { group: S.ctx.cap(n.slice(0, i)), name: n.slice(i + 1) } : { group: S.ctx.cap(n), name: n };
   };
-  // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time.
+  // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time. A
+  // Real bug (kind harm) stays: it never expires (healsexpiry(), conveyor/lib/heals.sh), so it has no days left.
   function entryOf(e, x, now) {
-    const days = num(x.days), at = Date.parse(e.seen || e.time), ok = Number.isFinite(at);
+    const days = num(x.days), at = Date.parse(e.seen || e.time), ok = Number.isFinite(at), kind = kindOf(e), stays = kind === 'harm';
     const age = ok ? Math.max(0, (now - at) / DAY) : null;
-    return { e, x, key: keyOf(e), days, age, left: ok && days !== null ? Math.max(0, Math.ceil(days - age)) : null, kind: kindOf(e),
+    return { e, x, key: keyOf(e), days, age, stays, left: ok && days !== null && !stays ? Math.max(0, Math.ceil(days - age)) : null, kind,
       level: levelOf(e), title: titleOf(e), place: placeOf(text(e)), also: leadOf(e).more, seen: num(e.sightings) || 0, time: Date.parse(e.time) || 0 };
   }
   const listsOf = (d) => list(d && d.heals).filter((x) => x && typeof x === 'object');
@@ -160,7 +161,11 @@
     if (proof) out.push(said(h('p', 'sh-fix sh-note-proof'), `Proof: ${proof}`, e));
     return out;
   };
-  const daysLeft = (r) =>(r.left === null ? NOT_READ : `${r.left} d left`);
+  const STAYS = 'stays until fixed';
+  const daysLeft = (r) => (r.stays ? STAYS : r.left === null ? NOT_READ : `${r.left} d left`);
+  // The detail's top pill and its last history step, in the same three cases as daysLeft.
+  const leavesIn = (r) => (r.stays ? STAYS : r.left === null ? `leaves in: ${NOT_READ}` : `leaves in ${plural(r.left, 'day', 'days')}`);
+  const leavesStep = (r) => (r.stays ? 'A Real bug: it stays on the list until it is fixed' : r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
   // The days left of the days an entry may stay unseen, as a ring: amber at SOON days or less; none for one not read.
   function ring(r) {
     const box = h('span', `sh-left${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`), NS = 'http://www.w3.org/2000/svg';
@@ -182,7 +187,7 @@
   // ---- the title line and the tiles ----
   // "What is a self-heal?" (issue 1622): closed at first, so the list stays at the top; S.aboutOpen keeps it open
   // through each redraw. Its words follow docs/cards.md, "Harm or self-heals". days: the Rules setting, else null.
-  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. The dropped entries keep each entry that leaves.`;
+  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. A Real bug never leaves: it stays until it is fixed. The dropped entries keep each entry that leaves.`;
   function aboutEl() {
     const box = h('details', 'sh-about'), sum = h('summary', null, 'What is a self-heal?');
     sum.dataset.focus = 'about';
@@ -227,7 +232,7 @@
   // The title line's values: the days, when the list was read (none when not known) and each project's sort line.
   function drawHead(m) {
     const ctx = S.ctx, head = S.parts.head, days = daysSaid(m), side = head.querySelector('.sh-head-side');
-    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen` : `Days an entry stays: ${NOT_READ}`);
+    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
     read.hidden = at === null;
@@ -297,11 +302,13 @@
     // The parts end at whole days, at least a day apart, and the last holds every older entry: each entry counts in the
     // part whose legend names its age.
     const b1 = d ? Math.max(1, Math.floor(d / 3)) : null, b2 = d ? Math.max(b1 + 1, Math.floor((2 * d) / 3)) : null;
-    a.rs.forEach((r) => { if (r.age === null || !d) unread += 1; else parts[r.age < b1 ? 0 : r.age < b2 ? 1 : 2] += 1; });
+    // A Real bug never leaves, so it is in no part: its share of the bar stays empty, and the label counts it apart.
+    const stay = a.rs.filter((r) => r.stays).length;
+    a.rs.forEach((r) => { if (r.stays) return; if (r.age === null || !d) unread += 1; else parts[r.age < b1 ? 0 : r.age < b2 ? 1 : 2] += 1; });
     const names = d ? [`0–${b1} days`, `${b1}–${b2} days`, `${plural(b2, 'day', 'days')} or more, leaving soon`] : ['young', 'middle', 'leaving soon'];
     const wrap = h('div', 'sh-age-wrap'), bar = h('div', 'sh-age'), legend = h('ul', 'sh-legend');
     bar.setAttribute('role', 'img');
-    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}`);
+    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, never leaving: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
     parts.forEach((n, i) => {
       const seg = h('span', `sh-age-${i}`);
       seg.style.width = `${a.rs.length ? (n * 100) / a.rs.length : 0}%`;
@@ -501,7 +508,7 @@
   function detailEl(r) {
     if (!r) return [h('p', 'sh-detail-none', 'Pick an entry to see why it self-heals, its proof and its history.')];
     const ctx = S.ctx, e = r.e, out = [], top = h('div', 'sh-detail-top');
-    top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, r.left === null ? `leaves in: ${NOT_READ}` : `leaves in ${plural(r.left, 'day', 'days')}`));
+    top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)));
     out.push(top, said(h('h4', 'sh-detail-title'), r.title, e));
     const dl = h('dl', 'sh-facts'), fact = (k, ...v) => { dl.append(h('dt', null, k)); const dd = h('dd', null); dd.append(...v); dl.append(dd); };
     fact('Area', e.area || 'No area');
@@ -529,7 +536,7 @@
     step(`Found in the review of ${fromOf(e)}`, e.time);
     step(`Judged ${r.kind ? NAMES[r.kind].toLowerCase() : e.effect || 'self-heals'}`);
     step(r.seen ? `Seen again ${r.seen}×, last` : 'Not seen again yet', r.seen ? e.seen : null);
-    step(r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
+    step(leavesStep(r));
     out.push(h('p', 'sh-label', 'History'), hist);
     const acts = h('div', 'sh-acts'), add = h('button', 'btn btn-primary', `Add to the ${areaOf(e.area).name} batch`);
     const up = h('button', 'btn', 'Move up to harm'), drop = h('button', 'btn btn-quiet', 'Drop now');

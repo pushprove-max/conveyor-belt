@@ -20,8 +20,14 @@
   // The sheet drawn, and the sheet (S.sheet) it is of: the same sheet is written in place (patch, heals-page.js), so a
   // refresh or a click keeps its nodes, the caret in its title with them; a sheet just opened takes the body.
   let drawn = null, drawnFor = null;
-  function drawSheet() { // keeps the focus, and a filing button armed by a first click, in its window (twice(), app.js)
-    const a = document.activeElement, k = a && a.closest && a.closest('.sh-sheet') ? a.dataset.focus || null : null, armed = Array.from(S.el.querySelectorAll('.sh-sheet [data-armed][data-act]')).map((b) => [b.dataset.act, b.dataset.armEnd]);
+  // The entries a filing button was armed for (data-arm-for): a first click confirms those entries, never another set.
+  const keptOf = (v) => v.kept.map((r) => r.key).join(' ');
+  function drawSheet() { // keeps the focus, and a filing button armed by a first click, in its window (twice(), app.js), while the entries kept stay the same
+    const a = document.activeElement, k = a && a.closest && a.closest('.sh-sheet') ? a.dataset.focus || null : null, now = keptOf(sheetModel(S.m));
+    // A button armed for other entries loses its mark, so patch() puts in its unarmed copy: the next click asks again.
+    const marks = Array.from(S.el.querySelectorAll('.sh-sheet [data-armed][data-act]'));
+    marks.forEach((b) => { if (b.dataset.armFor !== now) delete b.dataset.armed; });
+    const armed = marks.filter((b) => b.hasAttribute('data-armed')).map((b) => [b.dataset.act, b.dataset.armEnd]);
     const fresh = sheetEl(S.m);
     if (drawn && drawnFor === S.sheet && drawn.parentNode === S.el && S.el.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
     else { S.el.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
@@ -50,6 +56,7 @@
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
       b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.disabled = fileOff(v);
       S.ctx.twice(b, 'spend', ask, () => fileSheet(how === 'held'));
+      b.addEventListener('click', () => { if (b.hasAttribute('data-armed')) b.dataset.armFor = keptOf(sheetModel(S.m)); });
     });
     acts.append(cancel, held, queue);
     head.append(main, acts);

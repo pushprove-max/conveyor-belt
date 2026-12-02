@@ -51,7 +51,7 @@ test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the
   assert.equal(tab.getAttribute('aria-label'), 'Self-heals: 5 entries on the list');
   assert.equal(page(w).dataset.state, 'ready');
   assert.equal(q(w, '.sh-title').textContent, 'Self-heals list');
-  assert.equal(q(w, '.sh-pill').textContent, 'An entry leaves after 30 days unseen', 'the Rules setting as the record gives it');
+  assert.equal(q(w, '.sh-pill').textContent, 'An entry leaves after 30 days unseen, a Real bug never','the Rules setting as the record gives it');
   assert.equal(q(w, '.sh-rules').textContent, 'Rules › Self-heals');
   assert.equal(q(w, '.sh-sorted').textContent, 'The sort of the queued follow-ups has not run yet.', 'a record that names no sort (issue 1694)');
   const tiles = Object.fromEntries(qa(w, '.sh-tile').map((t) => [t.dataset.tile, [t.querySelector('.sh-tile-n').textContent, t.querySelector('.sh-tile-sub').textContent]]));
@@ -169,7 +169,8 @@ test('Self-heals: the sort line says when the sort ran, and a finding and a reas
 // touches must count that entry once for a.sh, not once for each line it cites there.
 test('Self-heals: a finding that quotes two places keeps the second in its title, after the summary', () => {
   const two = 'R2 [P2] `conveyor/lib/a.sh:575, conveyor/tests/b.test.sh:116, conveyor/lib/a.sh:600`: the batch lands a card untested - How: `conveyor/lib/a.sh:575, conveyor/tests/b.test.sh:116` both skip the test - Raised on #12';
-  const { w } = open({ entries: [entry('h0000000000c1', { time: iso(T0 - DAY), area: 'area:board', effect: 'self-heals', why: 'w', finding: two })],
+  const { w } = open({ entries: [entry('h0000000000c1', { time: iso(T0 - DAY), area: 'area:board', effect: 'self-heals', why: 'w', finding: two }),
+    entry('h0000000000c4', { time: iso(T0 - DAY), area: 'area:engine', effect: 'self-heals', why: 'w', finding: two })],
     docs: { areas: [], entries: [entry('d0000000000c3', { time: iso(T0 - DAY), area: 'area:docs', effect: 'docs drift', why: 'w', finding: two })] },
     dropped: [entry('h0000000000c2', { time: iso(T0 - 9 * DAY), area: 'area:board', effect: 'self-heals', why: 'w', finding: two, dropped: { time: iso(T0 - DAY), why: 'expired' } })] });
   const want = 'the batch lands a card untested (also at conveyor/tests/b.test.sh:116, conveyor/lib/a.sh:600)';
@@ -200,6 +201,11 @@ test('Self-heals: a finding that quotes two places keeps the second in its title
   // but lays nothing out, so the check is the computed white-space of the title.
   const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
   assert.equal(w.getComputedStyle(q(w, '.sh-sheet-row .sh-row-title')).whiteSpace, 'normal', `the batch sheet row's title wraps, for: ${two}`);
+  // Bug it catches: a row of Add from other areas (sh-doc, not sh-sheet-row) kept the one clipped line, so on a phone
+  // the second place of an entry of another area was cut off.
+  q(w, '[data-act="sheet-more"]').click();
+  title('.sh-sheet-more li[data-key="sample:h0000000000c4"] .sh-row-title', 'an Add from other areas title');
+  assert.equal(w.getComputedStyle(q(w, '.sh-sheet-more .sh-row-title')).whiteSpace, 'normal', `the Add from other areas row's title wraps, for: ${two}`);
   assert.deepEqual(qa(w, '.sh-files li').map((li) => li.textContent), ['conveyor/lib/a.sh1 entry', 'conveyor/tests/b.test.sh1 entry'],
     `Files it touches names each file of: ${two}`);
 });

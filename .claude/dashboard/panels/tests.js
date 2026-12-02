@@ -313,7 +313,8 @@
       if (S.busy) { say('Wait: the build machine did not answer the last change yet.'); return; }
       const [path, body] = o.send(v, set);
       S.busy = true; S.refused = null; draw(); say('Sending…');
-      S.ctx.post(path, body).then((r) => r.text().then((t) => {
+      // A 200 whose text was lost on the way is saved all the same: the status is the build machine's answer.
+      S.ctx.post(path, body).then((r) => r.text().catch((e) => (r.ok ? '' : Promise.reject(e))).then((t) => {
         const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
         return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null];
       })).catch(() => [false, 'the build machine did not answer', null]).then(([ok, said, at]) => {
@@ -480,7 +481,7 @@
           const why = !t || /[\r\n]/.test(t) ? 'Type a title of one line first.' : !b ? 'Type the text of the issue first.' : S.busy ? WAIT : null;
           if (why) { note('refused', why); draw(); say(why); return; }
           note('sending');
-          send('test-issue', [file, t, b], (url) => `Filed: ${url}`, (url) => { S.ask = null; note('done', `Filed: ${url}`); }, (no) => note('refused', no));
+          send('test-issue', [file, t, b], (url) => `Filed: ${url}`, (url) => { S.ask = null; note('done', `Filed: ${url}`); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
         }), cancel('issue-cancel'));
     } else if (a.kind === 'close') {
       el.append(h('p', 'board-head', `Close #${f.issue} as done, with this comment.`),
@@ -509,7 +510,7 @@
         button('Save the test command', 'btn-primary', 'cpu-save', `Record CPU time: save the test command for ${file}`, () => {
           const k = dk(file), note = (state, text = '') => S.notes.set(k, { what: 'Record CPU time', state, text });
           note('sending');
-          send('test-settings', ['cpu-time', file], () => 'Saved the test command.', () => { S.ask = null; note('done', 'Saved the test command. The next run records CPU seconds.'); }, (no) => note('refused', no));
+          send('test-settings', ['cpu-time', file], () => 'Saved the test command.', () => { S.ask = null; note('done', 'Saved the test command. The next run records CPU seconds.'); }, (no, lost, came) => { if (came) S.ask = null; note(came ? 'done' : 'refused', came ? CAME : no); });
         }), cancel('cpu-cancel'));
     }
     return el;
@@ -754,7 +755,7 @@
     causeSaid, failsOf, caughtOf, partsOf, notCard, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, draw };
   ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { mutDone, mutAsk, progress, mutNow, send, merge, start, verdictChip, live, box, rowAction, draftIssue,
+  const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
     noIssue, askIssue, redraft, optsOf, fromAddress, ISSUE_URL, drawSet, drawTests, debugBtn, debugBox } = shared;
   window.DASH_APP.panel({

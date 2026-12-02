@@ -210,6 +210,24 @@ test('Batch sheet: a count that comes between the two clicks keeps the button ar
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.slice(0, 3)), [['batch', 'area:engine/review', '--queue']], 'the second click files');
 });
 
+// Bug it catches: a filing button armed by a first click stayed armed after the owner left an entry out, so the next
+// click filed the changed batch with no confirmation of it. File held and the docs sweep are made by the same lines.
+test('Batch sheet: leaving an entry out after the first click asks again before filing the changed batch', async () => {
+  const w = open();
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  act(w, 'sheet-queue').click(); act(w, 'sheet-held').click();
+  keep(w, A2, false);
+  await settle();
+  assert.ok(!act(w, 'sheet-queue').hasAttribute('data-armed') && !act(w, 'sheet-held').hasAttribute('data-armed'), `leaving ${A2} out disarmed both filing buttons`);
+  act(w, 'sheet-queue').click();
+  await settle();
+  assert.deepEqual(w.posts, [], `the click after leaving ${A2} out asks again, it files nothing`);
+  act(w, 'sheet-queue').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.slice(-1)), [[A1]], 'the click that confirms the changed batch files it');
+});
+
 // Bugs: Add to the <area> batch in the detail panel did nothing; File held queued the card; an edited title or level was
 // not sent; a blank title could be filed; a refusal closed the sheet, so the owner lost what was chosen.
 test('Batch sheet: from the detail panel, File held sends the edited title and level, and a refusal keeps the sheet', async () => {
