@@ -384,3 +384,37 @@ t_statedbheadpipe() {
   x=$(statedb "$s" ask lines cards 2>"$s/err" | head -n 1) && [[ $x == *c00001* ]] || fail "the first line was not read: $x"
   [ ! -s "$s/err" ] || fail "a reader that stopped early left this on stderr: $(head -c 600 "$s/err")"
 }
+
+# A card line the schema takes: <card> <issue> <step> <minute>.
+statedb_line() { printf '{"card":"%s","issue":%d,"step":"%s","time":"2026-03-01T00:0%d:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}\n' "$@"; }
+# `last` (or, rows, the cardlast table) is the file want, whole lines in order, or the case fails with both and why.
+statedb_lastis() { # <state folder> <why> [rows]
+  if [ "${3:-}" = rows ]; then statedb_rows "$1" cardlast; else statedb "$1" last; fi > "$1/got" || fail "$2: the read failed"
+  cmp -s "$1/got" "$1/want" || fail "$2: [$(cat "$1/got")], not [$(cat "$1/want")]"
+}
+# Bugs caught: the latest line of each card found by a scan of every card line, not read from cardlast; lines cut,
+# joined, or put in the order of their times, not of their records; cardlast left stale by a cards row added or
+# deleted outside this engine's insert() (a step still on an engine from before cardlast), or by a file rewritten
+# shorter by hand: no line of a card the rewrite took out, and no later line it cut, stays. A database made before
+# cardlast (version 1) gets it from cards.
+t_statedbcardlast() {
+  local s=$T/$CASE/st
+  mkdir -p "$s"
+  # The minutes fall as the records rise: an order by time puts a's review first, the order of n puts b first.
+  { statedb_line a 1 picked 5; statedb_line b 2 picked 2; echo 'not json'; statedb_line a 1 review 1; statedb_line c 3 picked 4; } > "$s/cards.jsonl"
+  { statedb_line b 2 picked 2; statedb_line a 1 review 1; statedb_line c 3 picked 4; } > "$s/want"
+  statedb_lastis "$s" "last after the import of 5 lines"
+  # A line changed in cardlast alone is what `last` prints: it reads cardlast, not the cards rows.
+  python3 -c 'import sqlite3, sys; d = sqlite3.connect(sys.argv[1]); d.execute("UPDATE cardlast SET line = ? WHERE card = ?", ("c in cardlast", "c")); d.commit()' "$s/state.db"
+  # An engine from before cardlast adds a cards row with SQL of its own, and knows no cardlast.
+  python3 -c 'import sqlite3, sys; d = sqlite3.connect(sys.argv[1]); d.execute("INSERT INTO cards (card, issue, step, time, line) VALUES (?, ?, ?, ?, ?)", ("b", 2, "landed", "2026-03-01T00:03:00Z", sys.argv[2])); d.commit()' "$s/state.db" "$(statedb_line b 2 landed 3)"
+  statedb_line d 4 picked 6 | statedb "$s" append cards || fail "the append of d's picked line failed"
+  { statedb_line a 1 review 1; echo 'c in cardlast'; statedb_line b 2 landed 3; statedb_line d 4 picked 6; } > "$s/want"
+  statedb_lastis "$s" "last after an old engine's row of b and the append of d"
+  head -n 2 "$s/cards.jsonl" > "$s/want"; cat "$s/want" > "$s/cards.jsonl"
+  statedb_lastis "$s" "last after the file was cut to its first 2 lines"
+  statedb_lastis "$s" "cardlast after the file was cut to its first 2 lines" rows
+  python3 -c 'import sqlite3, sys; d = sqlite3.connect(sys.argv[1]); [d.execute(q) for q in ("DROP TRIGGER cards_last", "DROP TRIGGER cards_unlast", "DROP TABLE cardlast", "PRAGMA user_version=1")]; d.commit()' "$s/state.db"
+  statedb_line d 4 picked 6 | tee -a "$s/cards.jsonl" >> "$s/want"
+  statedb_lastis "$s" "last on a database made before cardlast"
+}
