@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older|--donewhen|--shot|--excerpts|--reviews|--debug|--bench] --the collector of the Conveyor dashboard (the
+# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--older|--donewhen|--shot|--excerpts|--reviews|--debug|--bench] --the collector of the Conveyor dashboard (the
 # strip-down to Conveyor). It writes one file, data.js in dashboard/ of the state folder (`conveyor.sh state-dir`)
 # (`window.DASH = {...};`), which the static page in .claude/dashboard/ reads, through the page server's /events as it
 # changes, or every 15 s when that stream is not open, and beside it limit.json, the usage limit alone, which the
@@ -544,7 +544,6 @@ publish_lock() {
   done
   echo "dashboard: another build of data.js holds $OUT/.publish.lock" >&2; return 1
 }
-
 # --history: the Landed, Metrics, Cost and Declined parts as data.js has them, but built from every entry: each
 # record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record. The
 # page server gives it at GET /history, which the page asks for while one of those panels is shown, never with the
@@ -589,25 +588,29 @@ history() {
   if [ -n "$key" ]; then printf '%s\n' "$key" > "$RUN/key" && mv -f "$RUN/key" "$k"; else rm -f "$k"; fi
   cat "$f"
 }
-
-# --work: the Health panel's Work now, what keeps the Conveyor host busy now: `conveyor.sh work --json` of the first
-# record, which reads every record's cards, in one command to the host (hostof, onhost), as one {host, groups, other}:
-# every record's busy cards (its groups), the heaviest first, and the busy processes no record's card owns. Each
-# command is cut to 200 characters. The page server gives it at GET /work, which the page asks for when the owner
-# opens Work now or reads it again; never kept.
-work() {
-  local host main engine target recs why remote cmd
-  hostof || { echo "dashboard: no work reading: $why" >&2; return 1; }
-  cmd=$(jq -er --arg e "$engine/conveyor/conveyor.sh" 'first(.[] | .main | @sh | "CONVEYOR_MAIN=\(.) bash \($e | @sh) work --json")' <<<"$recs") \
-    || { echo "dashboard: no work reading: the host file names no record" >&2; return 1; }
+# --work and --tuning [--local], the Health panel's reads: each is `conveyor.sh <kind> --json` of the first record in one
+# command to the host (firstread <kind> <1: on the Board's machine> <jq program>; hostof, onhost). The page server gives
+# each at GET /work or GET /tuning only when the page asks; no cycle and no live feed runs either, and neither is kept.
+# --work: what keeps the Conveyor host busy now, as {host, groups, other}: every record's busy cards (its groups), the
+# heaviest first, and the busy processes no record's card owns, each command cut to 200 characters. --tuning: Machine
+# tuning (lib/tuning.sh), or with --local the Board's own machine (this checkout's conveyor.sh), as {target (host or
+# local), localAvailable (true only when the host file names a build machine), host, os, summary, scannedMs, items, fine}.
+firstread() {
+  local host main engine target recs why remote cmd a=false t=host e=${HERE%/*/*}/conveyor/conveyor.sh
+  hostof || { echo "dashboard: no $1 reading: $why" >&2; return 1; }
+  cmd=$(jq -er --arg e "$engine/conveyor/conveyor.sh" --arg k "$1" 'first(.[] | .main | @sh | "CONVEYOR_MAIN=\(.) bash \($e | @sh) \($k) --json")' <<<"$recs") \
+    || { echo "dashboard: no $1 reading: the host file names no record" >&2; return 1; }
+  [ -z "$target" ] || a=true
+  [ "$2" != 1 ] || { t=local host='this machine' target='' cmd="CONVEYOR_MAIN=${PP_MAIN@Q} bash ${e@Q} $1 --json"; }
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
-  onhost "$cmd" > "$RUN/work" 2>"$RUN/err-work" \
-    || { echo "dashboard: $host gave no work reading: $(tail -n 1 "$RUN/err-work" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
-  jq -ce --arg h "$host" '{host: $h, groups: (.groups | sort_by(-.cpu) | map(.processes |= map(.command |= .[:200]))),
-       other: (.other | map(.command |= .[:200]))}' "$RUN/work" 2>"$RUN/err-work" \
-    || { echo "dashboard: $host gave no work reading" >&2; return 1; }
+  onhost "$cmd" > "$RUN/$1" 2>"$RUN/err-$1" \
+    || { echo "dashboard: $host gave no $1 reading: $(tail -n 1 "$RUN/err-$1" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
+  jq -ce --arg h "$host" --arg t "$t" --argjson a "$a" "$3" "$RUN/$1" 2>"$RUN/err-$1" || { echo "dashboard: $host gave no $1 reading" >&2; return 1; }
 }
-
+work() { firstread work 0 '{host: $h, groups: (.groups | sort_by(-.cpu) | map(.processes |= map(.command |= .[:200]))), other: (.other | map(.command |= .[:200]))}'; }
+tuning() { local l=0; [ $# = 0 ] || { [ "$*" = --local ] && l=1; } || { echo "usage: dashboard.sh --tuning [--local]" >&2; return 2; }
+  firstread tuning "$l" 'objects | select((.host | type) == "string" and (.items | type) == "array" and (.fine | type) == "array")
+  | {target: $t, localAvailable: $a, host, os, summary, scannedMs, items, fine}'; }
 # --older <repo> <test file>: the older runs and test edits of one test file of a record, which the snapshot leaves
 # out: its `conveyor.sh history test <file>` and its origin's address, in one command to the host (hostof, onhost), as
 # {file, olderRuns, olderEdits}, each run tagged with its card's issue and that issue's url as the Tests part's runs
@@ -628,7 +631,6 @@ older() {
         | . + {repo: $r, url: (if $u != null and .issue != null then "\($u)/issues/\(.issue)" else null end)})' "$RUN/older" 2>"$RUN/err-older" \
     || { echo "dashboard: $host gave no older runs" >&2; return 1; }
 }
-
 # --donewhen <repo> <card id>: a card's last Done-when check of a record, item by item, which the snapshot leaves out:
 # its `conveyor.sh history donewhen <card id>`, in one command to the host (hostof, onhost), as {card, items: [{n, text,
 # builder, reviewer}]}. The page server gives it at GET /donewhen, which the Board asks for when a card's Done-when line
@@ -655,7 +657,6 @@ detail() { # <history kind> <what it is, for the messages> <the array the answer
   jq -ce --arg a "$3" 'objects | select(.[$a] | type == "array")' "$RUN/$1" 2>"$RUN/err-$1" \
     || { echo "dashboard: $host gave no $2" >&2; return 1; }
 }
-
 # --shot <repo> <card> <file>: one screenshot a card waiting for the owner's yes kept, in its kept folder on the host
 # (shots/ of kept/<card> in the record's state folder: keepshots(), conveyor/lib/push.sh), as base64 on one ssh
 # command. The page server (GET /shot) checks the card and file are of the shapes the snapshot names.
@@ -668,7 +669,6 @@ shot() {
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" 2>"$RUN/err-shot" || { echo "dashboard: $host gave no screenshot $3 of card $2: $(tail -n 1 "$RUN/err-shot" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
 }
-
 # --bench <repo> [<run>]: the Benchmarks tab's history (every run with each arm's figures, and the arms) or, with a
 # run's id, that run's tasks by arm, which the snapshot leaves out: the record's `conveyor.sh bench swe history` or
 # `bench swe show <run>`, in one command to the host (hostof, onhost). The page server gives it at GET /bench, which
@@ -684,8 +684,7 @@ bench() {
     || { echo "dashboard: $host gave no benchmarks: $(tail -n 1 "$RUN/err-bench" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
   jq -ce 'objects' "$RUN/bench" 2>/dev/null || { echo "dashboard: $host gave no benchmarks" >&2; return 1; }
 }
-
-# view_files -- the page's files, relative to .claude/dashboard: the page, its core, its tab icon and one file per panel.
+# view_files --the page's files, relative to .claude/dashboard: the page, its core, its tab icon and one file per panel.
 view_files() { (cd "$VIEW_SRC" && find . -type f \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.svg' \) | sed 's|^\./||' | LC_ALL=C sort); }
 # copy_view -- copy each page file from the primary checkout into $OUT, skipping one that is already the same. Each
 # --loop cycle runs it too, so a landed page change is served without a reinstall. The checksum of the installed page
@@ -777,6 +776,7 @@ case "${1:-}" in
              history || exit 1 ;;
   --work) mkdir -p "$OUT" || exit 1
           work || exit 1 ;;
+  --tuning) mkdir -p "$OUT" || exit 1; tuning "${@:2}" || exit ;;
   --bench) [ $# = 2 ] || [ $# = 3 ] || { echo "usage: dashboard.sh --bench <repo> [<run>]" >&2; exit 2; }
            mkdir -p "$OUT" || exit 1
            bench "$2" "${3:-}" || exit 1 ;;
@@ -796,5 +796,5 @@ case "${1:-}" in
   --check) check || exit 1 ;;
   "") mkdir -p "$OUT" || exit 1
       render || { echo "dashboard: collection FAILED; data.js keeps the last snapshot" >&2; exit 1; } ;;
-  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
+  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
 esac

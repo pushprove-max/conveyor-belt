@@ -23,6 +23,7 @@ HISTORY_TTL = 60       # GET /history with no live feed gives the kept copy whil
 STREAM_FRESH = 60      # stream.json older than this: no live feed, so no ledger key (dashboard_panels.sh's STREAM_FRESH)
 HISTORY_LIMIT = 90    # GET /history: dashboard.sh --history's one ssh command (its SSH_LIMIT, 60 s) and the build
 WORK_LIMIT = 90        # GET /work: dashboard.sh --work's one ssh command (its SSH_LIMIT, 60 s) and the merge
+TUNING_LIMIT = 90      # GET /tuning: dashboard.sh --tuning's one command (its SSH_LIMIT, 60 s) and the cut
 OLDER_LIMIT = 90       # GET /older: dashboard.sh --older's one ssh command (its SSH_LIMIT, 60 s) and the tagging
 DONEWHEN_LIMIT = 90    # GET /donewhen, /excerpts and /reviews: dashboard.sh --donewhen's, --excerpts's or --reviews's one ssh command (its SSH_LIMIT, 60 s) and its check
 SHOT_LIMIT = 90        # GET /shot: dashboard.sh --shot's one ssh command (its SSH_LIMIT, 60 s)
