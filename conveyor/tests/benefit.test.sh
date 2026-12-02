@@ -57,12 +57,16 @@
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`; #83, a review's proof
-# input, fails when a word between "The" and the risk hides the denial; #87 when five words after the denial hide it),
+# input, fails when a word between "The" and the risk hides the denial; #87 when five words after the denial hide it;
+# #119, a review's proof input, when a digit after the denial hides it; #120, a review's proof input, when a second
+# `that` clause after the denial hides it),
 # but a denial inside that clause does not (#84 and #78, review proof inputs, fail when `never` or `do not` in the
 # clause denies the risk; #104 and #108, review proof inputs, when an adverb or a subject before `do not` hides that it
 # is the clause's verb; #107, a review's proof input, when an adverb before the real denial hides it); a part after
 # "and" that says something of its own risk is cut from a denial before it, also with a verb the rule does not list, a `that` clause or a phrase before the verb (#81, #82 and #86, review proof
-# inputs, fail when the join takes the part's own verb for part of a list), while a risk with only a `that` clause
+# inputs, fail when the join takes the part's own verb for part of a list), but after a phrase such as `during writes`, a
+# verb that benefitverb does not list keeps the issue held, as the rule cannot tell it from a noun (#118, a review's proof input, fails
+# when a guess at the verb frees it), while a risk with only a `that` clause
 # stays in the denied list (#85, a review's proof input, fails when the clause cuts it out; #103
 # and #106, review proof inputs, when a clause with its own subject before the verb cuts it out; #105, a review's proof
 # input, fails when the join takes a main verb after the clause's verb as part of the clause); an `unless` or `while`
@@ -172,6 +176,9 @@ benefitcases() {
     85 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that can occur during a restart.'
     86 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes persists.'
     87 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected by this cache change.'
+    118 held $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes increases.'
+    119 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected on version 2.'
+    120 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected on version 2 that is in production.'
     78 free $'Fix the write order.\n\nNo live case known. Data loss on disks that do not flush still persists.'
     79 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security checks run.'
     80 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer expires.'
