@@ -160,9 +160,10 @@ perf_trend() { # <file> <since> <now> <step>
 # since 1970: the range's start and when the output was last written. Of the events from <since> on only: an event with
 # no time of its own (Claude's timestamp, or written_at) has that of the last one before it that has one, and a Codex
 # stream's events have none, and its session file does not hold a retry. A Codex retry counts only when the time it
-# cannot be before is <since> or later: the session file's time of the model's item that the stream completed last before
-# the retry (the n-th of the file's when n were completed: the file holds each item that the stream completes, and may
-# hold more, so its n-th is never later), else the session file's start. A session with no session file to date it by
+# cannot be before is <since> or later: the session file's n-th earliest time that one of the model's items completed,
+# when the stream completed n before the retry (the file holds each item that the stream completes, and may hold more,
+# so its n-th is never later; a call completes when its output, of the same call_id, comes; the error items that are
+# Codex's notices, as its hook warning, are not the model's), else the session file's start. A session with no session file to date it by
 # (codexreview() removes a passed review's) gives no Codex retries. {cli, card (the output's name up to its first dot), kind (review for an events file,
 # else out), at (<mtime>: the time perf_series puts the session in), ttft, retries, refused, peak, compactions}:
 # - ttft: the seconds from each request to the first event of its answer, as the session's own file times them.
@@ -204,13 +205,16 @@ PERF_STREAM='def n: numbers // 0;
     else [$roll | split("\n")[] | fromjson? | objects | ((.timestamp | ts) // null) as $t | select($t != null) | . + {_at: $t}] as $rall
     | [$rall[] | select(._at >= $since)] as $r
     | def said: (.type == "message" and .role == "assistant") or .type == "reasoning" or (.type | tostring | endswith("_call"));
-    [$rall[] | select(.type == "response_item" and (.payload | type) == "object" and (.payload | said)) | ._at] as $said
+    [$rall[] | select(.type == "response_item" and (.payload | type) == "object") | {t: ._at, p: .payload}] as $items
+    | ([$items[] | select(.p.type | tostring | endswith("_call_output")) | select(.p.call_id? | strings)
+        | {key: .p.call_id, value: .t}] | from_entries) as $out
+    | [$items[] | select(.p | said) | (.p.call_id? | strings | $out[.]) // .t] | sort as $said
     | {ttft: [$r[] | (if .type == "event_msg" and .payload.type? == "task_started" then "q"
            elif .type == "response_item" and (.payload | type) == "object" then (if .payload | said then "a" else "q" end)
            else empty end) as $k | {k: $k, t: ._at}] | ttfts,
        retries: [if ($rall[0]._at // null) == null then empty else range(0; $all | length) as $i | $all[$i]
          | select((.type == "error" or .type == "turn.failed") and tried($i))
-         | ([$all[:$i][] | select(.type == "item.completed")] | length) as $c
+         | ([$all[:$i][] | select(.type == "item.completed" and .item.type? != "error")] | length) as $c
          | select((if $c == 0 then null else $said[$c - 1] end // $rall[0]._at) >= $since)
          | (.message // .error.message?) | strings | apistatus(true) end] | codes,
        peak: [$r[] | select(.type == "event_msg" and .payload.type? == "token_count") | .payload.info?.last_token_usage?.input_tokens? | numbers] | max,
