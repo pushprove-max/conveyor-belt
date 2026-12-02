@@ -84,6 +84,7 @@
 {"area": "prompts", "test": "testskip.test.sh"}
 {"area": "prompts", "file": "conveyor/lib/prompts.sh"}
 {"area": "prompts", "file": "conveyor/lib/packread.sh"}
+{"area": "prompts", "file": "conveyor/lib/waittext.sh"}
 {"area": "records", "test": "records.test.sh"}
 {"area": "records", "test": "usdraise.test.sh"}
 {"area": "records", "test": "dayusd.test.sh"}

@@ -78,6 +78,11 @@ EOF
     = "$(jq -cn --arg c "node '$SRC/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \
     || fail "Codex was not given the guard hook on every tool: $hook"
   head -n 1 "$STUB/cx-brief" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' "$STUB/cx-brief" || fail "Codex was not given the card's prompt: $(head -c 300 "$STUB/cx-brief")"
+  # Bug (#1980): session1() gave a Codex session the claude wait text (waittext() on the wrong CLI); Codex has no
+  # background run that wakes it, so its brief keeps the header's wait loop and per-test limit.
+  # fixed limit: the brief's own text, which the case looks for word for word
+  grep -qF 'Check it every 3 to 4' "$STUB/cx-brief" && grep -qF 'each under `timeout 600`' "$STUB/cx-brief" && ! grep -qF 'run_in_background' "$STUB/cx-brief" \
+    || fail "the Codex build brief does not hold the header's wait loop: $(grep -n 'minutes\|timeout' "$STUB/cx-brief")"
   [ "$(st 'select(.step == "build") | [.model, .effort, .tokens, .usage, .stats.turns, .stats.tools] | tojson')" \
     = '["cx-1","medium",{"claude":0,"codex":1090},{"input":1000,"write":0,"write1h":0,"read":4000,"output":90},3,{"command_execution":1,"file_change":1}]' ] \
     || fail "the build line: $(st 'select(.step == "build")')"

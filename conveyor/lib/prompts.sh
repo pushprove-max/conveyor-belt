@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 . "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview())
+. "$HERE/lib/waittext.sh" || exit 1 # the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
@@ -196,13 +197,7 @@ before the card lands.'
 the Test step does not run the changed tests before the card lands.'
   printf '%s' "Make the change this issue asks for, in this worktree, and nothing beyond it.${l:+
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
-Run only the tests your change touches, once, each under `timeout 600`; '"$t"' Never wait on one command for more than 4 minutes. Start anything longer in the background,
-still under its own `timeout`, with its output in a file under /tmp and its exit status written to a second file
-when it ends, removing any status file an earlier run left first:
-`rm -f /tmp/<name>.rc; (timeout 600 <command> > /tmp/<name>.out 2>&1; echo $? > /tmp/<name>.rc) &`. Check it every 3 to 4
-minutes with a wait that ends within 4 minutes, on Linux and macOS alike (never `tail --pid`):
-`i=0; while [ ! -s /tmp/<name>.rc ] && [ $i -lt 45 ]; do sleep 5; i=$((i + 1)); done`. Report a result only from
-the exit-status file: a run with no exit-status file has not ended and is reported as unfinished, never as passed.
+Run only the tests your change touches, once, '"$RUNLOOP; $t $WAITLOOP"'
 Do not commit, push or deploy. If it needs a new dependency, stop and say so.
 If the issue is already fixed on main, change nothing and end your reply with one line
 `ALREADY-DONE: <where it is fixed: file and what it does>`. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
