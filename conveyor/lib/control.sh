@@ -2043,11 +2043,21 @@ pyonce() { # <name> <command> [args]
 }
 # The wake of the running loop: the process loop.json (SAYS) names, while it is that process, is sent URG, which ends
 # its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its
-# default is. With no loop running, nothing is sent.
+# default is. With no loop running, nothing is sent. Wakes are coalesced: at most one is sent each 2 s. The stamp
+# loop.wake, beside loop.json, holds when the last one was sent (microseconds, $EPOCHREALTIME); a call within 2 s of it
+# sends nothing, as the loop's turn that wake began reads the record after it. A stamp that is empty, not a number or
+# later than now is read as no stamp. A call while another one holds the stamp's flock sends nothing: that one is
+# sending the wake now.
 wakeloop() {
   local e t
-  IFS=$'\t' read -r e t < <(jq -r '[.pid, .started] | @tsv' "$SAYS" 2>/dev/null) && [[ $e =~ ^[1-9][0-9]*$ ]] && p_alive "$e" "$t" \
-    && kill -URG "$e" 2>/dev/null
+  IFS=$'\t' read -r e t < <(jq -r '[.pid, .started] | @tsv' "$SAYS" 2>/dev/null) && [[ $e =~ ^[1-9][0-9]*$ ]] && p_alive "$e" "$t" || return 0
+  (
+    flock -n 9 || exit 0
+    s='' n=${EPOCHREALTIME//[!0-9]/}
+    read -r s < "${SAYS%.json}.wake" || :
+    [[ $s =~ ^[1-9][0-9]{0,17}$ ]] && ((n >= s && n - s < 2000000)) && exit 0
+    kill -URG "$e" 2>/dev/null && printf '%s\n' "$n" > "${SAYS%.json}.wake"
+  ) 2>/dev/null 9>> "${SAYS%.json}.wake"
   return 0
 }
 # Under the lock: a step whose session never began its work because its sign-in failed (nostart(): NOSTART_SIGNIN),

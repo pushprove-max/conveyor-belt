@@ -137,6 +137,7 @@
 {"area": "control", "test": "control.test.sh"}
 {"area": "control", "test": "controlnow.test.sh"}
 {"area": "control", "test": "controlnowcard.test.sh"}
+{"area": "control", "test": "wakeloop.test.sh"}
 {"area": "control", "test": "diskfloor.test.sh"}
 {"area": "control", "test": "dayusd.test.sh"}
 {"area": "control", "test": "guardhold.test.sh"}
