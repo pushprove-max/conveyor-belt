@@ -754,6 +754,10 @@ strong.text-pill { font-weight: 700; }
 .chart-svg .perf-tuning { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 4 3; }
 /* One class more than .swatch.dash, .metrics-table and .metrics-table tbody th below, so these win over them. */
 .legend .swatch.dash-tuning { border-top-color: var(--warn); }
+/* An anomaly callout: the AI provider's keeps the reason block's muted rule; the machine's has the warn rule. */
+.why-block.perf-callout { margin-top: 0; }
+.why-block.perf-callout[data-kind="host"] { --why: var(--warn); }
+.perf-callout > .btn { margin-top: var(--sp-2); }
 .metrics-table.perf-top-table { margin-bottom: 0; }
 .metrics-table.perf-top-table tbody th { width: auto; font-weight: 400; overflow-wrap: anywhere; }
 .detail { color: var(--muted); overflow-wrap: anywhere; }

@@ -583,7 +583,11 @@ is.
   and the panel and the page are in view. **Pause** stops these reads, and **Resume** starts them again. The Board
   reads the other time ranges one time, when you pick one. When the host file names a build machine, pick
   **Build machine** or **This machine** to read that machine. If a reading then says that the host file names no build
-  machine, the switcher goes and the tab reads the build machine. Under the tiles, **Card wall-clock time** shows the
+  machine, the switcher goes and the tab reads the build machine. Under the tiles, callouts show a problem in the
+  reading. **AI provider: not this machine** shows retries after a 429 (rate limit) or 529 (overload) reply and a slow
+  first token. The AI provider causes these, so Machine tuning cannot help. **This machine is a bottleneck** shows a
+  busy CPU, a long wait for the disk, full memory, a full disk or slow hooks. Click **Open Machine tuning** to open the
+  **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
   and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
   **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its

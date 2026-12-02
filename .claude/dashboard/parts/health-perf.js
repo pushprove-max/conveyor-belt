@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Health panel's Performance tab (parts/health-tuning.js draws the tab bar and asks for it by name: DASH_APP.use,
-// with its bar and button): the reading of GET perf?range=<range> (dashboard.sh --perf, `conveyor.sh perf --range
-// <range> --json`: perf_rangejson in conveyor/lib/perf.sh gives its fields) as six tiles, each with a sparkline, the
-// cards' wall-clock bar, eight charts under a lens and the top consumers now; with &target=local, of the Board's own
+// with its bar, button and tune, which opens Machine tuning): the reading of GET perf?range=<range> (dashboard.sh
+// --perf, `conveyor.sh perf --range <range> --json`: perf_rangejson in conveyor/lib/perf.sh gives its fields) as six
+// tiles, each with a sparkline, the anomaly callouts (the AI provider's apart from the machine's), the cards' wall-clock bar, eight charts under a lens and the top consumers now; with &target=local, of the Board's own
 // machine, which the machine switcher picks when the host file names a build machine (localAvailable). The host tiles
 // and charts draw the reading's trend points; the AI, cache and hook ones, which the trend does not keep, draw on Live
 // the readings this tab got since its range or machine was picked, and on another range the reading's series. Live (5m) starts each read EVERY ms after the one before started
@@ -114,6 +114,7 @@
   const main = (d) => CLIS.map(([k]) => k).filter((k) => obj(d.ai[k])).sort((a, b) => (Number(d.ai[b].sessions) || 0) - (Number(d.ai[a].sessions) || 0))[0] || null;
   const ofMain = (d, key) => { const k = main(d); return k ? d.ai[k][key] : null; };
   const pair = (u) => (obj(u) && (num(u.used) || num(u.total)) ? `${f(u.used)} / ${f(u.total)} GB` : NONE);
+  const retries = (r) => (obj(r) ? ['429', '529'].map((c) => `${c}: ${f(r[c])}`).join(', ') : NONE);
   // The AI and pipeline readings over time, each {ai, pipeline} with its time t (seconds since 1970): on Live, the
   // readings this tab got; on another range, read once, the reading's series (one for each step of the range).
   const got = (d) => (S.range === '5m' ? S.got.map((x) => ({ ...x, t: Date.parse(x.time) / 1000 })) : d.series.points);
@@ -123,7 +124,6 @@
     const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, pipe = d.pipeline;
     const tmp = obj(d.tmpfsGB), slots = obj(pipe.testSlots) ? pipe.testSlots : null;
     const ai = (fn) => CLIS.filter(([k]) => obj(d.ai[k])).map(([k, name]) => `${name}: ${fn(d.ai[k])}`);
-    const retries = (r) => (obj(r) ? ['429', '529'].map((c) => `${c}: ${f(r[c])}`).join(', ') : NONE);
     return [
       ['cpu', 'CPU & forks/s', u(sum(cpu.user, cpu.sys), '%'), [`${u(d.forksPerSec, ' forks/s')}`, `${u(cpu.iowait, '%')} I/O wait`], P((p) => sum(p.usr, p.sys))],
       ['mem', tmp ? 'Memory & /tmp' : 'Memory & Swap', pair(d.ramGB), [`${tmp ? '/tmp' : 'Swap'} ${pair(tmp ? d.tmpfsGB : d.swapGB)}`], P((p) => p.ram)],
@@ -142,6 +142,45 @@
     t.append(ctx.h('span', 'figure-label', label), ctx.h('span', `num${figure === NONE || figure.startsWith(`${NONE} `) ? ' unknown' : ''}`, figure),
       ...lines.map((l) => ctx.h('span', 'tile-sub', l)), spark(vals, label));
     return t;
+  }
+  // The levels at which a reading is an anomaly: a first token this slow (s), a CPU this busy (%, user and system), this
+  // much I/O wait (%), memory this full (%), less disk free than this (%), a median hook this slow (ms).
+  const SLOW = { ttftSec: 10, cpuPct: 90, iowaitPct: 20, ramPct: 90, diskFreePct: 10, hookMs: 500 };
+  const over = (x, at) => num(x) && x >= at;
+  // The reading's anomalies, in two lists of texts: api, of the AI provider, outside the machine (a CLI's 429 rate-limit
+  // and 529 overload retries, a slow first token); host, the machine's own bottlenecks (CPU, I/O wait, memory, disk,
+  // hooks), which Machine tuning can help.
+  function anomalies(d) {
+    const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, ram = obj(d.ramGB) ? d.ramGB : {};
+    const api = CLIS.filter(([k]) => obj(d.ai[k])).flatMap(([k, name]) => {
+      const c = d.ai[k], r = obj(c.retries) ? c.retries : {}, n = sum(...['429', '529'].map((x) => (over(r[x], 1) ? r[x] : null)));
+      return [n && `${name} retried ${f(n)} requests (${retries(r)}): the AI provider limited the rate or was overloaded.`,
+        over(c.ttftSec, SLOW.ttftSec) && `${name} waited ${u(c.ttftSec, ' s')} for the first token: the AI provider is slow.`];
+    });
+    const busy = sum(cpu.user, cpu.sys), full = num(ram.used) && num(ram.total) && ram.total > 0 ? (ram.used / ram.total) * 100 : null;
+    const host = [over(busy, SLOW.cpuPct) && `The CPU is ${u(busy, '%')} busy.`,
+      over(cpu.iowait, SLOW.iowaitPct) && `The CPU waits for the disk ${u(cpu.iowait, '%')} of the time.`,
+      over(full, SLOW.ramPct) && `Memory is ${u(full, '%')} full (${pair(ram)}).`,
+      num(disk.freePct) && disk.freePct < SLOW.diskFreePct && `The disk has only ${u(disk.freePct, '%')} free.`,
+      over(d.pipeline.hookMs, SLOW.hookMs) && `The median hook takes ${u(d.pipeline.hookMs, ' ms')}.`];
+    return { api: api.filter(Boolean), host: host.filter(Boolean) };
+  }
+  // The anomaly callouts (none when the reading has none), each a reason block (.why-block) with its label: the AI
+  // provider's, which says the machine is not the cause, and the machine's, with a button that opens Machine tuning on
+  // the machine read (tune, parts/health-tuning.js).
+  function callouts(ctx, d, button, tune) {
+    const { api, host } = anomalies(d), h = ctx.h, box = h('div', 'perf-callouts');
+    box.dataset.key = 'callouts';
+    const block = (kind, label, lines) => {
+      const b = h('div', 'reason why-block perf-callout');
+      b.dataset.kind = kind;
+      b.append(h('strong', 'why-label', label), ctx.text.fill(h('div', 'why-text'), lines.join(' '), null, new Set(), 'why'));
+      box.append(b);
+      return b;
+    };
+    if (api.length) block('api', 'AI provider: not this machine', [...api, 'Machine tuning does not change this.']);
+    if (host.length) block('host', 'This machine is a bottleneck', host).append(button(ctx, 'Open Machine tuning', () => tune(ctx, S.target)));
+    return box.children.length ? box : null;
   }
   // The cards' wall-clock time of the range (the reading's pipeline.wallSec, perf_pipe in lib/perf.sh, in seconds) as
   // one bar of its five parts, each with its time and share in the legend.
@@ -248,9 +287,9 @@
     return box;
   }
   // The tab: the machine (when the host file names a build machine), its range and Pause, then the reading's tiles,
-  // the wall-clock bar, the charts of the lens picked and the top consumers. el is the panel's element, which Live
+  // its anomaly callouts, the wall-clock bar, the charts of the lens picked and the top consumers. el is the panel's element, which Live
   // checks is in view.
-  function view(ctx, el, { bar, button, targets }) {
+  function view(ctx, el, { bar, button, targets, tune }) {
     Object.assign(S, { on: true, ctx, el });
     go();
     const h = ctx.h, box = h('div', 'perf'), head = h('div', 'perf-head');
@@ -277,7 +316,8 @@
     const grid = h('div', 'figures metric-tiles perf-tiles');
     grid.dataset.key = 'perf-tiles';
     grid.append(...tiles(S.data).map((t) => tile(ctx, t)));
-    box.append(grid, breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
+    const warn = callouts(ctx, S.data, button, tune);
+    box.append(grid, ...(warn ? [warn] : []), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
   window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, wake }));

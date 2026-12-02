@@ -297,6 +297,49 @@ test('Health Performance: the machine switcher shows only when localAvailable is
   assert.deepEqual(tabs(w, 'Machine'), [], 'and the switcher goes');
 });
 
+const callouts = (w) => Array.from(el(w).querySelectorAll('.perf-callouts > .perf-callout'));
+const said = (b) => Array.from(b.querySelectorAll('.why-line')).map((x) => x.textContent.trim());
+
+// Bugs: an AI provider's 429/529 retries or slow first token were not told apart from the machine's own bottlenecks,
+// or had a Machine tuning button that cannot help them; a callout was drawn for a reading with no anomaly, or for odd
+// fields (no retries, a memory total of 0, a figure given as a string).
+test('Health Performance: an AI provider callout says the machine is not the cause and has no Machine tuning button', async () => {
+  const codex = { sessions: 1, ttftSec: 12, outputTokPerSec: 9, retries: { 429: 0, 529: 3 } };
+  const odd = { cpu: { user: '95', sys: 1, iowait: null }, ramGB: { used: 30, total: 0 }, disk: {}, ai: { claude: { sessions: 1, ttftSec: 1, retries: null } },
+    pipeline: { ...PERF('1h').pipeline, hookMs: '900' } };
+  const w = page({ 'perf?range=5m': reply(PERF('5m', { ai: { ...PERF('5m').ai, codex } })), 'perf?range=1h': reply(PERF('1h', odd)) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['api'], 'retries and a slow first token are the AI provider\'s, not the machine\'s');
+  assert.equal(callouts(w)[0].querySelector('.why-label').textContent, 'AI provider: not this machine');
+  assert.deepEqual(said(callouts(w)[0]), ['Claude retried 2 requests (429: 2, 529: 0): the AI provider limited the rate or was overloaded.',
+    'Codex retried 3 requests (429: 0, 529: 3): the AI provider limited the rate or was overloaded.', 'Codex waited 12 s for the first token: the AI provider is slow.',
+    'Machine tuning does not change this.']);
+  assert.equal(callouts(w)[0].querySelector('button'), null, 'Machine tuning cannot help the AI provider');
+  await click(tab(w, 'Time range', '1 hour'));
+  assert.equal(el(w).querySelector('.perf-callouts'), null, 'no callout for a reading with no anomaly, or with odd fields');
+});
+
+// Bugs: a local bottleneck had no way to the Machine tuning tab; its button opened Machine tuning on the other machine
+// than the one the callout read, or left Live reading the Performance tab.
+test('Health Performance: a local bottleneck callout opens Machine tuning on the machine read', async () => {
+  const slow = { target: 'local', localAvailable: true, cpu: { user: 85, sys: 6, iowait: 25 }, ramGB: { used: 30, total: 32 }, disk: { readMBps: 1, writeMBps: 1, freePct: 5 },
+    ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } }, pipeline: { ...PERF('5m').pipeline, hookMs: 800 } };
+  const w = page({ 'perf?range=5m': reply(PERF('5m', { localAvailable: true })), 'perf?range=5m&target=local': reply(PERF('5m', slow)) });
+  await click(tab(w, 'Health', 'Performance'));
+  await click(tab(w, 'Machine', 'This machine'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['host'], 'no AI provider callout with no retry and a fast first token');
+  assert.deepEqual(said(callouts(w)[0]), ['The CPU is 91% busy.', 'The CPU waits for the disk 25% of the time.', 'Memory is 93.8% full (30 / 32 GB).',
+    'The disk has only 5% free.', 'The median hook takes 800 ms.']);
+  const go = callouts(w)[0].querySelector('button');
+  assert.equal(go.textContent, 'Open Machine tuning');
+  const n = asks(w).length;
+  await click(go);
+  assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the button opens the Machine tuning tab');
+  assert.deepEqual(w.tuningAsks, ['tuning?target=local'], 'Machine tuning reads the machine the callout read');
+  await due(w);
+  assert.equal(asks(w).length, n, 'Live stops when Machine tuning opens');
+});
+
 // jsdom draws no layout or theme, so only the stylesheet can show that the new parts take each colour from the theme:
 // each colour that draws them (a line's stroke, a point's fill, a segment's background) is in their rule, and is a
 // theme variable that the light and the dark theme both set. Bug: a rule that lost its stroke or fill drew nothing.

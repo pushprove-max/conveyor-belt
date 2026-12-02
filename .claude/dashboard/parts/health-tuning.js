@@ -85,15 +85,18 @@
   const keyed = (n, key) => { n.dataset.key = key; return n; };
   // The panel's parts under its tab bar: status (the Status tab's parts), the Performance view (parts/health-perf.js,
   // which el, the panel's element, tells whether the panel is in view) or the Machine tuning view. Leaving Performance
-  // stops its live reads at once, before the panel is drawn again. Performance's machine switcher has the same targets.
-  const perf = () => window.DASH_APP.use('health-perf', { bar, button, targets: TARGETS });
+  // stops its live reads at once, before the panel is drawn again. Performance's machine switcher has the same targets;
+  // its local bottleneck callout opens Machine tuning on the machine it read (tune).
+  const perf = () => window.DASH_APP.use('health-perf', { bar, button, targets: TARGETS, tune: (ctx, target) => open(ctx, 'tuning', target) });
+  // Opens a tab (on Machine tuning, of the target given, else of the one picked last) and draws the panel again.
+  function open(ctx, id, target = S.target) {
+    S.tab = id;
+    if (id !== 'perf') perf().leave();
+    if (id === 'tuning') { S.target = target; want(target, ctx); }
+    ctx.redraw();
+  }
   function tabbed(ctx, status, el) {
-    const tabs = bar(ctx, 'Health', TABS, S.tab, (id) => {
-      S.tab = id;
-      if (id !== 'perf') perf().leave();
-      if (id === 'tuning') want(S.target, ctx);
-      ctx.redraw();
-    });
+    const tabs = bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id));
     const shown = { tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el), 'perf')] }[S.tab];
     return [keyed(tabs, 'tabs'), ...(shown ? shown() : status)];
   }
