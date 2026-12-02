@@ -350,5 +350,5 @@ def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None, sp=None):
     jrec, jold = judgedline(k.cards), judgedline(k.retried)
     dec = declined(f, k.declined, jrec, jold, archjudged)
     rr = reviewerrates(f, k.declined, jrec + jold)
-    r = full(f, r, dec, rr, healssnap(f), pr, mv, tp, sp)
+    r = full(f, r, dec, rr, healssnap(f, k.cards, k.ended), pr, mv, tp, sp)
     return cuts(f, r, history(f, r, err), lanekeys(f))

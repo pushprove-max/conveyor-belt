@@ -328,14 +328,17 @@ t_pushredjoinbuild() {
     || fail "cardbuild on cfix: the blocked reason does not say a push block joined its entry: $(st 'select(.card == "cfix") | .reason')"
 }
 # Bug it catches: nochange() read no push block, redproof() found the cases passing (exit 3), and the card closed as not
-# needed after pushred() added the block.
+# needed after pushred() added the block. Also: the blocked reason started with "Not needed" though the card was blocked.
 t_pushredjoinnochange() {
-  local out
+  local out r
   redsetup $'one\nc.test'
   jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
     && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD || fail "the fix card's worktree could not be made"
   out=$(eng "$PUSHJOIN"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
   pushjoinkept "nochange on cfix (no change; cases pass on main): $out"
+  r=$(st 'select(.card == "cfix" and .step == "blocked") | .reason')
+  [[ $r == 'the session made no change, so there is nothing to review. Its cases on main as it is now: Main is no longer red for '*'a push block joined its entry'* && $r != *'closes as already done'* ]] \
+    || fail "nochange on cfix (no change; cases pass on main; a push block joined): the blocked reason does not start as a blocked card's, or does not say a push block joined: $r"
 }
 # Bug it catches: nochange() read no push block, the cases still failed on main, and redreplaced() closed the card as
 # replaced by cnew1 and cnew2 (they hold its cases, not the push check) after pushred() added the block. The fixture is
@@ -347,4 +350,31 @@ t_pushredjoinreplaced() {
     '[{"card": "cnew1", "step": "picked"}, {"card": "cnew2", "step": "picked"}]'
   out=$(eng "$PUSHJOIN"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
   pushjoinkept "nochange on cfix (no change; cases fail on main, held by cnew1 and cnew2 on the belt): $out"
+}
+
+# The weak point after the closer's `.push` read: the real pushred() acts just before the closer writes the closed line
+# (append, wrapped, when the closer itself calls it), taking the main-red record's lock without waiting (a wait there
+# would never end, as the closer holds it). Bug it catches: the closer let go of that lock before append, so the block
+# joined after its read and the card closed with a push block in its entry, which no fix card then clears. What must
+# stay true: pushred() is refused there, and cfix closes with no block in its entry.
+PUSHLATE='eval "real$(declare -f append)"; append() { case ${FUNCNAME[1]} in redclosed | redreplaced) : > "$STUB/pushtried"; (flock() { command flock -n "$@"; }; pushred "$(jq -r .reds[0].sha "$MAINRED")" typecheck-web c1 1 > /dev/null) 2> /dev/null || echo "push block refused" >&2 ;; esac; realappend "$@"; }'
+pushlatekept() { # <the call that was checked> <its output>
+  [ -e "$STUB/pushtried" ] && [[ $2 == *"push block refused"* ]] && [ -n "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
+    && jq -e 'all(.reds[]; .push == null)' "$ST/mainred.json" > /dev/null \
+    || fail "$1, with pushred() of typecheck-web tried just before cfix's closed line, let the block join an entry it closed, or did not close cfix: $2 $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,) $(cat "$ST/mainred.json")"
+}
+t_pushredlateclosed() {
+  local out
+  redsetup $'one\nc.test'
+  jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
+    && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD || fail "the fix card's worktree could not be made"
+  out=$(eng "$PUSHLATE"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
+  pushlatekept "nochange on cfix (no change; cases pass on main: redclosed())" "$out"
+}
+t_pushredlatereplaced() {
+  local out
+  replfix '[{"sha": "new1", "cases": [{"case": "a.test: one", "file": "a.test"}, {"case": "c.test", "file": "c.test"}], "card": "cnew1"}]' \
+    '[{"card": "cnew1", "step": "picked"}]'
+  out=$(eng "$PUSHLATE"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
+  pushlatekept "nochange on cfix (no change; cases fail on main, held by cnew1 on the belt: redreplaced())" "$out"
 }

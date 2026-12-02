@@ -436,7 +436,7 @@ bash "$SRC/watch-conveyor.sh" --once || fail "a push the Board lists under Needs
 # #1079 ask 2. Bug it catches: a push that went on over a pre-push hook that failed naming a test file that passed
 # alone (health pushFlaky) said nothing, or that the check "will not pass on a retry". It wakes once, "flaky: passed
 # alone", naming the file and its issues. This push ends the check block of #12 woken above, so the same wake says
-# the push went through (lib.sh pushsame(), issue 1683): the transport polls between them do not lose that wake.
+# the push went through (pushblock.sh pushsame(), issue 1683): the transport polls between them do not lose that wake.
 # Bug it catches too: every issue of the push was said "held for the owner", though with rules.flakyheld off none is
 # held (flakypush(), lib/flaky.sh): only #102, in the held list, is said held; #101 is a flaky issue the loop may pick.
 rm -f "$FD"/pending/*.wake

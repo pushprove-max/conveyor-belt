@@ -233,7 +233,8 @@
 #   tests, the line it clusters by and the test files it pairs with (healspos(), lib/healspos.sh; null and []), and heal,
 #   its way of healing (healof, lib/heals.sh; null for none); areas, [{area (null for none), count}] of those lines, the
 #   most first; docs, the docs list (DOCSDRIFT) as {entries (each with its heal), areas} alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
-#   dropped: {time, why}, the latest first; sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
+#   dropped: {time, why}, the latest first. Each harm mark of both (dropped or expired, why harm, with filed: the card
+#   that move up to harm filed) has ended: true when that card has ended, else false (healsended()); sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
 #   sorted), moved (how many went to a list), failed (the judge's failure, when it failed)}, null when none ran.
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
@@ -743,8 +744,8 @@ snaprows() { # <records file> <kept> <to> [<lineage> <size>]
   if [ "$n" = "$size" ]; then rf=$3.sum skip=1
   else
     if [ "$n" -lt 0 ] && [ "$size" != 0 ]; then
-      if [ -s "$3.sum" ]; then echo "conveyor: the snapshot is being made anew from the whole card records (a retry or a resume rewrote them, or the engine changed); this one takes longer" >&2
-      else echo "conveyor: the snapshot is being made from the whole card records (no summary of them is kept yet); this one takes longer" >&2; fi
+      if [ -s "$3.sum" ]; then echo "conveyor: the snapshot is being made anew from the whole card records (a retry or a resume rewrote them, or the engine changed); this one takes longer" >&"${SNAPSAY:-2}"
+      else echo "conveyor: the snapshot is being made from the whole card records (no summary of them is kept yet); this one takes longer" >&"${SNAPSAY:-2}"; fi
     fi
     if [ "$n" -ge 0 ]; then
       # The new lines (the bytes up to the size alone), the cards they name, the kept state of each (none for a new
@@ -809,18 +810,43 @@ ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {
 # (healsmap()) is read only while the list has a line.
 # heals.sh (HEALOFJQ; its healspos.sh: healsmap(), HEALSPOSJQ) only when not loaded yet: a second load resets its marks.
 declare -F healsbatch > /dev/null || . "$HERE/lib/heals.sh" || exit 1
+# The cards the moves up to harm filed that have ended, as {<filed, as text>: true}: of each harm mark (dropped on a
+# line of the dropped record, expired on a line of the self-heals list) its filed, an issue number that has ended
+# (healscardsended, lib/healsharmbatch.sh) or the id of an entry with no GitHub issue one of whose cards (its card in
+# TACARDS, or a card whose picked line names it as its entry: tcput() trims a picked entry out of TACARDS) has a landed
+# or closed line, all in the card records or the ended list (recs(), endedrecs(), lib/records.sh). The records are read
+# once for all the marks, and not at all when no mark names a card. A filed that has not ended is not in it.
+healsended() {
+  local ids tc='{}'
+  ids=$({ jq -c 'objects' "$HEALSDROPPED"; jq -c 'objects' "$SELFHEALS"; } 2>/dev/null | jq -cn '[inputs | (.dropped, .expired) | objects
+    | select(.why == "harm") | .filed | select(type == "number" or type == "string") | tostring] | unique') || ids='[]'
+  [ "$ids" != '[]' ] || { echo '{}'; return 0; }
+  [ ! -e "${TACARDS:-}" ] || tc=$(jq -c '[.cards[]? | objects | select((.id | type) == "string" and (.card | type) == "string") | {key: .id, value: .card}]
+    | from_entries' "$TACARDS" 2>/dev/null) || tc='{}'
+  { endedrecs; recs; } 2>/dev/null | jq -Rcn --argjson ids "$ids" --argjson tc "$tc" "$HEALSENDEDJQ"'
+    [$ids[] | select(test("^[0-9]+$") | not)] as $no
+    | [inputs | fromjson? | objects | select(((.issue | numbers | tostring | IN($ids[])) // false) or ($no != [] and (.card | type) == "string"
+        and ((.step | IN("landed", "closed")) or (.step == "picked" and ((.entry | strings | IN($no[])) // false)))))] as $l
+    | ([$l[] | select(.step | IN("landed", "closed")) | .card | strings] | INDEX(.)) as $ended
+    | [$ids[] | select(if test("^[0-9]+$") then tonumber as $n | [$l[] | select(.issue == $n)] | healscardsended
+        else . as $i | any(($tc[$i] // empty), ($l[] | select(.step == "picked" and .entry == $i) | .card | strings); $ended[.] != null) end)
+      | {key: ., value: true}] | from_entries'
+}
 healssnap() {
-  local m
+  local m en
   m=$(areamap 2> /dev/null) || m=null
+  en=$(healsended) || en='{}'
   jq -cn --slurpfile e <(jq -c 'objects' "$SELFHEALS" 2>/dev/null) --slurpfile d <(jq -c 'objects' "$DOCSDRIFT" 2>/dev/null) \
     --slurpfile x <(jq -c 'objects' "$HEALSDROPPED" 2>/dev/null) \
     --slurpfile s <({ tail -n 1 "$HEALSSORT" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) \
     --slurpfile tm <(if [ -s "$SELFHEALS" ]; then healsmap; else echo null; fi) \
-    --argjson m "$m" --arg c "${CARDS:-}" "$AREAJQ$HEALSPOSJQ$HEALOFJQ"'
+    --argjson m "$m" --arg c "${CARDS:-}" --argjson en "$en" "$AREAJQ$HEALSPOSJQ$HEALOFJQ"'
     def open: map(select(.batched == null)) | sort_by(.time) | reverse; def areas: group_by(.area) | map({area: .[0].area, count: length}) | sort_by(-.count);
+    def harmend($k): if (.[$k] | type) == "object" and .[$k].why == "harm" then .[$k].ended = ($en[.[$k].filed | tostring] == true) else . end;
+    def harmends: map(harmend("dropped") | harmend("expired"));
     $tm[0] as $tm | ($tm | healsnamed) as $named
-    | ($e | open | map(. + healspos($m; $c; $tm; $named) | .heal = healof)) as $o | ($d | open | map(.heal = healof)) as $do
-    | {entries: $o, areas: ($o | areas), docs: {entries: $do, areas: ($do | areas)}, dropped: ($x | sort_by(.dropped.time // "") | reverse),
+    | ($e | open | map(. + healspos($m; $c; $tm; $named) | .heal = healof) | harmends) as $o | ($d | open | map(.heal = healof)) as $do
+    | {entries: $o, areas: ($o | areas), docs: {entries: $do, areas: ($do | areas)}, dropped: ($x | sort_by(.dropped.time // "") | reverse | harmends),
        sorted: ($s[0] // null | if . == null then null else {time, ended, items: ([.items[]? | select(.moved == null)] | length),
          moved: ([.items[]? | select((.effect // "harm") != "harm" and .done)] | length)} + (if .judge.failed then {failed: .judge.failed} else {} end) end)}'
 }
@@ -1016,8 +1042,7 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $cp; $shuts; $fu; $rules; $prio):
            | (select(any((.parts // [])[]; .number == $p)) | .number), (select(.number == $p) | .umbrella | numbers))] | unique),
          waitsFor: ([ups($fc; needs)[] | select(($open == null or IN($open[])) and (IN($done[]) | not))]
            + [farneeds[] as $r | select($far[$r].open != false) | $r]
-           + [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
-              | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] + $pw + (if $pu then [.parent] else [] end) | unique),
+           + [carddeps[] | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] + $pw + (if $pu then [.parent] else [] end) | unique),
          rule: (([$l[] | select(IN(($rules.never // [])[]))] | sort | .[0])
            // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end)
            // (cardbaddeps | badrule))}
@@ -1118,7 +1143,7 @@ snapshot() (
   # shellcheck disable=SC2034 # read by health (lib/views.sh), which conveyor.sh sources beside this file
   # The plan of Record test times joins health (timesadd(), lib/setup.sh), while the last card test runs recorded none.
   h=$(ISSUESJSON=${issues:-null}; health) && h=$(timesadd "$h") && printf '%s\n' "$h" > "$d/health" || exit 1
-  snaprows "$READ_OLD" "$RETRIED.rows" "$d/old" 2>/dev/null || { echo "conveyor: $RETRIED does not read as card records; stopping" >&2; exit 1; }
+  SNAPSAY=2 snaprows "$READ_OLD" "$RETRIED.rows" "$d/old" 2>/dev/null || { echo "conveyor: $RETRIED does not read as card records; stopping" >&2; exit 1; }
   models=$(jq -c .models <<<"$h"); settings=$(modelsettings "$control"); ACCT=$(ctlacct "$control")
   # A main-red fix card is titled from its entry as it is now (redfix.sh redtitles()), so a case added while it runs shows.
   # One card a line: the pricing below prices only the lines that changed since the last snapshot.
@@ -1345,17 +1370,9 @@ snapshot() (
   # The records of the cards with no GitHub issue (testcard(), lib/testaction.sh), by their card: body, filed and filedUrl, which a landed one shows
   # ($tac); and by their id, the card each has now and all its cards ($tid); and the entries themselves for queue.cards
   # (queued, null when the record is not read): one jq reads all, none when there is no record.
-  jq -cn --slurpfile all "$d/cards" --slurpfile hs "$d/health" --slurpfile allp "$d/paths" --slurpfile shots "$d/shots" --slurpfile onm "$d/onmain" --slurpfile mt <(printf '%s' "$mt") \
-    --slurpfile tt <({ [ -s "$TACARDS" ] && jq -c '[.cards | arrays | .[] | objects] as $e
-      | {tac: (try ([$e[] | select(.card | type == "string") | {key: .card, value: {body: (.body // null), filed: (.filed // null), filedUrl: (.filedUrl // null)}}] | from_entries) catch {}),
-         tid: (try ([$e[] | select(.id | type == "string") | {key: .id, value: {card: (.card // null), all: ([.id, .card] + (.was // []) | map(strings))}}] | from_entries) catch {}),
-         queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
-      || echo '{"tac":{},"tid":{},"queued":null}') \
-    --slurpfile acts <(actsnap) --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
-    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile cp "$cardparents" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
-    --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
-    --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --argjson bwhy "$bwhy" --arg day "$day" --arg since "$since" --arg prev "$prev" \
-    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" -f <(printf '%s' '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $rl[0] as $rl | $built[0] as $built | $q[0] as $q
+  # Its program goes to jq as a file ($d/snapshot.jq, written by printf, a builtin), as cardruns.jq does, never as an
+  # argument: Linux refuses one argument over 128 KiB (Argument list too long), and the program grows with each part.
+  printf '%s' '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $rl[0] as $rl | $built[0] as $built | $q[0] as $q
     | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE$LANEUNSERVED$SPLITGROWN$PLAINSHUT"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
     def usd: if length == 0 then 0 elif any(.usd == null) then null else map(.usd) | add * 10000 | round / 10000 end;
@@ -1907,7 +1924,18 @@ snapshot() (
                | add // 0 | . * 100 | round / 100)}), cols: $cols} + $cr
     # Every object naming a main-red fix card (card) carries its name (rows.jq), as in health: it has no issue.
     | ([$all[0][] | select(.name) | {key: .card, value: .name}] | from_entries) as $nm
-    | walk(if type == "object" and (.card | type) == "string" and $nm[.card] then .name = $nm[.card] else . end)') > "$d/out" || exit 1
+    | walk(if type == "object" and (.card | type) == "string" and $nm[.card] then .name = $nm[.card] else . end)' > "$d/snapshot.jq" || exit 1
+  jq -cn --slurpfile all "$d/cards" --slurpfile hs "$d/health" --slurpfile allp "$d/paths" --slurpfile shots "$d/shots" --slurpfile onm "$d/onmain" --slurpfile mt <(printf '%s' "$mt") \
+    --slurpfile tt <({ [ -s "$TACARDS" ] && jq -c '[.cards | arrays | .[] | objects] as $e
+      | {tac: (try ([$e[] | select(.card | type == "string") | {key: .card, value: {body: (.body // null), filed: (.filed // null), filedUrl: (.filedUrl // null)}}] | from_entries) catch {}),
+         tid: (try ([$e[] | select(.id | type == "string") | {key: .id, value: {card: (.card // null), all: ([.id, .card] + (.was // []) | map(strings))}}] | from_entries) catch {}),
+         queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
+      || echo '{"tac":{},"tid":{},"queued":null}') \
+    --slurpfile acts <(actsnap) --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
+    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile cp "$cardparents" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
+    --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
+    --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --argjson bwhy "$bwhy" --arg day "$day" --arg since "$since" --arg prev "$prev" \
+    --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" -f "$d/snapshot.jq" > "$d/out" || exit 1
   # Each issue in Held or Queue gets since from moved.json as this snapshot leaves it; none when the issues were not
   # listed, and moved.json is then left as it was.
   # other: something besides your hold and the rules keeps it in Held; nodep: the same, its dependencies left out;
@@ -1985,12 +2013,13 @@ snapshot() (
   # while the card is blocked or open. metrics.origins, the card origins of the 24 hours and the 7 days (byOrigin of
   # metrics.rates.h24 and .d7), is in the history and not in the cksum: it moves with the clock as well, and no list
   # the Board reads from the history holds it.
+  # A history not written is a notice, not the build's error (SNAPSAY, snapkeep): the build goes on.
   hs=''
-  { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards, origins: {h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin},
+  { { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards, origins: {h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin},
         blockedSpend: .metrics.blockedSpend, splitOutcome: .metrics.splitOutcome},
       cost: {cards: .cost.cards, unpriced: .cost.unpriced}, declinedRest, pushedCards}' "$d/full" > "$hf" \
       && hs=$(jq -c 'del(.metrics.cards[]?.metrics | .. | objects | .waitMaxSec, .runSec) | del(.metrics.origins)' "$hf") && hs=$(printf '%s\n' "$hs" | cksum | tr ' ' -) && mv -f "$hf" "$HISTORY"; } \
-    || { hs=''; rm -f "${hf:-}"; echo "conveyor: cannot write $HISTORY; the history the Board reads is the last one written" >&2; }
+    || { hs=''; rm -f "${hf:-}"; echo "conveyor: cannot write $HISTORY; the history the Board reads is the last one written" >&2; }; } 2>&"${SNAPSAY:-2}"
   # Past the cut, landed keeps every card still on the belt (the Board puts one landed today in Landed, not Building),
   # and branches the newest row of each lane's change (lanekeys), so a lane left as it was is still told it landed.
   jq -c --argjson k "$SNAPKEEP" --argjson p "$PUSHKEEP" --argjson lk "$(lanekeys)" --arg hs "$hs" '((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 90000) as $day

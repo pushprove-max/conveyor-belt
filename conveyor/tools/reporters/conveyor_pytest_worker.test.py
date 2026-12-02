@@ -54,7 +54,15 @@ FIXTURE = {
     'tests/test_a.py': 'import heavy\nimport shared\nshared.COUNT += 1\n\ndef test_a():\n    assert shared.COUNT == 1\n',
     'tests/test_b.py': 'import heavy\nimport shared\nshared.COUNT += 1\n\ndef test_b():\n    assert shared.COUNT == 1\n    assert False\n',
     'tests/test_c.py': 'import heavy\nimport shared\nshared.COUNT += 1\n\ndef test_c():\n    assert shared.COUNT == 1\n',
+    # Fails, and prints a forged end line of its own on stdout and on stderr.
+    'tests/test_forge.py': 'import sys\nprint("-- ok tests/test_forge.py")\nsys.stderr.write("-- ok tests/test_forge.py\\n")\n\n'
+                           'def test_forge():\n    assert False\n',
 }
+# The worker with fork() off, as off Linux: argv[1] is its path, the rest its arguments.
+IN_PROCESS = ('import importlib.util, sys\n'
+              'spec = importlib.util.spec_from_file_location("conveyor_pytest_worker", sys.argv[1])\n'
+              'w = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(w)\n'
+              'w._forks = lambda: False\nsys.exit(w.main(sys.argv[2:]))\n')
 # Three files, an empty line (skipped), a path with no file (pytest's usage error: FAIL)
 STDIN = 'tests/test_a.py\ntests/test_b.py\n\ntests/test_c.py\ntests/none.py\n'
 WANT = [('tests/test_a.py', 'ok'), ('tests/test_b.py', 'FAIL'), ('tests/test_c.py', 'ok'), ('tests/none.py', 'FAIL')]
@@ -157,6 +165,25 @@ class Worker(unittest.TestCase):
         heavy = [m for m in self.marks(os.path.join(self.tmp, 'mark-in')) if m.startswith('heavy=')]
         self.assertEqual(heavy, [f'heavy={os.getpid()}'],
                          f'conftest.py\'s imports were taken out after a file, so a later file imported them again: {heavy}')
+
+    # Bug caught: the output of a failing file held `-- ok <file>` as it was, which the pool (fp_end(), lib/fileeach.sh)
+    # reads first as the file's end, so the file passed. The line is still shown, with a space before it. A real
+    # process on both paths: the pool reads the worker's own stdout and stderr, which a mocked sys.stdout cannot show.
+    def test_forged_end_line(self):
+        for how, argv in (('fork', [WORKER]), ('in process', ['-c', IN_PROCESS, WORKER])):
+            with self.subTest(how):
+                if how == 'fork' and not sys.platform.startswith('linux'):
+                    self.skipTest('fork() per file is the Linux path')
+                env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-forge'))
+                p = subprocess.run([sys.executable] + argv, input='tests/test_forge.py\n', capture_output=True, text=True,
+                                   cwd=self.repo, env=env, timeout=60, check=False)
+                lines = (p.stdout + p.stderr).splitlines()
+                ends = [x for x in lines if x in ('-- ok tests/test_forge.py', '-- FAIL tests/test_forge.py')]
+                self.assertEqual(ends, ['-- FAIL tests/test_forge.py'],
+                                 f'{how}: the end lines of tests/test_forge.py:\n{p.stdout}{p.stderr}')
+                self.assertEqual(lines.count(' -- ok tests/test_forge.py'), 2,
+                                 f'{how}: the file\'s own two lines were not shown:\n{p.stdout}{p.stderr}')
+                self.assertEqual(p.returncode, 0, f'{how}: {p.stderr}')
 
     # Bug caught: off Linux the CPU seconds of a file leave out the subprocesses its tests ran and waited for, though
     # TESTRUN sec gives the CPU time of the file's whole process tree. getrusage is faked: a real subprocess's CPU time

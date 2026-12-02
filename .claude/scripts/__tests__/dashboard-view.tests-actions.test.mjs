@@ -88,6 +88,20 @@ test('Tests actions: Judge this test posts the engine action with the file; the 
   assert.match(said(w), /Started: Judge this test, conveyor\/tests\/merge\.test\.sh/);
 });
 
+// Bug it catches: the connection dropped after the 200 came, while its text was read, and the row's box said the
+// action was refused, though the build machine had started it.
+test('Tests actions: a row action whose 200 loses its text on the way shows it running, not refused', async () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, snap());
+  w.reply = { ok: true, status: 200, text: () => Promise.reject(new TypeError('network error')) };
+  act(open(w, MERGE), 'judge').click();
+  await settle();
+  const box = opened(w, MERGE).querySelector('.tests-box');
+  assert.equal(box.querySelector('.tests-refused'), null, 'the box marks no refusal after a 200');
+  assert.ok(box.querySelector('progress.tests-progress'), 'the box shows it running');
+  assert.match(said(w), /Started: Judge this test, conveyor\/tests\/merge\.test\.sh/);
+});
+
 // Bug it guards (#770): the explain facts gave times in the build machine's zone and the Time kept in one project's
 // Board folder, not those of the Board that asked. Explain sends this browser's zone and its 24-hour Time setting.
 test('Tests actions: Explain the slowdown sends the browser\'s time zone and the Time set in Customize', async () => {

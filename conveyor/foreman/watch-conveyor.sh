@@ -39,7 +39,7 @@
 #   the fix cards of a red release run (its record's fixes): each has landed, once, with release-prep started again
 #     or why it did not start; one closed with no landed card, once, naming it, as the release then waits on the Foreman
 #   a push that failed its check (health's pushError.kind check), at once and again for each commit it fails on: the
-#     loop does not push again until main moves. Only while the owner must act (pushError.fix.needsYou: no loop runs, or its fix card, redfix.sh pushred(), is blocked, closed or gone, or landed with no automatic push): that card is named; or while that card is in flight (a step of the belt), once a card: it is named with its step, and the wake asks for nothing. One with the check and error of the first block since the last push that went through names that block as a repeat; the push that went through after one woke wakes once (lib.sh pushsame())
+#     loop does not push again until main moves. Only while the owner must act (pushError.fix.needsYou: no loop runs, or its fix card, redfix.sh pushred(), is blocked, closed or gone, or landed with no automatic push): that card is named; or while that card is in flight (a step of the belt), once a card: it is named with its step, and the wake asks for nothing. One with the check and error of the first block since the last push that went through names that block as a repeat; the push that went through after one woke wakes once; a new block on the same commit wakes on its own (pushblock.sh pushsame())
 #   a card's test step that refused a full run of its tests (health's refused: the engine's tests()), once a test line
 #   the machine hold (health's machineHold: the engine's mainred.sh machinehold()), once a hold, naming the controls and the cases that fail
 #   a merge of the landing pull request that GitHub refused (health's landingPr.merge), once a refusal, with GitHub's reason
@@ -71,7 +71,7 @@
 # --status prints the records' state for the Foreman to read, and reports nothing as seen (STATUS, below).
 # For tests: CONVEYOR_FOREMAN_ASK (lib.sh), CONVEYOR_FOREMAN_NOW (the clock, epoch seconds), --once (one poll: exit 0 with a wake put, 1 with nothing new).
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pushblock.sh" || exit 1
 SEEN=$FD/conveyor-reported.txt HELDF=$FD/conveyor-held.txt
 # The poll log, and this poll's outcome a record a line (record(), for the poll log): see the main loop, below.
 PLOG=$FD/conveyor-polls.log POLLF=$FD/conveyor-poll.now PLOG_MAX=1000
@@ -315,7 +315,7 @@ unreported() {
 # snapshot, with no wake put and nothing marked reported: the belt (its count, "as of <snapshotAt>, the belt has
 # changed since" when the card records changed after the snapshot was made, or, while the loop runs then, the count
 # now (loop.json's cards and the landed cards not yet pushed, recordsNow) with "the snapshot, as of <snapshotAt>, is behind the card records", and while the loop runs its cards
-# against the cap, loop.json's count now while the snapshot is behind (recordsNow, commands/snapshot.sh); then, while the card folder's free disk is under the floor, "loop: paused: free disk <n> GB under the <floor> GB floor" (health's state, lib/control.sh state()); then, while the usage guard holds back the picks, "picks held by the usage guard: <reading>% of <guard>%; picks resume when ..." (health's guard.said, lib/control.sh guardhold()); then, when the
+# against the cap, loop.json's count now while the snapshot is behind (recordsNow, commands/snapshot.sh); then, while the builds since it fail (snapshotFailed, commands/snapshot.sh; #2609: an hour-old snapshot said the belt was paused while it ran), "the snapshot could not be made since <time>: <error>"; then, while the card folder's free disk is under the floor, "loop: paused: free disk <n> GB under the <floor> GB floor" (health's state, lib/control.sh state()); then, while the usage guard holds back the picks, "picks held by the usage guard: <reading>% of <guard>%; picks resume when ..." (health's guard.said, lib/control.sh guardhold()); then, when the
 # snapshot names the engine stopped and ps no longer shows it stopped, "the engine (pid <n>) runs" or "has ended"; then a card a line: issue, or a main-red fix card's name, step ("waits for your decision" for step decision, a build session's question to the owner: lib/decision.sh), time in step, title cut to 60 characters), the
 # cards waiting on other issues, each queued review follow-up its parent issue's `Depends on:` lines hold (queue.cards fromParent: "waiting: <card> on #<n> (from #<parent>)", or "<card> on the Depends on: lines of #<parent>, which do not read"), each queued kind no lane takes (queue.unserved: "no lane takes <kind> cards: <count> queued (Rules, Lanes)"), the queued issues the release limit keeps off the belt (queue.order release, snapshot.sh: "waits for release <version>: #N ..."), the pinned order (control order: "pinned: #N <card id> ..."), the now list (control now: "now: #N <card id> ..."), and the held issues as issue numbers, the self-heals list's line (lib.sh healsdef), the whole-suite run under way (else the last one that ended),
 # "release: notes card <id> waits for the paused loop" while the loop is paused and the release's notes card is still queued 2 minutes on,
@@ -353,7 +353,7 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
     # While the snapshot is behind the card records, the loop'"'"'s count is the one loop.json gives now (recordsNow).
     + (((if (.recordsNow | type) == "object" then .recordsNow | {building} else (.health | objects) // {} end) as $b
       | .health | objects | select(($b.building | type) == "number" and (.builderCap | type) == "number")
-      | "; \($b.building) of the cap \(.builderCap)") // ""), (.health | objects | .state | strings | select(startswith("paused: free disk")) | "loop: \(.)"),
+      | "; \($b.building) of the cap \(.builderCap)") // ""), (.health | objects | .state | strings | select(startswith("paused: free disk")) | "loop: \(.)"), (.snapshotFailed | objects | select(.error | strings) | "the snapshot could not be made since \((.since | strings) // "an unknown time"): \(.error)"),
   # While the usage guard holds back the picks: its line, as health gives it (guard.said: guardhold(), lib/control.sh).
   (.health | objects | .guard | objects | .said | strings),
   (.belt | arrays | .[] | objects | "  \(ref) \(if .step == "decision" then "waits for your decision" else .step end)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"

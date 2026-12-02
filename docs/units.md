@@ -274,8 +274,10 @@ A word wider than the pane breaks between whole characters.
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
 - **The tabs**, under the count band: `Board` and the actions tab. The pane opens on Board in each session. Click a tab, or
   press `1` (Board) or `2` (the actions tab) while the pane has the focus. Each tab has its key after it in dim text. When
-  cards need you, the actions tab shows how many after its name: `· 1 needs you`, `· 2 need you`. When the two tabs
-  do not fit on one line, each goes on a line of its own. Board shows the parts below. The actions tab shows the
+  cards need you, the actions tab shows how many after its name: `· 1 needs you`, `· 2 need you`. When that tab is
+  wider than the pane, it shows only the count: `· 1`. When the two tabs
+  do not fit on one line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on
+  the line under it. Board shows the parts below. The actions tab shows the
   parts in [The actions tab](#the-actions-tab).
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some.
@@ -331,7 +333,7 @@ A word wider than the pane breaks between whole characters.
   the order that the loop picks them. When the issues it waits for do not fit on one line, they go on to more lines
   under `Requires`, so none is lost. An issue that its `Depends on` line holds ([Issues](commands.md)) is a row too,
   with `a Depends on line not in the form Depends on: #N` under `Requires`. Such a line is a `Depends on:` line that is
-  not a list of issues (`Depends on: #12 13`), or a line that names a `#N` in a near form (`Depends on #12`). A list
+  not a list of issues and not one card ID (`Depends on: #12 13`), or a line that names a `#N` in a near form (`Depends on #12`). A list
   such as `Depends on: #7, #9` is correct and shows no such row. Correct the held line in the issue. In QUEUE, when every issue
   waits on another, the line says `nothing can be picked: waiting for` and the issues they wait on. When a card with no
   GitHub issue can be picked now, it says `no issue can be picked: waiting for` in its place. With nothing ready and

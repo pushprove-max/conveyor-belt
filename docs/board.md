@@ -360,6 +360,11 @@ this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; 
 more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
 snapshot.
 
+When Conveyor cannot make a new snapshot of a project, the **Snapshot (state record of Conveyor)** row in Health shows
+**Failing** and says `the snapshot could not be made since <time>: <error>`. The time is when the last snapshot was
+made, and the error is the first line of the error. The page shows that last snapshot until Conveyor makes a new one.
+Then the row goes away.
+
 A refresh changes the data in place and never moves the page.
 While you scroll the page, new data waits until you stop, and then the Board shows it. A click, or a key press that does not scroll the page, shows it at once.
 When you come back to the Board's browser tab, the new data shows in the same way, and the scroll inside a panel stays where it was. On a phone, the address bar that shows and hides as you scroll does not move the page or redraw the 3D floor. In Needs you, On the belt, the 3D View, **Pause and stop**, **Push and tests** and **Held and queued issues**, a refresh changes the words and figures in the rows you see: each row stays, with the text you typed, the folds you opened and the link or button you are on, and only the rows of cards that came or left are added or removed. On Tests and Test settings, a refresh keeps you on the chip, button or field you are on, and does not move you to the first one of its kind. A new Foreman note, a new step or a new review shows in the row that is there. A card you retry is shown again as **Retried**. In **Held and queued issues** this is true for each card in Held and Queue, each group of Held, each parent issue and its parts, and the filter row. In **Push and tests** it is true for each push action, each check run, each lane of a check run and each failed case of the last full run: a lane or a case keeps its own row by its name. When two buttons do the same thing, such as **Show more** in Held and in Queue or **Move up** on two pins, the focus stays on the one you are on. On the Rules tab, **Presets**, **Rules** and **Model prices** keep their rows in the same way: each preset, each rule, each tile of a seat and each line of a model stays, and only the presets, rules and models that came or left are added or removed. A changed setting shows in its row. The buttons, lists and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed. A list you opened stays open while its choices stay the same. The fold of the other models stays open with each of its lines, and each lane of **Lanes** stays, with its new forecast. On the Tests tab, **Tests** and **Test settings** keep their rows in the same way: each row of a test file and each setting stays, and only the files and settings that came or left are added or removed. New figures show in the cells of the row that is there. **Recent actions**, the list of test files not mapped, the details of a file you opened, and the Auto-file guards and rules stay open and keep their rows. Each action, test edit, failure, Timeline event, hollow case, file slow on purpose, Preview match and Auto-file log line keeps its own row, also when a new one comes above it. An Optimize keeps its row when its issue lands. The buttons, the tabs of a file you opened, the search box, the check boxes and the filter chips stay, and show their new counts. A tab keeps its scroll. The field of a setting with its **Save** and **Cancel**, the lists you pick from and the **Debug a case** box are drawn again at each refresh: the one you are on keeps the focus. On the Self-heals tab, each entry, area card, tile, kind chip and Docs entry keeps its row in the same way, and only the entries and areas that came or left are added or removed. New counts and days left show in the row that is there. The entry you picked stays in the detail panel, and its new facts show in place: the link or button you are on stays. The bar of the entries you checked, the dropped entries you opened and a batch sheet you have open stay in the same way. In a batch sheet, the title you type keeps its text and the place of the cursor. In Health, Lanes, Cost, Landed today, Release, Declined findings, Metrics, Projects and Foremen and on the Benchmarks tab, a refresh changes the words and figures in the rows that are there in the same way: each check, lane, card, project, change, line, Foreman, run and arm keeps its row, and only the rows that came or left are added or removed. A Health check that starts or stops failing keeps its row when it moves into or out of **checks fine**. A field you are on shows the new value unless you typed in it, and it keeps the text you typed. A fold you opened stays open: **checks fine**, **Show output**, **Work now**, the time of every step of a card, **All numbers**, the steps of a recent card, the changes of a release and each fold of a Benchmarks page. The buttons and fields of a row use the data of the last refresh, and the one you are on keeps the focus and the text you typed.
@@ -948,7 +953,7 @@ one control, and the value in force is the selected part.
    - **Skip GitHub issues for**: **Tests page actions** and the other switches for cards with no GitHub issue, each On
      or Off.
    - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
-     unseen before it leaves the list), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
+     unseen before it leaves the list. A **Real bug** never leaves), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
      docsweeps=on|off`) and **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
      files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm
      batch card).
@@ -2259,7 +2264,7 @@ comes here and gets no follow-up card, except a finding of a release fix card or
 With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Entries of
+  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it
@@ -2269,11 +2274,11 @@ With no entry, the tab says what the list is for.
   why a finding seen in real logs is harm. A link opens [Harm or self-heals](cards.md#harm-or-self-heals).
 - **Tiles**: **On the list**, with the issues and audits the entries come from. **Ready to batch**: the areas with 10
   entries or more. **Seen again, last 7 days**: a sighting starts the days of an entry again. **Leave in 7 days**: the
-  entries that leave the list in 7 days or less. They stay in the dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days, also those that a review found again later.
+  entries that leave the list in 7 days or less. They stay in the dropped entries. **Moved up to harm, 30 days**: the entries moved up in the last 30 days whose card has not landed or closed, also those that a review found again later. An entry whose card landed or closed stays in the dropped entries with its card.
   Click **Seen again** or **Leave in 7 days** to show only the entries that the tile counts. The tile shows as
   pressed, and a line above the rows names the filter. Click **× clear** on that line, or click the tile again, to
   remove the tile filter. The search and the kind chip stay as they are. The tile filter works with the search, the sort and the kind chips. Click **Moved up to harm** to
-  open the dropped entries with only the entries that the tile counts.
+  show only the entries that the tile counts in the rows, with the same filter line. Each row shows its finding, why it left the list and when. A row has no check box, as these entries are not on the list. The search and the sort apply to them; the kind chips do not.
 - **By area**: a card for each area, with the area's group and name, its count, and an age bar in three parts of the
   days. The legend gives each part's days. A screen reader reads the count of each part. The card also shows the
   kinds of its entries with their counts, "Ready to batch" at 10 entries or more, else "N more to batch", and
@@ -2288,11 +2293,12 @@ With no entry, the tab says what the list is for.
   and a filter chip for each kind with its count: **Waits longer**, **Runs again**, **Text fixes itself**, **Extra
   work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each row shows the
   finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
-  with no GitHub issue) and, when it was seen again, "seen N×". At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. Under
+  with no GitHub issue) and, when it was seen again, "seen N×". At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Under
   the list, "Showing N of M" and **Dropped entries (M)**, which opens the M entries that left the list, each with its
   file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
   and the proof.
-- **Detail panel**: click a row to show it beside the list. On a phone the panel is under the list. It shows the
+- **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
+  list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history.
@@ -2335,7 +2341,8 @@ the bar says to check the entries of one project only.
 - **The card**: its title, which you can edit. It starts as "Self-heals batch: <area> (N entries)", or "Docs sweep:
   <area> (N entries)", and follows the count until you edit it. **Priority** is P3 or P2. The card gets the area's
   label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
-  says when an entry is done, and a note says what happens when the card lands or you shut it.
+  says when an entry is done, and a note says what happens when the card lands or you shut it. In a wide window, the
+  card stays in view while you scroll the entries, and a card taller than the window scrolls in itself.
 
 **File and queue** files the card, or cards, with only the entries you keep, and the loop builds each in its turn,
 also when new issues start in Held. **File held**

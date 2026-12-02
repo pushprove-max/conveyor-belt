@@ -167,6 +167,9 @@ see only that project. It shows:
   count of cards on the belt. The cards building and the blocked cards then come from the card records and
   `loop.json`, which are up to date. While the loop runs, the count on the belt comes from them too, and the
   line says the snapshot is behind the card records.
+- when Conveyor cannot make a new snapshot, "the snapshot could not be made since <time>: <error>". The time is when
+  the last snapshot was made, and the error is the first line of the error. The status then shows that last snapshot.
+  The line goes away when Conveyor makes a snapshot again.
 - when the snapshot shows the engine stopped and the engine runs now, "the engine (pid <n>) runs". The status reads
   the engine's process state each time it runs, on the machine of the belt (over `ssh` when the host file names a
   host).
@@ -478,7 +481,8 @@ The Foreman's reply to a wake says only what needs you, and the `Done without as
 standing yes since its last reply. While a push is blocked, the reply can also have one line that says what blocks
 the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.` A
 wake for a blocked push with the same check and the same error as an earlier one says that it is a repeat of that
-block, not a new one. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
+block, not a new one. A new block on the same commit, with another check or error, gets a wake of its own that says
+so. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
 says that nothing is asked of you. When the push goes through after such a wake, one more wake comes, and the reply says
 `Push went through: <what>.` If none of these is owed, the reply is the one word Idle. When you type a message or
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a

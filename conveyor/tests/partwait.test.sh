@@ -454,3 +454,57 @@ t_pwdoneowed() {
   fx_in owed
   [ "$(cat "$T/$CASE/run.out")" = "c20261101T000005-main-5 5 $s" ] || fail "with A shut as done after card 5 landed $s, owed did not name card 5's landing: exit $RC: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#2621): an issue whose `Depends on:` line names a card (here part A) read that line as one that is
+# not a list of #N: its wait did not name A, and it was not picked once A landed. A given back by `retry --fresh` and
+# not picked again has no lines in the records; it must not read as done. #9 names A; #10 names A and a card that has no
+# lines at all (x), so it waits on x after A lands. The pick takes #9 only once A's next card, of A's entry, lands.
+t_pwissuewait() {
+  local x=c20261101T000009-main-0 out a2 q
+  setup "$(jq -cs --arg a "$PWA" --arg x "$x" '.[0].body = "Do c.\n\nDepends on: \($a)" | .[1].body = "Do d.\nDepends on: \($a)\nDepends on: \($x)"' \
+    <(issue 9 2026-01-01) <(issue 10 2026-01-02))"; mkdir -p "$ST/testactions"
+  jq -cn --arg a "$PWA" '{cards: [{title: "Part one", body: "Do a.", time: "2026-11-01T00:00:00Z", id: $a, card: null, label: "Split part of #7", parent: 7}]}' > "$ST/testactions/cards.json"
+  q='upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .waits, .rule])"'
+  pwpick; [ "$(cat "$T/$CASE/run.out")" = "pick: $PWA 0 false" ] || fail "part A was not picked first: $(cat "$T/$CASE/run.out")"
+  pwline "$PWA" blocked '{"result": "blocked", "reason": "tests failed"}'
+  out=$(loop retry "$PWA" --fresh 2>&1) && [ -z "$(st "select(.card == \"$PWA\") | .step")" ] && [ "$(pwcard "$PWA")" = "$PWA" ] \
+    || fail "retry $PWA --fresh did not give A back with its lines out of the records, so this case tests nothing: $out $(cat "$ST/testactions/cards.json")"
+  fx_in "$q"
+  [ "$(cat "$T/$CASE/run.out")" = "[[9,[\"$PWA\"],null],[10,[\"$PWA\",\"$x\"],null]]" ] \
+    || fail "with A given back and not picked again, #9 and #10 do not wait on what their Depends on: lines name, with no rule: $(cat "$T/$CASE/run.out")"
+  fx_in 'p=$(locked pick "" "" "$(cat "$STUB/issues.json")" 2>/dev/null) && echo "pick: $p"'
+  a2=$(pwcard "$PWA")
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $a2 0 false" ] && [ "$a2" != "$PWA" ] && [ -z "$(st 'select(.issue == 9 or .issue == 10) | .card')" ] \
+    || fail "with A given back, the pick did not take A again as a new card, or took #9 or #10: $(cat "$T/$CASE/run.out") $(st 'select(.issue > 0) | .card')"
+  pwline "$a2" landed '{"sha": "", "done": "main"}'
+  fx_in "$q"
+  [ "$(cat "$T/$CASE/run.out")" = "[[9,[],null],[10,[\"$x\"],null]]" ] \
+    || fail "after A's next card $a2 landed, #9 still waits on A, or #10 no longer waits on $x: $(cat "$T/$CASE/run.out")"
+  fx_in 'p=$(locked pick "" "" "$(cat "$STUB/issues.json")" 2>/dev/null) && echo "pick: $p"'
+  [ "$(st 'select(.step == "picked" and .issue > 0) | .issue')" = 9 ] || fail "after A landed, the pick did not take #9 (and only #9): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#2621, review E1 and E2): an issue whose `Depends on:` line names the card of a GitHub issue. Such a
+# card has no entry, so when `retry` gave it back (X, of #3) the next card of #3 was not tied to it, and the wait never
+# ended once that card (Y) landed; a card split under the rule Split large issues (S, of #4) has a closed line that is
+# no landing, and read as done while its slices were open. #9 names X, #11 names S. The order: X given back, S split
+# (#4 open): both wait; Y lands: #9 is free; #4 closed (its umbrella's slices done): #11 is free.
+t_pwissuecard() {
+  local x=c20261101T000002-main-3 y=c20261101T000005-main-3 s=c20261101T000004-main-4 q
+  setup "$(jq -cs --arg x "$x" --arg s "$s" '.[2].body = "Depends on: \($x)" | .[3].body = "Depends on: \($s)"' \
+    <(issue 3 2026-01-01) <(issue 4 2026-01-01) <(issue 9 2026-01-02) <(issue 11 2026-01-02))"
+  pwline "$x" picked '{"issue": 3}'; pwline "$x" blocked '{"issue": 3, "result": "blocked"}'
+  cat "$ST/cards.jsonl" >> "$ST/retried.jsonl"; : > "$ST/cards.jsonl"
+  pwline "$s" picked '{"issue": 4}'; pwline "$s" split '{"issue": 4, "result": "split"}'
+  pwline "$s" closed '{"issue": 4, "reason": "split into #20, #21 under the rule Split large issues", "followups": [20, 21]}'
+  q='upnext "$(jq -c "map(select(.number != $GONE))" "$STUB/issues.json")" "" all | jq -c "map(select(.number > 8) | [.number, .waits, .rule])"'
+  fx_in "GONE=0; $q"
+  [ "$(cat "$T/$CASE/run.out")" = "[[9,[\"$x\"],null],[11,[\"$s\"],null]]" ] \
+    || fail "with X given back and S split, #9 does not wait on X or #11 does not wait on S: $(cat "$T/$CASE/run.out")"
+  pwline "$y" picked '{"issue": 3}'; pwline "$y" landed '{"issue": 3}'
+  fx_in "GONE=0; $q"
+  [ "$(cat "$T/$CASE/run.out")" = "[[9,[],null],[11,[\"$s\"],null]]" ] \
+    || fail "after Y, #3's card after X, landed, #9 still waits on X, or #11 no longer waits on S: $(cat "$T/$CASE/run.out")"
+  fx_in "GONE=4; $q"
+  [ "$(cat "$T/$CASE/run.out")" = '[[9,[],null],[11,[],null]]' ] || fail "with #4 closed, #11 still waits on S: $(cat "$T/$CASE/run.out")"
+}

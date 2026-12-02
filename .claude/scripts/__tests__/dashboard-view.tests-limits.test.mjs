@@ -49,14 +49,17 @@ test('Tests: Take a file off card runs picked sends nothing until Save, a new sn
 
 // Bug it guards: the answer's headers came but the connection dropped during its body, so r.text() rejected; that
 // rejection skipped the code that clears S.busy, and every later Save said to wait until a person reloaded the page.
-test('Tests: a Save whose answer breaks off during the body says no answer came and lets the next Save send', async () => {
+// And: the 200 had come, so the build machine saved the value, but the Save said "Not saved".
+test('Tests: a Save whose 200 breaks off during the body is saved and lets the next Save send', async () => {
   const w = boot({ tab: 'tests' });
   deliver(w, issues());
   type(w, 'slow-issues-field', 'true');
   w.reply = { ok: true, status: 200, text: () => Promise.reject(new TypeError('network error')) };
   act(sec(w), 'slow-issues-save').click();
   await settle();
-  assert.match(lim(w, 'off-card-runs').querySelector('.rules-refused').textContent, /Not saved: .*did not answer/);
+  assert.equal(lim(w, 'off-card-runs').querySelector('.rules-refused'), null, 'a 200 is no refusal, though its text was lost');
+  assert.ok(!shown(w, 'slow-issues-save'), 'the value is saved: nothing left to save');
+  type(w, 'slow-issues-field', 'false');
   w.reply = { ok: true, status: 200, text: () => Promise.resolve('saved') };
   act(sec(w), 'slow-issues-save').click();
   await settle();

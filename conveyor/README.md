@@ -241,7 +241,7 @@ setup again, at that rule's step.
 
 `conveyor.sh control depends <issue> add|remove <issue>...` (the Board's "Depends on…", in the Held and queued issues panel on the Overview tab)
 changes the issue's `Depends on:` line on GitHub, through `gh-write`; the control record is not touched. add puts the
-numbers on the body's last `Depends on:` line, or writes `Depends on: #N` at the end of the body; remove takes them off,
+numbers on the body's last `Depends on:` line that is a list of `#N`, or writes `Depends on: #N` at the end of the body; remove takes them off,
 and drops a line left with none; the rest of the body is kept byte for byte. It is refused (exit 2), with nothing
 written, for an issue depending on itself, an issue that is not open in the project, a dependency that would make a
 cycle, an add to an issue whose card is already running, and a remove of a number no `Depends on:` line names.
@@ -475,6 +475,10 @@ An entry of the self-heals list that no batch card holds, and that nobody saw ag
 (`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at each turn.
+An open entry that a landed card fixes on main leaves the list after that landing, of any effect. After a landing, the loop checks each open entry whose
+finding names a file that the card changed: the entry stays when main still has the line its Proof quotes, and else the judge says whether main still has
+the problem. A fixed entry moves to `healsdropped.jsonl` with the reason `fixed` and the id of the landed card. An entry that a batch card holds is not checked,
+and the docs list is not checked. A failed judge call stops the check for an hour.
 
 `conveyor.sh control judge <cli> <model> [effort]` names the judge (a CLI installed on the host, the reviewer's too,
 and any model, listed by that CLI or not: docs/configuration.md, Models); a judge set to the reviewer's CLI is used, of the same
@@ -2139,7 +2143,15 @@ While an issue for a signature is open, more blocks with that signature file not
 that you open again. After you close it, only the blocks after its closing count. When 3 new cards are blocked with that signature, Conveyor files a new issue, and
 the new issue names the closed one. At most 3 repeat issues can be open at a time. While 3 are open, nothing more is
 filed: the next block that gets to the count files its issue after one of them is closed. The record of the issues
-filed is `repeats.json` in the state folder.
+filed and the notes written is `repeats.json` in the state folder.
+
+Conveyor files a repeat issue only in the plugin's own repository. In any other project, the project's repository
+has no engine code, so Conveyor files nothing there. It writes one plugin-problem note in the Foreman's
+`plugin-bugs.md`: "Repeated block: <signature> (<n> cards in 30 days): <the newest card's reason>". The Board shows
+the note in its Plugin problems pane. Click File to file it in the plugin's repository, or Dismiss. While the note is
+in `plugin-bugs.md`, more blocks with that signature add nothing. After you file or dismiss it, only the blocks after
+the note count. A note that is still in the file counts as an open repeat issue toward the limit of 3. When the note
+cannot be written, the loop's log says so, and nothing is filed.
 
 ## Bug cards: the new tests fail without the fix
 
@@ -3021,7 +3033,10 @@ not make a new snapshot for up to 5 minutes after the last one: it dates the las
 not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that
 waited make one new snapshot between them, and each prints it. A project with no snapshot yet gets its first one that way. The Board's Health panel and
-/units show the age of a snapshot that is more than a minute old.
+/units show the age of a snapshot that is more than a minute old. When a new snapshot cannot be made, the last one
+gets `snapshotFailed`: `since`, the time of that last snapshot, and `error`, the first line of the error. The Board's
+Health panel and `conveyor.sh foreman status` then say "the snapshot could not be made since <time>: <error>". The
+next snapshot that is made has no `snapshotFailed`.
 
 Every snapshot also writes those lists whole to `history.json` in the state folder, and `conveyor.sh history` prints
 that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards. These times grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page

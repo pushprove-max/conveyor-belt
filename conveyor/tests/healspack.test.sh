@@ -46,10 +46,12 @@ t_healspackshared() { linecase lib/shared.sh; }
 # Bug (review of issue 1922): no case had a cluster of more than HEALSBATCHMAX, so a cut of an oversized cluster by
 # leave order passed. Here lib/a.sh holds one run of 12 entries at lines 10 to 120, each 10 lines from the one before,
 # and the higher the line the sooner it leaves. A cut by line order puts lines 10 to 100 on one card and 110 and 120 on
-# another; a cut by leave order put lines 120 to 30 on one card and 20 and 10 on the other.
+# another; a cut by leave order put lines 120 to 30 on one card and 20 and 10 on the other. The entries reach the list
+# in neither order (110 and 100 first, then 10 to 90, then 120). Bug it catches: with no sort by line, the list order
+# put line 110 on the card of ten and line 100 on the card of two.
 t_healspackbigcut() {
   local out
-  packlist 'range(1; 13) | {id: "h-b\(. * 10)", time: "2026-11-\(13 - . | if . < 10 then "0\(.)" else "\(.)" end)T00:00:00Z", finding: "[P2] lib/a.sh:\(. * 10) a late poll"}'
+  packlist '(11, 10, range(1; 10), 12) | {id: "h-b\(. * 10)", time: "2026-11-\(13 - . | if . < 10 then "0\(.)" else "\(.)" end)T00:00:00Z", finding: "[P2] lib/a.sh:\(. * 10) a late poll"}'
   out=$(loop heals batch area:engine 2>&1) || fail "heals batch of lib/a.sh:10 to :120 failed: $out"
   [ "$(batchof h-b10)" != none ] && [ "$(batchof h-b10)" = "$(batchof h-b100)" ] && [ "$(batchof h-b110)" != none ] \
     && [ "$(batchof h-b110)" = "$(batchof h-b120)" ] && [ "$(batchof h-b100)" != "$(batchof h-b110)" ] \

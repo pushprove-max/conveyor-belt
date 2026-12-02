@@ -7,8 +7,8 @@
 //     title, "What is a self-heal?", closed at first (aboutEl, issue 1622);
 //   five tiles: on the list, areas ready to batch (READY entries or more), seen again in the last 7 days, leaving in
 //     SOON days or less, and moved up to harm in the last 30 days (the dropped record's harm entries, and the
-//     entries, on the list or dropped again, whose expired mark is a move up to harm); a click on one of the last three filters the
-//     entries to what it counts, or, for harm, opens the dropped entries with its entries alone (issue 1691);
+//     entries, on the list or dropped again, whose expired mark is a move up to harm); a click on one of the last three
+//     shows only the entries it counts in the rows (issues 1691 and 2616: for harm, its entries drawn as dropped ones);
 //   a card for each area (its group and name from its label, its count, an age bar in three parts of the days, the kinds
 //     with their counts, and how far it is from a batch); a click on a kind pill filters the entries to that area's
 //     entries of that kind (issue 1692);
@@ -90,11 +90,12 @@
     const n = a.replace(/^[^:/]*:/, ''), i = n.indexOf('/');
     return i > 0 ? { group: S.ctx.cap(n.slice(0, i)), name: n.slice(i + 1) } : { group: S.ctx.cap(n), name: n };
   };
-  // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time.
+  // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time. A
+  // Real bug (kind harm) stays: it never expires (healsexpiry(), conveyor/lib/heals.sh), so it has no days left.
   function entryOf(e, x, now) {
-    const days = num(x.days), at = Date.parse(e.seen || e.time), ok = Number.isFinite(at);
+    const days = num(x.days), at = Date.parse(e.seen || e.time), ok = Number.isFinite(at), kind = kindOf(e), stays = kind === 'harm';
     const age = ok ? Math.max(0, (now - at) / DAY) : null;
-    return { e, x, key: keyOf(e), days, age, left: ok && days !== null ? Math.max(0, Math.ceil(days - age)) : null, kind: kindOf(e),
+    return { e, x, key: keyOf(e), days, age, stays, left: ok && days !== null && !stays ? Math.max(0, Math.ceil(days - age)) : null, kind,
       level: levelOf(e), title: titleOf(e), place: placeOf(text(e)), also: leadOf(e).more, seen: num(e.sightings) || 0, time: Date.parse(e.time) || 0 };
   }
   const listsOf = (d) => list(d && d.heals).filter((x) => x && typeof x === 'object');
@@ -129,17 +130,24 @@
   };
   // The moves up to harm of the last HARMED days: the dropped record's harm entries, and the entries (on the list, or
   // dropped again) whose expired mark is a move up to harm, as a review listed them again after it (each with that
-  // mark as its dropped record, to draw it the same way).
+  // mark as its dropped record, to draw it the same way). Only the moves whose card has not landed or closed (issue
+  // 2619: the snapshot's ended on the mark): a finished one stays in the Dropped list alone.
   const harmMark = (e) => [e.dropped, e.expired].find((x) => x && x.why === 'harm');
   const harmsOf = (m) => m.dropped.concat(m.lists.flatMap((x) => list(x.entries).filter(Boolean)))
     .map((e) => ({ e, mark: harmMark(e) }))
-    .filter(({ mark }) => mark && Date.parse(mark.time) >= m.now - HARMED * DAY)
+    .filter(({ mark }) => mark && mark.ended !== true && Date.parse(mark.time) >= m.now - HARMED * DAY)
     .map(({ e, mark }) => ({ ...e, dropped: mark }));
-  const TILE_SAID = { seen: `seen again, last ${LATELY} days`, leaving: `leave in ${SOON} days`, harm: `moved up to harm, last ${HARMED} days, in Dropped entries` };
+  const TILE_SAID = { seen: `seen again, last ${LATELY} days`, leaving: `leave in ${SOON} days`, harm: `moved up to harm, last ${HARMED} days` };
+  // A dropped entry's key: its entry and its drop (never an entry key alone, so it is never a list row's key).
+  const goneKey = (e) => `${keyOf(e)}|${e.dropped.time}`;
+  // The harm tile's entries as rows (issue 2616): they left the list, so they have no days left and no check box. Their
+  // time is the move up to harm, the time each row shows, so Newest and the Leaves soonest tie-break sort by it.
+  const harmRows = (m) => harmsOf(m).map((e) => ({ ...entryOf(e, { days: null }, m.now), key: goneKey(e), harm: true, time: Date.parse(e.dropped.time) || 0 }));
   // An area card's kind pill counts the entries of one project, area and kind: no area and kind not read are '' here.
   const pillId = (repo, area, kind) => `${repo}|${area || ''}|${kind || ''}`;
-  const shown = (m) => m.es.filter((r) => matches(r) && (S.kind === 'all' || r.kind === S.kind) && (!TILES[S.tile] || TILES[S.tile](r, m))
-    && (!S.pill || pillId(r.e.repo, r.e.area, r.kind) === S.pill.id)).sort(SORT[S.sort]);
+  // The rows shown: with the harm tile pressed, its entries, by the search and the sort only (all are harm).
+  const shown = (m) => (S.tile === 'harm' ? harmRows(m).filter(matches) : m.es.filter((r) => matches(r) && (S.kind === 'all' || r.kind === S.kind)
+    && (!TILES[S.tile] || TILES[S.tile](r, m)) && (!S.pill || pillId(r.e.repo, r.e.area, r.kind) === S.pill.id))).sort(SORT[S.sort]);
 
   // ---- small marks ----
   const h = (...a) => S.ctx.h(...a);
@@ -153,7 +161,11 @@
     if (proof) out.push(said(h('p', 'sh-fix sh-note-proof'), `Proof: ${proof}`, e));
     return out;
   };
-  const daysLeft = (r) =>(r.left === null ? NOT_READ : `${r.left} d left`);
+  const STAYS = 'stays until fixed';
+  const daysLeft = (r) => (r.stays ? STAYS : r.left === null ? NOT_READ : `${r.left} d left`);
+  // The detail's top pill and its last history step, in the same three cases as daysLeft.
+  const leavesIn = (r) => (r.stays ? STAYS : r.left === null ? `leaves in: ${NOT_READ}` : `leaves in ${plural(r.left, 'day', 'days')}`);
+  const leavesStep = (r) => (r.stays ? 'A Real bug: it stays on the list until it is fixed' : r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
   // The days left of the days an entry may stay unseen, as a ring: amber at SOON days or less; none for one not read.
   function ring(r) {
     const box = h('span', `sh-left${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`), NS = 'http://www.w3.org/2000/svg';
@@ -175,7 +187,7 @@
   // ---- the title line and the tiles ----
   // "What is a self-heal?" (issue 1622): closed at first, so the list stays at the top; S.aboutOpen keeps it open
   // through each redraw. Its words follow docs/cards.md, "Harm or self-heals". days: the Rules setting, else null.
-  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. The dropped entries keep each entry that leaves.`;
+  const dropSaid = (days) => `An entry that nobody fixes, files in a batch card or sees again for ${days ? `${days} days` : 'the days of the setting'} leaves the list. The days are the Rules setting Self-heals expiry. A Real bug never leaves: it stays until it is fixed. The dropped entries keep each entry that leaves.`;
   function aboutEl() {
     const box = h('details', 'sh-about'), sum = h('summary', null, 'What is a self-heal?');
     sum.dataset.focus = 'about';
@@ -220,7 +232,7 @@
   // The title line's values: the days, when the list was read (none when not known) and each project's sort line.
   function drawHead(m) {
     const ctx = S.ctx, head = S.parts.head, days = daysSaid(m), side = head.querySelector('.sh-head-side');
-    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen` : `Days an entry stays: ${NOT_READ}`);
+    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
     read.hidden = at === null;
@@ -270,12 +282,11 @@
       harm: [harmsOf(m).length, 'seen in real logs'] };
     Array.from(S.parts.tiles.children).forEach((t) => { const [n, sub] = said[t.dataset.tile]; S.ctx.setText(t.children[1], String(n)); S.ctx.setText(t.children[2], sub); });
   }
-  // Press a tile (or none): the harm tile opens the dropped entries with its entries alone. A tile ends a pressed kind
-  // pill (and its kind), as a pill ends a pressed tile: one of them filters at a time, so each shows all it counts.
+  // Press a tile (or none): the rows show what it counts. A tile ends a pressed kind pill (and its kind), as a pill
+  // ends a pressed tile: one of them filters at a time, so each shows all it counts.
   function pickTile(k) {
     S.tile = k;
     if (S.pill) { S.pill = null; S.kind = 'all'; }
-    if (k === 'harm') S.dropOpen = true;
     drawEntries();
   }
 
@@ -291,11 +302,13 @@
     // The parts end at whole days, at least a day apart, and the last holds every older entry: each entry counts in the
     // part whose legend names its age.
     const b1 = d ? Math.max(1, Math.floor(d / 3)) : null, b2 = d ? Math.max(b1 + 1, Math.floor((2 * d) / 3)) : null;
-    a.rs.forEach((r) => { if (r.age === null || !d) unread += 1; else parts[r.age < b1 ? 0 : r.age < b2 ? 1 : 2] += 1; });
+    // A Real bug never leaves, so it is in no part: its share of the bar stays empty, and the label counts it apart.
+    const stay = a.rs.filter((r) => r.stays).length;
+    a.rs.forEach((r) => { if (r.stays) return; if (r.age === null || !d) unread += 1; else parts[r.age < b1 ? 0 : r.age < b2 ? 1 : 2] += 1; });
     const names = d ? [`0–${b1} days`, `${b1}–${b2} days`, `${plural(b2, 'day', 'days')} or more, leaving soon`] : ['young', 'middle', 'leaving soon'];
     const wrap = h('div', 'sh-age-wrap'), bar = h('div', 'sh-age'), legend = h('ul', 'sh-legend');
     bar.setAttribute('role', 'img');
-    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}`);
+    bar.setAttribute('aria-label', `Age: ${parts.map((n, i) => `${n} of ${names[i]}`).join(', ')}${unread ? `, ${unread} ${NOT_READ}` : ''}${stay ? `, never leaving: ${plural(stay, 'Real bug', 'Real bugs')}` : ''}`);
     parts.forEach((n, i) => {
       const seg = h('span', `sh-age-${i}`);
       seg.style.width = `${a.rs.length ? (n * 100) / a.rs.length : 0}%`;
@@ -440,14 +453,17 @@
       return [`Showing: ${areaOf(S.pill.area).name}${m.many ? ` (${S.pill.repo})` : ''}, ${S.pill.kind ? NAMES[S.pill.kind] : `kind ${NOT_READ}`} `, x];
     });
     p.filter.hidden = !S.tile && !S.pill;
+    // The harm tile's rows have no check box, so nothing to select.
     const lab = p.all.parentNode;
-    if (!rs.length) lab.remove(); else if (!lab.isConnected) p.pick.append(lab);
+    if (!rs.length || S.tile === 'harm') lab.remove(); else if (!lab.isConnected) p.pick.append(lab);
     p.all.checked = rs.every((r) => S.checked.has(r.key));
     ctx.setText(p.all.nextSibling, `Select all shown (${rs.length})`);
-    // The rows by their key; with none shown, one line says why (its key, none, is no entry's: each holds a colon).
-    ctx.list(p.rows, rs.length ? rs : [null], (r) => (r ? r.key : 'none'), (r) => (r ? rowEl(r) : h('li', 'sh-none')), (li, r) => {
-      if (r) fillRow(li, r, m.many);
-      else ctx.setText(li, m.es.length || TILES[S.tile] ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.');
+    // The rows by their key; with none shown, one line says why (its key, none, is no entry's: each holds a colon). A
+    // harm tile's row is drawn as its dropped entry is.
+    ctx.list(p.rows, rs.length ? rs : [null], (r) => (r ? r.key : 'none'), (r) => (r ? (r.harm ? goneEl(r.e) : rowEl(r)) : h('li', 'sh-none')), (li, r) => {
+      if (r && r.harm) patch(li, Array.from(goneEl(r.e).childNodes));
+      else if (r) fillRow(li, r, m.many);
+      else ctx.setText(li, m.es.length || S.tile ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.');
     });
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
@@ -492,7 +508,7 @@
   function detailEl(r) {
     if (!r) return [h('p', 'sh-detail-none', 'Pick an entry to see why it self-heals, its proof and its history.')];
     const ctx = S.ctx, e = r.e, out = [], top = h('div', 'sh-detail-top');
-    top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, r.left === null ? `leaves in: ${NOT_READ}` : `leaves in ${plural(r.left, 'day', 'days')}`));
+    top.append(pTag(r.level), kindPill(r.kind), h('span', `sh-leaves${r.left !== null && r.left <= SOON ? ' is-soon' : ''}`, leavesIn(r)));
     out.push(top, said(h('h4', 'sh-detail-title'), r.title, e));
     const dl = h('dl', 'sh-facts'), fact = (k, ...v) => { dl.append(h('dt', null, k)); const dd = h('dd', null); dd.append(...v); dl.append(dd); };
     fact('Area', e.area || 'No area');
@@ -520,7 +536,7 @@
     step(`Found in the review of ${fromOf(e)}`, e.time);
     step(`Judged ${r.kind ? NAMES[r.kind].toLowerCase() : e.effect || 'self-heals'}`);
     step(r.seen ? `Seen again ${r.seen}×, last` : 'Not seen again yet', r.seen ? e.seen : null);
-    step(r.left === null ? `Leaves the list: ${NOT_READ}` : `Leaves the list in ${plural(r.left, 'day', 'days')} unless it is seen again`);
+    step(leavesStep(r));
     out.push(h('p', 'sh-label', 'History'), hist);
     const acts = h('div', 'sh-acts'), add = h('button', 'btn btn-primary', `Add to the ${areaOf(e.area).name} batch`);
     const up = h('button', 'btn', 'Move up to harm'), drop = h('button', 'btn btn-quiet', 'Drop now');
@@ -542,11 +558,11 @@
   // The footer's parts by their key (showing, the Dropped button, the list it opens), each kept: the list's rows are
   // kept by their entry (patch), a row that came put in and one that left taken out.
   function drawFoot(m, n) {
-    // With the harm tile pressed, the list it opens holds the harm tile's entries alone.
-    const ctx = S.ctx, harm = S.tile === 'harm', gone = harm ? harmsOf(m) : m.dropped, any = m.dropped.length || harm;
+    // With the harm tile pressed, the rows show its entries, so Showing counts of them.
+    const ctx = S.ctx, gone = m.dropped, any = gone.length, of = S.tile === 'harm' ? harmsOf(m).length : m.es.length;
     const keys = ['showing'].concat(any ? ['dropped'] : [], any && S.dropOpen ? ['list'] : []);
     ctx.list(S.parts.foot, keys, (k) => k, (k) => (k === 'showing' ? h('span', 'sh-showing') : k === 'dropped' ? droppedBtn() : h('ul', 'sh-dropped')), (node, k) => {
-      if (k === 'showing') ctx.setText(node, `Showing ${n} of ${m.es.length}`);
+      if (k === 'showing') ctx.setText(node, `Showing ${n} of ${of}`);
       // It counts every entry the list it opens holds: expired, dropped by the owner or moved up to harm (each says which).
       if (k === 'dropped') { ctx.setText(node, `Dropped entries (${gone.length}) ›`); ctx.setAttr(node, 'aria-expanded', String(S.dropOpen)); }
     });
@@ -556,29 +572,23 @@
   function droppedBtn() {
     const b = h('button', 'btn btn-quiet sh-dropped-link');
     b.type = 'button'; b.dataset.focus = 'dropped';
-    // Closing the list ends the harm tile's filter too: it has nothing left to show. With no dropped entries, this button
-    // goes with it, so the focus goes to the harm tile.
-    b.addEventListener('click', () => {
-      const harm = S.tile === 'harm';
-      S.dropOpen = !S.dropOpen;
-      if (!S.dropOpen && harm) S.tile = null;
-      drawEntries();
-      if (!S.dropOpen && harm && !S.m.dropped.length) refocus('tile:harm');
-    });
+    b.addEventListener('click', () => { S.dropOpen = !S.dropOpen; drawEntries(); });
     return b;
   }
+  // A dropped entry, in the Dropped entries and in the harm tile's rows: its title, where and why it left, and its notes.
+  function goneEl(e) {
+    const li = h('li', e.dropped.why === 'harm' ? 'sh-harm' : null), meta = h('p', 'sh-row-meta'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm', fixed: 'fixed on main' };
+    li.dataset.key = goneKey(e);  // the row of a drop, kept through a refresh
+    // filed: the card it was filed as (harm), or the landed card that fixed it (fixed).
+    meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`),
+      h('span', 'sh-gone-why', `${WHY[e.dropped.why] || e.dropped.why}${e.dropped.filed ? ` ${e.dropped.why === 'fixed' ? 'by' : 'as'} ${typeof e.dropped.filed === 'number' ? `#${e.dropped.filed}` : e.dropped.filed}` : ''}`),
+      S.ctx.since(e.dropped.time, ' ago'));
+    li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...notesOf(e));
+    return li;
+  }
   function droppedEl(gone) {
-    const ul = h('ul', 'sh-dropped'), WHY = { expired: 'expired', dropped: 'dropped by you', harm: 'moved up to harm' };
-    if (!gone.length) ul.append(h('li', 'sh-none', 'No entry matches this tile.'));
-    gone.slice().sort((a, b2) => String(b2.dropped.time).localeCompare(String(a.dropped.time))).forEach((e) => {
-      const li = h('li', null), meta = h('p', 'sh-row-meta');
-      li.dataset.key = `${keyOf(e)}|${e.dropped.time}`;  // the row of a drop, kept through a refresh
-      meta.append(h('code', 'sh-at', placeOf(text(e)) || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(e)}`),
-        h('span', 'sh-gone-why', `${WHY[e.dropped.why] || e.dropped.why}${e.dropped.filed ? ` as ${typeof e.dropped.filed === 'number' ? `#${e.dropped.filed}` : e.dropped.filed}` : ''}`),
-        S.ctx.since(e.dropped.time, ' ago'));
-      li.append(said(h('span', 'sh-row-title'), titleOf(e), e), meta, ...notesOf(e));
-      ul.append(li);
-    });
+    const ul = h('ul', 'sh-dropped');
+    gone.slice().sort((a, b2) => String(b2.dropped.time).localeCompare(String(a.dropped.time))).forEach((e) => ul.append(goneEl(e)));
     return ul;
   }
   // POST /control heals <harm | drop> <ids>, a project at a time, at most HARM_MAX (a card each) or DROP_MAX ids a
@@ -711,8 +721,9 @@
     return fresh;
   }
   // A box (the filter line, the bar, the detail panel) made like make() gives: drawn anew at its first draw and when
-  // what it is of (sig: the entry picked) changed, else written in place (patch).
-  const redo = (box, sig, make) => { if (box.dataset.sig !== sig) { box.dataset.sig = sig; box.replaceChildren(...make()); } else patch(box, make()); };
+  // what it is of (sig: the entry picked) changed, at the top of its own scroll (the detail panel scrolls inside
+  // itself), else written in place (patch), at the scroll it has.
+  const redo = (box, sig, make) => { if (box.dataset.sig !== sig) { box.dataset.sig = sig; box.replaceChildren(...make()); box.scrollTop = 0; } else patch(box, make()); };
   // The children of box made like fresh (nodes or strings) in place. A child is kept when the child at its place (for
   // one with a data-key, the child of that key) has the same tag, first class and data-act: its attributes, text, value
   // and check are written where they differ, and its children made so too. Any other child is put in, and one left over

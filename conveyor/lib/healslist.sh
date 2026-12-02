@@ -38,9 +38,12 @@ HEALSSAME="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
 # fields again sets from the sighting as they were (was: only those it had); a row that goes back to the record as it
 # expired (healsharm(), healsdrop(), lib/heals.sh; healsunput(), lib/review.sh) takes its dropped mark and those fields back,
 # so the Board shows the source of the earlier move or drop, not the later sighting's issue and reason. A row with
-# no was (taken back by healstake(), lib/followups.sh, which sets no field) keeps its fields.
+# no was (taken back by healstake(), lib/followups.sh, which sets no field) keeps its fields. A row whose expired mark
+# is a move up to harm (a review listed it again after that move) and whose dropped mark is not (Drop now, the expiry)
+# keeps that expired mark, and its was, when it comes back (healsharmkept): the Board's harm tile still counts the move.
 HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "heal", "finding"];
-  def healskeep: .expired = (.dropped + {was: with_entries(select(.key | IN(healswas[])))}) | del(.dropped);
+  def healsharmkept: .expired.why == "harm" and .dropped.why != "harm";
+  def healskeep: .expired = (if healsharmkept then .expired else .dropped + {was: with_entries(select(.key | IN(healswas[])))} end) | del(.dropped);
   def healsback: (.expired.was // null) as $w | .dropped = (.expired | del(.was)) | del(.expired)
     | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'
 # The id of the first entry of <list> that a sighting names (HEALSSAME; <dropped> true for the record of expired entries)

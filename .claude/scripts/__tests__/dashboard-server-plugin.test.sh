@@ -213,6 +213,10 @@ check('evidence_named_once', named.count('~/logs/setup.log') == 1 and 'Evidence:
 # Bug (review of #1351): the title was cut from the text after the Evidence line was added, so it read 'setup fails\nEvidence'.
 unnamed_title, unnamed = ds.note_issue('- 2026-11-22T09:00:00Z · card - · setup fails · evidence: ~/logs/setup.log')
 check('evidence_title_clean', unnamed_title == 'setup fails', unnamed_title)
+# Bug (#2612 review): a repeated-block note (repeatnote(), lib/repeats.sh) was cut at the colon after "Repeated block",
+# so every such note proposed one title; its title is the signature and count, the signature's own colons kept.
+rep_title, _ = ds.note_issue('- 2026-12-02T09:00:00Z · card c20261202T090000-sample-3 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 4242) · evidence: repeats.json in the state folder')
+check('repeat_note_title', rep_title == 'Repeated block: build: the process was gone (pid N) (3 cards in 30 days)', rep_title)
 check('evidence_line_once', unnamed.startswith('setup fails\nEvidence: ~/logs/setup.log\n\n') and unnamed.count('Evidence: ~/logs/setup.log') == 1, unnamed)
 # Bug (#1357): a guessed cause was part of the finding's text, so the report stated it as fact. The note's
 # 'cause not checked:' part is its own body line 'Cause (not checked): <text>', once; a note without one has no such line.

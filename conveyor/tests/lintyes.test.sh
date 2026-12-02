@@ -237,28 +237,40 @@ t_lintyeswidths() {
 # the line next to .lintrc's edit, the approval of that stop no longer covered the diff, and the new stop saved the
 # old width (`{".lintrc":1}`), though .lintrc needs none. Approved, that stop asked for the yes again at the next main
 # edit of that line. The new stop saves the width the diff needs (0), and its approval lands after main edits c again.
+# The patch changes two policy files and the stop holds a real legacy hash (both hashed at the one width 1): a fixture
+# that relabelled the width-0 hash, or changed one file, passed a fix that reset the widths of one-file patches only.
 t_lintyesoldwidth() {
-  local b
-  yessetup 'awk '\''NR == 2 { print; print "# why"; next } 1'\'' .lintrc > .l && mv .l .lintrc'
-  # Each main edit of c is in the kept patch's context lines, so each retry brings it onto main in a session, reviewed.
+  local b old
+  yessetup 'awk '\''NR == 2 { print; print "# why"; next } 1'\'' .lintrc > .l && mv .l .lintrc
+    awk '\''NR == 3 { print; print "v"; next } 1'\'' .size-exempt > .s && mv .s .size-exempt'
+  tune '.lint.policy = [".lintrc", ".size-exempt"]'
+  # Each main edit of c (and w) is in the kept patch's context lines, so each retry brings it onto main in a session, reviewed.
   echo "$GO" > "$STUB/review.3"
-  printf 'a\nb\nc\nd\n' > "$R/.lintrc" && git -C "$R" add .lintrc && git -C "$R" commit -qm "policy file" || fail "main's policy file"
+  # The hash a legacy stop kept: this two-file edit hashed at the one width 1, in a worktree of its own (fx_wt).
+  fx_wt 'printf "a\nb\n# why\nc\nd\n" > .lintrc; printf "x\ny\nz\nv\nw\n" > .size-exempt' .lintrc $'a\nb\nc\nd' .size-exempt $'x\ny\nz\nw'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'packget lint l && h=$(lintpolicy "$FXWT" "$(git -C "$FXWT" rev-parse HEAD)" "$l" 1) && h=$(head -n 1 <<<"$h") && [ -n "$h" ] && echo "${h%% *} 1"'
+  old=$(cat "$T/$CASE/run.out"); git -C "$R" worktree remove --force "$FXWT" || fail "the worktree of the legacy hash stayed"
+  [[ $RC = 0 && $old =~ ^[0-9a-f]{40}\ 1$ ]] || fail "lintpolicy at the width 1 gave no hash: $old (exit $RC)"
   # loop: the stop, the approval line, main's edits and the landing through cardready() are turns of a card's path
   loop run > /dev/null || fail "run exited non-zero"
-  b=$(ls "$ST"/kept/*/*.body) && jq -c '.policy |= (split(" ")[0] + " 1")' "$b" > "$b.n" && mv "$b.n" "$b" || fail "no kept body to make old: $(blocks)"
+  b=$(ls "$ST"/kept/*/*.body) && [ "$(jq -r '.policy | split(" ")[0]' "$b")" != "${old%% *}" ] \
+    || fail "the legacy hash at width 1 is the same as the stop's at width 0, so it tests no old width: $old; $(cat "$b" 2>&1)"
+  jq -c --arg p "$old" '.policy = $p' "$b" > "$b.n" && mv "$b.n" "$b" || fail "no kept body to make old: $(blocks)"
   printf 'a\nb\nc # rules\nd\n' > "$R/.lintrc" && git -C "$R" commit -qam "main edits c" || fail "main's first edit"
   approve
   # loop: as above, the turn after the approval line finds the diff changed at the old width and stops again
   loop run > /dev/null || fail "the run after the first approval line exited non-zero"
   b=$(ls -t "$ST"/kept/*/*.body | head -n 1)
-  [ "$(blocks | wc -l)" = 2 ] && jq -e '.policy | test(" [{]\".lintrc\":0[}]$")' "$b" > /dev/null \
-    || fail "the stop after the old width 1 did not keep .lintrc's own width 0: $(blocks | paste -sd'|'); $(cat "$b" 2>&1)"
-  printf 'a\nb\nc # limits\nd\n' > "$R/.lintrc" && git -C "$R" commit -qam "main edits c again" || fail "main's second edit"
+  [ "$(blocks | wc -l)" = 2 ] && jq -e '.policy | test(" [{]\".lintrc\":0,\".size-exempt\":0[}]$")' "$b" > /dev/null \
+    || fail "the stop after the old width 1 did not keep each file's own width 0: $(blocks | paste -sd'|'); $(cat "$b" 2>&1)"
+  printf 'a\nb\nc # limits\nd\n' > "$R/.lintrc" && printf 'x\ny\nz\nw # main\n' > "$R/.size-exempt" \
+    && git -C "$R" commit -qam "main edits c and w again" || fail "main's second edit"
   issue 7 2026-01-01 | jq -c '[.body += "\n\nVisible change approved: Dana 2026-01-02 (yes)\nVisible change approved: Dana 2026-01-03 (yes)\n"]' > "$STUB/issues.json"
   # loop: as above, the turn after the second approval line lands the kept patch on the newer main
   loop run > /dev/null || fail "the run after the second approval line exited non-zero"
   yeslanded && [ "$(blocks | wc -l)" = 2 ] \
-    || fail "after main edited c next to the approved .lintrc edit, the approved change did not land: $(blocks | paste -sd'|'); $(yessteps)"
+    || fail "after main edited c and w next to the approved edits, the approved change did not land: $(blocks | paste -sd'|'); $(yessteps)"
 }
 # Bug (issue 1575 follow-up): the fresh widths replaced the old approval's only when its yes did not cover the diff.
 # Approved, a legacy stop (`<hash> 1`) kept that width in ph, so a later stop for a visible change (a review saying the

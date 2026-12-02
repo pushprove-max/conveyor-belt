@@ -66,10 +66,10 @@
 #           back to the list), file (the file its finding names, as the batch groups it; null for none); docs entries
 #           without the last five),
 #           docs (its docs list, {areas, entries} alike), dropped (the entries that left the list, each with dropped
-#           {time, why} and left, the time it left)}, as its selfheals gives it.
+#           {time, why}, expired as above and left, the time it left)}, as its selfheals gives it.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
 #           address, else null), snapshotAt (when the build of its kept snapshot began, null from a snapshot
-#           without it), loop, state (running, paused, stopped, as
+#           without it), snapshotFailed ({since, error} while the builds since it fail, else null), loop, state (running, paused, stopped, as
 #           its control record says; a loop not meant to run is off, not a fault), newest line, stuck cards, pushes,
 #           fullTest (the snapshot's, as the Board part has it: Health's Push landed and Push now read it),
 #           cycles: the dependency cycles, flaky: the snapshot's flaky cases {case, count, issue, files, url}, null from a snapshot
@@ -473,7 +473,7 @@ PANELS_JQ='
             entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
               from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null)}],
             docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], entries: []},
-            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
+            dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and Landed today as above, each card with what its
    # lane, bay and details show.
    belt3d: (if $R == null then {error: $cerr, data: null} else
@@ -507,7 +507,7 @@ PANELS_JQ='
           cap: ($R | slots)}}} end),
    health: {error: null, data: {
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
-        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (.snap.snapshotAt // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
+        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (.snap.snapshotAt // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
         # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
         limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd,
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads

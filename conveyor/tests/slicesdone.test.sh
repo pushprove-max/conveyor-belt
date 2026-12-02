@@ -37,7 +37,7 @@ sdclose() {
 }
 
 # Bug it catches (#1920): an umbrella whose slices were each done on main stays open until the owner closes it by
-# hand (TADONE, lib/testaction.sh, no longer reading a closed ALREADY-DONE line or partdone()'s landed line with no
+# hand (TADONE, lib/paths.sh, no longer reading a closed ALREADY-DONE line or partdone()'s landed line with no
 # commit as done), or one closes while a slice is still blocked. B ended ALREADY-DONE (a closed line whose reason is
 # no shut). With C blocked, #7 stays open; once `shut C --done` writes C its landed line, the next turn closes #7 with
 # the comment that each Done-when item is built (no slice named as shut) and releases it from held.
@@ -285,4 +285,73 @@ t_slicesdonesibling() {
   [ "$(grep -c '^conveyor: slice ' <<<"$out")" = 1 ] \
     && sdafter "conveyor: slice 2 of #7, card $SDB, is given back: it was shut without landing" <<<"$out" | grep -qxF "conveyor: card $SDC, which waits on $SDB, waits on it again" \
     || fail "retry 7 did not print, under B's line, that C (blocked on B) waits on B again: $out"
+}
+
+# sdparts: sdclose's umbrella #7 (B ALREADY-DONE, C blocked), given the part #8 too (a sub-issue), which landed on main
+# with push off, so it is still open; #9 depends on #7.
+sdparts() {
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  echo "[$(issue 7 2026-11-01), $(issue 8 2026-11-02), $(issue 9 2026-11-03 | jq -c '.body = "body\nDepends on: #7"')]" > "$STUB/issues.json"
+  echo '7 8' > "$STUB/subs"
+  jq -c '.rules.push = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  landed 8 | jq -c --arg h "$(git -C "$R" rev-parse HEAD)" '.sha = $h' >> "$ST/cards.jsonl"
+}
+
+# Review E1 (#2620). Bug it catches: the close of an umbrella with parts dropped the slices of its split that were
+# plainly shut, so with C shut by a plain `shut` the comment did not name C nor say `retry 7` builds it again.
+t_slicesdonepartsshut() {
+  local out
+  sdparts
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    && grep -qF "each part of this issue is closed or landed (#8; landed, not closed yet: #8), so this issue is closed too. Slices of its split were shut without landing, so their Done-when items are not built: $SDC. \`conveyor.sh retry 7\` builds them again." "$STUB/close-comments" \
+    || fail "umbrellas() did not close #7, its part #8 landed and its slice C plainly shut, with a comment naming C and the retry (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Review E1 (#2620). What must stay true: an umbrella with parts closes only while no slice of its split is queued
+# again. The other writer is `retry 7` (umbrellaback(), under the lock). Bug it catches: the parts close sent no
+# umbrellagate, so a retry that queued the shut slice C after umbrellas() read the records still closed #7. The case
+# runs the real retry inside the turn's gh_write(), after the read and before the gate and gh.
+t_slicesdonepartsgate() {
+  local out
+  sdparts
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  fx_in 'eval "sd_$(declare -f gh_write)"; gh_write() { loop retry 7 > "$STUB/retry.out" 2>&1 || exit 8; sd_gh_write "$@"; }; umbrellas "$(asked)"'
+  grep -qF "conveyor: slice 3 of #7, card $SDC, is given back: it was shut without landing" "$STUB/retry.out" \
+    || fail "retry 7 inside the close of #7 did not give back slice C, shut: $(cat "$STUB/retry.out" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    && grep -qF "#7 is a parent whose parts are all closed or landed, and it could not be closed (conveyor: a slice card it names as shut ($SDC) was given back" "$T/$CASE/run.out" \
+    || fail "umbrellas() closed or released #7, or did not say why not, after retry 7 queued slice C again between its read and the close (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
+# Review E2 (#2620). Bug it catches: an umbrella with parts that a slice landed off main kept open said nothing, as
+# the `unlanded` line was printed only for an umbrella with no parts. C's landing is a commit main does not hold.
+t_slicesdonepartsoffmain() {
+  sdparts
+  { jq -c --arg c "$SDC" 'select((.card == $c and .step == "blocked") | not)' "$ST/cards.jsonl"
+    sdline "$SDC" landed '{"sha": "1111111111111111111111111111111111111111", "product": false}'; } > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/cards.jsonl"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] \
+    && grep -qF "conveyor: #7 is not closed: each of its slices has a landed line, but the landed commit of $SDC is not on main" "$T/$CASE/run.out" \
+    || fail "umbrellas() closed #7, or did not say that its slice C landed off main keeps it open (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#2620): an umbrella split twice, first into slice cards (its split line) and then into parts
+# (GitHub sub-issues, `ask parts`), was closed once each part landed, while a slice of the first split was still
+# blocked: umbrellas() read the split line only for an issue with no parts. #9 depends on #7, so the close let it start
+# before the blocked slice's work. Here #7's part #8 landed (push off: still open) and slice C is blocked: #7 stays
+# open and held, and #9 is not picked. Once `shut C --done` ends C, the next turn closes #7.
+t_slicesdoneparts() {
+  local out
+  sdparts
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    || fail "umbrellas() closed or released #7, whose part #8 landed, while its slice C was still blocked (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+  out=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST") || fail "pick --dry failed: $out"
+  [ "$out" != 9 ] || fail "#9, which depends on the open umbrella #7, was picked while #7's slice C was still blocked"
+  out=$(loop shut "$SDC" --done 2>&1) || fail "shut $SDC --done failed: $out"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
+    || fail "umbrellas() did not close and release #7 once its part #8 landed and its last slice C ended (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }

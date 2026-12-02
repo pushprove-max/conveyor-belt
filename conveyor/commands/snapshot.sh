@@ -3,7 +3,7 @@
 # A reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once and builds nothing. Its first four fields are
 # snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
 # recordsNewer (the card records changed after that build began: snapprint) and controlNewer (the control record
-# changed after that build began). The Board,
+# changed after that build began); then, while a build since has failed, snapshotFailed {since, error} (snapfailed). The Board,
 # /units and every watcher read the snapshot again and again: each built its own, and on a long history one build took
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
@@ -127,6 +127,21 @@ snapask() { # <since> [nowait]
 # there for each read (the build is then whole, put in place even when the removal ends before the rename).
 # snapfed <feed> [<file>...] -- true when the feed folder and each file named are still there (builtins only).
 snapfed() { local f; [ -d "$1" ] || return 1; for f in "${@:2}"; do [ -e "$f" ] || return 1; done; }
+# A build that fails is recorded in SNAPFAIL, one line {since, error}: since, when the kept snapshot's build began
+# (KEPT's time, as snapshotAt gives it; null with no kept snapshot), and error, the first line the build wrote to
+# stderr that is not blank (KEPT.err, snapkeep; none: that the build exited <rc> with no message). snapprint gives it
+# as snapshotFailed while it is newer than KEPT, so the Board and `foreman status` say why the snapshot they show is
+# old (#2609: every build failed for an hour, and the Board showed the belt paused, as the last good snapshot said).
+# A build that is kept removes it. Written whole and renamed into place: a reader never reads half a line.
+SNAPFAIL=$KEPT.failed
+snapfailed() { # <rc>
+  local l e='' k since=''
+  { while IFS= read -r l; do [[ $l != *[![:space:]]* ]] || { e=$l; break; }; done < "$KEPT.err"; } 2>/dev/null
+  [ -n "$e" ] || e="the snapshot build exited $1 with no error message"
+  [ ! -s "$KEPT" ] || { read -r k _ < <(p_mtimes "$KEPT") && since=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${k%%[.,]*}"); }
+  jq -nc --arg s "$since" --arg e "$e" '{since: (if $s == "" then null else $s end), error: $e}' > "$SNAPFAIL.new" \
+    && mv -f "$SNAPFAIL.new" "$SNAPFAIL" || rm -f "$SNAPFAIL.new"
+}
 snapkeep() {
   local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=()
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ ! -e "$a" ] || had+=("$a"); done
@@ -135,12 +150,18 @@ snapkeep() {
     [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -f -- "$a"
   done
   g=$(snapghsum)
-  : > "$KEPT.at" && SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapshot > "$n" && [ -s "$n" ] \
+  # The build's stderr goes to KEPT.err (one build at a time: the lock), whose first line a failure records
+  # (snapfailed), and then to the caller's stderr. A notice the build gives as it runs (that it is made anew, a
+  # set-aside record put back, the history not written) is no error: it goes to fd SNAPSAY, the caller's stderr, at
+  # once, so the caller sees it before the build ends and a failure never records it.
+  { : > "$KEPT.at" && SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapshot > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
-    && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; rc=$?
+    && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; } 4>&2 2> "$KEPT.err"; rc=$?
+  [ ! -s "$KEPT.err" ] || printf '%s\n' "$(< "$KEPT.err")" >&2
   # A count that could not be taken leaves the last one, now older than the kept snapshot: recordsnow takes none.
   [ "$rc" != 0 ] || printf '%s\n' "$g" > "$KEPT.gh" || :
-  if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; else rm -f "$n" "$c"; fi
+  if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; [ ! -e "$SNAPFAIL" ] || rm -f "$SNAPFAIL"
+  else rm -f "$n" "$c"; snapfailed "$rc"; fi
   return "$rc"
 }
 # The background writer (libraries sourced): it builds while the kept snapshot is due, then while an input changed,
@@ -232,6 +253,14 @@ PUSHFIXNOW=' | (.health | objects | select(.pushError | objects | .kind == "chec
 # decision came), so it leaves the Board's Needs you at once, not at the next build; a next question shows from the
 # next build, never as the kept one, whose buttons the engine would refuse (decideanswer() --asked, lib/decision.sh).
 ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(select(.card | IN($r.lines[]) | not))'
+# Sets snapprint()'s sf to `"snapshotFailed":{since, error},`: the failed build since the kept snapshot (SNAPFAIL,
+# snapfailed), only in the one shape snapfailed writes; none for a record older than KEPT (a build kept since, or KEPT
+# dated again as still current). Any other line is left out, and said on stderr with its file and line.
+snapfailjson() {
+  [ "$SNAPFAIL" -nt "$KEPT" ] && { sf=$(< "$SNAPFAIL"); } 2>/dev/null || { sf=''; return 0; }
+  if [[ $sf =~ ^\{\"since\":(null|\"[0-9TZ:-]+\"),\"error\":\"([^\"\\]|\\.)*\"\}$ ]]; then sf="\"snapshotFailed\":$sf,"
+  else echo "conveyor: $SNAPFAIL line 1 is not {\"since\", \"error\"} as a failed snapshot build writes it; snapshotFailed is left out" >&2; sf=''; fi
+}
 snapprint() {
   local k s m now newer=false ctl=false at rn='' r='' off=''
   [ "$KEPTREAD" -nt "$KEPT" ] && off=$KEPTREAD
@@ -259,8 +288,8 @@ snapprint() {
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
     rn="\"recordsNow\":$r,"
   fi
-  now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0))
-  printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,"controlNewer":%s,%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$ctl" "$rn"
+  local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
+  printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,"controlNewer":%s,%s%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$ctl" "$sf" "$rn"
   # A card started since joins the belt (recordsNow's started) and its issue leaves the queue's lists, so it is not
   # shown in Queue and on the belt at once. One with no GitHub issue leaves the waiting cards (queue.cards: the entry
   # its picked line names, or its id among an entry's pins) and the main-red fix cards (queue.red: the commit its

@@ -203,6 +203,21 @@ test('Tests debug: File this fix keeps Fault, Runs and the diff when the Evidenc
   assert.ok(body.length <= 2500 && body.endsWith('\n```'), `a whole body the server takes: ${body.length}`);
 });
 
+// Bug it catches: each part was cut to its share of the body even when the whole report and diff fit, so 12 Evidence
+// lines of 90 characters (over its share of 875) were cut in an issue with room for all of them.
+test('Tests debug: File this fix keeps every Evidence line when the whole report and diff fit', async () => {
+  const lines = Array.from({ length: 12 }, (_, i) => `conveyor/lib/merge.sh:${i + 10} ${'x'.repeat(65)}`);
+  const text = ['Cause: two cases share `merge.lock`', 'Evidence:', ...lines, 'Fault: test', 'Runs: before: 9 of 20 failed; after: 10 of 10 passed', 'Fix:'].join('\n');
+  const w = await show([dbg({ id: R, asked: 1, text })], { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], text, evidence: [] }] });
+  w.reply = reply('https://github.com/o/r/issues/903');
+  act(runBox(w).querySelector('.tests-debug-col'), 'debug-file').click();
+  await settle();
+  const body = w.posts.splice(0)[0].body.args[2];
+  assert.ok(lines.join('\n').length > 875, 'the Evidence is longer than its share');
+  assert.ok(body.includes(`Evidence:\n${lines.join('\n')}\n`) && !body.includes('[cut here]'), `every Evidence line, uncut: ${body}`);
+  assert.ok(body.length <= 2500 && body.endsWith('\n```'), `a whole body the server takes: ${body.length}`);
+});
+
 // Bug it guards: the issue had no Done-when section, so gh_write refused it (issueform(), conveyor/lib/issueform.sh);
 // one put after the report would be hidden by a fence that the cut of a long Evidence part leaves open (here ~~~).
 test('Tests debug: File this fix files a Done-when section issueform reads, though a cut Evidence part leaves a fence open', async () => {

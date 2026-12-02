@@ -56,11 +56,18 @@
     if (S.busy) { if (inBar) S.answers = { what, kind, lines: [], left: [], note: WAIT }; else note('refused', WAIT); draw(); return; }
     const at = S.ctx.now();
     if (inBar) S.answers = { what, kind, pending: true, lines: [], left: [], note: null }; else note('sending');
-    send('mutate', files, () => `Mutation check queued: ${files.length} ${files.length === 1 ? 'file' : 'files'} at the front of the idle queue. ${MUT_WHY}`, (text) => {
+    const said = () => `Mutation check queued: ${files.length} ${files.length === 1 ? 'file' : 'files'} at the front of the idle queue. ${MUT_WHY}`;
+    const queued = (text) => {
       files.forEach((file) => S.mutAsked.set(dk(file), at));
       if (inBar) S.answers = { what, kind, lines: files.map((file) => ({ file, ok: true, text: 'queued' })), left: [], note: null, said: text.replace(/^conveyor: /, '') };
       else note('asked');
-    }, (why) => { if (inBar) S.answers = { what, kind, lines: files.map((file) => ({ file, ok: false, text: why })), left: [], note: null }; else note('refused', why); });
+    };
+    // A 200 whose text was lost (came) queued them all: `mutate ask` takes the files together or none.
+    send('mutate', files, said, queued, (why, lost, came) => {
+      if (came) { queued(''); return said(); }
+      if (inBar) S.answers = { what, kind, lines: files.map((file) => ({ file, ok: false, text: why })), left: [], note: null }; else note('refused', why);
+      return null;
+    });
   }
   // A bar of progress: value of max, or with no max one that shows only that it goes on.
   function progress(label, value, max) {
@@ -86,20 +93,23 @@
   const actBtn = (text, act, label, fn) => button(text, 'btn-quiet tests-act', act, label, fn);
   // One action sent: POST control {action, args, repo}; then(text, at) on a yes, no(refusal, lost) on a no, and the
   // answer or the refusal said. lost: no answer came back (the fetch failed, or the connection dropped while the answer
-  // was read), so the action may have been done; a string no gives back is said in place of the refusal.
+  // was read), so the action may have been done; a string no gives back is said in place of the refusal. came: lost,
+  // and a 200 came before the text broke off, so the build machine did the action; only its text (each file's answer
+  // of a list) is not known.
+  const CAME = 'Done: the build machine took it, but its answer was lost on the way. The next snapshot shows it.';
   function send(action, args, said, then, no) {
     if (S.busy) { say(WAIT); return; }
     const repo = S.d.repo;
     S.busy = true; draw(); say('Sending…');
     S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false];
-    })).catch(() => [false, 'the build machine did not answer', null, true]).then(([ok, text, at, lost]) => {
+      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
+    }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch(() => [false, 'the build machine did not answer', null, true, false]).then(([ok, text, at, lost, came]) => {
       S.busy = false;
       if (ok && then && repo === S.d.repo) then(text, at);
-      const told = !ok && no && repo === S.d.repo ? no(S.ctx.refusal(text), lost) : null;
+      const told = !ok && no && repo === S.d.repo ? no(S.ctx.refusal(text), lost, came) : null;
       draw();
-      say(ok ? said(text) : typeof told === 'string' ? told : `Not done: ${S.ctx.refusal(text)}`);
+      say(ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`);
     });
   }
   // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with
@@ -119,7 +129,7 @@
     S.ask = null;
     if (S.busy) { note('refused', WAIT); draw(); say(WAIT); return; }
     note('sending');
-    send('test-issue', [d.file, d.title, d.body], (t) => t, (t) => note('done', t), (no) => note('refused', no));
+    send('test-issue', [d.file, d.title, d.body], (t) => t, (t) => note('done', t), (no, lost, came) => note(came ? 'done' : 'refused', came ? CAME : no));
   }
   // An open issue preview made under another "Test history starts at" (#1384, R8) is made again from this snapshot,
   // whose failures, runs and waits count only from the new start; one its file no longer has a draft for (gone,
@@ -160,10 +170,17 @@
     S.open.add(file);
     if (why) { S.started.set(k, { id: '', action: how, file, state: 'refused', reason: why }); draw(); say(`Not started: ${why}`); return; }
     S.started.set(k, { id: '', action: how, file, start: now(), state: 'sending' });
-    send('testaction', [...actArgs(how), file], () => `Started: ${ACTS[how]}, ${file}.`, (text) => {
+    const said = () => `Started: ${ACTS[how]}, ${file}.`;
+    const begun = (text) => {
       const id = text.split('\n').pop().trim();
       S.started.set(k, { id: ID.test(id) ? id : '', action: how, file, start: now(), state: 'running' });
-    }, (reason) => S.started.set(k, { id: '', action: how, file, state: 'refused', reason }));
+    };
+    // A 200 whose text was lost (came) started it: its id comes with the next snapshot.
+    send('testaction', [...actArgs(how), file], said, begun, (reason, lost, came) => {
+      if (came) { begun(''); return said(); }
+      S.started.set(k, { id: '', action: how, file, state: 'refused', reason });
+      return null;
+    });
   }
   // A suite plan's stop is the admin-only suite-plan action: the engine's testaction stop refuses a plan.
   const stop = (a) => send(a.action === 'suite-plan' ? 'suite-plan' : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}, ${a.file}. ${t}`, () => S.stopping.add(a.id));
@@ -442,7 +459,7 @@
     ({ S, num, list, obj, one, pct, dk, say, button, ACTS, FILES_MAX, RUNNER_WHY, ENDED, ID, BODY_MAX, NO_SEAT,
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,
       fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests } = shared);
-    return { MUT_WHY, mutDone, survivors, trimmed, mutState, mutCell, mutAsk, progress, mutNow, actBtn, send, merge,
+    return { MUT_WHY, mutDone, survivors, trimmed, mutState, mutCell, mutAsk, progress, mutNow, actBtn, send, CAME, merge,
       copy, actArgs, start, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
       rowAction, draftIssue, draftFix, drafted, caseHit, shows, neverWhy, draftHollow, draftWaits, draftRun,
       draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete, noIssue, askIssue, redraft };

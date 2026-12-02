@@ -182,6 +182,24 @@ test('Rules: Pick settings keeps the drafts of the seats the host refused or nev
     [['claude-opus-5-5', 'claude-sonnet-5-5'], ['gpt-6-astra'], false], 'both changes are still there to save again');
 });
 
+// Bug it catches: a refresh keeps the Add a model menu with the handler of its first draw, whose seat box was never put
+// on the page; adding the last model then looked for the new row in that detached box, so the focus left the row.
+test('Rules: Pick settings keeps the focus in the row when the last Add a model follows a refresh', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, picked({ reviewer: { 'gpt-6.1-sol': {} } }));
+  act(rulesP(w), 'rules-set-models').click();  // a control in a hidden group cannot take the focus
+  const menu = act(seatOf(w, 'reviewer'), 'pick-add-reviewer');
+  assert.deepEqual(Array.from(menu.options, (o) => o.value), ['', 'gpt-6-astra'], 'one model left to add');
+  menu.focus();
+  const d = picked({ reviewer: { 'gpt-6.1-sol': {} } });
+  d.panels.rules.data.control.cap = 7;  // a change made in another tab
+  next(w, d);
+  assert.equal(act(seatOf(w, 'reviewer'), 'pick-add-reviewer'), menu, 'the refresh keeps the menu node');
+  addTo(w, 'reviewer', 'gpt-6-astra');
+  assert.equal(act(seatOf(w, 'reviewer'), 'pick-add-reviewer'), null, 'every model is picked: no menu');
+  assert.equal(w.document.activeElement.dataset.act, 'pick-min-reviewer-gpt-6-astra', 'the focus goes to the new row after a refresh');
+});
+
 // Bug this guards (#1358): Remove, the last Add a model, and Save and Cancel going off took the keyboard focus out of
 // the row (its control was gone or off after the redraw), so the next key press went to the page.
 test('Rules: Pick settings keeps the focus in the row after Remove, the last Add a model, Cancel and Save', async () => {

@@ -228,6 +228,17 @@ t_dependsedit() {
   jq -c 'map(if .number == 3 then .body += ", o/r#7, r #7" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
   loop control depends 3 remove 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: o/r#7, r #7.' ] || fail "removing #7 changed o/r#7 or r #7: $(body 3)"
 }
+# Bug it catches (#2621, review E3): add put ", #7" at the end of a last Depends on: line of one card id, a line the
+# pick then refuses, so #12 was held on it after both had landed. add writes its own line, and extends that one next.
+t_dependsaddcard() {
+  local c=c20261202T123937-main-0 b
+  setup "$(jq -cs --arg c "$c" '.[0].body = "Do it.\nDepends on: \($c)"' <(issue 12 2026-01-01) <(issue 7 2026-01-01) <(issue 9 2026-01-01))"
+  ghedits
+  for b in "7|Do it."$'\n'"Depends on: $c"$'\n'"Depends on: #7" "9|Do it."$'\n'"Depends on: $c"$'\n'"Depends on: #7, #9"; do
+    loop control depends 12 add "${b%%|*}" >/dev/null 2>&1 && [ "$(jq -r '.[] | select(.number == 12) | .body' "$STUB/issues.json")" = "${b#*|}" ] \
+      || fail "control depends 12 add ${b%%|*} did not give the body \"${b#*|}\": $(jq -c '.[] | select(.number == 12) | .body' "$STUB/issues.json")"
+  done
+}
 # The loop's own issue list (ISSUES) beside the feed's copy (#2005). GitHub's #5 now reads "Depends on: #12"; the
 # loop's list, from before the edit, still has "Depends on: 12". stalefeed builds the snapshot with the feed folder
 # given its copy of GitHub's list (older than ISSUES) or none, as after a failed read, and prints #5's rule holds.

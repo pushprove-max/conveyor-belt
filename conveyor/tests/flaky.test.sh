@@ -329,7 +329,7 @@ t_flakyrecloselock() {
 t_flakyoffsaw() {
   setup '[]'
   printf 'back other\n' > "$R/n.test"; git -C "$R" add n.test && git -C "$R" commit -qm tests || fail "main's test file"
-  local first kept second h p w=$T/$CASE/wt b
+  local first kept second h h2 free p w=$T/$CASE/wt b
   first=$(jq -rn 'now - 10800 | todate') kept=$(jq -rn 'now - 7200 | todate') second=$(jq -rn 'now - 3600 | todate')
   jq -n --arg f "$first" --arg k "$kept" '{entries: [{case: "n.test: back", source: "Board user", time: $k, note: "kept off"}],
     filed: [{case: "n.test: back", issue: 100301, closedAt: $f}]}' > "$ST/flaky.json"
@@ -338,11 +338,20 @@ t_flakyoffsaw() {
   mkfifo "$STUB/at" "$STUB/go" && exec {h}<>"$STUB/at" || fail "the case could not make its pipes"
   # stub: the gh stub's read of the issue, paused at the weak point the case tests
   printf '%s\n' '[ "$3" != 100301 ] || [ -e "$STUB/paused" ] || { : > "$STUB/paused"; echo > "$STUB/at"; read -r _ < "$STUB/go"; }' > "$STUB/view-cmd"
-  offrun "$ST/flaky.json" "$w" > "$STUB/off.out" 2>&1 & p=$!
+  # at2: flakyoff is at its write of the record (flakyput()'s mv); go2 lets it on. Bug it catches: with no lock taken
+  # for that write, another writer could write between flakyoff's second read and its write, and that entry was lost.
+  # A real flaky() there blocks on the lock with no event to wait on, so the case tries the same lock without waiting.
+  mkfifo "$STUB/at2" "$STUB/go2" && exec {h2}<>"$STUB/at2" || fail "the case could not make its write pipes"
+  ( mv() { [ "${3:-}" != "$ST/flaky.json" ] || { echo > "$STUB/at2"; read -r _ < "$STUB/go2"; }; command mv "$@"; }
+    offrun "$ST/flaky.json" "$w" ) > "$STUB/off.out" 2>&1 & p=$!
   read -r -t 120 -u "$h" _ || fail "flakyoff did not reach its read of #100301: $(cat "$STUB/off.out")"
   loop flaky off "n.test: other" "Board user" "kept off" > "$STUB/flakyoff.out" 2>&1 || fail "flaky off failed: $(cat "$STUB/flakyoff.out")"
   echo > "$STUB/go"; exec {h}>&-
+  read -r -t 120 -u "$h2" _ || fail "flakyoff did not reach its write of the record: $(cat "$STUB/off.out")"
+  free=0; flock -n "$ST/flaky.json.lock" true && free=1
+  echo > "$STUB/go2"; exec {h2}>&-
   wait "$p" || fail "flakyoff failed: $(cat "$STUB/off.out")"
+  [ $free = 0 ] || fail "flakyoff wrote the record ($ST/flaky.json) while another writer could take its lock ($ST/flaky.json.lock)"
   [ "$(jq -c '[[.entries[] | .case], [.filed[] | [.case, .closedAt]]]' "$ST/flaky.json")" = "[[\"n.test: back\",\"n.test: other\"],[[\"n.test: back\",\"$second\"]]]" ] \
     || fail "flakyoff, with #100301 closed again at $second and flaky off on n.test: other run during its read, did not leave both entries and that closing time: $(cat "$ST/flaky.json")"
   ! grep -qxF "off"$'\t'"n.test"$'\t'"back" "$w.rerun" 2>/dev/null || fail "flakyoff kept n.test: back off, though its entry ($kept) is older than the second closing ($second): $(cat "$w.rerun")"

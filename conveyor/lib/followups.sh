@@ -509,8 +509,8 @@ healsfree() { # <card> <issue>
 # scope again, so it holds those entries again (batched). When another card holds one of them now, the retry is
 # refused (exit 3, nothing changed): both cards would fix the same findings. A card holds the entries of one list
 # only. An entry of the self-heals list that expired (healsexpire(), lib/heals.sh) since the card gave it back comes back from
-# HEALSDROPPED first, so the card holds it and no review lists it again for a second batch card. retry() calls it before it gives the
-# card back. Fails when a list cannot be read or written.
+# HEALSDROPPED first, so the card holds it and no review lists it again for a second batch card; its dropped mark becomes its
+# expired one, but a move up to harm there stays (healsharmkept, lib/healslist.sh). retry() calls it before it gives the card back. Fails when a list cannot be read or written.
 healstake() { # <card> <issue>
   local ids f d
   for f in "$SELFHEALS" "$DOCSDRIFT"; do
@@ -521,7 +521,7 @@ healstake() { # <card> <issue>
       other=$(jq -rs --argjson ids "$ids" '[.[] | objects | select(any(.freed[]?; IN($ids[])) and .batched != null and (.batched | IN($ids[]) | not)) | .batched | tostring] | unique | join(", ")' "$f") || exit 1
       [ -z "$other" ] || { echo "conveyor: the findings of this card are held by the batch card $other now; nothing changed" >&2; exit 3; }
       if grep -qF '"freed":' "$d" 2>/dev/null; then
-        jq -c --argjson ids "$ids" 'select(type == "object" and any(.freed[]?; IN($ids[]))) | .expired = .dropped | del(.dropped)' "$d" >> "$f" \
+        jq -c --argjson ids "$ids" "$HEALSBACK"'select(type == "object" and any(.freed[]?; IN($ids[]))) | .expired = (if healsharmkept then .expired else .dropped end) | del(.dropped)' "$d" >> "$f" \
           && jq -c --argjson ids "$ids" 'select(type != "object" or (any(.freed[]?; IN($ids[])) | not))' "$d" > "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; exit 1; }
       fi
       jq -c --argjson ids "$ids" 'if type == "object" and .batched == null and any(.freed[]?; IN($ids[])) then .batched = first(.freed[] | select(IN($ids[]))) else . end' \
@@ -690,9 +690,9 @@ nochange() { # <card> <issue> <worktree> <brief>
     [ $? = 3 ] || { t+=".$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
       [ -e "$wt.patch" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return; }
     t="Not needed: the session made no change, and its cases were checked again on main. $(head -n 1 "$wt.unfixed")"
-    # Written only while its entry holds no case that did not run and no push block (bugproof.sh redclosed()): one that joined it then keeps it open.
+    # Written only while its entry holds no case that did not run and no push block (bugproof.sh redclosed()): one that joined it then keeps it open, its reason not "Not needed".
     err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$t" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$c" "$res") \
-      || { t=${t/, so the card closes as already done/}; ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return; }
+      || { t="${NOCHANGE%.}.$NCRED$(head -n 1 "$wt.unfixed")"; t=${t/, so the card closes as already done/}; ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return; }
     clean "$wt"; return
   fi
   r=$(lastreply "$wt.out" whole)

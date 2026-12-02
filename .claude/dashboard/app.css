@@ -2179,7 +2179,7 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm); background: var(--info-bg); color: var(--info); }
 .sh-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .sh-dropped { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--sp-1); }
-.sh-detail { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4);
+.sh-detail { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2)); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4);
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .sh-detail-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); }
 .sh-detail-title { font-size: var(--fs-lg); }
@@ -2204,8 +2204,9 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-sheet-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .sh-sheet-n { margin-right: auto; }
 .sh-sheet-row { cursor: default; }
-/* A sheet row has no detail panel to open, so its title wraps: one clipped line would hide a second place on a phone. */
-.sh-sheet-row .sh-row-title { white-space: normal; overflow-wrap: anywhere; }
+/* A sheet row, and a row of Add from other areas, has no detail panel to open, so its title wraps: one clipped line
+   would hide a second place on a phone. */
+.sh-sheet-row .sh-row-title, .sh-sheet-more .sh-row-title { white-space: normal; overflow-wrap: anywhere; }
 /* A left-out row is marked by its edge, ground and title colour, never by opacity: opacity blends each tag's text
    into its badge, under the 4.5:1 that small text must meet (--muted on --surface-2 is held to it). */
 .sh-sheet-row.is-out { border-style: dashed; background: var(--surface-2); }
@@ -2225,5 +2226,5 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 /* At phone width the detail panel stacks under the list (it follows the list in the page). */
 @media (max-width: 900px) {
   .sh-split { grid-template-columns: minmax(0, 1fr); }
-  .sh-detail { position: static; }
+  .sh-detail { position: static; max-height: none; overflow-y: visible; }
 }

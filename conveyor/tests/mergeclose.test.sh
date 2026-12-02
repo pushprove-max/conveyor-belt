@@ -34,7 +34,8 @@ t_mergeclosedlate() {
   err=$(cat "$T/$CASE/prmerge.err")
   [ "$rc" = 0 ] || fail "prmerge owner (close refused, issue then CLOSED) exited $rc, not 0: $out $err"
   [ "$(mc_issueline)" = '["ok",""]' ] || fail "prmerge owner (close refused, issue then CLOSED): card 1's issue line is not ok: $(mc_issueline)"
-  [ -z "$err" ] || fail "prmerge owner (close refused, issue then CLOSED) printed on stderr: $err"
+  # The file, not $err: a capture drops trailing newlines, so a blank line on stderr would pass as nothing.
+  [ ! -s "$T/$CASE/prmerge.err" ] || fail "prmerge owner (close refused, issue then CLOSED) printed on stderr: $(od -c "$T/$CASE/prmerge.err" | head -n 5)"
   ! grep -q 'was not closed\|Could not close' <<<"$out" || fail "prmerge owner (close refused, issue then CLOSED) reported the refused close on stdout: $out"
 }
 # Issue 1866. Bug it catches: a second read that took any answer for closed, so an issue still open after a refused

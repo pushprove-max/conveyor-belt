@@ -244,6 +244,25 @@ t_healsdropharm() {
   [ "$(jq -sc 'map([.id, .dropped.why, .expired])' "$ST/healsdropped.jsonl")" = "$(jq -cn --argjson m "$mark" '[["h00000000b1", "dropped", $m], ["h00000000b2", "dropped", null], ["h00000000b3", "expired", $m]]')" ] \
     || fail "heals drop h00000000b1 h00000000b2 and healsexpire (h00000000b3, listed in 2000) did not keep the move up to harm (expired why harm) and drop the other expired mark: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
+# Bug: the dropped rows that t_healsdropharm leaves lost the move up to harm when they came back: a second review that
+# listed h00000000c1 (dropped now) again made the Drop now mark its expired one (healsagain()), and a retry of the batch
+# card that gave back h00000000c2 (then expired) made the expiry mark its expired one (healstake()), so the Board's harm
+# tile stopped counting the move. h00000000c3's expired mark is no move up to harm, so the later drop still replaces it.
+t_healsdropharmagain() {
+  local mark='{"time": "2026-11-22T00:00:00Z", "why": "harm", "filed": 811}' got want
+  setup '[]'; : > "$ST/selfheals.jsonl"
+  jq -cn --argjson m "$mark" '{id: "h00000000c1", finding: "[P2] a.sh:1 a slow poll. Proof: a.sh:1", expired: $m, dropped: {time: "2026-11-23T00:00:00Z", why: "dropped"}},
+    {id: "h00000000c2", finding: "[P2] b.sh:2 a late redraw. Proof: b.sh:2", expired: $m, dropped: {time: "2026-11-24T00:00:00Z", why: "expired"}, freed: [100101]},
+    {id: "h00000000c3", finding: "[P2] c.sh:3 a stale label. Proof: c.sh:3", expired: {time: "2026-11-21T00:00:00Z", why: "expired"}, dropped: {time: "2026-11-23T00:00:00Z", why: "dropped"}}
+    | . + {time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", why: "w", effect: "self-heals", from: "review"}' > "$ST/healsdropped.jsonl"
+  fx_in "healsadd c9 9 area:engine 'it heals' '[P2] a.sh:1 a slow poll. Proof: a.sh:1' review self-heals" > /dev/null
+  fx_in "healsadd c9 9 area:engine 'it heals' '[P2] c.sh:3 a stale label. Proof: c.sh:3' review self-heals" > /dev/null
+  fx_in 'healstake "" 100101' > /dev/null
+  got=$(jq -sc 'map([.id, (.expired | del(.was))])' "$ST/selfheals.jsonl" 2>&1)
+  want=$(jq -cn --argjson m "$mark" '[["h00000000c1", $m], ["h00000000c3", {time: "2026-11-23T00:00:00Z", why: "dropped"}], ["h00000000c2", $m]]')
+  [ "$got" = "$want" ] && [ ! -s "$ST/healsdropped.jsonl" ] \
+    || fail "healsadd of h00000000c1 and h00000000c3 again, and healstake of h00000000c2, gave the expired marks $got, not $want: $(cat "$ST/healsdropped.jsonl" 2>&1)"
+}
 
 # Bug: an entry kept no count of its sightings, so the Self-heals page could not say how often a finding came back.
 # Each sighting counts one: a listing again, and a sighting of an entry that already expired, in the dropped record.

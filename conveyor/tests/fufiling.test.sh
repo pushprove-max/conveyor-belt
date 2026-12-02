@@ -51,7 +51,7 @@ t_fuparentbranch() { fuparent hand/fix hand/fix; }
 t_fuparentcard() { fuparent '' c20261101T000000-main-0; }
 # A follow-up filed as a GitHub issue (followupissues on) keeps "Follow-up to #<n> (Conveyor card": the picker's wait for
 # its parent to land (jq/upnext.jq) and Needs you (snapshot.sh) match only that form. Bug: it read "Follow-up to hand/fix",
-# so the picker could take it before its parent landed.
+# so the picker could take it before its parent landed; or it named #7 (the fixture's issue), not #0 (no parent).
 t_fuparentissue() {
   local c=c20261101T000000-main-0
   setup "[$(issue 7 2026-01-01)]"
@@ -63,8 +63,8 @@ t_fuparentissue() {
   jq -cn '{title: "t", branch: "hand/fix"}' > "$STUB/picked.json" \
     && jq -cn '{number: 0, title: "t", body: "b", labels: [], milestone: null}' > "$STUB/parent.json" || fail "the fixture's JSON could not be written"
   fx_in 'append "$(line '"$c"' 0 picked ok "$(cat "$STUB/picked.json")")" && followups '"$c"' "$(cat "$STUB/parent.json")" "$STUB/r.review"'
-  [ "$RC" = 0 ] && jq -e -s 'length == 1 and (.[0].body | test("^Follow-up to #[0-9]+ \\(Conveyor card c20261101T000000-main-0\\)"))' "$STUB/filed" > /dev/null \
-    || fail "followups of card $c (issue 0, picked line branch hand/fix, follow-up issues on) did not file one issue whose body starts 'Follow-up to #<n> (Conveyor card $c)' (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
+  [ "$RC" = 0 ] && jq -e -s 'length == 1 and (.[0].body | test("^Follow-up to #0 \\(Conveyor card c20261101T000000-main-0\\)"))' "$STUB/filed" > /dev/null \
+    || fail "followups of card $c (issue 0, no parent, picked line branch hand/fix, follow-up issues on) did not file one issue whose body starts 'Follow-up to #0 (Conveyor card $c)' (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$STUB/filed" 2>&1)"
 }
 
 # Bug: a finding on the card's own file that also names a new file in a tracked folder (conveyor/lib/newguard: no
@@ -495,10 +495,13 @@ after: h1,h2,h6 mark=yes" ] || fail "a turn with adopted card [4242]=0123abc, th
 # not. Bugs it catches: the fix counted only the loop's adopted cards, or let go of a card at its landed line or before
 # its worktree line, so it marked the list fixed while a land-branch card on the old code could still write a parked
 # finding as self-heals; or a stale record held the fix for good.
+# The card on the loop's commit has its own process, alive to the end. Bug it catches: the fix also waited for a card
+# on the loop's commit (no engine comparison); with one process for both cards, the older card's wait hid it.
 t_fuparkedbranch() {
-  local live dead
+  local live dead own
   setup '[]'
   command sleep 300 & live=$! # sleep: a stand-in for the land-branch card's process, alive until the case kills it
+  command sleep 300 & own=$! # sleep: a stand-in for the process of the card on the loop's commit, alive to the end
   command sleep 0 & dead=$!; wait "$dead" # sleep: a stand-in for a card's process that has ended
   # shellcheck disable=SC2016 # the engine shell expands it
   fx_in 'fuparklist && cp "$SELFHEALS" "$T/$CASE/before" || exit 1
@@ -506,7 +509,7 @@ t_fuparkedbranch() {
     same() { echo "$1: $(cmp -s "$T/$CASE/before" "$SELFHEALS" && echo same || echo changed) mark=$(fumark)"; }
     record c20261129T000004-cb-0 0 picked ok "{\"time\": \"$(jq -rn "now - 7200 | todate")\"}"
     ta=$(p_started "$live"); wl c20261129T000001-cb-0 "$live" "$ta" 0123abc0123abc0123abc0123abc0123abc0123
-    wl c20261129T000002-cb-0 "$live" "$ta" "$RAN"
+    wl c20261129T000002-cb-0 "$own" "$(p_started "$own")" "$RAN"
     wl c20261129T000003-cb-0 "$dead" "Mon Jan  5 00:00:00 2026" 0123abc0123abc0123abc0123abc0123abc0123
     futurn ""; same running
     record c20261129T000001-cb-0 0 landed ok; futurn ""; same landed
@@ -515,12 +518,12 @@ t_fuparkedbranch() {
     record c20261129T000005-cb-0 0 picked ok; futurn ""; same starting
     record c20261129T000005-cb-0 0 blocked ok; futurn ""
     echo "ended: $(jq -r "select(.effect == \"harm\") | .id" "$SELFHEALS" | paste -sd, -) mark=$(fumark)"'
-  kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+  kill "$live" "$own" 2>/dev/null; wait "$live" "$own" 2>/dev/null
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "running: same mark=no
 landed: same mark=no
 starting: same mark=no
 conveyor: marked 2 parked findings on the self-heals list as harm
-ended: h1,h2,h6 mark=yes" ] || fail "turns with no adopted card while a card on an older commit ran (beside a live one on the loop's commit, an open one whose process was gone and a pick of two hours ago with no worktree line), after it landed, while a new pick had no worktree line, then after that pick was blocked and the process gone, did not leave the list and the mark alone three times and then mark h1 and h2 (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+ended: h1,h2,h6 mark=yes" ] || fail "turns with no adopted card while a card on an older commit ran (beside one on the loop's commit whose own process ran to the end, an open one whose process was gone and a pick of two hours ago with no worktree line), after it landed, while a new pick had no worktree line, then after that pick was blocked and the process gone, did not leave the list and the mark alone three times and then mark h1 and h2 (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
 # The finding's proof, through the real command: `land-branch` of a branch named for #7, a follow-up at the depth cap,

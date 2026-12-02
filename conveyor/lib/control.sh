@@ -425,6 +425,9 @@ foremandir() {
     printf '%s/foreman\n' "${STATE%/*}"
   fi
 }
+# The first line of a plugin-bugs.md, as foreman/stop.sh writes it: noprice() and repeatnote() (lib/repeats.sh) put it
+# over the first note of an empty file.
+PLUGINNOTESHEAD='# Plugin problems the Foreman noted (for the conveyor-belt repo)'
 NOPRICE=${STATE%/*}/noprice.json
 NOPRICE_CMD=${CONVEYOR_NOPRICE_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_limit.py" unpriced'} # run as LIMIT_CMD is (lib/paths.sh)
 NOPRICE_K=''
@@ -511,7 +514,7 @@ noprice_() {
           || grep -qxF -- "$m" "${notes%/*}/noprice-noted" 2>/dev/null \
           || { l=$(printf -- '- %s · card - · No built-in price for %s: the belt runs or offers this %s model, and the built-in price table (dashboard_limit.py) has no price for it, so the Board cannot show what it costs · evidence: -' \
               "$(clock)" "$m" "$([[ $m == claude-* ]] && echo Claude || echo Codex)") \
-            && { [ -s "$notes" ] || printf '# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n'; printf '%s\n' "$l"; } >> "$notes"; } 2>/dev/null || continue
+            && { [ -s "$notes" ] || printf '%s\n\n' "$PLUGINNOTESHEAD"; printf '%s\n' "$l"; } >> "$notes"; } 2>/dev/null || continue
         grep -qxF -- "$m" "${notes%/*}/noprice-noted" 2>/dev/null || { printf '%s\n' "$m" >> "${notes%/*}/noprice-noted"; } 2>/dev/null || continue
         printf '%s\t%s\n' "$m" "$l"
       done <<<"$y"; } 9>>"${notes%/*}/noprice.lock")
@@ -2135,7 +2138,8 @@ pickback() { # <group> <the decision the snapshot counted> <its at> <reason>
 # `control depends <issue> add|remove <issue>...` (the Board's "Depends on…"): the issue's `Depends on: #N` lines, the
 # ones pick reads (DEPS, prompts.sh), changed on GitHub through gh_write; the control record is not touched, and the
 # records' lock is not taken (it asks GitHub). add puts the numbers it does not depend on yet at the end of the body's
-# last such line, or writes one at the end of the body; remove takes the numbers off every such line (never another
+# last such line that is a list of #N (baddeps names none of it: never a line of one card id, which a #N would make one pick
+# refuses), or writes one at the end of the body; remove takes the numbers off every such line (never another
 # repository's owner/repo#N), and drops a line left with none. The rest of the body stays byte for byte, so an add and then its remove give the body back. Refused,
 # each with its reason and the body unchanged (exit 2): an issue that depends on itself, an issue or a dependency not
 # open in the project, a dependency that would make a cycle (cycles(), DEPS), an add to an issue whose card is running
@@ -2166,7 +2170,7 @@ depends() ( # <issue> <add|remove> <issue>...
   new=$(jq -nc --argjson b "$body" --arg how "$how" "$DEPS"'def dep: test("^\\s*Depends on:");
       ($ARGS.positional | map(tonumber) | unique) as $v | ($b | split("\n")) as $l
       | if $how == "add" then ({body: $b} | needs) as $h | ([$v[] | select(IN($h[]) | not) | "#\(.)"] | join(", ")) as $t
-        | ([range($l | length) | select($l[.] | dep)] | last) as $i | (if $b | test("\r\n") then "\r\n" else "\n" end) as $e
+        | ([range($l | length) | select($l[.] | dep and ({body: .} | baddeps == []))] | last) as $i | (if $b | test("\r\n") then "\r\n" else "\n" end) as $e
         | if $t == "" then $b
           elif $i != null then $l | .[$i] |= sub("(?<e>\r?)$"; ", \($t)\(.e)") | join("\n")
           elif $b == "" then "Depends on: \($t)"
@@ -2464,7 +2468,7 @@ nowcardwhy() { # <card id> <open issues json> <control record>
   jq -r --argjson i "$i" --argjson c "$3" --arg fu "$FOLLOWUP" --argjson open "$(jq -c 'map(.number)' <<<"$2")" "$DEPS"'.[$i] | (.labels // []) as $l | ($c.rules.never // []) as $nv
     | if any($l[]; IN($nv[])) then "has a label you set to never build (\([$l[] | select(IN($nv[]))] | join(", ")))"
       elif $c.rules.followups == false and ($l | index($fu)) != null then "is a review follow-up, and the rule followups is off"
-      else [(needs[] | select(IN($open[])) | "#\(.)"), (farneeds[] as $x | select(.far[$x].open != false) | $x), (.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+"))] | unique
+      else [(needs[] | select(IN($open[])) | "#\(.)"), (farneeds[] as $x | select(.far[$x].open != false) | $x), carddeps[]] | unique
         | if . != [] then "waits on what its `Depends on:` lines name (\(join(", "))) until each lands or closes" else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$(sed -n 3p <<<"$rows")"
 }
 # Whether the loop's turn picks from the now list (turnask() and turnpick(), lib/run.sh): the record lists an issue

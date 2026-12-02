@@ -75,6 +75,105 @@ through() {
 }
 check through 'a woken push block that clears wakes once that the push went through; one never woken wakes nothing' through
 
+# A woken block, then a Push now (pushbatch and push-check off) that fails on transport (pushError kind transport,
+# pushFailingSince still set), then a push that goes through. Bug it catches (review E1): pushsame() set woken only on
+# the poll after the wake, from its key in $SEEN; the transport poll left woken unset and dropped that key from $SEEN,
+# so the push that went through woke nothing.
+transport() {
+  snap transport "$S1" 12 typecheck-web apps/web/a.test.ts:4; poll transport 0 || return 1
+  jq -c '.health.pushError.kind = "transport"' "$T/transport.snap" > "$T/transport.tmp" && mv "$T/transport.tmp" "$T/transport.snap" || return 1
+  poll transport 1; [ -e "$T/transport/foreman/conveyor-pushblock-alpha.json" ] || return 1
+  snap transport; poll transport 2 && grep -qF 'the push went through: the push block of typecheck-web failed after #12' <<<"$wake"
+}
+check transport 'a woken push block whose next poll fails on transport still wakes that the push went through' transport
+
+# A woken block of one check, then on the next poll a block of another check that never woke (its fix card queued
+# while the loop runs, so needsYou false): when that push goes through, nothing wakes. Bug it catches: the new block
+# kept the woken flag of the block it replaced, or took it from that block's push: key still in $SEEN, so the clear
+# named a block the Foreman was never told of.
+replaced() {
+  snap replaced "$S1" 12 typecheck-web apps/web/a.test.ts:4; poll replaced 0 || return 1
+  snap replaced "$S2" 13 lint-web apps/web/b.test.ts:9 false 900 queued; ! poll replaced 1 || return 1
+  snap replaced; ! poll replaced 2
+}
+check replaced 'a push block that replaces a woken one, and never woke, wakes nothing when it clears' replaced
+
+# A woken block, then a second Push now on the same commit (pushbatchtests=all) failing at another test: both blocks
+# have the key push:<sha>. Bug it catches: the watcher skipped the second block's wake as already reported, but
+# pushsame() marked it woken from the first block's key, so the clear named a block the Foreman was never told of. With
+# needsYou true the second block now wakes, naming the first; with needsYou false it never wakes, so its clear wakes nothing.
+samesha() { # <needsYou of the second block>
+  snap "samesha-$1" "$S1" 12 typecheck-web apps/web/a.test.ts:4; poll "samesha-$1" 0 || return 1
+  snap "samesha-$1" "$S1" 12 typecheck-web apps/web/b.test.ts:9 "$1"
+  if [ "$1" = true ]; then
+    poll "samesha-$1" 1 && grep -qF 'push blocked: typecheck-web failed after #12' <<<"$wake" \
+      && grep -qF "on the same commit as the push block of typecheck-web after #12 (since " <<<"$wake" || return 1
+    snap "samesha-$1"; poll "samesha-$1" 2 && grep -qF 'the push went through: the push block of typecheck-web failed after #12' <<<"$wake"
+  else
+    ! poll "samesha-$1" 1 || return 1
+    snap "samesha-$1"; ! poll "samesha-$1" 2
+  fi
+}
+check samesha-true 'a push block that replaces a woken one on the same commit wakes on its own before its clear' samesha true
+check samesha-false 'a push block that replaces a woken one on the same commit, and never woke, wakes nothing when it clears' samesha false
+
+# A woken block on S1, its repeat on S2 after another landing (push:S2 reported, the file still holds S1's block), then
+# a second Push now on S2 failing at another test (pushbatchtests=all). Bug it catches (review F2): pushsame() made
+# the replacement's pushagain line only when the old block's sha was the new one's, so this block never woke (its
+# push:S2 key was reported), yet its push: line marked it woken, and its clear named a block the Foreman never heard of.
+# Bug it catches too (review E2): that wake said the block after #12 (on S1) was on the same commit; only its repeat
+# after #13 was.
+afterrepeat() {
+  snap afterrepeat "$S1" 12 typecheck-web apps/web/a.test.ts:4; poll afterrepeat 0 || return 1
+  snap afterrepeat "$S2" 13 typecheck-web apps/web/a.test.ts:4; poll afterrepeat 1 && grep -qF 'a repeat of that block' <<<"$wake" || return 1
+  snap afterrepeat "$S2" 13 typecheck-web apps/web/b.test.ts:9; poll afterrepeat 2 && grep -qF 'push blocked: typecheck-web failed after #13' <<<"$wake" \
+    && grep -qF "on the same commit as the repeat after #13 of the push block of typecheck-web after #12 (since " <<<"$wake" || return 1
+  ! poll afterrepeat 3 || return 1
+  snap afterrepeat; poll afterrepeat 4 && grep -qF 'the push went through: the push block of typecheck-web failed after #13' <<<"$wake"
+}
+check afterrepeat 'a push block that replaces a repeat on the same commit wakes on its own before its clear' afterrepeat
+
+# The waiter stops a watcher mid-poll with TERM to its process group (waiter.sh stop_groups), for example once it
+# relays a blocked card's early wake while the watcher reads the next project. Here beta's ask sends that TERM while
+# $T/haltnow is there, after alpha's record() saved a same-commit replacement block and before its wake was put. Bug
+# it catches (review of this fix): the next poll read the saved block as the same one, made no pushagain line, and the
+# old push:<sha> key kept the push: line quiet, so the Foreman never heard of the block whose clear it was then told of.
+H=$T/host2
+mkdir -p "$H/conveyor" "$T/beta/.conveyor" && git init -q "$T/beta" && jq -n '{plugin: {follow: "main"}}' > "$T/beta/.conveyor/project.json" \
+  && jq -n --arg m "$M" --arg b "$T/beta" '{records: [{repo: "alpha", main: $m}, {repo: "beta", main: $b}], foreman: {groups: [["alpha", "beta"]]}}' > "$H/conveyor/host.json" \
+  || { echo "FAIL [watch-pushblock]: the two-project fixture was not made" >&2; exit 1; }
+# One poll of the case <case> over alpha ($T/<case>.snap) and beta ($T/halt-b.snap), the watcher in a process group of
+# its own (set -m), as the waiter starts it; nonzero with no wake put, as a stopped watcher exits 143.
+halt_poll() { # <case> <n>
+  local fd=$T/$1/foreman; rm -f "$fd"/pending/*.wake; wake=
+  ( set -m; XDG_CONFIG_HOME=$H CONVEYOR_FOREMAN_DIR=$fd CONVEYOR_MAIN=$M CONVEYOR_FOREMAN_NOW=$((NOW + 60 * $2)) \
+      CONVEYOR_FOREMAN_ASK="if [ \"\$CONVEYOR_REPO\" = beta ]; then [ ! -e '$T/haltnow' ] || kill -TERM 0; cat '$T/halt-b.snap'; else cat '$T/$1.snap'; fi" \
+      bash "$SRC/watch-conveyor.sh" --once 2>> "$T/$1.err" & wait "$!" ) || return
+  wake=$(cat "$fd"/pending/*.wake)
+}
+# The woken block, then its same-commit replacement saved by a poll that is stopped before its wake is put.
+halt_start() { # <case>
+  snap "$1" "$S1" 12 typecheck-web apps/web/a.test.ts:4; halt_poll "$1" 0 && grep -qF 'push blocked: typecheck-web failed after #12' <<<"$wake" || return 1
+  snap "$1" "$S1" 12 typecheck-web apps/web/b.test.ts:9; : > "$T/haltnow"; ! halt_poll "$1" 1 && [ -z "$wake" ] \
+    && jq -e '.error | contains("b.test.ts:9")' "$T/$1/foreman/conveyor-pushblock-alpha.json" >/dev/null; local r=$?; rm -f "$T/haltnow"; return "$r"
+}
+snap halt-b
+halt() {
+  halt_start halt || return 1
+  halt_poll halt 2 && grep -qF "on the same commit as the push block of typecheck-web after #12 (since " <<<"$wake" || return 1
+  ! halt_poll halt 3 || return 1
+  snap halt; halt_poll halt 4 && grep -qF 'the push went through: the push block of typecheck-web failed after #12' <<<"$wake"
+}
+check halt 'a same-commit replacement block whose watcher was stopped before its wake was put wakes on the next poll, once' halt
+# As halt, but the push goes through (push-now, pushbatch and push-check off) before the next poll. Bug it catches
+# (review F1): pushsame() saved the replacement as woken because its push: line had text, before its wake was put, so
+# the next poll announced the clear of a block the Foreman never heard of.
+haltclear() {
+  halt_start haltclear || return 1
+  snap haltclear; ! halt_poll haltclear 2 && [ ! -e "$T/haltclear/foreman/conveyor-pushblock-alpha.json" ]
+}
+check haltclear 'a same-commit replacement block whose watcher was stopped before its wake was put wakes nothing when it clears' haltclear
+
 # Issue 2061. Bug it catches: a push block whose fix card was in its build step woke the Foreman only when health read
 # the card as gone, so the wake told the owner to act; with the card read in flight, no wake named it at all. The
 # card in flight (needsYou false) is named with its step, asking for nothing, once a card: its next step wakes nothing.

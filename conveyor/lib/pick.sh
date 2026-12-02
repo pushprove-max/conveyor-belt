@@ -162,7 +162,7 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
     | {card: .[0], issue: (.[1] | tonumber), step: "landed", sha: (.[2] // ""), time: (.[3] // "")}' <<<"$tsv")$'\n'$cards || return 1
   jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
-    "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY$(<"$CODE/jq/upnext.jq")" <<<"$1"
+    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY def tadone: $TADONE; $(<"$CODE/jq/upnext.jq")" <<<"$1"
 }
 # One Conveyor per machine (docs/setup.md, Run): the machine's settings are the host file's, over every project's loop.
 # cap is the most cards building, reviewing or testing at once on this machine across every project (each project's
@@ -348,13 +348,13 @@ rellimit() { # <the open issues json, as the pick was given them>
       # Read first (a read that fails stops the pick), and given to jq as files: a long history is over the argument limit.
       fc=$(endedrecs) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
         && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") && ys=$(relfixtexts "${1:-[]}") \
-        && set=$(jq -c --arg fu "$FOLLOWUP" --argjson held "$hd" --slurpfile is <(printf '%s' "${1:-[]}") --slurpfile ys <(printf '%s' "$ys") --slurpfile lines <(printf '%s' "$fc") --slurpfile ta <(printf '%s' "${ta:-[]}") "$RELFIXJQ"'
+        && set=$(jq -c --arg fu "$FOLLOWUP" --argjson held "$hd" --slurpfile is <(printf '%s' "${1:-[]}") --slurpfile ys <(printf '%s' "$ys") --slurpfile lines <(printf '%s' "$fc") --slurpfile ta <(printf '%s' "${ta:-[]}") "$DEPS$RELFIXJQ"'
             $ta[0] as $ta | ($lines | map(select(.followups))) as $fc | def grow: . as $s
               | ($s.issues + [$fc[] | select((.issue | IN($s.issues[])) or (.card | IN($s.cards[]))) | .followups[] | numbers]
                   + [$is[0][] | select(.number | IN($s.issues[])) | (.parts // [])[] | .number | numbers]
                   + [$is[0][] | select(.umbrella | numbers | IN($s.issues[])) | .number] | unique) as $i
               | ($s.cards + [$ta[] | [.id, .card, (.was // [])[] | strings] as $ids | select(any($ids[]; IN($s.cards[])) or (.parent | IN($i[]))
-                  or ((.labels // []) | index($fu) != null) and any(.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])"); IN($s.cards[])))
+                  or ((.labels // []) | index($fu) != null) and any(carddeps[]; IN($s.cards[])))
                   | $ids[]] | unique) as $c
               | {issues: $i, cards: $c} | if . == $s then . else grow end;
             ($is[0] | map(.number)) as $open | [$ta[] | .id, .card, (.was // [])[] | strings] as $tids

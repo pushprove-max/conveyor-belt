@@ -28,7 +28,7 @@ dwallgone() { # <issue json>
 }
 # Under the lock: closes card <card> of issue <number> with the reason GONECLOSE, as closed() (lib/followups.sh) closes a
 # card already done on main: its GitHub issue (none for issue 0) is closed with the reason as its comment, then the
-# closed line is written, which counts a split part as done for its parent (TADONE, lib/testaction.sh). Prints the
+# closed line is written, which counts a split part as done for its parent (TADONE, lib/paths.sh). Prints the
 # reason when it fails.
 goneclose() { # <card> <issue number>
   local l err

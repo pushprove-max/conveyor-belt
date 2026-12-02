@@ -280,6 +280,12 @@ feedfile bakery "$M/bakery" true oven owner@lab
 same "a build machine with the feed: no map and no snapshots, the map's record the folder's (units-fetch.sh feed in $M/dev/bakery, host file lab at owner@lab, feed oven at owner@lab)" \
   "$(printf 'maprec\t%s/bakery\nmaphost\towner@lab\nhost\t\tfeed\t0' "$M")" "$(fetch "$M/dev/bakery" feed "$T/feed.json" | grep -E '^(testmap|maprec|maphost|host|gadgetlab|bakery)')"
 same "a build machine with the feed: its engine is asked nothing (units-fetch.sh feed in $M/dev/bakery)" '' "$(cat "$M/engine.log" 2>/dev/null)"
+# Map mode (hooks/units.tsx mapOfOwn) with the same feed, of the session's own build machine: the feed's record is
+# named, maprec and maphost, and no map is asked. Bug it catches: map mode left out the maprec and maphost lines, so
+# /units found no record of a project pinned to an older engine in the feed, and drew no map.
+same "map mode, a build machine with the feed of oven at owner@lab: the map's record and host, no map asked (units-fetch.sh map $T/feed.json in $M/dev/bakery, host file lab at owner@lab)" \
+  "$(printf 'maprec\t%s/bakery\nmaphost\towner@lab' "$M")" "$(fetch "$M/dev/bakery" map "$T/feed.json" | grep -E '^(testmap|maprec|maphost|engine|host)')"
+same "map mode, a build machine with the feed: its engine is asked nothing (units-fetch.sh map in $M/dev/bakery)" '' "$(cat "$M/engine.log" 2>/dev/null)"
 # The feed's bakery is on another main than this host file's: the map is asked of the build machine, as with no feed.
 # Bug it catches: the fetch read no map, and /units showed another checkout's map, found by name alone.
 feedfile bakery "$M/gadgetlab" true lab owner@lab

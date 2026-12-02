@@ -76,7 +76,8 @@ t_inheritfixonly() {
 # Bug: a review of the fix alone reads only the fix, but its INHERITED: part replaced the last review's beyond (guests
 # see the Pay button too), so the yes check (visgate()) landed #100101's whole change, guest button and all, on the yes
 # of #7. fixvisible() and visgate() are called on the fix review's file as card() calls them after such a review: with
-# the last review's beyond the card stops for the owner; with its part (the fix review cannot narrow it) it lands.
+# the last review's beyond the card stops for the owner; with its part (the fix review cannot narrow it) it lands; with
+# no INHERITED answer it stops.
 t_inheritfixbeyond() {
   inheritstart
   printf '%s\n' 'INHERITED: part' 'USER-VISIBLE: yes: admins see a new caption' 'VERDICT: GO' > "$STUB/review.fix"
@@ -84,7 +85,7 @@ t_inheritfixbeyond() {
     git worktree add -q --detach "$wt" "refs/heads/$BRANCH" && (cd "$wt" && echo two >> a.txt && mkdir -p web && echo pay >> web/pay.ts && git add -A) || exit 3
     issue=$(gh issue view "$n" --json number,title,body,labels,milestone) || exit 3
     vrule=on seen=none nyes=0 sect="" ybase="" heldto="" vmode="" yfile=""; visplan; inh=$(inherit "$issue"); [ -n "$inh" ] || exit 3
-    for pinh in "beyond: guests see the Pay button too" part; do
+    for pinh in "beyond: guests see the Pay button too" part ""; do
       cp "$STUB/review.fix" "$wt.review" && vis=$(visible "$wt.review" "$vmode") && yesfrom="" err="" || exit 3
       vis=$(fixvisible "$wt.review" "$vis" "yes: guests and admins see a Pay button" "$pinh") || exit 4
       visgate >/dev/null; jq -cn --arg p "$pinh" --arg rc $? --arg e "$err" --arg y "$yesfrom" --arg i "$(inheritance "$wt.review")" "{last: \$p, inherited: \$i, rc: \$rc, err: \$e, yesfrom: \$y}"
@@ -94,6 +95,11 @@ t_inheritfixbeyond() {
     || fail "after the last review's INHERITED: beyond, a fix review's INHERITED: part landed the change on #7's yes: $(cat "$T/$CASE/gate")"
   [ "$(jq -sc '.[1]' "$T/$CASE/gate")" = '{"last":"part","inherited":"part","rc":"0","err":"","yesfrom":"7"}' ] \
     || fail "after the last review's INHERITED: part, a fix review's INHERITED: part did not land on #7's yes: $(cat "$T/$CASE/gate")"
+  # Bug it catches: with no INHERITED answer from the last review (a NO-GO whose USER-VISIBLE: yes card() still takes to
+  # a fix round), fixvisible() kept the fix review's INHERITED: part, which reads the fix alone, and the gate landed
+  # the whole change on #7's yes. Nothing inherited stands, and the card stops for the owner.
+  [ "$(jq -sc '.[2] | [.last, .inherited, .rc, .yesfrom]' "$T/$CASE/gate")" = '["","","1",""]' ] \
+    || fail "after a last review with no INHERITED answer, a fix review's INHERITED: part landed the change on #7's yes, or the part stayed in its file: $(cat "$T/$CASE/gate")"
 }
 # The follow-up of a follow-up, as it stops and is retried: from #100101 landed, as the case above leaves it (its
 # landed line; its change on main is not its to need). The follow-up of a parent with no yes is the case after it: one

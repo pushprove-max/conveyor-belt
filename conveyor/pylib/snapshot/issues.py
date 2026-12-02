@@ -25,14 +25,16 @@ class GhFailed(Exception):
     """gh failed, or its answer did not read."""
 
 
-def gh(f, args, timeout=None):
-    """gh's stdout (text), run in main's checkout; GhFailed when it fails. stderr is given with the failure."""
+def gh(f, args, timeout=None, failed_out=False):
+    """gh's stdout (text), run in main's checkout; GhFailed when it fails. stderr is given with the failure. With
+    failed_out, the stdout of a gh that ran and failed is given too, as `a=$(gh ...)` keeps it: gh api graphql exits 1
+    on an answer with errors (an issue it cannot give) and still prints the rest."""
     try:
         r = subprocess.run(["gh", *args], cwd=f.main, capture_output=True, text=True, timeout=timeout, check=False,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GhFailed(str(e)) from None
-    if r.returncode != 0:
+    if r.returncode != 0 and not failed_out:
         raise GhFailed(r.stderr)
     return r.stdout
 

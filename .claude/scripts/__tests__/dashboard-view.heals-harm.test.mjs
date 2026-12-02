@@ -45,3 +45,30 @@ test('Self-heals harm entries: a Real bugs chip after All counts and filters the
   const areaPill = qa(w, '.sh-area .sh-kind[data-kind="harm"]')[0];
   assert.equal(areaPill && areaPill.textContent, 'Real bug2', 'the area card counts its harm entries under their own pill');
 });
+
+// Bug it catches: the Board gave a Real bug days left as if it expired, so one unseen for 31 days of 30 read "0 d left",
+// counted in Leave in 7 days, sorted first in Leaves soonest and filled the area bar's "leaving soon" part, though the
+// engine keeps an entry of effect harm on the list (healsexpiry(), conveyor/lib/heals.sh).
+test('Self-heals harm entries: a Real bug unseen past the days has no days left, in no tile, row, detail, bar or sheet', () => {
+  const w = boot({ tab: 'selfheals' }), d = full();
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: REPO, sorted: null, days: 30, areas: [], dropped: [],
+    entries: [entry('0h9', 31, { effect: 'harm' }), entry('0s9', 25, { effect: 'self-heals', heal: 'wait' })] }];
+  deliver(w, d);
+  const order = () => qa(w, '.sh-entries .sh-row').map((r) => r.dataset.key.slice(-2));
+  assert.deepEqual(order(), ['s9', 'h9'], 'Leaves soonest: the Real bug, which never leaves, comes last');
+  const harm = '.sh-entries .sh-row[data-key$="h9"]';
+  assert.equal(qa(w, `${harm} .sh-left-n`)[0].textContent, 'stays until fixed', 'the row of the Real bug shows no days left');
+  assert.equal(qa(w, `${harm} svg.sh-ring`).length, 0, 'the row of the Real bug has no days-left ring');
+  assert.equal(qa(w, '.sh-tile[data-tile="leaving"] .sh-tile-n')[0].textContent, '1', 'Leave in 7 days counts the self-heals entry alone');
+  assert.match(qa(w, '.sh-area[data-area="area:board"] .sh-age')[0].getAttribute('aria-label'), /, 1 of 20 days or more, leaving soon, never leaving: 1 Real bug$/,
+    'the age bar counts the Real bug apart, not as leaving soon');
+  qa(w, `${harm} .sh-row-title`)[0].click();
+  assert.equal(qa(w, '.sh-detail .sh-leaves')[0].textContent, 'stays until fixed', 'the detail of the Real bug gives no leave date');
+  assert.ok(qa(w, '.sh-detail .sh-history li').some((li) => li.textContent === 'A Real bug: it stays on the list until it is fixed'), 'its history says it stays');
+  qa(w, '.sh-tile[data-tile="leaving"]')[0].click();
+  assert.deepEqual(order(), ['s9'], 'the Leave in 7 days tile shows the self-heals entry alone');
+  qa(w, '.sh-tile[data-tile="leaving"]')[0].click();
+  qa(w, '.sh-area[data-area="area:board"] [data-act="heals-batch"]')[0].click();
+  assert.deepEqual(qa(w, '.sh-sheet-row .sh-left-n').map((n) => [n.closest('li').dataset.key.slice(-2), n.textContent]), [['s9', '5 d left'], ['h9', 'stays until fixed']],
+    'the batch sheet gives the Real bug no days left');
+});

@@ -1473,7 +1473,8 @@ const followRows = (snap: Snap, w: number, lead: string): Line[] => {
   return [
     ...wrapParts(['· follow-up cards:', `${f.next.length} to build next`, `· ${f.held} held`], w, lead, ' '),
     ...f.next.slice(0, NEXT).map((x, i) => spread([{ t: `${lead}  ${i + 1} `, d: true }, { t: findingParts(x.title).words, c: C.name }], prioSeg(x.priority), w)),
-    ...(more > 0 ? [[{ t: `${lead} +${more} more follow-up ${more === 1 ? 'card' : 'cards'}`, d: true }] as Line] : []),
+    // Wrapped at its words: in a narrow dock the line is wider than the pane (` +10 more follow-up cards` is 25 columns).
+    ...(more > 0 ? wrapParts(`+${more} more follow-up ${more === 1 ? 'card' : 'cards'}`.split(' '), w, `${lead} `, ' ') : []),
   ]
 }
 

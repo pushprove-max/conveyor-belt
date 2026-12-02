@@ -337,3 +337,19 @@ t_retryassumed() {
   [ "$(jq -r .mode <<<"$RESUMED")" = session ] && [ -s "$T/$CASE/want" ] && cmp -s "$T/$CASE/seen" "$T/$CASE/want" \
     || fail "the review of the retried card's kept patch was not shown the build's Assumed: line when the resumed reply made none: $RESUMED $(cat "$T/$CASE/seen" 2>&1)"
 }
+
+# Bug: with the kept folder's place taken, block() said the evidence it could not move stays beside the worktree, then
+# tidy() removed .assumed, .covered, .stabilised, .rerun and .keptat, which the retry reads. Card c7 changed nothing and
+# has no saved patch, as nochange() blocks it, so block() takes neither its stay nor its hold branch, but tidy().
+t_blockleftkept() {
+  local f
+  setup "[$(issue 7 2026-01-01)]"; fx_wt ':' b.txt base
+  for f in assumed covered stabilised rerun keptat; do echo "the $f evidence" > "$FXWT.$f"; done
+  mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
+  fx_in 'block c7 7 "$FXWT" "build: the session changed nothing"'
+  [ "$RC" = 0 ] && [ ! -e "$FXWT" ] && st 'select(.step == "blocked") | .reason' | grep -qF '.stabilised, .assumed]' \
+    || fail "block c7 with no change and the kept folder's place taken (exit $RC) did not remove its worktree, or did not name the evidence as left: $(st 'select(.step == "blocked") | .reason')"
+  for f in assumed covered stabilised rerun keptat; do
+    [ "$(cat "$FXWT.$f" 2>&1)" = "the $f evidence" ] || fail "block c7 with the kept folder's place taken removed .$f, which its reason says is still beside the worktree: $(ls "$(dirname "$FXWT")")"
+  done
+}

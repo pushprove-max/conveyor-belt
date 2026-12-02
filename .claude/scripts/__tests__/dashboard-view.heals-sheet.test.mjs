@@ -4,7 +4,7 @@
 // card's title and level, and the filing (`heals batch|docs`) with the kept entries alone. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, tick, full, settle, P, css, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, tick, full, settle, P, css, cssAt, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -210,6 +210,24 @@ test('Batch sheet: a count that comes between the two clicks keeps the button ar
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.slice(0, 3)), [['batch', 'area:engine/review', '--queue']], 'the second click files');
 });
 
+// Bug it catches: a filing button armed by a first click stayed armed after the owner left an entry out, so the next
+// click filed the changed batch with no confirmation of it. File held and the docs sweep are made by the same lines.
+test('Batch sheet: leaving an entry out after the first click asks again before filing the changed batch', async () => {
+  const w = open();
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  act(w, 'sheet-queue').click(); act(w, 'sheet-held').click();
+  keep(w, A2, false);
+  await settle();
+  assert.ok(!act(w, 'sheet-queue').hasAttribute('data-armed') && !act(w, 'sheet-held').hasAttribute('data-armed'), `leaving ${A2} out disarmed both filing buttons`);
+  act(w, 'sheet-queue').click();
+  await settle();
+  assert.deepEqual(w.posts, [], `the click after leaving ${A2} out asks again, it files nothing`);
+  act(w, 'sheet-queue').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.slice(-1)), [[A1]], 'the click that confirms the changed batch files it');
+});
+
 // Bugs: Add to the <area> batch in the detail panel did nothing; File held queued the card; an edited title or level was
 // not sent; a blank title could be filed; a refusal closed the sheet, so the owner lost what was chosen.
 test('Batch sheet: from the detail panel, File held sends the edited title and level, and a refusal keeps the sheet', async () => {
@@ -384,3 +402,25 @@ test('Batch sheet: a refresh in which a sheet entry expires and another area\'s 
   assert.equal(q(w, `.sh-sheet-more li[data-key="sample:${A3}"]`), other, 'the row of A3 is the node it was');
   assert.equal(w.document.activeElement, name, 'the title field keeps the focus');
 });
+
+// Bug it catches (issue 2613): .sh-detail was sticky with no height limit, so on a wide window a panel taller than the
+// window kept its foot (the rest of Files it touches, the buttons) out of view until the left list ended. It now
+// scrolls inside itself, as the Presets pane does; at phone width it stacks under the list with no limit. jsdom lays
+// nothing out, so the window's width is set by the CSS the page gets (cssAt) and the computed values are read.
+function detailScrolls(at, overflow, max) {
+  const w = open();
+  const st = w.document.createElement('style'); st.textContent = cssAt(at); w.document.head.append(st);
+  const given = () => `${at}px window, ${q(w, '.sh-sheet-title') ? 'batch sheet open' : 'Self-heals list'}`;
+  const check = () => {
+    const s = w.getComputedStyle(q(w, '.sh-detail'));
+    assert.equal(s.overflowY, overflow, `overflow-y of .sh-detail (${given()})`);
+    if (max) assert.ok(s.maxHeight && s.maxHeight !== 'none', `.sh-detail has a max-height (${given()}): ${s.maxHeight}`);
+    else assert.ok(!s.maxHeight || s.maxHeight === 'none', `.sh-detail has no max-height (${given()}): ${s.maxHeight}`);
+  };
+  check();
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  assert.ok(q(w, '.sh-detail.sh-sheet-card'), `the batch sheet draws its card panel (${given()})`);
+  check();
+}
+test('Self-heals: on a wide window the entry detail and the batch card panels scroll inside themselves', () => detailScrolls(1200, 'auto', true));
+test('Self-heals: at phone width the entry detail and the batch card panels have no height limit and no scroll', () => detailScrolls(800, 'visible', false));

@@ -20,13 +20,12 @@ PARTNOTEAT='Scope: the Done when section below is the amend of '
 # json with those cards set; when a part cannot be blocked, the cards json as it is then, and the part waits.
 partshut() { # <the record's cards json> <the card lines read, one a line>
   local rec=$1 w i k why c l
-  w=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r | [inputs | fromjson? | objects] as $l
+  w=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
     | ($l | map(select('"$TADONE"') | .card) | INDEX(.)) as $landed | ($l | map(.card | strings) | INDEX(.)) as $have
     | ($l | map(select(.card | type == "string")) | group_by(.card) | map({key: .[0].card, value: last.step}) | from_entries) as $last
     | def sib($d): first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) // null;
     $r | to_entries[] | select((.value.held | not) and (.value.card == null or $have[.value.card] == null)) | .key as $i
-    | first(.value.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
-        | sib(.) | select(. != null and (.card | type) == "string" and $landed[.card] == null and ($last[.card] // "" | IN("closed", "shut")))) // empty
+    | first(.value | carddeps[] | sib(.) | select(. != null and (.card | type) == "string" and $landed[.card] == null and ($last[.card] // "" | IN("closed", "shut")))) // empty
     | [$i, .card, "waits on \(.card) (\(.title // "no title")), which was shut without landing: retry the sibling, or shut this part"] | @tsv') \
     || { echo "conveyor: the cards that wait on a shut sibling could not be read; they wait" >&2; printf '%s' "$rec"; return 0; }
   while IFS=$'\t' read -r i k why; do
@@ -145,8 +144,8 @@ closedissues() { # <the issue numbers, one a line> <the open issues read this tu
 }
 # The parent lines tcparents() reads, as {"<parent>": "<its Depends on: lines>"}, for the parent of each review follow-up
 # not held whose card has not landed; null for a parent whose body cannot be read, or that has a `Depends on:` line
-# that is not a list of #N (baddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said on stderr naming
-# the line. Fails when the record or the card lines cannot be read.
+# that is not a list of #N nor one card id (cardbaddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said
+# on stderr naming the line. A parent's card id line does not hold its follow-ups: the parent's own pick waited on it. Fails when the record or the card lines cannot be read.
 # The bodies of the parents not in the open issues, asked in one GraphQL question for each 100 of them, not one
 # `gh issue view` each: about 60 parents read each minute in each project spent the account's hourly GraphQL limit
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
@@ -172,7 +171,7 @@ parentlines() { # <the record's cards json> <the open issues json> <the card lin
   out=$(printf '%s\n%s\n' "$2" "$r" | jq -nr --argjson ps "$ps" "$DEPS"'input as $o | input as $r
     | [$ps[] | . as $p | (first($o[] | select(.number == $p) | {body: (.body // "")}) // ($r[$p | tostring] | strings | {body: .}) // null) as $j
       | if $j == null then {p: $p, say: "conveyor: the Depends on: lines of #\($p) could not be read; its review follow-ups wait"}
-        else ($j | baddeps | first) as $b
+        else ($j | cardbaddeps | first) as $b
         | if $b != null then {p: $p, say: "conveyor: #\($p) has the line \"\($b[0:200])\", not a list of issues in the form #N; its review follow-ups wait"}
           else {p: $p, line: ([$j.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n"))} end end]
     | {lines: (map({key: (.p | tostring), value: .line}) | from_entries), say: [.[].say | strings]} | (.say[]), (.lines | tojson)') || return 1

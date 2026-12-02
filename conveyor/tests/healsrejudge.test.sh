@@ -4,6 +4,7 @@
 # Engine cases: the one-time pass that asks the judge the way of healing (heal) of each open self-heals entry written
 # before the judge named it (healsrejudge(), lib/healsrejudge.sh; its mark HEALSHEALED, lib/paths.sh). Bug they catch:
 # the entries listed before the judge named heal stayed with no way of healing, or the pass called the model at every turn.
+# The t_healsfixed cases: the pass after landings that closes the entries main now fixes (healsfixed()).
 # judging() is helpers/judge.sh's; heals() helpers/heals.sh's. setup() marks the pass as run: each case takes the mark off.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -147,4 +148,191 @@ t_healsrejudgeturn() {
     turnask; wait "$HEALSREJUDGER"'
   [ "$(rjheals)" = 'h-a:wait h-b:text h-c:again h-d:- h-e:-' ] && [ "$(cat "$ST/selfheals.healed")" = 1 ] \
     || fail "a turn did not run the pass that fills heal (rc $RC, calls $(rjcalls)): $(rjheals) $(cat "$T/$CASE/run.out")"
+}
+
+# The pass that closes the entries main now fixes (healsfixed()). Its fixture: main holds a.sh (old_x=1, keep_y=2 and
+# log `old`) and b.sh (old_b=1); card c9-9 then lands a commit that drops old_x=1 from a.sh and makes its last line
+# log `new`, after the pass's mark (a.sh's first commit is $FXBASE). The list holds the entries
+# <id>|<finding>[|batched] given; the judge's answer is $STUB/judge.1.
+fxstart() { # <id>|<finding>[|batched]...
+  local e s i t b
+  judging '[]'; rm -f "$ST/selfheals.fixedmark" "$ST/selfheals.fixedtry" "$ST/selfheals.jsonl"
+  printf 'old_x=1\nkeep_y=2\nlog `old`\n' > "$R/a.sh"; echo 'old_b=1' > "$R/b.sh"
+  git -C "$R" add a.sh b.sh && git -C "$R" commit -qm base && FXBASE=$(git -C "$R" rev-parse HEAD) \
+    && printf 'keep_y=2\nlog `new`\n' > "$R/a.sh" && git -C "$R" commit -qam 'Fix the count' \
+    && s=$(git -C "$R" rev-parse HEAD) || fail "main's commits could not be made"
+  echo '2026-12-01T00:00:00Z' > "$ST/selfheals.fixedmark"
+  jq -cn --arg s "$s" '{card: "c9-9", issue: 9, step: "landed", time: "2026-12-02T10:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: ""}' >> "$ST/cards.jsonl"
+  for e in "$@"; do
+    IFS='|' read -r i t b <<<"$e"
+    jq -cn --arg i "$i" --arg t "$t" --arg b "$b" '{id: $i, card: "c1-7", issue: 7, repo: "r", why: "w", effect: "harm", from: "review", finding: $t}
+      + if $b == "" then {} else {batched: ($b | tonumber)} end' >> "$ST/selfheals.jsonl"
+  done
+}
+fxids() { heals '.id' | paste -sd' ' -; } # the ids left on the list, in order
+
+# Done when D1 and D2: of entries that name a.sh, the one whose quoted line a.sh no longer has is asked and, judged
+# FIXED, leaves for the dropped record with why fixed and card c9-9; the one whose quoted line a.sh still has stays and
+# is not asked; one that names only b.sh (not changed) and one a batch card holds stay and are not asked. The mark
+# moves to the landed line. Bug: a fixed entry stayed on the list until it expired (for good when harm), so a batch
+# card was sent to fix code already fixed; or an entry main still has, or of a file the card did not change, was asked.
+t_healsfixed() {
+  fxstart 'h-a|[P2] a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-k|a.sh:2 the y is odd. Proof: At a.sh:2: `keep_y=2`' \
+    'h-b|b.sh:1 the b is off. Proof: At b.sh:1: `old_x=1`' 'h-d|a.sh:1 held. Proof: At a.sh:1: `old_x=1`|100101'
+  echo 'h-a FIXED c9-9' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxids)" = 'h-k h-b h-d' ] \
+    && [ "$(jq -r 'select(.id == "h-a") | "\(.dropped.why) \(.dropped.filed)"' "$ST/healsdropped.jsonl")" = 'fixed c9-9' ] \
+    && [ "$(cat "$ST/selfheals.fixedmark")" = 2026-12-02T10:00:00Z ] \
+    || fail "healsfixed after c9-9 changed a.sh (judge: h-a FIXED) did not close h-a alone as fixed by c9-9 in one call and move the mark (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(cat "$ST/healsdropped.jsonl" 2>&1); mark $(cat "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
+  grep -q '^h-a: ' "$STUB/judge-asked" && grep -q 'Landed card: c9-9: Fix the count' "$STUB/judge-asked" && ! grep -q '^h-[kbd]: ' "$STUB/judge-asked" \
+    || fail "the judge was not asked about h-a alone, with c9-9 and its subject: $(cat "$STUB/judge-asked")"
+}
+
+# Done when D3, first part: an answer of OPEN (h-a) and no line for an id (h-n, an entry with no quote, asked straight
+# away) leave both open; the call answered, so the mark moves. Bug: an entry the judge did not call fixed was closed.
+t_healsfixedopen() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-n|a.sh:1 the count is off, with no quote'
+  printf '%s\n' 'h-a OPEN' 'h-x FIXED' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxids)" = 'h-a h-n' ] && [ ! -s "$ST/healsdropped.jsonl" ] && [ "$(cat "$ST/selfheals.fixedmark")" = 2026-12-02T10:00:00Z ] \
+    || fail "healsfixed with the answer $(paste -sd'|' "$STUB/judge.1") closed an entry or did not move the mark (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(cat "$ST/healsdropped.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
+  grep -q '^h-n: ' "$STUB/judge-asked" || fail "h-n, with no quote, was not asked: $(cat "$STUB/judge-asked")"
+}
+
+# Done when D3, second part: a failed judge call closes nothing, leaves the mark where it was and writes
+# selfheals.fixedtry, so a second pass within the hour calls no model. Bug: a failed pass moved the mark past the
+# landing (its entries never checked), or called the model again at every turn.
+t_healsfixedfail() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  echo 'exit 1' > "$STUB/judge-cmd"
+  fx_in 'healsfixed; echo "rc $?"; healsfixed'
+  grep -qx 'rc 1' "$T/$CASE/run.out" && [ "$(rjcalls)" = 1 ] && [ "$(fxids)" = h-a ] && [ -e "$ST/selfheals.fixedtry" ] && [ "$(cat "$ST/selfheals.fixedmark")" = 2026-12-01T00:00:00Z ] \
+    || fail "healsfixed with a failing judge (judge-cmd: exit 1) did not fail once, keep h-a and the mark and write selfheals.fixedtry (calls $(rjcalls)): list $(fxids); mark $(cat "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
+}
+
+# With no mark, a turn (turnask(), called whole as t_healsrejudgeturn calls it: a call of healsfixed() alone cannot show
+# that the turn starts it) writes the newest landed line's time and asks nothing. Bug: the turn never started the pass,
+# or a first pass checked the whole history of landings.
+t_healsfixedturn() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  rm -f "$ST/selfheals.fixedmark"; echo 1 > "$ST/selfheals.healed"
+  fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+    turnask; wait "$HEALSFIXER"'
+  [ "$(cat "$ST/selfheals.fixedmark")" = 2026-12-02T10:00:00Z ] && [ "$(rjcalls)" = 0 ] && [ "$(fxids)" = h-a ] \
+    || fail "a turn with no mark did not write the newest landed time alone (calls $(rjcalls)): mark $(cat "$ST/selfheals.fixedmark" 2>&1); list $(fxids) $(cat "$T/$CASE/run.out")"
+}
+
+# A landing with more entries to ask than a pass may (the limit made 1 here): the first pass asks h-a alone and keeps
+# the mark's time, with h-a's id under it; the second asks h-n alone, closes it and moves the mark past the landing.
+# Bug: the pass moved the mark past the landing after asking only part of its entries, so h-n was never checked; or
+# the next pass asked h-a again and never got past the landing.
+t_healsfixedpart() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-n|a.sh:1 the count is off, with no quote'
+  printf '%s\n' 'h-a OPEN' > "$STUB/judge.1"; printf '%s\n' 'h-n FIXED c9-9' > "$STUB/judge.2"
+  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges")"' > "$STUB/judge-cmd" # each call's prompt, kept apart
+  fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(paste -sd' ' "$ST/selfheals.fixedmark")" = '2026-12-01T00:00:00Z h-a' ] \
+    || fail "a pass that may ask 1 entry, of a landing with 2, did not ask one and keep the mark's time with h-a (rc $RC, calls $(rjcalls)): mark $(paste -sd' ' "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
+  fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 2 ] && [ "$(fxids)" = h-a ] && [ "$(cat "$ST/selfheals.fixedmark")" = 2026-12-02T10:00:00Z ] \
+    && grep -q '^h-a: ' "$STUB/judge-asked.1" && grep -q '^h-n: ' "$STUB/judge-asked.2" && ! grep -q '^h-a: ' "$STUB/judge-asked.2" \
+    || fail "the second pass did not ask h-n alone, close it and move the mark past the landing (rc $RC, calls $(rjcalls)): list $(fxids); mark $(paste -sd' ' "$ST/selfheals.fixedmark"); asked $(grep -h '^h-' "$STUB"/judge-asked.* | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+}
+
+fxfixed() { jq -r 'select(.dropped.why == "fixed") | "\(.id):\(.dropped.filed)"' "$ST/healsdropped.jsonl" 2>/dev/null | sort | paste -sd' ' -; } # each closed entry and the card it names, by id
+fxland() { # <card> <time> <sha>: a landed line of the card log
+  jq -cn --arg c "$1" --arg t "$2" --arg s "$3" '{card: $c, issue: 8, step: "landed", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: ""}' >> "$ST/cards.jsonl"
+}
+fxthird() { # after fxstart: card c10-10 lands a commit that changes a.sh's line keep_y, an hour after c9-9
+  local s
+  printf 'keep_y=3\nlog `new`\n' > "$R/a.sh" && git -C "$R" commit -qam 'Fix the y' && s=$(git -C "$R" rev-parse HEAD) || fail "main's third commit could not be made"
+  fxland c10-10 2026-12-02T11:00:00Z "$s"
+}
+
+# Two cards land in one pass: c8-8 (a.sh's first commit) before c9-9, which drops the line h-a quotes. The judge is
+# given both cards and names c9-9, so h-a is closed as fixed by c9-9. Bug: the entry was credited to the first card
+# that changed its file, not the one the fix is in.
+t_healsfixedlater() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  fxland c8-8 2026-12-02T09:00:00Z "$FXBASE"
+  echo 'h-a FIXED c9-9' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(fxfixed)" = h-a:c9-9 ] \
+    && grep -q 'Landed card: c9-9: Fix the count' "$STUB/judge-asked" && grep -q 'Landed card: c8-8: base' "$STUB/judge-asked" \
+    || fail "h-a, after c8-8 and then c9-9 changed a.sh (judge: h-a FIXED c9-9), was not closed as fixed by c9-9 with both cards asked (rc $RC): dropped $(fxfixed); asked $(grep 'Landed' "$STUB/judge-asked") $(cat "$T/$CASE/run.out")"
+}
+
+# The finding's proof, both ways: c9-9 drops the line h-a and h-b quote, then c10-10 changes another line of a.sh. The
+# judge, given both cards for each, names c9-9 for h-a and c10-10 for h-b (c9-9 only renamed the quoted line; c10-10
+# fixed the count), and each is closed as fixed by the card it names. Bug: h-a was credited to the last card that
+# changed a.sh (c10-10), or h-b to the card that removed its quoted line (c9-9): neither of them is sure to be the fix.
+t_healsfixedjudgecard() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-b|a.sh:1 the count is wrong. Proof: At a.sh:1: `old_x=1`'
+  fxthird
+  printf '%s\n' 'h-a FIXED c9-9' 'h-b FIXED c10-10' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(fxfixed)" = 'h-a:c9-9 h-b:c10-10' ] && [ "$(grep -c 'Landed card: c9-9: Fix the count' "$STUB/judge-asked")" = 2 ] \
+    && [ "$(grep -c 'Landed card: c10-10: Fix the y' "$STUB/judge-asked")" = 2 ] \
+    || fail "with the answer $(paste -sd'|' "$STUB/judge.1"), h-a and h-b were not closed as fixed by the card the judge named, each asked with c9-9 and c10-10 (rc $RC): dropped $(fxfixed); asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+}
+
+# c8-8 (a.sh's first commit) lands before c9-9, which drops the line h-a quotes, and the pass may ask 1 entry: h-a fills
+# it with c8-8's landing, so c9-9's landing waits for the next pass. h-a is still asked with c9-9 too (main holds it),
+# and is closed as fixed by c9-9, which the judge names. Bug: the pass gave the judge only the landings it took
+# (c8-8), so h-a was credited to c8-8, which did not fix it.
+t_healsfixedpastlimit() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  fxland c8-8 2026-12-02T09:00:00Z "$FXBASE"
+  echo 'h-a FIXED c9-9' > "$STUB/judge.1"
+  fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxfixed)" = h-a:c9-9 ] && grep -q 'Landed card: c9-9: Fix the count' "$STUB/judge-asked" \
+    || fail "h-a, asked in a pass of limit 1 that took only c8-8's landing (judge: h-a FIXED c9-9), was not closed as fixed by c9-9 (rc $RC, calls $(rjcalls)): dropped $(fxfixed); asked $(grep 'Landed' "$STUB/judge-asked") $(cat "$T/$CASE/run.out")"
+}
+
+# Odd answers with two cards asked: FIXED with no card (h-a), with a card not asked (h-b) or with two cards (h-c)
+# leaves the entry open, and nothing is closed. Bug: such an answer closed the entry, credited to a card the judge
+# did not name, or to one that did not land.
+t_healsfixedcardodd() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-b|a.sh:1 the count is wrong. Proof: At a.sh:1: `old_x=1`' \
+    'h-c|a.sh:1 the count is bad. Proof: At a.sh:1: `old_x=1`'
+  fxthird
+  printf '%s\n' 'h-a FIXED' 'h-b FIXED c7-7' 'h-c FIXED c9-9 c10-10' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxids)" = 'h-a h-b h-c' ] && [ -z "$(fxfixed)" ] \
+    || fail "the answer $(paste -sd'|' "$STUB/judge.1"), with c9-9 and c10-10 asked, closed an entry (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(fxfixed) $(cat "$T/$CASE/run.out")"
+}
+
+# Two forms of a finding the pass must read: an audit issue's entry (`R1 [P2] `a.sh:1`:`, no At quote), which names
+# a.sh as a batch reads it, and a quote with a backtick in it (log `old`, now log `new` on main), read to its last
+# backtick as proofline() reads it. Both go to the judge. Bug: the audit entry named no file, so it was never checked;
+# or the quote was cut at its first backtick, so its unchanged start (log) kept the entry open with no judge call.
+t_healsfixedforms() {
+  fxstart 'h-r|R1 [P2] `a.sh:1`: the count is off - How: the turn waits.' 'h-t|a.sh:3 the log is old. Proof: At a.sh:3: `log `old``'
+  printf '%s\n' 'h-r OPEN' 'h-t OPEN' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && grep -q '^h-r: ' "$STUB/judge-asked" && grep -q '^h-t: ' "$STUB/judge-asked" \
+    || fail "the audit entry h-r and the quote with a backtick h-t did not both go to the judge (rc $RC, calls $(rjcalls)): $(grep '^h-' "$STUB/judge-asked" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# The commands of t_healsfixedslot, in the engine shell: the loop's call starts the pass; once the judge is asked (the
+# stub writes to the fifo asked, then waits on go), the loop counts its cards, and the judge is then let go.
+fxslot() {
+  healsfixedturn
+  exec 3<>"$d/asked"; read -r -t 30 _ <&3 || { echo "the judge was not asked"; exit 1; }
+  local -A mine=() took=(); local running runcards; cardsrun; echo "running $running"
+  exec 4<>"$d/go"; echo go >&4; wait "$HEALSFIXER"; echo "pass $?"
+}
+# The weak point: the pass's judge runs while the loop counts its running cards (cardsrun(), lib/run.sh, its real
+# caller's count). What must stay true: the pass is not counted as a card, so it takes no builder slot. FIFOs hold the
+# judge at that point. Bug: with cap 1, the pick waited minutes for the judge though no card ran.
+t_healsfixedslot() {
+  local d=$T/$CASE
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  mkfifo "$d/asked" "$d/go" || fail "the case's fifos were not made"
+  echo 'h-a FIXED c9-9' > "$STUB/judge.1"
+  printf 'exec 3<>%q 4<>%q; echo asked >&3; read -r -t 30 _ <&4\n' "$d/asked" "$d/go" > "$STUB/judge-cmd"
+  fx_in "d=$d; $(declare -f fxslot); fxslot"
+  grep -qx 'running 0' "$d/run.out" && grep -qx 'pass 0' "$d/run.out" && [ -z "$(fxids)" ] \
+    || fail "while the pass's judge ran, cardsrun counted it as a card, or the pass did not close h-a: list $(fxids) $(cat "$d/run.out")"
 }

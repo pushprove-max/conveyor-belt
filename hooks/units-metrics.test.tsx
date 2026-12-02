@@ -100,10 +100,12 @@ test('in a narrow view a sparkline and the projection figures go whole on lines 
 
 // Bug: a cost with a step left out (or priced as an estimate) is only part of the cost, so /units showed a fall
 // (`▼ 50%`) that came from the unpriced step. As on the Board, the dollars get no change when either period has one;
-// cards/h, which has no price, keeps its change.
+// cards/h, which has no price, keeps its change. The current estimate case catches a rateBlock that compares a
+// period with an estimated price and no unpriced step.
 test('cost/h and per card get no change on the period before when either period has a step left out', () => {
   const now = { ...H24, leftOut: 1 }, before = { ...H24, prev: { ...H24.prev, leftOut: 1 } }, guess = { ...H24, prev: { ...H24.prev, estimate: 2 } }
-  for (const [name, h24] of [['current left out', now], ['previous left out', before], ['previous estimate', guess]] as const) {
+  const nowGuess = { ...H24, estimate: 1 }
+  for (const [name, h24] of [['current left out', now], ['current estimate', nowGuess], ['previous left out', before], ['previous estimate', guess]] as const) {
     const l = lines(state([['bookstore', snapshot({ metrics: { ...METRICS, rates: { h24, d7: D7 } } })]]), 120)
     const at = l.findIndex(x => x.startsWith('METRICS  24h'))
     expect([name, l.slice(at + 1, at + 4).map(x => /[▲▼=] \d+%/.test(x))]).toEqual([name, [true, false, false]])

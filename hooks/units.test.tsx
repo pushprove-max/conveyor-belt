@@ -2038,6 +2038,14 @@ test('with one card that needs you the tab reads Actions · 1 needs you', async 
   await start($, 'main')
   await w.clock.settle()
   expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2'])
+  // Bug it catches (review follow-up): at the 24-column dock the button `[ Actions · 1 needs you ]` took 25 columns; it
+  // now drops `needs you` there. The tab shown (23 columns) keeps its whole label.
+  const tabLines = async (w: number) => (await paneLines($, w)).filter(l => l.includes('Actions') || l.includes('Board ') || l === '2')
+  const narrow = await tabLines(24)
+  expect(narrow, 'the tab lines on the Board tab at 24 columns with one card that needs you').toEqual([' Board  1', '[ Actions · 1 ] 2'])
+  expect(narrow.every(l => l.length <= 24), `a tab line wider than 24 columns: ${JSON.stringify(narrow)}`).toBe(true)
+  await key($, '2')
+  expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns with one card that needs you').toEqual(['[ Board ] 1', ' Actions · 1 needs you ', '2'])
 })
 
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit
@@ -2054,6 +2062,18 @@ test('at 30 columns each tab is on a line of its own, and below 30 each button',
   // The blocked card's line is cut to the width (issue 2086).
   const at = lines.indexOf('#3850 blocked: review 3 was …')
   expect(lines.slice(at, at + 4), 'the NEEDS YOU line of #3850 at 29 columns').toEqual(['#3850 blocked: review 3 was …', '  [ Retry ]', '  [ Hold ]', '  [ Close ]'])
+})
+
+// Bugs it catches: the width check counted the tab shown as a button, so the two tabs stacked at 36 and 37 columns,
+// where their line (36 columns) fits; and at the 24-column dock the Actions button (24 columns) and its key took 26.
+test('the two tabs share a line at 36 columns, and at 24 a tab\'s key goes under it when it does not fit beside it', async ($, on) => {
+  await openActions($, on)
+  const tabLines = async (w: number) => (await paneLines($, w)).filter(l => l.includes('Actions ·') || l.includes('Board ') || l === '2')
+  expect(await tabLines(36), 'the tab lines on the Board tab at 36 columns').toEqual([' Board  1 [ Actions · 2 need you ] 2'])
+  expect(await tabLines(24), 'the tab lines on the Board tab at 24 columns').toEqual([' Board  1', '[ Actions · 2 need you ]', '2'])
+  await key($, '2')
+  expect(await tabLines(36), 'the tab lines on the Actions tab at 36 columns').toEqual(['[ Board ] 1  Actions · 2 need you  2'])
+  expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns').toEqual(['[ Board ] 1', ' Actions · 2 need you  2'])
 })
 
 // Bug it catches: a button that shares the lead's line below 30 columns (`bakery  paused [ Resume ] p`, 28 columns, at

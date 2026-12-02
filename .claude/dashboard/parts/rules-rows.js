@@ -616,7 +616,7 @@
       [''].concat(others.map((x) => x.id)).forEach((id) => { const o = h('option', null, id || 'Add a model'); o.value = id; add.append(o); });
       add.addEventListener('change', () => {
         if (!add.value) return;
-        const id = add.value, root = one.closest('.rules');
+        const id = add.value, root = add.closest('.rules');  // from the menu: a refresh keeps it, not this draw's seat box (one)
         cur[id] = {}; keep(); draw();
         // The menu is gone when that was the last model to add: the focus goes to the new row's first control.
         pickFocus(root, `pick-add-${k}`, `pick-min-${k}-${id}`, `pick-remove-${k}-${id}`);
