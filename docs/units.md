@@ -333,7 +333,7 @@ A word wider than the pane breaks between whole characters.
   the order that the loop picks them. When the issues it waits for do not fit on one line, they go on to more lines
   under `Requires`, so none is lost. An issue that its `Depends on` line holds ([Issues](commands.md)) is a row too,
   with `a Depends on line not in the form Depends on: #N` under `Requires`. Such a line is a `Depends on:` line that is
-  not a list of issues (`Depends on: #12 13`), or a line that names a `#N` in a near form (`Depends on #12`). A list
+  not a list of issues and not one card ID (`Depends on: #12 13`), or a line that names a `#N` in a near form (`Depends on #12`). A list
   such as `Depends on: #7, #9` is correct and shows no such row. Correct the held line in the issue. In QUEUE, when every issue
   waits on another, the line says `nothing can be picked: waiting for` and the issues they wait on. When a card with no
   GitHub issue can be picked now, it says `no issue can be picked: waiting for` in its place. With nothing ready and

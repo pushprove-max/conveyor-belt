@@ -182,7 +182,7 @@ class OpenIssues(unittest.TestCase):
 
 
 O = {"mode": "", "all": "all", "ctl": {}, "sh": 99, "ow": [], "fu": "follow-up", "prio": ["P0", "P1", "P2"], "area": "area:", "np": [],
-     "guarded": [], "nobenefit": "benefit", "built": "built", "now": NOW}
+     "guarded": [], "nobenefit": "benefit", "built": "built", "now": NOW, "shuts": ["closed by hand", "shut by the owner", "shut by the engine"]}
 
 
 class PickList(unittest.TestCase):
@@ -193,6 +193,36 @@ class PickList(unittest.TestCase):
         xs = [{"number": 1, "title": "a", "body": "Follow-up to #9 (Conveyor card c1)", "labels": fu},
               {"number": 2, "title": "b", "body": "Intro\nFollow-up to #9 (Conveyor card c1)", "labels": fu}]
         self.assertEqual([x["number"] for x in upnext.upnext(xs, [], [], O)], [2])
+
+    def test_card_wait(self):
+        # Bug it catches (#2621), as upnext.jq: an issue whose `Depends on:` line names a card given back by retry (its
+        # picked line among the retried ones) read as done or as a bad line; it waits on that card, with no rule, until a
+        # later card picked with the same entry lands. A card shut by hand is not done; one with no lines waits.
+        a, a2, s = "c20261101T000000-ex-0", "c20261101T000003-ex-0", "c20261101T000004-ex-0"
+        xs = [{"number": 1, "title": "a", "body": f"Depends on: {a}", "labels": []},
+              {"number": 2, "title": "b", "body": f"Depends on: {s}\nDepends on: c20261101T000005-ex-0", "labels": []}]
+        back = [{"card": a, "issue": 0, "step": "picked", "entry": a}]
+        shut = [{"card": s, "issue": 0, "step": "closed", "reason": "shut by the owner"}]
+        got = upnext.upnext(xs, shut, back, O)
+        self.assertEqual([[x["number"], x["waits"], x["rule"]] for x in got],
+                         [[1, [a], None], [2, [s, "c20261101T000005-ex-0"], None]])
+        done = shut + [{"card": a2, "issue": 0, "step": "picked", "entry": a}, {"card": a2, "issue": 0, "step": "landed"}]
+        self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, O)], [[], [s, "c20261101T000005-ex-0"]])
+
+    def test_issue_card_wait(self):
+        # Bug it catches (#2621, review E1 and E2), as t_pwissuecard: a card of a GitHub issue has no entry, so one given
+        # back (x, of #3) stayed a wait after the next card of #3 (y) landed; a split card (s, of #4) read as done by its
+        # closed line while #4's slices were open. Each is done once a later card of its issue is, or its issue closes.
+        x, y, s = "c20261101T000002-ex-3", "c20261101T000005-ex-3", "c20261101T000004-ex-4"
+        xs = [{"number": n, "title": "t", "body": b, "labels": []} for n, b in ((3, ""), (4, ""), (9, f"Depends on: {x}"), (11, f"Depends on: {s}"))]
+        back = [{"card": x, "issue": 3, "step": "picked"}]
+        split = [{"card": s, "issue": 4, "step": "picked"}, {"card": s, "issue": 4, "step": "split", "result": "split"},
+                 {"card": s, "issue": 4, "step": "closed", "reason": "split into #20, #21", "followups": [20, 21]}]
+        waits = lambda iss, cards: [[z["number"], z["waits"]] for z in upnext.upnext(iss, cards, back, O) if z["number"] > 8]
+        self.assertEqual(waits(xs, split), [[9, [x]], [11, [s]]])
+        landed = split + [{"card": y, "issue": 3, "step": "picked"}, {"card": y, "issue": 3, "step": "landed"}]
+        self.assertEqual(waits(xs, landed), [[9, []], [11, [s]]])
+        self.assertEqual(waits([z for z in xs if z["number"] != 4], landed), [[9, []], [11, []]])
 
 
 SCHEMA = {"type": "object", "required": ["a"], "additionalProperties": False, "properties": {

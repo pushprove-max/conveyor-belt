@@ -8,7 +8,7 @@ import os
 
 from ..rowsview import JqError, alt, g, truth
 from . import issues, records
-from .cards import baddeps, deplines, followup, tadone
+from .cards import cardbaddeps, deplines, followup, tadone
 from .facts import readjson
 from .jqv import loads, tostring
 
@@ -61,7 +61,7 @@ def parentbodies(f, r, q):
 
 def parentlines(f, rec, lines, shuts):
     """parentlines() with no open issues given: {"<parent>": its `Depends on:` lines joined, or None when its body
-    cannot be read or has a line that is no list of #N}, asked of GitHub 100 parents a question. The shell's lines
+    cannot be read or has a line that is no list of #N nor one card id}, asked of GitHub 100 parents a question. The shell's lines
     on stderr that say why go nowhere (queuedparents() drops them)."""
     ps, r, qs = parents(rec, lines, shuts), {}, []
     for p in ps:
@@ -73,7 +73,7 @@ def parentlines(f, rec, lines, shuts):
     out = {}
     for p in ps:
         b = r.get(tostring(p))
-        out[tostring(p)] = "\n".join(deplines(b)) if isinstance(b, str) and not baddeps(b) else None
+        out[tostring(p)] = "\n".join(deplines(b)) if isinstance(b, str) and not cardbaddeps(b) else None
     return out
 
 

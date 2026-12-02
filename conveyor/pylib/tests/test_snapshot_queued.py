@@ -35,7 +35,8 @@ PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", 
         "test": {"command": "true"}, "push": {"env": {}}, "models": {}}
 LANDED = "c20261110T010000-ex-0"
 # The parents' bodies GitHub gives (by number); a parent not here GitHub cannot give (null, and gh exits 1).
-BODIES = {"12": "Fix it.\nDepends on: #3\nDepends on: other/x#5", "14": "Depends on: soon", "15": "Depends on: #8", "16": "Depends on: #9"}
+# #12's line of one card id is read with its other lines (#2621, review E4: it read as a bad line, so its follow-up waited for good).
+BODIES = {"12": "Fix it.\nDepends on: #3\nDepends on: other/x#5\nDepends on: c20261110T020000-ex-0", "14": "Depends on: soon", "15": "Depends on: #8", "16": "Depends on: #9"}
 # stub: gh as GitHub would answer the parents' bodies, the owner and the far issues' states: no network in a test.
 GH = r"""#!/bin/sh
 case "$1 $2" in
@@ -179,7 +180,7 @@ class Same(unittest.TestCase):
     def test_fields_as_the_shell(self):
         """Bug caught: with no GitHub folder the Python snapshot gives cf and cp as null (left to this part of the
         port), or reads them otherwise than the shell on the same folder: a parent's lines joined, one GitHub cannot
-        give or with a line that is no list of #N as null, a landed or held follow-up's parent asked, the far states
+        give or with a line that is no list of #N nor one card id as null, a landed or held follow-up's parent asked, the far states
         of the parents' lines and the cards' own (closed, open, one gh cannot read with its error), or the bodies lost
         when gh exits 1 beside an answer."""
         rec = json.dumps({"cards": CARDS})
@@ -192,7 +193,7 @@ class Same(unittest.TestCase):
         self.assertEqual(enc(cf), enc(want["cf"]), "cf: the Python snapshot's is the first, the shell's the second")
         # The fixture reaches the branches it is built for, and the record shows them: without this the comparison
         # above proves little.
-        self.assertEqual(cp, {"12": "Depends on: #3\nDepends on: other/x#5", "13": None, "14": None})
+        self.assertEqual(cp, {"12": "Depends on: #3\nDepends on: other/x#5\nDepends on: c20261110T020000-ex-0", "13": None, "14": None})
         self.assertEqual(cf, {"other/x#5": {"open": False}, "gone/y#9": {"open": True, "error": "GraphQL: Could not resolve to a Repository"},
                               "tools #7": {"open": True}})
         qc = {c["card"]: c for c in r["queue"]["cards"]}

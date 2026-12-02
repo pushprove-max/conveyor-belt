@@ -50,7 +50,7 @@ def followup(x):
 
 
 def tadone(r, shuts):
-    """TADONE (lib/testaction.sh): a landed line, or one closed not by a shut."""
+    """TADONE (lib/paths.sh): a landed line, or one closed not by a shut."""
     return r.get("step") == "landed" or (r.get("step") == "closed" and alt(r.get("reason"), "") not in shuts)
 
 
@@ -175,6 +175,11 @@ def needs(body):
         unique([f"{a}#{int(n)}" if a is not None else f"{b} #{int(n)}" for a, b, n in rs if a is not None or b is not None])
 
 
+def carddeps(body):
+    """carddeps (DEPS): each card id the `Depends on:` lines of body name."""
+    return unique([y for line in deplines(body) for y in CARDID.findall(line)])
+
+
 def baddeps(body):
     """baddeps (DEPS): each `Depends on:` line, or near form of one, that is no list of #N, its leading space cut."""
     out = []
@@ -185,10 +190,15 @@ def baddeps(body):
     return out
 
 
+def cardbaddeps(body):
+    """cardbaddeps (DEPS): baddeps less a line of one card id."""
+    return [y for y in baddeps(body) if not CARDDEP.search(y)]
+
+
 def badrule(body):
     """cardbaddeps | badrule (DEPS): the rule that names the first `Depends on:` line, or near form of one, that is
     no list of #N nor one card id; None for none."""
-    y = next((y for y in baddeps(body) if not CARDDEP.search(y)), None)
+    y = next(iter(cardbaddeps(body)), None)
     return None if y is None else f'the line "{y[:200]}", not a list of issues in the form #N'
 
 
@@ -250,7 +260,7 @@ def tcentry(x, d):
     pu = has and not isinstance(cp[pk], str)
     pw = depwaits(cp[pk] if has and not pu else None, d)
     # ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed.
-    own = [y for line in deplines(x.get("body")) for y in CARDID.findall(line) if alt(next((
+    own = [y for y in carddeps(x.get("body")) if alt(next((
         e.get("card") for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None), y) not in d["ended"]]
     own = [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in own]
     lv = next((i for i, p in enumerate(d["prio"]) if p in each(lb)), len(d["prio"]))  # level($l; $prio), LEVEL in lib/prompts.sh

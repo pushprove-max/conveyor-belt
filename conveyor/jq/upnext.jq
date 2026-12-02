@@ -9,6 +9,25 @@
     # before the close and is read under the lock: no pick between the close and the edits that move the waits
     # (growafter()) takes such an issue, also one filed after the filing read the open issues. Bug: a pick there took it.
     | landed($cards) as $done
+    # The cards a `Depends on: <card id>` line names (carddeps, DEPS) that are done (tadone: TADONE, lib/paths.sh,
+    # as testpick() reads them): a card id is done once it, or a later card picked with the same entry, is. A card that
+    # `retry` gave back has its lines, its picked line too, in the retried lines, and is not done until a card picked
+    # with its entry is. A card split under the rule Split large issues (its split line's result split) closes with
+    # its work not built: it is not done. A card of a GitHub issue N has no entry: it is done once a card of N picked
+    # after it is, or once N is no longer open, as `Depends on: #N` reads N (its split's umbrella closes N when its
+    # slices are done). Bug: an issue that named a card read the line as one not a list of #N, so its wait did not
+    # name the card, and it was not picked once the card landed; a card given back or split read as done.
+    | ([$cards[], $retried[] | select(.step == "split" and .result == "split") | .card | strings] | INDEX(.)) as $splitc
+    | ([$cards[], $retried[] | select(.step == "picked" and (.card | type) == "string" and (.entry | type) == "string") | {key: .card, value: .entry}]
+      | from_entries) as $entryof
+    | ([$cards[], $retried[] | select((.card | type) == "string" and (.issue | type) == "number" and .issue > 0) | {key: .card, value: .issue}]
+      | from_entries) as $issueof
+    | ([$cards[] | select(tadone) | .card | strings | select($splitc[.] == null)]) as $donec
+    | ([$donec[] | ., ($entryof[.] // empty)] | INDEX(.)) as $carddone
+    | ([$donec[] | select($issueof[.] != null) | {k: ($issueof[.] | tostring), t: .[1:16]}] | group_by(.k) | map({key: .[0].k, value: (map(.t) | max)})
+      | from_entries) as $issuedone
+    | def depdone: . as $d | $carddone[$d] != null or $carddone[$entryof[$d] // ""] != null
+        or ($issueof[$d] // null | . != null and ((IN($open[]) | not) or ($issuedone[tostring] // "") > $d[1:16])); .
     | ($cards | map(select(.followups)) + [$cards[], $retried[] | .issue as $p | .replaces // empty | .[] | {issue: .n, followups: [$p]}]) as $fc
     | ($cards | map(select(.step == "landed") | .followups // [] | .[])) as $ready
     # The issues whose card is filing the slices of their split now: its newest line is the start of file (splitcheck(),
@@ -91,7 +110,7 @@
       | select($mode != "retried" or (.number | IN($again[])))
       | select(($l | index($fu) | not) or (.number | IN($ready[])) or (.body // "" | test("^Follow-up to #[0-9]+ \\(Conveyor card ") | not))
       | . + {later: ($l | index($fu) | not), p: level($l; $prio), rank: rank($l; $prio), again: (.number | IN($again[])),
-             waits: waitsof($fc; $open; $done), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
+             waits: (waitsof($fc; $open; $done) + [carddeps[] | select(depdone | not)]), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
     # forced: `control force` lets it past its open dependencies, only while the dependency guard is off.
     # hold: the control record holds it, or someone outside the project opened it (OPENEDBY), or a collaborator while
     # startCollaborator is held, and the owner has not released it (startSeen): held here too, before adopted() saves
@@ -105,8 +124,9 @@
         # depends on (splitwait).
         // splitwait
         # A Depends on: line it cannot read (baddeps, DEPS) would otherwise count as only the #N it holds (none for
-        # `# 2 3`, #2 alone for `#2 3`), and the issue would start before the other issues it names.
-        // (baddeps | badrule)
+        # `# 2 3`, #2 alone for `#2 3`), and the issue would start before the other issues it names. A line of one
+        # card id (cardbaddeps) is read: the issue waits on that card (waits, above).
+        // (cardbaddeps | badrule)
         # Last: the benefit hold (BENEFIT) is the one rule a run limited by --only waits on (pick.sh), so a rule that no
         # approval clears, above, is named first, not hidden behind it.
         // (if benefitwait then $nobenefit else null end))})

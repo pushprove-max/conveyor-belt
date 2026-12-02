@@ -1042,8 +1042,7 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $cp; $shuts; $fu; $rules; $prio):
            | (select(any((.parts // [])[]; .number == $p)) | .number), (select(.number == $p) | .umbrella | numbers))] | unique),
          waitsFor: ([ups($fc; needs)[] | select(($open == null or IN($open[])) and (IN($done[]) | not))]
            + [farneeds[] as $r | select($far[$r].open != false) | $r]
-           + [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
-              | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] + $pw + (if $pu then [.parent] else [] end) | unique),
+           + [carddeps[] | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] + $pw + (if $pu then [.parent] else [] end) | unique),
          rule: (([$l[] | select(IN(($rules.never // [])[]))] | sort | .[0])
            // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end)
            // (cardbaddeps | badrule))}

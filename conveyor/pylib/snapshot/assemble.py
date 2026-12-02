@@ -148,7 +148,7 @@ def pickall(f, c, iss, k):
         o = {"mode": "", "all": "all", "ctl": c, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
              "fu": f.text("labels.followup"), "prio": f.get("labels.priorities"), "area": f.text("labels.areaPrefix"),
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": f.text("labels.built"),
-             "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried)}
+             "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
         cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + healthrun.rec(k.cards)
         return upnext(iss, cs, healthrun.rec(k.retried), o)
     except (PackError, JqError, TypeError, AttributeError, OSError):

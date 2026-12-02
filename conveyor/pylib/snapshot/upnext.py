@@ -6,7 +6,7 @@ import re
 import time
 
 from .benefitwait import benefitwait
-from .cards import badrule, landed, needs, ups
+from .cards import badrule, carddeps, landed, needs, tadone, ups
 from .jqv import capture, isnum, jcmp, sort_by, unique
 
 SLICE = r"^\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\. Conveyor card (?<c>[^ ]+) split #)?"
@@ -84,12 +84,26 @@ def ownlines(body):
 class Ctx:
     """What upnext.jq works out once of the card lines."""
 
-    def __init__(self, cards, retried, issues):
+    def __init__(self, cards, retried, issues, shuts):
         both = cards + retried
         self.takenk = {str(x.get("issue")) for x in cards}
         self.open = [x.get("number") for x in issues]
         self.g = graph(cards, issues)
         self.done = landed(cards)
+        # $splitc, $entryof, $issueof, $carddone and $issuedone: the cards split, the entry each picked card was picked
+        # with, the issue (over 0) of each card, the cards done (TADONE, not split) with their entries, and the newest
+        # done card's time of each issue.
+        splitc = {x["card"] for x in both if x.get("step") == "split" and x.get("result") == "split" and isinstance(x.get("card"), str)}
+        self.entryof = {x["card"]: x["entry"] for x in both
+                        if x.get("step") == "picked" and isinstance(x.get("card"), str) and isinstance(x.get("entry"), str)}
+        self.issueof = {x["card"]: x["issue"] for x in both if isinstance(x.get("card"), str) and isnum(x.get("issue")) and x["issue"] > 0}
+        donec = [x["card"] for x in cards if tadone(x, shuts) and isinstance(x.get("card"), str) and x["card"] not in splitc]
+        self.carddone = {y for c in donec for y in (c, self.entryof.get(c)) if y is not None}
+        self.issuedone = {}
+        for c in donec:
+            if c in self.issueof:
+                k = str(self.issueof[c])
+                self.issuedone[k] = max(self.issuedone.get(k, ""), c[1:16])
         self.fc = [x for x in cards if x.get("followups")] + [
             {"issue": r.get("n"), "followups": [x.get("issue")]} for x in both if x.get("replaces") for r in x["replaces"]]
         self.ready = [y for x in cards if x.get("step") == "landed" for y in (x.get("followups") or [])]
@@ -113,6 +127,12 @@ class Ctx:
                         self.kept[c] = self.kept.get(c, []) + fl
             if isinstance(s.get("resumed"), str) and isinstance(s.get("filed"), list) and isinstance(s.get("slices"), list):
                 self.slices(x, s)
+
+    def depdone(self, d):
+        """depdone (upnext.jq): card id d is done, as the card or a later card of the same entry or issue, or its issue closed."""
+        n = self.issueof.get(d)
+        return d in self.carddone or self.entryof.get(d) in self.carddone \
+            or (n is not None and (n not in self.open or self.issuedone.get(str(n), "") > d[1:16]))
 
     def slices(self, x, s):
         fl = s["filed"]
@@ -151,7 +171,8 @@ def entry(x, k, o):
     ctl = o["ctl"]
     rules = ctl.get("rules") if isinstance(ctl.get("rules"), dict) else {}
     return {**x, "later": o["fu"] not in ls, "p": level(ls, o["prio"]), "rank": rank(ls, o["prio"]), "again": x.get("number") in o["again"],
-            "waits": waitsof(x, k.fc, k.open, k.done), "before": rules.get("visible") is not False and before(x, o["area"], o["np"]),
+            "waits": waitsof(x, k.fc, k.open, k.done) + [d for d in carddeps(x.get("body")) if not k.depdone(d)],
+            "before": rules.get("visible") is not False and before(x, o["area"], o["np"]),
             "stuck": o["all"] != "" and any(y in o["cyc"] for y in reach(k.g, x.get("number")))}
 
 
@@ -173,8 +194,9 @@ def rule(x, k, o):
 
 def upnext(issues, cards, retried, o):
     """The pick list of the open issues. cards: the card lines (landed list, ended list and records, as health reads
-    them), retried the retried ones; o: {mode, all, ctl, sh, ow, fu, prio, area, np, guarded, nobenefit, built, now}."""
-    k = Ctx(cards, retried, issues)
+    them), retried the retried ones; o: {mode, all, ctl, sh, ow, fu, prio, area, np, guarded, nobenefit, built, now,
+    shuts}."""
+    k = Ctx(cards, retried, issues, o["shuts"])
     ctl = o["ctl"] if isinstance(o["ctl"], dict) else {}
     o = {**o, "ctl": ctl, "again": unique([x.get("issue") for x in retried]),
          "cyc": [y for c in cyclesof(k.g) for y in c] if o["all"] != "" else [],

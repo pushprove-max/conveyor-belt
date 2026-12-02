@@ -37,7 +37,7 @@ sdclose() {
 }
 
 # Bug it catches (#1920): an umbrella whose slices were each done on main stays open until the owner closes it by
-# hand (TADONE, lib/testaction.sh, no longer reading a closed ALREADY-DONE line or partdone()'s landed line with no
+# hand (TADONE, lib/paths.sh, no longer reading a closed ALREADY-DONE line or partdone()'s landed line with no
 # commit as done), or one closes while a slice is still blocked. B ended ALREADY-DONE (a closed line whose reason is
 # no shut). With C blocked, #7 stays open; once `shut C --done` writes C its landed line, the next turn closes #7 with
 # the comment that each Done-when item is built (no slice named as shut) and releases it from held.

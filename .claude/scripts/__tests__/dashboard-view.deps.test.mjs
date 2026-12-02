@@ -40,6 +40,18 @@ test('Queue forecast: "waiting on another card" opens the list of each waiting c
   assert.deepEqual(waitRows(w), [], 'a second click closes it');
 });
 
+// Bug (#2621, review E5): an issue whose Depends on: line names a card had that card's id said as "(another
+// repository)" in the waiting list; it is said as a card, and another repository's issue still as one.
+test('Queue forecast: an issue waiting on a card names it as a card, not as another repository', async () => {
+  const d = waiting(), c = 'c20261202T123937-main-0';
+  d.panels.rules.data.waits[0].waitsFor = [20, c, 'other/repo#600'];
+  const w = boot();
+  deliver(w, d);
+  act(produced(w), 'waits-open').click();
+  await settle();
+  assert.match(waitRows(w)[0][1], new RegExp(`waits on #20 \\(queued\\), card ${c}, other/repo#600 \\(another repository\\)`));
+});
+
 // Bug: a waiting card also held by you, or also skipped by a rule, was left out of the waiting list, so what it waits
 // on and where each is could not be seen; Build anyway is not offered on one, as something else still keeps it.
 test('Queue forecast: the waiting list shows a waiting card also held or skipped, with what else keeps it', async () => {

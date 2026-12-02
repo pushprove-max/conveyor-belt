@@ -578,6 +578,12 @@ PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVF
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh
 ENGSHUT='shut by the engine'
+# A card record line (a jq filter, with $shut, $own and $eng the SHUT, OWNSHUT and ENGSHUT reasons) that ends a card whose work is on main: it
+# landed, or it ended closed because main already did what it asks (closed(), lib/followups.sh: ALREADY-DONE), as umbrellas() reads
+# an issue's slice. A card shut by hand is not one. A card or an issue that depends on it by its id, or an umbrella it is a part of,
+# goes on from there (testpick(), upnext(), umbrellas()). Here, as every command loads this file: `pick --dry` loads no lib/testaction.sh.
+# shellcheck disable=SC2034 # read by lib/testaction.sh, lib/pick.sh, lib/partwait.sh, lib/slices.sh, lib/dwgone.sh and lib/lane.sh
+TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut, $own, $eng) | not)))'
 # The follow-up depth cap (fudepth(), lib/followups.sh), MAX_DEPTH, the depth past which no follow-up is filed: the
 # rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
 # `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets

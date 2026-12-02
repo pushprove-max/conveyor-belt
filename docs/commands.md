@@ -49,10 +49,13 @@
 - A `Depends on: #N` line in an issue's body (several numbers, comma separated) makes the issue wait while #N is open,
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits
-  on still holds it. `owner/repo#N` names an issue of another repository
+  on still holds it. A line `Depends on: <card id>`, with one card ID and nothing more, makes the issue wait until
+  that card lands or is already done on main. When `retry` gives that card back, the issue waits for the next card of
+  the same work to land. When that card is split, the issue waits until the split issue closes. A card of an issue
+  also stops holding it when that issue closes. `owner/repo#N` names an issue of another repository
   (`gh issue view --repo`). `repo #N` (a repository name, such as `conveyor-belt` or `3d-tools`, a space, then `#N`) names an issue of another repository of the same
   owner. A repository that gh cannot read counts as open, and Needs you names the issue. The line must start with
-  `Depends on:` exactly. A `Depends on:` line that is not a list of `#N`, and a line that names a `#N` and starts with
+  `Depends on:` exactly. A `Depends on:` line that is not a list of `#N` and not one card ID, and a line that names a `#N` and starts with
   the words `depends on` in any other form, hold the issue until you edit that line on GitHub. Such a line can use a
   different case, more than one space between the words, no colon or a space before the colon, or start with a `-`,
   `*` or `+` list mark or with bold (`Depends on #N`, `Depends  on: #N`, `Depends on : #N`, `- Depends on: #N`,

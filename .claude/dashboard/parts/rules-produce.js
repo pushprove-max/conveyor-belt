@@ -162,11 +162,14 @@
     const h = S.ctx.h, ul = h('ul', 'rules-waits'), c = ctl(), anyway = depKnown() && c.depGuard === false;
     ul.id = 'rules-waits';
     ul.setAttribute('aria-label', 'Waiting on another card');
+    // What a card or an issue waits on: an issue of this project and where it is, an issue of another repository
+    // (owner/repo#N, repo #N), or a card, by its id (an issue's `Depends on: <card id>` line names one too).
+    const dep = (n) => (typeof n !== 'number' ? (n.includes('#') ? `${n} (another repository)` : `card ${n}`) : `#${n} (${where(n)})`);
     w.forEach(({ x, also }) => {
       const li = h('li', 'rules-wait');
       li.dataset.issue = String(x.issue);
       li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'),
-        h('span', 'board-from', `waits on ${list(x.waitsFor).map((n) => (typeof n === 'string' ? `${n} (another repository)` : `#${n} (${where(n)})`)).join(', ')}`));
+        h('span', 'board-from', `waits on ${list(x.waitsFor).map(dep).join(', ')}`));
       if (also) li.append(h('span', 'board-from', also));
       else if (anyway) li.append(force(x));
       depControls(li, x);
@@ -175,9 +178,8 @@
     // A card with no GitHub issue waits on issues, or on a card that has none, which it names by its id. A review
     // follow-up whose parent's Depends on: lines cannot be read waits on those lines (fromParent.unread), not on the
     // parent, which can be closed.
-    const on = (x) => (n) => (typeof n !== 'number' ? (n.includes('#') ? `${n} (another repository)` : `card ${n}`)
-      : x.fromParent && x.fromParent.unread === true && x.fromParent.parent === n ? `the Depends on: lines of #${n}, which Conveyor cannot read`
-        : `#${n} (${where(n)})`);
+    const on = (x) => (n) => (x.fromParent && x.fromParent.unread === true && x.fromParent.parent === n
+      ? `the Depends on: lines of #${n}, which Conveyor cannot read` : dep(n));
     ul.append(...folded('waiting', waitingCards(), (x) => cardRow('rules-wait', x,
       h('span', 'board-from', `waits on ${x.waitsFor.map(on(x)).join(', ')}`),
       ...(x.held ? [h('span', 'board-from', 'also held')] : []),
