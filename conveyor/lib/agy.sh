@@ -116,7 +116,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
   sec=$SECONDS
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
-  watch $! "$1.events" "$1.live" review "$4" antigravity "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  watch $! "$1.events" "$1.live" review "$4" antigravity "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"; agyidkeep "$1" "$1.events" # its conversation, which tidy() cleans (lib/claudelast.sh)
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \
@@ -151,6 +151,9 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
   p=$2$SERENA_SAY$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  # A card's judge call (review, fix or build) keeps its conversation for tidy() to clean; a replay's or sort's
+  # folder is no card worktree, and tidy() never runs on it.
+  [[ ${CALLSTEP:-review} != @(review|fix|build) ]] || agyidkeep "$1" "$1.judge.events"
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
   [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
     && jq -Rrn '[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects

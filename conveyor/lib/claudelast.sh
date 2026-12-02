@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The card's last Claude, OpenCode or Codex session, so that a fix session (a review fix, seat fix, or a test fix, seat
 # testFix) resumes it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh
-# does for claudepurge() and ocpurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
+# does for claudepurge(), ocpurge() and agypurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
 # SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread()), agent (claude, opencode or codex),
 # end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens; for OpenCode its
 # last step_finish's; a Codex session's input tokens of its last request, from the last token_count event of the session
@@ -90,12 +90,35 @@ resumeid() { # <output file> <agent>
 }
 # The session a Claude, OpenCode or Codex build try in <worktree> cut off resumes: resumeid() on its output.
 buildresume() { resumeid "$1.out" "$2"; } # <worktree> <agent>
-# Adds the session id an OpenCode try's output names (OCSESSID) to <worktree>.ocids, one id a line and each once, for
-# ocpurge(). Never fails.
-ocidkeep() { # <worktree>
+# Adds the id the jq <filter> reads from <output> to <ids file>, one id a line and each once. Never fails.
+idkeep() { # <ids file> <filter> <output>
   local id
-  id=$(jq -rRn "$OCSESSID" "$1.out" 2>/dev/null) && [ -n "$id" ] || return 0
-  grep -qxF -- "$id" "$1.ocids" 2>/dev/null || printf '%s\n' "$id" >> "$1.ocids" 2>/dev/null || :
+  id=$(jq -rRn "$2" "$3" 2>/dev/null) && [ -n "$id" ] || return 0
+  grep -qxF -- "$id" "$1" 2>/dev/null || printf '%s\n' "$id" >> "$1" 2>/dev/null || :
+}
+# Adds the session id an OpenCode try's output names (OCSESSID) to <worktree>.ocids, for ocpurge(). Never fails.
+ocidkeep() { idkeep "$1.ocids" "$OCSESSID" "$1.out"; } # <worktree>
+# AGYCONVID: the first conversation id of OCIDRE's form an agy run's events name (the conversation_id of its init,
+# step_update or result event).
+AGYCONVID='first(inputs | fromjson? | objects | (.conversation_id, .step_update.conversation_id?, .result.conversation_id?) | strings | select(test("'"$OCIDRE"'")))'
+# Adds the conversation id (AGYCONVID) of a card's agy run, its events in <output>, to <worktree>.agyids, for
+# agypurge(): the build, fix or rebase (session1(), lib/session.sh), the review and a card's judge call (lib/agy.sh).
+# Never fails.
+agyidkeep() { idkeep "$1.agyids" "$AGYCONVID" "$2"; } # <worktree> <output>
+# Cleans the card's agy conversations that <worktree>.agyids names (agyidkeep()), as ocpurge() deletes its OpenCode
+# sessions: agy keeps each headless run's conversation on the host. `agy conversations clean <id>` for each line of
+# OCIDRE's form (any other is skipped), with no input and under 30 seconds each; one that fails is left. The ids
+# <worktree>.out, .events and .judge.events name are added first: a build, review or judge call the loop stopped ended
+# before it could keep its id (block() keeps the .out's before it moves it). The file is then removed. Never fails: the
+# card lands all the same.
+agypurge() { # <worktree>
+  local id f
+  for f in "$1".{out,events,judge.events}; do agyidkeep "$1" "$f"; done
+  [ -s "$1.agyids" ] && command -v agy >/dev/null && while IFS= read -r id; do
+    [[ $id =~ $OCIDRE ]] || continue
+    ( cd "$1" 2>/dev/null; exec timeout --kill-after=5 30 agy conversations clean "$id" </dev/null >/dev/null 2>&1 ) || :
+  done < "$1.agyids"
+  rm -f "$1.agyids"; return 0
 }
 # Deletes the card's OpenCode sessions that <worktree>.ocids names (ocidkeep()), as claudepurge() removes its Claude
 # transcripts, so that they do not pile up on the host: `opencode session delete <id>` for each line of OCIDRE's form

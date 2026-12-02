@@ -484,6 +484,8 @@ seconds ago or less, with a context under 120,000 tokens. Otherwise the fix star
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
 account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the
 card's OpenCode build, fix and rebase sessions (`opencode session delete <id>`). A session that OpenCode cannot delete stays.
+It also cleans the card's `agy` conversations: those of its build, fix and rebase sessions, its review and its
+judge calls (`agy conversations clean <id>`). A conversation that `agy` cannot clean stays, and the card still lands.
 
 ## OpenCode builder
 

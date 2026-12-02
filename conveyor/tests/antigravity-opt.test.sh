@@ -10,7 +10,8 @@
 # The review's agy judge (agyjudge()) answers in schema/judge.schema.json, read into the lines judged() reads.
 # watch() (lib/session.sh) reads an agy session's events into its live record and ends it when it stalls (STUCK).
 # stopped() records what a stopped agy build or review used; an agy error result is an API error apitries() tries
-# again (APIERROR) and the words nostart() names (NOSTARTSAID).
+# again (APIERROR) and the words nostart() names (NOSTARTSAID). A card's agy conversation ids are kept in
+# <worktree>.agyids (agyidkeep(), lib/claudelast.sh), and tidy() cleans them (agypurge()).
 # While a seat runs on antigravity, doctor warns about agy's global MCP servers, hooks and plugins (agyglobal()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -20,6 +21,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -422,16 +424,6 @@ SH
     || fail "watch() of two agy steps that ended with usage, then a run_command (npm test) that began: the live record is not 2 turns, that command and the two steps' usage: $REC"
 }
 
-# A card stopped by `control stop` in an agy session: the stopped line's model and usage, read from <worktree><file>
-# (the events on stdin) as stopped() (lib/session.sh) reads them, the step <of> and the live file naming gem-1.
-agystopcase() { # <of: build, review or test> <file: .out or .events>
-  local w=$T/$CASE/cards/c1-7
-  setup '[]'; mkdir -p "$w"; cat > "$w$2"; echo '{"model":"gem-1"}' > "$w.live"
-  jq -cn --arg of "$1" '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: $of}' >> "$ST/cards.jsonl"
-  fx_in 'stopped c1-7 7'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
-  LINE=$(st "select(.step == \"$1\")" | jq -c '[.result, .model, .tokens.claude, .usage, has("unread")]')
-}
-
 # Bug: an agy build stopped before its result was read as a Claude session's output (SESSIONREAD), which agy's events
 # are not, so its line had no usage and the Board could not price what it used. Its usage is the sum of the usage
 # of its steps that ended (a step still running is not counted, as watch() counts it).
@@ -469,11 +461,6 @@ JSON
   [ -z "$LINE" ] || fail "a card stopped in its Test step after an agy build ended (its .out a SUCCESS result, 100 in, 5 out): stopped() wrote a test line with the build's usage: $LINE"
 }
 
-# AGYREAD (lib/agy.sh) on the agy events given on stdin: [tokens, usage, cache hit, unread, ok].
-agyreadof() {
-  local AGYREAD; HERE=$SRC eval "$(grep '^AGYREAD=' "$SRC/lib/agy.sh")"
-  jq -cRn --arg m gem-1 --arg e '' --argjson s 1 "$AGYREAD" | jq -c '[.tokens.claude, .usage, .stats.cacheHit, .unread, .ok]'
-}
 # Bug guarded: input_tokens that holds the cache reads (here all of it) is still taken as input less the reads.
 t_agyreadinclusive() {
   local ev='{"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"input_tokens":600,"output_tokens":80,"cache_read_tokens":600}}}' out; out=$(agyreadof <<<"$ev")
@@ -497,25 +484,35 @@ t_agyreadsteps() {
   out=$(agyreadof </dev/null); [ "$out" = '[null,null,null,"the agy output holds no event",false]' ] || fail "AGYREAD of no events: not unread: $out"
 }
 
-# Card c7's build session on agy (gem-1), as the build step starts it (session(), through apitries()): what it prints,
-# then its exit, in run.out. The stub agy lists gem-1 for `agy models`; each try records its arguments in $STUB/calls, then ends with exit 1 on the
-# first result left in $STUB/agy-errors (as its last event), else adds a line to a.txt and ends with a SUCCESS result.
-agysession() { # <the result of each failed try, in order>
-  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
-  jq -c '.model = {cli: "antigravity", model: "gem-1"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
-  printf '%s\n' "$@" > "$STUB/agy-errors"
-  # stub: agy is not installed where the tests run, and a real one would call Google's API
-  cat > "$STUB/agy" <<'SH'
-#!/usr/bin/env bash
-[ "$1" != models ] || { echo 'gem-1                Gem 1'; exit 0; }
-cat > /dev/null; echo "$*" >> "$STUB/calls"; echo '{"event":"init","init":{"model":"gem-1"}}'
-e=$(head -n 1 "$STUB/agy-errors"); tail -n +2 "$STUB/agy-errors" > "$STUB/agy-errors.new"; mv "$STUB/agy-errors.new" "$STUB/agy-errors"
-[ -z "$e" ] || { echo "$e"; exit 1; }
-echo two >> a.txt
-echo '{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":30,"output_tokens":4}}}'
-SH
-  chmod +x "$STUB/agy"; : > "$STUB/calls"
-  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'
+# Bugs: a card's agy runs left their conversations on the host, as no id was kept for tidy() to clean. Each build try
+# (cv-1, its 429 tried again as cv-2), the review (cv-3) and the review's judge (cv-4) are in <worktree>.agyids, once
+# each though cv-2 is kept again; a replay judge's (cv-5), whose folder is no card worktree, is not.
+t_agyidskeep() {
+  command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
+  agysession '{"event":"result","result":{"status":"ERROR","error":{"code":429,"message":"Resource has been exhausted"}}}'
+  fx_in 'antigravityreview "$FXWT" brief instructions gem-1 "" >/dev/null; sec=$SECONDS agyjudge "$FXWT" i f gem-1 ""
+    sec=$SECONDS CALLSTEP=replay agyjudge "$FXWT" i f gem-1 ""; agyidkeep "$FXWT" "$FXWT.out"; cat "$FXWT.agyids"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf 'cv-%s\n' 1 2 3 4)" ] && [ "$(wc -l < "$STUB/calls")" = 5 ] \
+    || fail "an agy build (a 429 try, then one more), review, review judge and replay judge: <worktree>.agyids not cv-1 to cv-4 once each: $(cat "$T/$CASE/run.out"); calls: $(cat "$STUB/calls")"
+}
+# Bugs: tidy() left the card's agy conversations on the host and <worktree>.agyids behind, or a clean that failed (cv-1)
+# stopped it, so the card's worktree stayed. A line not of an id's form never reaches agy. The ids named only by the
+# output of a run the loop stopped before it kept its id are cleaned too, each from its own file: a build's .out
+# (cv-3), a review's .events (cv-4) and a judge call's .judge.events (cv-5).
+t_agyidsclean() {
+  agycleanfx; printf '%s\n' cv-1 'x;rm -rf .' '' cv-2 > "$FXWT.agyids"
+  for f in 3:out 4:events 5:judge.events; do echo "{\"event\":\"init\",\"conversation_id\":\"cv-${f%%:*}\"}" > "$FXWT.${f#*:}"; done
+  fx_in 'tidy "$FXWT"; echo "rc=$?"'
+  [ "$(cat "$STUB/agy-clean")" = "$(printf 'conversations clean cv-%s\n' 1 2 3 4 5)" ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] && [ ! -e "$FXWT.agyids" ] && [ ! -e "$FXWT" ] \
+    || fail "tidy() given <worktree>.agyids cv-1 (its clean fails), a bad line, an empty one, cv-2, and .out, .events and .judge.events naming cv-3, cv-4 and cv-5: not each id cleaned once, the file and worktree removed and exit 0: $(cat "$STUB/agy-clean" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+# Bug: a card shut (block()) during an agy build, before session1() kept its id, left that conversation on the host:
+# block() moves <worktree>.out to the kept folder before it calls tidy(), so agypurge() never read it.
+t_agyidsblock() {
+  agycleanfx; echo '{"event":"init","conversation_id":"cv-6"}' > "$FXWT.out"
+  fx_in 'block c7 7 "$FXWT" "build: the card was shut"'
+  [ "$(cat "$STUB/agy-clean" 2>&1)" = 'conversations clean cv-6' ] && [ ! -e "$FXWT" ] \
+    || fail "block() of a card whose agy build's .out names cv-6, no .agyids: cv-6 not cleaned, or the worktree left (exit $RC): $(cat "$STUB/agy-clean" 2>&1) $(tail -n 5 "$T/$CASE/run.out")"
 }
 
 # Bugs: an agy session that agy ended with an error result ({event: "result", result: {status: "ERROR", error}})
