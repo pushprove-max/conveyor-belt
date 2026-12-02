@@ -397,3 +397,49 @@ t_ghwrite() {
     printf '%s\n' "$x" > "$f"; [ -z "$(flagged "$f")" ] || fail "the guard flags a read: $x"
   done
 }
+
+# Bug (#2591): a card's Done-when line quoted an address the privacy check flags; the landing pull request's text,
+# made again from the card records at each push, then held it, gh_write posted nothing, and every push stopped at the
+# pull request edit. The flagged line is left out of the posted text (prtext(), lib/push.sh); the record keeps it whole.
+# D2: a body with no hit (an address at example.com, which the check passes over) is posted unchanged, line for line.
+t_privprleft() {
+  local sha body out want
+  setup "[$(issue 1 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr" | .privacy.mode = "public"'
+  la_land 1
+  la_rec eval "l=\$(line c1 1 build ok '{\"doneWhen\":{\"items\":2,\"met\":2,\"failed\":[]},\"doneLines\":[\"D1 met: mail to x${AT}example.com\",\"D2 met: f1.txt holds 1\"]}') && locked append \"\$l\"" \
+    || fail "card 1's clean build line could not be written"
+  la_eng push c1 1 || fail "the first push failed: $(tail -n 2 "$ST/cards.jsonl")"
+  want=$(printf '%s\n' 'Conveyor lands these cards on main through this pull request, in the order they landed. Merging it closes their issues.' '' \
+    '## #1 T1' '' 'Closes #1' '- Card: `c1`' '- Done when: 2 of 2 met' "  - D1 met: mail to x${AT}example.com" '  - D2 met: f1.txt holds 1' \
+    '- Fix rounds: 0' '- Tests: passed, 2 passed, 0 failed' '  - `t/a.test.sh`: one, two' '  - `t/c.test.sh`: three')
+  body=$(jq -r .body "$STUB/pr.7")
+  [ "$body" = "$want" ] || fail "the body with no hit was not posted unchanged: $body"
+  la_rec eval "l=\$(line c1 1 build ok '{\"doneWhen\":{\"items\":2,\"met\":2,\"failed\":[]},\"doneLines\":[\"D1 met: passes over a${AT}github.com\",\"D2 met: f1.txt holds 1\"]}') && locked append \"\$l\"" \
+    || fail "card 1's build line could not be written"
+  sha=$(jq -r 'select(.card == "c1" and .step == "landed") | .sha' "$ST/cards.jsonl")
+  out=$(la_eng landpr "c1 1 $sha" 2>&1) || fail "the pull request edit failed with a flagged Done-when line: $out"
+  grep -q '^pr edit 7 ' "$STUB/pr-calls" || fail "gh pr edit was not called: $(cat "$STUB/pr-calls")"
+  body=$(jq -r .body "$STUB/pr.7")
+  ! grep -qF "github.com" <<<"$body" || fail "the posted body holds the flagged address: $body"
+  grep -qxF '  - (left out: the privacy check flags this line)' <<<"$body" && grep -qxF '  - D2 met: f1.txt holds 1' <<<"$body" \
+    || fail "the body does not hold the left-out line in place of D1 and D2 as written: $body"
+  grep -qF "a${AT}github.com" "$ST/cards.jsonl" || fail "the card record lost its whole Done-when line"
+}
+
+# Bug (#2591): the filter of the landing pull request's text (prtext()) changed the title or the fixed line, or did
+# not read a hit as gh_write does (an address written with a JSON escape for its at sign, which GitHub decodes); a
+# flagged card title must keep its issue number with "(no title)"; a private pack's text is posted whole.
+t_privprtext() {
+  local got want hit esc
+  setup "[$(issue 1 2026-01-01)]"; tune '.privacy.mode = "public"'
+  # The escape is made here, so this file holds no backslash escape of an address.
+  esc=$(jq -rn '[92] | implode')u0040
+  hit=$(printf '%s\n' "Conveyor: 1 card landed on main a${AT}github.com" 'Conveyor lands these cards on main.' '' "## #3 mail b${AT}github.com" \
+    "  - D1 met: c${esc}github.com" '  - `t/a.test.sh`: one')
+  [[ $hit != *"c${AT}"* ]] || fail "the escaped address holds a plain at sign: $hit"
+  want=$(printf '%s\n' "Conveyor: 1 card landed on main a${AT}github.com" 'Conveyor lands these cards on main.' '' '## #3 (no title)' \
+    '  - (left out: the privacy check flags this line)' '  - `t/a.test.sh`: one')
+  got=$(la_eng prtext "$hit" 2>&1) && [ "$got" = "$want" ] || fail "the flagged lines were not left out as asked: $got"
+  tune '.privacy.mode = "private"'
+  got=$(la_eng prtext "$hit" 2>&1) && [ "$got" = "$hit" ] || fail "a private pack's text was changed: $got"
+}

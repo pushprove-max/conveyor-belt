@@ -507,6 +507,8 @@ UNESCAPE='def hex: ascii_downcase | explode | reduce .[] as $d (0; . * 16 + (if 
     if .b then .b | hex | ch elif .p then (.p | hex) as $p | .q | hex | 65536 + ($p - 55296) * 1024 + . - 56320 | ch
     elif .h then .h | hex | ch else .c as $c | {n: "\n", t: "\t", r: "\r", b: "\b", f: "\f"}[$c] // $c end);
   def go: dec as $d | if $d == . then empty else $d, ($d | go) end; go'
+# jq's row: a text as the check reads it, on one line: it, then each decoding (UNESCAPE); privwords(), prtext().
+PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");'
 # Every GitHub write the engine and the Board make (`gh-write`) goes through here (plan section 8, P5): a test fails on
 # a gh write anywhere else. The state and cards folders are written as <state> and <cards>, and kept work as
 # <state>/kept, never as absolute paths. The text (every argument, and every file gh would read: --body-file, -F,
@@ -612,6 +614,12 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
   [ -z "$hits" ] || echo "conveyor: privacy warning (the pack's privacy.mode is private, so it was posted): gh ${args[*]:0:3}: $hits" >&"$LOGFD"
   if [ -n "$GHGATEFD" ]; then timeout 60 gh "${args[@]}" {GHGATEFD}>&-; rc=$?; exec {GHGATEFD}>&-; else timeout 60 gh "${args[@]}"; rc=$?; fi; rm -f "$h" "$h".body.*; return $rc
 }
+# <file> [<terms file>]: each "<line> <name>" the check finds in the file (privwords(), prtext()); fails if not made.
+privhit() {
+  local hits; hits=$("$HERE/privacy/check.sh" ${2:+--terms "$2"} "$1"); [ $? -le 1 ] || return 1
+  jq -rn --arg h "$hits" --arg t "$1:" '$h | split("\n")[] | select(startswith($t)) | ltrimstr($t)
+    | capture("^(?<l>[0-9]+): (?<n>[^(]*[^ (])") | "\(.l) \(.n)"'
+}
 # <text>: each word of the text (a run of characters that are not spaces) the privacy check flags, once, as
 # "<the hit's name>\t<word>"; the check reads the text as gh_write does: the <cards> and <state> folders so named, each
 # word with its string escapes decoded as well, the host's terms file. Fails when the check could not be made, as when
@@ -620,14 +628,8 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
 # between them as the text has them. A second argument (any text) lets it run without a terms file it cannot read: the
 # built-in patterns only (privown()).
 privwords() {
-  local a t hits terms w l rc
-  local row='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");'
-  # privhit: each "<line> <name>" the check finds in $t (a line per piece, row() of it). Fails when it could not be made.
-  privhit() {
-    hits=$("$HERE/privacy/check.sh" ${terms:+--terms "$terms"} "$t"); [ $? -le 1 ] || return 1
-    jq -rn --arg h "$hits" --arg t "$t:" '$h | split("\n")[] | select(startswith($t)) | ltrimstr($t)
-      | capture("^(?<l>[0-9]+): (?<n>[^(]*[^ (])") | "\(.l) \(.n)"'
-  }
+  local a t terms w l rc
+  local row=$PRIVROW
   a=${1//"$CARDS"/<cards>}; a=${a//"${STATE%/*}"/<state>}
   # A terms file the host file names that cannot be read: its terms are unknown, so the check cannot be made (as
   # gh_write holds a public write). Bug: the check ran with no terms, and a public rollout's commit carried a term.
@@ -637,7 +639,7 @@ privwords() {
   [ -n "$terms" ] || [ -n "${2:-}" ] || ! termsnamed || { echo "conveyor: privacy: the host file's terms file cannot be read" >&2; return 1; }
   t=$(mktemp) || return 1
   # One line per word: the word, then each decoding of it (line breaks made spaces). jq reads the text from a file (bug: a big diff passed one argument over Linux's 128 KiB limit).
-  jq -rn --rawfile a <(printf '%s' "$a") "$row"' $a | [scan("\\S+")] | unique[] | row' > "$t" && l=$(privhit) \
+  jq -rn --rawfile a <(printf '%s' "$a") "$row"' $a | [scan("\\S+")] | unique[] | row' > "$t" && l=$(privhit "$t" "$terms") \
     && w=$(jq -rn --rawfile a <(printf '%s' "$a") --arg l "$l" '[$a | scan("\\S+")] | unique as $w
       | [$l | split("\n")[] | select(. != "") | capture("^(?<l>[0-9]+) (?<n>.*)") | {w: $w[(.l | tonumber) - 1], n}]
       | unique_by(.w)[] | "\(.n)\t\(.w)"') || { rm -f "$t"; return 1; }
@@ -646,14 +648,14 @@ privwords() {
     | [$a | split("\n") | to_entries[] | .key as $k | .value | [scan("\\s+|\\S+")] | . as $tok
       | [range(length) | select($tok[.] | test("^\\S"))] as $p | {k: $k, tok: $tok, p: $p,
         masked: ([$tok[] | if $s[.] then "_" else . end] | join(""))}]'
-  jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" "$row$wins"'[] | .masked | row' > "$t" && l=$(privhit) || { rm -f "$t"; return 1; }
+  jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" "$row$wins"'[] | .masked | row' > "$t" && l=$(privhit "$t" "$terms") || { rm -f "$t"; return 1; }
   if [ -n "$l" ]; then
     # Every run of two or more words of those lines that holds no word found, each checked as a piece.
     local runs="$wins"' | ($l | split("\n") | map(select(. != "") | split(" ")[0] | tonumber - 1)) as $hl
       | [.[] | select(IN(.k; $hl[])) | . as $x | range($x.p | length) as $i | range($i + 1; $x.p | length) as $j
         | select(all($x.p[$i:$j + 1][]; $s[$x.tok[.]] | not))
         | {k: $x.k, i: $i, j: $j, r: ($x.tok[$x.p[$i]:$x.p[$j] + 1] | join(""))}]'
-    jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" "$row$runs"'[] | .r | row' > "$t" && rc=$(privhit) \
+    jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" "$row$runs"'[] | .r | row' > "$t" && rc=$(privhit "$t" "$terms") \
       && w+=$'\n'$(jq -rn --rawfile a <(printf '%s' "$a") --arg w "$w" --arg l "$l" --arg rc "$rc" "$runs"' as $r
         | [$rc | split("\n")[] | select(. != "") | capture("^(?<l>[0-9]+) (?<n>.*)") | $r[(.l | tonumber) - 1] + {n}]
         | unique_by(.k, .i, .j) | . as $h
