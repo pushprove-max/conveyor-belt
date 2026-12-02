@@ -130,14 +130,14 @@
 // testActions ({limit, actions, allowed:
 // the pack's models by CLI, offered after a CLI's own}), control (the control record: its tests, the Tests model),
 // clis (the host's CLIs, {models: null when it lists none, efforts} each), flaky ([{case, count, issue, files, off}]), testMap
-// (conveyor/lib/testmap.sh mapboard(): state, as the map page shows it, with made, seconds and notMapped; tool or toolWhy; suiteSec; build,
-// the last build by hand's record; null from a snapshot without it, and the part is not shown), repos, others}.
+// (conveyor/lib/testmap.sh mapboard(): state, as the map page shows it, with made, seconds, updated and notMapped; tool or toolWhy; suiteSec; build,
+// the last build or update by hand's record; null from a snapshot without it, and the part is not shown), repos, others}.
 // The Test map part (#178): the map's state (made: the source and test files mapped, the commits behind main, when it
 // was made and how long it took, and the test files it could not map, folded, each with why; not made yet; off;
-// failed with its reason). Build the test map (POST control {action:
-// testmap, args: [build]}, an admin's alone: the server refuses a member) names the coverage tool and the last
-// whole-suite run's time before the click. While a build waits for its test slot or runs, a bar (test files done of
-// all) and Stop (testmap stop); at its end, its result in place.
+// failed with its reason). Update the test map (a map behind main: testmap update) comes before Build the test map (POST control {action:
+// testmap, args: [build]}); each is an admin's alone (the server refuses a member). Build names the coverage tool and the last
+// whole-suite run's time before the click. While a build or update waits for its test slot or runs, a bar (test files done of
+// all) and Stop (testmap stop); at its end, its result in place (Last build, or Last update with the files it ran again).
 (function () {
   'use strict';
   const PART = 'tests';    // the part both panels draw from: the Tests panel's id; Test settings is `${PART}-settings`
@@ -178,8 +178,8 @@
     sel: new Set(),      // the files selected, for the bar's actions
     answers: null,       // the bar's last action: {what, kind: act | mutate | issue, pending (sent, no answer yet), lines: [{file, ok, text}], left, note}
     menu: null,          // the file whose More menu is open
-    mapSent: null,       // Build the test map, answered yes, until a snapshot names a build begun since: {was: the last build's start then}
-    mapRefused: null,    // why the last Build the test map was refused
+    mapSent: null,       // Build or Update the test map, answered yes, until a snapshot names a build begun since or a map made since: {was: the last build's start then, made: the map's made then}
+    mapRefused: null,    // why the last Build or Update the test map was refused
     edit: new Set(),     // the editors opened from a More menu: `${dk(file)}|mark`
     mutAsked: new Map(), // the files a Mutation check was asked for here, by dk(file): the time asked, until the snapshot names them
     tabs: new Map(),     // the tab open on an opened row, by dk(file): overview (with none), timeline, judge or mutation

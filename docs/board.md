@@ -1663,6 +1663,13 @@ build runs your whole suite once on the build machine, on a test slot. While it 
 have run, and **Stop** ends the build. When the build ends, the part shows its result. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
 
+When a made map is behind main, the part also shows **Update the test map**, before **Build the test map**. This is
+also true after a failed run that kept the map. An
+update runs again only the test files that changed or cover a changed file
+(`conveyor.sh testmap update`, see [commands](commands.md)). Some changes make the update build the whole map. While
+a build or an update runs, both buttons give way to **Stop**. When an update ends, the part shows "Last update" and how
+many test files it ran again. Only an admin can update the map. A map at the head of main shows no update button.
+
 The Suite speed box shows the newest full-suite run that ran every file: the time it took from start to end, its CPU
 seconds and its number of files. A run again of only some files does not count. With no such run, it shows "No
 full-suite run timed yet." When that run is a Board full test run that waited for card tests, the box shows "Waited

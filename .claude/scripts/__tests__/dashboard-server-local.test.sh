@@ -161,7 +161,13 @@ check('member_cannot_build_the_test_map', r[0] == 403 and b'only an admin' in r[
 r = req('POST', '/control', cookie=mx, body={'action': 'testmap', 'args': ['build'], 'repo': 'project'}, **other)
 check('admin_builds_the_test_map', r[0] == 200 and len(RAN) == n + 1 and RAN[-1][-1].endswith("conveyor.sh testmap build'"), (r, RAN[-1:]))
 r = req('POST', '/control', cookie=mx, body={'action': 'testmap', 'args': ['delete'], 'repo': 'project'}, **other)
-check('test_map_takes_build_or_stop', r[0] == 400 and len(RAN) == n + 1, r)
+check('test_map_takes_build_update_or_stop', r[0] == 400 and len(RAN) == n + 1, r)
+# Update the test map is an admin's too. Bug it catches: a member ran test files on the build machine with update, or
+# the server refused an admin's update as a shape it does not know.
+r = req('POST', '/control', cookie=ana, body={'action': 'testmap', 'args': ['update'], 'repo': 'project'}, **other)
+check('member_cannot_update_the_test_map', r[0] == 403 and b'only an admin' in r[2] and len(RAN) == n + 1, ('testmap update by a member', r))
+r = req('POST', '/control', cookie=mx, body={'action': 'testmap', 'args': ['update'], 'repo': 'project'}, **other)
+check('admin_updates_the_test_map', r[0] == 200 and len(RAN) == n + 2 and RAN[-1][-1].endswith("conveyor.sh testmap update'"), ('testmap update by an admin', r, RAN[-1:]))
 # Record CPU time (#190) changes the pack's test command, which every card runs: a member's ask is refused (403) and
 # nothing runs; an admin's runs conveyor.sh test-settings cpu-time <file>. Bug it catches: a member changed it.
 n = len(RAN)

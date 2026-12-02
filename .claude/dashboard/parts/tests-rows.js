@@ -585,14 +585,14 @@
   const at = (sec) => (num(sec) === null ? null : new Date(sec * 1000).toISOString());
   const mapLive = (b) => b && (b.state === 'running' || b.state === 'waiting');
   // The map's state, as the map page shows it; while a run makes it, a bar of its test files done of all; the last build by
-  // hand's result; and Build the test map (with the tool and the last whole-suite run's time named), or Stop.
+  // hand's or update's result; Update the test map (a map behind main), Build the test map (tool, suite time), or Stop.
   function mapPart(m) {
     const h = S.ctx.h, el = h('section', 'tests-map'), b = obj(m.build), live = mapLive(b);
     el.append(h('h3', 'board-head', 'Test map'));
-    // A Build sent here shows as starting until a snapshot names a build begun since.
-    if (S.mapSent && (live || (b && b.start !== S.mapSent.was))) S.mapSent = null;
+    // A Build or Update sent here shows as starting until a snapshot names a build begun since, or a map made since.
+    if (S.mapSent && (live || (b && b.start !== S.mapSent.was) || m.made !== S.mapSent.made)) S.mapSent = null;
     el.append(mapLine(m, live));
-    const not = notMapped(m), res = lastBuild(b, live), ctl = mapCtl(m, b, live);
+    const not = notMapped(m), res = lastBuild(lastOf(b, obj(m.updated)), live), ctl = mapCtl(m, b, live);
     if (not) el.append(not);
     if (res) el.append(res);
     if (ctl.childNodes.length) el.append(ctl);
@@ -641,27 +641,29 @@
     d.append(ul);
     return d;
   }
-  // The last build's result (b), in place, once it has ended; null while one runs or with none.
+  // The last build's or update's record (b), with the files a made update ran again (up: the map's updated); an update
+  // with no test file to run again writes no record (mapask()), so an updated newer than the record's end (its start, with none) stands for it.
+  const lastOf = (b, up) => { const e = up && num(up.ran) !== null ? Date.parse(up.at) / 1000 : NaN, r = e >= 0 && !(b && (num(b.end) ?? num(b.start) ?? 0) >= e) ?{ kind: 'update', state: 'made', start: e - (num(up.seconds) || 0), end: e } : b;
+    return r && r.kind === 'update' && r.state === 'made' && e >= 0 ? { ...r, ran: up.ran } : r; }; // in place once ended; null while one runs or with none
   function lastBuild(b, live) {
     if (!(b && !live && MAPS[b.state])) return null;
-    const said = [num(b.start) !== null && num(b.end) !== null ? `in ${mmss(b.end - b.start)}` : null,
+    const said = [num(b.ran) !== null ? `ran ${b.ran} test ${b.ran === 1 ? 'file' : 'files'} again` : null, num(b.start) !== null && num(b.end) !== null ? `in ${mmss(b.end - b.start)}` : null,
       num(b.end) !== null ? S.ctx.when(at(b.end)) : null, typeof b.reason === 'string' && b.reason ? b.reason : null].filter(Boolean).join(' · ');
     const res = S.ctx.h('p', 'tests-map-result');
-    res.append(S.ctx.chip(`Last build: ${MAPS[b.state]}`, b.state === 'made' ? 'ok' : b.state === 'failed' ? 'bad' : 'quiet'), S.ctx.h('span', 'board-from', ` ${said}`));
+    res.append(S.ctx.chip(`Last ${b.kind === 'update' ? 'update' : 'build'}: ${MAPS[b.state]}`, b.state === 'made' ? 'ok' : b.state === 'failed' ? 'bad' : 'quiet'), S.ctx.h('span', 'board-from', ` ${said}`));
     return res;
   }
-  // Build the test map, with the tool and the last whole-suite run's time named, or Stop (mapPart).
+  // Update the test map (a map behind main, also one a failed run kept), Build the test map (tool and suite time named); or, while either runs, Stop.
   function mapCtl(m, b, live) {
-    const h = S.ctx.h, ctl = h('div', 'tests-act-row');
+    const h = S.ctx.h, ctl = h('div', 'tests-act-row'), behind = (m.state === 'made' || m.state === 'failed') && num(m.age) > 0;
     if (live) {
       ctl.append(button('Stop', 'btn-quiet', 'map-stop', 'Stop the build of the test map', () => send('testmap', ['stop'], (t) => `Stop sent: the build of the test map. ${t}`)));
     } else if (m.state !== 'running' && m.state !== 'off' && !S.mapSent) {
       if (m.tool) {
-        ctl.append(button('Build the test map', 'btn-primary', 'map-build', 'Build the test map', () => {
-          S.mapRefused = null;
-          const was = b ? b.start : null;
-          send('testmap', ['build'], (t) => `Started: ${t.replace(/^conveyor: /, '')}`, () => { S.mapSent = { was }; }, (why) => { S.mapRefused = why; });
-        }));
+        const start = (k) => () => { S.mapRefused = null; const was = b ? b.start : null, made = m.made;
+          send('testmap', [k], (t) => `${/^conveyor: updated /.test(t) ? '' : 'Started: '}${t.replace(/^conveyor: /, '')}`, () => { S.mapSent = { was, made }; }, (why) => { S.mapRefused = why; }); };
+        ctl.append(...(behind ? [button('Update the test map', 'btn-primary', 'map-update', 'Update the test map', start('update')), h('span', 'board-from', 'Runs again only the test files that changed or cover a changed file.')] : []),
+          button('Build the test map', behind ? 'btn-quiet' : 'btn-primary', 'map-build', 'Build the test map', start('build')));
         ctl.append(h('span', 'board-from', `Runs the whole suite once with ${m.tool}. ${num(m.suiteSec) === null
           ? 'No whole-suite run is recorded: it takes about as long as the whole suite, or more.'
           : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`} Admins only.`));
