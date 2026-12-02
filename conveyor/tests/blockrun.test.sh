@@ -68,6 +68,31 @@ t_blockruncount() {
     || fail "the count after each closing line (blocked #7, landed #8, blocked #9 and #10, #4 shut, #3 blocked then shut, #5 and #6 held for the owner's yes, c0-red of no issue blocked), the pause at the rule blockrun 3, 4, 0 and with no control record, after #10's lines moved out, a block after a clear, a landing archived while the blocks before it stay, and a count file that does not read, is not $want: $(cat "$T/$CASE/run.out")"
 }
 
+# The count's file as blockstep() writes it: three blocks in a row count three and leave no temp file; a write that
+# fails after its temp file is opened (jq refuses the issue) returns 1 and removes that temp file; a write to a folder
+# it cannot write to returns 1, and append() says so and still returns 0; a write removes the temp files left over 1
+# hour old, and keeps a newer one and the lock as old, through a state folder reached by a symbolic link. Bugs it
+# catches: the temp path was built again outside the subshell, with another $BASHPID, so a failed write left its temp
+# file; a failed write returned 0; leftovers were never removed; find did not follow a linked state folder; an old lock
+# was removed with the leftovers.
+t_blockrunwrite() {
+  setup '[]'
+  fx_in "$BLOCKREC"'files() { (cd "${BLOCKRUNF%/*}" && ls -d blockrun.json* | tr "\n" " "); }
+    rec c1 1 blocked x; rec c2 2 blocked x; rec c3 3 blocked x; echo "three: $(bln) $(files)"
+    blockstep c4 x blocked "{}" 2>/dev/null; echo "jq fails: $? $(bln) $(files)"
+    ro=${BLOCKRUNF%/*}/ro; mkdir "$ro" && : > "$ro/blockrun.json.lock" && chmod 555 "$ro" || exit 7
+    BLOCKRUNF=$ro/blockrun.json blockstep c5 5 blocked "{}"; echo "unwritable: $?"
+    BLOCKRUNF=$ro/blockrun.json rec c6 6 blocked x; echo "append: $?"; chmod 755 "$ro"
+    : > "$BLOCKRUNF.111" && : > "$BLOCKRUNF.222" && touch -t 202601010000 "$BLOCKRUNF.111" "$BLOCKRUNF.lock" || exit 7
+    link=${BLOCKRUNF%/*}.link; ln -s "${BLOCKRUNF%/*}" "$link" || exit 7
+    BLOCKRUNF=$link/blockrun.json rec c7 7 blocked x; echo "leftovers: $(bln) $(files)"'
+  [ "$RC" = 0 ] || fail "the calls failed: $(cat "$T/$CASE/run.out")"
+  local want="three: [1,2,3] blockrun.json blockrun.json.lock |jq fails: 1 [1,2,3] blockrun.json blockrun.json.lock |unwritable: 1|conveyor: card c6: the count of the cards blocked in a row could not be written to $ST/ro/blockrun.json|append: 0|leftovers: [1,2,3,7] blockrun.json blockrun.json.222 blockrun.json.lock |"
+  # bash's own line for the refused redirect (its wording differs by platform) is left out.
+  [ "$(grep -v ': Permission denied$' "$T/$CASE/run.out" | tr '\n' '|')" = "$want" ] \
+    || fail "three blocks in a row, a write jq fails, a write to a folder that cannot be written (blockstep, then append), and a write with a temp file of 2026-01-01 and a new one beside it, are not $want: $(cat "$T/$CASE/run.out")"
+}
+
 # The loop log says the pause once as it begins and once as it ends (blockhold(), at each turn). Bug it catches: a log
 # line at every turn of a loop held for hours.
 t_blockrunlog() {

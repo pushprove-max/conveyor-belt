@@ -273,8 +273,10 @@ append() { # <line>
   [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":(-?[0-9]+),\"step\":\"([^\"]+)\" ]] || return 0
   [ "${BASH_REMATCH[3]}" = start ] || rm -f "$CARDS/${BASH_REMATCH[1]}.waits"
   # A closing line counts in the count of the cards blocked in a row (blockstep(), lib/blockrun.sh), and removes the
-  # card's copy of its commit (codeoff()).
-  case ${BASH_REMATCH[3]} in landed | closed | blocked) codeoff "${BASH_REMATCH[1]}"; blockstep "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$1" ;; esac
+  # card's copy of its commit (codeoff()). A count that cannot be written is said; the line stays written.
+  case ${BASH_REMATCH[3]} in landed | closed | blocked) codeoff "${BASH_REMATCH[1]}"
+    blockstep "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$1" \
+      || echo "conveyor: card ${BASH_REMATCH[1]}: the count of the cards blocked in a row could not be written to $BLOCKRUNF" >&2 ;; esac
   return 0
 }
 # A card that ended: its copy of the commit it ran (<worktree>.code, cardload(), lib/install.sh) goes, and a shell that
