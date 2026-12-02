@@ -108,6 +108,10 @@ and `main` in the host file on the Board's machine.
 - `records`: each project the loop serves. A record's `ledger` is that project's decision ledger. The Board shows its
   open decisions and answers them. A record's `lanes` are the folders of its lanes, which `conveyor.sh lane ... create`
   writes.
+- `dayUsd`: the all-projects daily dollar limit, in whole dollars, for every project of the host file together. When
+  today's spend of all of them is 90% or more of it, no project starts a new card, and cards that run go on to the
+  end. Health shows the state `paused by all-projects daily limit` and the spend. A project's own `dayusd` limit also
+  applies. Set it with `conveyor.sh machine daylimit` ([Commands](commands.md)). 0 or no key means off.
 - `claudeProxy` and `codexProxy`: the route of Claude's and Codex's sessions, and when they use it
   ([Configuration](configuration.md#the-control-record)). Setup writes them when it finds a second route (below).
 
@@ -522,7 +526,8 @@ commit, use `install-service`, as above. To move it and stop no card:
    its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run
    `conveyor.sh install <commit>` for the new commit, then set the pack's `plugin` to it. If `take wait` or `install`
    fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout. A paused
-   machine still starts the release run of a failed release whose fixes have landed. If `install-service` says that a
+   machine still starts the release run of a failed release whose fixes have landed, but not while `install-service`
+   or `machine-restart` restarts the service: that run starts after the restart. If `install-service` says that a
    release run is in progress, it did not change or restart the service: go to step 6 and try again when the run ends.
 6. Run `conveyor.sh machine resume`.
 

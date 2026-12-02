@@ -22,14 +22,43 @@ t_benefitjoin() {
     false 'risks that the old write order caused doubled.'
     # Bug: a phrase of during, in, ... after such a clause took the main verb `multiply` as one of its words.
     false 'risks that the old write order caused during upgrades multiply.'
+    # Bug: that phrase refused only `multiply`-like verbs, so it took the main verb in -ed `doubled` as one of its words.
+    false 'risks that the old write order caused during upgrades doubled.'
+    # Bug: a phrase after the verb of a clause with no subject took the guard verb `prevents` as one of its words.
+    false 'that occurs during upgrades prevents recovery.'
+    # Bug: the same phrase right after the risk, with no clause, took the main verb `doubled` as one of its words.
+    false 'during upgrades doubled.'
+    # Bug: after the verb of a clause with no subject, `during` and the words after it read as plain words, not as a
+    # phrase, so the phrase's word checks did not run and the main verb `doubled` or `multiply` joined.
+    false 'that occurs during upgrades doubled.'
+    false 'that occurs during upgrades multiply.'
+    # Bug: the same plain words after a clause of helping verbs only (`is possible`) took the main verb `doubled`.
+    false 'that is possible during upgrades doubled.'
+    # A phrase after other words of such a clause still joins.
+    true 'that occurs often during upgrades.'
+    # Bug: that last phrase took at most five words, so a longer one that only describes the risk split it off.
+    true 'that occurs during upgrades on hosts with slow disks.'
+    true 'that is possible during upgrades on hosts with slow disks.'
+    # The phrase still takes an -ed word before its noun: `failed` is no main verb there.
+    true 'that can occur during failed upgrades.'
     # Bug: the bare guard verbs `stop` and `block` read as part of the subject, after a plural in -s or not.
     false 'that retries stop can recur.'
     false 'that people block can recur.'
+    # Bug: after a determiner, a bare guard verb read as a noun when the plural before it (`people`) has no -s.
+    false 'that these people block can recur.'
+    false 'that these people stop can recur.'
+    false 'that the people block can recur.'
     # Bug: a guard verb after the verb of a clause with no subject of its own read as the clause's object.
     false 'that occurs prevents recovery.'
     false 'that occurs avoids detection.'
     # Bug: the guard-verb check of that fix also refused the noun `stop` in a phrase of during, in, ... and freed it.
     true 'that can occur during an emergency stop.'
+    # Bug: the phrase read the verb `block` after a determiner as a noun and took the separate claim after it.
+    false 'risks that occur during upgrades on hosts with a single disk block the release from going live.'
+    false 'risks that occur during upgrades on a block the release.'
+    # A guard noun before of, during, ... or a clause still ends its noun phrase: the part joins.
+    true 'that can occur during an emergency stop of the cache.'
+    true 'that can occur during an emergency stop on busy hosts.'
     # A bare guard form after a determiner and words that are no plural is a noun: the clause keeps its subject.
     true 'that the quick fix can cause.'
     # A guard verb in a clause with no verb of its own is its verb: the clause joins.

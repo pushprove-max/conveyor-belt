@@ -136,6 +136,23 @@ class CardsFolder(unittest.TestCase):
             self.assertEqual([t["r1"], t["r2"], len(t["r3"]), sorted(t)], ["Main is red: a, b", "Push blocked: lint fails on main", 200, ["r1", "r2", "r3"]])
             self.assertEqual(livefiles.redtitles(os.path.join(d, "none.json")), {})
 
+    def test_testouts_count_the_mutation_check(self):
+        """Bug caught (#2590): the mutation check's files (<card>.mut, <card>.mut.*) were no card's output, and
+        <card>.mut.test was read as card "<card>.mut", so a card whose check ran was stuck in a build or test step.
+        A card part that holds a dot gives no entry; each card's time is the newest of its files."""
+        with tempfile.TemporaryDirectory() as d:
+            for n, t in (("a.test", 100), ("a.mut.test", 300), ("b.mut", 200), ("c.x.mut.log", 900), ("e.mut.log", 50), ("e.test", 400)):
+                p = os.path.join(d, n)
+                if n.endswith(".mut"):
+                    os.mkdir(p)
+                else:
+                    open(p, "w", encoding="utf-8").close()
+                os.utime(p, (t, t))
+            outs = livefiles.testouts(d)
+            self.assertEqual(outs, {"a": "1970-01-01T00:05:00Z", "b": "1970-01-01T00:03:20Z", "e": "1970-01-01T00:06:40Z"})
+            rec = [{"card": "b", "issue": 1, "step": "start", "of": "build", "time": "1970-01-01T00:00:01Z"}]
+            self.assertEqual(stuck.opencards(rec, {}, {}, outs)[0]["out"], "1970-01-01T00:03:20Z")
+
 
 class LoopState(unittest.TestCase):
     def test_statenow(self):

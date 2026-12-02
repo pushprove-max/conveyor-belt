@@ -60,6 +60,22 @@ under() {
   for k in $(pgrep -P "$1"); do under "$k" "$2" && return 0; done
   return 1
 }
+# lockwaits <pid>: whether a flock under <pid> waits at a lock that another process holds. under() also sees a flock
+# that has started and not yet asked for its lock, which a case could let a lock holder pass. Linux: the kernel lists
+# the flock as that lock's waiter (a `->` line in /proc/locks). With no /proc/locks (macOS): it sleeps with no child,
+# that is, it has not taken its lock and run its command.
+lockwaits() {
+  local p k
+  for p in $(pgrep -P "$1" -x flock); do
+    if [ -r /proc/locks ]; then
+      awk -v p="$p" '$2 == "->" && $3 == "FLOCK" && $6 == p { f = 1 } END { exit !f }' /proc/locks && return 0
+    else
+      [[ $(ps -o stat= -p "$p") == S* ]] && ! pgrep -P "$p" > /dev/null && return 0
+    fi
+  done
+  for k in $(pgrep -P "$1"); do lockwaits "$k" && return 0; done
+  return 1
+}
 # cases_side <prefix> <case>...: runs <prefix><case> for each case in a background shell, at most 8 at a time,
 # starting the next when one ends, then waits for the rest. Returns 1 when a case failed. Only its own shells are
 # counted and waited for: a background job the caller started before is left alone.

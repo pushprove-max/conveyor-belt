@@ -220,10 +220,10 @@ t_machinemode() {
   touch "$H.go"; wait "$mp" || fail "the machine's pause failed after waiting for the host file's lock"
   wait "$lk"; [ "$(jq -c '[.mode, .noted, .cap]' "$H")" = '["pause",true,4]' ] || fail "the pause or the other writer's change was lost: $(cat "$H")"
   loop "$A" machine resume >/dev/null || fail "the machine's resume was refused"
-  # A host file that does not read is left as it is; anything but pause or resume is a usage error.
+  # A host file that does not read is left as it is; anything but pause, resume or daylimit is a usage error.
   echo '{"cap": 4' > "$H"
   ! loop "$A" machine pause >/dev/null 2>&1 && [ "$(cat "$H")" = '{"cap": 4' ] || fail "a host file that does not read was written over"
-  jq -n '{}' > "$H"; out=$(loop "$A" machine stop 2>&1); [ $? = 2 ] && grep -q 'usage: conveyor.sh machine \[pause | resume\]' <<<"$out" || fail "machine stop is not a usage error: $out"
+  jq -n '{}' > "$H"; out=$(loop "$A" machine stop 2>&1); [ $? = 2 ] && grep -q 'usage: conveyor.sh machine \[pause | resume | daylimit <1-100000 | off>\]' <<<"$out" || fail "machine stop is not a usage error: $out"
   # Issue 347: steer is removed, so `machine steer off` is a usage error and writes no steer to the host file.
   out=$(loop "$A" machine steer off 2>&1); [ $? = 2 ] && [ "$(jq -c . "$H")" = '{}' ] || fail "machine steer is still taken: $out $(cat "$H")"
   # No machine setting: the record's machine is null, as a host file that sets none caps and pauses nothing.

@@ -45,6 +45,15 @@ def otherwhy($p; $who): (($p | ranby) - ranby) as $e
 def took($p): .usage = $p.usage | ($p | split) as $s | if .stats == null and $s == {} then . else .stats = ((.stats // {}) | del(.byModel, .models)) + $s end;
 # keepfirst($p): the cacheFirst of the earlier try $p, when it has one: a resumed try starts from the first try's context, so its own first answer says less.
 def keepfirst($p): if ($p.cacheFirst | type) == "object" then .cacheFirst = $p.cacheFirst else . end;
+# addapi($p): the API seconds (stats.apiSec) of the earlier try $p added to this try's, called before the fold adds $p's
+# sec. What must stay true: the step's sec less its apiSec is its tools' and hooks' time (perf_pipe(), lib/perf.sh), and
+# its apiSec is model time that was measured (perf_ai() reads model speed from it). So a try that ran for some seconds
+# with no apiSec (one that stalled before its result) makes the step's API time unknown: the line has no apiSec, as
+# neither try had one. A try with no seconds adds 0.
+def addapi($p): def api: (.stats.apiSec | numbers) // (if ((.sec | numbers) // 0) > 0 then null else 0 end);
+  if [.stats.apiSec, $p.stats.apiSec] | any(type == "number") | not then .
+  elif [api, ($p | api)] | all(type == "number") then .stats.apiSec = (api + ($p | api))
+  else del(.stats.apiSec) end;
 # addmisses($p): the misses of the earlier try $p (cachemisses(), lib/claudelast.sh) added to this try's, by cause, when
 # it has some: each try counts only its own answers, so the step's misses are the sum.
 def addmisses($p): if ($p.misses | type) == "object" then .misses as $m

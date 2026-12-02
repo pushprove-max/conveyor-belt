@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control record's seat actions in Python (part 2 of the port of lib/control.sh's control()): model, reviewer,
-judge and tests (the project's seats, and the judge's on, always and rare), and card (one issue's own seats, checked
-as cardok() checks them). Each changes the record as control() does, or is Refused with 2 and changes nothing.
+judge and tests (the project's seats, and the judge's on, always, rare and light), and card (one issue's own seats,
+checked as cardok() checks them, as is the light judge). Each changes the record as control() does, or is Refused with 2 and changes nothing.
 
 What the record cannot tell is the caller's, given as keys (pylib/control/__init__.py): clinames (CLINAMES) and
 efforts (EFFORTS, lib/paths.sh), the engine's; clis, the host's report (hostclis(), lib/control.sh), for a seat set to
@@ -61,6 +61,15 @@ def okmodels(a, s):
             "opencode": match(r"^opencode:[^/\s]+/\S+$", "opencode"), "antigravity": agy}
 
 
+def allowedin(o, a):
+    """o's allowed (the models.allowed in force, as JSON text) read; Refused (2) when o has none, (1) when not JSON."""
+    text = need(o, a, "allowed")[0]
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise Refused(f"conveyor: the models.allowed in force (allowed=) is not JSON: {e}; nothing changed") from e
+
+
 def cardok(a, efforts, s, m, f):
     """cardok(), lib/control.sh: why the seat s of one card is refused for the model m at the effort f ("": none),
     given the models.allowed a and EFFORTS; "" when it is taken."""
@@ -84,9 +93,26 @@ def cardok(a, efforts, s, m, f):
     return ""
 
 
-def judgeway(c, args):
-    """judge on|off, judge always [<kind>...] and judge rare <P0-P3>...|none; False for any other judge action."""
-    if args[0] in ("on", "off"):
+def judgelight(c, args, o):
+    """judge light <model> [effort]|default: the light judge (judgeLight), a model the pack's models.allowed (o's
+    allowed) lists for the review, at an effort its CLI takes, as cardok() checks a card's judge; default clears it."""
+    if args[1:] == ["default"]:
+        c["judgeLight"] = None
+        return
+    if not 2 <= len(args) <= 3:
+        bad("judge", args)
+    why = cardok(allowedin(o, "judge"), need(o, "judge", "efforts")[0], "judge", args[1], args[2] if len(args) == 3 else "")
+    if why:
+        raise Refused(f"conveyor: {why}; nothing changed", 2)
+    c["judgeLight"] = {"model": args[1], **({"effort": args[2]} if len(args) == 3 else {})}
+
+
+def judgeway(c, args, o):
+    """judge on|off, judge always [<kind>...], judge rare <P0-P3>...|none and judge light (judgelight()); False for
+    any other judge action."""
+    if args[0] == "light":
+        judgelight(c, args, o)
+    elif args[0] in ("on", "off"):
         if len(args) != 1:
             bad("judge", args)
         c["judgeOn"] = args[0] == "on"
@@ -109,7 +135,7 @@ def judgeway(c, args):
 def seat(c, a, args, o):
     """model, reviewer, judge or tests <cli> <model> [effort], or default: the seat on that CLI, model and effort (one
     the CLI takes; an OpenCode builder none), the CLI installed on this host (o's clis); default clears it."""
-    if a == "judge" and args and judgeway(c, args):
+    if a == "judge" and args and judgeway(c, args, o):
         return
     if not 1 <= len(args) <= 3 or (args[0] == "default" and len(args) != 1):
         bad(a, args)
@@ -150,12 +176,7 @@ def card(c, a, args, o):
             if cards[n] == {}:
                 del cards[n]
     else:
-        text, efforts = need(o, a, "allowed", "efforts")
-        try:
-            allowed = json.loads(text)
-        except ValueError as e:
-            raise Refused(f"conveyor: the models.allowed in force (allowed=) is not JSON: {e}; nothing changed") from e
-        why = cardok(allowed, efforts, s, args[2], args[3] if len(args) == 4 else "")
+        why = cardok(allowedin(o, a), need(o, a, "efforts")[0], s, args[2], args[3] if len(args) == 4 else "")
         if why:
             raise Refused(f"conveyor: {why}; nothing changed", 2)
         one = cards.get(n) or {}

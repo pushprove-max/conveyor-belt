@@ -174,6 +174,8 @@
     // A panel with older entries expanded or shown again reads the history when it is time to (olderShown).
     if (!on && histDue() && olderShown()) readHistory();
   }
+  // Panel id opened when it is collapsed, for a control that jumps into it: a panel's ctx.expand and an overlay's (app-feed.js).
+  function expand(id) { if (modules.has(id) && app.layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); }
   // Restore puts the tab in view back as it was by default, with the density, theme, time and date.
   function reset() {
     change(() => { app.layouts[app.tab] = defaults(app.tab); app.prefs = { ...PREFS0 }; }, `Default layout of ${TABS.find((x) => x[0] === app.tab)[1]} restored`);
@@ -488,6 +490,6 @@
     app = given;
     app.bind(bindNames);
     return { wantOf, setLength, tabOf, partOf, arrangeSoon, arranged, idsOf, say, applyLayout, arrange, widthsOf, save, lay,
-      flip, change, move, toggle, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, pack, watchPanel };
+      flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, pack, watchPanel };
   });
 })();

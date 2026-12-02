@@ -113,7 +113,8 @@ def _lines(rows: sl.Rows, c: dict) -> tuple[dict[str, dict], list[str]]:
 def cov(req: dict) -> dict:
     """covof's math of one changed file (.conveyor/test-changed.sh covpy): covlines (_lines) on the request's file,
     then the map's units of its functions (fns) or of their changed lines, and the drift of those TXFROM has (old,
-    with their sums there). held false names why the map cannot stand for the change (NotHeld), with no units."""
+    with their sums there). Each unit is [function, test file, case], the function that selected it first. held false
+    names why the map cannot stand for the change (NotHeld), with no units."""
     rows = sl.read_map(_text(req.get("map")), "coverage.jsonl")
     lu, same = _lines(rows, req)
     out = {"lines": sorted(lu), "branch": sorted(k for k, v in lu.items() if v["b"]), "same": same}
@@ -167,7 +168,7 @@ def _coverage(req: dict, exists) -> list[tuple[str, str]] | None:
         f = c["file"]
         lov = {k: v["u"] for k, v in _lines(rows, c)[0].items()}
         try:
-            got = sl.cov_units(rows, f, c["fns"], lov)
+            got = [(t, k) for _, t, k in sl.cov_units(rows, f, c["fns"], lov)]
         except sl.NotHeld as e:
             print(f"testsel: {f}: the coverage map does not hold it: {e}", file=sys.stderr)
             return None

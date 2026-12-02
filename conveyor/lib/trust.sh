@@ -3,11 +3,20 @@
 # after its checks list (trustreview(), called by review() in lib/review.sh); other reviews do not change, and no
 # extra review session runs. The change touches a trust boundary (trusted()) when a changed file matches a glob of the
 # pack's review.trustPaths (TRUSTPATHS, read by names() in lib/prompts.sh, which sources this file), or an added line
-# holds one of TRUSTRE's fixed strings, in any case. cardreview() (lib/card.sh) puts "trust": true on the card's review
+# that is not all comment, of a file TRUSTSKIP does not skip, holds one of TRUSTRE's fixed strings or TRUSTWORD's
+# words, in any case. cardreview() (lib/card.sh) puts "trust": true on the card's review
 # line when the review it ran got the check, and stopped() (lib/session.sh) on the line of such a review it ended.
 TRUSTRE=('eval ' 'exec(' 'child_process' 'subprocess' 'os.system' 'shell=True' 'Popen(' 'sh -c' 'bash -c' 'curl ' 'fetch('
-  'open(' 'readFile' 'writeFile' 'password' 'secret' 'token' 'auth' 'permission' 'SELECT ' 'INSERT ' 'UPDATE '
+  'open(' 'readFile' 'writeFile' 'password' 'secret' 'auth' 'permission' 'SELECT ' 'INSERT ' 'UPDATE '
   'DELETE FROM' 'innerHTML' 'dangerouslySetInnerHTML')
+# Words that count only where no letter, digit or _ follows them: auth_token and access_token count, a count of a
+# model's tokens (tokens, input_tokens, token_count, token_usage) does not.
+TRUSTWORD=('token')
+# The files whose added lines trusted() does not read (git pathspecs): docs and test files. review.trustPaths still
+# reads every path.
+TRUSTSKIP=(':(exclude,glob,icase)**/*.md' ':(exclude,glob,icase)**/docs/**' ':(exclude,glob,icase)**/*.test.*'
+  ':(exclude,glob,icase)**/__tests__/**' ':(exclude,glob,icase)**/tests/**' ':(exclude,glob,icase)**/test_*.py'
+  ':(exclude,glob,icase)**/*_test.*')
 SECURITYCHECK='This change touches a trust boundary. Four security checks hold on this review too:
 - untrusted input: trace each value from outside (a request, a file, an issue, an environment value, a model'"'"'s
   reply) to where it is used: a shell command, a file path, a query, a template or page, a URL fetch. A way to
@@ -33,11 +42,19 @@ trusted() { # <worktree>
   case $f in none) return 1 ;; path) return 0 ;; lines) ;; *) return 2 ;; esac
   # The added lines as text: --text and --no-textconv, so a file .gitattributes marks -diff or binary, or gives a
   # textconv driver, still shows the lines it adds; -M, so a file moved with no edit adds no line.
-  d=$(git -C "$1" diff --cached --no-color --no-ext-diff --no-textconv --text -M -U0) || return 2
-  # The added lines alone: a hunk's + lines, not the +++ line of a file's header.
-  TR_PATS=$(printf '%s\n' "${TRUSTRE[@]}") awk 'BEGIN { n = split(tolower(ENVIRON["TR_PATS"]), p, "\n") }
+  # A doc (*.md, a docs/ folder) or a test file (*.test.*, *_test.*, test_*.py, a tests/ or __tests__/ folder) is not
+  # shipped code: its lines are not read.
+  d=$(git -C "$1" diff --cached --no-color --no-ext-diff --no-textconv --text -M -U0 -- "${TRUSTSKIP[@]}") || return 2
+  # The added lines alone: a hunk's + lines, not the +++ line of a file's header, and not a line that is all comment
+  # (it starts with #, or with //, /*, /** or * and then a space or the line's end, so a shell case branch *) or /*) is
+  # read). A TRUSTWORD counts only where no letter, digit or _ follows it.
+  TR_PATS=$(printf '%s\n' "${TRUSTRE[@]}") TR_WORDS=$(printf '%s\n' "${TRUSTWORD[@]}") awk '
+    BEGIN { n = split(tolower(ENVIRON["TR_PATS"]), p, "\n"); m = split(tolower(ENVIRON["TR_WORDS"]), w, "\n") }
     /^diff --git / { h = 0; next } /^@@/ { h = 1; next }
-    h && /^\+/ { l = tolower(substr($0, 2)); for (i = 1; i <= n; i++) if (p[i] != "" && index(l, p[i])) { f = 1; exit } }
+    h && /^\+/ { l = tolower(substr($0, 2)); if (l ~ /^[ \t]*(#|(\/\/|\/\*\*?|\*)([ \t]|$))/) next
+      for (i = 1; i <= n; i++) if (p[i] != "" && index(l, p[i])) { f = 1; exit }
+      for (i = 1; i <= m; i++) for (r = l; w[i] != "" && (k = index(r, w[i])); r = substr(r, k + 1))
+        if (substr(r, k + length(w[i]), 1) !~ /[a-z0-9_]/) { f = 1; exit } }
     END { exit !f }' <<<"$d"
 }
 # Puts SECURITYCHECK after the checks list of the review instructions in the variable named, when they hold that list

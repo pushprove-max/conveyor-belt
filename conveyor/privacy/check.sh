@@ -48,7 +48,8 @@ fi
 # name<TAB>extended regular expression, matched with grep -E. An email is a hit unless it holds "noreply" or is at a
 # domain reserved for examples (example.com, example.org, example.net or a subdomain of one, RFC 2606) or is a git SSH
 # address, not a person's: git@ after ssh://, git@<host> before a colon, or git@<host> alone where the host is
-# github.com or gitlab.com (any other user at those hosts is still a hit), or is a systemd instance unit name
+# github.com or gitlab.com (any other user at those hosts is still a hit), or is support@github.com (any case), the
+# fixed address GitHub's bots write in a Signed-off-by line, or is a systemd instance unit name
 # (<name>@<instance>.service, also .slice, .socket, .scope, .target, .mount, .timer or .path), not an address. A home path is
 # a hit unless its user is dev, the neutral user of the demo's container (docs/demo/record-terminal.sh). A folder after
 # /home/ or /Users/ that starts with a dot (/home/.claude) is no user's home, as no user name starts with a dot. A
@@ -76,6 +77,7 @@ one() { # <file> <name shown>
       # Each match is taken with the ssh:// before it and the colon after it, where there is one, to tell an SSH address.
       grep -anoE -- "(ssh://)?$rx:?" "$1" | grep -vi noreply | grep -viE '@([a-z0-9-]+\.)*example\.(com|org|net):?$' \
         | grep -vE '^[0-9]+:(ssh://git@|git@[^:]+:$|git@(github\.com|gitlab\.com)$)' \
+        | grep -viE '^[0-9]+:support@github\.com:?$' \
         | grep -vE '^[0-9]+:[^@]+@[^@]*\.(service|slice|socket|scope|target|mount|timer|path):?$' | cut -d: -f1
     elif [ "$name" = 'home path' ]; then
       # A nested home or Users folder is renamed (home_) first, so the pattern needs no character before the slash:

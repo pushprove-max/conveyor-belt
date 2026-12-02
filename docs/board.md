@@ -143,6 +143,15 @@ the note under **Pause all projects** say what the button does, at each width.
     estimate. It uses the rates of the last 24 hours, in both tabs, and
     counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
     in their place.
+  - **Metrics** data also splits the cards of the 24 hours and the 7 days by origin. The card's picked line gives
+    the origin: `github-issue`, `split-slice` (a split part, as a GitHub issue or a card with no issue),
+    `review-followup` (a review follow-up, as a GitHub issue or a card with no issue), `main-red`, `release-fix`
+    or `other` (a Tests page, self-heals, suite plan or `land-branch` card, or a card picked before picked lines
+    gave the origin). The origin is the same with lanes on or off. Each origin gives its cards, landed, blocked and dollars. A card
+    counts when a line of its record falls in the period, its pick too, or when a step of it that runs now spent in the
+    period. The dollars of the origins add up to the period's spend.
+    `conveyor.sh snapshot` gives them as `byOrigin` under `metrics.rates.h24` and `metrics.rates.d7`.
+    `conveyor.sh history` gives them as `metrics.origins`.
   - **Metrics** has a **Reviewers** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
@@ -654,8 +663,9 @@ selected choice or the **default: <value>** button. A rule with no default in th
 **Keep this value** button.
 **Start from a preset or a project**, at the top of the setup, lists **None: the defaults**, the other projects on
 this machine and each preset of the **Presets** panel. With no other project and no preset, it lists **None: the
-defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. Each other rule shows the
-same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
+defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. The setup does not copy
+a preset's Lanes, Card account, Review account or Release suite runs on: they belong to this project and its build
+machine. Each other rule shows the same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
 preset holds only one of **Skip Test step at 1 card at once** and **Run tests in the Test step only**, and the other has a value now that the
 engine does not accept with it, the other shows the value that it accepts: **Skip Test step at 1 card at once** Off, or **Run tests in the Test
 step only** Off. Pick a project, and each step shows
@@ -680,13 +690,13 @@ The same occurs for **Test before a push**, **Send landed cards to** and **Merge
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
 The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
 row shows a chip that says so and one lane that runs every kind.
-Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. A preset
-that holds no lanes gives no lanes to copy, so with such a preset Lanes shows the lanes for the value in force. If the value copied would remove
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. The setup
+copies no lanes from a preset, so with a preset Lanes shows the lanes for the value in force. If the value copied would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set. A copied value that would
 remove a lane with kinds is not copied: Cards at once stays at its value now.
 If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
-them. This occurs when Cards at once shows its default, or a value from a preset that holds no lanes. That value
+them. This occurs when Cards at once shows its default, or a value from a preset. That value
 would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
@@ -735,11 +745,19 @@ when **Modified from preset** was on. This box and the search box in the Rules p
 beside the search box shows the preset in force. The counts and the chip change when you make a change. When you show all
 projects, the bar is not shown, and the tab shows all its panels with the project choice.
 
-The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
-last change you made here, with **Undo**.
+Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
+**Landing & push** and **Spend & limits**. Each tile shows a value in force: the preset and how many rules differ from
+it, the cards at once, the Builder model, where landed cards go, and the weekly limit pause. Click **Active preset** to
+show the Presets view. Click another tile to show the Rules view at that group.
 
-On the left are a search box and an index of seven groups. Click a group to show its rules on the right. In a group,
-each part of its rules has a heading of its own. You change each rule there, in its row. Type in the search box to
+The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
+last change you made here, with **Undo**. While that change has an **Undo**, the same line also shows in a bar at the
+bottom of the window, in each view of the Rules tab. The **Undo** in this bar does the same checks as the other
+**Undo**: it asks for a second click when it would skip queued issues, and it does nothing when the lanes changed since.
+
+Above the rules are a search box and a row of seven group buttons. A dot on a group button shows that a rule in that
+group differs from the preset in force. Click a group to show its rules under the buttons. In a group, each part of
+its rules is a card with a heading of its own. You change each rule there, in its row. Type in the search box to
 find a rule in all the groups. The search reads the group name, the part heading, the rule name, the words under it,
 the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
 `flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click
@@ -1075,8 +1093,10 @@ held (`conveyor.sh control start held`), it starts held as any new issue does. F
 
 A card with no GitHub issue builds, is reviewed, is tested and lands as other cards do
 ([Cards with no GitHub issue](cards.md#cards-with-no-github-issue)). In **Landed today**, its row keeps its title, its
-steps and its result, and **Card text** shows the text that it came from. **File on GitHub** files an issue with the
-title and text of the card. Conveyor closes that issue at once with a comment that names the commit, because the work
+steps and its result, and **Card text** shows the text that it came from, formatted: headings, lists, bold, code and
+code blocks. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
+"no text". **File on GitHub** files an issue with the title and text of the
+card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
 no **File on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already
 fixed**: its slices must land before Conveyor closes the issue. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
@@ -1108,7 +1128,8 @@ the projects on this machine that use it. Click a row to pick the preset. A long
 
 The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
-reason. Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
+reason. When the preset has fewer lanes than this project, the Lanes row names each lane with kinds that **Apply**
+removes, as "removes Card 3: docs". Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
 changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
 what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
 on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
@@ -1124,6 +1145,8 @@ In the editor, each rule shows its name and what it does, as on the Rules tab, w
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
+A preset can hold settings that have no row in the editor, for example the lanes or an account. A line names them, and
+a save keeps them as they are.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets.

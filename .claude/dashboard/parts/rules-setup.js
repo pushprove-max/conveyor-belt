@@ -140,7 +140,7 @@
   }
   // ---- Start from a preset or a project: another project's values, or a preset's, in place of the defaults ----
   // The rules whose value belongs to the build machine (its accounts, the suite machine it reaches): copied only from
-  // a project on the same build machine (the part's host).
+  // a project on the same build machine (the part's host), never from a preset (onbPresetCopy).
   const HOSTBOUND = ['account', 'review-account', 'suite'];
   // The other projects of the part (not the one shown), each [repo, its part], that have a control record.
   function onbSources() {
@@ -267,8 +267,10 @@
   // their default, so the record follows the pack). null (the rule keeps its default) when p holds no key of the row: a preset
   // holds no Foreman acts without asking kind and no Split limit (the snapshot's). A seat
   // whose CLI the build machine has not installed (its models' settings) is not held: the host keeps it, as the
-  // Presets panel's diff says, and refuses it.
+  // Presets panel's diff says, and refuses it. Lanes and the build machine's rules (HOSTBOUND: its accounts, its suite
+  // machine) are null whatever p holds: they belong to this project and its machine, and its Cards at once is copied alone.
   function onbPresetCopy(k, p, c, d) {
+    if (k === 'lanes' || HOSTBOUND.includes(k)) return null;
     const set = p.set, r = set.rules && typeof set.rules === 'object' && !Array.isArray(set.rules) ? set.rules : {};
     const b = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings.builder : null;
     const clis = b && b.clis && typeof b.clis === 'object' ? b.clis : null;
@@ -384,7 +386,7 @@
   // leads with Only the Test step runs tests as shown when that is Off, and Only the Test step runs tests On leads with
   // Skip the Test step as shown when that is Off and The Test step as shown when that is On (ONB_PAIR). Lanes leads
   // with Cards at once only when Lanes is copied too (a project's or a preset's lanes) and drawn at the copied count (onbLaneCap): a
-  // copied Cards at once alone (a preset's that holds no lanes), or one that cuts a lane with kinds (a project's 2
+  // copied Cards at once alone (a preset's: its lanes are not copied), or one that cuts a lane with kinds (a project's 2
   // with Card 3 at Test fixes), would cut the lanes shown, so Lanes keeps Cards at once at its value now. With no whole
   // list of lanes sent after it, the lead is `cap <n> keep`: the host refuses it if a lane saved since the snapshot
   // has kinds it would cut (onbNext does the same). The copied
@@ -504,7 +506,7 @@
   // A lane cut that has kinds would be lost (an open one loses nothing, listed or not): Next waits, and says so, until
   // Lanes is kept as shown (onbSet sets both). The box names only that way out: the Cards at once row shows the
   // default, so its default button or the first step of its stepper saves a cap below the lanes and cuts them too.
-  // A Cards at once copied with no Lanes copied (a preset that holds no lanes) cuts them the same way, at the copied count:
+  // A Cards at once copied with no Lanes copied (a preset's: its lanes are not copied) cuts them the same way, at the copied count:
   // Next waits for it too. A Cards at once copied with its project's Lanes sends those lanes, and cuts nothing kept.
   function onbCut() {
     // A Cards at once the record holds (onbOwn) is kept as a copied one is: Next cuts a lane only below it.
@@ -572,7 +574,7 @@
     // check, which can lease a devbox) starts only when the step shown has its row at the machine in force (not one
     // copied, not confirmed yet); else the draws are a probe (S.probe), whose Check the box is off (rules-suite.js).
     const lanes = keys.includes('lanes') && !set('lanes') ? onbCopy('lanes', c) : null, suite = set('suite') ? null : onbCopy('suite', c);
-    // A copied Cards at once with no copied lanes (a preset's that holds none) is not drawn in: a click there keeps Cards at once at
+    // A copied Cards at once with no copied lanes (a preset's: its lanes are not copied) is not drawn in: a click there keeps Cards at once at
     // its value now (onbLead), so lanes drawn for the copied count would send a list that drops the cards past it.
     const base = lanes ? lanes[2] : keep, cap = lanes ? onbLaneCap(keys, set, c, lanes, base) : null;
     let rows, real;
@@ -639,7 +641,8 @@
     else if (mine && !dlg.contains(at)) dlg.querySelector('.onboard-title').focus({ preventScroll: true });
   }
   // The focus goes to the heading of the first panel of the page, below the setup (Finish, Later): the Setup view
-  // gives way to Rules first (leaveSetup), as the view shows no panel; a panel the view leaves out is passed over.
+  // gives way to Rules first, or the first view whose panel shows (leaveSetup), as the view shows no panel; a panel the
+  // view leaves out is passed over.
   function onbToPanels() {
     if (shared0.leaveSetup) shared0.leaveSetup();
     const head = document.querySelector('#grid .panel:not([hidden]):not([data-view-off]) .panel-title');

@@ -6,7 +6,8 @@ for byte (jq -c, numbers as jq 1.7 and later keep them, and as jq 1.8 writes the
 Usage: python3 -S -m pylib.views <view> [<arg>...]    (the card lines on stdin; the engine runs it as pyview(),
        lib/records.sh, and the daemon serves it as its module views: pylib/daemon.py)
   steps                 the steps spent() prices (SPENTSTEPS, lib/records.sh): each seats, build, review, fix or rebase
-                        line whole; of a blocked line, its spent object, with the line's time first ({time} + spent);
+                        line whole, and each warm line that holds a usage (a ping with none reached no model and costs
+                        nothing); of a blocked line, its spent object, with the line's time first ({time} + spent);
                         and after each of those that holds a judge with sec, the judge call {step: "judge", model,
                         usage, tokens, time: the line's time}. cardsteps() reads it of a card's lines.
   issue <repo>          steps of the lines of the repository <repo> alone (spent()'s issue total).
@@ -172,6 +173,8 @@ def steps(lines):
         t = got(rec.time)
         if rec.step in SPEND:
             x, judge = line, got(rec.judge)
+        elif rec.step == "warm" and isinstance(got(rec.usage), dict):
+            x, judge = line, None
         elif rec.step == "blocked" and isinstance(rec.spent, dict):
             x = {"time": t, **rec.spent}
             judge = x.get("judge")

@@ -684,7 +684,7 @@ redpick() {
     # A card id is its second, its project and its issue: a card of issue 0 picked in the same second waits for the next.
     while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-0"; [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; do sleep 1; done
     w=$(stdb ask lines retried | jq -sc --arg s "$s" 'map(select(.step == "picked" and .mainRed == $s) | .card | strings | select(. != ""))') && jq -c --arg s "$s" --arg c "$card" --argjson w "$w" '{reds: map(if .sha == $s then .was = ((.was // []) + $w + [.card | strings | select(. != "")] | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)) | (if .was == [] then del(.was) else . end) | .card = $c else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
-      && l=$(line "$card" 0 picked ok "$(jq -c --arg s "$s" --arg b "${BEYOND:-}" --argjson of "${LANEOF:-null}" "$REDTITLE"'.[] | select(.sha == $s) | {title: redtitle, mainRed: $s}
+      && l=$(line "$card" 0 picked ok "$(jq -c --arg s "$s" --arg b "${BEYOND:-}" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$REDTITLE$CARDKIND"'.[] | select(.sha == $s) | ({title: redtitle, mainRed: $s} | .origin = cardorigin($fu))
         + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: "red"} + ($of.red // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
       && append "$(lockstamp "$l")" || { exec {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
     exec {lock}>&-; echo "$card 0 false"; return 0

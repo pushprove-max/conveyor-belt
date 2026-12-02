@@ -21,9 +21,9 @@ def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"])
     and (.line | type == "number") and ([.after, .before, .kind, .source] | all(type == "string")))));
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
-  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "lockSec", "reloadSec", "bookSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
-def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
+  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
+  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
   elif $k == "tokens" then .tokens | type == "object" and keys == ["claude", "codex"] and all(type == "number")
@@ -44,6 +44,8 @@ def ok: . as $r | (keys - known) == need
         and (.step != "start" or (.of | IN("build", "review", "fix", "test", "file", "land", "rebase", "split")))
         # A judge line (reviewlines(), lib/card.sh): the judge of a review, result failed with its reason when it failed.
         and (.step != "judge" or (.of == "review" and (.result | IN("ok", "failed"))))
+        # A warm line (warmstop(), lib/claudelast.sh): one keep-warm ping of a review pass, result failed when it got no answer.
+        and (.step != "warm" or (.result | IN("ok", "failed")))
         # port: the rebase line of a card's automatic port (landconflict(), lib/cardland.sh).
         and (.port == null or (.step == "rebase" and .port == true))
         # A land step's start line that opens a card's wait for a release run (releasewait(), lib/push.sh) or for
@@ -73,6 +75,8 @@ def ok: . as $r | (keys - known) == need
         and (.noIssue == null or (.step == "picked" and (.noIssue | type == "string")))
         and (.model // "" | type == "string") and (.effort // "" | type == "string") and (.head // "" | type == "string") and (.unread // "" | type == "string")
         and (.patch // "" | type == "string") and (.main // "" | type == "string") and (.seen // "" | type == "string")
+        # tree: on a review line, the staged tree it read, which a ref keeps (heldtree(), lib/claim.sh), for a judge replay (lib/replay.sh).
+        and (.tree // "" | type == "string")
         # route: the route a Claude or Codex session took when a proxy is set (session1(), claudereview(), codexreview()).
         and (.route // "proxy" | IN("proxy", "subscription"))
         # reused: a test line's says it reused a pass (true); a review line's is the time of the review it reuses.
@@ -124,6 +128,8 @@ def ok: . as $r | (keys - known) == need
         and ((has("sameClass") | not) or .sameClass == true)
         # A review that was given the security check (card.sh cardreview(), lib/trust.sh): only ever true, on a review line.
         and ((has("trust") | not) or (.trust == true and .step == "review"))
+        # What a review read (card.sh cardreview()): the whole change, the fix alone (fixonly()) or a last review it reuses; on a review line.
+        and ((has("scope") | not) or (.step == "review" and (.scope | IN("whole", "fix", "reused"))))
         # Why the fix loop ended (card.sh, loopstop()), on the review that ended it and the filed line, with the
         # reviews counted then: this card's (pass) and its earlier cards' (rounds).
         and (has("stop") | not) == ((has("pass") or has("rounds")) | not)
@@ -180,6 +186,8 @@ def ok: . as $r | (keys - known) == need
         # A picked line's lane (a whole number from 1) and its card's kind (pick(): lib/cardlanes.sh).
         and (.lane // 1 | type == "number" and . >= 1 and . == floor)
         and (.cardKind // "issue" | IN("issue", "followup", "test", "red", "release", "hand", "heal"))
+        # A picked line's origin (cardorigin(), lib/cardlanes.sh; read by origin, jq/metrics.jq), when it names one.
+        and (.origin // "other" | IN("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"))
         # A picked line's seconds the pick held the records' lock (line(), lockedfor(): lib/records.sh), 0 or more.
         and ((has("lockSec") | not) or (.step == "picked" and (.lockSec | type == "number" and . >= 0)))
         # A start line's seconds its code reload took (began(), lib/card.sh), 0 or more.
@@ -319,7 +327,7 @@ def typed:
   def date: type == "string" and (try (fromdate | type == "number") catch false);
   all(.sec, .cost, .limit, .depth, .yesFrom, .stalls, .resumed, .mutationResumes, .speedcheck, .waitSec, .pr, .pid; alt(type == "number"))
   and all(.visible, .branch, .base, .created, .model, .effort, .unread, .head, .started, .tail, .repo, .account, .reviewAccount,
-    .engine, .patch, .main, .seen, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
+    .engine, .patch, .main, .seen, .tree, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
   and all(.paths, .batch, .carried, .partial, .ran, .ranWhole, .doneLines; alt(strs)) and all(.followups, .doneWhenHolds; alt(nums))
   and all(.stats, .firstTry, .judge; alt(type == "object")) and all(.resumedFix, .resumeLost; alt(type == "boolean"))
   and all(.testFile, .noIssue, .brokeMain, .class, .waitsOn; . == null or type == "string")
@@ -329,8 +337,10 @@ def typed:
   and (.skipped | . == null or . == "owner") and (.port | . == null or . == true)
   and (.ended | alt(IN("passed", "failed", "killed", "timed out", "nothing selected"))) and (.kind | alt(IN("check", "transport")))
   and (.beyond | alt(IN("main is red", "control now"))) and (.cardKind | alt(IN("issue", "followup", "test", "red", "release", "hand", "heal")))
+  and (.origin | alt(IN("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other")))
   and (.route | alt(IN("proxy", "subscription"))) and all(.wholeSuite, .checks; alt(. == true))
   and ((has("sameClass") | not) or .sameClass == true) and ((has("trust") | not) or .trust == true)
+  and ((has("scope") | not) or (.scope | IN("whole", "fix", "reused")))
   and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))
   and ((has("lockSec") | not) or (.lockSec | type == "number" and . >= 0))
   and ((has("reloadSec") | not) or (.reloadSec | type == "number" and . >= 0))

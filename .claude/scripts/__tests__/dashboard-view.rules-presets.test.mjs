@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, act, rulesP, ruled, panel, clone, iso, T0, CONTROL, pickProject, rulesByPart } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle,full, act, rulesP, ruled, panel, clone, iso, T0, CONTROL, pickProject, rulesByPart } from './dashboard-view.helpers.mjs';
 
 const SOLO = { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card at a time.', builtin: true,
   set: { cap: 1, pushCheck: true, rules: { teststep: 'solo', teststeponly: false, pushbatch: false } } };
@@ -342,6 +342,61 @@ test('Presets: Edit preset counts the rules changed, saves version 4 of version 
   act(pp(w), 'preset-duplicate-solo').click();
   assert.deepEqual([ed().querySelector('.pre-title').textContent, ed().querySelector('.pre-source').textContent, act(ed(), 'preset-save').textContent, ed().querySelector('.pre-changed')],
     ['New preset: Solo', 'not saved yet · copy of Solo', 'Save', null], 'a built-in opens as a new copy, with no version of its own to save');
+});
+
+// Bug this guards (the review's case): a preset saved by `conveyor.sh preset save` with lanes, accounts, the fix seats,
+// the suite machine and rules.dayusd (a rule of another tab), edited on the Board with only its name changed, was saved
+// or copied as a file with none of them: the editor kept only the rules it has a row for.
+test('Presets: Edit preset keeps the settings it has no row for (lanes, accounts, fix seats, suite machine, dayusd) in its save and its file', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const d = data();
+  const set = { cap: 4, lanes: [['issue'], ['test']], laneLend: true, account: 'first', reviewAccount: 'second', fix: { cli: 'codex', model: 'gpt-6-astra', effort: 'high' },
+    testFix: { model: 'gpt-6.1-sol' }, suiteMachine: { kind: 'ssh', host: 'suite.example.com' }, rules: { dayusd: 30, pushbatch: false } };
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, set };
+  deliver(w, d);
+  const ed = () => pp(w).querySelector('.pre-detail');
+  pick(w, 'night-shift');
+  act(pp(w), 'preset-edit-night-shift').click();
+  assert.match(ed().querySelector('.pre-kept').textContent, /no row here: lanes, laneLend, account, reviewAccount, fix, testFix, suiteMachine, dayusd\./, 'the editor names the settings it keeps');
+  act(ed(), 'preset-name').value = 'Late shift';
+  act(ed(), 'preset-name').dispatchEvent(new w.Event('input'));
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  Array.from(ed().querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file').click();
+  await settle();
+  assert.deepEqual(JSON.parse(copied[0]).set, set, `Copy the file holds every setting of the preset unchanged: ${copied[0]}`);
+  assert.doesNotMatch(ed().textContent, /holds no account/, 'the file text no longer says it holds no account');
+  const out = await sent(w, () => act(ed(), 'preset-save').click());
+  assert.deepEqual(JSON.parse(out[0].args[out[0].args.indexOf('--set') + 1]), set,
+    `the save of the renamed preset holds every setting it has no row for: ${JSON.stringify(out[0].args)}`);
+});
+
+// Bug this guards (review): the preview offered Apply for an account the host file does not list and for a fix or
+// testFix seat whose CLI is not installed, which the host keeps as they are, and it did not say which lanes with kinds
+// Apply drops when the preset has fewer lanes than the record.
+test('Presets: the preview marks unlisted accounts and fix seats of a missing CLI as kept, and names the lanes Apply drops', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const d = data(), r = d.panels.rules.data;
+  r.accounts = ['first', 'second'];
+  r.control.lanes = [['issue'], [], ['docs', 'test'], ['bug']];
+  r.presets.presets[1] = { ...NIGHT, set: { cap: 4, lanes: [['issue']], account: 'ghost', reviewAccount: 'second',
+    fix: { cli: 'antigravity', model: 'agy-1', effort: null }, testFix: { cli: 'codex', model: 'gpt-6-astra', effort: null } } };
+  deliver(w, d);
+  pick(w, 'night-shift');
+  const row = (k) => pp(w).querySelector(`tr[data-rule="${k}"]`), box = (k) => act(pp(w), `preset-row-${k}`);
+  for (const [k, why] of [['account', 'kept: the host file lists no such account'], ['fix', 'kept: the CLI is not installed']]) {
+    assert.equal(row(k).dataset.skip, 'true', `${k} is kept`);
+    assert.deepEqual([box(k).checked, box(k).disabled], [false, true], `${k}: its Apply box is unchecked and disabled`);
+    assert.match(row(k).textContent, new RegExp(why), `${k} says why`);
+  }
+  for (const k of ['reviewAccount', 'testFix']) assert.deepEqual([box(k).checked, box(k).disabled], [true, false], `${k} (listed, installed) is applied`);
+  assert.deepEqual(Array.from(row('lanes').querySelectorAll('.pre-after .chip'), (c) => c.textContent), ['removes Card 3: docs, test', 'removes Card 4: bug'],
+    'each lane with kinds past the preset\'s one lane is named; the empty Card 2 is not');
+  assert.equal(act(pp(w), 'preset-apply').textContent, 'Apply 4 changes to sample', 'cap, lanes, reviewAccount and testFix: the kept ones are not counted');
+  // A snapshot that does not list the host's accounts keeps no account: the host decides.
+  delete r.accounts;
+  next(w, d);
+  assert.deepEqual([box('account').checked, box('account').disabled], [true, false], 'with no account list the account is applied');
 });
 
 // Bug this guards: a preset of yours could be deleted on one click, or the editor did not say which projects use it.

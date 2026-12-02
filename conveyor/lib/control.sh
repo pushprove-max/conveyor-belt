@@ -11,7 +11,10 @@
 # per-card seats by issue number ({"<issue>": {builder, reviewer, judge}}, each left out or {model, effort (null: the
 # project's)}, `control card`), which that issue's card runs on in place of the project's (seat(), SEATCARD);
 # judgeOn is whether the judge reads the reviews (judged()), judgeAlways the finding kinds it always accepts and judgeRare
-# the levels (P0 to P3, none by default) at which it may decline a finding as a rare case (judgeprompt()); account and
+# the levels (P0 to P3, none by default) at which it may decline a finding as a rare case (judgeprompt()); judgeLight
+# is null (the default: off) or the light judge {model, effort (none: medium; agy's default for an Antigravity
+# model)}, `control judge light`, which judges a
+# review with no P0 finding of a change to no pipeline file in place of judge (judgelight(); judged()); account and
 # reviewAccount are null or the name of one of the host file's accounts (ACCT, above); start is where
 # the owner's new issues start, queue or held (startCollaborator, held by default, is where a collaborator's start:
 # openedby, lib/paths.sh; an outside issue always starts held), startHeld the spans it was held ({from, to}: the newest issue number at each switch;
@@ -121,6 +124,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
       and (.cards | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "object" and length > 0
         and (keys - ["builder", "reviewer", "judge"]) == [] and all(.[]; type == "object" and (keys - ["effort"]) == ["model"] and (.model | type == "string")
           and (.effort == null or (.effort | type == "string"))))))
+      and (.judgeLight == null or (.judgeLight | type == "object" and (keys - ["effort"]) == ["model"] and (.model | type == "string") and (.effort == null or (.effort | type == "string"))))
       and (.judgeOn | type == "boolean") and (.judgeAlways | type == "array" and all(type == "string"))
       and (.judgeRare | type == "array" and all(IN("P0", "P1", "P2", "P3")))
       and (.depGuard | type == "boolean") and (.forced | type == "array" and all(type == "number"))
@@ -178,7 +182,9 @@ reading() { # [fresh]
 # A caller that also shows the free space passes the one reading it shows (KB, "" for none), so the two agree. The floor
 # is read as jq reads a number, so a floor packget gives as 1E+1 is 10 GB and shows as 10; one that is not a number
 # of 0 or more is 3. A loop that would run, with the rule dayusd on, is "paused by daily limit" when today's spend is
-# 90% or more of it (daywhy(), lib/records.sh): read only then, as it prices the day's steps.
+# 90% or more of it (daywhy(), lib/records.sh): read only then, as it prices the day's steps. A loop that would still
+# run is "paused by all-projects daily limit" when the host file's dayUsd is on and the spend of all its records is 90%
+# or more of it (machinedaywhy(), lib/records.sh). Only new cards wait for either.
 state() { # <control record> <percent> [<free KB>]
   local f fl='' s; if [ $# -ge 3 ]; then f=$3; else f=$(diskfree) || f=''; fi
   packget tunables.minFreeDiskGb fl 2>/dev/null || fl=''
@@ -188,6 +194,7 @@ state() { # <control record> <percent> [<free KB>]
     elif $f != "" and ($f | tonumber) < $fl * 1048576 then "paused: free disk \($f | tonumber * 10 / 1048576 | floor / 10) GB under the \($fl) GB floor"
     elif [$c.rules | objects | .dayusd | numbers | select(. > 0)] != [] then "day" else "running" end') || return
   if [ "$s" = day ]; then if daywhy "$1" >/dev/null; then s="paused by daily limit"; else s=running; fi; fi
+  [ "$s" != running ] || ! machinedaywhy >/dev/null || s="paused by all-projects daily limit"
   printf '%s\n' "$s"
 }
 # GitHub's limit used up: the time it resets, which the pick waits for (ghwait()) and health names as its reason.
@@ -328,6 +335,16 @@ JUDGENOW='def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.
     | if $a != null then {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark
       else ([$ok[][]] | first) as $m | select($m != null) | of($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g} end;'
 judgeseat() { seat judge; }
+# The light judge (the control record's judgeLight, `control judge light`) as {model, effort, agent}: its model on
+# the CLI the pack's models.allowed lists it under for the review, at its effort, else medium (an Antigravity one at
+# "", agy's default for the model), as judgenow() gives the record's judge. Nothing, and a failure, when the record
+# sets none, does not read, or names a model the pack no longer allows the review: the judge (judgeseat()) stands.
+judgelight() {
+  local c a; c=$(ctl 2>/dev/null) && modelsallowed a 2>/dev/null || return 1
+  jq -ce --argjson c "$c" "$SEATNOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string")) | .model as $m
+    | ([$ok | to_entries[] | select(.value | index($m)) | .key] | first) as $g | select($g != null)
+    | {model: $m, effort: (.effort // (if $g == "antigravity" then "" else "medium" end)), agent: $g} | ocmark' <<<"$a" 2>/dev/null
+}
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
 judgeon() { local c; c=$(ctl 2>/dev/null) && jq -ce 'select(.judgeOn) | .judgeAlways' <<<"$c"; }
@@ -1410,6 +1427,33 @@ cardpick() { # <issue>
   done
   jq -c --argjson n "$n" --arg m "$PICKMODEL" '{issue: $n} + . + {model: $m}' <<<"$out"
 }
+# The usage of one askmodel() call (lib/pick.sh) on <agent>, read from its <folder> before the caller removes it, as the
+# fields of the call's own card line: {model, effort, sec} and {tokens, usage} as a session's line on its program has
+# them, or unread when its output holds no token usage. A Claude call's from its JSON output (askmodel() keeps it in
+# raw), split as sessionread.jq splits a session's; a Codex call's from its events (err), as codexread.jq reads a
+# session's; an OpenCode call's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy call's
+# from its events, as agyread.jq reads them. A Codex call cut off before its turn completed (the timeout) has its
+# running total read from the session file Codex kept (rollout()), as judgecall() (lib/review.sh) reads a review
+# judge's. The file is kept: the Board reads Codex's session files for its usage reading and API spend. Its callers:
+# pickcall() (below) and splitcall() (lib/slices.sh).
+askuse() { # <agent> <folder> <model> <effort> <seconds>
+  local s run u=''
+  case $1 in
+    codex) run=''; s=$(rollout "$2/err"); [ -z "$s" ] || run=$(grep '"token_count"' "$s" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null)
+      u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/err" 2>/dev/null) ;;
+    opencode) u=$(jq -Rcn --arg m "$3" --argjson s "$5" "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
+    antigravity) u=$(jq -Rcn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
+    *) u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" '{model: $m, effort: $e, sec: $s}
+    + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
+       | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
+          h: ((.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0)}
+       | select(.i != null and .w != null and .r != null and .o != null)
+       | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
+       // {unread: "the judge'"'"'s answer holds no token usage"})' "$2/raw" 2>/dev/null) ;;
+  esac
+  [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg e "$4" --argjson s "$5" '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
+  printf '%s\n' "$u"
+}
 # The judge's call of Pick for me (cardpick()) and of the rule Pick settings (pickjudge(), lib/modelpick.sh), on the
 # issue <issue json> ({number, title, body, labels}). Sets the caller's PICKANS, the answer: {builder, reviewer,
 # judge}, each {model (null for a blank one), effort (null for none), why} as the judge gave them (nothing else
@@ -1421,7 +1465,7 @@ cardpick() { # <issue>
 # for each seat; else each model the pack allows the seat, at every effort its program takes.
 # shellcheck disable=SC2034 # PICKANS, PICKMODEL, PICKUSE, PICKPRICES and PICKWHY are the caller's, read by cardpick() and pickjudge()
 pickcall() { # <issue json> <control record> [<seats' models>]
-  local c=$2 issue=$1 k=${3:-null} a s x run size prices pp p d rc ans out effort model agent t0
+  local c=$2 issue=$1 k=${3:-null} a s x size prices pp p d rc ans out effort model agent t0
   PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
   modelsallowed a || { PICKWHY="the pack's models.allowed cannot be read"; return 1; }
   size=$(jq -c --arg area "$AREA" "$SPLITSIZE"' | .doneWhen |= length | .files |= length' <<<"$issue") || { PICKWHY="the issue's size cannot be read"; return 1; }
@@ -1462,27 +1506,8 @@ pickcall() { # <issue json> <control record> [<seats' models>]
   # A Codex judge set by family name runs on the model id askmodel() resolved it to: the line names that one, which
   # the Board has a price for.
   [ ! -s "$d/model" ] || { model=$(head -n 1 "$d/model"); PICKMODEL=$model; }
-  # The call's usage, as a session's line has it: a Claude judge's from its JSON output (askmodel() keeps it in raw),
-  # split as sessionread.jq splits a session's; a Codex judge's from its events (err), as codexread.jq reads a
-  # session's; an OpenCode judge's from its events, with OpenCode's cost, as opencoderead.jq reads them; an agy judge's
-  # from its events, as agyread.jq reads them. A Codex
-  # judge cut off before its turn completed (the timeout) has its running total read from the session file Codex
-  # kept (rollout()), as judgecall() (lib/review.sh) reads a review judge's. The file is kept: the Board reads Codex's
-  # session files for its usage reading and API spend.
-  case $agent in
-    codex) run=''; s=$(rollout "$d/err"); [ -z "$s" ] || run=$(grep '"token_count"' "$s" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null)
-      PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/err" 2>/dev/null) ;;
-    opencode) PICKUSE=$(jq -Rcn --arg m "$model" --argjson s $((SECONDS - t0)) "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
-    antigravity) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$d/events" 2>/dev/null) ;;
-    *) PICKUSE=$(jq -Rcn --arg m "$model" --arg e "${effort:-medium}" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s}
-    + (([inputs | fromjson? | objects | select(has("result") or has("is_error"))] | last | .usage | objects
-       | {i: (.input_tokens | numbers), w: (.cache_creation_input_tokens | numbers), r: (.cache_read_input_tokens | numbers), o: (.output_tokens | numbers),
-          h: ((.cache_creation | objects | .ephemeral_1h_input_tokens | numbers) // 0)}
-       | select(.i != null and .w != null and .r != null and .o != null)
-       | {tokens: {claude: (.i + .w + .o), codex: 0}, usage: {input: .i, write: (.w - .h), write1h: .h, read: .r, output: .o}})
-       // {unread: "the judge'"'"'s answer holds no token usage"})' "$d/raw" 2>/dev/null) ;;
-  esac
-  [ -n "$PICKUSE" ] || PICKUSE=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s $((SECONDS - t0)) '{model: $m, effort: $e, sec: $s, unread: "the judge'"'"'s answer holds no token usage"}')
+  # The call's usage, as a session's line has it (askuse(), above).
+  PICKUSE=$(askuse "$agent" "$d" "$model" "$effort" $((SECONDS - t0)))
   rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$out" ] || { PICKWHY="the judge ($model) did not answer: ${out:-exit $rc; 124 is the ${PICK_TIMEOUT}s timeout}"; return 1; }
   # The answer's JSON object: from its first { to its last }.
@@ -1541,7 +1566,7 @@ control() { # [action [arguments]]
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1838,6 +1863,15 @@ control() { # [action [arguments]]
           for x in "${@:2}"; do [[ $x =~ ^P[0-3]$ ]] || { bad; return; }; done
           f='.judgeRare = ($v[1:] | unique)'
         fi
+      # The light judge (judgeLight, judgelight()): a model the pack's models.allowed lists for the review, at an effort
+      # its CLI takes (cardok(), as a card's judge is checked); default takes it off, so every review has the judge.
+      elif [ "$a" = judge ] && [ "${1:-}" = light ]; then
+        if [ $# = 2 ] && [ "$2" = default ]; then f='.judgeLight = null'
+        else [ $# -ge 2 ] && [ $# -le 3 ] || { bad; return; }
+          modelsallowed ma 2>/dev/null || ma=''; x=$(cardok judge "$2" "${3:-}") || return 1
+          [ -z "$x" ] || { echo "conveyor: $x; nothing changed" >&2; return 2; }
+          f='.judgeLight = {model: $v[1]} + (if $v[2] == null then {} else {effort: $v[2]} end)'
+        fi
       else [ $# -ge 1 ] && [ $# -le 3 ] || { bad; return; }
       if [ "$1" = default ]; then [ $# = 1 ] || { bad; return; }; f='.[$a] = null'; else
       # A CLI installed on this host (hostclis(), which conveyor.sh read afresh for that CLI before the lock) and any
@@ -2003,11 +2037,11 @@ pysame() { # <what> <py> <sh> [args]
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
 # release or now, the area prefix for rules), o (now's open issues and the card ids of now that count, nowrefuse()),
 # hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the models.allowed in force, modelsallowed(), for
-# a card's seat set to a model).
+# a card's seat or the light judge set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
   local k=()
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;;
-    model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc") ;;
+    model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
@@ -2395,7 +2429,8 @@ nowrefuse() { # <control record> <issue | card id>
 # with no retry and no write: LOCKHELD unset) at a copy of the record with the entry not held, as control() releases
 # it. Then the line names the labels the owner set to never build that it has (rules.never), the rule followups when
 # it is off for a review follow-up, else what its `Depends on:` lines name, read as the pick reads them (DEPS,
-# lib/prompts.sh): the open issues of this repository (#N), each issue of another repository (owner/repo#N) and the card ids; else that it
+# lib/prompts.sh): the open issues of this repository (#N), each issue of another repository (owner/repo#N) not closed
+# (its far state in the record testpick() read, as the pick skips a closed one) and the card ids; else that it
 # waits on its parent issue's lines. A card has no `control force`, so what it waits on always keeps it out. With
 # <control record>, the record control() read. Fails, with a line on stderr, when a record cannot be read.
 nowcardwhy() { # <card id> <open issues json> <control record>
@@ -2420,8 +2455,8 @@ nowcardwhy() { # <card id> <open issues json> <control record>
   jq -r --argjson i "$i" --argjson c "$3" --arg fu "$FOLLOWUP" --argjson open "$(jq -c 'map(.number)' <<<"$2")" "$DEPS"'.[$i] | (.labels // []) as $l | ($c.rules.never // []) as $nv
     | if any($l[]; IN($nv[])) then "has a label you set to never build (\([$l[] | select(IN($nv[]))] | join(", ")))"
       elif $c.rules.followups == false and ($l | index($fu)) != null then "is a review follow-up, and the rule followups is off"
-      else [(needs[] | select(IN($open[])) | "#\(.)"), farneeds[], (.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+"))] | unique
-        | if . != [] then "waits on what its `Depends on:` lines name (\(join(", "))) until each lands or closes" else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$rec"
+      else [(needs[] | select(IN($open[])) | "#\(.)"), (farneeds[] as $x | select(.far[$x].open != false) | $x), (.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+"))] | unique
+        | if . != [] then "waits on what its `Depends on:` lines name (\(join(", "))) until each lands or closes" else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$(sed -n 3p <<<"$rows")"
 }
 # Whether the loop's turn picks from the now list (turnask() and turnpick(), lib/run.sh): the record lists an issue
 # or a card id there, the cap is above 0, and a slot under the cap is free or fewer than NOWMAX of the loop's own cards in progress

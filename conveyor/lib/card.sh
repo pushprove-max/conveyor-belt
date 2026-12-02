@@ -34,28 +34,20 @@ STEPFILES=1
 # card()); in the split step (splitcheck(), lib/slices.sh) it has not made them, so neither is swapped. A function that is running (card(), the step of card() it is in, and settle() or began() under it) goes on
 # in its old body to its end, as bash runs it: so the card keeps its old code, and says why once, when the new code
 # changes one of them, reads another form of step files (STEPFILES), or its files do not load or do not make the card's rules, header and settings. All this is for a commit that changes an engine file: one that changes none since the card's (noengine(), lib/install.sh) moves the card to it with no reload, and only its rules, header and settings are made again.
-# shellcheck disable=SC2034 # CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
+# shellcheck disable=SC2034 # NAMED: read by names() (lib/prompts.sh)
 switchcode() { # <card> <the step it begins>
-  local s p d v old new why='' light='' tmp f i k t0 o=() nv=(); RELOADSEC='' # the seconds of this step's reload, to the millisecond, for began()'s start line: none with no reload, or a move with no engine file changed (line() then writes 0)
+  local s p d why='' light='' tmp f i k t0 o=() nv=(); RELOADSEC='' # the seconds of this step's reload, to the millisecond, for began()'s start line: none with no reload, or a move with no engine file changed (line() then writes 0)
   s=$(jq -r --argjson p "$$" 'select(.pid == $p) | [.commit // "", .checkout // ""] | @tsv' "$SAYS" 2>/dev/null) || return 0
   IFS=$'\t' read -r p d <<<"$s"
   [ -n "$p" ] && [ -n "$RAN" ] && [ "$p" != "$RAN" ] && [ "$p" != "${CODESEEN:-}" ] && { [ -n "$OWN" ] || [ -z "$d" ] || [ "$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null)" = "$p" ]; } || return 0 # a checkout's record is a switch only to the commit the checkout holds, the code loaded below: a stale loop's own older commit is not (a card it started on the checkout's new code, cardload(), lib/install.sh), nor one the checkout has moved on from
   CODESEEN=$p; t0=${EPOCHREALTIME//[.,]/}; [ -n "$d" ] || d=$VERSIONS/$p/conveyor; tmp=$(mktemp -d) || return 0
   ! noengine "${d%/*}" "$RAN" "$p" || { light=1; : > "$tmp/load"; } # a commit that changes no engine file since RAN (noengine(), lib/install.sh, in the plugin folder that holds it): the card's code is already its code, so nothing loads (an empty $tmp/load) and the card moves to it with no archive and no codediff(); its start lines name it (began()) and a restart hands it on (cardcode(), lib/run.sh). Its rules, header and settings are made again below all the same, as they read the project's files too (.conveyor/card-rules.md and the area rule files in cardrules(), .conveyor/hooks.json in cardsettings()). One that changes an engine file, or that git cannot compare, is loaded.
-  v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$d/lib/card.sh" 2>/dev/null)
-  if [ -n "$light$OWN" ]; then old=$HERE new=$d # the old and new code's files, to compare (none with no engine file changed): each install's own read-only folder, or from a checkout the engine folders of the two commits that all cards share (codecache(), lib/install.sh), the new one loaded to run from the checkout ($d)
-  else old=$(codecache "$RAN") && new=$(codecache "$p" "${d%/*}") || old=''; fi
-  if [ -n "$light" ]; then :
-  elif [ "$v" != "$STEPFILES" ]; then why="the new code cannot read the step files that the old code saved (form $STEPFILES; the new code reads form ${v:-none})"
-  elif [ -z "$old" ] || ! ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$new" '' "$d" ) > "$tmp/load" 2>/dev/null || ! ( . "$tmp/load" && NAMED='' && names ) >/dev/null 2>&1; then
-    why="the new code's engine files did not load"
-  else
+  [ -n "$light" ] || why=$(codeuse s switchload "$d" "$p" "$tmp/load") || why=${why:-"the new code's engine files did not load"}; if [ -z "$light$why" ]; then # under codeuse() (lib/install.sh), so a sweep keeps the shared copies while they are read
     # The functions running now, from began() up to card(): declare -f heads each one the new code changes "<name> () ".
     for f in "${FUNCNAME[@]:1}"; do
       ! grep -qxF "$f () " "$tmp/load" || { why="the new code changes $f(), which the card is running in"; break; }
       [ "$f" != card ] || break
-    done
-  fi
+    done; fi
   [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" ) >/dev/null 2>&1 \
     || why=${why:-"the new code could not make the card's rules, header and settings"}
   [ -n "$why" ] || mv -f "$tmp/settings" "$CARDS/$1.settings" 2>/dev/null || why="the new code's settings for the card could not be saved as $CARDS/$1.settings"
@@ -73,6 +65,14 @@ switchcode() { # <card> <the step it begins>
   if [ -n "$why" ]; then echo "conveyor: card $1: Conveyor took commit $p; the card goes on with its old code, commit $RAN: $why"
   elif [ -n "$light" ]; then echo "conveyor: card $1: Conveyor took commit $p, which changes no engine file; the card goes on from its $2 step with no reload"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
+}
+# In switchcode(), under codeuse() (lib/install.sh): the new code's load (codediff()) to <load file>, from each install's own folder, or from a checkout the copies of the two commits that all cards share (codecache(), lib/install.sh), the new one run from the checkout.
+# Its form of step files (STEPFILES) is read from those files too, not from the checkout, which a landing can move on meanwhile. Prints why the card keeps its old code, or nothing.
+# shellcheck disable=SC1090,SC2034 # the load file is named at run time; CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
+switchload() { # <new engine folder: the install's, or the checkout's> <commit> <load file>
+  local old=$HERE new=$1 v w="the new code's engine files did not load"; [ -n "$OWN" ] || { old=$(codecache "$RAN") && new=$(codecache "$2" "${1%/*}"); } || { echo "$w"; return 0; }
+  v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$new/lib/card.sh" 2>/dev/null); [ "$v" = "$STEPFILES" ] || { echo "the new code cannot read the step files that the old code saved (form $STEPFILES; the new code reads form ${v:-none})"; return 0; }
+  ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$new" '' "$1" ) > "$3" 2>/dev/null && ( . "$3" && NAMED='' && names ) >/dev/null 2>&1 || echo "$w"
 }
 # The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder> and HERE on <run folder> (a cached copy's commit runs from its own folder: codecache(), lib/install.sh). paths.sh makes its paths from the run folder; the files after it load with HERE on the engine folder, so each file they source ($HERE/lib/...) is the engine folder's too, not the checkout's, which a landing can move on meanwhile.
 # shellcheck disable=SC1090,SC2034 # the engine folder is named at run time; CONVEYOR_CODE is read by paths.sh
@@ -274,8 +274,8 @@ card() { # <card> <issue> [<branch> <tip>]
   local from='' fromk='' was='' mode='' note='' old more base inh='' ib='' rv=$REVIEW yesfrom='' extra
   local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt hdr fin='' finrev earlier='' prv='' caught='' owe tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' mates=() t5=() trc ran apart='' back='' rf sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
-  local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid chead cseen own kept='' docpass='' docs parsecheck='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
-  local sv sc an ex ids fl # sv, sc, an, ex: a review's survived findings, whether it found more of the same kind (donewhen.sh sameclass()), its answers and the lines it cites (donewhen.sh repeats(), answers(); excerpts.sh excerpts()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
+  local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
+  local sv sc an ex ids fl kwp # kwp: the keepwarm() process (lib/claudelast.sh) that keeps the session a fix would resume warm while a review pass's review and judge run (cardreview()), which warmstop() ends and records; sv, sc, an, ex: a review's survived findings, whether it found more of the same kind (donewhen.sh sameclass()), its answers and the lines it cites (donewhen.sh repeats(), answers(); excerpts.sh excerpts()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
   local grown='' pretested='' tbefore='' pretfix='' # grown: the judge was asked about the size of its change (growcheck(), lib/slices.sh); pretested: pretest() ran or was skipped, once a card, and is not due again until a test-fix round; tbefore: review while pretest() runs, the before field of its test lines (cardfailed()); pretfix: the test-fix rounds (tfix) given before the first review
   local rline='' ended='{}' stop='' finend='{}' earlyend='' fe # rline, ended, stop: a review's line before it is written, and why the loop ended (loopstop()); finend, earlyend, fe: why the loop of a port's kept review ended, and the stop the filed line carries
   local lfix='' lintfixed='' cfix='' cland='' # lfix: the change the landing gate's lint fix left, its cardpatch() (lintgate(), lib/lint.sh); lintfixed: a lint fix at the review or landing gate (lintgate() returned 2) ran after the last review fix or test fix, which clear it: the review after it gets no P1 fix round (afterreview()); cfix: the BLOCKED lines its persisted-contract fix sessions were given, one a line (contractgate(), lib/contract.sh); cland: those its landings were refused with (cardland(), lib/cardland.sh)
@@ -546,15 +546,15 @@ cardreview() {
     # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply and its Assumed: lines.
     more=$(reviewseen "$wt" "$(if [ -n "$sk" ]; then echo "$sk"; elif [ -n "$sf" ]; then echo "$SPEEDREVIEW"; else echo "$BUGREVIEW"; fi)") \
       || { block "$c" "$n" "$wt" "review $pass: the engine could not read the commit trailers of the card"; return; }
-    # What this review reads, kept on its line: the staged change, the main commit and what it is shown beside the
-    # diff (seen: the trailers, D<n> lines and Assumed: lines above). A review due on the same three as the card's last review is
-    # that review again (reusable()), with no review session. Not the one review of a port, which reads the port's
-    # difference, not the change alone.
-    cpid=$(cardpatch "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null); cseen=$(git -C "$wt" hash-object --stdin <<<"$more")
+    # What this review reads, kept on its line: the staged change (its patch-id, and its tree, from which a judge replay rebuilds
+    # it after a fix round replaced it, lib/replay.sh), the main commit and what it is shown beside the diff (seen: the trailers,
+    # D<n> lines and Assumed: lines above). A review due on the same three as the card's last review is that review again
+    # (reusable()), with no review session. Not the one review of a port, which reads the port's difference, not the change alone.
+    cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null); cseen=$(git -C "$wt" hash-object --stdin <<<"$more")
     if [ -z "$fin" ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen"); then
       began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused tb=false
     else
-      pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
+      pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); ctree=$(heldtree "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
       # The one review of a port reads what the port changed: the kept patch against the staged change.
       if [ -n "$fin" ]; then
         finrev=$(<"$wt.review")
@@ -568,11 +568,11 @@ cardreview() {
       # review.rereviewWhole share of the change's lines (donewhen.sh fixonly()), or a retried card's (no fixtree: its session may have changed more): then the whole change.
       ins=$rv${fin:+$prv}; rr=''; pinh=''; rm -f "$wt.trust" # pinh: the last review's INHERITED answer, read before this review takes its file (fixvisible()); <worktree>.trust: review() added the security check to this review (trustreview(), lib/trust.sh), which its line records as trust
       [ -z "$refix" ] || [ -z "$fixtree" ] || [[ $ins != "$REVIEWHEAD"* ]] || ! fixonly "$wt" "$refix" || { rr=fix; ins=$FIXREVIEW${ins#"$REVIEWHEAD"}; pinh=$(inheritance "$wt.review"); }
-      redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr")"; } \
+      keepwarm "$wt" >/dev/null 2>&1 8>&- & kwp=$!; redbrief "$c" "$n" "$br"; t="the engine could not write the re-review section"; { [ -z "$refix" ] || more+=$'\n\n'"$(rereview "$c" "$wt" "$refix" "$rr")"; } \
         && t=$(reviewed "$wt" "$sprompt$more" "$ins"); rc=$?; rm -f "$wt.port"; tb=false; [ ! -e "$wt.trust" ] || tb=true
-      [ $rc = 0 ] || { block "$c" "$n" "$wt" "review $pass: $t"; return; }
+      [ $rc = 0 ] || { warmstop "$c" "$n" "$wt" "$kwp"; block "$c" "$n" "$wt" "review $pass: $t"; return; }
       # The judge (judged()): a finding it declines is no finding from here on, and a review left with none is a GO; the issue tells it whether the card is a follow-up, and its area. While it runs, <worktree>.reviewed holds the review's fields (its usage; began() drops it), as a bench reads its cost (SWE_LIVES).
-      redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(judged "$c" "$n" "$wt" "$sprompt" "$t" "$issue" "$fixtree" "${ftree:-}"); [ -n "${ftree:-}" ] || ! judgeruled "$t" || ftree=$(git -C "$wt" write-tree); ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
+      redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(judged "$c" "$n" "$wt" "$sprompt" "$t" "$issue" "$fixtree" "${ftree:-}"); warmstop "$c" "$n" "$wt" "$kwp"; [ -n "${ftree:-}" ] || ! judgeruled "$t" || ftree=$(git -C "$wt" write-tree); ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
       # The P3 findings it leaves, with the rule P3 off, are listed only (minor()).
       minor "$wt"
     fi
@@ -591,10 +591,10 @@ cardreview() {
     # from the tree before that fix (fixtree), which holds the lines the fix deleted; a reused review, from the tree the review it reuses read (rtree).
     ex=$(excerpts "$wt" "$fixtree"); rtree=$fixtree; fixtree=''
     # The line is written once the loop's end is known (stop, below); a review with no verdict blocks with it here. Its tail, the review's recorded lines (no USER-VISIBLE or VERDICT line; their last 60, TAIL in records.sh), as the reason is cut at 1500 characters: on a NO-GO, and on a GO with an OUTSIDE line, which the Board lists.
-    # Its rollout: the actions its ROLLOUT lines name; on a GO of a review session of the whole change or of the fix alone (not a port's difference or a reused review), [] when it names none, as that GO says the change needs none (cardready(), lib/cardland.sh); one of the fix alone was told the actions in force (rereview()). Bug: its GO naming none kept a NO-GO's migration the fix took out.
-    rline=$(grep -Ev "$UNRECORDED" "$wt.review" | jq -cRs --arg res "$res" --argjson t "$t" --arg v "$vis" --argjson k "$(counts "$wt.review")" --arg p "$cpid" --arg m "$chead" --arg s "$cseen" --argjson sv "${sv:-[]}" --argjson sc "$sc" --argjson an "${an:-[]}" --argjson tr "$tb" \
+    # Its rollout: the actions its ROLLOUT lines name; on a GO of a review session of the whole change or of the fix alone (not a port's difference or a reused review), [] when it names none, as that GO says the change needs none (cardready(), lib/cardland.sh); one of the fix alone was told the actions in force (rereview()). Bug: its GO naming none kept a NO-GO's migration the fix took out. Its scope: fix for a review of the fix alone (fixonly()), reused for a last review that stands (reusable()), whole otherwise, so a count can tell what each review read.
+    rline=$(grep -Ev "$UNRECORDED" "$wt.review" | jq -cRs --arg res "$res" --argjson t "$t" --arg v "$vis" --argjson k "$(counts "$wt.review")" --arg p "$cpid" --arg ct "$ctree" --arg m "$chead" --arg s "$cseen" --argjson sv "${sv:-[]}" --argjson sc "$sc" --argjson an "${an:-[]}" --argjson tr "$tb" --arg rr "$rr" \
       --argjson ro "$(rollouts "$wt.review" ROLLOUT)" --argjson h "$(sed -n 's/^DONE-WHEN: D\([0-9][0-9]*\) holds[[:space:]]*$/\1/p' "$wt.review" | jq -sc 'unique')" --argjson ex "${ex:-[]}" --argjson pl "$(proofline "$wt" | jq -Rsc 'split("\n") | {match: map(select(. == "match")) | length, differs: map(select(. == "differs")) | length, none: map(select(. == "none")) | length}')" --argjson whole "$([ "$res" = GO ] && [ "$rr" != reused ] && [ -z "$fin" ] && echo true || echo false)" \
-      'sub("\n+$"; "") as $r | $t + {reason:$r,visible:$v,counts:$k,proofLines:$pl,patch:$p,main:$m,seen:$s} + (if $res == "NO-GO" or ($r | test("(^|\n)(OUTSIDE|SELFHEALS): ")) then {tail: $r} else {} end) + (if $sv == [] then {} else {survived: $sv} end) + (if $sc then {sameClass: true} else {} end) + (if $an == [] then {} else {answers: $an} end) + (if $h == [] then {} else {doneWhenHolds: $h} end) + (if $ro != [] or $whole then {rollout: $ro} else {} end) + (if $ex == [] then {} else {excerpts: $ex} end) + (if $tr then {trust: true} else {} end)')
+      'sub("\n+$"; "") as $r | $t + {reason:$r,visible:$v,counts:$k,proofLines:$pl,patch:$p,main:$m,seen:$s} + (if $ct == "" then {} else {tree: $ct} end) + (if $res == "NO-GO" or ($r | test("(^|\n)(OUTSIDE|SELFHEALS): ")) then {tail: $r} else {} end) + (if $sv == [] then {} else {survived: $sv} end) + (if $sc then {sameClass: true} else {} end) + (if $an == [] then {} else {answers: $an} end) + (if $h == [] then {} else {doneWhenHolds: $h} end) + (if $ro != [] or $whole then {rollout: $ro} else {} end) + (if $ex == [] then {} else {excerpts: $ex} end) + (if $tr then {trust: true} else {} end) + {scope: (if $rr == "" then "whole" else $rr end)}')
     [ -n "$rline" ] || rline='{}' # the grep finds no line in a review of only unrecorded lines: that is no failure
     [ "$res" != none ] || { reviewlines "$c" "$n" "$res" "$rline"; block "$c" "$n" "$wt" "review $pass ended without one clear verdict$unclear"; return; }
   fi
@@ -619,7 +619,7 @@ cardfix() {
     # (a MINOR line, minor()), or a rollout action (a ROLLOUT line, no defect), is not its to fix. Each finding it is told is led by its id (donewhen.sh numbered(), fixlines()).
     # It runs on the fix seat (seat(): the builder's unless the control record sets fix). Its round's number is one no round in the folder has (roundno()), and its entry in the attempts record, which the next fix prompt and a retry's brief show (fixattempt(), lib/attempts.sh), is written when it ends, with its reply: checked() can run a session that replaces that reply, and can block the card.
     ids=$(numbered "$wt") && fl=$(fixlines "$wt" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not give the review's findings their ids"; return; }; bugunlock "$wt" "$ids" # an accepted finding at a proved test unlocks it (bugproof.sh bugunlock())
-    local fp; redbrief "$c" "$n" "$br"; fp=$(willcheck "$c" "$issue" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not make the section What the review will check: the card records or the review prompt's rules could not be read"; return; }; [ -z "$fp" ] || fp=$'\n\n'$fp; fp=$(fixprompt "$sprompt$fp" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl"); t=$(session "$wt" "$fp" fix fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
+    local fp fd; redbrief "$c" "$n" "$br"; fp=$(willcheck "$c" "$issue" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not make the section What the review will check: the card records or the review prompt's rules could not be read"; return; }; fd=$(fixprompt "$fp" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl"); fd=${fd#"${fd%%[!$'\n']*}"}; [ -z "$fp" ] || fp=$'\n\n'$fp; fp=$(fixprompt "$sprompt$fp" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl"); t=$(session "$wt" "$fp" fix fix "$fd" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; } # fd: the fix's delta, fixprompt() of the willcheck section and the attempts record as they are now, without the card prompt: session1() tells it in place of fp to a warm session it resumes that did not compact and was told sprompt as it is now, its attempts section aside (fixwarm(), lib/claudelast.sh)
     fixed=$((fixed + 1)); local fr; fr=$(roundno "$wt" "$((pass + rounds))"); fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$(lastreply "$wt.out")" "$ids" "$rl" || :
     t=$(mutsession "$c" "$n" "$wt" "$fp" fix fix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; }; checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
     # This fix round's findings, with their ids, and the diff it made, for the review after it (donewhen.sh repeats(), rereview()).

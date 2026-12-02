@@ -45,9 +45,10 @@ session file, and nor does a Codex run that fails before it starts a session, su
 are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
 `conveyor.sh control judge on|off`, `conveyor.sh control judge always [<kind>...]`,
-`conveyor.sh control judge rare <level>...|none` and
+`conveyor.sh control judge rare <level>...|none`,
+`conveyor.sh control judge light <model> [effort]|default` and
 `conveyor.sh control judge <cli> <model> [effort]` set the review's judge (below, The judge): each project's record holds
-its own, and the Board's Rules tab sets them in its Judge row.
+its own, and the Board's Rules tab sets all of them but the light judge in its Judge row.
 
 `conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat (below, Test actions), and
 `conveyor.sh control tests default` clears it.
@@ -428,6 +429,13 @@ such a decline starts with "rare case". At each other level, "rare case" is no r
 `conveyor.sh control judge rare none` clears the levels. The default is none: the judge declines no finding as a rare
 case. A word that is not a level is refused, and the setting does not change.
 
+`conveyor.sh control judge light <model> [effort]` sets a light judge: a second model that judges a review in place of
+the judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
+other review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review, and the
+effort one that its CLI takes; else the command refuses it and the setting does not change. With no effort, it runs at
+medium. `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review.
+When the pack stops listing the model, the judge judges every review again.
+
 The judge also gives each finding that it accepts or marks outside a kind, from what its failure does, never from
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,
 or the belt or a card gets stuck and only a person can free it. `self-heals`: the failure heals itself (a longer wait,
@@ -519,7 +527,10 @@ A Claude fix session for review findings or failed tests continues the card's la
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
 (`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),
 only when both ran on the same model. For each, the last session must have ended 280
-seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
+seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A continued fix for review findings gets only
+its own part of the prompt: the section What the review will check, the earlier attempts at the issue, the fix instructions and the findings. It does not get the card's
+brief again. It gets the whole prompt when the last session compacted its context at any time, when the card's brief changed since
+that session got it, or when Conveyor cannot tell (OpenCode and `agy`). A resumed fix that the CLI cannot find runs once more as a new session, with the whole prompt
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
 account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the
@@ -720,6 +731,7 @@ date.
 | `result` event's `structured_output` | `lib/pick.sh`: `askmodel()`; `jq/judgelines.jq`, for `judgecall()` | 2.1.334 | 2026-12-02 |
 | `result` event's `num_turns` | `jq/sessionread.jq`; `lib/claudelast.sh`: `fixlost()` (with `is_error`: an error result of no turns is a resumed fix that found no session); `lib/pick.sh`: `askmodel()` (the turns of an answer that failed) | 2.1.334 | 2026-12-02: `builder()`'s call with `--resume` of a session that is not there exited 1 with an error result of `num_turns` 0 |
 | `result` event's `usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `lib/session.sh`: `watch()` | 2.1.334 | 2026-12-02 |
+| `type: "system"` with `subtype: "compact_boundary"` | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt) | none | not seen: no run has shown the compaction |
 | `result` event's `duration_api_ms` and `permission_denials` | `jq/sessionread.jq` | 2.1.334 | 2026-12-02 |
 | `result` event's `modelUsage` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`) | `jq/sessionread.jq`; `watch()` | 2.1.334 | 2026-12-02 |
 | `type: "assistant"` with `message.id`, `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens`) | `jq/sessionread.jq`; `watch()`; `routecall()` | 2.1.334 | 2026-12-02 |
@@ -758,6 +770,7 @@ date.
 | `models[].id` in `models_cache.json`, when a model has no `slug` | `lib/control.sh`: `codexmodel()` | none | not seen: on 0.171.0 no model in the file has `id` |
 | `thread.started` with `thread_id` | `lib/claudelast.sh`: `rollout()` | 0.171.0 | 2026-12-02 |
 | `token_count` lines in the session file `sessions/.../rollout-*-<thread id>.jsonl` of the Codex folder (`CODEX_HOME`, else `~/.codex`), with `payload.info.total_token_usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `lib/session.sh`: `watch()`, `stopped()`, `session1()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/control.sh`: `pickcall()`. Each finds the file with `rollout()` | 0.171.0 | 2026-12-02 |
+| `compacted` lines in the session file of a thread | `lib/claudelast.sh`: `claudelast()` (a fix that continues a compacted session gets the whole prompt) | none | not seen: no run has shown the compaction |
 | `turn.completed` with `usage` (`input_tokens`, `cached_input_tokens`, `output_tokens`) | `jq/codexread.jq`; `lib/session.sh`: `REVIEWREAD`, `watch()` | 0.171.0 | 2026-12-02 |
 | `item.started`, `item.completed` with `item.type`. In a build session, `watch()` and `jq/codexread.jq` do not count an `error` item as a turn. In a review, `watch()` counts each completed item as a turn, an `error` item too, and `REVIEWREAD` counts an `error` item as a tool call of the kind `error` | `jq/codexread.jq`; `REVIEWREAD`; `watch()` | 0.171.0 | 2026-12-02: `builder()`'s call gave two `error` items, warnings of `--dangerously-bypass-hook-trust` |
 | `item.type: "command_execution"` with `item.command` | `watch()` | 0.171.0 | 2026-12-02 |
@@ -2925,7 +2938,11 @@ pack's `review.trustPaths`, or when an added line holds one of the fixed strings
 call (`eval `, `exec(`, `child_process`, `subprocess`, `os.system`, `shell=True`, `Popen(`, `sh -c`, `bash -c`), a
 fetch (`curl `, `fetch(`), a file read or write (`open(`, `readFile`, `writeFile`), a secret or a right (`password`,
 `secret`, `token`, `auth`, `permission`), a query (`SELECT `, `INSERT `, `UPDATE `, `DELETE FROM`) or page markup
-(`innerHTML`, `dangerouslySetInnerHTML`). The checklist asks the reviewer to trace untrusted input to where it is
+(`innerHTML`, `dangerouslySetInnerHTML`). `token` counts only when no letter, digit or `_` follows it: `auth_token`
+counts, `tokens` and `input_tokens` do not. The scan of added lines skips a line that is all comment (it starts with
+`#`, or with `//`, `/*`, `/**` or `*` and then a space or the line's end), a doc (`*.md`, a `docs/` folder) and a test
+file (`*.test.*`, `*_test.*`, `test_*.py`, a `tests/` or `__tests__/` folder). A shell case branch such as `*) curl`
+is still read. A glob of `review.trustPaths` still matches every changed file. The checklist asks the reviewer to trace untrusted input to where it is
 used, to check who may act, to find a check that fails open and to find a secret in code, a log or a fixture. Each
 such finding names a concrete attack path. A problem with no attack path is an `UNPROVEN:` line. Other reviews do
 not change, and no extra review session runs. The review's line in the card's record has `"trust": true` when its
@@ -3028,8 +3045,14 @@ step's cache writes are of that one cache time. A cause with no tokens costs 0. 
 when the step wrote at both cache times, when its model has no price or when more than one model ran the step. A sum
 for a cause is null when one of its costs is null.
 
-Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked}`. `time` is the
-start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `parts`
+Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked, end}`. `time` is the
+start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `end`
+tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side error), `wake` (a wake
+came after the turn read the issues), `stale` (a pick found the loop's code stale), `judged` (the same-file check
+lets no more issues start in this turn: the issues it judged have started or got a dependency, or you released a new
+text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for a different reason,
+for example a pause or a limit) or
+`nopick` (the turn made no pick). `parts`
 gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `ask`, `restart`, `picks`, `overlap`
 (the same-file check, not in `picks`) and `wait`. A part that the turn did not get to is 0.
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.

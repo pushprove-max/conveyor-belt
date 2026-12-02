@@ -78,7 +78,7 @@ GOOD = [
          slow=[{"file": "a", "sec": 1, "budget": 2, "changed": True, "cpu": None, "from": "x"}], timed=[{"file": "a", "sec": 1, "cpu": None}],
          times={"a": 1}, clocks={"a": 2}, why={"a": ["changed"]}, wholeSuite=True, ranCases={"a": ["c"]}, ranWhole=["a"], caseTotal=3,
          verdicts=[{"case": "c", "verdict": "flaky"}], mainRun={"sha": "s", "sec": 1, "exit": 0}),
-    line("review", "nogo", stop="max-reviews", rounds=0, trust=True, proofLines={"match": 1, "differs": 0, "none": 2}, rollout=[], bookSec=4.25,
+    line("review", "nogo", stop="max-reviews", rounds=0, trust=True, scope="fix", proofLines={"match": 1, "differs": 0, "none": 2}, rollout=[], bookSec=4.25,
          reused="2026-02-01T00:00:00Z", survived=[{"id": "f1", "rounds": 2}], sameClass=True, doneLines=["D1 met: x"],
          answers=[{"id": "f1", "answer": "a", "first": {}}], excerpts=[{"at": "a:1", "from": 1, "lines": ["x"], "side": "new"}],
          doneWhen={"items": 2, "met": 1, "failed": ["D2"], "notes": ["n"]}, doneWhenItems=[{"n": 1, "text": "t", "said": None}],
@@ -117,7 +117,7 @@ def fixtures():
     out += [{**o, "step": "future"} for o in out if isinstance(o.get("step"), str)]
     texts = [json.dumps(o) for o in out]
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
-                    json.dumps(line("picked", newField=1)), json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
+                    json.dumps(line("picked", newField=1)), json.dumps(line("review", scope="partial")), json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
                     json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
                     json.dumps(line("picked", lane=1.5)),
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
@@ -200,6 +200,9 @@ class Check(Folder):
         self.assertEqual(out.splitlines(), jq, f"state.py check of {len(texts)} fixture lines: {err}")
         refused = {int(x.split("\t")[0]) for x in jq}
         self.assertFalse(refused & set(range(1, len(GOOD) + 1)), f"check.jq refused a GOOD fixture line: {jq[:3]}")
+        # A review line's scope other than whole, fix or reused (bug: a scope cardreview() never writes, taken by both checks).
+        scope = texts.index(json.dumps(line("review", scope="partial"))) + 1
+        self.assertIn(scope, refused, f"check.jq took a review line of scope partial: {texts[scope - 1]}")
         # The last three fixture lines carry a lockSec of -1 and of "1" on a picked line, and one on a worktree line:
         # agreement alone passes when both checks take them, so each must be refused (bug: a lockSec off a picked line).
         lock = set(range(len(texts) - 2, len(texts) + 1))
@@ -340,7 +343,7 @@ class Load(unittest.TestCase):
             seed = json.load(f)
         c = schema.load_control({**seed, "laterKey": 1})
         self.assertEqual((c.mode, c.held, c.extra), (seed["mode"], seed["held"], {"laterKey": 1}))
-        for k, v in (("mode", "running"), ("cap", "6"), ("held", ["7"]), ("model", {"effort": "high"})):
+        for k, v in (("mode", "running"), ("cap", "6"), ("held", ["7"]), ("model", {"effort": "high"}), ("judgeLight", {"effort": "low"})):
             with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
                 schema.load_control({**seed, k: v})
             self.assertEqual(e.exception.field, k)

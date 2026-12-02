@@ -50,7 +50,7 @@ replaysetup() {
   rline c1-7 7 1 "$P7" '{"accepted":[{"n":1,"finding":"[P1] a.txt:2 F-one. Proof: p. At a.txt:2: `l2`","place":"inside","reason":"real","cost":"none"}],"declined":[{"n":2,"finding":"[P2] a.txt:1 F-two","place":"outside","reason":"style"}]}'
   landed c1-7 7 2026-11-01T00:02:00Z
   # Findings ruled OUTSIDE on issue 7 (#1734): c1-0, before c1-7's judge ran, one in judge.outside and one that went to the
-  # self-heals list (outside: true); c1-13, after it ran. Neither review has a ruling to replay, so neither is a case.
+  # self-heals list (outside: true); c1-13, after it ran. Both are cases, skipped: neither card has a landed commit, a kept patch or a staged tree.
   rline c1-0 7 0 "$P7" '{"outside":[{"n":1,"finding":"[P2] b.txt:1 F-out","place":"outside","reason":"old code too","effect":"harm"}],"selfheals":[{"n":2,"finding":"[P3] b.txt:2 F-heal","place":"outside","reason":"a typo","effect":"self-heals","outside":true}]}'
   rline c1-13 7 8 "$P7" '{"outside":[{"n":1,"finding":"[P2] b.txt:3 F-late","place":"outside","reason":"later"}]}'
   # c1-7's declines: one of an earlier round, before its judge ran (00:00:55, when its review read the list), which
@@ -129,11 +129,11 @@ t_replayjudge() {
   fx_pick "$STUBJUDGE"'; replay judge claude-haiku-5-5 low'
   [ "$RC" = 0 ] || fail "the replay failed: $(cat "$T/$CASE/run.out")"
   out=$(tail -n 1 "$T/$CASE/run.out")
-  jq -e '{reviews, skipped, findings, agree, unanswered, usd, recordedUsd, model, effort} == {"reviews":3,"skipped":3,"findings":3,"agree":2,"unanswered":1,"usd":0.3,"recordedUsd":6,"model":"claude-haiku-5-5","effort":"low"}' <<<"$out" >/dev/null \
+  jq -e '{reviews, skipped, findings, agree, unanswered, usd, recordedUsd, model, effort} == {"reviews":3,"skipped":5,"findings":3,"agree":2,"unanswered":1,"usd":0.3,"recordedUsd":6,"model":"claude-haiku-5-5","effort":"low"}' <<<"$out" >/dev/null \
     || fail "the replay's counts and costs: $out"
   # Bug caught: the replay read only ACCEPT and DECLINE lines, so c1-7's F2 OUTSIDE (a repeat of an OUTSIDE ruling, as the
   # judge's rules ask) counted as unanswered.
-  [ "$(jq -c .differ <<<"$out")" = '[{"card":"c1-7","issue":7,"n":2,"finding":"[P2] a.txt:1 F-two","recorded":"decline","replay":"outside","reason":"harm: b.txt:1 was already ruled outside"}]' ] \
+  [ "$(jq -c .differ <<<"$out")" = '[{"card":"c1-7","issue":7,"n":2,"finding":"[P2] a.txt:1 F-two","severity":"P2","recorded":"decline","replay":"outside","reason":"harm: b.txt:1 was already ruled outside"}]' ] \
     || fail "the findings where the rulings differ: $(jq -c .differ <<<"$out")"
   [ "$(jq -c '.calls | map([.card, .usage.input, .failed // ""])' <<<"$out")" = '[["c1-7",1000000,""],["c1-8",1000000,""],["c1-11",1000000,"the judge call failed (timeout)"]]' ] \
     || fail "each call's usage, the failed one's too, is not recorded: $(jq -c .calls <<<"$out")"
@@ -220,7 +220,7 @@ t_replayestimate() {
     || fail "the estimate wrote other files than the lock and the state database: $(cd "$ST" && find . -type f | sort | comm -13 <(echo "$before") - | tr '\n' ' ')"
   local head; head=$(sed -n '/^# SPDX/,/^[^#]/p' "$SRC/lib/replay.sh")
   grep -q 'REPLAYS\.lock' <<<"$head" && grep -q 'state\.db' <<<"$head" || fail "the header of lib/replay.sh does not name each file an estimate makes"
-  head -n 1 "$T/$CASE/run.out" | jq -e '. == {"estimate":true,"model":"claude-haiku-5-5","effort":"medium","reviews":3,"skipped":3,"findings":4,"usd":0.3,"recordedUsd":6}' >/dev/null \
+  head -n 1 "$T/$CASE/run.out" | jq -e '. == {"estimate":true,"model":"claude-haiku-5-5","effort":"medium","reviews":3,"skipped":5,"findings":4,"usd":0.3,"recordedUsd":6}' >/dev/null \
     || fail "the estimate: $(cat "$T/$CASE/run.out")"
   # Bug caught: `conveyor.sh pick replay` (commands/pick.sh) did not reach replay(), which the cases above call
   # directly; the estimate is the one replay the CLI can run here with no judge.
@@ -241,8 +241,8 @@ t_replaylong() {
     | {card: "c1-7", issue: 7, step: "review", time: "2026-11-01T01:\($i):00Z", tokens: {claude: 0, codex: 0}, result: "GO", sha: "", reason: "", main: $m, patch: $p,
        judge: {model: "claude-sonnet-5-5", effort: "medium", sec: 5, tokens: {claude: 1000000, codex: 0}, usage: $u, accepted: [{n: 1, finding: $f, place: "inside", reason: "real", cost: "none"}]}}' >> "$ST/cards.jsonl"
   fx_in '. "$HERE/lib/replay.sh"; replay judge claude-haiku-5-5 --estimate --last 50'
-  [ "$RC" = 0 ] && head -n 1 "$T/$CASE/run.out" | jq -e '{reviews, skipped, findings} == {"reviews":43,"skipped":3,"findings":44}' >/dev/null \
-    || fail "the estimate of 46 reviews (43 replayed, 3 skipped): $RC $(head -c 2000 "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && head -n 1 "$T/$CASE/run.out" | jq -e '{reviews, skipped, findings} == {"reviews":43,"skipped":5,"findings":44}' >/dev/null \
+    || fail "the estimate of 48 reviews (43 replayed, 5 skipped): $RC $(head -c 2000 "$T/$CASE/run.out")"
 }
 
 # Bug caught: a finding declined on issue 9 as a rare case (00:04:20), then as claim wrong (00:05:30), then as other
@@ -311,16 +311,90 @@ t_replayseatwait() { replayseat 0; }  # a ruling replaced during the wait
 t_replayseatfirst() { replayseat 1; } # a first decline made during the wait: the judge read none
 
 # Bug caught (issue 1559): a review whose judge only sent findings to the self-heals list (judge.selfheals) is no
-# case, and a mixed one drops those rulings, so the replay never compares a self-heals ACCEPT. An OUTSIDE one is left
-# out, as every OUTSIDE ruling is.
+# case, and a mixed one drops those rulings, so the replay never compares a self-heals ACCEPT. Bug caught (#2571): an
+# OUTSIDE one was left out, as every OUTSIDE ruling was, in place of being compared as ruled OUTSIDE.
 t_replayheals() {
   setup '[]'
   jq -cn '{card: "c1-20", issue: 20, step: "review", time: "2026-11-01T00:10:00Z", result: "GO", judge: {model: "m", sec: 1, selfheals: [
     {n: 1, finding: "[P2] a.txt:1 F-heal", place: "inside", reason: "the next turn", effect: "self-heals", cost: "none"},
     {n: 2, finding: "[P2] b.txt:1 F-out", place: "outside", reason: "not the change", effect: "self-heals", outside: true}]}}' >> "$ST/cards.jsonl"
   fx_in '. "$HERE/lib/replay.sh"; replaycases 20'
-  [ "$RC" = 0 ] && [ "$(jq -c 'select(.card == "c1-20") | .findings' "$T/$CASE/run.out")" = '[{"n":1,"finding":"[P2] a.txt:1 F-heal","place":"inside","accept":true}]' ] \
-    || fail "replaycases 20 does not give c1-20's self-heals ACCEPT as an accepted finding alone: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(jq -c 'select(.card == "c1-20") | .findings' "$T/$CASE/run.out")" = '[{"n":1,"finding":"[P2] a.txt:1 F-heal","place":"inside","ruling":"accept"},{"n":2,"finding":"[P2] b.txt:1 F-out","place":"outside","ruling":"outside"}]' ] \
+    || fail "replaycases 20 does not give c1-20's self-heals ACCEPT as accepted and its self-heals OUTSIDE as ruled OUTSIDE: $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs caught (#2571): a review that a fix round followed was skipped, as the commit that landed is not the change it
+# read, so the replay never took a round-1 NO-GO review; and its OUTSIDE rulings were left out. c1-30's round-1 NO-GO
+# review read "pre" on main and keeps its staged tree; its fix round added "fixed", and that commit landed. Its judge
+# accepted F1 and ruled F2 (judge.outside) and F3 (self-heals, outside) OUTSIDE. Bug caught: F4, of a kind always
+# accepted, which its judge ruled OUTSIDE (in judge.accepted, its reason saying so), counted as ACCEPT, so the replay
+# judge's OUTSIDE on it was a false disagreement.
+# Bug caught: the replay printed no table of the findings where the rulings differ, with their severity and rulings.
+t_replayprefix() {
+  local main tree pp s2 k
+  replaysetup
+  main=$(git -C "$R" rev-parse HEAD)
+  echo pre >> "$R/a.txt"; git -C "$R" add a.txt; tree=$(git -C "$R" write-tree); pp=$(git -C "$R" diff --cached --binary --no-renames -U0 HEAD | diffid)
+  echo fixed >> "$R/a.txt"; git -C "$R" commit -qam fixed; s2=$(git -C "$R" rev-parse HEAD)
+  [ "$(git -C "$R" diff --binary --no-renames -U0 "$s2^" "$s2" | diffid)" != "$pp" ] || fail "the landed commit's patch-id is the pre-fix one, so the case proves nothing"
+  base=$main rline c1-30 9 9 "$pp" '{"accepted":[{"n":1,"finding":"[P1] a.txt:9 F-pre","place":"inside","reason":"real","cost":"none"},
+    {"n":4,"finding":"[P2][security] c.txt:1 F-sec","place":"outside","reason":"always accepted: a security finding (the judge found it outside the change: old code)","cost":"none"}],"declined":[],
+    "outside":[{"n":2,"finding":"[P2] b.txt:1 F-old","place":"outside","reason":"old code","effect":"harm"}],
+    "selfheals":[{"n":3,"finding":"[P3] b.txt:2 F-typo","place":"outside","reason":"a typo","effect":"self-heals","outside":true}]}' "$STUB/c1-30"
+  jq -c --arg t "$tree" '. + {time: "2026-11-01T00:10:00Z", result: "NO-GO", tree: $t}' "$STUB/c1-30" >> "$ST/cards.jsonl"
+  sha=$s2 landed c1-30 9 2026-11-01T00:12:00Z
+  # The case, staged from its tree; with a tree git no longer holds or a text that is no tree id, it falls back to the
+  # landed commit, whose patch-id is not the review's, so it is skipped.
+  fx_in '. "$HERE/lib/replay.sh"; k=$(replaycases 20 | jq -c "select(.card == \"c1-30\")"); echo "$k"; replayable "$k" && echo staged
+    replayable "$(jq -c ".tree = \"$(printf "0%.0s" {1..40})\"" <<<"$k")" || echo gone; replayable "$(jq -c ".tree = \"--help\"" <<<"$k")" || echo bad'
+  k=$(head -n 1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(jq -c '[.tree, .patch, .findings]' <<<"$k")" = "$(jq -cn --arg t "$tree" --arg p "$pp" '[$t, $p, [{n: 1, finding: "[P1] a.txt:9 F-pre", place: "inside", ruling: "accept"},
+      {n: 2, finding: "[P2] b.txt:1 F-old", place: "outside", ruling: "outside"}, {n: 3, finding: "[P3] b.txt:2 F-typo", place: "outside", ruling: "outside"},
+      {n: 4, finding: "[P2][security] c.txt:1 F-sec", place: "outside", ruling: "outside"}]]')" ] \
+    && [ "$(tail -n +2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'staged gone bad ' ] \
+    || fail "replaycases 20 does not give c1-30 with its tree and its OUTSIDE rulings, or a gone or bad tree was staged: $(cat "$T/$CASE/run.out")"
+  # The replay of c1-30 alone (the newest review): its judge reads the pre-fix change, with the patch-id its review kept.
+  fx_pick 'judgecall() {
+      git -C "$1" diff --cached > "$STUB/c1-30.diff"; git -C "$1" diff --cached --binary --no-renames -U0 HEAD | diffid > "$STUB/c1-30.pid"
+      printf "%s\n" "F1 DECLINE: not real" "F2 OUTSIDE: harm: old code" "F3 ACCEPT: a typo" "F4 OUTSIDE: harm: old code" > "$1.judge"
+      echo "{\"model\":\"claude-haiku-5-5\",\"effort\":\"low\",\"sec\":3,\"usage\":$U}"
+    }; replay judge claude-haiku-5-5 low --last 1'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/c1-30.pid")" = "$pp" ] && grep -qx '+pre' "$STUB/c1-30.diff" && ! grep -q 'fixed' "$STUB/c1-30.diff" \
+    || fail "the replay judge of c1-30 was not given its pre-fix change ($pp): $(cat "$STUB/c1-30.pid" "$STUB/c1-30.diff" "$T/$CASE/run.out" 2>&1)"
+  jq -e '{reviews, skipped, findings, agree} == {reviews: 1, skipped: 0, findings: 4, agree: 2}' <<<"$(tail -n 1 "$T/$CASE/run.out")" >/dev/null \
+    || fail "the replay of c1-30 did not compare its four rulings, F2's and F4's OUTSIDE agreeing: $(cat "$T/$CASE/run.out")"
+  [ "$(sed '$d' "$T/$CASE/run.out")" = "The findings where the rulings differ (2), for you to rule on:
+card	issue	finding	severity	recorded	replay	text	reason
+c1-30	9	F1	P1	accept	decline	[P1] a.txt:9 F-pre	not real
+c1-30	9	F3	P3	outside	accept	[P3] b.txt:2 F-typo	a typo" ] || fail "the table of the rulings that differ: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught (#2571): a review line kept only the patch-id of the change it read, so once a fix round changed it no
+# replay could rebuild that change. The real cardreview() makes c7's review line (the review session and the judge's
+# call stubbed, as in review.test.sh); its tree, against its main, gives the patch-id the line keeps.
+t_replaytreeline() {
+  local l
+  setup "[$(issue 17 2026-01-01)]"; fx_wt 'echo two >> a.txt' b.txt base
+  fx_in 'c=c7 n=17 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
+    issue=$(jq -c ".[0]" "$STUB/issues.json")
+    redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { echo "[]"; }
+    reviewed() { printf "%s\n" "[P1] a.txt:2 two is wrong" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
+    judgecall() { echo "F1 ACCEPT: real. Cost to every card: none" > "$1.judge"; echo "{}"; }
+    cardreview && reviewlines "$c" "$n" "$res" "$rline" && printf "%s\n" "$rline" && git -C "$wt" write-tree'
+  l=$(tail -n 2 "$T/$CASE/run.out" | head -n 1) # the line cardreview() leaves for card() to write, then the staged tree
+  [ "$RC" = 0 ] && [ -n "$l" ] && [ "$(jq -r .tree <<<"$l")" = "$(tail -n 1 "$T/$CASE/run.out")" ] \
+    && [ "$(git -C "$R" diff --binary --no-renames -U0 "$(jq -r .main <<<"$l")" "$(jq -r .tree <<<"$l")" | diffid)" = "$(jq -r .patch <<<"$l")" ] \
+    || fail "c7's review line does not keep the staged tree it read, whose change has its patch-id: $l $(cat "$T/$CASE/run.out")"
+  # Bug caught: the record check refused a review line with a tree (check.jq's known fields lacked it), so the Board's
+  # checked copy of the records dropped the review.
+  jq -c 'select(.card == "c7" and .step == "review")' "$ST/cards.jsonl" > "$T/$CASE/line"
+  [ -s "$T/$CASE/line" ] || fail "reviewlines() wrote no review line of c7: $(cat "$ST/cards.jsonl")"
+  recok "$T/$CASE/line" "reviewlines() of c7's review"
+  # Bug caught: once a fix round restaged the change, no commit or index held the reviewed tree, so git gc removed it
+  # and the replay could not rebuild the change. gc keeps what a ref reaches: after the index changes, a ref still does.
+  git -C "$FXWT" rm -q --cached a.txt
+  git -C "$R" rev-list --objects --all | grep -q "^$(jq -r .tree <<<"$l")" \
+    || fail "no ref holds c7's reviewed tree $(jq -r .tree <<<"$l") once its index changed: $(git -C "$R" for-each-ref refs/conveyor)"
 }
 
 # Bug caught: the Board was not given the last replay (the snapshot's cost.replay), was given every call's usage

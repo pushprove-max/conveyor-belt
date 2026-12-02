@@ -95,12 +95,13 @@ def _row_pairs(n: int, r: dict, us: Iterable, units: dict[str, tuple[str | None,
     return out
 
 
-def cov_units(rows: Rows, path: str, fns: Iterable[str], lov: dict | None = None) -> list[tuple[str, str]]:
+def cov_units(rows: Rows, path: str, fns: Iterable[str], lov: dict | None = None) -> list[tuple[str, str, str]]:
     """covof's lookup: the (test file, case) pairs of the units the map lists for each function of <fns> in <path>,
     or of the units that ran its changed lines (<lov>: {fn: [unit]}), each once, in the map's order; case "" is a
-    whole test file. NotHeld when a function has no row with a unit, or none is selected; Refused, naming the line,
-    when a number is named twice (_numbers()), a row names a unit, or a unit a test file, that the map does not name
-    (_row_pairs()), or a row of <fns> has units of another shape (_units())."""
+    whole test file. Each pair comes after the function whose row selected it first, (function, test file, case): the
+    reason covof writes (CONVEYOR_TEST_WHY). NotHeld when a function has no row with a unit, or none is selected;
+    Refused, naming the line, when a number is named twice (_numbers()), a row names a unit, or a unit a test file,
+    that the map does not name (_row_pairs()), or a row of <fns> has units of another shape (_units())."""
     fns, lov, units = list(fns), lov or {}, _numbers(rows)
     mine = [(n, r) for n, r in rows if r.get("file") == path and "sum" in r]
     for n, r in mine:
@@ -109,16 +110,15 @@ def cov_units(rows: Rows, path: str, fns: Iterable[str], lov: dict | None = None
     for fn in fns:
         if not any(r.get("fn") == fn and r.get("units") for _, r in mine):
             raise NotHeld(f"{path}: the map lists no case for {fn}")
-    out: list[tuple[str, str]] = []
+    out: dict[tuple[str, str], str] = {}
     for n, r in mine:
         if r.get("fn") in fns:
             got = lov.get(r["fn"])
             for pair in _row_pairs(n, r, (r.get("units") or []) if got is None else got, units):
-                if pair not in out:
-                    out.append(pair)
+                out.setdefault(pair, r["fn"])
     if not out:
         raise NotHeld(f"{path}: the map lists no case for the change")
-    return out
+    return [(fn, t, c) for (t, c), fn in out.items()]
 
 
 def cov_stale(rows: Rows, path: str, fns: Iterable[str], sums: dict[str, str], same: Iterable[str] = ()) -> list[str]:

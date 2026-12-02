@@ -128,7 +128,8 @@ t_stdbdaemonctl() {
 # Bugs caught: with CONVEYOR_STDB_SOCK naming a socket file no daemon listens on (a daemon killed leaves it), control
 # guard (ctlrun()), stdb() and pyview() fail as stdb_rpc cannot connect, in place of running their module in a python3
 # of their own (stdbrpc(), lib/records.sh); or that run loses the caller's stdin (an append's lines, a view's card
-# lines) or gives pylib.views the folder it takes only from the daemon. claimpy() takes control's way (pylib.<module>.__main__).
+# lines) or gives pylib.views the folder it takes only from the daemon; claimpy() (lib/claim.sh) fails the same way
+# (it calls stdb_rpc, not stdbrpc()), or does not run pylib.claim.__main__, control's way, in its python3.
 t_stdbdaemongone() {
   shaccel_host || return 0
   local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out rc line
@@ -148,6 +149,18 @@ t_stdbdaemongone() {
     pyview steps < "$3/lines"; echo "rc=$?"' _ "$L" "$SRC" "$d" 2>&1)
   [ "$out" = "$(PYTHONPATH="$SRC" python3 -S -m pylib.views steps < "$d/lines")"$'\nrc=0' ] \
     || fail "pyview steps with CONVEYOR_STDB_SOCK set to $d/sock, a socket file no daemon listens on: not the view pylib.views gives on its own, with exit 0: $out"
+  # claimpy() (lib/claim.sh) asks stdb_rpc's caller stdbrpc(), not stdb_rpc itself: else the landing claim's merge
+  # checks fail while a dead daemon's socket stays. inconflicts gives 0 for a worktree that stages nothing past its
+  # tree, 1 for one that stages a.txt outside the conflict list: both answers, so neither is the exit of a failed call.
+  git init -q "$d/w" && git -C "$d/w" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base \
+    && echo a > "$d/w/a.txt" || fail "the claim fixture could not be made"
+  # shellcheck disable=SC2016 # the script is run by bash -c, with its own args
+  out=$(shaccel_env XDG_CACHE_HOME="$T/shaccel-cache" CONVEYOR_STDB_SOCK="$d/sock" bash -c '. "$1"; CODE=$2 w=$3/w
+    eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p" "$2/lib/records.sh"; sed -n "/^claimpy() {/,/^}/p" "$2/lib/claim.sh")"
+    t=$(git -C "$w" write-tree); claimpy inconflicts "$w" "$t" ""; echo "same=$?"
+    git -C "$w" add a.txt; claimpy inconflicts "$w" "$t" b.txt; echo "outside=$?"' _ "$L" "$SRC" "$d" 2>&1)
+  [ "$out" = $'same=0\noutside=1' ] \
+    || fail "claimpy inconflicts with CONVEYOR_STDB_SOCK set to $d/sock, a socket file no daemon listens on: not same=0 then outside=1 from pylib.claim run in a python3 of its own: $out"
 }
 
 # Bugs caught: the daemon's databases in memory grow past 32 state folders (a long run serves a new folder for each

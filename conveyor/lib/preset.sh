@@ -304,6 +304,13 @@ presetputbacksh() { # [<rule>]...
   [ $# -gt 0 ] || sk=()
   presetapply_ "$p" putback "${sk[@]}"
 }
+# When <entries> ([{path, after}]) write the cap or the lanes and the record <c> with them written would have more
+# lanes than its cap (CAP0 when that is null): the words that say so; else nothing. An apply, a putback and an undo
+# are each refused whole on them: a `control cap` since an apply can make its undo bring back more lanes than the cap.
+presetlanesbad() { # <control record> <entries>
+  jq -r --argjson x "$2" --argjson d "$CAP0" 'select(any($x[]; .path == ["cap"] or .path == ["lanes"])) | reduce $x[] as $e (.; setpath($e.path; $e.after))
+    | (.cap // $d) as $n | select((.lanes | type) == "array" and (.lanes | length) > $n) | "the record would have \(.lanes | length) lanes, more than its cap of \($n)"' <<<"$1"
+}
 # Under the lock: the changes of <preset> ({id, version, set}) to the record but the <rules> named, written once, its
 # preset field {id, version, at, set, was} set. An apply's set is the preset's but each change it left as it is
 # (skipped, a seat whose CLI is not installed, refused): the project did not take it, so it shows as no rule changed
@@ -319,8 +326,7 @@ presetapply_() { # <preset> <apply|putback> [<rule to skip>]...
   x=$(jq -c --argjson c "$c" --args "$PRESETSOLO"'[.changes[] | select(.kept == null) | .kept = (if .key | IN($ARGS.positional[]) then "skipped" else null end)]
     | [solokept($c; .; "refused") | testskipkept($c; .; "refused") | .[] | select(.kept == null) | {key, path, after}]
     | map(select(.path == ["cap"])) + map(select(.path != ["cap"]))' "$@" <<<"$d") || return 1
-  y=$(jq -r --argjson x "$x" --argjson d "$CAP0" 'select(any($x[]; .path == ["cap"] or .path == ["lanes"])) | reduce $x[] as $e (.; setpath($e.path; $e.after))
-    | (.cap // $d) as $n | select((.lanes | type) == "array" and (.lanes | length) > $n) | "the record would have \(.lanes | length) lanes, more than its cap of \($n)"' <<<"$c") || return 1
+  y=$(presetlanesbad "$c" "$x") || return 1
   [ -z "$y" ] || { echo "conveyor: preset $w $(jq -r .id <<<"$p"): $y; nothing changed" >&2; return 2; }
   top=$(presettop "$c" "$x") || return 1
   sn=$(presetseen "$c" "$x") || return 1
@@ -333,9 +339,10 @@ presetapply_() { # <preset> <apply|putback> [<rule to skip>]...
 }
 # Under the lock: Undo of the last apply: each rule it changed back to its value before, and the preset in force before.
 # With --at, only while the last apply is the one made at that time (the record's preset.at): the Board's Undo of its
-# own apply never undoes one made since, from a shell or another Board.
+# own apply never undoes one made since, from a shell or another Board. Refused whole when the record it would make has
+# more lanes than its cap (presetlanesbad()).
 presetundosh() { # [--at <time>]
-  local c x top new pf sn
+  local c x y top new pf sn
   [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --at ]; } || { echo "usage: conveyor.sh preset undo [--at <time>]" >&2; return 2; }
   c=$(ctl) || return 1
   [ $# = 0 ] || jq -e --arg a "$2" '.preset.at == $a' <<<"$c" >/dev/null \
@@ -345,6 +352,8 @@ presetundosh() { # [--at <time>]
     || { echo "conveyor: preset undo: only an admin undoes an apply that changed where the release suite runs; nothing changed" >&2; return 2; }
   x=$(jq -ce "$PRESETJQ"'.preset.was | objects | del(.preset) | pflat | map({key, path, after: .value})' <<<"$c") \
     || { echo "conveyor: no preset apply to undo; nothing changed" >&2; return 1; }
+  y=$(presetlanesbad "$c" "$x") || return 1
+  [ -z "$y" ] || { echo "conveyor: preset undo: $y; nothing changed" >&2; return 2; }
   pf=$(jq -c '.preset.was.preset' <<<"$c")
   top=$(presettop "$c" "$x") || return 1
   sn=$(presetseen "$c" "$x") || return 1

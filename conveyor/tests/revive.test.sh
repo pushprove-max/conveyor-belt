@@ -265,13 +265,17 @@ t_gonebatch() {
 # their processes). shut 7 and shut <#8's card id> each end the card's process, block it with its work kept, close it
 # as shut by the owner and say so; no turn gives it back, as its issue is open, but `retry 7` does.
 t_shutopen() {
-  local p7 p8 out c7=c20260101T000000-t-7 c8=c20260101T000000-t-8 c
-  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
+  local p7 p8 out c7=c20260101T000000-t-7 c8=c20260101T000000-t-8 c9=c20260101T000000-t-9 c
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
   sleep 600 & p7=$!; sleep 600 & p8=$! # sleep: stand-ins for two cards' processes that run
   gonecard $c7 7 $p7 "$(p_started $p7)"; gonecard $c8 8 $p8 "$(p_started $p8)"; wtchange $c7; wtchange $c8
   for c in $c7 $c8; do echo '{"step":"build","at":"2026-01-01T00:00:00Z","last":null,"turns":0}' > "$T/$CASE/cards/$c.live"; done
-  # #5 blocked before: the count the shuts must leave as it is, as a card shut by the owner is not counted.
-  echo '[{"card":"c20260101T000000-t-5","show":5}]' > "$ST/blockrun.json"
+  # #5 blocked before: the count the shuts must leave as it is, as a card shut by the owner is not counted. #9 blocked
+  # before too, in the count: its shut writes only a closed line, so only that line can take it out (the blocked line
+  # shutopen() writes for #7 and #8 takes each out first, so their closed lines change nothing in the count).
+  jq -cn --arg c $c9 '{card:$c,issue:9,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
+    | (. + {step:"picked"}), (. + {step:"blocked",result:"blocked",reason:"build: it failed"})' >> "$ST/cards.jsonl"
+  jq -cn --arg c $c9 '[{card:"c20260101T000000-t-5",show:5},{card:$c,show:9}]' > "$ST/blockrun.json"
   out=$(loop shut 7 2>&1) || fail "shut 7 exited non-zero: $out"
   grep -qF "card $c7 was open in its build step (its process running, now ended); it is blocked, its work kept" <<<"$out" \
     && grep -qF "card $c7 was shut by the owner; the card is closed" <<<"$out" || fail "shut 7 did not say it stopped and closed the card: $out"
@@ -281,7 +285,11 @@ t_shutopen() {
   out=$(loop shut $c8 2>&1) || fail "shut $c8 exited non-zero: $out"
   grep -qF "card $c8 was shut by the owner" <<<"$out" || fail "shut $c8 did not say it closed the card: $out"
   ! grep -qF 'could not be written' <<<"$out" || fail "shut $c8 of an open card said the count was not written: $out"
-  [ "$(jq -c 'map(.show)' "$ST/blockrun.json")" = '[5]' ] || fail "after shut of #7 and #8, the count is not #5 alone: $(cat "$ST/blockrun.json" 2>&1)"
+  # Bug (#2567 review): a closed line of shut, where YES is not set, skipped in blockstep() with no warning, left the
+  # count as it was; the blocked #9, shut, stayed in it and still counted toward the rule blockrun.
+  out=$(loop shut 9 2>&1) || fail "shut 9 exited non-zero: $out"
+  grep -qF "card $c9 was shut by the owner" <<<"$out" || fail "shut 9 did not say it closed the blocked card: $out"
+  [ "$(jq -c 'map(.show)' "$ST/blockrun.json")" = '[5]' ] || fail "after shut of #7, #8 and the blocked #9, the count is not #5 alone: $(cat "$ST/blockrun.json" 2>&1)"
   for c in $c7 $c8; do
     [ "$(st "select(.card == \"$c\") | [.step, .reason] | @tsv" | tail -n 2)" = $'blocked\tshut by the owner\nclosed\tshut by the owner' ] \
       && [ "$(git apply --numstat "$ST/kept/$c/$c.patch" | cut -f3)" = a.txt ] || fail "$c was not blocked with its work kept and closed as shut: $(st "select(.card == \"$c\")")"
@@ -330,6 +338,33 @@ t_shuthungwt() {
   ! kill -0 $p 2>/dev/null || fail "shut 7 left the card's process running"
   wait $p 2>/dev/null; return 0
 }
+
+# Bug (#2557 follow-up): t_shuthungwt hangs write-tree alone, so a gonewt() that put a mid-batch card's change back
+# with a git reset or apply that never ended, or no longer set GONEHUNG to it (endcard() then reads a plain failure
+# and leaves the card open), passed every test. gonewthung <reset|apply>: gonewt() of a card stopped mid-batch, a stub
+# git on PATH hanging on that subcommand alone and WTGITWAIT 1 s, returns 3 with GONEHUNG set to it, names it on
+# stderr, runs no git command after it and keeps the .lent and the .bpatch.
+gonewthung() {
+  local g gs=$T/$CASE/gitstub c=c20260101T000000-t-7 wt
+  setup "[$(issue 7 2026-01-01)]"; wt=$T/$CASE/cards/$c
+  g=$(command -v git) && mkdir -p "$gs" || fail "no git to wrap"
+  # Every git call is the real git but the named subcommand, which never ends.
+  printf '#!/usr/bin/env bash\nfor a; do [ "$a" != %q ] || exec sleep 600; done\nexec %q "$@"\n' "$1" "$g" > "$gs/git" && chmod +x "$gs/git" # sleep: a git subcommand that hangs
+  git -C "$R" worktree add -q --detach "$wt" && echo two >> "$wt/a.txt" && git -C "$wt" add -A \
+    && git -C "$wt" diff --cached --binary --no-renames > "$wt.bpatch" && git -C "$wt" rev-parse HEAD > "$wt.lent" \
+    && git -C "$wt" reset -q --hard && echo eight > "$wt/m.txt" && git -C "$wt" add -A || fail "no mid-batch worktree for #7"
+  fx_in "PATH=$gs:\$PATH; WTGITWAIT=1; gonewt $c $wt test; echo \"rc=\$? hung=\$GONEHUNG\""
+  grep -qx "rc=3 hung=$1" "$T/$CASE/run.out" \
+    || fail "gonewt $c $wt test, git $1 hung: it did not return 3 with GONEHUNG=$1: $(cat "$T/$CASE/run.out")"
+  grep -qF "git -C $wt $1 " "$T/$CASE/run.out" && grep -qF 'did not end in 1 s; it was stopped' "$T/$CASE/run.out" \
+    || fail "gonewt $c $wt test, git $1 hung: it did not name the git command it stopped: $(cat "$T/$CASE/run.out")"
+  [ -s "$wt.lent" ] && [ -s "$wt.bpatch" ] || fail "gonewt $c $wt test, git $1 hung: it removed the .lent or the .bpatch"
+  # A hung reset runs no apply: the batch's m.txt stays and a.txt has not its change back.
+  [ "$1" != reset ] || { [ -e "$wt/m.txt" ] && ! grep -qx two "$wt/a.txt"; } \
+    || fail "gonewt $c $wt test, git reset hung: a git command ran after it: $(git -C "$wt" status --short)"
+}
+t_gonewtreset() { gonewthung reset; }
+t_gonewtapply() { gonewthung apply; }
 
 # Bug (#2557): endcard() waited for good on a killed process that did not leave. Here ps always shows #7's killed
 # process still there (until 90 s, so a wait with no limit fails here, not in the file's time limit). endcard() names it

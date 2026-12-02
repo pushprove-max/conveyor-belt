@@ -46,13 +46,13 @@
   }
   // The cards with no GitHub issue that wait to be picked (the snapshot's queue.cards, in record order; nextUp() puts
   // the pinned ones first);
-  // none when their record was not read (produce() says so). Each is held, skipped by a rule, waiting on another card
-  // or ready.
+  // none when their record was not read (produce() says so). Each is held, skipped by a rule, waiting on another card,
+  // waiting for a release or ready. Ready is Queue's rule (DASH_FOLLOWUPS.ready, parts/app-followups.js), not held.
   const cards = () => list(S.d.cards);
   const heldCards = () => cards().filter((x) => x.held);
   const skippedCards = () => cards().filter((x) => x.rule);
   const waitingCards = () => cards().filter((x) => list(x.waitsFor).length);
-  const readyCards = () => cards().filter((x) => !x.held && !x.rule && !list(x.waitsFor).length);
+  const readyCards = () => cards().filter((x) => !x.held && window.DASH_FOLLOWUPS.ready(x));
   const NEXT_ROWS = 5;  // the rows of Builds next; a longer run of these cards is one row
   // One card's row (cls), named by its kind, with what follows its title. A review follow-up's title is its finding,
   // so it is drawn as one: text in backticks as a code span.

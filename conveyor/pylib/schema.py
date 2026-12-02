@@ -450,7 +450,7 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision"]
+               "amend", "decision", "warm"]
 STEPS = get_args(Step)
 
 
@@ -517,6 +517,7 @@ class CardRecord(Shape):
     patch: AStr = ABSENT
     main: AStr = ABSENT
     seen: AStr = ABSENT
+    tree: AStr = ABSENT
     # A test line's says it reused a pass (a boolean); a review line's is the time of the review it reuses.
     reused: Annotated[bool | Date, ALT] = ABSENT
     cost: ANum = ABSENT
@@ -524,6 +525,8 @@ class CardRecord(Shape):
     sameClass: Literal[True] = ABSENT
     answers: Annotated[list[Answer], ALT] = ABSENT
     trust: Literal[True] = ABSENT
+    # What a review read (card.sh cardreview()): the whole change, the fix alone (fixonly()) or a last review it reuses.
+    scope: Literal["whole", "fix", "reused"] = ABSENT
     wait: float | None = ABSENT
     slotWait: float | None = ABSENT
     run: float | None = ABSENT
@@ -554,6 +557,7 @@ class CardRecord(Shape):
     beyond: Annotated[Literal["main is red", "control now"], ALT] = ABSENT
     lane: Annotated[float, ALT, lambda v: v >= 1 and whole(v)] = ABSENT
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
+    origin: Annotated[Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"], ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
     bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -621,6 +625,7 @@ def card_rules(r):
         g("speed") is None or step == "bugproof",
         step != "start" or of in ("build", "review", "fix", "test", "file", "land", "rebase", "split"),
         step != "judge" or (of == "review" and result in ("ok", "failed")),
+        step != "warm" or result in ("ok", "failed"),
         g("port") is None or step == "rebase",
         g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
         # A split part shut as done on main lands with done "main", no commit and no product.
@@ -641,6 +646,7 @@ def card_rules(r):
         g("before") is None or step == "test" or (step == "start" and of == "test"),
         g("flaky") is None or step == "pushed",
         "trust" not in r or step == "review",
+        "scope" not in r or step == "review",
         ("stop" in r) == ("pass" in r or "rounds" in r),
         g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),

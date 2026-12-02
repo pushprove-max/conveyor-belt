@@ -35,6 +35,8 @@ t_reusesame() {
   [ "$(wc -l < "$STUB/reviews")" = 1 ] || fail "a review session ran on the same change and main: $(wc -l < "$STUB/reviews") reviews"
   [ "$(rv 7 '[.result, .reason, (.counts | tojson), .visible, .patch, .main] | join("|")' | uniq | wc -l)" = 1 ] \
     || fail "the reused review line is not the last review's verdict and findings: $(rv 7 tojson)"
+  # Bug (#2573): a reused review's line did not say it read nothing new (scope reused), or kept the scope of the review it reuses.
+  [ "$(rv 7 .scope | paste -sd ' ' -)" = 'whole reused' ] || fail "pass 1 and the reused review do not have scope whole, then reused: $(rv 7 .scope)"
   [ "$(rv 7 .reused | tail -n 1)" = "$(rv 7 .time | head -n 1)" ] && [ "$(rv 7 '.reused // "none"' | head -n 1)" = none ] \
     && [ "$(rv 7 '.tokens.codex' | tail -n 1)" = 0 ] || fail "the reused review line does not name the review it reuses, or spent tokens: $(rv 7 tojson)"
   [ "$(rv 7 .patch | head -n 1 | wc -c)" -gt 1 ] && [ "$(rv 7 .main | head -n 1)" = "$(git -C "$R" rev-parse HEAD~1)" ] \
@@ -103,6 +105,10 @@ EOF
     || fail "a changed staged change was not reviewed again: $(steps 7) $(wc -l < "$STUB/reviews") reviews"
   [ "$(st 'select(.issue == 7 and .step == "review") | .reused // "none"' | sort -u)" = none ] \
     && [ "$(st 'select(.issue == 7 and .step == "review") | .patch' | sort -u | wc -l)" = 2 ] || fail "the second review is marked reused, or read the same patch"
+  # Bug (#2573): the review lines did not say what each review read, so no count could tell a review of the fix alone
+  # (fixonly() holds: here the fix is 1 of the change's 2 lines) from a whole-change one.
+  [ "$(st 'select(.issue == 7 and .step == "review") | .scope' | paste -sd ' ' -)" = 'whole fix' ] \
+    || fail "pass 1 and the review of the fix alone do not have scope whole, then fix: $(st 'select(.issue == 7 and .step == "review") | .scope')"
   c=$(st 'select(.issue == 7 and .step == "picked") | .card')
   # Its first review holds none of the re-review section.
   ! grep -q 'follows a fix\|EARLIER\|^E[0-9] \|declined on this card\|The diff of the fix' "$STUB/prompt.1" || fail "the first review was given the re-review section: $(cat "$STUB/prompt.1")"
@@ -154,6 +160,9 @@ t_reusewhole() {
     && grep -qF 'A new defect anywhere in the change, in what the fix changed or elsewhere, may still be raised, at any level.' <<<"$i" \
     && ! grep -qF 'Do not review the rest of the change again' <<<"$i" && grep -qx 'E1 \[P1\] a.txt:1 wrong word' "$STUB/prompt.2" \
     || fail "a fix over the share was not given a whole-change review with its findings: $i"
+  # Bug (#2573): pass 2 recorded scope fix though fixonly() did not hold and it read the whole change.
+  [ "$(st 'select(.step == "review") | .scope' | paste -sd ' ' -)" = 'whole whole' ] \
+    || fail "a fix over the share was not recorded as a whole-change review: $(st 'select(.step == "review") | .scope')"
 }
 
 # #8: the fix session changes nothing in the change but puts it on a newer main commit: the review runs. A case of

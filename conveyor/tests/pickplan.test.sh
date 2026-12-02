@@ -133,22 +133,22 @@ t_pickplancap() {
 
 # Bug it catches: the commit priced the day from the turn's reading (DAYSPENT, run.sh turnpick()), so priced work a
 # card in flight recorded during the plan did not stop the pick at the daily limit. Here dayusd is 10 and the turn
-# reads $8.99 spent today; a $0.01 step is recorded during the plan's GitHub read, which makes $9.00, 90% of the
-# limit: #7 is not picked. The clock is pinned to 12:00 UTC on the steps' day.
+# reads $8 spent today, under the stop at 90% of the limit ($9); a $2 step is recorded during the plan's GitHub read,
+# which makes $10, past the stop: #7 is not picked. The clock is pinned to 12:00 UTC on the steps' day.
 t_pickplanday() {
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
   loop control rules dayusd=10 > /dev/null || fail "dayusd=10 was refused"
-  usdline c20261130T100000-main-3 3 build 8.99 "$STUB/day.lines" && usdline c20261130T100000-main-3 3 build 0.01 "$STUB/day.lines" \
+  usdline c20261130T100000-main-3 3 build 8 "$STUB/day.lines" && usdline c20261130T100000-main-3 3 build 2 "$STUB/day.lines" \
     && jq -c '.time = "2026-11-30T11:00:00Z"' "$STUB/day.lines" > "$STUB/day.json" && head -n 1 "$STUB/day.json" >> "$ST/cards.jsonl" \
     || fail "the priced step lines were not written"
   ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
   CONVEYOR_NOW=1796040000 TZ=UTC ppturn 'locked append "$(sed -n 2p "$STUB/day.json")"; echo "spent: $?"' \
     'dayspend=$STATE.day; : > "$dayspend"; echo "turn read: $(DAYSPENT=$dayspend dayspent | jq -c .usd)"'
   local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
-  grep -q '^turn read: 8.99$' <<<"$out" && grep -q '^spent: 0$' <<<"$out" || fail "the turn did not read \$8.99 spent today, or the \$0.01 step during the plan was not recorded: $out"
+  grep -q '^turn read: 8$' <<<"$out" && grep -q '^spent: 0$' <<<"$out" || fail "the turn did not read \$8 spent today, or the \$2 step during the plan was not recorded: $out"
   [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] \
-    || fail "with dayusd 10, \$8.99 read by the turn and \$0.01 more recorded during the plan, the commit picked #7: started $(cat "$T/$CASE/started" 2>&1): $out"
+    || fail "with dayusd 10, \$8 read by the turn and \$2 more recorded during the plan, the commit picked #7: started $(cat "$T/$CASE/started" 2>&1): $out"
 }
 
 # Bug it catches: the commit took an issue the owner held between the plan and the commit. Here `control hold 7` runs

@@ -108,15 +108,17 @@ SPLITREAD='def nums: type == "array" and all(.[]; type == "number" and . == floo
     else {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]), doneWhen: (.doneWhen | map(gsub("\\s+"; " "))),
       covers: (.covers | unique), dependsOn: (.dependsOn // [] | unique)}]} end'
 # One call of the judge (the seat judgeseat() names; CONVEYOR_SPLIT_CMD in the cases), no tools, SPLIT_TIMEOUT at
-# most: sets the caller's ans to its answer and model to the judge's model; fails with why in ans.
+# most: sets the caller's ans to its answer, model to the judge's model (a Codex family name's model id: askmodel()'s
+# model file) and use to the call's usage (askuse(), lib/control.sh; "" from the stand-in); fails with why in ans.
 splitcall() { # <the control record> <prompt>
-  local s effort=medium d rc
+  local s effort=medium agent='' d rc t0
   # The seat's effort as it gives it: "" only for an Antigravity judge, agy's default for the model; medium with no seat.
-  model=''; s=$(seat judge "$1" 2>/dev/null) && jqget "$s" model model effort effort || { model='' effort=medium; }
+  use='' model=''; s=$(seat judge "$1" 2>/dev/null) && jqget "$s" model model effort effort agent agent || { model='' effort=medium agent=''; }
   d=$(mktemp -d) || { ans="the judge call failed (no folder for it)"; return 1; }
   if [ -n "${CONVEYOR_SPLIT_CMD:-}" ]; then
     (cd "$d" && exec timeout --kill-after=10 "$SPLIT_TIMEOUT" bash -c "$CONVEYOR_SPLIT_CMD" <<<"$2" > "$d/answer" 2>/dev/null 8>&- 9>&-); rc=$?; s=''
-  else s=$(ASKSEAT=judge askmodel "$d" "$SPLIT_TIMEOUT" "$effort" "$1" "$2"); rc=$?; fi
+  else t0=$SECONDS; s=$(ASKSEAT=judge askmodel "$d" "$SPLIT_TIMEOUT" "$effort" "$1" "$2"); rc=$?
+    [ ! -s "$d/model" ] || model=$(head -n 1 "$d/model"); use=$(askuse "$agent" "$d" "$model" "$effort" $((SECONDS - t0))); fi
   ans=$(cat "$d/answer" 2>/dev/null); rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$s" ] || { ans="the judge call failed (${s:-exit $rc; 124 is the ${SPLIT_TIMEOUT}s timeout})"; return 1; }
 }
@@ -158,7 +160,7 @@ splitforce() { # <issue> <hash> <issue json>
 # <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()), on disk (RECSYNC). Bug: lost in a power cut, #<issue> stayed taken.
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson p "$me" --arg t "$(p_started "$me")" '{of: "split"} + (if $t == "" then {} else {pid: $p, started: $t} end)')"; }
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
-  local c=${CARDCTL:-} rule issue h size t1 t2 t3 t4 p ans v model='' nums x w split sf by res made old gone force=''
+  local c=${CARDCTL:-} rule issue h size t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force=''
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
   # A grown filing that a card of the issue stopped in (growresume()), under each rule; one not finished blocks the card.
@@ -237,9 +239,9 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       [ -z "$nums" ] || split=$(jq -c --arg r "$nums" '.why += "; the slices could not be filed, so the issue is built whole: \($r)"' <<<"$split")
     fi
   fi
-  # The split line ends the plan: with slices filed, on disk (RECSYNC) before the hold; revive() holds the umbrella of a card stopped between the two. Bugs: held first, a stop between left it held with its plan unrecorded, which no card took up; held after a line a power cut could lose, or not held by revive(), it was built whole beside its slices.
+  # The split line ends the plan: with slices filed, on disk (RECSYNC) before the hold; revive() holds the umbrella of a card stopped between the two. Bugs: held first, a stop between left it held with its plan unrecorded, which no card took up; held after a line a power cut could lose, or not held by revive(), it was built whole beside its slices. A judge asked (splitcall()) puts its call's usage on the line, which the Board prices as the step split. Bug: its tokens were on no line, priced at $0.
   RECSYNC=$(jq -r 'if .filed then 1 else "" end' <<<"$split") record "$1" "$2" split "$(jq -r 'if .verdict == "split" then "split" else "kept" end' <<<"$split")" \
-    "$(jq -c --arg m "$model" '{split: .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end)' <<<"$split")"
+    "$(jq -c --arg m "$model" --argjson u "${use:-null}" '{split: .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end) + ($u // {} | del(.model))' <<<"$split")"
   jq -e '.filed' <<<"$split" >/dev/null || return 0
   # The umbrella: held, told which slice covers each Done-when item, and its card closed; the issue stays open. Its slices become its parts (GitHub sub-issues): umbrellas() closes it once each is closed or landed.
   # On disk too (CTLSYNC, control() and ctlsync(), lib/control.sh): a power cut keeps the synced split line, and the hold with it.
@@ -556,7 +558,7 @@ issues build them. Change nothing else.'
 # The files of the staged change of <worktree>, documentation (*.md) left out, as a JSON list.
 growfiles() { git -C "$1" add -A && git -C "$1" diff --cached --no-renames --name-only HEAD -- . ':!*.md' | jq -Rsc 'split("\n") | map(select(. != ""))'; }
 growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0 when the card goes on as it was; 2 when it goes on split; 1 when it blocked
-  local c=${CARDCTL:-} rule lim files k p d ans model='' v g nums f t after u o x w part='' ids sn
+  local c=${CARDCTL:-} rule lim files k p d ans model='' use='' v g nums f t after u o x w part='' ids sn
   [ "$2" != 0 ] || { part=$(growpart "$1") && [ -n "$part" ]; } || return 0
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)

@@ -245,7 +245,8 @@ def unpriced(part):
 
 
 def card_costs(part, lines=None, kept=None, dest=None):
-    """Conveyor's cards priced: each finished session (build, fix, rebase) and review (Codex too) at the list
+    """Conveyor's cards priced: each finished session (build, fix, rebase), review (Codex too) and judge call (seats,
+    judge, and split: the rows view makes a step of a judge or split line only when it has sec) at the list
     price of the model that ran it, from the token split its record line holds. A finished step is priced only at the
     model its own line names: a step whose line names none is unpriced, never priced at the model routing.json
     names now (after the builder moved from Fable to Opus, every earlier Fable session read at Opus rates). A running

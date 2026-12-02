@@ -621,6 +621,9 @@ does not exist, and `none` when the finding has no such part. The engine drops n
 it, and reads the code before it accepts a finding marked `differs` or `none`. The review's line in the card's steps
 keeps the number of findings of each mark as `proofLines`.
 
+Each review's line also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
+the last review's findings, and `reused` when the last review stands and no new review runs.
+
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
 ([Setup](setup.md)), it can also run `cb-ast run -p '<pattern>' -l <language>`, an ast-grep search that cannot
 write. Its shell refuses every other command that writes: `rm`, `touch`, `bash -c`, an ast-grep option that writes, a
@@ -637,11 +640,23 @@ A Claude fix session for review findings or for failed tests continues the card'
 (`claude --resume`) while that session is still in the prompt cache. An OpenCode fix session continues the card's last
 OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
 CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
-The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
+A continued fix for review findings gets only its own part of the prompt: the section What the review will check, the
+earlier attempts at the issue, the fix instructions and the findings, not the card's brief again. It gets the whole brief, as a new session does, when the last
+session compacted its context at any time, when the card's brief changed since that session got it (new rules, or a new
+issue text for a main-red card), or when Conveyor cannot tell (OpenCode and `agy`). A continued fix for failed tests gets the same
+brief as a new session. Its line in the card's steps shows `resumedFix: true`. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
-session, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
+session, with the whole brief, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
+
+While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
+the fix. When a fix could continue that session, and the session has had no request for the time that the pack's
+`tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1 --tools ""`).
+It sends two at most in one review. Each request shows in the card's steps as a `warm` line. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
+After an answer, the time limit for a fix that continues the session starts again. A request that gets no answer
+shows `failed`, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
+OpenCode, Codex or Antigravity session gets no such request.
 
 A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same
 sandbox, folders, hooks, model, effort and settings as a new session. It continues it in the same cases: the same

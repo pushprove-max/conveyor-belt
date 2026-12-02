@@ -115,6 +115,18 @@ class Seat(Base):
         for args in (["rare"], ["rare", "none", "P1"], ["on", "x"], ["always", "-a"]):
             self.refused("judge", *args)
 
+    def test_the_light_judge_is_a_model_the_pack_allows_the_review(self):
+        """Bug caught: judge light took a model the pack's models.allowed does not list for the review (a builder's
+        model, so the light judge could never run), or an effort its CLI does not take, or default did not clear it."""
+        self.assertEqual(self.rec("judge", "light", "claude-a", "low", keys=CARDKEYS)["judgeLight"], {"model": "claude-a", "effort": "low"})
+        self.assertEqual(self.rec("judge", "light", "gpt-x", keys=CARDKEYS)["judgeLight"], {"model": "gpt-x"})
+        self.assertIsNone(self.rec("judge", "light", "default")["judgeLight"])
+        self.refused("judge", "light", "claude-b", keys=CARDKEYS, said="lets the judge run: it allows gpt-x, claude-a, opencode:p/m, gem-1")
+        self.refused("judge", "light", "claude-a", "max", keys=CARDKEYS, said="claude takes no effort max (it takes low, medium, high)")
+        self.refused("judge", "light", "claude-a", keys=CARDKEYS[:1], said="needs allowed=")
+        for args in (["light"], ["light", "claude-a", "low", "x"], ["light", "default", "x"]):
+            self.refused("judge", *args, keys=CARDKEYS)
+
 
 class Card(Base):
     def test_a_card_seat_is_set_cleared_and_its_empty_entry_dropped(self):
@@ -389,7 +401,7 @@ class Parity(Base):
         self.put({"accounts": [{"name": "work", "configDir": "~/w"}]}, self.host)
         actions = ["model claude claude-x high", "model opencode p/m", "reviewer codex gpt-x", "judge antigravity gem-1",
                    "tests claude claude-a low", "judge off", "judge on", "judge always b a b", "judge rare P2 P0 P2",
-                   "judge rare none", "reviewer default", "card 12 builder claude-b medium", "card 12 reviewer gpt-x",
+                   "judge rare none", "judge light claude-a low", "judge light default", "reviewer default", "card 12 builder claude-b medium", "card 12 reviewer gpt-x",
                    "card 12 judge opencode:p/m", "card 12 builder clear", "card 13 judge gpt-x low", "card 13 clear",
                    "card 9 reviewer clear", "account work", "review-account work", "account", "review-account"]
         with open(os.path.join(self.dir, "actions"), "w", encoding="utf-8") as f:

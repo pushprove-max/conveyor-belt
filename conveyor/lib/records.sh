@@ -62,12 +62,12 @@ lockstamp() { clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)
 # The review step's clock, in microseconds (REVIEWAT): began() (lib/card.sh) starts it as the review step begins.
 reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
 # <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
-# reviewer's calls (its sec, and its failed first attempt's, firstTry.spent.sec: reviewed(), lib/review.sh) and its
-# judge's call (judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
+# reviewer's calls (its sec, which already holds a failed first attempt's firstTry.spent.sec: BOTHTRIES in reviewed(),
+# lib/review.sh, so that is not taken off again) and its judge's call (judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
 # line that reviewlines() (lib/card.sh) and nochange() (lib/followups.sh) write, which `conveyor.sh history reviews` gives. With no review clock, a clock that is not a
 # number or one later than now, or a line that is not one JSON object, <review line> as it is.
 bookstamp() { # <review line>
-  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.firstTry | objects | .spent | objects | .sec), (.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
+  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
 }
 # <line> with what <jq program> sets from $us, the microseconds since <clock> (an EPOCHREALTIME without its point):
 # lockstamp() and bookstamp(). With an empty clock, one that is not a number or one later than now, or a line that is
@@ -525,9 +525,9 @@ stepsusd() {
   local u; u=$(stepswork | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''
   printf '%s\n' "${u:-null}"
 }
-# What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions and reviews
-# their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or
-# that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
+# What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions, reviews
+# and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
+# nothing, so it leaves no total unpriced) their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
 # bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at
 # the rate of the day of its line (its time, which a blocked line's step and a judge call take from it). The issue's
 # are from the card records and the retried lines of the issue (this repository's). A total is null when one of its steps
@@ -536,7 +536,7 @@ stepsusd() {
 # one step line of the card not yet in the records (a build session that asked the owner: askowner(), lib/decision.sh),
 # counted in both.
 SPENTSTEPS='[.[] | objects | .time as $t
-  | (if .step | IN("seats", "build", "review", "fix", "rebase") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+  | (if (.step | IN("seats", "build", "review", "fix", "rebase")) or (.step == "warm" and (.usage | type) == "object") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
   | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: $t})]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the
 # card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the
@@ -664,6 +664,31 @@ daywhy() { # <control record>
   [ -z "${DAYNOTE:-}" ] || jq -er '.unpriced | select(. > 0) | "conveyor: \(.) step\(if . == 1 then "" else "s" end) of today \(if . == 1 then "has" else "have" end) no price: the daily dollar limit counts only the priced ones"' <<<"$s" >&2 2>/dev/null || :
   # The spend is held against 90% as it is, not rounded first ($8.996 of $10 is under it); 1e-6 cent takes up the sum's float error.
   jq -er --argjson d "$d" "$USDFMT"'select(.usd * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend \(.usd | usd) is 90% or more of the $\($d) daily limit"' <<<"$s" 2>/dev/null || return 1
+}
+# The all-projects daily dollar limit, the host file's dayUsd (whole dollars, 0 or none for off): daywhy() for the sum
+# of today's spend of each record of the host file (projects(), lib/machine.sh), its loop's <STATE>.day in the state
+# folder that record's own commands use (this checkout's, or `conveyor.sh state-dir` run in the record's main). One
+# that is missing, empty, not a spend, more than 15 minutes old or written before today's local midnight (the clock
+# is CONVEYOR_NOW when set, as dayspent()'s) is read fresh with dayspent() in that record's state folder, priced with
+# its own pack; one that still cannot be read counts as 0, and with DAYNOTE set the loop's log names the record. It
+# fails when the records do not read (projects() says why). state() then says "paused by all-projects daily limit".
+machinedaywhy() {
+  local d n l r m e st s sum=0 here
+  ! nohost && d=$(jq -er '.dayUsd | numbers | select(. > 0)' "$HOST" 2>/dev/null) || return 1
+  declare -F projects >/dev/null || . "$HERE/lib/machine.sh" || return 1
+  l=$(projects) || return 1
+  n=${CONVEYOR_NOW:-$(date +%s)}; here=$(cd "$MAIN" 2>/dev/null && pwd -P)
+  while IFS=$'\t' read -r r m e; do
+    [ -n "$r" ] || continue
+    if [ "$m" = "$MAIN" ] || [ "$(cd "$m" 2>/dev/null && pwd -P)" = "$here" ]; then st=${STATE%/*}
+    else st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) || st=''; fi
+    s=$([ -n "$st" ] && e=$(p_stat "$st/cards.jsonl.day") && jq -sce --argjson t "${e#* }" --argjson n "$n" 'select(length == 1 and $n - $t <= 900
+      and ($t | strflocaltime("%F")) == ($n | strflocaltime("%F"))) | {usd: (.[0].usd | numbers | select(. >= 0))}' "$st/cards.jsonl.day" 2>/dev/null) \
+      || if [ -z "$st" ]; then false; elif [ "$st" = "${STATE%/*}" ]; then s=$(dayspent); else s=$(unset DAYSPENT DRYPICK; STATE=$st/cards.jsonl RETRIED=$st/retried.jsonl REPO=$r
+        READ=$STATE READ_OLD=$RETRIED; PACK=$m/.conveyor/project.json dayspent); fi || { s='{"usd":0}'; [ -z "${DAYNOTE:-}" ] || echo "conveyor: the all-projects daily dollar limit counts $r as \$0: its spend today could not be read" >&2; }
+    sum=$(jq -n --argjson a "$sum" --argjson s "$s" '$a + $s.usd')
+  done <<<"$l"
+  jq -enr --argjson d "$d" --argjson s "$sum" "$USDFMT"'$s | select(. * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend of every project, \(usd), is 90% or more of the $\($d) all-projects daily limit"'
 }
 
 # The measurements (README.md). The newest weekly limit reading's percent, from the readings file

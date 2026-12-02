@@ -216,9 +216,11 @@ The loop:
 - `serve` runs the same loop with no end, for one project.
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. It also stops when a hold,
-  a release or an order wakes it. The next turn then starts at once. With no wake, a turn fills every free slot.
+  a release, an order, the end of a card or a new card that is not held wakes it. The next turn then starts at once.
+  With no wake, a turn fills every free slot.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
-  `machine resume` pause and resume every project. `machine-restart` restarts the machine's service once no project
+  `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
+  dollar limit, `dayUsd` in the host file ([The host file](setup.md#the-host-file)). `off` sets it to 0. `machine-restart` restarts the machine's service once no project
   has a card running ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
@@ -503,10 +505,14 @@ Setup and the engine:
 Reading the belt:
 
 - `check` checks the pack and the card records.
-- `cards` and `health` print the cards and the health record.
+- `cards` and `health` print the cards and the health record. The record's stuck list names a card that writes no new
+  line and no output for the pack's `tunables.stuck`, or `tunables.sessionStuck` in a build, fix or rebase session.
+  The files of a card's mutation check, `<card>.mut` and `<card>.mut.*` in the cards folder, count as its output in
+  each step.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
-  declined. `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
+  declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins` (see the Metrics
+  panel in [The Board](board.md)). `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
   and each Evidence line of a report compared at the commit of the run and on main now. `history excerpts <card id>`
   prints the lines that the review findings of that card cite, and the start of each of its steps with `reloadSec`:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there
@@ -519,7 +525,12 @@ Reading the belt:
   writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
   wrote at both cache times, when its model has no price or when more than one model ran the step, and the sum for
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
-  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder.
+  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
+  an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side
+  error), `wake` (a wake came after the turn read the issues), `stale` (a pick found the loop's code stale), `judged`
+  (the same-file check lets no more issues start in this turn: the issues it judged have started or got a dependency,
+  or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for
+  a different reason, for example a pause or a limit) or `nopick` (the turn made no pick).
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir` prints the state folder.
 - `product <commit>` exits 0 when that commit changed product code.

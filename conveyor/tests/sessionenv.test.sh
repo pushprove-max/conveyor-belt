@@ -10,6 +10,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxwarm: a warm Codex fix, for t_fixdeltacodexcompacted
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline, usdcard, usdsession: a card's priced step lines and its session
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -428,4 +429,112 @@ t_warmtestfixlost() {
     || fail "a resumed test fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the test fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
   warmrecok
+}
+
+# Issue 2570 (D3): a review fix that resumes a warm session that did not compact is told only its delta (session1()'s
+# <5>: What the review will check, the attempts record, FIX with FIXBACK and FIXCLASS, the findings), not the card
+# prompt again; a fresh fix, a fix of a compacted session and the fresh try after a lost resume (fixlost()) are told
+# the whole prompt.
+# DELTARUN: warmfix's (and cxwarm's) fix call, the real cardfix() (lib/card.sh) on review finding E1 (with FIXBACK
+# and FIXCLASS), its card prompt sprompt $DSP ("brief" when unset, the prompt the build was told); the review side (the
+# findings, the willcheck section), the attempts record (APPROACH-ONE and JUDGE-ONE, an earlier round's approach and
+# the judge's reason) and the steps after the session (mutsession(), checked()) are stubs. It fails when cardfix()
+# does not go on to the next pass.
+DELTARUN='attempts() { [ -z "$1" ] || printf "%s\n" "$ATTHEAD" APPROACH-ONE JUDGE-ONE "$ATTEND"; }
+  fixrun() {
+    local c=c7 n=7 br="" mode="" wt=$1 issue="{}" sprompt=${DSP:-brief} rline="{\"sameClass\":true}" ended="{}" res=NO-GO pass=1 rounds=0 rep=rep priv="" p1="" fixed=0 after="" go=""
+    afterreview() { after=fix; }; reviewlines() { :; }; locked() { :; }; began() { :; }; numbered() { echo E1; }; fixlines() { echo "E1 a finding"; }; bugunlock() { :; }
+    willcheck() { echo "# What the review will check"; }; again() { :; }; fixattempt() { :; }; rounded() { :; }; mutsession() { echo "$7"; }; checked() { printf "%s\n" "$7"; }
+    cardfix; [ "$go" = next ]; }; '
+# Fails when brief <file> is not the delta: the card prompt in it, or a part of the delta missing or out of order.
+deltaok() { # <file> <what it was told on>
+  [ "$(head -n 1 "$1")" = '# What the review will check' ] && ! grep -qx 'brief' "$1" && [ "$(tail -n 1 "$1")" = 'E1 a finding' ] \
+    && grep -qx 'APPROACH-ONE' "$1" && grep -qx 'JUDGE-ONE' "$1" \
+    && grep -q '^# Reviewer findings: fix these findings' "$1" && grep -q '^A finding came back after a fix round' "$1" && grep -q '^The last review found more of the same kind' "$1" \
+    || fail "$2: the fix was not told the delta alone (willcheck, the attempts record, FIX, FIXBACK, FIXCLASS, the findings, no card prompt): $(cat "$1")"
+}
+# Fails when brief <file> is not the whole fix prompt: card prompt line <first> first, then willcheck, the attempts
+# record, FIX and the findings last; a fix told the card prompt alone, or the delta alone, fails.
+fullok() { # <file> <first> <what it was told on>
+  [ "$(head -n 1 "$1")" = "$2" ] && grep -qx '# What the review will check' "$1" && grep -qx 'APPROACH-ONE' "$1" \
+    && grep -q '^# Reviewer findings: fix these findings' "$1" && [ "$(tail -n 1 "$1")" = 'E1 a finding' ] \
+    || fail "$3: the fix was not told the whole prompt (card prompt '$2', willcheck, the attempts record, FIX, the findings): $(cat "$1")"
+}
+# Bug it catches: a fix that resumed a warm session that did not compact was told the card prompt again (the whole
+# fixprompt()), or a delta that lacks the willcheck section, the attempts record with the judge's reasons, FIXBACK,
+# FIXCLASS or the findings; or cardfix() did not give session() its delta; or claudelast() did not record that the
+# build did not compact (compacted false).
+t_fixdeltawarm() {
+  warmfix 60000 'cl ".end -= 100"; jq -e ".compacted == false" "$w.claudelast" > /dev/null || exit 8; '"$DELTARUN"
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
+  deltaok "$STUB/brief" "a fix that resumed a build with no compaction"
+}
+# Bug it catches: a fix that resumed a session that compacted (a compact_boundary event in its output) was told the
+# delta, though the session no longer holds the card prompt whole; or a later turn of that session that did not
+# compact (an owner's answer, askowner(), resumes it with the answer alone) set its record back to compacted false.
+t_fixdeltacompacted() {
+  warmfix 60000 'cp "$w.out" "$w.out.turn"; jq -cn "{type: \"system\", subtype: \"compact_boundary\", compact_metadata: {trigger: \"auto\"}}" >> "$w.out"
+    claudelast "$w" claude "$(jq -r .model "$w.claudelast")" "$(jq -r .account "$w.claudelast")" build "brief"
+    mv "$w.out.turn" "$w.out"; claudelast "$w" claude "$(jq -r .model "$w.claudelast")" "$(jq -r .account "$w.claudelast")" build "The owner chose option 1"
+    jq -e ".compacted == true" "$w.claudelast" > /dev/null || { echo "claudelast: $(cat "$w.claudelast")"; exit 8; }; '"$DELTARUN"
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix after a warm compacted build did not resume it: $(cat "$STUB/sessions")"
+  fullok "$STUB/brief" brief "a fix that resumed a compacted session"
+}
+# Bug it catches: a Claude build that compacted, stalled and was resumed on the same session (session1()'s stall
+# retry), whose resumed try did not compact, was recorded compacted false, as the resumed try's output replaced the
+# one that showed the compaction; its warm fix was then told the delta. CPSTALL: the stub's fresh build prints an
+# answer and a compact_boundary on session b1-2, then hangs until watch() ends it as stalled (STUCK 2).
+CPSTALL='case " $* " in *" --resume "*) ;; *) jq -cn "{type: \"system\", subtype: \"init\", session_id: \"b1-2\"}, {type: \"assistant\", session_id: \"b1-2\", message: {model: \"m\", usage: {input_tokens: 10}}}, {type: \"system\", subtype: \"compact_boundary\", session_id: \"b1-2\"}"; exec sleep 30 ;; esac' # sleep: the fresh build prints nothing more until watch() ends it as stalled
+t_fixdeltastallcompacted() {
+  warmfix 60000 'STUCK=2; { printf "%s\n" '"$(printf %q "$CPSTALL")"'; cat "$STUB/build"; } > "$STUB/build.new" && mv "$STUB/build.new" "$STUB/build" # stub: a build that compacts and stalls, then resumes
+    session1 "$w" brief build > /dev/null || exit 8
+    jq -e ".compacted == true" "$w.claudelast" > /dev/null || { echo "claudelast after the stalled build: $(cat "$w.claudelast")"; exit 9; }; '"$DELTARUN"
+  [[ $(warmcall 3) == *"--resume b1-2 "* ]] && [[ $(warmcall 4) == *"--resume b1-2 "* ]] || fail "the stalled build or the fix after it did not resume b1-2: $(cat "$STUB/sessions")"
+  fullok "$STUB/brief" brief "a fix that resumed a build that compacted before its stall"
+}
+# Bug it catches: a fix of a retried card (its brief carries an earlier attempts section) that resumed a warm session
+# that did not compact, whose earlier fix prompt replaced that section (attemptsin()), was told the whole prompt
+# again, as the record's prompts did not hold the card prompt with its old section.
+t_fixdeltaretried() {
+  warmfix 60000 'DSP="brief
+$ATTHEAD
+OLD-ATTEMPT
+$ATTEND"; '"$DELTARUN"'jq -c --arg t "$(fixprompt "$DSP" "E1 an earlier finding" "" k7)" ".end -= 100 | .told = \$t" "$w.claudelast" > "$w.cl.new" && mv "$w.cl.new" "$w.claudelast"
+    jq -e ".told | contains(\"OLD-ATTEMPT\") | not" "$w.claudelast" > /dev/null || exit 8; '
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after the last fix did not resume it: $(cat "$STUB/sessions")"
+  deltaok "$STUB/brief" "a fix of a retried card that resumed a session told its card prompt with a newer attempts section"
+}
+# Bug it catches: a fix that resumed a warm session told another card prompt than the one cardfix() has now (a
+# main-red card's issue that changed during review, redbrief(); rules from newer code, switchcode()) was told the
+# delta, so it never saw the new text.
+t_fixdeltanewbrief() {
+  warmfix 60000 'cl ".end -= 100"; '"$DELTARUN"'redbrief() { sprompt="brief 2"; }; '
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
+  fullok "$STUB/brief" 'brief 2' "a fix whose card prompt changed since the build"
+}
+# Bug it catches: a warm Codex fix whose thread compacted (a compacted line in the session file Codex keeps) was told
+# the delta: claudelast() did not read the compaction from a Codex thread.
+t_fixdeltacodexcompacted() {
+  cxwarm 'jq -e ".compacted == false" "$w.claudelast" > /dev/null || exit 8
+    echo "{\"type\":\"compacted\",\"payload\":{\"message\":\"\"}}" >> "$(cxroll th-1)"
+    claudelast "$w" codex "$(jq -r .model "$w.claudelast")" "" build
+    jq -e ".compacted == true" "$w.claudelast" > /dev/null || { echo "claudelast: $(cat "$w.claudelast")"; exit 8; }; '"$DELTARUN"
+  [ "$RC" = 0 ] || fail "the Codex build or fix exited $RC: $(cat "$T/$CASE/run.out")"
+  [[ $(sed -n 2p "$STUB/cx-calls") == *" resume th-1 "* ]] || fail "the warm Codex fix did not resume th-1: $(cat "$STUB/cx-calls")"
+  fullok "$STUB/cx-brief" brief "a Codex fix that resumed a compacted thread"
+}
+# Bug it catches: a fresh fix (the last session's cache gone cold) was told the delta, with no card prompt at all.
+t_fixdeltacold() {
+  warmfix 60000 'cl ".end -= 300"; '"$DELTARUN"
+  [[ $(warmcall) != *--resume* ]] || fail "a fix 300 s after the build resumed it: $(cat "$STUB/sessions")"
+  fullok "$STUB/brief" brief "a fresh fix"
+}
+# Bug it catches: the fresh try after a lost resume (fixlost()) was told the delta again, with no card prompt, or the
+# resumed try was not told the delta. The stub's resumed session keeps what it was told and gives no result.
+t_fixdeltalost() {
+  warmfix 60000 'cl ".end -= 100"; resumed "cp \"\$STUB/brief\" \"\$STUB/brief-resumed\"; exit 0"; '"$DELTARUN"
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
+    || fail "a resumed fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
+  deltaok "$STUB/brief-resumed" "the resumed try"
+  fullok "$STUB/brief" brief "the fresh try after a lost resume"
 }

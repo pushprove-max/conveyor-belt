@@ -36,7 +36,7 @@ pickbranch() { # <branch> <issue> <title> <main's commit> [<slice: its card id>]
     card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") && slicetake "$5" "$card" || rc=1
     exec {lock}>&-; [ "$rc" = 0 ] || return 1
   fi
-  l=$(line "$card" "$2" picked ok "$(jq -cn --arg t "${3:0:200}" --arg b "$1" --arg m "$4" --arg p "${6:-}" '{title:$t,branch:$b,base:$m} + (if $p == "" then {} else {tip:$p} end)')") && pickedput "$l" "$2" "$card" && echo "$card"
+  l=$(line "$card" "$2" picked ok "$(jq -cn --arg t "${3:0:200}" --arg b "$1" --arg m "$4" --arg p "${6:-}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'{title:$t,branch:$b,base:$m} | .origin = cardorigin($fu) | . + (if $p == "" then {} else {tip:$p} end)')") && pickedput "$l" "$2" "$card" && echo "$card"
 }
 # Of the landed commits on stdin (one a line; a line that is no whole commit id is left out), those that main
 # (<main's commit>) does not hold: those git does not have, and those one rev-list finds off main (it prints whole ids,

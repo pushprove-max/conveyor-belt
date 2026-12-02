@@ -58,11 +58,16 @@ t_mergetestsready() {
   [ ! -e "$STUB/settle.rc" ] || { exec {fd}>&-; wait "$s"; fail "the union merge did not take c7's test pass off: $(cat "$STUB/settle.out")"; }
   ! flock -n "$FXWT.ready.lock" true || { printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; fail "the union merge took c7's test pass off with no lock on <worktree>.ready.lock, which tested() takes"; }
   # The FIFO's write end shut there. readyput()'s flock tells the case that tested() is at the lock, then takes it and
-  # keeps the record it reads there. atlock is opened read and write once tested() ends, as above.
+  # keeps the record it reads there. atlock is opened read and write once tested() ends, as above. atlock comes before
+  # flock runs, and a flock that has started may not yet have asked for the lock, so the case lets the merge go on only
+  # once the kernel has that flock waiting at the lock (lockwaits, tests/wait.sh): a merge let go before that would end,
+  # and let the lock go, before tested() comes to it, and the case would show no wait.
   ( exec {fd}>&-; fx_load 'flock() { unset -f flock; echo > "$STUB/atlock"; command flock "$@" && cp "$FXWT.ready" "$STUB/seen"; }; tested "$FXWT"' > "$STUB/tested.out" 2>&1
     echo $? > "$STUB/tested.rc"; [ ! -p "$STUB/atlock" ] || exec {f}<>"$STUB/atlock" ) & t=$!
   read -r _ < "$STUB/atlock"
-  [ ! -e "$STUB/tested.rc" ] || { printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; fail "tested() ended before it came to <worktree>.ready.lock: $(cat "$STUB/tested.out")"; }
+  wait_until "lockwaits $t || [ -e '$STUB/tested.rc' ]"
+  [ ! -e "$STUB/tested.rc" ] && lockwaits "$t" \
+    || { printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; fail "tested() did not wait at <worktree>.ready.lock while the merge held it: $(cat "$STUB/tested.out")"; }
   printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; wait "$t"
   [ "$(cat "$STUB/settle.rc")" = 0 ] && [ "$(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')" = "case1 case7 case8 " ] \
     || fail "settle() did not union-merge c7's case onto main's: $(cat "$STUB/settle.rc" "$STUB/settle.out")"

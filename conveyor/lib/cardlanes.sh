@@ -23,7 +23,19 @@ CARDKIND='def cardkind($fu): ((.labels // []) | map(if type == "object" then .na
     elif $b | test("(^|\\n)[ \\t]*Release fix:[ \\t]*\\S") then "release"
     elif (.mainRed | type) == "string" then "red"
     elif (.file | type) == "string" or (.testFile | type) == "string" or (.title // "" | tostring | startswith("Flaky test: ")) then "test"
-    elif .number == null and ($l | index($fu)) != null and ($k | startswith("Split part of") | not) then "followup" else "issue" end;'
+    elif .number == null and ($l | index($fu)) != null and ($k | startswith("Split part of") | not) then "followup" else "issue" end;
+# The origin of a card, from the same issue, entry or picked line fields as its kind, which every picked line names
+# (origin, whether the lanes are on or off; the snapshot counts the cards and dollars of each: jq/metrics.jq): main-red
+# (kind red), release-fix (kind release), other (kind heal or hand: a self-heals batch or a land-branch card), split-slice
+# (a split part: an entry labelled "Split part of #<n>", or a GitHub issue whose body opens "Follow-up of #<n>: slice
+# <i> of <k>." as splitfile() files it, lib/slices.sh), review-followup (an entry or a GitHub issue with the follow-up
+# label $fu, as followups() files it), github-issue (any other GitHub issue), else other (a Tests page or suite plan card).
+def cardorigin($fu): cardkind($fu) as $c
+  | if $c == "red" then "main-red" elif $c == "release" then "release-fix" elif $c == "heal" or $c == "hand" then "other"
+    elif (.label // "" | tostring | startswith("Split part of #")) or (.body // "" | tostring | test("^\\s*Follow-up of #[0-9]+: slice [0-9]+ of [0-9]+\\."))
+    then "split-slice"
+    elif $c == "followup" or ((.labels // []) | map(if type == "object" then .name else . end) | index($fu)) != null then "review-followup"
+    elif (.number | type) == "number" and .number > 0 then "github-issue" else "other" end;'
 # laneplan($lanes; $lend; $cap; $held; $queued): what the free lanes (1 to the cap, less the lanes $held) start now.
 # An open lane starts any kind; a lane with kinds starts the first of its kinds that is queued ($queued: the kinds of
 # the cards queued now), and with $lend, when none of its kinds is queued, any kind. {narrow: a free lane has kinds,

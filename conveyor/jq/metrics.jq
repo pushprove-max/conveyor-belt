@@ -19,6 +19,10 @@
     # totals(), rates(), a card's land, lead and cycle times (cardm()), the cards summary (cards(), lib/views.sh) and the
     # snapshot's runs of an issue, landed rows, branches and picks (lib/snapshot.sh).
     def landed: (.step | IN("landed", "closed")) and .x.blockedAt == null and (splitroot | not);
+    # Where a card row (.) came from: the origin its picked line names (x.origin, jq/rows.jq), which the picker works
+    # out by the one rule cardorigin() (lib/cardlanes.sh), the lanes on or off; a card picked before picked lines named
+    # it is other. The one reader: rates() byOrigin.
+    def origin: .x.origin // "other";
     # The class a blocked line names (block()'s BLOCKCLASS: "proof check" for a check that proves the change, whose
     # reason starts as a failed session's does; api error, stall or timeout for a failed build session, lib/push.sh
     # failclass()) comes first; else the class is read from the reason.
@@ -149,7 +153,7 @@
     # and d7 (today and the 6 days before it, a bucket a local day), each with prev, the same period before it; and
     # heat, the 7 days by hour. An hour is a clock hour of local time. A running hour is one in which a card landed or
     # a step ran, priced or not, the current hour as a whole one; every other hour is idle and in no rate, and a bucket
-    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, fix) or
+    # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, split, fix, warm) or
     # a test with seconds, less its wait for a test slot; a test that did not run (skipped, no seconds) and every other
     # line run no hour. A step's dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
     # hour's part cut to 4 places from the step's running sum, so the hours add up to the step; a step
@@ -158,8 +162,10 @@
     # under the cap, for the release, for the landing turn, for its seat's CLI or for a test slot runs no hour). A step
     # with no price adds no dollars and 1 to leftOut of the hour of its end, one priced as an estimate 1 to estimate. A rate is a sum over the
     # running hours, null with none. byStep: build (a rebuild too), review, judge (the judge of a review, a step of its
-    # own in the card's steps, so not in the review's dollars, and the judge's call of the rule Pick settings, seats) and
-    # fix; a test runs no model. Only the 14 days from $t0p are read.
+    # own in the card's steps, so not in the review's dollars, the judge's call of the rule Pick settings, seats, and of
+    # the rule Split large issues, a split line with sec: rows.jq) and
+    # fix (a keep-warm ping too: a warm line with a usage, rows.jq, keeps warm the session the fix resumes); a test runs no model. byOrigin (h24 and d7, not prev): the cards, landed, blocked and usd of each card origin.
+    # Only the 14 days from $t0p are read.
     # $cs: every card (the retried ones too), with its metrics and its runs' sums; $laterk: the cards a later run of their
     # issue follows, as an object keyed by card ({"<card>": true}); $now; $t0w, $t0p: the midnights that start the 7 days
     # and the 7 before them; $week, $prevw: totals() of those two; $cardusd: the rule cardusd in force (null when off).
@@ -168,34 +174,35 @@
       def r4: . * 10000 | round / 10000;
       def lday: strflocaltime("%Y-%m-%d");
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
-      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", fix: "fix"} as $kind
+      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", fix: "fix", warm: "fix"} as $kind
       # Each hour a step from $b to $e ran in, with the share of its seconds in it.
       | def spans($b; $e): if $e <= $b then {h: ($e | hstart), f: 1}
           else range([($b | hstart), $hp] | max; $e; 3600) as $h | (([$h + 3600, $e] | min) - ([$h, $b] | max)) as $o | select($o > 0) | {h: $h, f: ($o / ($e - $b))} end;
         def ran: $kind[.step] != null or .step == "test";
-      ([$cs[] | (.steps[] | select(ran) | (((.ran // .sec) | if type == "number" then . else 0 end) - (.wait | numbers // 0)
+      ([$cs[] | origin as $o | .card as $cd | (.steps[] | select(ran) | (((.ran // .sec) | if type == "number" then . else 0 end) - (.wait | numbers // 0)
           | if . > 0 then . else 0 end) as $sec
           | select(.step != "test" or ($sec > 0 and .result != "skipped")) | (.time | fromdate) as $e
-          | {e: $e, b: ($e - $sec), usd, est: (.usd != null and .estimate != null), k: .step}),
+          | {e: $e, b: ($e - $sec), usd, est: (.usd != null and .estimate != null), k: .step, o: $o, c: $cd}),
         # A live step whose usage was read and could not be priced has no price; one with nothing read yet has spent
         # nothing. Its start is read from its live file, not from the checked records: one that is no time is left out.
         (select(.result == "" and (.live | type) == "object" and (.live | ran) and .live.cli == null and .live.waitFor == null
             and (.live.step as $s | .x.log // [] | last | type == "object" and .step == "start" and .of == $s and .waitFor == null))
           | .live | (try (.at | fromdate) catch null) as $b | select($b != null)
-          | {e: $now, b: $b, usd: (if .usd == null and .usage != null then null else .usd // 0 end), est: false, k: .step})]
+          | {e: $now, b: $b, usd: (if .usd == null and .usage != null then null else .usd // 0 end), est: false, k: .step, o: $o, c: $cd})]
         | map(select(.e >= $t0p))) as $steps
       | [$cs[] | select(.x.endAt != null) | (.x.endAt | fromdate) as $e | select($e >= $t0p) | . + {_h: ($e | hstart), _d: ($e | lday)}] as $ended
       | reduce (($steps[] | . as $s | [spans($s.b; $s.e)] as $sp
-            | (range(0; $sp | length) as $i | {h: $sp[$i].h, run: 1, k: $kind[$s.k], usd: (if $s.usd == null then 0
+            | (range(0; $sp | length) as $i | {h: $sp[$i].h, run: 1, k: $kind[$s.k], o: $s.o, usd: (if $s.usd == null then 0
                 else (($sp[:$i + 1] | map(.f) | add) * $s.usd | r4) - (($sp[:$i] | map(.f) | add // 0) * $s.usd | r4) | r4 end)}),
             {h: ($s.e | hstart), left: (if $s.usd == null then 1 else 0 end), est: (if $s.est then 1 else 0 end)}),
           ($ended[] | select(landed) | {h: ._h, landed: 1})) as $x
         ({}; ($x.h | tostring) as $key | .[$key].usd += ($x.usd // 0) | .[$key].run += ($x.run // 0) | .[$key].landed += ($x.landed // 0)
           | .[$key].leftOut += ($x.left // 0) | .[$key].estimate += ($x.est // 0)
-          | if $x.k != null and ($x.usd // 0) != 0 then .[$key].by[$x.k] += $x.usd else . end) as $tab
+          | if $x.k != null and ($x.usd // 0) != 0 then .[$key].by[$x.k] += $x.usd else . end
+          | if $x.o != null and ($x.usd // 0) != 0 then .[$key].org[$x.o] += $x.usd else . end) as $tab
       | [range($hp; $h0 + 1; 3600) as $h | ($tab[$h | tostring] // {}) as $t
           | {h: $h, day: ($h | lday), hour: ($h | strflocaltime("%H") | tonumber), usd: ($t.usd // 0), running: (($t.run // 0) + ($t.landed // 0) > 0),
-             landed: ($t.landed // 0), leftOut: ($t.leftOut // 0), estimate: ($t.estimate // 0), by: ($t.by // {})}] as $hrs
+             landed: ($t.landed // 0), leftOut: ($t.leftOut // 0), estimate: ($t.estimate // 0), by: ($t.by // {}), org: ($t.org // {})}] as $hrs
       | def fig($hs): ($hs | map(select(.running)) | length) as $rh | ($hs | map(.landed) | add // 0) as $n | ($hs | map(.usd) | add // 0) as $u
           | {runningHours: $rh, landed: $n, usd: ($u | r4), leftOut: ($hs | map(.leftOut) | add // 0), estimate: ($hs | map(.estimate) | add // 0),
              cardsPerHour: (if $rh == 0 then null else $n / $rh | r3 end), usdPerHour: (if $rh == 0 then null else $u / $rh | r4 end),
@@ -215,7 +222,16 @@
                    firstReviewPass: ([$c[].metrics.firstReview | strings] | share(. == "GO")), blockRate: ($c | share(.step == "blocked"))}
                  else {runningHours, cardsPerHour, usdPerHour} end)]}
           + (if $full then {stepSec: ({slotWait: "slotSec", build: "buildSec", review: "reviewSec", fix: "fixSec", tests: "testSec", landing: "landSec",
-              toPush: "pushSec", queue: "queueSec"} | map_values(. as $k | [$l[].metrics[$k] | numbers] | spread))} else {} end);
+              toPush: "pushSec", queue: "queueSec"} | map_values(. as $k | [$l[].metrics[$k] | numbers] | spread)),
+              # byOrigin: each origin (origin, above) with its cards (a line of its record in the window, its picked
+              # or worktree line too, or dollars in it: a step running now), landed and blocked (the cards that
+              # ended in it), and usd (its part of the window's hours, so the origins add up to the window's usd).
+              byOrigin: (($hs[0].h // $now) as $ws | ([$steps[] | select(.e >= $ws and .usd != 0) | .c] | INDEX(.)) as $spent
+                | [$cs[] | select($spent[.card | tostring] != null or any(.x.log[]?; ((.time | fromdate?) // 0) >= $ws)) | origin] as $in
+                | ["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"]
+                | map(. as $o | {key: $o, value: {cards: ([$in[] | select(. == $o)] | length),
+                    landed: ($l | map(select(origin == $o)) | length), blocked: ($cards | map(select(.step == "blocked" and origin == $o)) | length),
+                    usd: ($hs | map(.org[$o] // 0) | add // 0 | r4)}}) | from_entries)} else {} end);
         # The 5 cards with the most dollars (those of every run of the issue) among the cards with a step that ended from $c0 to $c1.
         def costly($c0; $c1): [$cs[] | select($laterk[.card | tostring] | not) | select(any((.runSteps // .steps)[]; (.time | fromdate) as $t | $t >= $c0 and $t < $c1))]
           | sort_by(-(.metrics.usdKnown // 0)) | .[:5]

@@ -197,52 +197,6 @@
     const lim = limitOf(a), u = used(a);
     return [progress(`Time used: ${name}`, u, lim), h('span', 'board-from', lim ? `Running: ${mmss(u)} of the ${mmss(lim)} time limit` : `Running: ${mmss(u)} used`)];
   }
-  // The text of a judge or explain action as formatted text (#74): paragraphs, **bold**, `code`, lists ("- ", "* ",
-  // "1. ") and ``` code blocks. It builds nodes and never sets HTML from the text: any other markup shows as typed.
-  function inline(s) {
-    const h = S.ctx.h, out = [], re = /\*\*(\S(?:[^*\n]*?\S)?)\*\*|`([^`\n]+)`/g;
-    let at = 0, m;
-    while ((m = re.exec(s))) {
-      if (m.index > at) out.push(document.createTextNode(s.slice(at, m.index)));
-      if (m[1] !== undefined) { const b = h('strong'); b.append(...inline(m[1])); out.push(b); } else out.push(h('code', null, m[2]));
-      at = re.lastIndex;
-    }
-    if (at < s.length) out.push(document.createTextNode(s.slice(at)));
-    return out;
-  }
-  function md(text) {
-    const h = S.ctx.h, el = h('div', 'tests-md'), lines = String(text).replace(/\r\n?/g, '\n').split('\n');
-    let para = [], ul = null;
-    const flush = () => {
-      if (!para.length) return;
-      const p = h('p');
-      para.forEach((l, i) => { if (i) p.append(h('br')); p.append(...inline(l)); });
-      el.append(p); para = [];
-    };
-    for (let i = 0; i < lines.length; i += 1) {
-      const l = lines[i], item = /^\s*([-*]|(\d{1,4})[.)])\s+(.*)$/.exec(l);
-      if (/^\s*```/.test(l)) {
-        flush(); ul = null;
-        const code = [];
-        for (i += 1; i < lines.length && !/^\s*```/.test(lines[i]); i += 1) code.push(lines[i]);
-        const pre = h('pre', 'tests-md-code');
-        pre.append(h('code', null, code.join('\n')));
-        el.append(pre);
-      } else if (item) {
-        flush();
-        const kind = item[2] === undefined ? 'ul' : 'ol';
-        if (!ul || ul.tagName.toLowerCase() !== kind) {
-          ul = h(kind); el.append(ul);
-          if (kind === 'ol' && Number(item[2]) !== 1) ul.start = Number(item[2]);
-        }
-        const li = h('li'); li.append(...inline(item[3])); ul.append(li);
-      } else if (!l.trim()) { flush(); ul = null; } else if (ul && /^\s+\S/.test(l)) {
-        ul.lastChild.append(document.createTextNode(' '), ...inline(l.trim()));  // a list item's next line
-      } else { ul = null; para.push(l.trim()); }
-    }
-    flush();
-    return el;
-  }
   // The verdicts that Optimize acts on: each is one of the fixes an Optimize card picks; stabilise (#188) is Fix
   // failures' (draftFix()).
   const ACTIONABLE = ['speed up', 'split', 'merge', 'delete', 'stabilise'];
@@ -309,7 +263,7 @@
       out.setAttribute('aria-live', 'polite');
       return out;
     }
-    return text ? md(a.action === 'judge' ? unverdict(text) : text) : h('p', 'board-from', 'No text.');
+    return text ? S.ctx.md(a.action === 'judge' ? unverdict(text) : text) : h('p', 'board-from', 'No text.');
   }
   // The action a row's box shows: the one started here until the snapshot lists it, else the file's newest.
   // A debugger shows in the file's Debug run box (parts/tests-debug.js), not here.
@@ -489,7 +443,7 @@
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,
       fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests } = shared);
     return { MUT_WHY, mutDone, survivors, trimmed, mutState, mutCell, mutAsk, progress, mutNow, actBtn, send, merge,
-      copy, actArgs, start, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, md, reasonOf, box,
+      copy, actArgs, start, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
       rowAction, draftIssue, draftFix, drafted, caseHit, shows, neverWhy, draftHollow, draftWaits, draftRun,
       draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete, noIssue, askIssue, redraft };
   });

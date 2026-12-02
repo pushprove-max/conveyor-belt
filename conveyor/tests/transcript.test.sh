@@ -7,6 +7,9 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+# shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC, their helpers do
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/perf.sh" # perffn, which t_apisecfold reads a folded line's split through
 
 # One card of issue 10, its build on the default login, whose folder is the loop's own $HOME/.claude here: the build's
 # output names its session and holds no usage (its result has none). With <transcript>, the stub writes that file as
@@ -243,6 +246,25 @@ t_missesfold() {
   [ "$(cat "$T/$CASE/run.out")" = "{\"prefix\":$z,\"tool\":{\"n\":2,\"tokens\":10},\"wait\":$o}
 {\"prefix\":$z,\"tool\":$o,\"wait\":$z}
 false" ] || fail "BOTHTRIES of a first try with a tool miss into a try with a tool and a wait miss, into one with none, and of two with none, gave: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: both folds of a step's tries (BOTHTRIES of a mutation resume, a stall or a review retry, and
+# APIFOLD) added the earlier try's sec but kept the last try's stats.apiSec alone, so perf_pipe() counted the earlier
+# try's model time as Hooks & tools: a 60 s try with 50 s of API time and a 10 s one with 8 s read 8 s and 62 s, not 58
+# and 12. And: a 60 s try that stalled with no apiSec, folded into one with 8 s, recorded 68 s of API time, its wall time
+# taken as measured model time (perf_ai() model speed, perf_pipe() AI wait): a try with seconds and no apiSec makes the
+# line's apiSec unknown (none), whichever try it is; two with none give none; a try with no seconds adds 0.
+t_apisecfold() {
+  setup '[]'; local e='{"sec":60,"stats":{"apiSec":50}}' l='{"step":"build","sec":10,"tokens":{"claude":5,"codex":0},"usage":{"output":1},"stats":{"apiSec":8}}' line out
+  fx_in "jq -c --argjson f '{\"reason\":\"r\",\"spent\":$e}' \"\$BOTHTRIES\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD\" <<<'$l'
+    jq -c --argjson f '{\"reason\":\"stalled\",\"spent\":{\"sec\":60}}' \"\$BOTHTRIES | .stats.apiSec\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD | .stats.apiSec\" <<<'{\"sec\":10}'
+    jq -c --argjson p '{\"sec\":60}' \"\$APIFOLD | .stats.apiSec\" <<<'{\"sec\":10}'; jq -c --argjson p '{\"sec\":0}' \"\$APIFOLD | .stats.apiSec\" <<<'$l'"
+  [ "$(sed -n '3,$p' "$T/$CASE/run.out" | tr '\n' ' ')" = 'null null null 8 ' ] \
+    || fail "BOTHTRIES of a stalled 60 s try with no apiSec into one with 8 s, APIFOLD of a try with 50 s into a 10 s one with none, of two with none, and of a 0 s try with none into one with 8 s, gave (want null null null 8): $(cat "$T/$CASE/run.out")"
+  for line in 1 2; do
+    out=$(sed -n "${line}p" "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' \
+      | perffn Linux "$T/$CASE" perf_pipe 2026-12-01T00:00:00Z null null null | jq -c '[.wallSec.aiWait, .wallSec.hooksTools]')
+    [ "$out" = '[58,12]' ] || fail "perf_pipe() of the folded line $line ($(sed -n "${line}p" "$T/$CASE/run.out")) gave [AI wait, Hooks & tools] $out, want [58,12]"
+  done
 }
 # Bug it catches: the record check (jq/check.jq) did not know misses, so a Claude step's line that held it was set
 # aside and the step was gone from the card's records. A whole misses passes; a cause missing, a cause with no tokens,

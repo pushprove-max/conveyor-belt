@@ -106,9 +106,13 @@ attempts() { # <key>
 # now after it. A section with no ATTEND line after its heading (cut short) is kept.
 attemptsin() { # <prompt> <key>
   local a; a=$(attempts "$2")
+  attemptsout "$1"
+  [ -z "$a" ] || printf '\n%s' "$a"
+}
+# <prompt> with each section attempts() printed taken out, as attemptsin() takes it out (fixwarm(), lib/claudelast.sh).
+attemptsout() { # <prompt>
   printf '%s' "$1" | awk -v h="$ATTHEAD" -v e="$ATTEND" '!s && $0 == h { s = 1; b = $0; next }
     s { b = b "\n" $0; if ($0 == e) { s = 0; b = "" }; next } { print } END { if (s) print b }'
-  [ -z "$a" ] || printf '\n%s' "$a"
 }
 # The entry of fix round <round> of <card>, which review <pass> (its verdict <verdict>) sent to it, written when its
 # session ends, before the checks after it (checked(), lib/donewhen.sh) can block the card: its session's reply

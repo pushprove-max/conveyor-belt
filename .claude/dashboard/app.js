@@ -446,7 +446,7 @@
     grip.addEventListener('pointerdown', (e) => lengthDrag(p, e));
     watchPanel(p, head);
     p.ctx = {
-      h, chip, submitter, icon, tip, unread,
+      h, chip, submitter, icon, tip, unread, md: (...a) => app.md(...a),
       // Call before a panel draws a part again; the function it returns puts the keyboard back on a name drawn anew
       // (no scroll). Focus opens a lint command's tip, so a tip the reader had closed (Escape) is shut again.
       focusKeeper: () => {
@@ -481,7 +481,7 @@
       // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
       relength() { clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
-      expand(id) { if (modules.has(id) && layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); },
+      expand: (id) => app.expand(id),
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
       redraw() { app.hold(`redraw:${mod.id}`, () => { p.drawn = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); }); },
       // later(): true when this panel is collapsed, so a panel file's draw of all its panels (Rules, Tests) leaves it

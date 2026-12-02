@@ -56,7 +56,8 @@ right-aligned and the title is what gives way.
     Board:
     - `previous period`: the figures above for the 24 hours or the 7 days before, with its running hours.
     - `cost by step`: for build, review, judge and fix, the dollars, the share of the dollars and the dollars per
-      landed card. In a period with no dollars, the share is `–`.
+      landed card. In a period with no dollars, the share is `–`. Judge includes the judge's call for the rule Split
+      large issues. Fix includes the `warm` requests that keep a card's session ready for its fix.
     - `time in each step (median / 90th percentile)`: for each step, the median and the 90th percentile of its time
       per landed card. With no card landed in the period, the line says `median none · 90th percentile none`.
     - `by model, per landed card`: for each model, its steps in brackets, its dollars, its tokens and its share of

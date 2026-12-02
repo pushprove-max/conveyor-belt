@@ -11,7 +11,9 @@
 //   changes against the rules now, the projects that use it). A press on a row picks it.
 // - The preset picked, on the right: each rule it would change, by group, its value now and with the preset, a box to
 //   skip it, Apply (Also apply to: each other project its own write and its own Undo), Edit or Duplicate to edit,
-//   Export and Copy the command, and Used by. A seat whose CLI the build machine lacks is kept: Apply leaves it as it is.
+//   Export and Copy the command, and Used by. A seat whose CLI the build machine lacks (fix and testFix too) and an
+//   account the host file does not list are kept: Apply leaves them as they are. The Lanes row names each lane with
+//   kinds that Apply drops.
 // - The preset editor, on the right in place of the preset picked: name, what it is for, and each rule with the
 //   Board's own control and an In preset box; of yours, how many rules changed and Save as version <n+1>; else saves a
 //   new preset; Discard changes saves nothing. A built-in is never
@@ -28,7 +30,7 @@
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
   // open in the editor ({id, name, what, from, version, set, on: the rules in it, builtin, was: the rules of the version
-  // opened, for yours, else null}), or null; other: the
+  // opened, for yours, else null; keep: the settings it holds that have no row, unshown()), or null; other: the
   // editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed; to: the preset
   // chosen for each project in Presets on this machine ({repo: id}).
   const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, other: new Set(), mark: () => {}, to: {} };
@@ -125,6 +127,12 @@
     const all = Object.entries(s).filter(([k]) => k !== 'rules').concat(Object.entries(r)), rank = (k) => (RULE.has(k) ? RULES.indexOf(RULE.get(k)) : 999);
     return all.sort((a, b) => rank(a[0]) - rank(b[0])); };
   const toSet = (pairs) => pairs.reduce((s, [k, v]) => { if (UNDER.has(k)) { s.rules = s.rules || {}; s.rules[k] = v; } else s[k] = v; return s; }, {});
+  // The part of a set with no row in the editor (lanes, accounts, rules.dayusd: settings `preset save` keeps that RULES
+  // lacks), in the set's own shape; and a set with that part put back, so an edit or an import keeps each as it is.
+  const unshown = (set) => { const s = set && typeof set === 'object' ? set : {}, r = s.rules && typeof s.rules === 'object' ? s.rules : {};
+    const top = Object.entries(s).filter(([k]) => k !== 'rules' && !RULE.has(k)), under = Object.entries(r).filter(([k]) => !RULE.has(k));
+    return Object.assign(Object.fromEntries(top), under.length ? { rules: Object.fromEntries(under) } : {}); };
+  const withUnshown = (set, keep) => (keep.rules ? { ...set, ...keep, rules: { ...(set.rules || {}), ...keep.rules } } : { ...set, ...keep });
   const nameOf = (k) => (RULE.has(k) ? RULE.get(k)[1] : k);
   // A value in words, as its row's choice says it; a value no choice names, in the words of its rule (SAID).
   const usd = (v) => (v === 0 ? 'Off' : `$${v}`);
@@ -163,9 +171,26 @@
     const s = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings.builder : null;
     return s && s.clis && typeof s.clis === 'object' ? new Set(Object.keys(s.clis)) : null;
   }
-  // What a preset would change in a record: [{key, now, after, kept}], and the rules already the same. kept: why Apply
-  // leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose CLI is not installed,
-  // or the change that would leave teststep solo or testskip on with teststeponly on, given the rules <skips> leaves as they are.
+  // The names of the host file's accounts; null when the snapshot does not say.
+  const hostAccounts = () => (Array.isArray(S.d.accounts) ? S.d.accounts.filter((x) => typeof x === 'string') : null);
+  // The seats whose CLI Apply checks: the editor's (SEATS) and the fix and testFix seats, which have no row in it. A fix
+  // seat that names a model alone (no CLI) is the builder's CLI, so never kept.
+  const CLISEATS = SEATS.concat(['fix', 'testFix']);
+  // Why Apply keeps the change of rule k to v as it is, or null: a seat whose CLI is not installed (has) or an account the
+  // host file does not list (names), as presetdiff() (lib/preset.sh) says. A null has or names keeps nothing.
+  function keptWhy(k, v, has, names) {
+    if (CLISEATS.includes(k)) return v && typeof v === 'object' && typeof v.cli === 'string' && has && !has.has(v.cli) ? 'kept: the CLI is not installed' : null;
+    if (k === 'account' || k === 'reviewAccount') return typeof v === 'string' && names && !names.includes(v) ? 'kept: the host file lists no such account' : null;
+    return null;
+  }
+  // The lanes Apply drops: each lane of the record (now) past the preset's lanes (after) that names kinds, as
+  // [{lane: its Card number (lane 1 is Card 1), kinds}], as presetdiff()'s removed.
+  const dropped = (now, after) => list(now).map((kinds, i) => ({ lane: i + 1, kinds }))
+    .filter((x) => x.lane > list(after).length && !(Array.isArray(x.kinds) && !x.kinds.length)).map((x) => ({ lane: x.lane, kinds: list(x.kinds).map(String) }));
+  // What a preset would change in a record: [{key, now, after, kept, removed (lanes alone)}], and the rules already the
+  // same. kept: why Apply leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose
+  // CLI is not installed, an account the host file does not list, or the change that would leave teststep solo or
+  // testskip on with teststeponly on, given the rules <skips> leaves as they are.
   // Whether a rule's value now is the preset's, by content: a stored seat reads back {model, effort, cli} while the
   // preset holds {cli, model, effort}, and same() compares JSON text, in which the order of the keys counts.
   const keyed = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyed(v[k])])) : v);
@@ -173,12 +198,11 @@
   const SOLOKEPT = 'kept: refused, teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   const TESTSKIPKEPT = 'kept: refused, testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   function diff(rec, p, skips = new Set()) {
-    const has = installed(), changes = [], sameKeys = [];
+    const has = installed(), names = hostAccounts(), changes = [], sameKeys = [];
     flat(p.set).forEach(([k, v]) => {
       const now = at(rec, k);
       if (alike(now, v)) { sameKeys.push(k); return; }
-      const kept = SEATS.includes(k) && v && has && !has.has(v.cli) ? 'kept: the CLI is not installed' : null;
-      changes.push({ key: k, now, after: v, kept });
+      changes.push(Object.assign({ key: k, now, after: v, kept: keptWhy(k, v, has, names) }, k === 'lanes' ? { removed: dropped(now, v) } : {}));
     });
     const after = (k) => { const x = changes.find((y) => y.key === k && !y.kept && !skips.has(k)); return x ? x.after : at(rec, k); };
     [['teststep', 'solo', SOLOKEPT], ['testskip', true, TESTSKIPKEPT]].forEach(([k, v, why]) => {
@@ -231,7 +255,7 @@
     const pairs = flat(p ? p.set : {}).filter(([k]) => RULE.has(k)), mine = !!p && !opts.copy && !p.builtin;
     P.edit = { id: mine ? p.id : null, name: opts.name || (p ? p.name : 'New preset'), what: (p && p.what) || '',
       from: (mine ? p.from : opts.from) || null, version: mine ? p.version : 0,
-      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false, was: mine ? Object.fromEntries(pairs) : null };
+      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false, was: mine ? Object.fromEntries(pairs) : null, keep: unshown(p ? p.set : {}) };
     P.skipped = opts.skipped || null;
     P.other.clear();
     draw();
@@ -258,7 +282,7 @@
         const a = S.ctx.h('a'); a.href = window.URL.createObjectURL(new window.Blob([text], { type: 'application/json' })); a.download = name;
         document.body.append(a); a.click(); a.remove();
       }
-      say(`Exported ${label} as ${name}. It holds no account, no path and no issue number.`);
+      say(`Exported ${label} as ${name}. It holds no issue number, but it can name accounts and the machine that runs the release suite: check them before you share it.`);
     });
   }
   function importIt(file) {
@@ -457,7 +481,8 @@
       box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
       const hit = h('label', 'pre-hit'); hit.append(box);
       td('pre-check', hit); td('pre-rule', h('strong', null, nameOf(x.key))); td('pre-now', fmt(x.key, x.now)); td('pre-arrow', '→');
-      td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []));
+      td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []),
+        ...list(x.removed).flatMap((r) => [' ', S.ctx.chip(`removes Card ${r.lane}: ${r.kinds.join(', ')}`, 'warn')]));
       return tr;
     }
     const scroll = h('div', 'pre-scroll'); scroll.append(tbl);
@@ -619,6 +644,15 @@
     r.append(key, box);
     return r;
   }
+  // The editor's lines above its rows: where the draft is from, the form, what an import skipped and the settings kept with no row.
+  function editNotes(e, src, used, form) {
+    const h = S.ctx.h, out = [h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form];
+    if (P.skipped && P.skipped.length) out.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
+    out.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
+    const kept = flat(e.keep).map(([k]) => k);
+    if (kept.length) out.push(h('p', 'rules-hint pre-kept', `Also in the preset, with no row here: ${kept.join(', ')}. A save keeps them as they are.`));
+    return out;
+  }
   // The editor, on the right side of Presets in place of the preset picked (P.edit set).
   function editor() {
     const h = S.ctx.h, e = P.edit, src = e.from ? byId(e.from) : null, used = e.id ? usedBy(e.id) : [], main = [], top = h('div', 'pre-dhead');
@@ -631,15 +665,13 @@
     const form = h('div', 'pre-form'), field = (label, v, act, fn) => { const l = h('label'), i = h('input', 'field'); i.value = v; i.dataset.act = act; i.setAttribute('aria-label', label);
       i.addEventListener('input', () => fn(i.value)); l.append(h('span', 'board-label', label), i); return l; };
     form.append(field('Name', e.name, 'preset-name', (v) => { e.name = v; P.mark(); }), field('What it is for', e.what, 'preset-what', (v) => { e.what = v; }));
-    main.push(h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form);
-    if (P.skipped && P.skipped.length) main.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
-    main.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
+    main.push(...editNotes(e, src, used, form));
     SETS.forEach(([g, gname]) => {
       const rows = byPart(g, RULES.map(([k]) => k), editRow, (t) => h('h6', 'rules-group-name', t)), grp = h('section', 'rules-group');
       if (rows.length) { grp.dataset.set = g; grp.append(h('h5', 'rules-group-name', gname), ...rows); main.push(grp); }
     });
     // The set at the press counts a model typed since the last draw; a save names the version opened, so a stale draft is refused.
-    const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]]));
+    const setNow = () => withUnshown(toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]])), e.keep);
     const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id, '--version', String(e.version)] : [])]],
       sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
@@ -666,7 +698,7 @@
     ub.append(h('span', 'board-label', 'Used by'), ' ', used.length ? h('span', null, used.join(', ')) : h('span', 'board-from', 'no project'));
     // No raw JSON block: the file holds the rules above, and Copy gives it as it is at the press, a name typed since included.
     const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
-    fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no account, no path and no issue number, so it is safe to share.'));
+    fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no issue number, but it can name accounts and the machine that runs the release suite: check them before you share it.'));
     main.push(ub, fb);
     return main;
   }

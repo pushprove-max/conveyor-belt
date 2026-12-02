@@ -404,7 +404,7 @@
         // it says by its ctx.picking(): the overlay draws no project over that choice. A part that lacks the project in
         // view (lacks(): its GET part not answered yet) is given as not read, so no other project's setup shows.
         mod.draw(lacks(mod.part) ? null : part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
-          since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {},
+          since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {}, expand: (id) => app.expand(id),
           // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
           // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js), and the long texts
           // as parts at the end of each draw (lock, panels/rules.js), and a raw text as rows with Copy (Check the box's refusal, parts/rules-suite.js).

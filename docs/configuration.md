@@ -20,7 +20,9 @@ Some pack settings that this site names:
 - `review.trustPaths`: globs of your project's files at a trust boundary, written as `tests.patterns` takes them
   ([How test files are found](#how-test-files-are-found)). It is empty by default and takes at most 50 globs. A card whose change changes a file that one of them matches gets a
   security checklist in its review. A change that adds a line with a shell call, a fetch, a file read or write, a
-  password, secret, token or permission word, an SQL query or page markup gets it too, with no glob. The checklist
+  password, secret, token or permission word, an SQL query or page markup gets it too, with no glob. Such a line in a
+  comment, a Markdown doc, a `docs/` folder or a test file does not, and neither does a word such as `tokens` or
+  `input_tokens`. A file that a glob matches gets the checklist even when it is a doc or a test file. The checklist
   asks the reviewer to trace untrusted input to where it is used, to check who may act, to find a check that fails
   open and to find a secret in code, a log or a fixture. Each such finding needs a concrete attack path, else it is an
   `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
@@ -60,7 +62,8 @@ Some pack settings that this site names:
   from it: its Python, jq, JSON, schema and tools files and its guard hooks. A later commit of the checkout does not
   change them, even when it moves or removes one. The copy goes when the card ends or takes newer code. Cards that
   load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` in the state
-  folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. While a release run is in progress, the loop does not restart:
+  folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. When a card reads these
+  copies at that time, or a running card started to load its code less than 10 minutes before, the loop start removes none, and the next loop start removes them. While a release run is in progress, the loop does not restart:
   it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
   checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,
@@ -120,6 +123,9 @@ Some pack settings that this site names:
   themselves. When the free space cannot be read, the loop picks as usual. Set it to 0 to turn the floor off.
 - `tunables.sessionTestSlots`: the most test slots that a test run in a card's build, fix or rebase session holds at
   one time. The default is 2. The loop's own test step keeps its full share.
+- `tunables.fixWarmPing`: the seconds without a request after which Conveyor sends the card's last Claude session one
+  short request while the card's review runs, so that the fix can continue that session from the prompt cache. The
+  default is 240. Conveyor sends two at most in one review. Set it to 0 to send none ([Cards](cards.md#review-and-the-judge)).
 - `push.landAs`: the rule Land as, `main` (the default) or `pr`, until the control record sets it ([Land
   as](#land-as)).
 - `push.prMerge`: the rule Merge PR, `button` (the default), `release` or `idle`, until the control record sets it
@@ -757,7 +763,10 @@ The judge answers keep, or split into 2 to 6 slices:
 - A slice that changes the same code as an earlier slice gets a `Depends on:` line for that slice.
 
 When the answer breaks one of these rules, or the call fails, Conveyor keeps the issue whole. The card's `split` line
-records the verdict, the slices and the reason.
+records the verdict, the slices and the reason. When Conveyor asked the judge, the line also has the judge's model and
+the seconds of the call (`sec`). It has the tokens and the token split (`usage`) only when the judge's program gave
+them; otherwise it has `unread`, with the reason. The Board counts a priced call in the cost of the card, in the dollars of
+**Metrics** (under judge in the cost by step), and as a session of the judge's model.
 
 - **Off**: Conveyor checks no issue.
 - **Shadow**: the card's `split` line records the verdict and the slices, and Conveyor builds the issue as one card.
@@ -1036,8 +1045,8 @@ only when you start it. Start it from the Cost panel on the Board, or with
 `conveyor.sh pick replay judge <model> [<effort>] [--last <n>]`. The model must be one that the pack allows the
 judge. With no effort, the effort is medium.
 
-The replay takes the newest review lines, in the card records and the retried lines, where the judge accepted or
-declined findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
+The replay takes the newest review lines, in the card records and the retried lines, where the judge accepted,
+declined or ruled OUTSIDE findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
 gets the same findings, the issue, the change of the card, and the findings declined on the cards of the issue that
 the recorded judge read before it waited for its CLI. A decline made or replaced during that wait is not in the list.
 An older review line that does not record when its judge read the list uses the time of the review less the judge's
@@ -1046,16 +1055,24 @@ Each finding has its `proof line` mark, which the engine reads again from the fi
 the change, as it does in a review. When a fix round came before the review and the review line keeps the findings
 that the fix round was told to fix, the replay judge also gets them, each with its `E<n>` ID and, when the judge gave
 one, the reason that the judge accepted it, as the recorded judge got them. An older review line does not keep them,
-and its replay gets no such findings. These are the lines that the review recorded. The change is the commit that landed, or the kept patch of a blocked card, on the commit
-that the review ran on. A review is skipped when its card has no landed commit and no kept patch. It is also skipped
-when that change does not apply on that commit, or is not the change that the judge read, for example when a fix
-round came after the review. For a finding of a kind that the project
-always accepts, the replay uses the ruling that the judge itself gave.
+and its replay gets no such findings. These are the lines that the review recorded.
+
+The change is the one that the review read, on the commit that the review ran on. Each review line keeps the staged
+tree that its review read, so a review that a fix round came after, such as a first NO-GO review, is replayed on its
+change from before that fix. A git ref under `refs/conveyor/reviewed/` holds each such tree, so `git gc` keeps it.
+If you delete that ref, git can remove the tree. A review line without
+the tree in git uses the commit that landed, or the kept patch of a blocked card. A review is skipped when it has
+none of these. It is also skipped when the change does not apply on that commit, or is not the change that the judge
+read: the patch-id must be the one that the review line keeps. For a finding of a kind that the project always
+accepts, the replay uses the ruling that the judge itself gave. A finding that the judge ruled OUTSIDE, also one that
+went to the self-heals list, is compared as an OUTSIDE ruling: the replay agrees only when it also rules OUTSIDE.
 
 The replay changes no card and no setting, and it runs no tests. The result shows:
 
 - How many findings the replay judge ruled on as the recorded judge did.
-- Each finding where the two rulings are different, with the reason that the replay judge gave.
+- Each finding where the two rulings are different, with its severity (`P0` to `P3`, or none), the recorded ruling,
+  the replay ruling (accept, decline or outside) and the reason that the replay judge gave. The command prints these
+  findings as a table, one row for each, before its result line, for you to decide which ruling is correct.
 - The findings that got no answer, for example when a judge call fails.
 - The cost of the replay, and the cost of the recorded judge on the same reviews.
 
@@ -1250,7 +1267,9 @@ Setup finds the language from the files at the root of the repository: `go.mod`,
 test file runs with `test.fileCommand`, or with `test.command` and the file as `test.list` gives it. Without these,
 Node uses `node --test` and Ruby uses `rspec`.
 
-Setup writes the map to `.conveyor/test-map.json`, with the commit and the test command that it was made on. Setup
+Setup writes the map to `.conveyor/test-map.json`, with the commit and the test command that it was made on. The
+field `built` gives the commit of the last whole build of the map. Each whole build sets `built` to the same commit
+as `commit`. Setup
 then shows how many source files and test files it mapped, and how long the run took. For Node, Go, Rust and Ruby,
 if a test file fails under the run, the map does not include it, and the run continues with the other files. For
 Python, the suite runs once: the map does not include a test file that has a failed test, and it includes the other
@@ -1273,7 +1292,8 @@ table, or the tool is not installed, the command tells you why. When `test.map` 
 The map stays current in these ways:
 
 - The whole test on main (`test.main`) and the release check (`release-prep`) make the map again when the map is due.
-  The map is due when it is more commits behind than `test.mapAge`, or when it was made with another test command.
+  The map is due when its `built` commit is more commits behind than `test.mapAge`, or when it was made with
+  another test command. A map with no `built` field counts from its `commit`.
   Coverage is then on for that run: `NODE_V8_COVERAGE` for Node, and coverage.py in each Python process for Python.
   If the run passes, Conveyor makes the map from the coverage of that run. It does not run the suite a second time.
   A Go, Rust or Ruby run cannot collect coverage in this way. For these languages, if the run passes, Conveyor runs
@@ -1374,6 +1394,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   any of P0 to P3, or May decline as a rare case on the Rules tab). A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
+- the light judge (`conveyor.sh control judge light <model> [effort]`): a model that judges a review in place of the
+  judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any other
+  review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review.
+  `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review,
 - where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
   issue](#who-opened-an-issue)),
 - Land as: `main` or `pr` (`conveyor.sh control land-as main|pr`, or Land as on the Rules tab; [Land
@@ -1672,7 +1696,8 @@ commands work in a shell:
   Board tab or a shell since you opened the editor is not lost to a stale draft. `presets.json` keeps the 20 newest versions of each
   of your presets, and a save after the 20th removes the oldest,
 - `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
-  "set"}`, with no account, path or issue number in it; with no id, the project's rules now,
+  "set"}`, with no issue number in it. It can name accounts, by name only, and the machine that runs the release
+  suite, so check them before you share the file. With no id, it holds the project's rules now,
 - `conveyor.sh preset import <file> [--save]`: checks each value and lists each rule it skips; it applies nothing,
 - `conveyor.sh preset delete <id>`.
 
@@ -1883,7 +1908,9 @@ local files. Only the Board's signed-in users can see the Board.
 Before the engine or the Board writes to GitHub, the privacy check (`conveyor/privacy/check.sh`) reads the text. It
 looks for email addresses, home paths, access tokens and keys, and every word of your terms
 file, when you have one. An address at `example.com`, `example.org` or `example.net` and a home path of the user `dev`
-are not hits: they are names kept for examples. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
+are not hits: they are names kept for examples. `support@github.com`, the sign-off address that GitHub's bots
+write in a commit (`Signed-off-by: dependabot[bot] <support@github.com>`), is not a hit. Another user at `github.com`
+is still a hit. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
 `private` mode, a hit is only a warning and Conveyor posts the text. In `private` mode, `conveyor.sh release` does
 not check the tracked files or the commits, but a hit in the release notes still stops it. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`

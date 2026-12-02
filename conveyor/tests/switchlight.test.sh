@@ -94,7 +94,7 @@ t_codecache() {
   grep -qxF "c-7 on $B" <<<"$out" || fail "c-7 was not loaded on $B: $out"
   [ "$(grep -c " archive .* $A " "$STUB/archives")" = 1 ] && [ "$(grep -c " archive .* $B " "$STUB/archives")" = 1 ] && [ "$(wc -l < "$STUB/archives")" = 2 ] \
     || fail "two cards that take $B from $A, and a third loaded on $B, did not archive each engine commit once: $(cat "$STUB/archives" 2>&1) $out"
-  [ "$(ls -A "$c/" | paste -sd,)" = "$(printf '%s\n' .lock "$A" "$B" | sort | paste -sd,)" ] || fail "the cache holds other than $A and $B: $(ls -A "$c/" | paste -sd,) $out"
+  [ "$(ls -A "$c/" | paste -sd,)" = "$(printf '%s\n' .lock .use "$A" "$B" | sort | paste -sd,)" ] || fail "the cache holds other than $A and $B: $(ls -A "$c/" | paste -sd,) $out"
   [ -f "$c/$B/lib/card.sh" ] && [ ! -e "$c/$B/tests" ] || fail "the cache's $B is not the engine without its tests: $(ls "$c/$B" | paste -sd,)"
   grep -qxF "no name refused" <<<"$out" || fail "codecache made a folder for an empty commit name: $out"
 }
@@ -131,6 +131,57 @@ t_cardmoved() {
   grep -qxF "loop on A" <<<"$out" || fail "the loop did not run $A's code before c-5 loaded: $out"
   grep -qxF "on $B" <<<"$out" && grep -qxF "has B code" <<<"$out" || fail "c-5 did not load $B's ctlcheck() once commit C moved the checkout: $out"
   ! grep -qxF "has C code" <<<"$out" || fail "c-5, loaded on $B, has commit C's slicemark() from the checkout: $out"
+}
+
+# Bug it catches: switchcode() read the new code's form of step files (STEPFILES) from the checkout, not from the
+# shared copy of the commit it loads (codecache()). Here commit C, which raises STEPFILES to 2, lands in the checkout
+# after switchcode() has seen it on $B (in noengine()): a card on $A must still take $B, whose copy reads form 1.
+# Bug it catches too: a loop start's sweep (codesweep()) removed the shared copies of $A and $B, past the 20 newest
+# here, while switchcode() read them (here just after it gets $B's), so the load failed: the sweep must keep both
+# while a card reads them, and remove them at the next sweep.
+t_switchsteps() {
+  local out c i
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
+  out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
+    eval "$(declare -f noengine | sed "1s/^noengine /realnoengine /")"; eval "$(declare -f codecache | sed "1s/^codecache /realcache /")"
+    noengine() { local r=0; realnoengine "$@" || r=$?; sed -i "s/^STEPFILES=1$/STEPFILES=2/" "$D/conveyor/lib/card.sh" && git -C "$D" commit -qam C || exit 9; return "$r"; }
+    codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || ( codesweep ); }
+    began c-5 5 build && echo "on $RAN"; codesweep; ls "$ST/codecache" | grep -c "^new" | sed "s/^/kept /"; ls "$ST/codecache" | grep -vc "^new" | sed "s/^/others /"' 2>&1)
+  grep -qxF "conveyor: card c-5: Conveyor took commit $B; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
+    && grep -qxF "on $B" <<<"$out" || fail "c-5 on $A did not take $B once commit C raised STEPFILES in the checkout and a sweep ran during the load: $out"
+  grep -qxF "kept 20" <<<"$out" && grep -qxF "others 0" <<<"$out" || fail "the sweep after c-5's switch did not keep the 20 newest copies alone: $out"
+}
+
+# Bug it catches: a loop start's sweep (codesweep()) removed the shared copies of RAN ($A) and of the commit a card
+# loads ($B), past the 20 newest here, after cardload() got their paths and before codediff() read them, so the card
+# ended before its first step. Here the sweep runs, in its own process, just after cardload() gets $B's copy: c-5 must
+# load on $B, and the next sweep, with no card reading, remove both copies.
+t_cardsweep() {
+  local out c i
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
+  out=$(serveeng "$D/conveyor" 'RAN=$A; eval "$(declare -f codecache | sed "1s/^codecache /realcache /")"
+    codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || ( codesweep ); }
+    ( cardload "$B" c-5 && echo "on $RAN" ); codesweep; ls "$ST/codecache" | grep -vc "^new" | sed "s/^/after /"' 2>&1)
+  grep -qxF "on $B" <<<"$out" || fail "c-5 did not load on $B when a loop start swept the cache during its load: $out"
+  grep -qxF "after 0" <<<"$out" || fail "the sweep after c-5's load did not remove the copies of $A and $B, past the 20 newest: $out"
+}
+
+# Bug it catches: on the first restart onto codeuse(), a card that the old loop started just before it loads with the
+# old cardload(), which makes its .code.pid and gets the shared copy's path but takes no lock: the new loop's sweep
+# (codesweep()) removed that copy, past the 20 newest here, and the card ended before its first step. Here c-6 is
+# such a card, live, with a new .code.pid and $A's path got as the old code got it: the sweep must keep $A's copy, and
+# the next sweep, once the .code.pid is past its load time, remove it while the card still runs.
+t_oldcardsweep() {
+  local out c i
+  setup "[$(issue 6 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
+  for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
+  out=$(serveeng "$D/conveyor" 'RAN=$A; me=$BASHPID; ln -s "$me"$'"'\t'"'"$(p_started "$me")" "$CARDS/c-6.code.pid" && mkdir "$CARDS/c-6.code" && a=$(codecache "$A") || exit 9
+    codesweep; [ -f "$a/lib/card.sh" ] && echo "loading kept"
+    touch -h -t 202001010000 "$CARDS/c-6.code.pid" || exit 9; codesweep; [ -e "$a" ] || echo "loaded swept"; [ -d "$CARDS/c-6.code" ] && echo "copy kept"' 2>&1)
+  grep -qxF "loading kept" <<<"$out" || fail "a loop start removed $A's shared copy while c-6, live with a new .code.pid, loaded it with no lock: $out"
+  grep -qxF "loaded swept" <<<"$out" && grep -qxF "copy kept" <<<"$out" || fail "the sweep once c-6's .code.pid was old did not remove $A's copy alone, or removed c-6's own copy: $out"
 }
 
 # Bug it catches: a loop from a checkout on $B, the checkout's HEAD, started its card with no copy of $B (turnpick(),

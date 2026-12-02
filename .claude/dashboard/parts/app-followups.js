@@ -18,7 +18,8 @@
   // with no GitHub issue (cards: the snapshot's queue.cards), those of cardKind followup that can start, in pick order
   // (order: the control record's order, place()); held: those of them the owner holds. issues: of the queued issues,
   // the follow-ups. A card, held or not, that a rule skips (rule), that waits on an open issue (waitsFor) or that waits
-  // for a release is in none: pick passes it over (readyCards(), parts/rules-produce.js). A card on the belt that the
+  // for a release is in none: pick passes it over (ready, which Queue forecast's readyCards() in
+  // parts/rules-produce.js shares). A card on the belt that the
   // queue still lists counts on the belt only. A list that is not one is empty.
   const ready = (x) => !x.rule && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && !x.release;
   // The queued cards with no GitHub issue (cards) that keep keeps and that can start (ready), in pick order (order).
@@ -41,5 +42,5 @@
     return inPick(lists.cards, lists.order, (x) => x.cardKind !== 'followup' && x.held !== true)
       .filter((x) => typeof x.card === 'string' && x.card && !seen.has(x.card) && seen.add(x.card));
   }
-  globalThis.DASH_FOLLOWUPS = { place, followups, readyCards };
+  globalThis.DASH_FOLLOWUPS = { place, ready, followups, readyCards };
 })();

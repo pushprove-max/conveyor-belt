@@ -527,7 +527,7 @@ def records(log, label, after, dec, last, why):
         seen[st] = nth
         if st == "start" and ln.get("of") != "rebase":
             continue
-        sec = None if st == "picked" else alt(ln.get("sec"), None) if st == "judge" else alt(ln.get("took"), None)
+        sec = None if st == "picked" else alt(ln.get("sec"), None) if st in ("judge", "warm") else alt(ln.get("took"), None)
         out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": ln.get("time"), **lextra(ln), **lmore(ln)})
     if label != "" and after != "wait":
         if after in FAILS:

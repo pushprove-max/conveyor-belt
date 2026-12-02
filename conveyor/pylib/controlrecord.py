@@ -158,6 +158,7 @@ class ControlRecord(Shape):
     model: SeatRecord | None = ABSENT
     reviewer: SeatRecord | None = ABSENT
     judge: SeatRecord | None = ABSENT
+    judgeLight: CardSeat | None = ABSENT
     fix: SeatRecord | None = ABSENT
     testFix: SeatRecord | None = ABSENT
     tests: SeatRecord | None = ABSENT
