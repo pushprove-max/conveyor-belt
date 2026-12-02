@@ -30,11 +30,16 @@ INPUT=$(cat)
 
 ROOT="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 [ -n "$ROOT" ] || exit 0
-ROOT=$(realpath -m "$ROOT" 2>/dev/null || printf '%s' "$ROOT")
 
 LOCK="$ROOT/.claude/bugfix-lock"
 # No lock file is the normal state: silent pass-through, zero output.
 [ -f "$LOCK" ] || exit 0
+
+# p_realpath() is GNU `realpath -m` where it exists, and its own walk where it does not (stock macOS): a raw path
+# with a `./` or `..` part would match no lock entry and pass.
+. "${BASH_SOURCE[0]%/*}/../../conveyor/lib/portable.sh" 2>/dev/null
+type p_realpath >/dev/null 2>&1 || { echo "BLOCKED (bugfix-test-lock): could not load conveyor/lib/portable.sh, so it cannot compare a path with .claude/bugfix-lock. Restore that file and retry." >&2; exit 2; }
+ROOT=$(p_realpath "$ROOT")
 
 # MultiEdit carries edits[]; in this repo's payload the path stays on
 # tool_input.file_path (dependency-addition-guard.sh folds edits[] the same
@@ -48,15 +53,15 @@ TARGETS=$(echo "$INPUT" | jq -r '[
 
 # Both sides go through the SAME canonicalizer: the tool may send an absolute
 # path while the lock file holds a relative one, and a relative lock entry must
-# still block the absolute input. -m keeps this working for a Write to a file
-# that does not exist yet.
+# still block the absolute input. p_realpath() needs no part of the path to
+# exist, so this works for a Write to a file that does not exist yet.
 canon() {
   local _p
   case "$1" in
     /*) _p="$1" ;;
     *) _p="$ROOT/$1" ;;
   esac
-  realpath -m "$_p" 2>/dev/null || printf '%s\n' "$_p"
+  p_realpath "$_p"
 }
 
 LOCKED=()

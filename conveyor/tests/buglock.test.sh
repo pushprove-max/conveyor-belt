@@ -21,9 +21,11 @@
 # file it says that one failed, of two neither (bugfailed()). Findings at paths that end or start the same, or at the
 # lock itself, a finding at the code that cites the test as its proof and an UNPROVEN line on the test unlock nothing
 # (a review line that was no accepted finding at the test unlocked it); a finding at a test's line, as ./<test> or by
-# the worktree's absolute path as the judge reads them (judgemarks()), takes that line out and keeps the other (the
-# lock looked up the path as written, so a finding the judge accepted left the test locked); the last one taken out
-# removes the lock; no test file clears it.
+# the worktree's absolute path or its real path as the judge reads them (judgemarks()), takes that line out and keeps
+# the other (the lock looked up the path as written, so a finding the judge accepted left the test locked); the last one
+# taken out removes the lock; no test file clears it. The worktree is given by a link for the real-path finding, so its
+# real path differs from the given path on every host (a test folder with no link has the same path both ways, and a
+# lock that did not take the real path away still passed).
 t_buglock() {
   local h out d=$T/$CASE
   TUNE='.test.fileCommand = "bash"' FIX='echo two >> a.txt; echo true > b.test.sh' bugtest 'grep -qx two a.txt'
@@ -50,18 +52,21 @@ t_buglock() {
   printf '%s\n' '[P1] sub/a.test.sh:3 is wrong.' '[P2] xa.test.sh:2 is wrong.' '[P2] .claude/bugfix-lock:1 is wrong.' \
     '[P1] a.txt:1 writes the wrong word. Proof: a.test.sh:1 fails' 'UNPROVEN: a.test.sh:1 may check the wrong word' > "$d/f1"
   printf '%s\n' '[P2] `./a.test.sh:12`: the test checks the wrong line.' > "$d/f2"
-  printf '%s\n' "[P1] $FXWT/b.test.sh:1 is wrong." > "$d/f3"
-  fx_in 'un() { cp "$T/$CASE/$1" "$FXWT.review" && bugunlock "$FXWT" "$(numbered "$FXWT")"; }
+  ln -s "$FXWT" "$d/wt"
+  printf '%s\n' "[P1] $(cd "$FXWT" && pwd -P)/b.test.sh:1 is wrong." > "$d/f3"
+  printf '%s\n' "[P1] $d/wt/a.test.sh:1 is wrong." > "$d/f4"
+  fx_in 'un() { cp "$T/$CASE/$1" "$FXWT.review" && bugunlock "${2:-$FXWT}" "$(numbered "$FXWT")"; }
     buglock "$FXWT" a.test.sh b.test.sh && un f1 && cp "$FXWT/.claude/bugfix-lock" "$T/$CASE/lock1" \
     && un f2 && cp "$FXWT/.claude/bugfix-lock" "$T/$CASE/lock2" \
-    && un f3 && [ ! -e "$FXWT/.claude/bugfix-lock" ] && echo "gone" \
+    && un f3 "$T/$CASE/wt" && [ ! -e "$FXWT/.claude/bugfix-lock" ] && echo "gone" \
+    && buglock "$FXWT" a.test.sh && un f4 "$T/$CASE/wt" && [ ! -e "$FXWT/.claude/bugfix-lock" ] && echo "gone by link" \
     && buglock "$FXWT" a.test.sh && buglock "$FXWT" && [ ! -e "$FXWT/.claude/bugfix-lock" ] && echo "cleared" \
     && echo "nologs $(bugfailed "$T/$CASE/none" 1 1 x.test.sh | tr "\n" " ")/$(bugfailed "$T/$CASE/none" 1 2 x.test.sh y.test.sh)/"' \
     || fail "bugunlock: $(cat "$d/run.out")"
   [ "$(cat "$d/lock1")" = $'.claude/bugfix-lock\na.test.sh\nb.test.sh' ] || fail "the finding $(cat "$d/f1") changed the lock: $(cat "$d/lock1")"
   [ "$(cat "$d/lock2")" = $'.claude/bugfix-lock\nb.test.sh' ] || fail "the finding $(cat "$d/f2") did not unlock a.test.sh alone: $(cat "$d/lock2")"
-  [ "$(cat "$d/run.out")" = $'gone\ncleared\nnologs x.test.sh //' ] \
-    || fail "unlocking the last test did not remove the lock, buglock with no file did not clear it, or a run with no logs named files it cannot know: $(cat "$d/run.out")"
+  [ "$(cat "$d/run.out")" = $'gone\ngone by link\ncleared\nnologs x.test.sh //' ] \
+    || fail "the finding $(cat "$d/f3") or $(cat "$d/f4") (worktree given as $d/wt) did not unlock the last test and remove the lock, buglock with no file did not clear it, or a run with no logs named files it cannot know: $(cat "$d/run.out")"
 }
 
 # Bug it catches: an accepted review finding that names a proved test did not unlock it before the fix round, so the
