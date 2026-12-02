@@ -72,9 +72,9 @@
 # input, fails when the join takes a main verb after the clause's verb as part of the clause); an `unless` or `while`
 # part ends a denial, so the risk it names counts (#88 and #89, review proof inputs, fail when an `unless` or a `while`
 # carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial); a
-# `because` part followed by a `but because` with no comma after it is the reason the sentence denies (#80, a review's
+# `because` part followed by a `but because` with no main clause after it is the reason the sentence denies (#80, a review's
 # proof input, fails when the denial stops at the first `because`), but a `but because` that starts a clause of its own
-# does not deny it (#90, a review's proof input, fails when the comma is not read); a `Benefit approved:` line put first in the
+# does not deny it (#90, a review's proof input, fails when the main clause is not read); a `Benefit approved:` line put first in the
 # section of what customers or staff will see hides the change below it from the visible-change gate; the benefit rule
 # names an issue whose Depends on: line cannot be read, so a run limited by --only to it waits for a yes that cannot
 # queue it;
@@ -245,6 +245,17 @@ benefitlinecases() {
     # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
     121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
     122 held $'Rename the option.\n\nNo live case known. This change renames the option **not** because security checks run.'
+    # Bug (review proof inputs): a comma near `but because` decided whether it starts a new claim, so a new claim with
+    # no comma in it kept the guarded risk denied (123, and 127 with no comma before `but`), and a denial with
+    # `, as designed` after it (124) or a comma before `but` (126) named the denied risk. Only a main clause after the
+    # `because` clause starts a new claim; commas in the denied reason keep it denied (125), and a main clause the gate
+    # cannot see keeps it denied too, so the issue waits for a yes (128).
+    123 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss, but because it must it still logs failures.'
+    124 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer expires, as designed.'
+    125 held $'Speed up the cache.\n\nNo live case known. This job does not run because a lint, a test or a security check passes  but because the timer expires.'
+    126 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes, but because the timer expires.'
+    127 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss but because the timer is shared, it leaves the schedule alone.'
+    128 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer is shared, the job waits.'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the

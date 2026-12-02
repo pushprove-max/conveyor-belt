@@ -147,10 +147,14 @@ backup unless the primary copy is at risk of data loss.` name a risk. The denial
 or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
 option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
 denial: `This change does not touch the cache even while security checks run.` names no risk. A `because` part that a
-`but because` follows, with no comma after it, is the reason that the sentence denies: `This job does not run because
-a security check passes but because the timer expires.` names no risk. A `but because` with a comma after it starts a
-new claim, so `This fix does not retry failed writes because retrying can cause data loss, but because the timer is
-shared, it leaves the schedule alone.` names a risk. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
+`but because` follows is the reason that the sentence denies, with or without commas: `This job does not run because a
+security check passes, but because the timer expires, as designed.` names no risk. The `but because` starts a new claim
+only when a clause with its own subject follows its reason: a comma and `it`, `they`, `we`, `he`, `she`, `I` or `you`,
+or such a word right after a short reason such as `it must`. So `This fix does not retry failed writes because
+retrying can cause data loss but because the timer is shared, it leaves the schedule alone.` and `This fix does not
+retry failed writes because retrying can cause data loss, but because it must it still logs failures.` name a risk. A
+clause in any other form, such as `but because the timer is shared, the job waits`, keeps the first reason denied: add
+a `Benefit approved:` line to release such an issue. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
 `This cache fix does not change the rule that keeps writes although the security check fails.` names no risk. A
 `because` after such a part still stops the denial: `This fix does not retry writes that
 fail because retrying can cause data loss.` names a risk. So a `because` inside a quote does not stop it: `This cache fix
