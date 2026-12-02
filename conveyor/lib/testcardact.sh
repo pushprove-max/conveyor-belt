@@ -142,20 +142,25 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
 # the owner's line on it (cardyes()'s yes, carddecide()'s decision) has a body to go on, and `retry` picks the card
 # again by that entry (branchback()). The patch its block kept, which `retry` gives the next card, gives the entry's
 # area, and the tip it was picked at its body (branchkepttip()); with none, `retry` keeps the branch's tip as the patch.
-# A decline of a card whose kept tip cannot be read (branchkepttip() refuses: Approve and a decision do too) is not
+# A decline of a card whose kept tip cannot be read (branchkepttip() refuses: Approve does too) is not
 # refused, as the Board shuts the card after it: the kept patch moves to a dated folder under kept-dropped, and the
 # entry takes the branch's tip now, so if the card is given back after all, `retry` makes its patch from the same tip
-# as its body. Sets its caller's k, moved (the patch moved, or '') and BACKID (branchjoin()). Exit 2 and a line for a
+# as its body. A decision on such a card (carddecide()) is not refused either: the entry takes the branch's tip now and
+# the kept patch stays, so a plain `retry` still refuses the card (branchback()), and `retry --fresh` lands that tip with
+# the decision kept. Bug: decide refused a blocked card picked by an older engine, which `retry --fresh` still takes.
+# Sets its caller's k, moved (the patch moved, or '') and BACKID (branchjoin()). Exit 2 and a line for a
 # card with no branch; 1 when the entry could not be made, the patch moved back.
-cardjoin() { # <card id> <its lines> <"declined" or "">
+cardjoin() { # <card id> <its lines> <"declined", "decided" or "" (Approve)>
   local br tip kt kp
   br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$2")
   [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
   k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$2")
   tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
   if [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ]; then
-    if [ "$3" != declined ]; then tip=$(branchkepttip "$1" "$2" "$tip") || return 1
+    if [ -z "$3" ]; then tip=$(branchkepttip "$1" "$2" "$tip") || return 1
     elif kt=$(branchkepttip "$1" "$2" "$tip" 2>/dev/null); then tip=$kt
+    elif [ "$3" = decided ]; then
+      echo "conveyor: the tip the kept patch of card $1 was made from cannot be read, so its entry takes the tip of branch $br now$([ -n "$tip" ] || echo ' (none: the branch is gone)') and keeps the patch: a plain \`retry $1\` refuses it, and \`retry $1 --fresh\` lands the branch's tip with the decision" >&2
     else
       moved=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$1
       mkdir -p "$moved" && mv "$ST/$k/$1.patch" "$moved/" \
@@ -207,13 +212,14 @@ carddecide() { # <card id> <decision>
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
   # A land-branch card not given back yet has no entry: it joins one (cardjoin()), which is taken off again
-  # (branchdrop(), lib/lane.sh) when the decision is not kept.
+  # (branchdrop(), lib/lane.sh) when the decision is not kept. Its lines are those of the ended list too (cardall()), as
+  # retry() reads them: bug, a shut card whose lines the archive moved there had no branch, and decide refused it.
   if [ "$(tcentry "$1" "$rec")" = null ]; then
-    l=$(stdb ask card "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
+    l=$(cardall "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
     if jq -se 'map(select(.step == "picked")) | first | .issue == 0 and (.branch | type) == "string" and .branch != ""' <<<"$l" >/dev/null 2>&1; then
       why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
       [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
-      cardjoin "$1" "$l" "" || return
+      cardjoin "$1" "$l" decided || return
     fi
   fi
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
