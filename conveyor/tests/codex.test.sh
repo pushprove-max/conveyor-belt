@@ -25,6 +25,7 @@ t_codexbuild() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$T/$CASE/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
   # One turn: a command starts and holds until the case has read the live record ($STUB/go).
   cat > "$STUB/cx-cmd" <<'EOF'
+ls -d "$PWD".code/*/conveyor > "$STUB/cx-code" 2> /dev/null
 cxstart th-1 1000 600 40
 echo '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc '"'"'echo two >> a.txt'"'"'","status":"in_progress"}}'
 echo two >> a.txt
@@ -46,10 +47,13 @@ EOF
       -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
       --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on and no terminal for its commands: $(cat "$STUB/cx-args" "$STUB/cx-pwd")"
-  # The hook is one TOML value (as Codex parses it): one PreToolUse hook on every tool, the guard hook on the card's settings.
+  # The hook is one TOML value (as Codex parses it): one PreToolUse hook on every tool, the guard hook on the card's
+  # settings, from the code the card runs: its copy of its commit (<worktree>.code/<commit>/conveyor, cardload()) when
+  # the stub saw one, the engine folder when it saw none (a checkout whose HEAD is the loop's commit).
+  code=$(cat "$STUB/cx-code")
   [ "$(python3 -I -c 'import sys, tomllib, json; print(json.dumps(tomllib.loads("h = " + sys.argv[1].split("=", 1)[1])["h"]))' "$hook" | jq -c .)" \
-    = "$(jq -cn --arg c "node '$SRC/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \
-    || fail "Codex was not given the guard hook on every tool: $hook"
+    = "$(jq -cn --arg c "node '${code:-$SRC}/codex/guard.mjs' '$wt.settings' '$wt'" '[{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]')" ] \
+    || fail "Codex was not given the guard hook on every tool from the card's code (${code:-$SRC}): $hook"
   head -n 1 "$STUB/cx-brief" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' "$STUB/cx-brief" || fail "Codex was not given the card's prompt: $(head -c 300 "$STUB/cx-brief")"
   # Bug (#1980): session1() gave a Codex session the claude wait text (waittext() on the wrong CLI); Codex has no
   # background run that wakes it, so its brief keeps the header's wait loop and per-test limit.
@@ -205,7 +209,7 @@ t_codexclaude() {
   cxsetup; seatset model m
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   c=$(st 'select(.step == "picked") | .card')
-  [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow --setting-sources  --strict-mcp-config --settings $T/$CASE/cards/$c.settings --output-format stream-json --verbose" ] \
+  [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow,NotebookEdit --setting-sources  --strict-mcp-config --settings $T/$CASE/cards/$c.settings --output-format stream-json --verbose" ] \
     || fail "the Claude build was not launched as before: $(cat "$STUB/sessions")"
   [ ! -e "$STUB/cx-args" ] || fail "Codex ran the Claude build: $(cat "$STUB/cx-args")"
   [ "$(st 'select(.step == "build") | [.model, .effort, .tokens, .usage] | tojson')" = '["m","medium",{"claude":35,"codex":0},{"input":10,"write":20,"write1h":0,"read":999,"output":5}]' ] \

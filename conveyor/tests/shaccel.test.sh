@@ -48,6 +48,18 @@ builtin" ] || fail "sourced with BASH_ENV=$d/prev.sh and gcc, load.sh did not lo
   # Loaded again with the build in the cache: no compile (the gcc that fails is first on PATH), the same file.
   out=$(shaccel_env PATH=$d/fail:$PATH XDG_CACHE_HOME=$d/c bash -c '. "$1"; echo "rc=$? t=$(type -t stdb_rpc) so=$CONVEYOR_SH_ACCEL_SO"' _ "$L" 2>&1)
   [ "$out" = "rc=0 t=builtin so=$so" ] || fail "sourced with $so in the cache and a gcc that fails, load.sh did not load the cached build: $out"
+  # Bug caught: a second copy of load.sh (a card's <worktree>.code copy, sourced --cached-only by its guard-dispatch.sh
+  # where the checkout's copy is BASH_ENV) kept the first copy as the file to run after, so each child bash ran the two
+  # copies one after the other with no end and crashed (exit 139): every guard hook of the card refused its call. The
+  # child runs the copy and then prev.sh, the file the first copy kept; prev.sh also runs as this shell starts and
+  # again when the copy is sourced here, as it does when one copy is sourced.
+  mkdir -p "$d/copy" && cp "$L" "$d/copy/load.sh" || fail "the fixture could not be made"
+  out=$(shaccel_env BASH_ENV=$d/prev.sh XDG_CACHE_HOME=$d/c bash -c '. "$1"; . "$2" --cached-only; bash -c "echo \"child \$(type -t stdb_rpc) env=\$BASH_ENV\""; echo "rc=$?"' _ "$L" "$d/copy/load.sh" 2>&1)
+  [ "$out" = "prev
+prev
+prev
+child builtin env=$d/copy/load.sh
+rc=0" ] || fail "with BASH_ENV=$d/prev.sh, load.sh and then its copy $d/copy/load.sh --cached-only sourced: a child bash did not run the copy and prev.sh once each: $out"
   # A child of another bash: the build CONVEYOR_SH_ACCEL_SO names is that bash's, so this one loads its own.
   mkdir -p "$d/other" && cp "$so" "$d/other/builtins-$HOSTTYPE-bash3.2-0000000000000000.so" || fail "the fixture could not be made"
   out=$(shaccel_env CONVEYOR_SH_ACCEL_SO=$d/other/builtins-$HOSTTYPE-bash3.2-0000000000000000.so XDG_CACHE_HOME=$d/c bash -c '. "$1"; echo "rc=$? so=$CONVEYOR_SH_ACCEL_SO"' _ "$L" 2>&1)
