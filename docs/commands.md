@@ -375,8 +375,11 @@ Tests:
   the whole test suite run in the target time: settings to change and cards in waves.
   `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
   `testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>]
-  [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of `--model`, in a read-only session, for the
-  bug classes that come back in the git history and for cards that stop them.
+  [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of
+  `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
+  them. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
+  `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
+  It never changes the self-heals lists.
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off

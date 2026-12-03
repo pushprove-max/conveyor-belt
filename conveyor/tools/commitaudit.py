@@ -28,9 +28,11 @@ unpackedFindings, severityCounts {P0..P3}, fixOnFixRate (the bug commits of dept
 depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, defenses, hotspots, dismissed, landed}:
   dismissed: the pattern ids of --dismissed (the owner's accepted limits, lib/patternscan.sh), sorted, which a scan
       does not propose again;
-  landed [{id, landedSha, commits, weeks, afterPerWeek}]: for each entry of --landed <file> (a JSON list of {id,
-      landedSha, signature, area}, landedlist()) whose landedSha the head holds, the commits after it up to the head
-      that its signature matches, and their rate a week; each null for a signature of no pattern (landed());
+  landed [{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}]: for each entry of
+      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds if any}, landedlist()) whose
+      landedSha the head holds, the commits after it up to the head that its signature matches, and their rate a
+      week; each null for a signature of no pattern; and, with --state, the self-heals a week on the files of its
+      healIds before and after landedSha (null with none, healrates() of pylib/healaudit.py) (landed());
   cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
       it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
       WINDOWFINDINGS findings or more within WINDOWDAYS days, or DEEPCOMMITS commits or more of depth DEEPDEPTH or
@@ -63,7 +65,7 @@ import tempfile
 
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from pylib.healaudit import selfheals
+from pylib.healaudit import healrates, healtimes, selfheals
 from pylib.snapshot.facts import writeatomic
 
 MAXCOMMITS = 20000
@@ -79,6 +81,7 @@ RECENTDAYS = 30
 DAY = 86400
 WEEKDAYS = 7
 LANDEDKEYS = ('id', 'landedSha', 'signature', 'area')
+HEALID = re.compile(r'[hd][0-9a-f]{12}')
 HEADER, FIELD = '\x1e', '\x1f'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C'}
@@ -590,7 +593,8 @@ def dismissed(text):
 
 def landedlist(path):
     """The entries of --landed <file>: a JSON list of {id, landedSha, signature, area} (LANDEDKEYS, each given), an id
-    and a full SHA, a signature and an area each a string or null; a ValueError that names the first entry of another
+    and a full SHA, a signature and an area each a string or null, and healIds, a list of self-heal ids (HEALID), if
+    given; a ValueError that names the first entry of another
     shape."""
     try:
         with open(path, encoding='utf-8') as fh:
@@ -602,43 +606,53 @@ def landedlist(path):
     if not isinstance(data, list):
         raise TypeError(f'the landed file {path} is not a JSON list')
     for i, e in enumerate(data, 1):
-        where = f'the landed file {path} entry {i}'
-        if not isinstance(e, dict) or set(e) != set(LANDEDKEYS):
-            raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)}')
-        if not isinstance(e['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', e['id']):
-            raise ValueError(f'{where}: id {e["id"]!r} is not a pattern id')
-        if not isinstance(e['landedSha'], str) or not re.fullmatch(r'[0-9a-f]{40,64}', e['landedSha']):
-            raise ValueError(f'{where}: landedSha {e["landedSha"]!r} is not a full SHA')
-        for k in ('signature', 'area'):
-            if e[k] is not None and (not isinstance(e[k], str) or not e[k] or e[k].startswith(('-', '/'))
-                                     or '..' in e[k].split('/')):
-                raise ValueError(f'{where}: {k} {e[k]!r} is not a string of a name or path, or null')
+        landedentry(f'the landed file {path} entry {i}', e)
     return data
 
 
-def landed(repo, head, headtime, pats, entries):
-    """[{id, landedSha, commits, weeks, afterPerWeek}] of each entry whose landedSha is a commit that head holds: the
-    commits after landedSha up to head (in its area) whose diff its signature matches, as diffSignatures counts them, a
-    week (WEEKDAYS days, at least 1 week, so a pattern landed an hour ago is not given 168 times its count). An entry
-    whose landedSha head does not hold is not measured: it is left out. One with no signature or a signature of no
-    pattern has no measure (all bug commits are not a count of its baselinePerWeek, so its delta would compare two
-    different counts): it is given with commits, weeks and afterPerWeek null, so that psstore() clears a rate kept from
-    before."""
+def landedentry(where, e):
+    """None when e is one entry of the shape landedlist() takes; a ValueError that starts with where otherwise."""
+    if not isinstance(e, dict) or set(e) - {'healIds'} != set(LANDEDKEYS):
+        raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)} (and healIds)')
+    if not isinstance(e.get('healIds', []), list) or not all(isinstance(x, str) and HEALID.fullmatch(x) for x in e.get('healIds', [])):
+        raise ValueError(f'{where}: healIds {e["healIds"]!r} is not a list of self-heal ids')
+    if not isinstance(e['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', e['id']):
+        raise ValueError(f'{where}: id {e["id"]!r} is not a pattern id')
+    if not isinstance(e['landedSha'], str) or not re.fullmatch(r'[0-9a-f]{40,64}', e['landedSha']):
+        raise ValueError(f'{where}: landedSha {e["landedSha"]!r} is not a full SHA')
+    for k in ('signature', 'area'):
+        if e[k] is not None and (not isinstance(e[k], str) or not e[k] or e[k].startswith(('-', '/'))
+                                 or '..' in e[k].split('/')):
+            raise ValueError(f'{where}: {k} {e[k]!r} is not a string of a name or path, or null')
+
+
+def landed(repo, head, headtime, pats, entries, heals):
+    """[{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}] of each entry whose
+    landedSha is a commit that head holds: the commits after landedSha up to head (in its area) whose diff its signature
+    matches, as diffSignatures counts them, a week (WEEKDAYS days, at least 1 week, so a pattern landed an hour ago is not
+    given 168 times its count). An entry whose landedSha head does not hold is not measured: it is left out. One with no
+    signature or a signature of no pattern has no measure (all bug commits are not a count of its baselinePerWeek, so
+    its delta would compare two different counts): it is given with commits, weeks and afterPerWeek null, so that
+    psstore() clears a rate kept from before. The heal rates are those of the self-heals heals (healtimes()) on the
+    files of its healIds, in as many weeks before landedSha as after it (healrates()); null with none."""
     ids, out = {p['id'] for p in pats}, []
     for e in entries:
         sha, sig = e['landedSha'], e['signature']
         if subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', sha, head],
                           capture_output=True, env=ENV, check=False).returncode:
             continue
+        at = int(git(repo, 'log', '-1', '--format=%ct', sha))
+        weeks = max((headtime - at) / (WEEKDAYS * DAY), 1)
+        b, f = healrates(heals, set(e.get('healIds', [])), at, weeks, WEEKDAYS * DAY)
+        rates = {'baselineHealsPerWeek': b, 'afterHealsPerWeek': f}
         if sig not in ids:
-            out.append({'id': e['id'], 'landedSha': sha, 'commits': None, 'weeks': None, 'afterPerWeek': None})
+            out.append({'id': e['id'], 'landedSha': sha, 'commits': None, 'weeks': None, 'afterPerWeek': None, **rates})
             continue
         paths = [f':(top,literal){e["area"].rstrip("/")}'] if e['area'] else []
         cs = scan(repo, [f'{sha}..{head}'], paths, True, pats)
         n = sum(sig in c['sigs'] for c in cs)
-        weeks = max((headtime - int(git(repo, 'log', '-1', '--format=%ct', sha))) / (WEEKDAYS * DAY), 1)
         out.append({'id': e['id'], 'landedSha': sha, 'commits': n, 'weeks': round(weeks, 2),
-                    'afterPerWeek': round(n / weeks, 2)})
+                    'afterPerWeek': round(n / weeks, 2), **rates})
     return out
 
 
@@ -666,7 +680,8 @@ def run(a):
     doc.update(history(commits, headtime))
     doc['patternHits'] = hits(repo, base, head, paths, pats) if mode == 'diff' else []
     doc['defenses'] = defenses(repo)
-    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, entries)
+    heals = healtimes(a.state, TAG) if a.state and any(e.get('healIds') for e in entries) else []
+    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, entries, heals)
     keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
             'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
             'hotspots', 'dismissed', 'landed')

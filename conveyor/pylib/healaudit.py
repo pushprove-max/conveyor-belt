@@ -23,6 +23,7 @@ is counted as "none"):
 Sample lists are newest first, at most MAXSAMPLES."""
 import os
 import re
+from datetime import UTC, datetime
 
 from .snapshot.heals import LINE, fileof, healof, stream
 
@@ -178,6 +179,35 @@ def hotspots(opn, churn):
             h['openHeals'] += 1
             h['p01Heals'] += e['_w']['sev'] in ('P0', 'P1')
     return sorted(by.values(), key=lambda h: (-(h['openHeals'] + h['bugCommits']), -h['openHeals'], h['file']))[:MAXHOTSPOTS]
+
+
+def healtimes(state, tag):
+    """[(id, file, time)] of each entry of the self-heals list and of its dropped entries of the state folder state:
+    its id (None when it has none), the file its finding names (where(); None for none) and its time as epoch seconds
+    (None for a time that is not YYYY-MM-DDTHH:MM:SSZ)."""
+    out = []
+    for name in ('selfheals.jsonl', 'healsdropped.jsonl'):
+        for e in stream(os.path.join(state, name)):
+            try:
+                t = int(datetime.strptime(text(e, 'time'), '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC).timestamp())
+            except ValueError:
+                t = None
+            out.append((e['id'] if isinstance(e.get('id'), str) else None, where(e, tag)['file'], t))
+    return out
+
+
+def healrates(heals, ids, landed, weeks, week):
+    """(baselineHealsPerWeek, afterHealsPerWeek) of a landed pattern whose cards cited the self-heals ids: of heals
+    (healtimes()), those that name a file one of ids names, a week (of week seconds), in the weeks before the time
+    landed and in as many weeks from it; (None, None) when ids name no file."""
+    files = {f for i, f, _ in heals if f and i in ids}
+    if not files:
+        return None, None
+    span = weeks * week
+    ts = [t for _, f, t in heals if f in files and t is not None]
+    before = sum(landed - span <= t < landed for t in ts)
+    after = sum(landed <= t < landed + span for t in ts)
+    return round(before / weeks, 2), round(after / weeks, 2)
 
 
 def selfheals(state, tree, blob, churn, tag, still):

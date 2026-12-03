@@ -2693,6 +2693,9 @@ twice or has no value, or when a value is not one of these:
   each side a commit. It cannot go with `--since`.
 - `--area`: a path of main. The scan reads only the commits and lines of that path.
 - `--diffs`: `none`, `hotspots` (the default) or `all`: whose diff lines the dossier reads.
+- `--source`: `commits`, `selfheals` or `both`: what the dossier reads. `both` is the default, and `commits` is the
+  default with `--diff`. With `selfheals` or `both`, the dossier also reads the self-heals lists of the state folder
+  (`selfHeals`). The scan only reads these lists. It never changes them.
 
 When it starts, `conveyor/tools/commitaudit.py` writes the dossier of the range to `<id>.facts` in `testactions/`, and
 the commits that the dossier read go to `<id>.shas`. The session gets the dossier and gives its answer in two parts.
@@ -2702,22 +2705,40 @@ First, a line for each pattern:
 of the repository with no `.` or `..` part, no `//` and no `/` at its end. Then a block for each card: a
 `CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
 
+A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
+patterns of those areas, files and families before P3 cleanup. A `PROOF` line can also cite self-heal ids. A self-heal
+id is `h` or `d` and 12 hexadecimal digits, and the dossier's `selfHeals` must give it. The model can then give these
+lines, outside a card:
+
+- `PROMOTE-HARM: <id> | <severity> | <reason>`: a self-heal to move up to harm. The severity is `P0` to `P3`.
+- `DROP-STALE: <id> | <kind> | <reason>`: a self-heal to drop. The kind is `missing-file`, `line-gone` or
+  `duplicate`.
+- `CLUSTER-BATCH: <cluster id> | <area or multi> | <count> | <ids> | <root cause>`: the self-heals of one root
+  cause, with 1 to 25 ids, comma-separated.
+
+A line with a self-heal id that the dossier does not give goes in `skipped`, and so does a card whose `PROOF` cites
+one.
+
 When the session ends, its record (`action` pattern-scan, `file` null) holds `mode` (`history`, or `diff` with
-`--diff`), `since`, `area`, `diffSpec`, `diffs`, `patterns`, `cards` (`[{n, title, pattern, tier, target, proof,
-body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read goes in `skipped`, with its line in the
+`--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, target,
+proof, body}]`), `skipped` (`[{line, why}]`), `promoteHarm` (`[{id, severity, reason}]`), `dropStale` (`[{id, kind,
+reason}]`) and `clusterBatches` (`[{id, area, count, ids, cause}]`). Each pattern has `healIds`: the self-heal ids
+that its cards cite. A line or block that cannot be read goes in `skipped`, with its line in the
 text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is not kept when:
 
 - its text has no `## Done when` section with a `- <item>` line;
 - its title or text names a person, an email, a link or a handle, or holds a home path, a token or another item that
   the privacy check refuses;
-- its `PROOF` names fewer than 2 commits of the scanned range (1 when `--diff` names one commit);
+- its `PROOF` names fewer than 2 commits of the scanned range and self-heals of the dossier (1 when `--diff` names one
+  commit), or a self-heal id that the dossier does not give;
 - its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 1600 words or more in that
   file;
 - its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
 `lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
-dismissReason, filedIssue, filedIssues, landedSha, afterPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
+dismissReason, filedIssue, filedIssues, landedSha, afterPerWeek, healIds, baselineHealsPerWeek,
+afterHealsPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
@@ -2742,7 +2763,9 @@ of that landing. A scan with no `--diff` also measures each `landed` pattern: it
 that the signature finds, for each week since then (one week at the least). When the scan ends done, `afterPerWeek`
 holds that rate. A pattern whose `landedSha` is not on main is not measured. A pattern whose signature is `none`, or
 names no known signature, is not measured either: the count of all bug commits is not a count of that pattern. Its
-`afterPerWeek` is set back to null, so it has no `delta`. The snapshot's `tests.patternScan.tracked` gives each landed pattern that has both rates:
+`afterPerWeek` is set back to null, so it has no `delta`. The scan also counts the self-heals on the files of the
+pattern's `healIds`, for each week before `landedSha` and for as many weeks after it. `baselineHealsPerWeek` and
+`afterHealsPerWeek` hold those rates. They are null for a pattern with no `healIds`. The snapshot's `tests.patternScan.tracked` gives each landed pattern that has both rates:
 `{id, landedSha, baselinePerWeek, afterPerWeek, delta}`, where `delta` is `afterPerWeek` less `baselinePerWeek`. A
 negative `delta` means the pattern comes back less often since its prevention landed.
 

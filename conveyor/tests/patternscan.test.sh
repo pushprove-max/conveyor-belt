@@ -105,7 +105,7 @@ pstext() { # <text file>: writes it, and PSWANT
   add 'CARD: Out of range' 'FOR: lint-fsync'; add "PROOF: eeeeeee, ${PSD1:0:8}, $PSA"; PSWANT+=("$l CARD 11 cites 1 commit of the scanned range in PROOF, fewer than 2"); add 'x' '## Done when' '- x' 'END CARD'
   add 'CARD: Grow the core' 'FOR: core-add' "PROOF: $PSA, $PSC" 'Add a rule.' '## Done when' '- added' 'END CARD'; PSWANT+=("$l CARD 12 adds to conveyor/rules/card-core.md, which has 1600 words: 1600 or more")
   add 'CARD: No pattern' 'FOR: nope' "PROOF: $PSA, $PSC" 'x' '## Done when' '- x' 'END CARD'; PSWANT+=("$l CARD 13 is for the pattern nope, which no PATTERN line that was kept gives")
-  add 'CARD: Bad proof' 'FOR: lint-fsync'; add 'PROOF: HEAD, HEAD~1'; PSWANT+=("$l CARD 14: PROOF is not commit SHAs, comma-separated"); add 'x' '## Done when' '- x' 'END CARD'
+  add 'CARD: Bad proof' 'FOR: lint-fsync'; add 'PROOF: HEAD, HEAD~1'; PSWANT+=("$l CARD 14: PROOF is not commit SHAs or self-heal ids, comma-separated"); add 'x' '## Done when' '- x' 'END CARD'
   add 'END CARD'; PSWANT+=("$l END CARD is outside a CARD block")
   add 'CARD: Home path' 'FOR: lint-fsync' "PROOF: $PSA, $PSB" "Read $H/someone/project/config." '## Done when' '- read' 'END CARD'; PSWANT+=("$l CARD 15 holds a home path, which the privacy check refuses")
   add 'CARD: Grow the core again' 'FOR: core-case' "PROOF: $PSA, $PSC" 'Add a rule.' '## Done when' '- added' 'END CARD'; PSWANT+=("$l CARD 16 adds to conveyor/rules/card-core.md, which has 1600 words: 1600 or more")
@@ -163,7 +163,7 @@ t_psparse() {
   out=$(jq -c '[.cards[] | .n]' "$d/0000000000a5.out")
   [ "$out" = '[1,2,3,4,5,6]' ] || fail "a scan of a range kept a card that cites 1 commit of it: $out"
   # Odd data: an empty text gives nothing; a range with no list (.shas gone) keeps no card.
-  [ "$(cat "$d/0000000000e2.out")" = '{"patterns":[],"cards":[],"skipped":[]}' ] || fail "the proposals of an empty text are not empty: $(cat "$d/0000000000e2.out")"
+  [ "$(cat "$d/0000000000e2.out")" = '{"patterns":[],"cards":[],"skipped":[],"promoteHarm":[],"dropStale":[],"clusterBatches":[]}' ] || fail "the proposals of an empty text are not empty: $(cat "$d/0000000000e2.out")"
   out=$(jq -c '[(.cards | length), (.patterns | length)]' "$d/0000000000e1.out")
   [ "$out" = '[0,8]' ] || fail "a card was kept with no list of the range's commits to check its PROOF against: $out"
 }
@@ -182,6 +182,58 @@ t_pslimits() {
   out=$(jq -c '[(.patterns | length), .patterns[-1].id, ([.cards[].n] | tostring), .skipped]' "$d/0000000000b1.out")
   [ "$out" = '[25,"p25","[2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]",[{"line":26,"why":"PATTERN p26 is over the limit of 25 patterns a scan"},{"line":27,"why":"PATTERN p27 is over the limit of 25 patterns a scan"},{"line":30,"why":"CARD 1 cites 1 commit of the scanned range in PROOF, fewer than 2"},{"line":140,"why":"CARD 17 is over the limit of 15 cards a scan"},{"line":147,"why":"CARD 18 is over the limit of 15 cards a scan"}]]' ] \
     || fail "the scan of $d/many.txt does not keep the first 25 patterns and the first 15 cards that read, each other one named in skipped: $out"
+}
+
+# Bugs caught: --source not checked, not kept or not defaulted (a --diff scan that reads the self-heals unasked); a
+# dossier made with no --state, so a scan reads no self-heal; a prompt with no escalation radar; a PROOF id or a
+# PROMOTE-HARM, DROP-STALE or CLUSTER-BATCH line kept with an id the dossier does not give (an invented one), a bad
+# severity or kind, or over 25 ids; a landed pattern's heal rates not measured on the files of the self-heals its cards
+# cite (other files, and heals out of the weeks around its landing, counted), or not kept in the store; a landed list
+# with a bad heal id taken; a scan that changes the self-heals lists. One scan: dossier, text, store (psfacts(), psparse(), psstore()).
+t_psheals() {
+  setup '[]'; local st=$ST/testactions d=$T/$CASE id=0000000000c1 l at f=conveyor/x.sh hf=h0000000000ff out sum
+  mkdir -p "$st" || fail "no test actions' folder"
+  l=$(git -C "$R" rev-parse HEAD) && git -C "$R" commit -q --allow-empty -m 'one more' && at=$(git -C "$R" log -1 --format=%ct "$l") || fail "main's commit"
+  hl() { jq -cn --arg id "$1" --argjson t "$(($2 + at))" --arg e "$3" --arg f "$4" --argjson x "${6:-{\}}" '{id: $id, time: ($t | todate), area: "engine", finding: $f, effect: $e} + $x' >> "$ST/$5"; }
+  # Landed at $at: before it h1 and the dropped h4 on $f; after it h2; h3 on another file; h5 ten days before.
+  hl h000000000001 -3600 harm "[P1] $f:3 leaks a temp file" selfheals.jsonl; hl h000000000002 3600 self-heals "[P3] $f:4 a wrong comment" selfheals.jsonl
+  hl h000000000003 -7200 self-heals "[P3] other/y.sh:1 a wrong comment" selfheals.jsonl; hl h000000000005 -864000 self-heals "[P3] $f:6 docs" selfheals.jsonl
+  hl h000000000004 -1800 harm "[P2] $f:5 a lock race" healsdropped.jsonl '{"dropped": {"why": "harm"}}'
+  sum=$(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" | cksum)
+  jq -cn --arg l "$l" '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "old-leak", status: "landed", landedSha: $l, signature: null, area: null, healIds: ["h000000000001"]}]}' > "$st/patterns.json"
+  jq -cn --arg id "$id" --arg h "$(git -C "$R" rev-parse HEAD)" '{id: $id, action: "pattern-scan", mode: "history", since: "all", area: null, diffSpec: null, diffs: "none", commit: $h, source: "selfheals"}' > "$st/$id.json"
+  { printf '%s\n' 'PATTERN: heal-leak | TEST-INVARIANT | P1 | conveyor/x.sh | none | 1 | temp files leak' 'CARD: Stop leaks' 'FOR: heal-leak' 'PROOF: h000000000001, H000000000002' 'Hold it.' '## Done when' '- held' 'END CARD'
+    printf '%s\n' 'CARD: Invented' 'FOR: heal-leak' "PROOF: h000000000001, $hf" 'x' '## Done when' '- x' 'END CARD' 'PROMOTE-HARM: h000000000001 | P1 | a real harm' "PROMOTE-HARM: $hf | P1 | invented" \
+      'PROMOTE-HARM: h000000000002 | P5 | x' 'DROP-STALE: h000000000003 | line-gone | the line is gone' 'DROP-STALE: h000000000003 | stale | x' \
+      'CLUSTER-BATCH: leaks | multi | 3 | h000000000001, h000000000002 | temp files' "CLUSTER-BATCH: inv | engine | 2 | h000000000001, $hf | x"
+    echo "CLUSTER-BATCH: big | multi | 26 | $(printf 'h000000000001,%.0s' {1..25})h000000000001 | x"; } > "$d/scan.txt"
+  fx_in ". \"\$SRC/lib/patternscan.sh\" || exit 9; TALOCK=200 r=\$(cat '$st/$id.json'); psfacts $id || exit 3; printf '%s' \"\$p\" > '$d/prompt'
+    psparse '$d/scan.txt' \"\$r\" > '$d/hv' && psstore \"\$r\" \"\$(cat '$d/hv')\" || exit 4"
+  [ "$RC" = 0 ] || fail "the scan of the self-heals failed ($RC): $(cat "$T/$CASE/run.out" "$st/$id.err" 2>/dev/null)"
+  [ "$(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" | cksum)" = "$sum" ] || fail "the scan changed the self-heals lists"
+  out=$(jq -c .selfHeals.escalationRadar "$st/$id.facts")
+  [ "$(jq .count <<<"$out")" = 1 ] && grep -qF "selfHeals.escalationRadar): $out" "$d/prompt" && grep -qF 'PROMOTE-HARM: <self-heal id>' "$d/prompt" || fail "the prompt has no self-heal triage form or escalation radar: $out"
+  [ "$(jq -c '[.promoteHarm, .dropStale, .clusterBatches, [.cards[].proof], [.patterns[].healIds]]' "$d/hv")" = '[[{"id":"h000000000001","severity":"P1","reason":"a real harm"}],[{"id":"h000000000003","kind":"line-gone","reason":"the line is gone"}],[{"id":"leaks","area":"multi","count":3,"ids":["h000000000001","h000000000002"],"cause":"temp files"}],[["h000000000001","h000000000002"]],[["h000000000001","h000000000002"]]]' ] \
+    || fail "the self-heal triage lines or the PROOF self-heal ids of $d/scan.txt were not kept: $(cat "$d/hv")"
+  [ "$(jq -r '.skipped[] | "\(.line) \(.why)"' "$d/hv")" = "11 CARD 2 cites \"$hf\" in PROOF, not a self-heal id that the dossier gives
+17 PROMOTE-HARM cites \"$hf\", not a self-heal id that the dossier gives
+18 PROMOTE-HARM h000000000002 has the severity P5, not P0 to P3
+20 DROP-STALE h000000000003 has the kind stale, not missing-file, line-gone or duplicate
+22 CLUSTER-BATCH inv cites \"$hf\", not a self-heal id that the dossier gives
+23 CLUSTER-BATCH big has 26 self-heal ids, over the limit of 25" ] || fail "an invented self-heal id or a bad triage line was not skipped with its line: $(jq -c .skipped "$d/hv")"
+  # 2 heals on $f in the week before landing (h1, the dropped h4) and 1 after (h2): not h3 (another file) nor h5.
+  [ "$(jq -c 'def n: if type == "number" then . + 0 else . end; [.patterns[] | [.id, (.baselineHealsPerWeek | n), (.afterHealsPerWeek | n), .healIds]]' "$st/patterns.json")" = '[["old-leak",2,1,["h000000000001"]],["heal-leak",null,null,["h000000000001","h000000000002"]]]' ] \
+    || fail "the store does not keep the heal rates of the landed pattern, or the healIds of the new one: $(cat "$st/patterns.json")"
+  echo "[{\"id\": \"p\", \"landedSha\": \"$l\", \"signature\": null, \"area\": null, \"healIds\": [\"x1\"]}]" > "$d/landed"
+  out=$(python3 "$SRC/tools/commitaudit.py" --repo "$R" --since all --diffs none --landed "$d/landed" --out "$d/x" 2>&1); [ $? = 1 ] && grep -qF "entry 1: healIds ['x1'] is not a list of self-heal ids" <<<"$out" || fail "commitaudit.py took a landed entry with a bad heal id: $out"
+  fx_in '. "$SRC/lib/testdebug.sh" && . "$SRC/lib/patternscan.sh" || exit 9; control tests claude m-tests high > /dev/null; taask() { jq -r .source "$TESTACTS/$1.json"; }
+    for a in "" "--diff HEAD" "--diff HEAD --source both" "--source selfheals" "--source commits" "--source all"; do read -ra w <<<"$a"; x=$(testaction pattern-scan "${w[@]}" 2>&1); echo "$? $x [$a]"; done'
+  [ "$(cat "$T/$CASE/run.out")" = '0 both []
+0 commits [--diff HEAD]
+0 both [--diff HEAD --source both]
+0 selfheals [--source selfheals]
+0 commits [--source commits]
+2 conveyor: --source is commits, selfheals or both, not "all"; no session started [--source all]' ] || fail "--source was not checked, kept or given its default: $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs caught: a scan that does not run commitaudit.py's dossier, reads its range with no record of the commits for
@@ -213,8 +265,8 @@ t_pssession() {
   jq -c '.patterns[0] += {status: "filed", filedIssue: 7}' "$st/patterns.json" > "$st/patterns.json.t" && mv "$st/patterns.json.t" "$st/patterns.json"
   exec {lock}>&-
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$st/$id.json' '$st/$id.err'" || fail "the pattern scan $id did not end done"
-  out=$(tarec "$id" '[.action, .file, .mode, .since, .area, .diffSpec, .diffs, .cli, .model, .effort, [.patterns[].id], [.cards[] | [.n, .tier, (.proof | length)]], .skipped] | tojson')
-  [ "$out" = '["pattern-scan",null,"history","all",null,null,"hotspots","claude","m-tests","high",["lint-fsync"],[[1,"LINT",2]],[]]' ] \
+  out=$(tarec "$id" '[.action, .file, .mode, .since, .area, .diffSpec, .diffs, .cli, .model, .effort, [.patterns[].id], [.cards[] | [.n, .tier, (.proof | length)]], .skipped, .source, .promoteHarm, .dropStale, .clusterBatches] | tojson')
+  [ "$out" = '["pattern-scan",null,"history","all",null,null,"hotspots","claude","m-tests","high",["lint-fsync"],[[1,"LINT",2]],[],"both",[],[],[]]' ] \
     || fail "the record of the pattern scan $id does not hold its flags, the Tests seat and the proposals of its text: $(cat "$st/$id.json")"
   # The session's tries (the stub's, helpers/testaction.sh): its file of an issue and its write in the copy of main both
   # failed. Bug caught: a scan started in a copy it may write, or with a gh that files.
@@ -337,7 +389,7 @@ gone ffffffffffffffffffffffffffffffffffffffff
 gone, all $h2
 bad 1 []
 end done 1 the patterns of the scan could not be kept in $st/patterns.json
-end stopped 0 {\"patterns\":[],\"cards\":[],\"skipped\":[]} []
+end stopped 0 {\"patterns\":[],\"cards\":[],\"skipped\":[],\"promoteHarm\":[],\"dropStale\":[],\"clusterBatches\":[]} []
 snap none {\"running\":null,\"latest\":null,\"watermarkSha\":null,\"commitsSinceWatermark\":null,\"lastScanId\":null,\"lastScanAt\":null,\"patterns\":[],\"tracked\":[]}
 snap [\"0000000000d3\",\"0000000000e1\",\"c1\",[{\"n\":1},{\"n\":2}],[],1,true,2,\"0000000000d3\",3,{\"1\":\"#5\"}]
 snap failed [\"0000000000e1\",\"0000000000e2\",null]
