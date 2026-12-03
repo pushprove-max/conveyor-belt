@@ -165,6 +165,7 @@ t_mainredholdclaim() {
 # waited for main to change in cardfailed() with its claim held, as giveway() refused it: the main-red fix card that
 # needs the same files waited at its claim, and nothing freed either. cardfailed() runs its main route, each step
 # around the wait stubbed: mainwaited() prints the claim as the wait starts, and settle() stops the card.
+# MUTWHY is left unset, as in pretest() before any mutation check ran: cardfailed() read it bare and set -u ended it.
 t_mainredfailclaim() {
   # shellcheck disable=SC2034 # FXWT is read by fx_in, a fix card's worktree; this case has none
   local FXWT=$T/$CASE/none
