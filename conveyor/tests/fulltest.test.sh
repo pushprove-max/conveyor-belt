@@ -309,17 +309,6 @@ t_fullpushdiverged() {
     || fail "a diverged remote got a merge the run did not test, or the push does not say why it failed: origin $(ftorigin), main $(ftmain), $(cat "$ST/fulltest.jsonl")"
 }
 
-# Push now (`conveyor.sh push-now`, issue 25), on a card that landed with the push rule off. A pre-push hook that
-# fails when $STUB/push-fail exists, with a check's FAILED line as the project's would print; a test.full that would
-# fail and leaves a mark if it is ever run.
-ftnow() {
-  setup "[$(issue 7 2026-01-01)]"
-  printf '%s\n' '#!/usr/bin/env bash' 'read -r ref sha rest; echo "$sha" >> "$STUB/hookruns"' \
-    '[ ! -e "$STUB/push-fail" ] || { echo "push-checks: FAILED fast-checks" >&2; exit 1; }' > "$R/.git/hooks/pre-push"
-  chmod +x "$R/.git/hooks/pre-push"
-  echo 'touch "$STUB/full-ran"; exit 1' > "$STUB/full-cmd"; tune '.test.full = ". \"$STUB/full-cmd\""'
-  ftland
-}
 ftpushes() { st 'select(.step == "push" or .step == "pushed") | [.step, .result, .kind] | join(" ")' | wc -l | tr -d ' '; }
 
 # Bugs this guards: with the push rule off, landed work could reach the remote only behind a whole suite run (Push

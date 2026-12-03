@@ -57,7 +57,7 @@
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
-. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield()
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop()
 FULLTEST=${STATE%/*}/fulltest.jsonl
 FULL_ALONE=3 FULL_BATCH=10
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
@@ -210,7 +210,7 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
     *) how=bad ;;
   esac
   [ "$how" != anyway ] || { [ -z "$nc" ] && [[ $id =~ ^[0-9a-f]{12}$ ]]; } || how=bad
-  [ "$how" != bad ] || { echo "usage: conveyor.sh full-test [--no-cache] [push] | anyway <run id> [--by <who>]" >&2; return 2; }
+  [ "$how" != bad ] || { echo "usage: conveyor.sh full-test [--no-cache] [push] | anyway <run id> [--by <who>] | stop" >&2; return 2; }
   packget test.full cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: the pack names no full test suite (test.full); nothing run" >&2; return 2; }
   mkdir -p "$CARDS/fulltest" && { exec {lk}>>"$FULLTEST.lock"; } 2>/dev/null || { echo "conveyor: the full test's lock could not be made; nothing run" >&2; return 1; }
@@ -232,13 +232,13 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
   # Push anyway pushes at once: its share of the release hold is taken before the answer says it pushes, and its run
   # keeps it to its end (RELKEPT, push()), so a release run that begins meanwhile waits for the push.
   [ "$how" != anyway ] || relshare || return
-  jq -cn --arg s "$sha" --arg h "$how" --arg t "$(clock)" '{since: $t, sha: $s, how: $h}' > "$FULLTEST.running" || return 1
-  # The run holds the lock (lk), and Push anyway's share of the release hold (hk), to its end. It is given no other descriptor of this process's: the Board's ssh ends with this process, not with the run.
+  jq -cn --arg s "$sha" --arg h "$how" --arg t "$(clock)" '{since: $t, sha: $s, how: $h}' > "$FULLTEST.running" || return 1; set -m
+  # The run holds the lock (lk), and Push anyway's share of the release hold (hk), to its end. It is given no other descriptor of this process's: the Board's ssh ends with this process, not with the run. It is a process group of its own (set -m, as machineloop() starts a loop), led by the pid its marker keeps: a timeout or the end of the caller's session signals the caller's group, never the run (its test command, under timeout, is a group of its own again).
   # shellcheck disable=SC2034 # FULLNOCACHE (full-test --no-cache) is read by fullcached(), lib/fullcache.sh
-  ( trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
+  ( set +m; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
     jq -c --argjson p "$BASHPID" '. + {pid: $p}' "$FULLTEST.running" > "$FULLTEST.running.new" && mv -f "$FULLTEST.running.new" "$FULLTEST.running"
     FULLNOCACHE=$nc; RELKEPT=$hk fullrun "$how" "$sha" "$cmd" "$o" "$by" "$last"; rm -f "$FULLTEST.running" ) > "$FULLTEST.log" 2>&1 < /dev/null 8>&- &
-  exec {lk}>&-; [ -z "$hk" ] || exec {hk}>&-
+  set +m; exec {lk}>&-; [ -z "$hk" ] || exec {hk}>&-
   case $how in
     run) echo "conveyor: the full test suite is running on ${sha:0:12}; it pushes nothing" ;;
     push) echo "conveyor: the full test suite is running on ${sha:0:12}; green, that commit is pushed" ;;
@@ -267,11 +267,11 @@ pushnow() {
   # The share of the release hold is taken here, before the answer says main is pushed, and the job keeps it to its
   # end (RELKEPT, push()): a release run that begins meanwhile waits for the push rather than refusing it.
   relshare || { rc=$?; [ $rc != 2 ] || nowrefused "$RELNOPUSH" quiet; return $rc; }
-  # The push file names this job while it pushes (pushing()), and push() clears it and writes the push's result,
-  # by now, at the end (pushlast()); $PUSHNOW_LOG gets push()'s line naming the push's own log at once.
-  ( trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
+  # The push file names this job while it pushes (pushing()), and push() clears it and writes the push's result, by now, at the end (pushlast());
+  # $PUSHNOW_LOG gets push()'s line naming the push's own log at once. The job is a process group of its own, as a full test run is (fulltest()).
+  set -m; ( set +m; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
     RELKEPT=$hk PUSHBY=now push "$c" "$n" ) > "$PUSHNOW_LOG" 2>&1 < /dev/null 8>&- &
-  exec {hk}>&-
+  set +m; exec {hk}>&-
   echo "conveyor: main (${sha:0:12}) is being pushed through the pre-push hook, with no full test run"
 }
 # A Push now refused for <why>: says so (with quiet, the caller already did) and writes it as the last push that

@@ -145,7 +145,7 @@ cmd auto auto.sh 'auto on | narrow | off | status | band | rules | decide | ruli
 cmd foreman foreman.sh 'foreman [status [<project>] | check-issue <body-file> [--kind fix|feat] | <claude argument>...]'
 cmd lane lane.sh 'lane research create | lane fast create | review | land | reset [--drop <sha>] | tell <message>'
 cmd flaky flaky.sh 'flaky add <case> <source> <note> | flaky off <case> <source> <note>'
-cmd full-test full-test.sh 'full-test [--no-cache] [push] | anyway <run id> [--by <who>]'
+cmd full-test full-test.sh 'full-test [--no-cache] [push] | anyway <run id> [--by <who>] | stop'
 cmd push-now full-test.sh 'push-now'
 cmd pr pr.sh 'pr merge [<pull request number>]'
 cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]'
