@@ -31,8 +31,9 @@ t_dwclireply() {
   local out; out=$(grep -E '^(codex|opencode)' "$T/$CASE/run.out")
   grep -qx 'codex {"items":1,"met":1,"failed":\[\]}' <<<"$out" \
     || fail "a Codex stream whose agent_message holds 'D1 met: n.txt:1 holds the line' was not met: $(cat "$T/$CASE/run.out")"
-  grep -q '^codex two {"items":1,"met":0,' <<<"$out" \
-    || fail "a Codex stream whose last agent_message holds 'D1 not met: no time' was read from the earlier message: $(cat "$T/$CASE/run.out")"
+  # An explicit `D1 not met` leaves failed empty; a reply read as none (both messages dropped) fails D1 for want of a line.
+  grep -qx 'codex two {"items":1,"met":0,"failed":\[\]}' <<<"$out" \
+    || fail "a Codex stream whose last agent_message holds 'D1 not met: no time' was read from the earlier message, or as no reply: $(cat "$T/$CASE/run.out")"
   grep -qx 'opencode {"items":1,"met":1,"failed":\[\]}' <<<"$out" \
     || fail "an OpenCode step whose text parts end with 'D1 met: n.txt:1 holds the line' was not met: $(cat "$T/$CASE/run.out")"
   grep -q '^codex none {"items":1,"met":0,' <<<"$out" \
