@@ -122,3 +122,55 @@ test('Tests on a phone: the bar over the table has the checkbox that selects eve
   assert.deepEqual(Array.from(tp(w).querySelectorAll('.tests-row [data-act="select"]'), (c) => c.checked), [true, true, true], 'each row is selected');
   assert.equal(act(tp(w), 'select-pick').checked, true, 'the bar\'s checkbox shows all selected');
 });
+
+// The Tests part of a window `width` px wide: app.css's rules at that width (cssAt) in a style element, so
+// getComputedStyle gives what that width shows (jsdom lays nothing out, but it applies the rules).
+const styled = (w, width) => { const s = w.document.createElement('style'); s.textContent = cssAt(width); w.document.head.append(s); return w; };
+const style = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+// TA.snap() with WALL, a file with clock times only (no CPU run): Wall only.
+const WALL = 'src/a.test.ts';
+function withWall() {
+  const d = snap(), t = d.panels.tests.data.tests, base = t.files.find((x) => x.file === MERGE);
+  t.files.push({ ...base, file: WALL, runs: [{ ...base.runs[0], cpu: null, sec: 4.2 }], cpu: null, median: null, change: null,
+    lastRun: { sec: 4.2, cpu: null, clockPerCpu: null }, timedRuns: 0, slower: false, hollow: null, waits: null });
+  return show(d);
+}
+
+// Bug it catches: the Overview's whole notes, there for a phone, showed on a desktop and a tablet too, so a Wall only
+// file's reason showed twice in its Overview (the diagnosis and the notes).
+test('Tests: the Overview shows the whole status notes on a phone only, and a Wall only reason once', () => {
+  for (const width of [1024, 390]) {
+    const w = styled(withWall(), width), ov = open(w, WALL).querySelector('.tests-overview');
+    const notes = ov.querySelector('.tests-notes-whole'), why = rowOf(w, WALL).querySelector('.tests-wall-why').textContent;
+    assert.equal(notes ? style(notes).display : 'none', width > 700 ? 'none' : 'flex', `the notes of ${WALL} at ${width}px: ${notes && notes.textContent}`);
+    assert.equal(ov.textContent.split(why).length - 1, 1, `the Wall only reason "${why}" in the Overview of ${WALL} at ${width}px`);
+  }
+});
+
+// Bug it catches: no check held the phone's table form: its head row hidden and each file a grid of 3 figures a line.
+test('Tests on a phone: the head row is hidden and each file row is a 3-column grid; a tablet keeps the table', () => {
+  for (const width of [390, 1024]) {
+    const w = styled(show(), width), head = tp(w).querySelector('.tests-table thead'), row = style(rowOf(w, MERGE));
+    assert.equal(style(head).display === 'none', width <= 700, `the head row's display at ${width}px: ${style(head).display}`);
+    assert.equal(row.display === 'grid' && /^repeat\(3,/.test(row.gridTemplateColumns), width <= 700, `the row of ${MERGE} at ${width}px: ${row.display}, ${row.gridTemplateColumns}`);
+  }
+});
+
+// Bug it catches: a file with no CPU run left Last runs blank, so a phone showed its label with nothing under it.
+test('Tests: a Wall only file shows a dash under Last runs', () => {
+  const td = rowOf(withWall(), WALL).querySelector('td[data-label="Last runs"]');
+  assert.equal(td.textContent, '—', `Last runs of ${WALL}, which has no CPU run`);
+});
+
+// Bug it catches: the file cell was nowrap and the name 24ch wide at least, so a "Case:" match beside the name made
+// the row wider than a 320px phone, which then scrolled sideways.
+test('Tests on a phone: a file cell with a case match wraps, and its name may shrink', () => {
+  const d = snap();
+  d.panels.tests.data.tests.files.find((x) => x.file === MERGE).cases = ['capwaittests'];
+  const w = styled(show(d), 320), s = act(tp(w), 'search');
+  s.value = 'CapWait'; s.dispatchEvent(new w.Event('input'));
+  const cellOf = rowOf(w, MERGE).querySelector('.tests-file');
+  assert.equal(cellOf.querySelector('.tests-matched').textContent, 'Case: capwaittests', `the search "CapWait" finds ${MERGE} by its case`);
+  assert.equal(style(cellOf).whiteSpace, 'normal', `the file cell of ${MERGE} at 320px, search "CapWait"`);
+  assert.equal(style(cellOf.querySelector('.tests-name')).minWidth, '0px', `the name of ${MERGE} at 320px, search "CapWait"`);
+});

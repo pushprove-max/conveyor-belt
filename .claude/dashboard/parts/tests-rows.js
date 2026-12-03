@@ -53,6 +53,7 @@
     });
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', runs.length ? `Last runs, oldest first: ${runs.map((r) => `${one(r.cpu)}${opt.has(r) ? ` (the ${optRunSaid(opt.get(r))})` : ''}`).join(', ')} CPU s` : 'No runs');
+    if (!runs.length) el.append('—');  // no CPU run (a Wall only file): a dash, as each figure with no value shows
     return el;
   }
   // ---- an opened row (#130, the owner's mockup D): the tabs Overview, Timeline (N), Judge and Mutation ----
@@ -288,10 +289,11 @@
   function more(f) {
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
-    // Overview: the diagnosis, its status notes whole (a phone cuts them in the row: noteEl), the rest of its
-    // actions, the editors picked, the tiles, its failures, its Debug run and the 3 latest events.
+    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts them in the row: noteEl; app.css),
+    // less the Wall only reason that the diagnosis (stateOf) shows, the rest of its actions, the editors picked, the
+    // tiles, its failures, its Debug run and the 3 latest events.
     const ov = h('div', 'tests-overview'), acts = rowActions(f), fl = failures(f), notes = h('div', 'tests-notes-whole');
-    notesOf(f).forEach((n) => notes.append(noteEl(n, true)));
+    notesOf(f).filter((n) => n[0] !== 'tests-wall-why').forEach((n) => notes.append(noteEl(n, true)));
     ov.append(diagnosis(f));
     if (notes.childNodes.length) ov.append(notes);
     if (acts) ov.append(acts);
