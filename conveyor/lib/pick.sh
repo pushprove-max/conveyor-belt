@@ -525,7 +525,7 @@ drypick() { # <open issues file> <state folder>
   # Only the records' whole lines are read (check() says why), straight from the file: a copy would be a write.
   # A line the check refuses is left out, as the loop sets it aside (check(), views.sh) before it picks.
   w=$(($(wc -l < "$READ"))) || return 1
-  bad=$(head -n "$w" "$READ" | jq -Rrn -f "$CODE/jq/check.jq") || return 1
+  bad=$(head -n "$w" "$READ" | reccheck) || return 1
   c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
   [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1

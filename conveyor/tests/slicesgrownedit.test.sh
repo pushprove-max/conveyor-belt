@@ -251,14 +251,14 @@ t_slicesgrownresume() {
     || fail "splitcheck c9 7 held #100102 again after the owner released it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }
 
-# The record check (jq/check.jq) on a handed start line: one with the slices it handed to (to) and an older one with
+# The record check (pylib/schema.py) on a handed start line: one with the slices it handed to (to) and an older one with
 # none pass; a to that is empty, holds a string, or an item with another key is refused and named by its line. Bug it
 # catches: a check that refused to set aside every recovery line, so the loop lost them; or let a bad to through.
 t_slicesgrownhandedcheck() {
   local base='{"card":"c8","issue":7,"step":"start","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","of":"file"}' got
   got=$(for h in '[{"n":101,"files":["a.sh"],"to":[102,103]}]' '[{"n":101,"files":["a.sh"]}]' '[{"n":101,"files":["a.sh"],"to":[]}]' \
     '[{"n":101,"files":["a.sh"],"to":["102"]}]' '[{"n":101,"files":["a.sh"],"to":[102],"by":"c7"}]'; do jq -c --argjson h "$h" '. + {handed: $h}' <<<"$base"; done \
-    | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1-2 | tr '\t\n' ': ')
+    | checkrecs | cut -f1-2 | tr '\t\n' ': ')
   [ "$got" = "3:handed 4:handed 5:handed " ] || fail "the record check, given handed lines 1 (to [102,103]), 2 (no to), 3 (to []), 4 (to [\"102\"]) and 5 (a by key), refused: $got"
 }
 
@@ -354,7 +354,7 @@ t_slicesgrownheading() {
   # The record check takes the start line's slices only as a list of {files} beside replaces.
   local s v; s=$(jq -c 'select(.card == "c7" and .step == "start" and .replaces)' "$ST/cards.jsonl")
   for v in '.slices = []' '.slices = [{"files":[]}]' '.slices = [{"files":["a"],"n":1}]' '.slices = "src/s1.sh"' '.slices = [{"files":[1]}]' 'del(.replaces)'; do
-    [ -n "$(jq -c "$v" <<<"$s" | jq -Rrn -f "$SRC/jq/check.jq")" ] || fail "the record check took c7's start line edited by $v: $(jq -c "$v" <<<"$s")"
+    [ -n "$(jq -c "$v" <<<"$s" | checkrecs)" ] || fail "the record check took c7's start line edited by $v: $(jq -c "$v" <<<"$s")"
   done
   openonly; loop control rules split=off > /dev/null || fail "control rules split=off failed"
   editfiled 100102 'sub("## The files of that change this slice builds again"; "## Files")'

@@ -159,7 +159,7 @@ t_willcheckbuild() {
     && grep -q '^- D1 (behaviour): ' <<<"$s" && grep -qx '# Card record' "$T/$CASE/sprompt" && ! grep -q 'What the review will check' "$T/$CASE/sprompt" \
     || fail "the build prompt cardbuild() gave has not one section with D1 and lib/a.sh:3, or the card prompt has it too (exit $RC): $(cat "$T/$CASE/build.p" 2>/dev/null) @@ $(cat "$T/$CASE/run.out")"
   # Bugs: cardbuild() did not ask willcheck() for its times, left them out of the build step line, or told them to the
-  # session; or the card records' schema (pylib/schema.py, jq/check.jq) refused the line, so record() blocked the card.
+  # session; or the card records' schema (pylib/schema.py) refused the line, so record() blocked the card.
   local b; b=$(jq -c 'select(.card == "c1-7" and .step == "build") | {sec, willcheckLockSec}' "$ST/cards.jsonl" 2>/dev/null)
   [ "$b" = '{"sec":3,"willcheckLockSec":1.25}' ] && ! grep -q '^{' "$T/$CASE/build.p" && ! grep -q 'block:' "$T/$CASE/run.out" \
     || fail "the stored build line of c1-7 is not the session's sec 3 with willcheckLockSec 1.25 of willcheck()'s times line, or the card blocked, or the prompt has that line: $b @@ $(cat "$T/$CASE/run.out") @@ $(cat "$T/$CASE/build.p" 2>/dev/null)"

@@ -68,9 +68,9 @@ t_snappartsunread() {
   local i
   snapparts_setup
   i=$(snapparts_ino tests)
-  # A whole start record (check.jq refuses one with no of, and the build sets a refused line aside before its key).
+  # A whole start record (the record check refuses one with no of, and the build sets a refused line aside before its key).
   snapparts_line c1 1 start ok 02 '{"of": "build"}' >> "$ST/cards.jsonl"
-  [ -z "$(jq -Rrn -f "$SRC/jq/check.jq" < "$ST/cards.jsonl")" ] || fail "the start line is refused by the records' check: $(jq -Rrn -f "$SRC/jq/check.jq" < "$ST/cards.jsonl")"
+  [ -z "$(checkrecs < "$ST/cards.jsonl")" ] || fail "the start line is refused by the records' check: $(checkrecs < "$ST/cards.jsonl")"
   jq '.cap = 5' "$SRC/lib/control-defaults.json" > "$ST/control.json" || fail "the control record could not be written"
   snapparts_build B
   [ "$(snapparts_ino tests)" = "$i" ] || fail "a start line and a control change the part does not read computed the tests part again"

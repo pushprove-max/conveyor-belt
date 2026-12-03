@@ -93,8 +93,8 @@ t_snaplinesshort() {
   # Health's filter runs as the view health of pylib.views (pyview()), the others as jq -cR.
   eval "$(sed -n '/^linesum() {/,/^}/p; /^PYMOD=/,/^import runpy/p; /^stdbrpc() {/,/^}/p; /^pyview() {/,/^}/p' "$SRC/lib/records.sh"; sed -n "/^HEALTHLINE='/,/'$/p" "$SRC/lib/views.sh"; sed -n "/^TESTLINE='/,/'$/p" "$SRC/lib/testfiles.sh")"
   declare -F linesum pyview > /dev/null && [ -n "$HEALTHLINE" ] && [ -n "$TESTLINE" ] || fail "linesum, pyview or the filters were not found in the engine"
-  # shellcheck disable=SC2034 # read by the engine's pyview(), eval'd above: python3 on this folder, no daemon, no check
-  local CODE=$SRC CONVEYOR_STDB_SOCK='' CONVEYOR_PY_VERIFY=''
+  # shellcheck disable=SC2034 # read by the engine's pyview(), eval'd above: python3 on this folder, no daemon
+  local CODE=$SRC CONVEYOR_STDB_SOCK=''
   # Each run of a filter: the lines it was given, in $D/read.
   jq() { if [ "$1" = -cR ]; then tee "$D/read" | command jq "$@"; else command jq "$@"; fi; }
   python3() { tee "$D/read" | command python3 "$@"; }

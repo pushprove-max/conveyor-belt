@@ -24,7 +24,7 @@ t_budgetover() {
   [ "$(slowof 7)" = null ] || fail "the test line flags the file over a CPU budget: $(slowof 7)"
   [ "$(timesof 7)" = '[{"s.test":10},[{"file":"s.test","sec":10.2,"cpu":10}]]' ] || fail "the test line does not record the file's times: $(timesof 7)"
   [ ! -s "$STUB/filed" ] || fail "a file slow in one card run was reported: $(cat "$STUB/filed")"
-  [ -z "$(jq -Rn -f "$SRC/jq/check.jq" < "$ST/cards.jsonl")" ] || fail "the record check refuses a line"
+  [ -z "$(checkrecs < "$ST/cards.jsonl")" ] || fail "the record check refuses a line"
   landedone 7 || fail "the card did not land"
   # The Board's Tests bar of the card (jq/rows.jq, jq/track.jq) carries no slow note on its one passing run, the Test
   # step's: s.test is no file of the pack's test patterns, so no run comes before the review (pretest()).

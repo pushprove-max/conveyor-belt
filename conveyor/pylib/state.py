@@ -10,9 +10,11 @@ Usage: state.py <state folder> <command> ...
                             read first (refused(), pylib/schema.py): a line that is not JSON, or has a field the
                             schema does not know (misspelled) or a known field not of its type, is refused, its
                             line and field named, with exit 2 and nothing written.
-  check <table>             each line of the card lines (cards or retried) that jq/check.jq refuses, as check.jq
-                            prints it: `<line number> TAB <field> TAB <kind>`, kind unknown (a field or step only a
-                            newer engine knows, #2015) or bad. Exit 1 when a line is bad.
+  check <table>             the record check: each line of the card lines (cards or retried) that check()
+                            (pylib/schema.py) refuses, as `<line number> TAB <field> TAB <kind>`, kind unknown (a
+                            field or step only a newer engine knows, #2015) or bad. Exit 1 when a line is bad.
+  check -                   the same check of the card lines on stdin (each line up to a newline, and a last one with
+                            none), the database not read. Exit 0 whatever it refuses, as its caller reads the kinds.
   rewrite <table> [sync]    the file holds the lines on stdin alone, rewritten in place (a lock held on the file
                             itself finds the same file), and the table is made from it anew. The caller holds the
                             file's lock. Exit 1 when the file could not be written whole. With sync, the file and its
@@ -121,7 +123,15 @@ def unfit(data):
 
 
 def check(folder, t):
-    """state.py check: schema.check() of the table's lines, printed as check.jq prints them."""
+    """state.py check: schema.check() of the table's lines (of stdin's with t "-"), one `<line> TAB <field> TAB <kind>`
+    each."""
+    if t == "-":
+        data = stdin().decode("utf-8", "replace")
+        lines = data.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        sys.stdout.write("".join(f"{n}\t{f}\t{k}\n" for n, f, k in schema().check(lines)))
+        return 0
     if t not in ("cards", "retried"):
         fail(f"check reads the card lines (cards, retried) alone: {t}")
     db = opened(folder, [t])

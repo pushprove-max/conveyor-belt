@@ -453,10 +453,10 @@ t_codecopy() {
 }
 
 # Bug: a card that a stale loop on $A starts on the checkout's $B (cardload(), lib/install.sh) read its jq and JSON
-# files from the checkout, which a later commit on main moves on. Here commit D moves pylib/state.py, jq/check.jq and
-# card-settings.json while c-5 runs: its build line must still be written and read back (stdb(), state.py), with the
-# line the last check called unknown (line 2, $STATE.checked) left out as skipunknown() does with $B's check.jq; read
-# from the checkout, check.jq is gone and the unknown line comes back. Its card settings are made from $B's file, and
+# files from the checkout, which a later commit on main moves on. Here commit D moves pylib/state.py, pylib/schema.py
+# and card-settings.json while c-5 runs: its build line must still be written and read back (stdb(), state.py), with
+# the line the last check called unknown (line 2, $STATE.checked) left out as skipunknown() does with $B's record check
+# rules (checkver()); read from the checkout, schema.py is gone and the unknown line comes back. Its card settings are made from $B's file, and
 # their guard hooks (.claude/hooks/git-safety.sh, run through guard-dispatch.sh) are $B's too, which D also moves: run
 # from the checkout, the card's next tool call finds no hook and is refused. $B here holds real hook files, not the
 # code repo's link to this checkout's .claude, so the card's copy has them.
@@ -467,8 +467,8 @@ t_codemove() {
     && cp -a "$SRC/../.claude/hooks" "$D/.claude/hooks" && rm -rf "$D/.claude/hooks/__tests__" && git -C "$D" add -A && git -C "$D" commit -qm B2 \
     && B=$(git -C "$D" rev-parse HEAD) || fail "the commit with real hook files was not made"
   out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" c-5 && began c-5 5 build || exit 9
-    printf "x\n{\"check\":\"%s\",\"unknown\":{\"count\":1,\"newest\":null,\"lines\":[2]}}\n" "$(cksum < "$CODE/jq/check.jq")" > "$STATE.checked"
-    git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/jq/check.jq conveyor/jq/moved.jq \
+    printf "x\n{\"check\":\"%s\",\"unknown\":{\"count\":1,\"newest\":null,\"lines\":[2]}}\n" "$(checkver)" > "$STATE.checked"
+    git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/pylib/schema.py conveyor/pylib/movedschema.py \
       && git -C "$D" mv conveyor/card-settings.json conveyor/moved.json && git -C "$D" mv conveyor/guard-dispatch.sh conveyor/moved.sh \
       && git -C "$D" mv .claude/hooks/git-safety.sh .claude/hooks/moved.sh && git -C "$D" commit -qm D || exit 9
     record c-5 5 build ok && recs | jq -r "select(.card == \"c-5\") | .step" | paste -sd, | sed "s/^/steps /"
@@ -476,7 +476,7 @@ t_codemove() {
     for p in $(jq -r "[.. | .command? | strings] | join(\" \")" "$T/$CASE/settings" | tr -d "\\\\\047" | grep -oE "/[^ ]*/(guard-dispatch|git-safety)\.sh" | sort -u); do
       [ -f "$p" ] && echo "runs ${p##*/}"; done' 2>&1)
   grep -qxF "steps picked,start,build" <<<"$out" \
-    || fail "c-5, loaded on $B, did not record and read its steps from its own copy once commit D moved state.py and check.jq: $out"
+    || fail "c-5, loaded on $B, did not record and read its steps from its own copy once commit D moved state.py and schema.py: $out"
   grep -qxF "settings made" <<<"$out" || fail "c-5 made no card settings once commit D moved card-settings.json: $out"
   grep -qxF "runs guard-dispatch.sh" <<<"$out" && grep -qxF "runs git-safety.sh" <<<"$out" \
     || fail "c-5's card settings run a guard hook or its dispatcher from the checkout, which commit D moved: $out"

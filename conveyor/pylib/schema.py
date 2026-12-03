@@ -2,10 +2,10 @@
 """The typed schemas of the engine's records: a card line (cards.jsonl, and the lines `retry` moved to retried.jsonl)
 and the control record (control.json). Each is a Shape (pylib/jsontype.py says how a type is read).
 
-A card line is CardRecord: the fields every line has, and every other field jq/check.jq knows, each of the type
-check.jq tests whatever the step; a record kind of its own (a split, a lint result, a test run's failures) is a Shape of
-its own. card_rules() holds the rules that join fields (a landed line's product, a split line's split). check() gives
-what check.jq gives for each line, so the two agree: a change to one is a change to the other.
+A card line is CardRecord: the fields every line has, and every other field the record check knows, each of the type
+it tests whatever the step; a record kind of its own (a split, a lint result, a test run's failures) is a Shape of
+its own. card_rules() holds the rules that join fields (a landed line's product, a split line's split). check() is the
+record check of the card records (`state.py <folder> check`, and reccheck() in lib/records.sh).
 
 The readers of a card line's object:
   refused(o)    why an append must not write it (state.py append): a field this schema does not know (a misspelled
@@ -13,7 +13,7 @@ The readers of a card line's object:
                 out, and a rule that joins fields, are check()'s to report.
   load(o)       the line as a CardRecord, its unknown fields (a newer engine's, #2015) kept in extra and an unknown
                 step kept as it is; SchemaError, naming the field, when a known field's value is not of its type.
-  check(lines)  each line check.jq refuses, as (line number, field, kind), as check.jq gives them.
+  check(lines)  each line the record check refuses, as (line number, field, kind).
 load_control(o) reads the control record as load() reads a card line (ControlRecord and its parts are in
 pylib/controlrecord.py, and read from here).
 """
@@ -469,9 +469,8 @@ STEPS = get_args(Step)
 
 
 class CardRecord(Shape):
-    """One line of the card records. The fields with no default are the ones every line has (check.jq's need); each
-    other one is a field check.jq knows (its known), of the type check.jq tests whatever the step (its typed). check.jq's
-    comments say what each field records and which step writes it."""
+    """One line of the card records. The fields with no default are the ones every line has (NEED); each other one is
+    a field the record check knows (FIELDS), of the type it tests whatever the step."""
     card: str
     issue: float
     reason: str
@@ -544,7 +543,7 @@ class CardRecord(Shape):
     # What a review read (card.sh cardreview()): the whole change, the fix alone (fixonly()) or a last review it reuses.
     scope: Literal["whole", "fix", "reused"] = ABSENT
     # A review of a port's difference from its kept patch, with no scope: a name of its own, which an older check does not
-    # know and leaves for a newer reader, where a scope it does not know is bad (jq/check.jq).
+    # know and leaves for a newer reader, where a scope it does not know is bad.
     portDiff: Literal[True] = ABSENT
     wait: float | None = ABSENT
     slotWait: float | None = ABSENT
@@ -643,7 +642,7 @@ NEED = sorted(k for k, _, req, _ in spec(CardRecord) if req)
 
 
 def card_rules(r):
-    """check.jq's rules that join a line's fields, on a line whose fields are each of their type."""
+    """The record check's rules that join a line's fields, on a line whose fields are each of their type."""
     g = r.get
     step, result, of = g("step"), g("result"), g("of")
     start_file = step == "start" and of == "file"
@@ -704,7 +703,7 @@ def needok(r, k):
 
 
 def good(r):
-    """check.jq's good: the line is one whole record of a known step."""
+    """The record check's good: the line is one whole record of a known step."""
     try:
         return isinstance(r, dict) and set(r) <= set(FIELDS) and all(k in r for k in NEED) \
             and all(conform(FIELDS[k], v) for k, v in r.items()) and card_rules(r)
@@ -713,7 +712,7 @@ def good(r):
 
 
 def why(r):
-    """check.jq's why: the field refused, in the order check.jq tries them: a name it does not know, a required one
+    """The record check's why: the field refused, in the order it tries them: a name it does not know, a required one
     left out, the first whose removal makes the line pass, a required one other than the step not of its type, on a
     line of a step this schema does not know the first other field not of its type; else the step."""
     if not isinstance(r, dict):
@@ -727,9 +726,9 @@ def why(r):
 
 
 def kind(r):
-    """check.jq's kind: unknown when only a name this schema does not know refuses the line (a newer engine wrote it:
-    a field, or a step whose line's other required fields pass and whose every known field is of its type: check.jq's
-    typed), else bad."""
+    """The record check's kind: unknown when only a name this schema does not know refuses the line (a newer engine
+    wrote it: a field, or a step whose line's other required fields pass and whose every known field is of its type),
+    else bad."""
     if not isinstance(r, dict):
         return "bad"
     k = {x: v for x, v in r.items() if x in FIELDS}
@@ -740,7 +739,7 @@ def kind(r):
 
 
 def check(lines):
-    """Each line check.jq refuses, as (line number from 1, field, kind)."""
+    """Each line the record check refuses, as (line number from 1, field, kind)."""
     out = []
     for n, line in enumerate(lines, 1):
         try:

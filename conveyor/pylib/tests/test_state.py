@@ -12,7 +12,6 @@ import json
 import os
 import socket
 import struct
-import subprocess
 import sys
 import tempfile
 import threading
@@ -35,7 +34,7 @@ def line(step, result="ok", **kw):
             "sha": "", "reason": "", **kw}
 
 
-# One whole line of each record kind check.jq checks, each with the fields that kind carries.
+# One whole line of each record kind the record check checks, each with the fields that kind carries.
 GOOD = [
     line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
          beyond="control now", pick={
@@ -125,8 +124,8 @@ def fixtures():
                 out += [{**g, k: i if isinstance(v, dict) else [i] + v[1:]} for i in inner]
     for k in schema.FIELDS:
         out += [{**GOOD[0], k: x} for x in (None, False, ODD)]
-    # Each of them again on a step only a newer engine knows: check.jq's typed, its own copy of each field's type, is
-    # all that tells such a line's kind, so each field of a wrong type here must be bad in both.
+    # Each of them again on a step only a newer engine knows: each field's type is all that tells such a line's kind,
+    # so each field of a wrong type here must be bad.
     out += [{**o, "step": "future"} for o in out if isinstance(o.get("step"), str)]
     texts = [json.dumps(o) for o in out]
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
@@ -173,7 +172,7 @@ class Folder(unittest.TestCase):
 class Append(Folder):
     def test_refuses_a_misspelled_or_mistyped_field_and_writes_nothing(self):
         """Bug: a card line with a misspelled field (isue) or a field of the wrong type (issue "7") was written, and
-        check.jq set it aside unread later. The append refuses it, names its line and field, and the file and the
+        the record check set it aside unread later. The append refuses it, names its line and field, and the file and the
         table keep only what they had, the good line beside it in the same append too."""
         rc, _, err = self.call("append", "cards", data=(json.dumps(GOOD[0]) + "\n").encode())
         self.assertEqual(rc, 0, err)
@@ -202,51 +201,52 @@ class Append(Folder):
 
 
 class Check(Folder):
-    def test_agrees_with_check_jq_on_every_fixture_line(self):
-        """Bug: state.py had no check of a table's lines, and a schema in Python can drift from jq/check.jq. state.py
-        check prints the very lines check.jq prints (line, field, kind) for every fixture line, and exits 1 on a bad
-        one. jq runs check.jq itself: only it can show that the two agree."""
+    def test_checks_every_fixture_line_from_the_table_and_from_stdin(self):
+        """Bug: state.py had no check of a table's lines. state.py check prints each refused fixture line (line, field,
+        kind) and exits 1 on a bad one; check - (the engine's reccheck(), lib/records.sh) prints the same lines of the
+        same text on stdin and exits 0. Bug it catches: the stdin form numbered or read its lines otherwise than the
+        table, so the engine set aside or skipped other lines than the check names."""
         texts = fixtures()
+        data = "".join(t + "\n" for t in texts)
         with open(os.path.join(self.folder, "cards.jsonl"), "w", encoding="utf-8") as f:
-            f.write("".join(t + "\n" for t in texts))
-        jq = subprocess.run(["jq", "-Rrn", "-f", os.path.join(CONVEYOR, "jq", "check.jq")], input="".join(t + "\n" for t in texts),
-                            capture_output=True, text=True, check=True).stdout.splitlines()
+            f.write(data)
         rc, out, err = self.call("check", "cards")
-        self.assertEqual(out.splitlines(), jq, f"state.py check of {len(texts)} fixture lines: {err}")
-        refused = {int(x.split("\t")[0]) for x in jq}
-        self.assertFalse(refused & set(range(1, len(GOOD) + 1)), f"check.jq refused a GOOD fixture line: {jq[:3]}")
-        # A review line's scope other than whole, fix or reused (bug: a scope cardreview() never writes, taken by both checks).
+        got = out.splitlines()
+        self.assertEqual(self.call("check", "-", data=data.encode()), (0, out, ""), f"state.py check - of {len(texts)} fixture lines")
+        refused = {int(x.split("\t")[0]) for x in got}
+        self.assertFalse(refused & set(range(1, len(GOOD) + 1)), f"the check refused a GOOD fixture line: {got[:3]} {err}")
+        # A review line's scope other than whole, fix or reused (bug: a scope cardreview() never writes, taken by the check).
         scope = texts.index(json.dumps(line("review", scope="partial"))) + 1
-        self.assertIn(scope, refused, f"check.jq took a review line of scope partial: {texts[scope - 1]}")
-        # A valid scope on a line other than review (bug: both checks lost the review-step limit, so they still agree).
+        self.assertIn(scope, refused, f"the check tooka review line of scope partial: {texts[scope - 1]}")
+        # A valid scope on a line other than review (bug: the check lost the review-step limit).
         scope = texts.index(json.dumps(line("picked", scope="fix"))) + 1
-        self.assertIn(scope, refused, f"check.jq took a picked line of scope fix: {texts[scope - 1]}")
-        # A ping's end time off a warm line (bug: a pingedAt warmping() never writes there, taken by both checks).
+        self.assertIn(scope, refused, f"the check tooka picked line of scope fix: {texts[scope - 1]}")
+        # A ping's end time off a warm line (bug: a pingedAt warmping() never writes there, taken by the check).
         ping = texts.index(json.dumps(line("picked", pingedAt=T))) + 1
-        self.assertIn(ping, refused, f"check.jq took a picked line with pingedAt: {texts[ping - 1]}")
-        # portDiff with a scope, or off a review line (bug: a mark cardreview() never writes, taken by both checks).
+        self.assertIn(ping, refused, f"the check tooka picked line with pingedAt: {texts[ping - 1]}")
+        # portDiff with a scope, or off a review line (bug: a mark cardreview() never writes, taken by the check).
         port = {texts.index(t) + 1 for t in PORTBAD}
-        self.assertEqual(port - refused, set(), f"check.jq took a bad portDiff fixture line: {[texts[i - 1] for i in sorted(port - refused)]}")
+        self.assertEqual(port - refused, set(), f"the check tooka bad portDiff fixture line: {[texts[i - 1] for i in sorted(port - refused)]}")
         # willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and a picked line (bug: a time
-        # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by either check).
+        # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by the check).
         will = {texts.index(t) + 1 for t in WILLBAD}
-        self.assertEqual(will - refused, set(), f"check.jq took a bad willcheck time fixture line: {[texts[i - 1] for i in sorted(will - refused)]}")
+        self.assertEqual(will - refused, set(), f"the check tooka bad willcheck time fixture line: {[texts[i - 1] for i in sorted(will - refused)]}")
         # The last three fixture lines carry a lockSec of -1 and of "1" on a picked line, and one on a worktree line:
-        # agreement alone passes when both checks take them, so each must be refused (bug: a lockSec off a picked line).
+        # each must be refused (bug: a lockSec off a picked line).
         lock = set(range(len(texts) - 2, len(texts) + 1))
-        self.assertEqual(lock - refused, set(), f"check.jq took a bad lockSec fixture line: {[texts[i - 1] for i in sorted(lock - refused)]}")
+        self.assertEqual(lock - refused, set(), f"the check tooka bad lockSec fixture line: {[texts[i - 1] for i in sorted(lock - refused)]}")
         # The three before them carry a bookSec of -1 and of "1" on a review line, and one on a picked line (bug: a bookSec
-        # that is no count of seconds, or one off the review line bookstamp() writes it on, taken by either check).
+        # that is no count of seconds, or one off the review line bookstamp() writes it on, taken by the check).
         book = set(range(len(texts) - 5, len(texts) - 2))
-        self.assertEqual(book - refused, set(), f"check.jq took a bad bookSec fixture line: {[texts[i - 1] for i in sorted(book - refused)]}")
+        self.assertEqual(book - refused, set(), f"the check tooka bad bookSec fixture line: {[texts[i - 1] for i in sorted(book - refused)]}")
         # The three before them carry a reloadSec of -1 and of "1" on a start line, and one on a picked line (bug: a
-        # reloadSec that is no count of seconds, or one off the start line began() writes it on, taken by either check).
-        # GOOD's land start line carries one, which neither check may refuse. Each is refused by its field reloadSec, so a
+        # reloadSec that is no count of seconds, or one off the start line began() writes it on, taken by the check).
+        # GOOD's land start line carries one, which the check may not refuse. Each is refused by its field reloadSec, so a
         # line refused for another field (a start line with no of) cannot stand in for the reloadSec check.
         reload = set(range(len(texts) - 8, len(texts) - 5))
-        byreload = {int(x.split("\t")[0]) for x in jq if x.split("\t")[1] == "reloadSec"}
-        self.assertEqual(reload - byreload, set(), f"check.jq took a bad reloadSec fixture line: {[texts[i - 1] for i in sorted(reload - byreload)]}")
-        self.assertEqual({x.split("\t")[2] for x in jq}, {"unknown", "bad"})
+        byreload = {int(x.split("\t")[0]) for x in got if x.split("\t")[1] == "reloadSec"}
+        self.assertEqual(reload - byreload, set(), f"the check tooka bad reloadSec fixture line: {[texts[i - 1] for i in sorted(reload - byreload)]}")
+        self.assertEqual({x.split("\t")[2] for x in got}, {"unknown", "bad"})
         self.assertEqual(rc, 1)
 
     def test_tolerates_a_newer_engines_line_and_refuses_another_table(self):
@@ -261,15 +261,26 @@ class Check(Folder):
 
     def test_refuses_a_newer_engines_line_with_a_known_field_of_the_wrong_type(self):
         """Bug: a line of a step only a newer engine knows was unknown whatever its known fields held, so sec "9" was
-        kept unread and state.py check exited 0. Such a line is bad (the quarantine sets it aside) in check.jq too.
-        Bug: both named the step as the field that broke it, which the Board shows, and not sec."""
+        kept unread and state.py check exited 0. Such a line is bad (the quarantine sets it aside).
+        Bug: the check named the step as the field that broke it, which the Board shows, and not sec."""
         texts = [json.dumps(line("future", sec="9")), json.dumps(line("future", sec=9))]
         with open(os.path.join(self.folder, "cards.jsonl"), "w", encoding="utf-8") as f:
             f.write("".join(t + "\n" for t in texts))
         self.assertEqual(self.call("check", "cards"), (1, "1\tsec\tbad\n2\tstep\tunknown\n", ""), f"state.py check of {texts}")
-        jq = subprocess.run(["jq", "-Rrn", "-f", os.path.join(CONVEYOR, "jq", "check.jq")], input="".join(t + "\n" for t in texts),
-                            capture_output=True, text=True, check=True).stdout
-        self.assertEqual(jq, "1\tsec\tbad\n2\tstep\tunknown\n", f"check.jq of {texts}")
+
+    def test_checks_stdin_with_no_database_and_odd_lines(self):
+        """check - reads its card lines from stdin alone (reccheck(), lib/records.sh: the copies the engine checks are no
+        table). Bugs it catches: it made or read the folder's database; an empty stdin gave a line; a last line with no
+        newline was not checked, or a newline at the end counted as an empty line; a blank line or bytes that are not
+        UTF-8 were skipped, not refused as not JSON, so the numbers of the lines after them moved; or a bad line made it
+        exit 1, which the engine reads as a check that did not run."""
+        self.assertEqual(self.call("check", "-", data=b""), (0, "", ""), "state.py check - of no stdin")
+        good, bad = json.dumps(GOOD[0]), json.dumps(line("future", sec="9"))
+        data = f"{good}\n\n\xff\n{bad}\n{good}\n{bad}".encode("latin-1")
+        self.assertEqual(self.call("check", "-", data=data),
+                         (0, "2\t(not JSON)\tbad\n3\t(not JSON)\tbad\n4\tsec\tbad\n6\tsec\tbad\n", ""), f"state.py check - of {data!r}")
+        self.assertEqual(self.call("check", "-", data=(good + "\n").encode()), (0, "", ""), "state.py check - of one good line")
+        self.assertEqual(os.listdir(self.folder), [], "state.py check - made a file in the state folder")
 
 
 class Declined(Folder):

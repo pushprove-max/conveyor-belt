@@ -50,7 +50,7 @@ t_autoport() {
   # name portDiff) reports the line unknown, which it leaves for a newer reader.
   r=$(st 'select(.issue == 8 and .step == "review") | tojson' | tail -n 1)
   [ "$(jq -c '[.portDiff, has("scope")]' <<<"$r")" = '[true,false]' ] \
-    && [ "$(jq -Rrn -f <(sed 's/"portDiff",//' "$SRC/jq/check.jq") <<<"$r" | cut -f 3)" = unknown ] \
+    && [ "$(PYTHONPATH="$SRC" python3 -S -c 'import sys; from pylib import schema; del schema.FIELDS["portDiff"]; print(*schema.check([sys.argv[1]])[0][2:])' "$r")" = unknown ] \
     || fail "the port's review line is not marked portDiff with no scope, or the previous check does not leave it for a newer reader: $r"
   # Bug (#1385): nothing marked the port, so a retry counted the reviews before it as its rounds (t_resumeport3).
   [ "$(st 'select(.issue == 8 and .step == "rebase") | .port')" = true ] && recok "$ST/cards.jsonl" "an automatic port" \

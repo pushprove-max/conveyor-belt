@@ -44,8 +44,8 @@ EOF
 # started fresh (no ping, or a ping whose answer read 60000 of the session's cache that did not move .end); or the ping was not one --resume of that session with
 # --max-turns 1 and the build's tools, ran more than once, left its files, or its usage was not on the card's records; or
 # cardreview() did not start the ping while its review ran, or did not end and record it before the next step; or the
-# ping loaded the card's hooks (a Stop hook that runs the project's lint again); or spent() (cardsteps(), both its
-# Python and its jq form: CONVEYOR_PY_VERIFY) left the warm line out of the card's dollars. The build ended 250 s
+# ping loaded the card's hooks (a Stop hook that runs the project's lint again); or spent() (cardsteps(), the view
+# steps of pylib.views) left the warm line out of the card's dollars. The build ended 250 s
 # before the review (FIXWARMPING 240: the ping is due at once). The real cardreview() runs one review pass on a staged
 # change; its review session waits until the ping has begun (the event pinged, which the claude stub signals), and
 # the pass stops after the judge (minor(), the next call): only cardreview() itself starts and ends the ping. The fix
@@ -65,9 +65,9 @@ t_warmpingresume() {
       minor() { exit 0; }
       cardreview; echo "cardreview ended before its judge" >&2; exit 9 ) || exit 9
     jq -c "{end, ctx}" "$w.claudelast" > "$T/$CASE/after"; ls -d "$w".warm* > "$T/$CASE/left" 2>/dev/null
-    CONVEYOR_PY_VERIFY=1 cardsteps c7 > "$T/$CASE/steps" || exit 10
+    cardsteps c7 > "$T/$CASE/steps" || exit 10
     cl ".end -= 50"'
-  jq -e 'map(.step) == ["warm"]' "$T/$CASE/steps" > /dev/null || fail "cardsteps c7 (CONVEYOR_PY_VERIFY=1) does not price the warm line: $(cat "$T/$CASE/steps")"
+  jq -e 'map(.step) == ["warm"]' "$T/$CASE/steps" > /dev/null || fail "cardsteps c7 does not price the warm line: $(cat "$T/$CASE/steps")"
   jq -e '.disableAllHooks == true' "$STUB/pingsettings" > /dev/null \
     || fail "the ping on a card whose settings hold a Stop hook did not turn all hooks off (disableAllHooks): $(cat "$STUB/pingsettings" 2>&1)"
   # With the card's guards off, a ping whose settings still allow Bash and Edit could run them unguarded (git checkout of a
@@ -166,7 +166,7 @@ t_warmpinglost() {
     jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
     cp "$w.claudelast" "$T/$CASE/before"
     FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
-    CONVEYOR_PY_VERIFY=1 spent c7 7 > "$T/$CASE/spent" || exit 3
+    spent c7 7 > "$T/$CASE/spent" || exit 3
 EOF
 )"
   [ "$RC" = 0 ] || fail "keepwarm() exited $RC: $(cat "$T/$CASE/run.out")"
@@ -290,21 +290,19 @@ t_warmpingendtime() {
     || fail "warmping <worktree> on a ping that ended at 1800000000 (2027-01-15T08:00:00Z), its output read 5 s later, then warmstop c7 7 <worktree> <pid>, did not record one warm line with pingedAt the ping's end and sec 0: $(cat "$T/$CASE/warmrec")"
 }
 
-# Bug it catches: spent() (SPENTSTEPS, lib/records.sh, and SPEND of pylib/views.py, which CONVEYOR_PY_VERIFY holds to
-# each other) left the dollars of a keep-warm ping out of the card's and the issue's totals, so the dollar limits
+# Bug it catches: spent() (SPEND of pylib/views.py) left the dollars of a keep-warm ping out of the card's and the issue's totals, so the dollar limits
 # (usdstop()) did not see them; or priced a ping with no usage, which reached no model. c7: a $5 build, two answered
 # pings ($2 and $1) and one with no usage; c8, the issue's retried card, one $1 ping.
 t_warmpingspent() {
   setup "[$(issue 7 2026-01-01)]"
   usdline c7 7 build 5; usdline c7 7 warm 2; usdline c7 7 warm 1; usdline c8 7 warm 1
   jq -cn --arg repo "${R##*/}" '{card:"c7",issue:7,step:"warm",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"failed",sha:"",reason:"the ping got no answer",repo:$repo,model:"m",sec:2}' >> "$ST/cards.jsonl"
-  CONVEYOR_PY_VERIFY=1 fx_in 'spent c7 7'
+  fx_in 'spent c7 7'
   [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/run.out")" = '{"card":8,"issue":9}' ] \
-    || fail "spent c7 7 <c7: build \$5, warm \$2, warm \$1, warm with no usage; c8: warm \$1> (CONVEYOR_PY_VERIFY=1) is not {card: 8, issue: 9}, rc $RC: $(cat "$T/$CASE/run.out")"
+    || fail "spent c7 7 <c7: build \$5, warm \$2, warm \$1, warm with no usage; c8: warm \$1> is not {card: 8, issue: 9}, rc $RC: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: the Board's rows (rows(): pylib/rowsview.py, and jq/rows.jq, which CONVEYOR_PY_VERIFY holds it to)
-# took a warm line, written right before the judge and review lines, as the end of the step before the review: the
+# Bug it catches: the Board's rows (rows(): pylib/rowsview.py) took a warm line, written right before the judge and review lines, as the end of the step before the review: the
 # review's time read 0 s and the ping's took the review's 30 s; or the ping's cost was no step of the card; or a failed
 # ping with no usage (it reached no model) was a step with no price, which leaves the Board's cost of the card unknown;
 # or the card's track (jq/track.jq, and its port pylib/snapshot/track.py) drew a ping with no seconds, as it read the
@@ -315,8 +313,8 @@ t_warmpingrows() {
     g("picked"; "00"; {}), g("build"; "20"; {}), g("warm"; "50"; {result: "failed", model: "m", sec: 2, reason: "the ping got no answer"}),
     g("warm"; "50"; {model: "m", sec: 3, usage: {input: 3, output: 1}}),
     g("judge"; "50"; {of: "review", model: "m", sec: 25}), g("review"; "50"; {result: "NO-GO"})' > "$T/$CASE/rec" || fail "the fixture could not be written"
-  fx_in 'CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/rec" > "$T/$CASE/rows"'
-  [ "$RC" = 0 ] || fail "CONVEYOR_PY_VERIFY=1 rows <picked, build, failed warm, warm, judge, review> exited $RC: $(cat "$T/$CASE/run.out")"
+  fx_in 'rows "$T/$CASE/rec" > "$T/$CASE/rows"'
+  [ "$RC" = 0 ] || fail "rows <picked, build, failed warm, warm, judge, review> exited $RC: $(cat "$T/$CASE/run.out")"
   [ "$(jq -c '.[0].steps | map([.step, .sec])' "$T/$CASE/rows")" = '[["build",20],["warm",3],["judge",25],["review",30]]' ] \
     || fail "rows <build at :20, a failed warm with no usage, warm sec 3, judge sec 25 and review at :50> did not give the review its 30 s, the warm step its own 3 s and the failed ping no step: $(jq -c '.[0].steps' "$T/$CASE/rows")"
   local jt pt
@@ -329,7 +327,7 @@ print(json.dumps([r.get("sec") for r in track.track(json.load(open(sys.argv[2]))
     || fail "the track of the rows <a failed warm sec 2, a warm sec 3> did not show each ping's own seconds: jq $jt, Python $pt"
 }
 
-# Bug it catches: rows() (pylib/rowsview.py, and jq/rows.jq, which CONVEYOR_PY_VERIFY holds it to) took a warm line as
+# Bug it catches: rows() (pylib/rowsview.py) took a warm line as
 # the card's last step (l) or as the end of the step before the review: a card whose last line is a ping read as
 # picked, not at its fix, or its review's seconds moved to the ping. The same card with and without its warm lines
 # gives one stage, one step and one review time.
@@ -340,8 +338,8 @@ t_warmpingstage() {
     g("judge"; "50"; {of: "review", model: "m", sec: 25}), g("review"; "50"; {result: "NO-GO"}),
     g("warm"; "59"; {model: "m", sec: 4, usage: {input: 2, output: 1}})' > "$T/$CASE/warm" || fail "the fixture could not be written"
   jq -c 'select(.step != "warm")' "$T/$CASE/warm" > "$T/$CASE/cold" || fail "the fixture with no warm line could not be written"
-  fx_in 'CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/warm" > "$T/$CASE/rows.warm" && CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/cold" > "$T/$CASE/rows.cold"'
-  [ "$RC" = 0 ] || fail "CONVEYOR_PY_VERIFY=1 rows <picked, build, warm, judge, review NO-GO, warm> and the same with no warm line: the Python and jq rows differ, or one exited $RC: $(cat "$T/$CASE/run.out")"
+  fx_in 'rows "$T/$CASE/warm" > "$T/$CASE/rows.warm" && rows "$T/$CASE/cold" > "$T/$CASE/rows.cold"'
+  [ "$RC" = 0 ] || fail "rows <picked, build, warm, judge, review NO-GO, warm> and the same with no warm line: one exited $RC: $(cat "$T/$CASE/run.out")"
   local q='.[0] | {step, stage, review: [.steps[] | select(.step == "review") | .sec]}' w c
   w=$(jq -c "$q" "$T/$CASE/rows.warm") && c=$(jq -c "$q" "$T/$CASE/rows.cold") || fail "the rows could not be read: $(cat "$T/$CASE/rows.warm" "$T/$CASE/rows.cold")"
   [ "$c" = '{"step":"fix","stage":3,"review":[30]}' ] || fail "rows <picked, build at :20, judge, review NO-GO at :50> with no warm line did not give the fix stage and a 30 s review: $c"

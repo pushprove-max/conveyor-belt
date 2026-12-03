@@ -222,7 +222,7 @@ snapsum_buildscase() {
   rm -f "$ST/cards.jsonl.tests" "$ST/cards.jsonl.health"
   loop history test a.test.sh > /dev/null && loop health > /dev/null && [ -s "$ST/cards.jsonl.tests" ] && [ -s "$ST/cards.jsonl.health" ] \
     || fail "\`history test a.test.sh\` and \`health\` did not run or kept no summary of the records: $(ls "$ST" | tr '\n' ' ')"
-  # A landed line names its commit and whether it changed the product (jq/check.jq).
+  # A landed line names its commit and whether it changed the product (pylib/schema.py).
   nl=$(snapsum_line c80 80 landed 2026-03-01T14:00:00Z ok '' | jq -c '.sha = "abc80" | .product = false') && printf '%s\n' "$nl" >> "$ST/cards.jsonl" \
     || fail "the landed line could not be written"
   snapsum_build second; two=$(snapsum_kept)

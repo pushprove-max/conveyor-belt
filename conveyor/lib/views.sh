@@ -27,7 +27,7 @@
 # bytes no longer give that checksum (`retry` rewrote it, or a hand did) is read from its first line again. A check
 # and a rewrite (moveout) never overlap: each holds the lock on $STATE.checked.lock, taken after the records' lock
 # and never before it.
-# A line the check refuses as bad (jq/check.jq names the field it refused, and its kind) is set aside, not read: quarantine() moves it out
+# A line the check refuses as bad (reccheck(), lib/records.sh, names the field it refused, and its kind) is set aside, not read: quarantine() moves it out
 # of the card records to $QUARANTINE, under the records' lock (taken here, for LOCKLIMIT seconds at most, unless the
 # caller holds it: LOCKHELD), and health names it until the owner deals with it or the check accepts it (putback(): here
 # for the records themselves; a reader of a copy puts back before it takes the copy). A copy a reader holds (READ, not
@@ -35,7 +35,7 @@
 # drops the same lines, and the copy's lineage (READG: the snapshot's copy is then no longer the one it keeps,
 # snapcopy()). The check then reads the rest again; a line still refused after three tries
 # stops the reader.
-# A line refused only for a name this check does not know (check.jq's kind unknown: a key or a step a newer engine
+# A line refused only for a name this check does not know (the check's kind unknown: a key or a step a newer engine
 # writes) is not set aside: it stays in the card records, as the newer engine that wrote it reads it. This reader
 # drops it from its copy (READG too), and counts it in $STATE.checked (checkpart()), whose count health shows; such
 # lines never stop the reader. Read from the card records themselves (READ is STATE: the loop's pick, recs() and
@@ -56,7 +56,7 @@ check() {
 # The lines of a copy of the card records that the check refuses, dropped from it; given bad, only those of that kind.
 dropbad() { # <copy> [bad]
   local bad
-  bad=$(jq -Rrn -f "$CODE/jq/check.jq" < "$1") || return 1
+  bad=$(reccheck < "$1") || return 1
   [ -z "$bad" ] || { awk -F'\t' -v k="${2:-}" 'NR == FNR { if (k == "" || $3 == k) b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") "$1" > "$1.kept" && mv -f "$1.kept" "$1"; }
 }
 # Under the records' lock: every line of the card records the check refuses as bad (not one it refuses only for a
@@ -65,7 +65,7 @@ dropbad() { # <copy> [bad]
 # without it (as moveout() rewrites them, under the lock on $STATE.checked.lock). Each is named on stderr.
 quarantine() {
   local bad
-  stdb ask -o "$STATE.qall" lines cards && bad=$(jq -Rrn -f "$CODE/jq/check.jq" < "$STATE.qall") && bad=$(awk -F'\t' '$3 == "bad" { print $1 "\t" $2 }' <<<"$bad") \
+  stdb ask -o "$STATE.qall" lines cards && bad=$(reccheck < "$STATE.qall") && bad=$(awk -F'\t' '$3 == "bad" { print $1 "\t" $2 }' <<<"$bad") \
     || { rm -f "$STATE.qall"; echo "conveyor: cannot read the card records to set a bad line aside; nothing changed" >&2; return 1; }
   [ -n "$bad" ] || { rm -f "$STATE.qall"; return 0; }
   awk -F'\t' 'NR == FNR { b[$1] = $2; next } FNR in b { print FNR "\t" b[FNR] "\t" $0 }' <(printf '%s\n' "$bad") "$STATE.qall" \
@@ -77,7 +77,7 @@ quarantine() {
   rm -f "$STATE.qall" "$STATE.qrest"
   while IFS=$'\t' read -r l f; do echo "conveyor: $STATE line $l is not a whole record of a known step (the check refused $f); it is set aside in $QUARANTINE" >&2; done <<<"$bad"
 }
-# A set-aside record that the check accepts now (a writer and jq/check.jq learn a new field in separate commits) goes
+# A set-aside record that the check accepts now (a writer and pylib/schema.py learn a new field in separate commits) goes
 # back into the card records, before the first record whose time is later than its own (a record with no time keeps
 # its place), and leaves $QUARANTINE; one still refused stays there, and health names it. One whose card's lines have
 # left the card records (put back there alone, it would make that finished card look open) joins them: in the retried
@@ -142,10 +142,10 @@ qputback() {
 # it: its first bytes are the ones checked while the lineage is the same. What checked of it is kept apart
 # ($STATE.copy.checked, the lineage in place of the sum), so a check of the records themselves and one of the copy,
 # each in turn, never make the other read the whole file again.
-# The checked file's second line is {"check": the sum of jq/check.jq, "unknown": {count, newest, lines}}: how many of
-# the lines it passed this check refused only for a name it does not know, the newest time of them (null with none),
-# and their line numbers in the file (skipunknown()).
-# A file whose second line is not that, or is of another check.jq (an engine copy of another age checked last), is read
+# The checked file's second line is {"check": the sum of the check's rules (checkver(), lib/records.sh), "unknown":
+# {count, newest, lines}}: how many of the lines it passed this check refused only for a name it does not know, the
+# newest time of them (null with none), and their line numbers in the file (skipunknown()).
+# A file whose second line is not that, or is of other rules (an engine copy of another age checked last), is read
 # from its first line again, so each engine copy counts, and its readers drop, the lines its own check does not know.
 # A file read again from its first line is written even when no whole line is new (the records were emptied), so its
 # count is never one of the records before.
@@ -154,7 +154,7 @@ checkpart() (
   n=0; l=0; sum=''; u=0; un=null; ul=''; lines=0; r=''; g=${READG:-}; size=${g#* }; g=${g% *}; cf=$STATE.checked
   if [[ $g == g* && $size =~ ^[0-9]+$ ]]; then cf=$STATE.copy.checked; else g=''; size=$(($(wc -c < "$READ"))) || exit 1; fi
   { read -r n l sum < "$cf"; } 2>/dev/null
-  ck=$(cksum < "$CODE/jq/check.jq") || exit 1
+  ck=$(checkver) || exit 1
   m=$(checkedunknown "$cf" "$ck")
   [[ "$n,$l" =~ ^[0-9]+,[0-9]+$ ]] && [ -n "$m" ] && [ "$n" -le "$size" ] \
     && if [ -n "$g" ]; then [ "$sum" = "$g" ]; else [ "$(head -c "$n" "$READ" | cksum)" = "$sum" ]; fi || { n=0; l=0; m=''; r=1; }
@@ -171,7 +171,7 @@ checkpart() (
   lines=$(new | wc -l)
   size=$((n + $(new | head -n "$lines" | wc -c)))
   [ "$size" -gt "$n" ] || { [ -z "$r" ] || save; exit $((u ? 4 : 0)); }
-  bad=$(new | jq -Rrn -f "$CODE/jq/check.jq") || exit 1
+  bad=$(new | reccheck) || exit 1
   awk -F'\t' 'NF && $3 != "unknown" { exit 1 }' <<<"$bad" || exit 3
   if [ -n "$bad" ]; then
     u=$((u + $(grep -c . <<<"$bad")))
@@ -187,7 +187,7 @@ checkpart() (
 unknownrecs() {
   local a=$STATE.checked b=$STATE.copy.checked m ck
   [ ! "$b" -nt "$a" ] || { a=$b; b=$STATE.checked; }
-  ck=$(cksum < "$CODE/jq/check.jq") && { m=$(checkedunknown "$a" "$ck") || m=$(checkedunknown "$b" "$ck"); } && [ "${m%% *}" -gt 0 ] || { echo null; return 0; }
+  ck=$(checkver) && { m=$(checkedunknown "$a" "$ck") || m=$(checkedunknown "$b" "$ck"); } && [ "${m%% *}" -gt 0 ] || { echo null; return 0; }
   m=${m% *}
   jq -cn --argjson n "${m% *}" --argjson t "${m#* }" '{count: $n, newest: $t,
     line: "\($n) card records have fields or steps this engine does not know (newest \($t)): a newer engine wrote them; this engine skips them"}'
@@ -465,7 +465,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # (upnext.jq) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
 # slices are cards and the slices' dependsOn: without them the Board listed a slice of a plan not recorded as ready, which the pick does not take.
 # linesum() runs it as the view health of pylib.views (pyview(), lib/records.sh), which makes the same lines; this jq
-# is that view's bash form, which CONVEYOR_PY_VERIFY=1 holds it against.
+# names that view to linesum() and keys its kept summary.
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
     elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}

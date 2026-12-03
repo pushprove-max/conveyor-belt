@@ -16,7 +16,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # The fields a card's test line takes of its run (lib/testrun.sh testrec()): the test command $T/$CASE/cmd run as a
 # card's test step runs it, its output and its runners' logs where a card's worktree <w> has them (<w>.test,
-# <w>.testlog), then read with the exit it ended with, and put on a test line the record check (jq/check.jq) is given.
+# <w>.testlog), then read with the exit it ended with, and put on a test line the record check (pylib/schema.py) is given.
 # A whole loop run to read them cost each case 3 to 7 s more, a fix round and a second run for the killed one. A card's
 # test line is testrec()'s fields with its own (card.sh): batch.test.sh t_batchmask reads a card's .ended, and
 # rerun.test.sh and batchreuse.test.sh its .selected.
@@ -29,7 +29,7 @@ recline() { # <result>
       tokens: {claude: 0, codex: 0}} + .'
 }
 # The line refused by the record check, or nothing.
-refused() { [ -z "$(jq -Rn -f "$SRC/jq/check.jq" <<<"$1")" ] || echo "the record check refuses the test line: $1"; }
+refused() { [ -z "$(checkrecs <<<"$1")" ] || echo "the record check refuses the test line: $1"; }
 
 # How a run ended, from its exit and its log: the test command is killed by a signal (KILL), so its line says
 # "killed", not that a case failed.
@@ -46,7 +46,7 @@ t_testrecpartial() {
   l=$(recline pass) || fail "the test line could not be made"
   v=$(jq -c '. + {partial: ["conveyor/tests/x.test.sh"]}' <<<"$l"); [ -z "$(refused "$v")" ] || fail "a test line with partial as a list of file names is refused: $(refused "$v")"
   for p in '"x"' '[1]'; do
-    v=$(jq -c --argjson p "$p" '. + {partial: $p}' <<<"$l"); f=$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$v" | cut -f2)
+    v=$(jq -c --argjson p "$p" '. + {partial: $p}' <<<"$l"); f=$(checkrecs <<<"$v" | cut -f2)
     [ "$f" = partial ] || fail "a test line with partial $p is not refused naming partial (the check named '$f'): $v"
   done
 }
@@ -66,7 +66,7 @@ t_testrecownlimit() {
   jq -e '.rerun.failures.ownLimit == ["a.test.sh"]' <<<"$l" >/dev/null || fail "the pass line has no rerun.failures.ownLimit: $l"
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
   for p in '"a.test.sh"' '[1]' null false; do
-    v=$(jq -c --argjson p "$p" '.rerun.failures.ownLimit = $p' <<<"$l"); f=$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$v" | cut -f2)
+    v=$(jq -c --argjson p "$p" '.rerun.failures.ownLimit = $p' <<<"$l"); f=$(checkrecs <<<"$v" | cut -f2)
     [ "$f" = rerun ] || fail "a test line with rerun.failures.ownLimit $p is not refused naming rerun (the check named '$f'): $v"
   done
 }
@@ -81,7 +81,7 @@ t_testrecfailvalues() {
     || fail "the test line could not be made"
   v=$(refused "$l"); [ -z "$v" ] || fail "$v"
   for c in '{"name": "n", "line": "l", "expected": ["a"]}' '{"name": "n", "line": "l", "actual": null}' '{"name": "n", "line": "l", "diff": "x"}' '"n"'; do
-    v=$(jq -c --argjson c "$c" '.failures.files[0].cases = [$c]' <<<"$l"); f=$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$v" | cut -f2)
+    v=$(jq -c --argjson c "$c" '.failures.files[0].cases = [$c]' <<<"$l"); f=$(checkrecs <<<"$v" | cut -f2)
     [ "$f" = failures ] || fail "a test line whose failing case is $c is not refused naming failures (the check named '$f'): $v"
   done
 }
@@ -417,7 +417,7 @@ t_testreckeptretry() {
 # when: one stretch for the run, and the check's stretch after it on the reused pass's line.
 # Bug it catches: the line did not say when the step's runs ended (runEnd), so the running hours placed them back from
 # the line's time, written later; both lines here carry it, from the step's end or the mutation check's.
-# Bug it catches: check.jq took any slotWaitAt on a test line ([9] among them), which the rates reader then reads as pairs.
+# Bug it catches: the record check took any slotWaitAt on a test line ([9] among them), which the rates reader then reads as pairs.
 t_testrecslotat() {
   local l e r
   setup '[]'; echo 'echo "ran $CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
@@ -434,7 +434,7 @@ t_testrecslotat() {
   e=$(refused "$r"); [ -z "$e" ] || fail "$e"
   # Each: the change to the good line, then the field the check must name as bad.
   for x in '.slotWaitAt = [9]|slotWaitAt' '.slotWaitAt = [[2, 1]]|slotWaitAt' '.slotWaitAt = []|slotWaitAt' '.runEnd = "9"|runEnd'; do
-    e=$(jq -c "${x%|*}" <<<"$r" | jq -Rrn -f "$SRC/jq/check.jq")
+    e=$(jq -c "${x%|*}" <<<"$r" | checkrecs)
     [ "$e" = $'1\t'"${x#*|}"$'\tbad' ] || fail "the record check did not name ${x#*|} as bad on the test line $(jq -c "${x%|*}" <<<"$r"): it gave: $e"
   done
   l=$(sed -n '$p' "$T/$CASE/run.out")

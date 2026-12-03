@@ -255,7 +255,7 @@ window.DASH_APP.panel({
       const quarantined = Array.isArray(r.quarantined) ? r.quarantined.filter((q) => q && typeof q === 'object') : [];
       if (quarantined.length) check(`Records set aside${of}`, ctx.chip(`${quarantined.length} line${quarantined.length === 1 ? '' : 's'}`, 'warn'),
         plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next =
-        'Look at each line in quarantined.jsonl in the state folder: when the record is right, fix conveyor/jq/check.jq and keep the line, as the next record check puts it back; when the writer is wrong, fix the writer, then remove the line from that file.';
+        'Look at each line in quarantined.jsonl in the state folder: when the record is right, fix conveyor/pylib/schema.py and keep the line, as the next record check puts it back; when the writer is wrong, fix the writer, then remove the line from that file.';
       // The card records the record check refused only for a field or step it does not know (unknownRecords: {count,
       // newest, line}; conveyor/lib/views.sh unknownrecs()): a newer engine wrote them, so they stay in the records.
       // The line is drawn whole, not cut as plain() cuts a long one: its end says why no action is needed.

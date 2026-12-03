@@ -52,7 +52,7 @@ git() { command git "$@" 8>&-; }
 # machine, perf, install, setup, requires, lint.
 . "$HERE/lib/paths.sh" || exit 1
 # A command started from an install older than the commit the project runs (#2018: an old copy's `shut` sent a shut
-# issue back to the queue, its older check.jq set records aside) runs on the project's install instead, before it
+# issue back to the queue, its older record check set records aside) runs on the project's install instead, before it
 # reads or writes the project's state; with that install missing, it changes nothing. The project's commit, each in
 # this order: packruns()'s (lib/packread.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
 # check), or, for a pack with no plugin key, the checkout's HEAD, whose code is the checkout's conveyor/conveyor.sh,

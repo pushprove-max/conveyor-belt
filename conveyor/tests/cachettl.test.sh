@@ -129,11 +129,11 @@ t_cachefirstfold() {
   [ "$(jq -c .cacheFirst "$T/$CASE/out" | sort -u)" = '{"read":20000,"write":5000}' ] || fail "a folded step line lost the first try's cacheFirst: $(cat "$T/$CASE/out")"
   [ "$(wc -l < "$T/$CASE/out")" = 2 ] || fail "a fold printed no line: $(cat "$T/$CASE/out")"
 }
-# Bug: the record check (jq/check.jq) did not know cacheFirst, so every step line that held it was refused and set aside:
+# Bug: the record check (pylib/schema.py) did not know cacheFirst, so every step line that held it was refused and set aside:
 # the build line was gone from the card's records. A whole cacheFirst passes; one that is not {read, write} numbers is refused.
 t_cachefirstcheck() {
   local b='{"card":"c1","issue":1,"reason":"","result":"ok","sha":"","step":"build","time":"2026-11-01T00:00:00Z","tokens":{"claude":1,"codex":0}' bad
   bad=$(printf '%s\n' "$b,\"cacheFirst\":{\"read\":20000,\"write\":5000}}" "$b,\"cacheFirst\":{\"read\":\"x\",\"write\":5}}" "$b,\"cacheFirst\":{\"read\":1}}" "$b,\"cacheFirst\":[]}" \
-    | jq -Rrn -f "$SRC/jq/check.jq") || fail "the record check did not run"
+    | checkrecs) || fail "the record check did not run"
   [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 ' ] || fail "the check does not pass a whole cacheFirst (line 1) and refuse a text, a missing or a non-object one (lines 2 to 4); it refused: $bad"
 }

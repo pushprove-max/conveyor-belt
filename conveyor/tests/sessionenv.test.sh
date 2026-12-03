@@ -460,7 +460,7 @@ warmfirst() { # <read> <write>
 # Issue 2596 (D2): a resumed fix's step line keeps its first turn's cache read and write (cacheFirst), so a resume that
 # hit the warm cache and one that wrote it again are told apart; resumedFix is true on both. Two warm fixes run, each in
 # its own folder: the case compares their two lines, which no single run can show.
-# Bug it catches: the resumed fix's line, or its record in the card records, lost cacheFirst (or check.jq refused it),
+# Bug it catches: the resumed fix's line, or its record in the card records, lost cacheFirst (or the record check refused it),
 # so a cache hit and a cache rewrite both read only resumedFix true.
 t_warmfixcachefirst() {
   local hit miss case=$CASE
@@ -471,7 +471,7 @@ t_warmfixcachefirst() {
 }
 
 # Issue 2596 (D1). Bug it catches: a Claude fix's step line or card record lost diag (SESSIONREAD: the init's tools, the non-core
-# ones with their calls, compactions, tool result bytes, CLI version), check.jq refused it, or the raw prompt (the one the fix
+# ones with their calls, compactions, tool result bytes, CLI version), the record check refused it, or the raw prompt (the one the fix
 # was given, or a user event's), a command, tool output or reply reached the records.
 t_sessiondiag() {
   DIAGSTREAM=$(jq -cn '{type: "system", subtype: "init", session_id: "b1-2", claude_code_version: "2.1.334", tools: ["Bash", "Read", "TodoWrite", "EnterPlanMode"]},

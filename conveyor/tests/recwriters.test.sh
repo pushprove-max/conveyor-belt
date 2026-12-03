@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases (#157): the records the engine's own writers write pass the record check (jq/check.jq), and a record
+# Engine cases (#157): the records the engine's own writers write pass the record check (pylib/schema.py), and a record
 # that does not is set aside while the loop goes on. Bug caught: #147 added a list field to test lines (testrec()) but
-# not to check.jq; the first card that wrote one stopped the loop and every snapshot, and no test had run check.jq
-# on a line the real writers made.
+# not to the record check; the first card that wrote one stopped the loop and every snapshot, and no test had run the
+# check on a line the real writers made.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -58,7 +58,7 @@ t_recloop() {
 # card's lines in the file's order) gave that step a negative time; it goes before its card's first later line, not
 # before a later line of another card that comes before its card's earlier one (c0-6 here).
 # The record put back to the card records is a review line with proofLines: the check before #1749 refused that form,
-# as it did not know the field (its jq/check.jq, run on this line, names proofLines), and this check accepts it.
+# as it did not know the field (its check, run on this line, named proofLines), and this check accepts it.
 qrec() { echo "{\"card\":\"c0-$1\",\"issue\":$1,\"step\":\"picked\",\"time\":\"2026-11-01T0$1:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"\",\"reason\":\"\"${2:-}}"; }
 t_recputback() {
   local out err r2 r5
@@ -475,10 +475,10 @@ t_recunknown() {
   fx_in 'check || exit 1; upnext "$(cat "$STUB/issues.json")" | jq -c "map(.number)"'
   [ "$RC/$(cat "$T/$CASE/run.out")" = '0/[6]' ] || fail "the pick on open #6, whose only line is c0-6 of zzzNew, did not queue #6 (exit $RC): $(cat "$T/$CASE/run.out")"
   printf '%s\n%s\n' "$(head -n 1 "$ST/cards.jsonl.checked")" '{"check":"1 1","unknown":{"count":0,"newest":null,"lines":[]}}' > "$ST/cards.jsonl.checked"
-  read_as "a check of another check.jq that counted none"
+  read_as "a check of other record check rules that counted none"
   printf '%s\n%s\n' '0 0 g1' '{"check":"1 1","unknown":{"count":0,"newest":null,"lines":[]}}' > "$ST/cards.jsonl.copy.checked" \
     && touch -t 209901010000 "$ST/cards.jsonl.copy.checked" || fail "the snapshot's checked file"
-  read_as "a newer snapshot's check of another check.jq that counted none"
+  read_as "a newer snapshot's check of other record check rules that counted none"
   echo '{"card":"c0-7","iss' >> "$ST/cards.jsonl"
   out=$(loop check 2>&1) || fail "the check stopped on a line that is not JSON: $out"
   [ "$(jq -sc 'map([.line, .field, .record])' "$ST/quarantined.jsonl" 2>&1)" = '[[4,"(not JSON)","{\"card\":\"c0-7\",\"iss"]]' ] \
@@ -493,7 +493,7 @@ t_recunknown() {
 # before, a step it did not know and proofLines, so the status, the Board and the cost counts left those cards' steps
 # out. Each line here has its field as the engine writes it: the picked line's kind and lane (pick.sh), a session's
 # cacheFirst (session.sh), the run before the first review's start and test lines (cardland.sh pretest()) and a
-# review's proofLines (card.sh). The check takes each one (it fails when check.jq's known fields lack one), and the
+# review's proofLines (card.sh). The check takes each one (it fails when the record check's known fields lack one), and the
 # next read puts back each one set aside for that field, at its time place.
 t_recenginefields() {
   local l=() r out

@@ -10,7 +10,7 @@
 # size limit.
 qsplit() {
   local bad ret end s
-  bad=$(jq -r .record "$QUARANTINE" | jq -Rrn -f "$CODE/jq/check.jq" | cut -f1 | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)') \
+  bad=$(jq -r .record "$QUARANTINE" | reccheck | cut -f1 | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)') \
     && ret=$(stdb ask lines retried | qcards) && end=$({ [ ! -e "$ENDED" ] || cat -- "$ENDED"; } | qcards) \
     && s=$({ printf '%s\n%s\n%s\n' "$bad" "$ret" "$end" && cat -- "$QUARANTINE"; } | jq -nr 'input as $bad | input as $ret | input as $end | [inputs] | to_entries[]
       | (if (.key + 1) | IN($bad[]) then "keep" else (.value.record | fromjson | .card) as $c

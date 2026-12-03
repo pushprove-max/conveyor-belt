@@ -1,26 +1,24 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the record check (jq/check.jq) of a session's diag, and a Codex session's diag on its step line.
+# Engine cases: the record check (pylib/schema.py) of a session's diag, and a Codex session's diag on its step line.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart(), cxrollof()
 
-# Issue 2596 (D1): check.jq takes a step line's diag of the keys and types SESSIONREAD and CODEXREAD write, and refuses
-# any other, naming the line and the field.
-# Bug it catches: a diag with a key check.jq does not know (one that could carry raw text, such as a prompt) or of a
+# Issue 2596 (D1): the record check takes a step line's diag of the keys and types SESSIONREAD and CODEXREAD write, and
+# refuses any other, naming the line and the field.
+# Bug it catches: a diag with a key the record check does not know (one that could carry raw text, such as a prompt) or of a
 # wrong type passed the check, or a whole diag was refused.
 t_checkdiag() {
   local base='{"card":"c7","issue":7,"step":"build","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""' got
   mkdir -p "$T/$CASE"
   printf '%s,"diag":%s}\n' "$base" '{"toolsExposed":4,"toolsExtra":{"TodoWrite":1},"compactions":0,"toolOutMax":3,"toolOutBytes":5,"cli":"2.1.334","serviceTier":"flex"}' \
     "$base" '{}' "$base" '{"prompt":"the brief"}' "$base" '{"toolsExtra":{"TodoWrite":"1"}}' "$base" '{"cli":2}' "$base" '{"compactions":"1"}' "$base" '[]' > "$T/$CASE/lines"
-  got=$(jq -Rrn -f "$SRC/jq/check.jq" < "$T/$CASE/lines")
-  [ "$got" = "$(printf '%s\tdiag\tbad\n' 3 4 5 6 7)" ] || fail "check.jq of the diag lines $(cat "$T/$CASE/lines") gave: $got"
+  got=$(checkrecs < "$T/$CASE/lines")
+  [ "$got" = "$(printf '%s\tdiag\tbad\n' 3 4 5 6 7)" ] || fail "the record check of the diag lines $(cat "$T/$CASE/lines") gave: $got"
 }
 
 # The diag lines thread th-1's session file (cxrollof()) gets: its CLI version; a requested tier in a turn_context line
@@ -41,7 +39,7 @@ CXDIAG='{"toolOutMax":13,"toolOutBytes":16,"compactions":1,"cli":"0.171.0","serv
 # Issue 2596 (D1): a Codex build's step line keeps diag (CODEXREAD): its commands' largest and total output bytes, and,
 # from the session file Codex keeps, its compactions, CLI version and requested service tier; and none of their text.
 # Bug it catches: the Codex line lost diag or one of its fields (the session file was not read, or was removed before
-# it was, or its thread_settings_applied tier was not read), the record writer or check.jq refused it, or the prompt,
+# it was, or its thread_settings_applied tier was not read), the record writer or the record check refused it, or the prompt,
 # a command, its output or the session file's text reached the records.
 t_codexdiag() {
   cxsetup; export -f cxstart cxrollof cxdiagroll cxdiagitems; mkdir -p "$T/$CASE/cards"

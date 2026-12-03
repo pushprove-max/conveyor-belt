@@ -255,7 +255,7 @@ t_ratesorigin() {
   recok "$S/cards.jsonl" "the origins fixture"
   # The record check is an allowlist of the six origins: a picked line naming any other is refused, at its line.
   l=$(jq -c 'select(.card == "w1" and .step == "picked") | .origin = "elsewhere"' "$S/cards.jsonl")
-  [ "$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$l" | cut -f1-2)" = $'1\torigin' ] || fail "the record check took the origin elsewhere: $l"
+  [ "$(checkrecs <<<"$l" | cut -f1-2)" = $'1\torigin' ] || fail "the record check took the origin elsewhere: $l"
   out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the origins fixture exited non-zero"
   o='def row: [.cards, .landed, .blocked, .usd]; .byOrigin | [.["github-issue"], .["split-slice"], .["review-followup"], .["main-red"], .["release-fix"], .other] | map(row)'
   [ "$(rq ".metrics.rates.h24 | $o")" = '[[2,1,0,2],[2,0,1,4],[1,0,0,1],[1,1,0,2],[1,0,0,2],[0,0,0,0]]' ] \

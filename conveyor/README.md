@@ -344,7 +344,7 @@ card's test runs. The same run moves each line of `turns.jsonl` that is more tha
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
 
-The record check (`conveyor/jq/check.jq`) reads each new line of the card records before a reader uses it. A line
+The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
 that is not a whole record goes to `quarantined.jsonl` in the state folder, and Health names it. This is a line that
 is not JSON, has a required field missing or has a value of the wrong type. A line that the check refuses only for a
 field or a step it does not know stays in `cards.jsonl`, because a newer copy of the engine wrote it. The loop's
@@ -356,8 +356,7 @@ know and a known field of the wrong type, such as `"sec": "9"`, is broken, so it
 The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
 check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
 names the line and the field, and the card is blocked with `the engine could not write the <step> line of this card
-to the card records`. `conveyor/pylib/schema.py` holds the same rules as `conveyor/jq/check.jq`: a change to one is a
-change to the other. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
+to the card records`. This check and the record check use the same rules, in `conveyor/pylib/schema.py`. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
 the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
 line is `bad`.
 
@@ -3317,8 +3316,7 @@ The engine's Python files are in the package `conveyor/pylib/`: the state databa
 in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
-the wrong type stops the view, which names the line and the field; with `CONVEYOR_PY_VERIFY=1`, each view is also
-read the old way, and an answer that is not the same fails), the typed schemas of the card records and the control record (`schema.py`, and
+the wrong type stops the view, which names the line and the field), the typed schemas of the card records and the control record (`schema.py`, and
 `controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`), the copy of main's test files that follows no
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,

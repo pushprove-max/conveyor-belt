@@ -300,13 +300,13 @@ t_apisecfold() {
   out=$(sed -n 3p "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' | perffn Linux "$T/$CASE" perf_ai 2026-12-01T00:00:00Z "$T/$CASE/streams" | jq -c '.claude.outputTokPerSec')
   [ "$out" = null ] || fail "perf_ai() read a model speed $out from a line with apiLessSec (a stalled try's tokens over the other's API time): $(sed -n 3p "$T/$CASE/run.out")"
 }
-# Bug it catches: the record check (jq/check.jq) did not know misses, so a Claude step's line that held it was set
+# Bug it catches: the record check (pylib/schema.py) did not know misses, so a Claude step's line that held it was set
 # aside and the step was gone from the card's records. A whole misses passes; a cause missing, a cause with no tokens,
 # a text count or one that is not an object is refused.
 t_missescheck() {
   local b='{"card":"c1","issue":1,"reason":"","result":"ok","sha":"","step":"build","time":"2026-11-01T00:00:00Z","tokens":{"claude":1,"codex":0}' o='{"n":1,"tokens":5}' bad
   bad=$(printf '%s\n' "$b,\"misses\":{\"tool\":$o,\"wait\":$o,\"prefix\":$o}}" "$b,\"misses\":{\"tool\":$o,\"wait\":$o}}" "$b,\"misses\":{\"tool\":{\"n\":1},\"wait\":$o,\"prefix\":$o}}" \
-    "$b,\"misses\":{\"tool\":{\"n\":\"1\",\"tokens\":5},\"wait\":$o,\"prefix\":$o}}" "$b,\"misses\":[]}" | jq -Rrn -f "$SRC/jq/check.jq") || fail "the record check did not run"
+    "$b,\"misses\":{\"tool\":{\"n\":\"1\",\"tokens\":5},\"wait\":$o,\"prefix\":$o}}" "$b,\"misses\":[]}" | checkrecs) || fail "the record check did not run"
   [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 5 ' ] || fail "the check does not pass a whole misses (line 1) and refuse lines 2 to 5; it refused: $bad"
 }
 

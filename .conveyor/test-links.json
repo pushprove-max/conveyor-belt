@@ -238,7 +238,7 @@
   "conveyor/conveyor.test.sh": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  "conveyor/jq/check.jq": [
+  "conveyor/pylib/schema.py": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     "conveyor/tests/metrics.test.sh",
     "conveyor/tests/snapexec.test.sh",

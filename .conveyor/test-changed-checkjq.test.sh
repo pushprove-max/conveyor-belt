@@ -6,15 +6,16 @@
 # testcap() keeps its first ones. This test asks the listing itself, with this checkout's real area map and links, as
 # selfirst() does: a whole card run would pay for the loop to prove the same order. Bugs it catches:
 # - The testfails and testtimeout cases of conveyor/tests/testruns.test.sh read the fails records through recok and
-#   loop snapshot, which pass them through conveyor/jq/check.jq. In the large record area, the case files that sort
-#   before testruns.test.sh filled the card's few, and a card that changed check.jq alone ran neither case.
+#   loop snapshot, which pass them through the record check (conveyor/pylib/schema.py). In the large record area, the
+#   case files that sort before testruns.test.sh filled the card's few, and a card that changed the check alone ran
+#   neither case.
 # - A fix that listed linked files first pushed the area's own case files out of the few for other files: a card that
 #   changed conveyor/jq/upnext.jq alone ran metrics.test.sh (its link) in place of deps.test.sh, whose t_dependsforms
 #   calls upnext() directly.
 # - With the links by name, deps.test.sh still sorted eighth of the pick area's case files, past the cap of five.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
-# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout's pylib/ is a stub.
 export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
@@ -33,7 +34,7 @@ while IFS= read -r f; do
   [[ $f != */* ]] || mkdir -p "$R/${f%/*}"
   case $f in conveyor/tests/*.test.sh) n0=${f##*/}; printf 't_%s() {\n  :\n}\n' "${n0%.test.sh}" > "$R/$f" ;; *) : > "$R/$f" ;; esac
 done < "$T/stubs"
-echo one > "$R/conveyor/jq/check.jq"; echo one > "$R/conveyor/jq/upnext.jq"; : > "$R/.conveyor/test-map-areas.test.sh"
+mkdir -p "$R/conveyor/pylib" && echo one > "$R/conveyor/pylib/schema.py"; echo one > "$R/conveyor/jq/upnext.jq"; : > "$R/.conveyor/test-map-areas.test.sh"
 mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init || { echo "not ok - the scratch repo could not be made"; exit 1; }
 areas=$(cd "$R" && bash .conveyor/test-changed.sh --map) || { echo "not ok - the area map could not be read"; exit 1; }
@@ -50,13 +51,14 @@ listing() {
   git -C "$R" commit -qam "$1" || { echo "not ok - the change to $1 could not be committed"; return 1; }
 }
 rc=0
-# check.jq: every file its area and links give (batch.test.sh and its four links, testruns.test.sh among them) fits
-# in the first n: a selector that drops any one of them fails here, not only one that drops testruns.test.sh.
-if listing conveyor/jq/check.jq; then
+# schema.py, the record check's rules: every file its area and links give (batch.test.sh and its four links,
+# testruns.test.sh among them) fits in the first n: a selector that drops any one of them fails here, not only one
+# that drops testruns.test.sh.
+if listing conveyor/pylib/schema.py; then
   missing=$(head -n "$n" "$T/list" | LC_ALL=C sort -u | LC_ALL=C comm -23 "$T/files" -)
   if [ -z "$missing" ] && grep -qxF conveyor/tests/batch.test.sh "$T/files" && grep -qxF conveyor/tests/testruns.test.sh "$T/files"; then
-    echo "ok - a change to conveyor/jq/check.jq alone lists all $(wc -l < "$T/files") of its test files in the first $n (test.cardFiles) a card runs"
-  else echo "not ok - a change to conveyor/jq/check.jq alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', missing '$(paste -sd' ' <<< "$missing")' (batch.test.sh and testruns.test.sh must both be given)"; rc=1; fi
+    echo "ok - a change to conveyor/pylib/schema.py alone lists all $(wc -l < "$T/files") of its test files in the first $n (test.cardFiles) a card runs"
+  else echo "not ok - a change to conveyor/pylib/schema.py alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', missing '$(paste -sd' ' <<< "$missing")' (batch.test.sh and testruns.test.sh must both be given)"; rc=1; fi
 else rc=1; fi
 # upnext.jq: deps.test.sh, its test (TESTS_OF), comes first, then its area's case files and its link (metrics.test.sh)
 # by name, so a linked file does not push a case file of the area out of the first n. Bug: by name alone, deps.test.sh

@@ -2,8 +2,8 @@
 """The views of the card records (pylib/views.py): what each view gives of the card lines, as jq -c writes it, a wrong
 type on a known field refused by name, a newer engine's field and step kept (#2015), and the daemon's module views.
 Run by conveyor/unit/unit.sh when pylib/views.py or a module named below changes (PYTHONPATH=conveyor python3 -S -m
-unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_views.py. Their parity with
-the bash forms is conveyor/tests/pyviews.test.sh's."""
+unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_views.py. The engine's calls
+of them (pyview(), lib/records.sh) are conveyor/tests/pyviews.test.sh's."""
 # unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/schema.py
 # unit: conveyor/pylib/rowsview.py

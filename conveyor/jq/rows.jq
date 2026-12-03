@@ -1,5 +1,5 @@
 # Every card as one row: the bash form of the view rows of pylib.views (pylib/rowsview.py makes the same bytes; rows(),
-# lib/views.sh, runs that view, and CONVEYOR_PY_VERIFY=1 holds its answer against this one). Arguments: $max (reviews a card), $nodeps, $yes and $lintyes (how those reasons begin),
+# lib/views.sh, runs that view; snaprows(), lib/snapshot.sh, keys its kept rows by this file's sum). Arguments: $max (reviews a card), $nodeps, $yes and $lintyes (how those reasons begin),
 # $shut (the reason of the closed line of a card whose issue was closed while it was blocked), $ownshut (that of a card the owner shut) and $engshut (that of a card the engine shut).
 # A card's row is made from its lines in record order (push lines left out), each folded into the card's state (fold),
 # and the state then made a row (row). The state is what the row needs of the lines read so far, so a card's row after

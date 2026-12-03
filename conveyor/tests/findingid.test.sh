@@ -305,11 +305,11 @@ t_fidclassrule() {
     || fail "the fix brief after review 2 ('$(tr '\n' ' ' < "$STUB/review.2")') lacks the FIXCLASS text: $(cat "$STUB/brief.3" 2>&1)"
   ! grep -qF 'Do not add a guard for each finding.' "$STUB/brief.2" || fail "the fix brief after review 1 ('$(tr '\n' ' ' < "$STUB/review.1")'), whose line has no sameClass, holds the FIXCLASS text"
 }
-# Bug it catches: the record check (jq/check.jq) did not know sameClass, so the review line that held it was set aside
+# Bug it catches: the record check (pylib/schema.py) did not know sameClass, so the review line that held it was set aside
 # and the next fix brief lost the mark; or it let a sameClass that is not true pass.
 t_sameclasscheck() {
   local b='{"card":"c1","issue":1,"reason":"","result":"ok","sha":"","step":"review","time":"2026-11-01T00:00:00Z","tokens":{"claude":1,"codex":0}' bad
   bad=$(printf '%s\n' "$b,\"sameClass\":true}" "$b,\"sameClass\":false}" "$b,\"sameClass\":\"true\"}" "$b,\"sameClass\":null}" \
-    | jq -Rrn -f "$SRC/jq/check.jq") || fail "the record check did not run"
+    | checkrecs) || fail "the record check did not run"
   [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 ' ] || fail "the check does not pass sameClass true (line 1) and refuse false, a text and null (lines 2 to 4); it refused: $bad"
 }
