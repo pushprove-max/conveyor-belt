@@ -38,7 +38,8 @@
 #   `foreman status` names a card of this Foreman's projects "not yet reported: blocked", and while a card of them has
 #   waited 2 minutes or more on the decision its build session asked the owner ("not yet reported: asks"), until it
 #   leaves that step, the turn asks the owner about it, or the owner's live answer (a ruling not void) to a question naming
-#   it was logged since it asked (a standing act does not count).
+#   it was logged since it asked (a standing act does not count), or, with auto on in full, `auto decide` listed its
+#   question under "## Waiting for the owner" in the auto log.
 # Each refused stop is noted in $FD/refused-stops (lib.sh refused_put), which waiter.sh reads.
 set -uo pipefail
 INPUT=$(cat)
@@ -417,6 +418,8 @@ fi
 # "not yet reported: asks <ref> (card <id>)" whatever the watcher reported: no wake names such a card, so it waited
 # unseen until the owner looked at the Board. Only the owner's answer clears it: this turn's AskUserQuestion that names
 # it, or an owner's ruling (source "ask", not void: OWN below) since it asked whose question names it; a standing act does not.
+# With auto on in full the owner is away and the picker is refused, so its question listed for the owner in the auto
+# log (AUTOWAIT below) clears it too (bug, issue 2675: a reserved question could clear no way, so the Foreman decided it).
 # Its age is read on the clock filing_now gives (CONVEYOR_NOW when set).
 # A record whose health does not read (its build host down) gives the blocked cards of the watcher's kept snapshot, as
 # `foreman status` then lists them (lib.sh keptblocked). Only health read now (NOWH) tells FRESH below that a card is no
@@ -482,9 +485,10 @@ if [ -n "$LEFT" ]; then
     # alone: a snapshot kept before the card was retried names the card before it (each retry is a new card), whose
     # block time is older and whose act is no step on this one. The fields are split on a unit separator, as a tab is
     # white space to read.
-    IFS=$'\x1f' read -r since hc < <(jq -r --arg r "$r" --arg ref "$ref" --arg c "$c" --argjson k "$KEPT" 'first((.[$r] // (if $c == "" then null else $k[$r] end))[]?
-      | select(.ref == $ref and ($c == "" or .card == $c)))
-      | [(.since | strings) // "", (.card | strings) // ""] | join("\u001f")' <<<"$now" 2>/dev/null)
+    # An asks line takes the entry of the card's asking, and its why (hw), which holds the question.
+    IFS=$'\x1f' read -r since hc hw < <(jq -r --arg r "$r" --arg ref "$ref" --arg c "$c" --arg kind "$kind" --argjson k "$KEPT" 'first((.[$r] // (if $c == "" then null else $k[$r] end))[]?
+      | select(.ref == $ref and ($c == "" or .card == $c)) | select($kind != "asks" or ((.why | strings) // "" | startswith("asks: "))))
+      | [(.since | strings) // "", (.card | strings) // "", (.why | strings) // ""] | join("\u001f")' <<<"$now" 2>/dev/null)
     since=${since:-$WT}
     # A line that names no card id takes health's.
     c=${c:-${hc:-}}
@@ -492,6 +496,23 @@ if [ -n "$LEFT" ]; then
     jq -e "${a[@]}" "$NAMES" <<<"$ASKS" > /dev/null 2>&1 && continue
     if [ "$kind" = asks ]; then
       [ -z "${since:-}" ] || ! jq -e "${a[@]}" --arg s "$since" "[.[] | select((.utc | strings) >= \$s) | .answer] | $NAMES" <<<"$OWN" > /dev/null 2>&1 || continue
+      # With auto on in full in this session's project (its state folder's auto/mode.json, as `auto band` reads it for
+      # the picker hook), the picker is refused and the owner is away: a question `auto decide` listed under "## Waiting
+      # for the owner" in the mode's log ("- ask-<card id>: Card <card id> (#<issue>) asks: <question> (<why>)": the
+      # ledger's question, lib/needsask.sh askcards, as commands/auto.sh hold writes it) is left for the owner, so it
+      # clears the card. A line without that label is not the engine's and clears nothing. The listed question must be
+      # the one the card asks now (health's, cut to 200 characters; the ledger's may be cut shorter, ending "…"),
+      # compared on the length both have: a line left from an older asking of the card clears nothing. Read once (the
+      # mode by lib/standing.sh automode); empty when auto is not on in full or the log does not read.
+      if [ -z "${AUTOWAIT+x}" ]; then
+        AUTOWAIT='' t=$(bash "$ENGINE" state-dir 2> /dev/null) && t=$(automode "$t/auto/mode.json" | jq -re 'select(.scope == "full") | .log') \
+          && AUTOWAIT=$(awk '/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/' "$t" 2> /dev/null)
+      fi
+      [ -z "$AUTOWAIT" ] || [ -z "$c" ] || [[ $hw != "asks: "* ]] || ! jq -en --arg w "$AUTOWAIT" --arg p "- ask-$c: Card $c (#" --arg q "${hw#asks: }" '
+        def norm: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+        ($q | norm) as $q | any($w | split("\n")[] | select(startswith($p)) | .[($p | length):] | select(test("^[^)]*\\) asks: "))
+          | sub("^[^)]*\\) asks: "; "") | sub(" \\([^()]*\\)$"; "") | sub("…$"; "") | norm;
+          . as $l | ([($l | length), ($q | length)] | min) as $n | $n > 0 and $l[0:$n] == $q[0:$n])' > /dev/null 2>&1 || continue
     elif [ -n "${since:-}" ]; then
       [ -n "${ACTS[$r]+x}" ] || { m=$(recmain "$r") && ACTS[$r]=$(hostacts "$m" 2>/dev/null | jq -cs .); } || ACTS[$r]='[]'
       jq -e "${a[@]}" --arg s "$since" -s "[add[] | select((.utc | strings) >= \$s) | .answer] | $NAMES" <<<"$MINE${ACTS[$r]}" > /dev/null 2>&1 && continue
@@ -500,7 +521,7 @@ if [ -n "$LEFT" ]; then
   done <<<"$LEFT"
   KEEP=${KEEP%$'\n'} KB=$(grep -F ': not yet reported: blocked ' <<<"$KEEP") KA=$(grep -F ': not yet reported: asks ' <<<"$KEEP") t=''
   [ -z "$KB" ] || t="A blocked card is not yet reported: ${KB//$'\n'/; }. Before the turn ends, take a step on each one: retry or shut it, or take a standing kind and log it with \`auto act <kind> \"<what you did>\"\`, or ask the owner with AskUserQuestion. Name the card in the act or the question by its card id, or, for a card named here by its issue, by its project with its issue written together, as \`<project> #<n>\`. A plan to do it later is not a step."
-  [ -z "$KA" ] || t+="${t:+ }A card that asks the owner a decision is not yet reported: ${KA//$'\n'/; }. Before the turn ends, ask the owner its question with AskUserQuestion, or answer its decision so that the card leaves its decision step. Name the card in the question by its card id."
+  [ -z "$KA" ] || t+="${t:+ }A card that asks the owner a decision is not yet reported: ${KA//$'\n'/; }. Before the turn ends, ask the owner its question with AskUserQuestion, or answer its decision so that the card leaves its decision step. Name the card in the question by its card id. With auto on in full, run \`auto decide\`: a question it lists under \"## Waiting for the owner\" in the auto log waits for the owner, and the turn can end."
   [ -z "$t" ] || block "$t"
 fi
 MARK=$FD/reply-mark

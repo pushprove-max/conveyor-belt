@@ -10,7 +10,7 @@
 # review-retry act the watcher takes and logs, and no one tells the owner of). What no kind and no auto pass may take,
 # as it waits for the owner, is heldlist's: the pack's auto.reserved and the owner's profile items.
 # Sourced by commands/auto.sh and lib/followups.sh, after lib/prompts.sh (packget), and by lib/views.sh and
-# foreman/lib.sh for HELDIN alone.
+# foreman/lib.sh for HELDIN and automode alone.
 # Test seam: CONVEYOR_RULING_LOG (the ruling log).
 STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry)
 # How the decision of a card blocked by its review, after review-retry gave its issue back once, says so
@@ -23,6 +23,9 @@ RRAGAIN='is blocked by its review again, after review-retry gave its issue back 
 # ended before it moved the card's lines.
 # shellcheck disable=SC2034 # RLCLOSED is read by commands/retry.sh and lib/needsask.sh
 RLCLOSED='Closed: review-land gave the card back to land, the standing order of the owner while auto is on'
+# automode <state folder>/auto/mode.json: the auto mode while it is on, as JSON, {scope: full|narrow, since, log};
+# fails while it is off or the file is not of that shape. Read by commands/auto.sh (mode) and foreman/stop.sh.
+automode() { jq -ce 'select(type == "object" and (.scope == "full" or .scope == "narrow") and (.since | type == "string") and (.log | type == "string"))' "$1" 2>/dev/null; }
 # HELDIN, jq defs: how a text (.) holds a word or item of heldlist's list $l, in any case and on word boundaries, so
 # a reserved "rea" holds "the rea check" and not "already" or "create" (issue 1657: such a block was left for the
 # owner by accident). An edge of the item that is not a letter, digit or _ (a path's "/", a "[security]" tag) needs no
