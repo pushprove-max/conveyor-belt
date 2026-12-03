@@ -466,7 +466,7 @@ blockwhy() {
 # The facts pylib.snapshot is asked with, into SNAPARGS: each <key>=<value> from its one source in the shell, as
 # pylib/snapshot/facts.py names them (remote, branch and owner left out: it reads them from the pack, as names() does).
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
-# lib/views.sh).
+# lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
   local k cb bw
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
@@ -481,7 +481,7 @@ snapfacts() {
     "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
-    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "quiet=${SNAPQUIET:-}")
+    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

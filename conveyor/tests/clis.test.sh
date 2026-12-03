@@ -20,16 +20,18 @@ clisetup() { # <issues json>
   setup "$1"; CLIDIR=$T/$CASE/cli
   mkdir -p "$CLIDIR/claude" "$CLIDIR/codex" "$CLIDIR/opencode"; mv "$STUB/claude" "$CLIDIR/claude/claude"; mv "$STUB/codex" "$STUB/codex-review"; rm "$STUB/opencode"
   echo '{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-hidden","visibility":"hide"},{"slug":"gpt-b","visibility":"list"}]}' > "$STUB/codex-models"
-  cat > "$CLIDIR/codex/codex" <<'EOF'
-#!/usr/bin/env bash
+  # Each stub names the case's STUB itself: with test.shellAccel the snapshot daemon runs it, and the daemon has not
+  # this case's environment, so a stub that read STUB from it read /codex-models (clislist, clisseat).
+  { printf '#!/usr/bin/env bash\nexport STUB=%q\n' "$STUB"; cat <<'EOF'
 [ "$1 ${2:-}" != "debug models" ] || { cat "$STUB/codex-models"; exit 0; }
 printf '%s\n' "$*" >> "$STUB/codex-args"; exec "$STUB/codex-review" "$@"
 EOF
-  cat > "$CLIDIR/opencode/opencode" <<'EOF'
-#!/usr/bin/env bash
+  } > "$CLIDIR/codex/codex" # stub: Codex that lists the case's catalog, with no real Codex on a test host
+  { printf '#!/usr/bin/env bash\nexport STUB=%q\n' "$STUB"; cat <<'EOF'
 [ "$1" = models ] || { touch "$STUB/opencode-ran"; exit 1; }
 printf '%s\n' prov/m-1 other/vendor/m-2 'Models cached at 12:00'
 EOF
+  } > "$CLIDIR/opencode/opencode" # stub: OpenCode that lists two models, with no real OpenCode on a test host
   chmod +x "$CLIDIR"/*/*
   for d in ${PATH//:/ }; do [ -x "$d/claude" ] || [ -x "$d/codex" ] || [ -x "$d/opencode" ] || np+=$d:; done
   NOCLI=${np%:}

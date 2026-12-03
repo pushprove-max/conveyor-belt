@@ -6,7 +6,6 @@ accounts the guard reads with their last weekly-limit readings (guardaccts(), gu
 import json
 import os
 import re
-import shutil
 import subprocess
 import time
 import urllib.request
@@ -35,12 +34,14 @@ class Host:
         return os.path.join(self.f.st, "clis.json")
 
     def installed(self):
-        return [c for c in self.f.clinames.split() if shutil.which(self.f.clibin.get(c, c))]
+        return [c for c in self.f.clinames.split() if self.f.which(self.f.clibin.get(c, c))]
 
 
-def _run(args, timeout):
+def _run(f, args, timeout):
+    """args run with the caller's PATH (f.binpath, as installed() looks a CLI up): its stdout, None when it fails."""
     try:
-        r = subprocess.run(args, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout, check=False)
+        r = subprocess.run(args, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout, check=False,
+                           env={**os.environ, "PATH": f.binpath})
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout
@@ -102,7 +103,7 @@ def climodels(f, c):
     if c == "codex":
         own = _slugs(readjson(os.path.join(f.o.get("codexhome") or os.path.join(f.home, ".codex"), "models_cache.json")))
         if own is None:
-            t = _run(["codex", "debug", "models"], 20)
+            t = _run(f, ["codex", "debug", "models"], 20)
             try:
                 own = _slugs(loads(t)) if t else None
             except ValueError:
@@ -112,10 +113,10 @@ def climodels(f, c):
             return None, False
         return unique_order((own or []) + (px or [])), px is not None
     if c == "opencode":
-        t = _run(["opencode", "models"], 20) or ""
+        t = _run(f, ["opencode", "models"], 20) or ""
         out = [x for x in t.split("\n") if re.fullmatch(r"[^/\s]+/\S+", x)]
     elif c == "antigravity":
-        t = _run([f.clibin.get(c, "agy"), "models"], 20) or ""
+        t = _run(f, [f.clibin.get(c, "agy"), "models"], 20) or ""
         out = [m[1] for m in (re.match(r"([A-Za-z0-9][A-Za-z0-9._:-]*)(\s|$)", x) for x in t.split("\n")) if m]
     else:
         return None, False

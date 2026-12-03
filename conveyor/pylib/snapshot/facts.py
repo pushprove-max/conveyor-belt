@@ -31,12 +31,16 @@ The keys, each <key>=<value>, as the shell has them:
                               empty: no presets (null); presets0 given: each of the others needed
   snaphook                    CONVEYOR_SNAP_HOOK, the program the build's pause points run (procs.snaphook()), empty
                               for none: a fact, as the daemon's build has not the caller's environment
-  quiet                       SNAPQUIET (snapkeep, commands/snapshot.sh): 1 when the caller's stderr is /dev/null, so
+  path                        PATH of the caller, where the CLIs of CLINAMES are looked for and run (hostcli.py,
+                              presetlist()): a fact, as the daemon's build has not the caller's environment; left out,
+                              the build's own PATH
+  quiet                      SNAPQUIET (snapkeep, commands/snapshot.sh): 1 when the caller's stderr is /dev/null, so
                               records.qsay() marks no note said, as the build's own stderr (a pipe to KEPT.err) cannot
                               tell; empty for no"""
 import json
 import os
 import re
+import shutil
 import time
 
 from .jqv import JqError, enc, isnum, loads, rx
@@ -47,7 +51,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "quiet")
+        "suitetag", "snaphook", "path", "quiet")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
@@ -130,6 +134,8 @@ class Facts:
         self.home = o.get("home") or os.environ.get("HOME", "")
         self.github = o.get("github", "")
         self.now = o.get("now", "")
+        # The caller's PATH (the fact path), else the build's own: where a CLI is looked for and run (which()).
+        self.binpath = o["path"] if "path" in o else os.environ.get("PATH", os.defpath)
         self.code = CODE
         self.pack = os.path.join(self.main, ".conveyor", "project.json")
         self.schemafile = os.path.join(CODE, "schema", "pack.schema.json")
@@ -140,6 +146,10 @@ class Facts:
 
     def path(self, name):
         return os.path.join(self.st, FILES[name])
+
+    def which(self, cmd):
+        """The program cmd as the caller's PATH (binpath) finds it, None when it is not there."""
+        return shutil.which(cmd, path=self.binpath)
 
     @property
     def state(self):
