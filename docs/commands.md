@@ -656,6 +656,7 @@ GitHub and releases:
   Add `--machine local` at the end to run that one suite on this machine, whatever `control suite-machine` chose.
 - `control suite-mode serial` or `control suite-mode parallel` sets how the release suite runs its test files when a
   run names no mode. The default is `serial`. A `--serial` or `--parallel` flag on one run wins for that run.
+  `full-test` runs its suite in this mode too.
 - `control suite-machine local` runs the release suite on this machine, the default.
   `control suite-machine ssh <user@host> [--dir <folder>]` runs it on a Linux box over ssh.
   `control suite-machine devbox [--size <size>]` runs it on a Namespace Devbox that each run leases and gives back

@@ -324,6 +324,8 @@ toggle.
 
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.
+A full test run (`conveyor.sh full-test`, or Run full test suite on the Board) uses the mode set by `control suite-mode`
+and the number set by Test files at once.
 `.conveyor/test-full.sh` runs one file at a time in a serial run. In a parallel run, the script runs several files at once on the machine's test slots, never more
 files than the pool has slots (`testSlots` in [the host file](#the-host-file)). In both runs, the engine's case files under
 `conveyor/tests/` run together as one of these files: their cases run at the same time on the test slots. In a serial
