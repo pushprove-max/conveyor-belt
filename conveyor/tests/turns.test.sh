@@ -99,10 +99,13 @@ t_turnstats() {
 # pick (a new card, order or issue waits); or the skip goes on for 300 seconds with no full pick, or a full pick comes
 # before that (a limit of another length). run() is called directly as a `serve`, its pick counted, with one open issue
 # whose readAt (CONVEYOR_NOW) is new at each turn, as each read gives it (a fresh readAt alone made every turn pick);
-# each turn's end (runends()) makes the change the next turn must see, and the ninth ends the loop.
+# each turn's end (runends()) makes the change the next turn must see, and the ninth ends the loop. The clock
+# (EPOCHSECONDS) is fixed, so turn 8 checks a kept line exactly 299 s old and turn 9 one exactly 300 s old: a limit
+# of 299 s (a pick at turn 8) or of 301 s (no pick at turn 9) fails, and a second that ends mid-case changes no age.
 t_pickidle() {
   setup '[{"number": 8, "title": "held", "labels": [], "body": ""}]'
   fx_in '
+    e=$EPOCHSECONDS; unset EPOCHSECONDS; EPOCHSECONDS=$e
     turnside() { :; }; turnwait() { :; }; idlemerge() { :; }
     TURNS=0 NOW0=$((EPOCHSECONDS + 10)); export CONVEYOR_NOW=$NOW0
     turnpicks() { echo "pick $((TURNS + 1))"; TURNEND=empty; return 1; }
@@ -113,8 +116,8 @@ t_pickidle() {
         4) touch "$CONTROL" ;;
         5) mkdir -p "${TACARDS%/*}" && touch "$TACARDS" ;;
         6) echo "[{\"number\": 9, \"title\": \"t\", \"labels\": [], \"body\": \"\"}]" > "$STUB/issues.json" ;;
-        7) read -r t h < "$PICKINPUTS" && echo "$((t - 290)) $h" > "$PICKINPUTS" ;;
-        8) read -r t h < "$PICKINPUTS" && echo "$((t - 10)) $h" > "$PICKINPUTS" ;;
+        7) read -r t h < "$PICKINPUTS" && echo "$((EPOCHSECONDS - 299)) $h" > "$PICKINPUTS" ;;
+        8) read -r t h < "$PICKINPUTS" && echo "$((EPOCHSECONDS - 300)) $h" > "$PICKINPUTS" ;;
       esac
       [ "$TURNS" -ge 9 ]
     }
@@ -124,7 +127,7 @@ t_pickidle() {
   case $p in
     '1 3 5 6 7 9') ;;
     '1 2'*) fail "the second empty turn, with the same issue read again (a new readAt) and no record changed, picked again (picks in turns: $p): $(cat "$T/$CASE/run.out")" ;;
-    *) fail "picks in turns '$p', not '1 3 5 6 7 9': turn 3 follows a card record change, 5 a control record change, 6 a change to the record of the cards with no GitHub issue, 7 a new GitHub answer, 8 has a kept line 290 s old (no pick) and 9 one 300 s old: $(cat "$T/$CASE/run.out")" ;;
+    *) fail "picks in turns '$p', not '1 3 5 6 7 9': turn 3 follows a card record change, 5 a control record change, 6 a change to the record of the cards with no GitHub issue, 7 a new GitHub answer, 8 has a kept line 299 s old (no pick) and 9 one 300 s old: $(cat "$T/$CASE/run.out")" ;;
   esac
 }
 
