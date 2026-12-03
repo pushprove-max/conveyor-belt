@@ -19,7 +19,8 @@ The keys, each a value the caller has (the daemon has not the caller's environme
                                                        dropped by; both needed
   clock, releaseby, unlabeled                          CONVEYOR_NOW, CONVEYOR_RELEASEBY and CONVEYOR_UNLABELED
   holdby                                               for hold: split when a split holds its umbrella
-                                                       (CONVEYOR_HOLDBY=split), which keeps its released entry
+                                                       (CONVEYOR_HOLDBY=split), ask for a card's question
+                                                       (CONVEYOR_HOLDBY=ask); either keeps its released entry
   sums                                                 for the owner's release and now (no releaseby): relsums()'s
                                                        JSON object
   open                                                 for now: the open issues' numbers and the card ids of now
@@ -86,7 +87,7 @@ def value(k, v):
     if k == "member":
         return v if v == "1" else None
     if k == "holdby":
-        return v if v == "split" else None
+        return v if v in ("split", "ask") else None
     if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes"):
         try:
             x = json.loads(v)

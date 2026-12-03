@@ -399,7 +399,7 @@ t_cutbare() {
   [ ! -e "$STUB/full-at" ] || fail "the suite ran for a release refused before it"
   git -C "$R" config core.bare false && printf 'git rev-parse HEAD > "$STUB/full-at"\n%s\n' 'git -C "$R" config core.bare true' > "$STUB/full-cmd" \
     || fail "the fixture could not be made"
-  cutrefused 1.1.0 'the checkout moved or changed while the suite ran, or its status could not be read'
+  cutrefused 1.1.0 'the checkout moved or changed while the suite ran .*, or its status could not be read'
   [ "$(cat "$STUB/full-at" 2>/dev/null)" = "$O" ] || fail "the suite did not run on the commit to release, so the check after it was not reached"
 }
 # The suite, the last check. Bugs: a release cut on a failing suite, or with the suite run on another commit than the one

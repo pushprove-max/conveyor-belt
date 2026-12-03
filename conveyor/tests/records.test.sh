@@ -400,6 +400,10 @@ t_rulelater() {
 # its own time. #8 (held by your hold alone, then released) gets no entry for a Held it left. This runs the snapshot
 # because it is the snapshot that says which issues are held by your hold alone.
 t_releasesnap() {
+  # The snapshot is built here, as the engine builds it, never by the test slot's state daemon (tests/zygcall.sh): the
+  # daemon runs the progress command below with its own environment (no CONVEYOR_MAIN, no stub gh), so its release
+  # acted on the engine checkout's own control record and this case's #8 and #9 stayed held.
+  export CONVEYOR_STDB_DIRECT=1
   setup "[$(issue 5 2026-03-01 P2)]"
   loop control start held >/dev/null 2>&1 || fail "start held was refused"
   jq -c ". + [$(issue 8 2026-03-02 P2), $(issue 9 2026-03-02 P3)]" "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"

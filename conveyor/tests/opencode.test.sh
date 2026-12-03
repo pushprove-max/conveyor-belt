@@ -79,7 +79,8 @@ t_opencodestop() {
 # command they rewrite (an unbounded search) runs as written; a command they allow is refused; a tool with no Claude
 # guard (a subagent) is let through; apply_patch, the file tool GPT models get, is refused outright, or a file of it
 # goes unscreened. The stub loads the plugin as OpenCode does, from the config file the engine
-# wrote, and calls its tool.execute.before hook. The session changes nothing, so its card ends after the build: the
+# wrote, and calls its tool.execute.before hook. The session changes nothing and ends with a reply (with none, the
+# engine resumes it once, lib/session.sh), so its card ends after the build: the
 # hook's answers are all the case reads, and a landing would add its time and prove no more. The case runs the loop
 # because t_opencodeguardrules calls guard.sh directly with settings it writes itself: only a run shows the plugin as
 # the engine wires it for a session (the config file, its settings and the session's environment) screens the calls.
@@ -100,6 +101,7 @@ for (const [tool, args] of calls) {
   try { await h["tool.execute.before"]({ tool, sessionID: "s1", callID: "c1" }, out); console.log("allowed " + tool + ": " + (out.args.command ?? out.args.patchText.split("\n")[1])) }
   catch (e) { console.log("refused " + tool + ": " + e.message.split("\n")[0]) }
 }' "$p" > "$STUB/oc-guard" 2>&1
+echo '{"type":"text","timestamp":1,"sessionID":"s1","part":{"type":"text","text":"Done."}}'
 echo '{"type":"step_finish","timestamp":1,"sessionID":"s1","part":{"type":"step-finish","cost":0.01,"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}}'
 EOF
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
@@ -153,6 +155,7 @@ for (const [tool, input] of calls) {
   try { await hooks["execute.before"](call); console.log("allowed " + tool + ": " + (call.input.command ?? call.input.path ?? call.input.patchText.split("\n")[1])) }
   catch (x) { console.log("refused " + tool + ": " + x.message.split("\n")[0]) }
 }' "$p" > "$STUB/oc-guard" 2>&1
+echo '{"type":"text","timestamp":1,"sessionID":"s1","part":{"type":"text","text":"Done."}}'
 echo '{"type":"step_finish","timestamp":1,"sessionID":"s1","part":{"type":"step-finish","cost":0.01,"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}}'
 EOF
   out=$(loop run 2>&1) || fail "run exited non-zero: $out" # loop: the session as the engine wires it on 2.x, see above
@@ -370,7 +373,9 @@ t_opencodeclaude() {
   echo 'echo "${OPENCODE_CONFIG:-none} ${CONVEYOR_GUARD_SETTINGS:-none}" > "$STUB/claude-env"; echo two >> a.txt' > "$STUB/build"
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   c=$(st 'select(.step == "picked") | .card')
-  [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow --setting-sources  --strict-mcp-config --settings $T/$CASE/cards/$c.settings --output-format stream-json --verbose" ] \
+  # The tools a build may not use are the engine's list (BUILDNOTOOLS, lib/session.sh), read there: sessionenv.test.sh checks its tools.
+  nt=$(sed -n 's/^BUILDNOTOOLS=//p' "$SRC/lib/session.sh"); [ -n "$nt" ] || fail "no BUILDNOTOOLS line in lib/session.sh"
+  [ "$(cat "$STUB/sessions")" = "-p --model m --effort medium --permission-mode bypassPermissions --disallowedTools $nt --setting-sources  --strict-mcp-config --settings $T/$CASE/cards/$c.settings --output-format stream-json --verbose" ] \
     || fail "the Claude build was not launched as before: $(cat "$STUB/sessions")"
   [ "$(cat "$STUB/claude-env")" = 'none none' ] && [ ! -e "$STUB/oc-run" ] || fail "the Claude build was given OpenCode's environment, or OpenCode ran: $(cat "$STUB/claude-env")"
   [ "$(st 'select(.step == "build") | [.model, .effort, .tokens.claude, .usage] | tojson')" = '["m","medium",35,{"input":10,"write":20,"write1h":0,"read":999,"output":5}]' ] \

@@ -61,7 +61,9 @@ t_narrowfiles() {
   narrowrun 'echo y >> test/helpers.js; echo y >> lib/cartsum.js'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(cat "$STUB/got" 2>&1)" = 'one:lib/cartsum.test.js' ] \
     || fail "the card did not run its one linked test file alone (exit $(cat "$T/$CASE/rc")): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
-  [ "$(jq -c .list "$T/$CASE/cards/c7.rec")" = '{"mode":"changed","files":1,"by":"name"}' ] || fail "the test line's list: $(cat "$T/$CASE/cards/c7.rec")"
+  # The list's reason for the file is cov:<the first changed file that is no test file> (listreasons()), as no map gives it.
+  [ "$(jq -c .list "$T/$CASE/cards/c7.rec")" = '{"mode":"changed","files":1,"by":"name","reasons":{"lib/cartsum.test.js":"cov:lib/cartsum.js"}}' ] \
+    || fail "the test line's list: $(cat "$T/$CASE/cards/c7.rec")"
 }
 
 # #351 scenario 6. Bug it catches: a change linked to no test file (a source with no test found for it) ran the whole

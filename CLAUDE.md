@@ -36,10 +36,11 @@ These points cost the most when missed:
 - The engine is bash 5.1 and jq, on macOS and Linux. A reading of the host that differs by system (`date -d`,
   `stat -c`, files under /proc) goes through a helper in `conveyor/lib/portable.sh`. The Board is the Python 3
   standard library.
-- Each source file starts with the SPDX header; `spdx.test.sh` names a file without one.
+- Each source file starts with the SPDX header; the check step (`bash .conveyor/test-changed.sh --checks`) names a file the change adds
+  or changes without one.
 - A change to what a user sees changes its page in `docs/` or `README.md` in the same change. Those pages, the
-  Board's texts and the engine's reason texts follow `conveyor/rules/ste80.md`; `README-pages.test.sh` and
-  `README.test.sh` check them. On those pages the product is Conveyor, not Conveyor Belt (the plugin's name).
+  Board's texts and the engine's reason texts follow `conveyor/rules/ste80.md`; `.conveyor/checks/readme-pages.sh`
+  and `.conveyor/checks/readme.sh` check them on every card. On those pages the product is Conveyor, not Conveyor Belt (the plugin's name).
 
 ## Tests
 

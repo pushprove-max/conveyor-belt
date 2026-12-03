@@ -126,10 +126,18 @@ t_closurepyrel() {
 
 # Bug: the Foreman's wrappers (foreman/tell.sh and the rest) ran their module by its path, and it imported common by
 # its full name (from pylib.foreman import common), which the walk does not follow: the set shipped no
-# pylib/foreman/common.py nor its __init__.py, and each ported Foreman command failed at its start.
+# pylib/foreman/common.py nor its __init__.py, and each ported Foreman command failed at its start. Bug: the Foreman
+# modules reach the scripts by common.FHERE (os.path.join(common.FHERE, "note.sh") in main.py), which the walk did not
+# read as the foreman folder, so the set shipped no note.sh nor the pylib/foreman/note.py it runs. Bug: watch_conveyor.py
+# waitpoll() sources "$1/pollwait.sh" in a bash -c script given common.FHERE as $1, which the walk did not read, so
+# --unreached named foreman/pollwait.sh and the shipped watcher fell back to a fixed wait.
 t_closureforeman() {
   local o=$T/$CASE.out f
+  (cd "$SRC/.." && bash conveyor/tools/closure.sh --unreached) > "$o" || fail "closure.sh --unreached failed on this checkout: $(head -c 500 "$o")"
+  ! grep -qxF conveyor/foreman/pollwait.sh "$o" \
+    || fail "closure.sh --unreached named conveyor/foreman/pollwait.sh, which watch_conveyor.py waitpoll() sources by \$1 = common.FHERE"
   (cd "$SRC/.." && bash conveyor/tools/closure.sh) > "$o" || fail "closure.sh failed on this checkout: $(head -c 500 "$o")"
+  grep -qxF conveyor/foreman/pollwait.sh "$o" || fail "the release set misses conveyor/foreman/pollwait.sh, which watch_conveyor.py waitpoll() sources"
   for f in __init__ common tell note watch_alerts flaky_fresh watch_idle watch_limit stop overlines plugin_notes unreported; do
     grep -qxF "conveyor/pylib/foreman/$f.py" "$o" || fail "the release set misses conveyor/pylib/foreman/$f.py, which a Foreman wrapper runs or its module imports"
   done
@@ -138,7 +146,9 @@ t_closureforeman() {
 # Bug (issue 1756): the engine runs its Python modules by name (PYTHONPATH="$HERE" python3 -S -m pylib.state), which
 # names no path, so the set shipped without pylib/ and every stdb() call failed in the install. Each module a file of
 # the set runs that way is in the set with the package's __init__.py; a standard library module (py_compile) adds
-# nothing and fails nothing; a missing module or __init__.py fails, naming the file that runs it.
+# nothing and fails nothing; a missing module or __init__.py fails, naming the file that runs it. Bug: the engine parts
+# run their modules from $CODE (PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state), which the walk did not
+# read as the engine folder, so the set shipped no pylib/claim/ and no fastfit.py or nofollow.py.
 t_closuremodules() {
   local c o f
   relset
@@ -147,8 +157,16 @@ t_closuremodules() {
   done
   echo 'PYTHONPATH="$(dirname "$0")" python3 -S -m pylib.extra; PYTHONPATH="$(dirname "$0")" python3 -m py_compile x.py' >> "$c/conveyor/report.sh" \
     && echo 'pass' > "$c/conveyor/pylib/extra.py" && git -C "$c" add -A || fail "cannot add the module run"
+  # Bug: a run of a package (python3 -m pylib.testsel, from lib/testlist.sh) was read as pylib/testsel.py, which is no
+  # file, so the set failed; the package's __init__.py and __main__.py are what it runs.
+  mkdir -p "$c/conveyor/pylib/zzpkg" && echo 'PYTHONPATH="$(dirname "$0")" python3 -S -m pylib.zzpkg' >> "$c/conveyor/report.sh" \
+    && echo 'pass' > "$c/conveyor/pylib/zzpkg/__init__.py" && echo 'pass' > "$c/conveyor/pylib/zzpkg/__main__.py" \
+    && git -C "$c" add -A || fail "cannot add the package run"
   bash "$c/conveyor/tools/closure.sh" "$c" > "$o" || fail "closure.sh failed with the module in place: $(cat "$o")"
   grep -qxF conveyor/pylib/extra.py "$o" || fail "the set misses conveyor/pylib/extra.py, which report.sh runs by name"
+  for f in __init__ __main__; do
+    grep -qxF "conveyor/pylib/zzpkg/$f.py" "$o" || fail "the set misses conveyor/pylib/zzpkg/$f.py, which python3 -m pylib.zzpkg runs"
+  done
   git -C "$c" rm -q --cached conveyor/pylib/extra.py || fail "cannot untrack the module"
   closurefails 'closure: conveyor/report.sh: python3 -m pylib.extra runs conveyor/pylib/extra.py, but it is missing or untracked' \
     "a module run by name is untracked"

@@ -891,7 +891,7 @@ pushheld() { # <why, or "" when no push is held>
 # started), read from the result it wrote ($PUSHLAST, by loop, of the card tried) at once: a Push now refused later
 # writes its own result there, with its own why.
 pushended() {
-  [ -z "$pusher" ] || jobs -rp | grep -qx "$pusher" && return 0
+  [ -z "$pusher" ] || p_jobruns "$pusher" && return 0
   pusher=''
   triedwhy=$(jq -r --arg c "${tried%% *}" 'select(.by == "loop" and .card == $c and .started == false) | .why // empty' "$PUSHLAST" 2>/dev/null) || triedwhy=''
 }

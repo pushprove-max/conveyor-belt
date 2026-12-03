@@ -96,10 +96,13 @@ share_init "$tmp" > "$tmp/share.why" || { echo "test-full: $(cat "$tmp/share.why
 # process group) still names in the run's log the cases that ended in each file run in parallel that is still running
 # (casecopy, below): its own log folder is gone with $tmp. timeout sends its TERM twice (to the suite, then to its
 # process group): the first is caught and the next ignored, so a second one does not stop the copy, nor the copy's own
-# commands.
-trap 'trap "" TERM; exit 143' TERM
+# commands. Each such file's output is printed too, once it has ended: the TERM its process group gets makes a file
+# that traps it name its cases not yet passed (conveyor/foreman/waiter.test.sh report()), and that output was in a
+# file of $tmp that the stop removed unread. A file that never ends on the TERM is ended by timeout's KILL.
+stopped=''
+trap 'trap "" TERM; stopped=1; exit 143' TERM
 # u+w: a file's temp folder may hold read-only folders (an install), which rm cannot empty.
-trap 'for p in "${!job[@]}"; do [ ! -d "$LOG" ] || casecopy "$tmp/${job[$p]}.log" "$LOG"; done; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+trap 'for p in "${!job[@]}"; do [ -z "$stopped" ] || wait "$p"; cat "$tmp/${job[$p]}.out" 2>/dev/null; [ ! -d "$LOG" ] || casecopy "$tmp/${job[$p]}.log" "$LOG"; done; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 LOG=${CONVEYOR_TEST_LOG:-} # the run's test log folder; a file run in parallel names its cases in a folder of its own first (runone)
 # The run's own log in that folder, test-full.log: its `TESTRUN cases=|files=` lines and each file's `== <file>` and
 # `-- ok|FAIL <file>` lines, in the order the output prints the files (each file's output begins with its `== <file>`
@@ -189,9 +192,10 @@ runone() { # <test file> <n>
     # The size limit is the awk's alone: the file's own lines below still fit after its output is cut. The awk the
     # limit kills (SIGXFSZ) ends the file's command through its pipe. With the limit, the command's errors go through
     # the awk too (ef), as they go to the same file: else a file that printed its errors without end had no limit.
+    # The awk ignores a TERM (the run's stop) and ends with its input, so what the file prints on that TERM is kept.
     ef=2; [ -z "$OUTKB" ] || ef=1
     { [ -z "$ct" ] || export CONVEYOR_TEST_TIMES=$ct; share_run "test-full: $t" "$tmp/$2.tmp" "${c[@]}"; } < /dev/null 2>&"$ef" \
-      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; awk '!/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL) )/ { print; fflush() }'; }
+      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; trap '' TERM; awk '!/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL) )/ { print; fflush() }'; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}; e=${EPOCHREALTIME/,/.}; times >> "$tt"
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: $t printed $OUTKB KB or more, or its output could not be written, and its output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): its output is cut there, and it fails"; st=1; }
@@ -361,12 +365,16 @@ if [ ${#files[@]} -gt 0 ] && o=$(printf '%s\n' "${files[@]}" | jq -rRn --slurpfi
   mapfile -t files <<<"$o"
 fi
 # The case names <file log> (a file's own log folder) holds, copied into <run log>: each name alone, as another file's
-# copy may make the same folder of the run's log at the same time. Fails when one could not be copied.
+# copy may make the same folder of the run's log at the same time. Its case records (results/, tests/lib.sh run_case)
+# are copied too, each under the name of <file log> and its own, as two files may name a record the same: the judge
+# of a run with no test-full.log finds a failed case's file in them (fullown(), lib/fulllimit.sh), as in serial mode.
+# Fails when one could not be copied.
 casecopy() { # <file log> <run log>
   local f d st=0
-  for f in "$1"/cases/*/*; do
-    [ -f "$f" ] || continue; d=${f%/*}; d=$2/cases/${d##*/}
-    mkdir -p "$d" && cp "$f" "$d/" || { echo "test-full: $f could not be copied into the run's test log" >&2; st=1; }
+  for f in "$1"/cases/*/* "$1"/results/*; do
+    [ -f "$f" ] || continue; d=${f%/*}
+    case $d in */results) d=$2/results; mkdir -p "$d" && cp "$f" "$d/${1##*/}.${f##*/}" ;; *) d=$2/cases/${d##*/}; mkdir -p "$d" && cp "$f" "$d/" ;; esac \
+      || { echo "test-full: $f could not be copied into the run's test log" >&2; st=1; }
   done
   return $st
 }
@@ -406,7 +414,8 @@ for t in "${files[@]}"; do
   giveway; i=$((i + 1)); own=''
   case $t in conveyor/conveyor.test.sh | "$PFRT" | conveyor/tests/*.test.sh) own=1 ;; *.sh) ! grep -q '^\. .*slot_pool' "$t" || own=1 ;; esac
   [ -n "$own" ] || slot_take
-  ( [ -n "$own" ] || slot_mine
+  # The worker outlives a TERM (the run's stop, above) until its file has ended, so it prints the file's result line.
+  ( trap : TERM; [ -n "$own" ] || slot_mine
     all=$LOG; LOG=''
     [ ! -d "$all" ] || { LOG=$tmp/$i.log; mkdir "$LOG" && export CONVEYOR_TEST_LOG=$LOG; } || exit 1
     if [ "$t" = "$PFRT" ]; then runpfr "$i"; else runone "$t" "$i"; fi; st=$?

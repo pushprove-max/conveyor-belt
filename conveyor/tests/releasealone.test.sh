@@ -116,7 +116,7 @@ t_relalonemixed() {
 t_relalonepass() {
   local w=$T/$CASE/wt got
   mkdir -p "$T/$CASE"; got=$( RELRUN=$T/$CASE/run.json; echo '{"rerun":null}' > "$RELRUN"
-    eval "$(sed -n '/^fulljudge() {/,/^}/p' "$SRC/lib/fulltest.sh")"; eval "$(sed -n 's/^relrec() {/relrec0() {/p' "$SRC/commands/release-prep.sh")"
+    eval "$(sed -n '/^fulljudge() {/,/^}/p' "$SRC/lib/fulltest.sh")"; . "$SRC/lib/fullside.sh"; eval "$(sed -n 's/^relrec() {/relrec0() {/p' "$SRC/commands/release-prep.sh")"
     relrec() { relrec0 "$@"; echo "$(jq -c '.rerun.round' "$RELRUN") $(cat "$w.test" 2>/dev/null)/$(cat "$w.testlog/l" 2>/dev/null)" >> "$T/$CASE/seen"; }
     fullalone() { local p; p=p$(jq '.rerun.round' "$RELRUN"); mkdir -p "$1.testlog"; echo "$p" > "$1.testlog/l"; echo "$p" > "$1.test"; echo passed; }
     flaky() { :; }; fullquiet() { :; }
@@ -133,7 +133,7 @@ quietjudge() {
   local d=$T/$CASE
   mkdir -p "$d"; (
     unset CONVEYOR_LOAD_FACTOR
-    eval "$(sed -n '/^fulljudge() {/,/^}/p; /^fullquiet() {/,/^}/p' "$SRC/lib/fulltest.sh")"
+    eval "$(sed -n '/^fulljudge() {/,/^}/p; /^fullquiet() {/,/^}/p' "$SRC/lib/fulltest.sh")"; . "$SRC/lib/fullside.sh"
     relrec() { :; }
     fullload() { echo x >> "$d/reads"; if [ "$(wc -l < "$d/reads")" -le 2 ]; then echo '20.67 16'; else echo '3.00 16'; fi; }
     fullalone() { if [ "$(wc -l < "$d/reads" 2>/dev/null || echo 0)" -le 2 ]; then echo timeout; else echo "$1"; fi; }
@@ -277,9 +277,9 @@ t_relalonelogs() {
 }
 # Bug (R91): the snapshot read the record's rerun, then the worktree's logs, in two reads: a pass that ended between
 # them (fulljudge() clears or moves on the rerun and starts the next pass's logs) was shown with the next pass's
-# counts. Here the record says pass 1, and an exported find function moves it to pass 2 as the snapshot reads the logs
-# (find is what suiteprog() and logmoved() first run on them): pass 1 is shown with no done, failed, files or at. A
-# function, not a find on PATH: on macOS p_path puts Homebrew's find ahead of any folder the test puts first on PATH.
+# counts. Here the record says pass 1, and the snapshot's own release() (pylib/snapshot/release.py), called in this
+# process, has its suiteprog() wrapped so the record moves to pass 2 as the logs are read: pass 1 is shown with no
+# done, failed, files or at. A direct call, not `loop snapshot`: only in-process can the move land between the two reads.
 t_relalonerace() {
   local k=$T/$CASE/cards/release h rr
   setup '[]'
@@ -287,12 +287,29 @@ t_relalonerace() {
     && jq -cn --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2020-01-01T00:00:00Z", ended: null,
       state: "running", sha: $s, counts: {state: "running", failed: 0, cases: ["x"]}, rerun: {round: 1, case: "x", since: "2020-01-01T00:00:00Z", judged: 0, total: 1}}' > "$k/run.json" \
     && exec {h}>>"$k/lock" && flock -n "$h" || fail "the fixture could not be made"
-  rr=$( RACEK=$k; export RACEK
-    find() { [[ $* != *release/wt.testlog* ]] || [ -e "$RACEK/moved" ] || { : > "$RACEK/moved"; jq -c '.rerun.round = 2' "$RACEK/run.json" > "$RACEK/run.new" && mv "$RACEK/run.new" "$RACEK/run.json"; }
-      command find "$@"; }
-    export -f find; loop snapshot --fresh | jq -c '.suites[] | select(.kind == "release") | .rerun' )
+  rr=$(PYTHONPATH=$SRC python3 -S -c 'import json, os, sys
+from pylib.snapshot import release
+from pylib.snapshot.jqv import enc
+class F:
+    main, cards, o = sys.argv[1], sys.argv[2], {}
+    def get(self, k):
+        with open(self.main + "/.conveyor/project.json", encoding="utf-8") as fh:
+            return json.load(fh).get(k)
+prog, rd = release.suiteprog, os.path.join(sys.argv[2], "release")
+def moving(wt):
+    if not os.path.exists(rd + "/moved"):
+        open(rd + "/moved", "w").close()
+        with open(rd + "/run.json", encoding="utf-8") as fh:
+            r = json.load(fh)
+        r["rerun"]["round"] = 2
+        with open(rd + "/run.new", "w", encoding="utf-8") as fh:
+            json.dump(r, fh)
+        os.replace(rd + "/run.new", rd + "/run.json")
+    return prog(wt)
+release.suiteprog = moving
+print(enc(release.release(F())))' "$R" "$T/$CASE/cards" | jq -c '.rerun')
   exec {h}>&-
-  [ -e "$k/moved" ] || fail "the exported find did not run on the logs, so the case proves nothing"
+  [ -e "$k/moved" ] || fail "the wrapped suiteprog() did not run on the logs, so the case proves nothing"
   [ "$rr" = '{"round":1,"case":"x","since":"2020-01-01T00:00:00Z","judged":0,"total":1}' ] \
     || fail "the snapshot showed pass 1 with progress read after the record moved to pass 2: rerun is $rr"
 }

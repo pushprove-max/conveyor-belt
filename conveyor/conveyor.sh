@@ -95,6 +95,10 @@ if { [ -n "$OWN" ] || [ -z "$RAN" ]; } && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z
   unset ol ol_c ol_e ol_p ol_t ol_h ol_r ol_i
 fi
 unset CONVEYOR_RERAN
+# ASKRESUME and ASKSEAT are askowner()'s alone (lib/decision.sh), for the one session its answer resumes: one this
+# process was started with is another card's, and session1() (lib/session.sh) would resume that card's session in
+# each build of this one (#2728: a retried card's build resumed a session it did not have and stopped).
+unset ASKRESUME ASKSEAT
 . "$HERE/lib/records.sh" || exit 1
 # The command table, one line a command: `cmd <command> <its script under commands/> <its part of the usage message>`
 # (- for a command the message leaves out). The line of the command given runs its script, in this shell, with this

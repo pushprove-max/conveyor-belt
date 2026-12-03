@@ -32,7 +32,7 @@
   `conveyor/rules/ste80.md` (the pinned STE80 Humanizer, both passes, no AI tells), in place of the ASD-STE100 rules.
   Keep the form a line must have, and the names of files, commands and settings. The pages say what a user can see or
   do: no account of how a file is made, how this repository's own tests work, or history. A setting is named as a
-  setting, with where it is set, never as a fixed number. `README-pages.test.sh` checks the tells it can read.
+  setting, with where it is set, never as a fixed number. `.conveyor/checks/readme-pages.sh` checks the tells it can read.
 - No browser tests, by the owner's order of 2026-11-14: no test starts a real or headless browser (Chromium, Chrome,
   playwright, puppeteer), and no Done-when asks for one. The Board's layout is not tested; its tests use jsdom.
   `.conveyor/no-browser-tests.sh` fails any test run that adds one.

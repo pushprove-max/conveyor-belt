@@ -366,11 +366,11 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
-    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev" "${f%.md}.title"; continue; }
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev" "${f%.md}.revtext" "${f%.md}.title"; continue; }
     wassplit "$n"; case $? in 0) continue ;; 1) ;; *) echo "conveyor: the records of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
     r=$(stdb ask issue cards "$n") || return 1
     jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
-    case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" "${f%.md}.title" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
+    case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" "${f%.md}.revtext" "${f%.md}.title" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
   done
 }
 # The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
@@ -378,15 +378,20 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
 # release), the entry gets the sum of the body it wrote, and RELBODIES that body and its place (relrevnew(), lib/relfix.sh;
 # none when it cannot be read, which the next pick reads again: relrevs()); else the pick holds the issue again for that edit (edited()).
 # Any other entry (none, the owner's own issue's time, the sum of another text) is left as it is. Under the records' lock; a file that is not {was, now} with two strings is refused.
-relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
+# Also for the owner's decision added to the body (carddecideissue(), lib/testcardact.sh), which reads the place before
+# the lock and gives its file (relrevnew()'s; none when it did not read), so no read of GitHub runs under the lock; when
+# the author changed the body after the release, its {was, now} are the kept text and that text with the decision, and
+# its place file is the kept place, with [the text at that place] (relrevput(), lib/relfix.sh), so relyes() still
+# counts the owner's lines from there.
+relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote> [the place's file, read before] [the text at that place]
   local c new s w f=$RELBODIES/$1
   jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
     || { echo "conveyor: #$1: $2 is not the bodies the Depends on line was written over" >&2; return 1; }
   c=$(ctl) && w=$(jq -j .was "$2" | p_sha256) && s=$(jq -j .now "$2" | p_sha256) && [ -n "$w" ] && [ -n "$s" ] || return 1
   jq -e --arg k "$1" --arg w "$w" '.released[$k] | objects | .sum == $w and .changed == null' <<<"$c" >/dev/null || return 0
-  { mkdir -p "$RELBODIES" && jq -j .now "$2" > "$f.md.new" && relrevnew "$1" "$f.md.new" \
+  { mkdir -p "$RELBODIES" && jq -j .now "$2" > "$f.md.new" && { [ -n "${3:-}" ] || relrevnew "$1" "$f.md.new"; } \
     && new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new"; } || { rm -f "$f.md.new" "$f.rev.new"; return 1; }
-  mv -f "$f.md.new" "$f.md" && relrevput "$1" # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
+  mv -f "$f.md.new" "$f.md" && relrevput "$1" "${3:-}" ${4:+"$4"} # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
 }
 # The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the
@@ -522,16 +527,17 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # lane starts is passed over, and the line names the issue's kind and its lane (LANEOF); in the slot beyond the cap, why (BEYOND: control now).
   # The commit checks each of the plan's issues against what it reads under the lock (planissue(), lib/pickplan.sh):
   # one picked, held, shut or changed since is passed over; once 3 candidates failed, it picks nothing and the pick
-  # plans again. The queue it reads (pickq()) has no issue the turn took on the plan, so neither has `control order`.
+  # plans again. The fields are read before that check, so an issue whose fields do not read as JSON is skipped as
+  # above and is not counted as one of those 3. The queue it reads (pickq()) has no issue the turn took on the plan, so neither has `control order`.
   n=''
   while read -r m; do
     [ -n "$m" ] || continue
     [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]] || continue
-    if [ "${PICKPASS:-}" = commit ]; then planissue "${m% *}" "$c" "$issues"; k=$?; [ "$k" = 0 ] || { [ "$k" = 1 ] || { echo again; return 0; }; u=$(grep -vxF -- "$m" <<<"$u") || u=''; continue; }; fi # one passed over is no ready issue for pickempty() either
     f=$(jq -c --argjson n "${m% *}" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" "$DEPS$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
       | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu), dependsOn: ('"$DEPSON"' | unique)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$issues" 2>/dev/null) \
-      && { n=$m; break; }
-    echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2
+      || { echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2; continue; }
+    if [ "${PICKPASS:-}" = commit ]; then planissue "${m% *}" "$c" "$issues"; k=$?; [ "$k" = 0 ] || { [ "$k" = 1 ] || { echo again; return 0; }; u=$(grep -vxF -- "$m" <<<"$u") || u=''; continue; }; fi # one passed over is no ready issue for pickempty() either
+    n=$m; break
   done <<<"$u"
   # The machine's yes (room()): a card it holds back waits, and the loop asks again at its next turn.
   ! ghmissed || { echo again; return 0; }; [ -z "$n" ] || room "${n% *}" >/dev/null || { echo wait; return 0; } # a pick's commit that lacked a GitHub read (lib/pickplan.sh) picks nothing

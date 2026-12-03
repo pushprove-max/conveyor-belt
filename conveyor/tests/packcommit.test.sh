@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/adopt.sh"
 
 # Main ($R) with its pack not committed (no longer ignored), a.txt changed and b.txt staged: the owner's other work,
 # which a commit of the pack must leave as it is; the push rule off, the default (setup's seed turns it on). HEAD0 is
@@ -141,7 +142,6 @@ pcslowpush() {
   set -m; ( cd "$R" && exec 9>>"$ST/cards.jsonl.run" && flock 9 && { sleep 600 & wait; } ) & E=$!; set +m # sleep: the card's process under the stand-in, killed by the case
   jq -cn --argjson p "$E" --arg t "$(p_started "$E")" '{pid: $p, started: $t}' > "$ST/loop.json" || fail "loop.json was not written"
 }
-pcended() { local s; s=$(ps -o stat= -p "$1" 2>/dev/null); [ -z "$s" ] || [[ $s == *Z* ]]; } # <pid>: ended (a zombie not yet reaped is ended too)
 # <rc> <output> of a pack-commit yes under pcslowpush: it exited 0 before the hook's work ended, named the push's log,
 # and the push then went through the hook, which left no process running.
 pcpushed() {
@@ -155,7 +155,7 @@ pcpushed() {
   read -r s up < "$STUB/hook.push" || fail "the pre-push hook did not write its session: $2"
   [ -n "$s" ] && [ "$s" != "$(python3 -c "$PCSID" $$)" ] || fail "the push ran in the caller's session ($s), so the caller's end can take it with it: $2"
   [[ " $up " != *' timeout '* ]] || fail "the push ran under a time limit (above it: $up), so a slow pre-push hook has its push stopped: $2"
-  for p in $(cat "$STUB/hook.pids"); do pcended "$p" || { kill "$p" 2>/dev/null; fail "a process of the pre-push hook ($p) ran on after the push"; }; done
+  for p in $(cat "$STUB/hook.pids"); do pidended "$p" || { kill "$p" 2>/dev/null; fail "a process of the pre-push hook ($p) ran on after the push"; }; done
 }
 
 # Bug: the push rule on, the pack's commit stays on this machine.

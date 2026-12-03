@@ -13,13 +13,19 @@ coderepo() {
     && git -C "$D" remote set-url origin "$D.git" && A=$(git -C "$D" rev-parse HEAD~1) && B=$(git -C "$D" rev-parse HEAD) \
     || fail "the code repo was not made"
 }
+# capbound <control.sh> <n>: the record check in <control.sh> takes a cap of 1 to <n>, in place of 1 to 100. Only the
+# cap's bound changes: other fields have the same bound (mutmin, whose default is 70), and one cut below its value makes
+# that code refuse every record. Fails when the cap's bound is not found, or another bound would change with it.
+capbound() {
+  local re='\.cap | type == "number" and \. >= 1 and \. <= '
+  [ "$(grep -o "$re"'100 and' "$1" | wc -l)" = 1 ] && sed -i "s/\\($re\\)100 and/\\1$2 and/" "$1" && grep -q "$re$2 and" "$1"
+}
 codemake() { # <folder>: the code repo coderepo copies, in <folder>/code, its origin in <folder>/code.git
   local D=$1/code
   mkdir -p "$1" && git init -q --bare -b main "$D.git" && git clone -q "$D.git" "$D" 2>/dev/null || return 1
   # The engine without its tests (half its files): no case runs them, and every case copies, clones and hashes the rest.
   ln -s "$SRC/../.claude" "$D/.claude"; copy_engine "$D/conveyor"
-  sed -i 's/\. >= 1 and \. <= 100 and \. == floor/. >= 1 and . <= 8 and . == floor/' "$D/conveyor/lib/control.sh"
-  grep -q '<= 8 and . == floor' "$D/conveyor/lib/control.sh" || { echo "the old code's cap bound was not set" >&2; return 1; }
+  capbound "$D/conveyor/lib/control.sh" 8 || { echo "the old code's cap bound was not set" >&2; return 1; }
   git -C "$D" add -A && git -C "$D" commit -qm A && cp "$SRC/lib/control.sh" "$D/conveyor/lib/" && git -C "$D" commit -qam B \
     && git -C "$D" push -q origin main || { echo "the code repo's commits were not made" >&2; return 1; }
 }

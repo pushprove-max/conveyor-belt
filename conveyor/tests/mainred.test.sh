@@ -201,9 +201,12 @@ t_mainredholdsec() {
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { :; }; verdicts() { echo "{\"verdicts\":[]}"; }; testroute() { echo machine; }
     record() { :; }; failline() { :; }; testrulespass() { :; }; repairlane() { REPAIRED=no; return 1; }; locked() { :; }; began() { :; }
     unmate() { :; }; redbrief() { :; }; settle() { return 1; }; holdwait() { SECONDS=$((SECONDS + 60)); }
-    cardfailed || :; echo "mainsec $mainsec"'
-  # 60 s, or 61 when the clock's second turns as it is read.
-  grep -qxE 'mainsec (60|61)' "$T/$CASE/run.out" || fail "cardfailed of a card whose failed case is the machine's did not add its 60 s wait for the machine hold to mainsec: $(tr '\n' '|' < "$T/$CASE/run.out")"
+    began() { SECONDS=$((SECONDS + 2)); }
+    unset SECONDS; SECONDS=0; cardfailed || :; echo "mainsec $mainsec span $SECONDS"'
+  # SECONDS is unset first, so it is an ordinary variable that only the stubs move: real time on a loaded machine
+  # adds nothing, and mainsec must be exactly the 60 s hold. Bug it catches too: began(), the last of cardfailed()'s
+  # own work before the hold, moves the clock 2 s, so mainsec 62 (span 62) means work outside the hold was counted.
+  grep -qx 'mainsec 60 span 62' "$T/$CASE/run.out" || fail "cardfailed of a card whose failed case is the machine's did not add exactly its 60 s wait for the machine hold, and no other time, to mainsec: $(tr '\n' '|' < "$T/$CASE/run.out")"
 }
 
 # Issue 598. Bug it catches: a landing broke a test its card did not run, and nothing linked the test to the files it

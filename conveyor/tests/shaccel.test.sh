@@ -48,10 +48,42 @@ builtin" ] || fail "sourced with BASH_ENV=$d/prev.sh and gcc, load.sh did not lo
   # Loaded again with the build in the cache: no compile (the gcc that fails is first on PATH), the same file.
   out=$(shaccel_env PATH=$d/fail:$PATH XDG_CACHE_HOME=$d/c bash -c '. "$1"; echo "rc=$? t=$(type -t stdb_rpc) so=$CONVEYOR_SH_ACCEL_SO"' _ "$L" 2>&1)
   [ "$out" = "rc=0 t=builtin so=$so" ] || fail "sourced with $so in the cache and a gcc that fails, load.sh did not load the cached build: $out"
+  # Bug caught: a second copy of load.sh (a card's <worktree>.code copy, sourced --cached-only by its guard-dispatch.sh
+  # where the checkout's copy is BASH_ENV) kept the first copy as the file to run after, so each child bash ran the two
+  # copies one after the other with no end and crashed (exit 139): every guard hook of the card refused its call. The
+  # child runs the copy and then prev.sh, the file the first copy kept; prev.sh also runs as this shell starts and
+  # again when the copy is sourced here, as it does when one copy is sourced.
+  mkdir -p "$d/copy" && cp "$L" "$d/copy/load.sh" || fail "the fixture could not be made"
+  out=$(shaccel_env BASH_ENV=$d/prev.sh XDG_CACHE_HOME=$d/c bash -c '. "$1"; . "$2" --cached-only; bash -c "echo \"child \$(type -t stdb_rpc) env=\$BASH_ENV\""; echo "rc=$?"' _ "$L" "$d/copy/load.sh" 2>&1)
+  [ "$out" = "prev
+prev
+prev
+child builtin env=$d/copy/load.sh
+rc=0" ] || fail "with BASH_ENV=$d/prev.sh, load.sh and then its copy $d/copy/load.sh --cached-only sourced: a child bash did not run the copy and prev.sh once each: $out"
   # A child of another bash: the build CONVEYOR_SH_ACCEL_SO names is that bash's, so this one loads its own.
   mkdir -p "$d/other" && cp "$so" "$d/other/builtins-$HOSTTYPE-bash3.2-0000000000000000.so" || fail "the fixture could not be made"
   out=$(shaccel_env CONVEYOR_SH_ACCEL_SO=$d/other/builtins-$HOSTTYPE-bash3.2-0000000000000000.so XDG_CACHE_HOME=$d/c bash -c '. "$1"; echo "rc=$? so=$CONVEYOR_SH_ACCEL_SO"' _ "$L" 2>&1)
   [ "$out" = "rc=0 so=$so" ] || fail "sourced with CONVEYOR_SH_ACCEL_SO naming a bash 3.2 build, load.sh did not load this bash's own build $so: $out"
+}
+
+# Bugs caught: two copies of the loader, as when a test run's BASH_ENV names this checkout's and guard-dispatch.sh runs
+# from a card's copy of the engine, source each other in each child bash until it runs out of stack (exit 139, so
+# every guarded call of an OpenCode session was refused); or the copy drops the BASH_ENV file the first one kept.
+t_shaccelchain() {
+  shaccel_host || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh C out
+  C=$d/code/conveyor/tools/sh-accel/load.sh
+  mkdir -p "${C%/*}" && cp "$L" "$C" && printf 'echo prev\n' > "$d/prev.sh" || fail "the fixture could not be made"
+  # Started with BASH_ENV=prev.sh (its first prev), the shell sources this loader, then the copy as guard-dispatch.sh
+  # does (what that prints is not read): a child runs prev.sh once and has the builtins.
+  out=$(shaccel_env BASH_ENV=$d/prev.sh XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; . "$2" --cached-only > /dev/null; bash -c "type -t stdb_rpc"; echo "rc=$?"' _ "$L" "$C" 2>&1)
+  [ "$out" = "$(printf '%s\n' prev prev builtin rc=0)" ] \
+    || fail "BASH_ENV=$d/prev.sh, load.sh then its copy $C --cached-only: a child did not run prev.sh once and load the builtins: $out"
+  # A copy that kept the other loader as the file to run after (an older load.sh, or the engine of an older card):
+  # the child loads the builtins and sources neither loader again.
+  out=$(shaccel_env XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; CONVEYOR_SH_ACCEL_NEXT=$1 BASH_ENV=$2 bash -c "type -t stdb_rpc"; echo "rc=$?"' _ "$L" "$C" 2>&1)
+  [ "$out" = "$(printf '%s\n' builtin rc=0)" ] \
+    || fail "BASH_ENV=$C with CONVEYOR_SH_ACCEL_NEXT=$L: a child did not load the builtins once: $out"
 }
 
 # Bug caught: two shells that start at once with no build in the cache both compile it (test cases side by side share
@@ -257,7 +289,8 @@ EOF
 }
 
 # The calls of t_shacceljq that the builtin gives to the jq on PATH: another flag, a flag with a bad or missing
-# argument, no filter, a filter that reads the environment, a -f file that is not a regular file. A --slurpfile,
+# argument, no filter, a filter that reads the environment, a -f file that is not a regular file. A filter that reads
+# the time zone goes there too: t_shacceljqtz checks it. A --slurpfile,
 # --rawfile or -f file from a process substitution is read only by the jq that runs the call.
 shaccel_jq_delegated() {
   cat << 'EOF'
@@ -364,6 +397,25 @@ t_shacceljqcache() {
   want=$(printf 'compile %s + 0\n' {1..128}; printf '%s\n' 'compile null' 'drop 2 + 0' 'compile 2 + 0' 'drop 3 + 0')
   [ "$(cat "$d/log")" = "$want" ] && [ "$out" = "$(printf '%s\n' {1..128} 1 null 1 2)" ] \
     || fail "jq -n '\$i + 0' for i 1 to 128, then '1 + 0', null, '1 + 0', '2 + 0': not one compile each and the least recently used dropped: log: $(tail -n 6 "$d/log"); out: $(tail -n 5 <<< "$out")"
+}
+
+# Bug caught: the jq builtin runs in the shell's own process, where glibc reads TZ once, so a local-time filter
+# (strflocaltime, localtime) run after a shell with no TZ exports one answered in this machine's zone, not the one a
+# jq process sees: `conveyor.sh pr merge --time Asia/Tokyo` gave GitHub's reset time in this machine's zone
+# (ghresetsay(), which exports TZ in a subshell so). The first call reads the machine's zone; its answer is not kept.
+t_shacceljqtz() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local out L=$SRC/tools/sh-accel/load.sh
+  # shellcheck disable=SC2016 # the child shell's script
+  out=$(shaccel_env -u TZ PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"
+    [ "$(type -t jq)" = builtin ] || exit 9
+    jq -nr "0 | strflocaltime(\"%H\")" > /dev/null
+    echo "$(export TZ=Asia/Tokyo; jq -nr "0 | strflocaltime(\"%H\")") $(export TZ=Etc/GMT+5; jq -n "0 | localtime | .[3]") $(export TZ=Etc/GMT-7; jq -n "0 | localtime | .[3]")"' _ "$L" 2>&1) \
+    || fail "the run exited $?: $out"
+  # localtime runs in two zones 12 hours apart (hours 19 and 7): a localtime that answers in this machine's zone
+  # gives one hour twice, so it fails on every host, also one in UTC-5, where one zone alone would pass.
+  [ "$out" = '09 19 7' ] \
+    || fail "with no TZ, then export TZ=Asia/Tokyo (jq -nr '0 | strflocaltime(\"%H\")'), TZ=Etc/GMT+5 and TZ=Etc/GMT-7 (jq -n '0 | localtime | .[3]') in subshells: want 09 19 7; got: $out"
 }
 
 # Bug caught: a filter that stops before the end of a named input file (first(inputs)) leaves the file open in the

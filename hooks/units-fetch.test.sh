@@ -126,7 +126,7 @@ hostfile --arg c "$M/clone" --arg b "$M/bakery" '{host: "lab", ssh: "lab", main:
 # line, after the exec of its bash): waiter reads one line from each, so no case polls for them.
 mkfifo "$T/ready"; exec 8<>"$T/ready"
 printf '%s\n' '#!/usr/bin/env bash' 'exec 7>>"$1/waiter.lock"; flock -n 7 || exit 1' \
-  ': > "$1/watchers.down"; printf "%s %s %s %s\n" "$$" "$2" "$PPID" s1 > "$1/waiter.pid"' \
+  'printf "%s %s %s %s\n" "$$" "$2" "$PPID" s1 > "$1/waiter.pid"' \
   "[ \"\${3:-}\" != hold ] || { sleep 60 & echo waiter >> $T/ready; wait; exit; }" \
   'for w in conveyor limit alerts idle; do [ "$w" = "${3:-}" ] && continue; bash "${0%/*}/watch-$w.sh" & done' \
   'printf "%s 1\n" 1 2 3 4 > "$1/watchers.pid"' "echo waiter >> $T/ready" 'wait' > "$M/v/$A/conveyor/foreman/waiter.sh"
@@ -134,7 +134,7 @@ for w in conveyor limit alerts idle; do printf '%s\n' "echo $w >> $T/ready" 'sle
 echo 's1 2026-11-15T00:00:00Z' > "$FD/session"
 # [<watcher gone> | hold]: starts the stand-in in a process group of its own, once its watchers run and it wrote
 # watchers.pid (a line for each of the four, as the real waiter does after it started them all, one of them since
-# gone), after waiter.pid and an empty watchers.down; hold: it wrote waiter.pid and starts no watcher.
+# gone), after waiter.pid and no watchers.down; hold: it wrote waiter.pid and starts no watcher.
 waiter() {
   rm -f "$FD/waiter.pid" "$FD/watchers.pid" "$FD/watchers.down"; set -m; bash "$M/v/$A/conveyor/foreman/waiter.sh" "$FD" "$A" "$@" & WP=$!; set +m
   local n=$((5 - $#)); [ "${1:-}" != hold ] || n=1
@@ -156,17 +156,23 @@ kill -- -"$WP"; wait "$WP" 2>/dev/null
 echo "2026-11-15T00:00:00Z $WP ended: the session's process 77 has ended" > "$FD/waiter.log"; touch -t 200001010000 "$FD/waiter.log"
 same 'D3: a waiter.pid whose waiter has exited is no live waiter' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t0\t%s\t\tdown: the session'"'"'s process 77 has ended' "$WP" "$A" "$A")" "$(foreman)"
-waiter idle
-# Issue 2703: watchers.pid is newer than waiter.pid here and names all four, so the watcher gone is down, not starting. Bug it
-# catches: a fetch that said starting for a watcher missing after the waiter started its watchers.
-same 'D1: a watcher that is not running after the waiter wrote watchers.pid is down' \
-  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+waiter conveyor
+# Issue 2714: watchers.pid is newer than waiter.pid here and names all four, and no watchers.down: the conveyor
+# watcher is in the waiter's pause before it starts it again (waiter.sh, a held waiter after a wake). Bug it catches:
+# /units said "watcher down: conveyor" at each such pause, every other minute while the Foreman worked.
+same 'D1: a watcher not running under a live waiter that watchers.down does not name is starting' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:starting limit:up alerts:up idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+# The waiter gave up on it (WATCHER DOWN) and named it in watchers.down. Bug it catches: a watcher that is really
+# down shown as starting for good.
+echo watch-conveyor.sh > "$FD/watchers.down"
+same 'D1: a watcher not running that watchers.down names is down' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:down limit:up alerts:up idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 # A waiter of an older engine (the project pinned to it) writes no session's process: "<pid> <commit> <session>".
 # Bug: the session was read from a fourth field only, so /units lost it for that live waiter. watchers.pid is written
 # again after, as that waiter also writes it after waiter.pid.
 echo "$WP $A s1" > "$FD/waiter.pid"; touch "$FD/watchers.pid"
 same 'the waiter.pid of an older engine still names its session' \
-  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:down limit:up alerts:up idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
 # Issue 2703: a new waiter writes waiter.pid before it starts its watchers (waiter.sh), and /units reads the Foreman
 # line at once when waiter.pid changes. Bug it catches: that read, in the gap, said "watcher down: conveyor" while
@@ -189,10 +195,18 @@ same 'D1: a watchers.pid that names fewer watchers than the waiter starts leaves
 rm -f "$FD/watchers.pid"; echo watch-conveyor.sh > "$FD/watchers.down"
 same 'D1: a watcher the waiter leaves out is down while the others start' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:down limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
-# Its three others started: watchers.pid names three, all the waiter starts, so one not running now is down.
-printf '%s 1\n' 1 2 3 > "$FD/watchers.pid"
-same 'a watchers.pid that names every watcher but the one left out marks the start done' \
-  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:down limit:down alerts:down idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+# Issue 2714: a stop takes over from this waiter: it wrote waiter.ending with this pid before its TERM, and the
+# waiter stops its watchers before it ends (none runs here), with watchers.pid naming all four. Bug it catches: each
+# watcher, and the one watchers.down names, read as down until the stop wrote its own waiter.pid.
+printf '%s 1\n' 1 2 3 4 > "$FD/watchers.pid"; echo "$WP" > "$FD/waiter.ending"
+same 'D2: waiter.ending naming the waiter of waiter.pid prints each watcher starting' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:starting limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+# A stale mark, of a waiter an earlier stop ended. Bug it catches: a mark left behind kept a watcher the waiter gave
+# up on shown as starting.
+echo "$((WP + 1))" > "$FD/waiter.ending"
+same 'a waiter.ending naming another waiter changes nothing' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:down limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+rm -f "$FD/waiter.ending"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
 # Issue 2694: the limit, alerts and idle watchers exec into their Python module, as the real ones do, so their command
 # lines name only pylib.foreman.watch_<name>. Bug it catches: /units said those three were down while they ran.
@@ -207,8 +221,8 @@ same 'watchers that run as their Python module are up' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
 waiter alerts
-same 'a watcher that runs as its Python module and is gone is down' \
-  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:down idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+same 'a watcher that runs as its Python module and is gone is not up' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:starting idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
 exec 8<&-
 # D4: no role mark and no launcher settings: no Foreman is expected, so no line (the other machines above have no

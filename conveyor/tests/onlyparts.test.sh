@@ -15,7 +15,7 @@
 t_onlydeleted() {
   setup '[]'
   printf '7 8 CLOSED\n8 9 OPEN\n' > "$STUB/subs"; issue 9 2026-01-01 | jq -c '[. + {umbrella: 8}]' > "$STUB/sub.json"
-  fx_in "ONLY='[10,7]' ONLYNAMED='[10,7]'; "'declare -A shuts=() mine=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=null
+  fx_in "ONLY='[10,7]' ONLYNAMED='[10,7]'; "'declare -A shuts=() mine=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= ctl=null
     turnask >/dev/null 2>&1; echo "$ONLY"; upnext "$(cat "$STUB/sub.json")" | jq -c "[.[].number]"
     echo 10 > "$STUB/deleted"; printf "5 8 CLOSED\n8 9 OPEN\n7 11 CLOSED\n" > "$STUB/subs"
     turnask >/dev/null 2>&1; echo "$ONLY"; upnext "$(cat "$STUB/sub.json")" | jq -c "[.[].number]"'

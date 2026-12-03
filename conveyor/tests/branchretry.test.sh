@@ -295,46 +295,72 @@ t_branchretryfreshshut() {
 # catches: with no lock in branchmark(), a copy taken between its read and its write held the card's lines without
 # the branchPatch mark. Also caught: a lock taken only after that read. A python3 stand-in runs the real read of the
 # retried file by branchmark() (the state database's `ask -o <records>.tag lines retried`). Then it starts the real
-# `conveyor.sh snapshot --fresh`, and does not let branchmark() go on to its write until the snapshot's first
-# `flock 5` has come. The flock stand-in, which the snapshot alone runs, records at that call whether the lock was
-# free (flock.got: the stand-in then also waits for the snapshot to end) or held (flock.blocked). The snapshot's own read
-# of the retried file is kept as snapretried.jsonl.
+# `conveyor.sh snapshot --fresh`, and does not let branchmark() go on to its write until the snapshot's first wait at
+# that lock has come. The snapshot takes the lock and reads the retried file in its own Python process
+# (snapcopy() of pylib/snapshot/records.py), so the stand-in runs that process through snapwrap.py: at its first take
+# of that lock, the wrapper records whether the lock was free (flock.got: the stand-in then also waits for the snapshot
+# to end) or held (flock.blocked). The snapshot's own read of the retried file under that lock is kept as
+# snapretried.jsonl.
 t_branchretryfreshsnap() {
   local out s=$T/$CASE
   brsetup keep
   out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
-  mkdir -p "$s/bin" "$s/flockbin" && touch "$s/mark.at" || fail "the stand-ins' folders could not be made"
+  mkdir -p "$s/bin" && touch "$s/mark.at" || fail "the stand-in's folder could not be made"
   # The snapshot closes fd 5 (branchmark()'s lock) and fd 9 (the records' lock): if it kept them open, they would
-  # stay held while it waits for the lock, and it would never get it.
+  # stay held while it waits for the lock, and it would never get it. The snapshot runs its build as
+  # `python3 -S -c <PYMOD> pylib.snapshot.__main__ ...` (snappy(), commands/snapshot.sh): that one runs through snapwrap.py.
   { printf '#!/usr/bin/env bash\n%s\n' "$(wait_fn)"; cat <<'EOF'
+if [ -n "${BM_INSNAP:-}" ] && [ "${4:-}" = pylib.snapshot.__main__ ]; then shift 3; exec "$BM_PY" -S "$BM_S/snapwrap.py" "$@"; fi
 "$BM_PY" "$@"; rc=$?
 if [[ " $* " == *" ask -o $BM_ST/cards.jsonl.tag lines retried "* ]] && [ "$rc" = 0 ] && rm "$BM_S/mark.at" 2>/dev/null; then
-  ( BM_INSNAP=1 PATH=$BM_S/flockbin:$PATH bash "$BM_SRC/conveyor.sh" snapshot --fresh > "$BM_S/snap.out" 2>&1; echo $? > "$BM_S/snap.rc" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
+  ( BM_INSNAP=1 bash "$BM_SRC/conveyor.sh" snapshot --fresh > "$BM_S/snap.out" 2>&1; echo $? > "$BM_S/snap.rc" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
   came() { [ -e "$BM_S/flock.got" ] || [ -e "$BM_S/flock.blocked" ]; }
   wait_poll came
   [ ! -e "$BM_S/flock.got" ] || wait_poll test -s "$BM_S/snap.rc"
-fi
-if [ -n "${BM_INSNAP:-}" ] && [ "$rc" = 0 ]; then
-  a=("$@")
-  for ((i = 0; i + 3 < ${#a[@]}; i++)); do
-    [ "${a[i]}" != -o ] || [ "${a[i + 2]}" != lines ] || [ "${a[i + 3]}" != retried ] || cp -- "${a[i + 1]}" "$BM_S/snapretried.jsonl" || rc=1
-  done
 fi
 exit "$rc"
 EOF
   } > "$s/bin/python3" || fail "the python3 stand-in could not be written"
   # Two commands, not `... && cat <<'EOF' || fail`: bash 5.2's `declare -f`, which the runner sends each case through
   # (lib.sh), prints the `||` after the here-document's end word, so the case did not load ("command not found").
-  cat > "$s/flockbin/flock" <<'EOF' || fail "the flock stand-in could not be written"
-#!/usr/bin/env bash
-if [ "$*" = 5 ] && mkdir "$BM_S/flock.first" 2>/dev/null; then
-  if "$BM_FL" -n 5; then touch "$BM_S/flock.got"; exit 0; fi
-  touch "$BM_S/flock.blocked"
-fi
-exec "$BM_FL" "$@"
+  cat > "$s/snapwrap.py" <<'EOF' || fail "the snapshot's wrapper could not be written"
+import contextlib, os, runpy, sys
+from pylib import locks
+from pylib.snapshot import records
+s, lock, real, ask, inlock = os.environ["BM_S"], os.environ["BM_ST"] + "/cards.jsonl.checked.lock", locks.held, records.ask, []
+@contextlib.contextmanager
+def held(path, shared=False, wait=True):
+    with contextlib.ExitStack() as x:
+        try:
+            if path != lock or not wait:
+                raise FileExistsError
+            os.mkdir(s + "/flock.first")
+        except FileExistsError:
+            yield x.enter_context(real(path, shared, wait))
+            return
+        try:
+            fd = x.enter_context(real(path, shared, False))
+            open(s + "/flock.got", "w").close()
+        except BlockingIOError:
+            open(s + "/flock.blocked", "w").close()
+            fd = x.enter_context(real(path, shared, True))
+        inlock.append(1)
+        try:
+            yield fd
+        finally:
+            inlock.clear()
+def asked(folder, qs):
+    out = ask(folder, qs)
+    for (q, a), r in zip(qs, out):
+        if inlock and q == "lines" and a == ["retried"]:
+            with open(s + "/snapretried.jsonl", "w", encoding="utf-8") as w:
+                w.writelines(l + "\n" for l in r)
+    return out
+locks.held, records.ask = held, asked
+runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
 EOF
-  chmod +x "$s/bin/python3" "$s/flockbin/flock" || fail "the stand-ins could not be made runnable"
-  out=$(BM_S=$s BM_ST=$ST BM_SRC=$SRC BM_PY=$(command -v python3) BM_FL=$(command -v flock) PATH=$s/bin:$PATH loop retry "$BRC" --fresh 2>&1) \
+  chmod +x "$s/bin/python3" || fail "the stand-in could not be made runnable"
+  out=$(BM_S=$s BM_ST=$ST BM_SRC=$SRC BM_PY=$(command -v python3) PATH=$s/bin:$PATH loop retry "$BRC" --fresh 2>&1) \
     || fail "retry $BRC --fresh of the land-branch card given back was refused: $out"
   [ ! -e "$s/mark.at" ] || fail "retry $BRC --fresh never read the retried file in branchmark(), so no snapshot ran there: $out"
   # A poll: the snapshot runs in a process that the python3 stand-in started in the background, and this case cannot wait on it.

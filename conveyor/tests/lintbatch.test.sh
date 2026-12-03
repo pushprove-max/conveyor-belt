@@ -31,7 +31,8 @@ lbsetup() { # <line of 7> <line of 8> <run> <shell>
     [ "$n" = 7 ] || echo '{"by":"c7-7","pid":1}' > "$CARDS/c$n-$n.batch"
   done
   fx_in 'cd "$R" || exit 9; W=$CARDS/c7-7
-    tests() { git -C "$1" diff --cached --name-only | paste -sd " " >> "$STUB/runs"; echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE=""; } # tests: a stand-in that notes the run and passes
+    tests() { git -C "$1" diff --cached --name-only | paste -sd " " >> "$STUB/runs"; echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE="" TEST_OWNSKIP=""; } # tests: a stand-in that notes the run and passes; it clears TEST_OWNSKIP as the real tests() does, as batch() reads it under set -u
+    tests() { git -C "$1" diff --cached --name-only | paste -sd " " >> "$STUB/runs"; echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE="" TEST_OWNSKIP=""; } # tests: a stand-in that notes the run and passes
     tested "$W"
     '"$4"
 }

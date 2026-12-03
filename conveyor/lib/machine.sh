@@ -45,20 +45,52 @@ MACHINE_POLL=5 MACHINE_RESTART=10
 # One started on TERM in a group of its own (setsid) by a process that then ended is in none of those groups either:
 # it is found as machineleft finds it, and killed with all under it, again until none is left. Then the loops'
 # output, which nothing writes to any more, is given a moment to be written out by its readers (MACHINE_READERS).
+# Each process it stops is told to its guard (machineguard) as it is stopped, and the guard is told "done" only once
+# the stop is over: a caller ended part way (a service manager's kill, a hook at its time limit) leaves no process
+# stopped (state T) for good, as the guard ends them. Bug: such a caller left the loops and their cards stopped until
+# the owner sent them CONT by hand.
 machinestop() {
-  local all grp i=0 p back='' left
-  all=$(for p in "$@"; do freeze "$p"; done)
+  local all grp i=0 p left k g='' gp='' f=$MACH/stop.$BASHPID
+  # The guard: a process group of its own (so a kill of the caller's group misses it), without the machine's lock
+  # (fd 8), so a next machine starts while it ends the stop. Without one, the stop goes on unguarded.
+  rm -f "$f"; if mkfifo "$f" 2>/dev/null; then
+    set -m; machineguard < "$f" 8>&- & gp=$!; set +m
+    exec {g}>"$f"; rm -f "$f"
+  fi
+  all=$(machinefreeze "$g" "$@")
   if [ -n "$all" ]; then
     grp=$(ps -o pgid= -p "$(paste -sd, - <<<"$all")" 2>/dev/null | tr -d ' ' | sort -u | grep -vx "$(ps -o pgid= -p $$ | tr -d ' ')")
-    for p in $all; do back="$p $back"; done
-    kill -TERM $all 2>/dev/null; kill -CONT $back 2>/dev/null
-    # One that has ended and is not waited for yet is still listed (Z): it is gone.
-    while ps -o stat= -p "$(paste -sd, - <<<"$all")" 2>/dev/null | grep -qv Z && [ $((i++)) -lt 30 ]; do sleep 0.1; done
-    kill -KILL $(for p in $all; do freeze "$p"; done) 2>/dev/null
+    machineends "$g" $all
     for p in $grp; do kill -KILL -- "-$p" 2>/dev/null; done
   fi
-  i=0; while left=$(machineleft); [ -n "$left" ] && [ $((i++)) -lt 20 ]; do kill -KILL $(for p in $left; do freeze "$p"; done) 2>/dev/null; done
+  i=0; while left=$(MACHINE_GUARD=$gp machineleft); [ -n "$left" ] && [ $((i++)) -lt 20 ]; do mapfile -t k < <(machinefreeze "$g" $left); kill -KILL "${k[@]}" 2>/dev/null; done
+  [ -z "$g" ] || { echo 'done' >&"$g"; exec {g}>&-; wait "$gp" 2>/dev/null; }
   i=0; while kill -0 $MACHINE_READERS 2>/dev/null && [ $((i++)) -lt 10 ]; do sleep 0.1; done
+}
+# <fd of the guard, or ""> <pid>...: freeze's of each, one a line, each also written to the guard as it is stopped. A
+# guard gone (killed) takes none, and the stop goes on.
+machinefreeze() {
+  local p k g=$1; shift
+  for p in "$@"; do freeze "$p"; done | { trap '' PIPE; while read -r k; do echo "$k"; [ -z "$g" ] || { echo "$k" >&"$g"; } 2>/dev/null; done; }
+}
+# <fd of the guard, or ""> <pid>...: each, all stopped, told TERM, then let go on, the last listed first; those still
+# there 3 s later are killed, with all they started since.
+machineends() {
+  local p k g=$1 back='' i=0; shift
+  for p in "$@"; do back="$p $back"; done
+  kill -TERM "$@" 2>/dev/null; kill -CONT $back 2>/dev/null
+  # One that has ended and is not waited for yet is still listed (Z): it is gone.
+  while [ -n "$(ps -o stat= -p "$(IFS=,; echo "$*")" 2>/dev/null | grep -v Z)" ] && [ $((i++)) -lt 30 ]; do sleep 0.1; done
+  mapfile -t k < <(machinefreeze "$g" "$@"); kill -KILL "${k[@]}" 2>/dev/null
+}
+# machinestop's guard, on its input: the pids it stops, one a line, then "done". An input that ends with no "done"
+# (its caller ended part way) has the stop ended here as machinestop ends it (machineends): no process it stopped is
+# left stopped. It ignores the signals that end the machine, so it outlives a caller ended by one.
+machineguard() {
+  local p all=()
+  trap '' TERM INT HUP QUIT USR1 USR2 ALRM PIPE
+  while read -r p; do [ "$p" != 'done' ] || return 0; [[ ! $p =~ ^[0-9]+$ ]] || all+=("$p"); done
+  [ ${#all[@]} = 0 ] || machineends '' "${all[@]}"
 }
 # What this process started that is under nothing it knows any more (its parent ended): on Linux its own children
 # (it is their subreaper: machineloop), but the readers of its loops' output; and every process that carries its mark
@@ -67,11 +99,35 @@ machinestop() {
 # that look for it would carry it themselves. One that has ended and is not waited for yet (Z) is gone. The reader of
 # its own stderr (machineerr, MACHINE_ERRPID) is never one: it ends with this process, once it has written this
 # process's last line (machineend, which waits for it) or, on the stop, which says nothing, once that stderr closes.
+# Nor is machinestop's guard (MACHINE_GUARD, its pid, set for this call): it ends once that stop is over.
 machineleft() {
   local me=$BASHPID m=$MACHINE_MARK
   unset "${m%%=*}"
   { ps -axo pid=,ppid=,stat= | awk -v p=$$ -v me="$me" -v rd="$MACHINE_READERS " '$2 == p && $1 != me && $3 !~ /^Z/ && !index(rd, " " $1 " ") { print $1 }'
-    ps axeww -o pid=,args= | awk -v m="$m" 'index($0 " ", " " m " ") { print $1 }'; } | sort -u | grep -vxF "${MACHINE_ERRPID:-}"
+    ps axeww -o pid=,args= | awk -v m="$m" 'index($0 " ", " " m " ") { print $1 }'; } | sort -u | grep -vxF -e "${MACHINE_ERRPID:-}" -e "${MACHINE_GUARD:-}"
+}
+# The run lock held while loop.json names a loop that is gone (saysloop(), lib/paths.sh): that loop was killed alone (a
+# stop of it, as after an update), and what holds its lock is its cards' processes (forks of it, so still `conveyor.sh
+# serve` or `run`), which go on with no loop over them (issue 2710). Each process that holds the run file open and
+# runs conveyor.sh run or serve is ended with all under it (freeze(), lib/run.sh: TERM, then KILL for one still there
+# 3 s later, as machinestop() above), and the lock taken on fd 8: one engine runs after it. A process that only tries
+# the lock (health) is none of them. In run() (lib/run.sh), under its start lock, with fd 8 open on the run file and
+# refused; 1 when loop.json names no gone loop, or the lock is still held 10 s later.
+runreap() {
+  local h all left p i=0
+  saysloop; [ $? = 1 ] || return 1
+  exec 8>&- # this shell's own fd on the run file, then no holder
+  h=$(p_holders "$STATE.run" | grep -vxF "$$") && [ -n "$h" ] \
+    && h=$(p_procs | awk -v h=" $(paste -sd' ' - <<<"$h") " 'index(h, " " $1 " ") && $0 ~ /conveyor\.sh (run|serve)( |$)/ { print $1 }') || h=''
+  all=$(for p in $h; do freeze "$p"; done)
+  if [ -n "$all" ]; then
+    echo "conveyor: the loop loop.json names is gone, and its cards' processes ($(paste -sd' ' - <<<"$h")) still held its run lock: they are ended, with all under them" >&2
+    kill -TERM $all 2>/dev/null; kill -CONT $all 2>/dev/null
+    # ps fails once one of them is gone, after the lines of the others: no failure here, under the engine's pipefail.
+    while left=$({ ps -o pid=,stat= -p "$(paste -sd, - <<<"$all")" 2>/dev/null || :; } | awk '$2 !~ /Z/ { print $1 }') && [ -n "$left" ] && [ $((i++)) -lt 30 ]; do sleep 0.1; done
+    [ -z "$left" ] || kill -KILL $left 2>/dev/null
+  fi
+  exec 8>>"$STATE.run" && flock -w 10 8
 }
 # Whether this process is the child subreaper of what it starts (Linux). No process can read that of itself but by
 # prctl, which bash cannot call, so it is tried: a process whose parent has ended has this process as its parent

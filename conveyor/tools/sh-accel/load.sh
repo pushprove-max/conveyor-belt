@@ -10,7 +10,9 @@
 # file's sha256, so a changed file is compiled again); every later one enables that file. It then exports BASH_ENV as
 # this file, so each bash script the shell starts loads them too, with no compile and no hash (CONVEYOR_SH_ACCEL_SO
 # names the file). A BASH_ENV that named another file is kept: this file sources it after its own load
-# (CONVEYOR_SH_ACCEL_NEXT).
+# (CONVEYOR_SH_ACCEL_NEXT). A BASH_ENV that named another copy of this file (CONVEYOR_SH_ACCEL_LOADER: a card's copy
+# of its commit, <worktree>.code, sourced where the checkout's copy is BASH_ENV) is not kept: the two would source
+# each other until bash runs out of stack. The file that copy kept stays kept.
 # On a host that is not Linux, or has no gcc, or where the compile or the load fails, it loads nothing and returns 0:
 # the scripts run as they do without it (a failed compile or load says why on stderr). Run as a program, not sourced,
 # it compiles the file and exits 0: a shell loads builtins only into itself.
@@ -64,18 +66,21 @@ shaccel_load() {
   shaccel_export "$self" "$so" ''
 }
 # shaccel_export <this file> <build> <1 for --cached-only, or empty>: each bash this shell starts loads <build> through
-# this file (BASH_ENV), the BASH_ENV file it had kept to run after.
+# this file (BASH_ENV), the BASH_ENV file it had kept to run after. A BASH_ENV that is another copy of this loader
+# (another checkout's, or the copy of the engine a card runs its hooks from) is taken over, not kept: the file that
+# copy kept (CONVEYOR_SH_ACCEL_NEXT) stays the one to run after.
 shaccel_export() {
-  [ -z "${BASH_ENV:-}" ] || [ "$BASH_ENV" = "$1" ] || export CONVEYOR_SH_ACCEL_NEXT=$BASH_ENV
+  [ -z "${BASH_ENV:-}" ] || [ "$BASH_ENV" = "$1" ] || [ "$BASH_ENV" = "${CONVEYOR_SH_ACCEL_LOADER:-}" ] || [[ $BASH_ENV == */tools/sh-accel/load.sh ]] || export CONVEYOR_SH_ACCEL_NEXT=$BASH_ENV
   [ -z "$3" ] || export CONVEYOR_SH_ACCEL_CACHED_ONLY=1
-  export CONVEYOR_SH_ACCEL_SO=$2 BASH_ENV=$1
+  export CONVEYOR_SH_ACCEL_SO=$2 BASH_ENV=$1 CONVEYOR_SH_ACCEL_LOADER=$1
 }
 # The file BASH_ENV named before is sourced only where it came from the shell that started this one: the shell that
-# sets it here has run that file already, when it started.
+# sets it here has run that file already, when it started. A loader is never sourced from here: an older copy of this
+# file keeps another loader as the file to run after, and each would then source the other until bash ran out of stack.
 SHACCEL_NEXT=${CONVEYOR_SH_ACCEL_NEXT:-}
 shaccel_load "$@"
 unset -f shaccel_load shaccel_export
 # shellcheck disable=SC1090 # the BASH_ENV file this one took the place of
-[ -z "$SHACCEL_NEXT" ] || . "$SHACCEL_NEXT"
+[[ -z $SHACCEL_NEXT || $SHACCEL_NEXT == */tools/sh-accel/load.sh ]] || . "$SHACCEL_NEXT"
 unset SHACCEL_NEXT
 return 0 2> /dev/null || exit 0

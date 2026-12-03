@@ -290,9 +290,8 @@ before each line of output that starts with `-- ok `, `-- FAIL ` or `-- timeout 
 output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
-first file that fails stops every worker. With that rule, each worker gets a path in `CONVEYOR_TEST_RED`. When a
-worker makes that file as soon as a test of its file fails, the other workers stop then, and its own file runs to its
-end. A run of failed files alone, and the check of a bug card, use
+first file that fails stops every worker. With that rule, a worker can also mark its file as failed as soon as a test
+of that file fails. The other workers stop then, and its own file runs to its end (`conveyor/README.md`, Control). A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
 
 For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.
@@ -556,7 +555,8 @@ time limit of a card's whole test run (`testTimeout`) and the time limit of a pu
 (`pushTimeout`) by the factor. When a card's test run goes past its multiplied limit, the reason of the card gives
 that multiplied limit. The push check runs each file alone with `testTimeout` as its limit, and
 multiplies that limit by the factor too. When a file runs past it, the reason of the held push gives the limit and the
-factor.
+factor. Conveyor gives the weekly Claude limit reading of the usage guard 30 seconds times the factor, so a busy machine
+does not stop that reading before it gets an answer.
 
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another

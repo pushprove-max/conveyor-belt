@@ -52,7 +52,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
     if [ "$r" = plan ]; then # DAYSPENT: the commit prices the day once, under the lock, not from the turn's reading (dayspent(), lib/records.sh)
       r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=replay PICKPASS=commit PICKBACKF=$d/back DAYSPENT=$d/day lockedfor pick fresh pickrun "$@"); rc=$?
       [ ! -e "$d/missed" ] || { [ "$rc" = 0 ] && [ -n "$r" ] && [ "$r" != wait ]; } || { r=again rc=0; } # a read it lacked: what the commit chose without it is not the pick's
-      [ ! -s "$d/back" ] || [ "$r" = stale ] || [ "$r" = again ] || lockedfor "the pick's give-backs" tcback "$(cat "$d/back")" "${3:-[]}" > /dev/null || : # only after a commit that asked for a card with no GitHub issue (testpick())
+      [ ! -s "$d/back" ] || [ "$r" = stale ] || [ "$r" = again ] || lockedfor "the pick's give-backs" tcback "$(cat "$d/back")" "$(sed -n 3p "$d/reads/pick.tc" 2>/dev/null)" > /dev/null || : # only after a commit that asked for a card with no GitHub issue (testpick())
       if [ "$r" = again ] && [ -n "$k" ] && [ -n "${PLANONLY:-}" ]; then rm -f "$d/key"; return 0; fi # after a wake the turn's plan is not made again: stale, it ends the turn's picks
       [ "$r" != again ] || continue
     else rc=0; fi
@@ -243,9 +243,11 @@ pickbackf() { [ -z "${PICKBACKF:-}" ] || [ -n "${TCPROBE:-}${TCKEEP:-}" ] || { i
 # (tcfirst(), lib/partwait.sh, with <keep>; not in a run limited by --only, as testpick() gives none back there); then,
 # but under a pause (a keep that is not null), each part whose shut sibling has landed since (partfree()), and each
 # part waiting on a sibling shut without landing is blocked (partshut()), a review follow-up by its parent issue's
-# `Depends on:` lines too (tcparents(), lib/partwait.sh, with <open issues>: the pick's). Bug: the follow-up was read
-# without them, so it was held by the pick but never blocked, with no record that offers Retry.
-tcback() { # <keep: tcfirst()'s, a json list or null> [the open issues json the pick was given]
+# `Depends on:` lines too, as the plan read them outside the lock (<the plan's record>: pdeps and punread, tcparents(),
+# lib/partwait.sh), by parent issue, so a follow-up filed since the plan has its parent's lines too. Bug: the follow-up
+# was read without them, so it was held by the pick but never blocked, with no record that offers Retry. Bug: those
+# lines were read again here (tcparents()), a closed parent's body asked of GitHub while every writer waited.
+tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpick()'s with TCKEEP, the third line of its reading]
   local lock rec have c k l p
   [ -s "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards due to be given back wait for a later pick" >&2; return 1; }
@@ -257,7 +259,11 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the open issues json the 
     | $r[] | (.depBlocks // []) as $d | (.was // [])[] | strings | select($end[.].step == "blocked") | if IN($d[]) then "\(.) dep" else . end')
   [ -n "${ONLY:-}" ] || for c in $(tcfirst "$rec" "$have" "$1"); do tcretry "$c"; done
   [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && endedrecs) && have=$(partfree "$rec" "$have") \
-    && { p=$(tcparents "$rec" "${2:-[]}" "$have") || { p=$rec; echo "conveyor: the review follow-ups' parent issues could not be read; a follow-up that waits on a shut sibling by them is not blocked yet" >&2; }; } \
+    && { p=$(printf '%s\n%s\n' "$rec" "${2:-}" | jq -cen 'input as $r | input | arrays
+        | (map(objects | select(.pdeps != null or .punread != null) | {key: (.parent | tostring), value: ({pdeps, punread} | with_entries(select(.value != null)))}) | from_entries) as $s
+        | $r | map(del(.pdeps, .punread) | (.parent | tostring) as $k
+          | if ((.label | strings) // "" | startswith("Review follow-up of ")) and ($s | has($k)) then . + $s[$k] else . end)' 2>/dev/null) \
+      || { p=$rec; echo "conveyor: the pick's plan kept no reading of the review follow-ups' parent issues; a follow-up that waits on a shut sibling by them is not blocked yet" >&2; }; } \
     && partshut "$p" "$have" > /dev/null; }
   exec {lock}>&-
 }

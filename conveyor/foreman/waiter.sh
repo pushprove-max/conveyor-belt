@@ -33,8 +33,9 @@
 # out as stale, which is not counted); one that exits with nothing put died: it is started again
 # after 5 s, up to 3 times an hour each; past that one WATCHER DOWN wake names it, and it is
 # not started again until the next stop (a held waiter leaves it out too: CONVEYOR_FOREMAN_DOWN). watchers.down, in
-# the Foreman's folder, names each watcher the waiter that waiter.pid names leaves out, one a line (blank: none); it is
-# written before waiter.pid, so /units (hooks/units-fetch.sh) never reads a watcher left out as one still to start.
+# the Foreman's folder, names each watcher the waiter that waiter.pid names leaves out or gave up on, one a line (no
+# file: none); it is written before waiter.pid, so /units (hooks/units-fetch.sh) never reads a watcher left out as one
+# still to start. /units calls only those down: any other watcher not running is starting (its pause above).
 # The hook is ended at its 86400 s timeout, and nothing would start it again in a day with no wake: after 23 hours
 # with nothing it wakes the session with one renew line.
 # The text relayed is never cut: every wake names every item (watch-conveyor.sh). It is kept as last-wake.txt, so the
@@ -161,6 +162,9 @@ else
     # A waiter can take over 10 s to end on TERM (it stops its watchers, 5 s a group, or relays a wake): it gets KILL, as
     # a stop that passes leaves no waiter. The watchers of a killed waiter stay in watchers.pid, which the orphans step
     # below stops. The lock is still held 5 s after the KILL only by another process that inherited fd 7.
+    # waiter.ending names the waiter told to end before its TERM: /units (hooks/units-fetch.sh) reads its watchers,
+    # which it stops before it ends, as starting, not down, until this waiter writes its own waiter.pid.
+    [[ ${old:-} =~ ^[0-9]+$ ]] && printf '%s\n' "$old" > "$FD/waiter.ending"
     kill -TERM "$old" 2>/dev/null
     if ! flock -w 10 7; then
       [[ ${old:-} =~ ^[0-9]+$ ]] && kill -KILL "$old" 2>/dev/null
@@ -193,6 +197,8 @@ while read -r g t; do
 done 2>/dev/null < "$FD/watchers.pid"
 [ ${#orphans[@]} -eq 0 ] || { log "stops the watchers ${orphans[*]}, which a waiter killed before it could stop them left running"; stop_groups "${orphans[@]}"; }
 rm -f "$FD/watchers.pid"
+# downfile <watcher left out, or empty>: watchers.down names it; with none left out the file is removed.
+downfile() { if [ -n "$1" ]; then printf '%s\n' "$1" > "$FD/watchers.down"; else rm -f "$FD/watchers.down"; fi; }
 # handoff [<watcher left out>]: starts the waiter that listens until the next stop, on this one's lock (its fd 7), in
 # a process group of its own, its output nowhere (a hook's stderr open would hold the wake back), and names it in
 # waiter.pid before this one ends, so a stop that comes next finds it. The signals deliver ignores are set back first:
@@ -200,7 +206,7 @@ rm -f "$FD/watchers.pid"
 handoff() {
   local p g
   (trap - TERM HUP INT; export CONVEYOR_FOREMAN_DOWN=${1:-}; p_execsid bash "$SELF" --held <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) & p=$!
-  printf '%s\n' "${1:-}" > "$FD/watchers.down"
+  downfile "${1:-}"
   printf '%s %s %s %s\n' "$p" "${FROM:--}" "$CONVEYOR_FOREMAN_SESSION_PID" "$SID" > "$FD/waiter.pid"
   # Its group is its own once its setsid ran; until then it is this waiter's, so this waits for that, 2 s at most.
   for _ in $(seq 20); do g=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' '); [ "$g" = "$p" ] && break; sleep 0.1; done
@@ -217,8 +223,9 @@ fi
 # Listed for the prune of every project of this machine, whose own lists may not name this Foreman's folder.
 FOREMEN=${VERSIONS%/*}/foremen
 { grep -qxF "$FD" "$FOREMEN" || echo "$FD" >> "$FOREMEN"; } 2>/dev/null
-printf '%s\n' "${CONVEYOR_FOREMAN_DOWN:-}" > "$FD/watchers.down"
+downfile "${CONVEYOR_FOREMAN_DOWN:-}"
 printf '%s %s %s %s\n' "$$" "${FROM:--}" "$CONVEYOR_FOREMAN_SESSION_PID" "$SID" > "$FD/waiter.pid"
+rm -f "$FD/waiter.ending"
 # lockfree closes fd 9 (lib.sh); another mode closes any fd 9 it was started with.
 if [ "$MODE" = --start ]; then trap - EXIT; lockfree; else exec 9>&-; fi
 foreman "$SID" || exit 0

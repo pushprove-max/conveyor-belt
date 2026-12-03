@@ -234,7 +234,8 @@ t_relfixesrestart() {
 # plain machinerestart() comes to its go, then the loop marks the run and, as it calls release-run prep, lets the go
 # on: a go that asks the machine's lock waits there for the run's start; one that asks none restarts the service then.
 # The restart's wait between looks is a wait for the release lock (the run's end); the service stand-ins record, at the
-# restart, a mark with no run as lost and a run under way as stopped.
+# restart, a mark with no run as lost and a run under way as stopped. The restart holds the release lock itself
+# through the restart (relfreeze(), lib/machine.sh), which relunder() would read as a run: that hold is no run.
 t_relfixesrestartplain() {
   local lk=$T/$CASE/cards/release/lock
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg m "$T/$CASE/main" '{records: [{repo: "main", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
@@ -244,8 +245,9 @@ t_relfixesrestartplain() {
   # The restart finds the project's release lock by the cards folder its state folder keeps (restartbusy()).
   ln -s cards "$T/$CASE/conveyor-cards" && echo conveyor-cards > "$ST/cards-folder" || fail "the kept cards folder could not be made"
   fx_in "$(declare -f ev_pipe ev_signal ev_wait); declare -gA EV_FD=()"'
-    kicked() { local f=$CARDS/release/run.json
-      if jq -e ".restarted | strings" "$f" > /dev/null && [ ! -e "${f%/*}/run.log" ]; then echo lost; elif relunder; then echo stopped; else echo ok; fi >> "$T/$CASE.kick"; }
+    kicked() { local f=$CARDS/release/run.json fd own=''
+      for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do [ ! "/dev/fd/$fd" -ef "${f%/*}/lock" ] || own=1; done
+      if jq -e ".restarted | strings" "$f" > /dev/null && [ ! -e "${f%/*}/run.log" ]; then echo lost; elif [ -z "$own" ] && relunder; then echo stopped; else echo ok; fi >> "$T/$CASE.kick"; }
     atgo() { [ ! -e "$T/$CASE.met" ] || return 1; : > "$T/$CASE.met"; ev_signal atgo && ev_wait marked 60; }
     ( flock() { [ "$*" != "-w 30 4" ] || [ ! -e "$RESTARTF" ] || ! atgo || ev_signal gone; command flock "$@"; }
       systemctl() { if atgo; then kicked; ev_signal gone; else kicked; fi; }

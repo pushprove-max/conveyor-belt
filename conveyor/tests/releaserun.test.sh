@@ -154,3 +154,12 @@ t_relmoving() {
   relsnap "the snapshot does not say main moved while the suite runs" '.state == "running" and .moved == true'
   : > "$STUB/go"; wait "$pid" || fail "release-prep failed: $(cat "$T/$CASE.prep")"
 }
+# Bug caught (#2719 review): a release's suite stopped at its time limit (exit 124, cases unrun) was recorded with its
+# wall, the limit's seconds, as a whole run, and the Board's full test sized its next limit (fulllimit()) from that cut
+# time. The stub suite ends one file and exits as timeout does: the release's record must have wall null.
+t_relwallcut() {
+  relsetup 'echo "-- ok a.test"; exit 124'
+  loop release-prep 1.1.0 > "$T/$CASE.prep" 2>&1
+  [ "$(jq -sc 'map([.how, .wall])' "$ST/suiteruns.jsonl" 2>&1)" = '[["release",null]]' ] \
+    || fail "a release's suite that exited 124 was recorded with a wall: $(cat "$ST/suiteruns.jsonl" 2>&1) $(tail -c 300 "$T/$CASE.prep")"
+}

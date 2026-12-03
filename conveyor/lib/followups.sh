@@ -68,6 +68,8 @@
 # keeps the issue (and, as any failure not written, is tried again).
 . "$HERE/lib/standing.sh" || exit 1
 . "$HERE/lib/fufile.sh" || exit 1 # fufile(): one follow-up of followups()
+. "$HERE/lib/alreadyfix.sh" || exit 1 # alreadyfix(): the one rebuild of an ALREADY-DONE line the reviewer refused (nochange())
+. "$HERE/lib/outsidehold.sh" || exit 1 # outsidenums(), outsideholds(): the issues outsidefacts() gives, and their holds
 MAIN_TEST_EVERY=3600 MAIN_ALONE=3
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() {
@@ -669,7 +671,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # did its work outside the repository: records in the state folder, issues filed) goes to one review the same way
 # (OUTSIDE): it checks the issue's Done-when lines against the evidence the line names, and on its GO
 # doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings.
-# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round.
+# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round, but the first NO-GO of an ALREADY-DONE line sends the card back to its build once (alreadyfix(), lib/alreadyfix.sh).
 # The untouched worktree is first moved to main as it stands, so the reviewer reads today's main, not the one the
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless
 # every file the ALREADY-DONE line names is the same on the new main (issue 552: on a busy belt main moves during
@@ -690,8 +692,8 @@ nochange() { # <card> <issue> <worktree> <brief>
     t=$(stdb ask card "$c" 2>/dev/null | jq -rn --arg c "$c" '[inputs | objects | select(.card == $c and (.step | IN("build", "fix", "rebase")))] | last // {} | select(.resumedEmpty == true) | (.stats.turns | numbers | tostring) // "an unknown number of"' 2>/dev/null)
     if [ -n "$t" ]; then why+=" The build session ended with exit 0 and no reply after $t turns, twice (resumed once)."; else why+=" The session ended well (exit 0) but left no reply."; fi
     why+=$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
-  ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return
-  ! wontfix "$c" "$n" "$wt" || return # the answer to its decision chose to end the card with no change (lib/decision.sh): it closes, with no review
+  ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return 0
+  ! wontfix "$c" "$n" "$wt" || return 0 # the answer to its decision chose to end the card with no change (lib/decision.sh): it closes, with no review
   r=$(lastreply "$wt.out" whole)
   said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac
@@ -715,6 +717,7 @@ nochange() { # <card> <issue> <worktree> <brief>
     NO-GO) t="main does not do what the issue asks"
       # The reviewer's findings, on the reason's first line: what the evidence of work outside the repository lacks.
       [ $k = fixed ] || t="the evidence does not show the issue's work done: $(grep -Ev "$NOTFINDING" "$wt.review" | tr '\n' ' ' | head -c 600)"
+      [ $k != fixed ] || [ -n "${adfix:-}" ] || { alreadyfix "$wt"; return; }
       ncblock "$c" "$n" "$wt" "the session made no change and $claim. The reviewer says that ${t% }." "$kept $said"; return ;;
     *) ncblock "$c" "$n" "$wt" "the session made no change and $claim. The review of that claim ended without one clear verdict." "$kept $said"; return ;;
   esac
@@ -732,16 +735,16 @@ nochange() { # <card> <issue> <worktree> <brief>
 # before a file does not leave the file out, then the folders. In a folder, the files the session changed (at or after
 # its start, the time of the <worktree>.before that session() writes as it begins) first, the smallest first, so the
 # records it wrote come before older files and session logs; the files the limit leaves out are counted. What cannot
-# be read says so.
+# be read says so. Each issue ends with its hold, as the snapshot gives it, read once at the review (outsideholds()).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
-  local w i j f p s m o='' left=40000 more
-  for i in $(grep -oE '#[0-9]+( *(to|through|-|–|\.\.) *#?[0-9]+)?' <<<"$1" | awk '{ a = substr($0, 2) + 0; match($0, /[0-9]+$/)
-      b = substr($0, RSTART) + 0; if (b > a && b - a <= 50) for (; a <= b; a++) print a; else { print a; print b } }' \
-    | awk '!s[$0]++' | head -n 50); do
+  local w i j f p s m o='' left=40000 more ns hs h
+  ns=$(outsidenums "$1")
+  [ -z "$ns" ] || hs=$(outsideholds "$(ctl 2>/dev/null)" "$(openissues number,body 2>/dev/null)" "$ns" 2>/dev/null) || hs=''
+  for i in $ns; do
     [ "$i" != "$2" ] || continue
     j=$(timeout 20 gh issue view "$i" --json number,title,state,body 2>/dev/null </dev/null \
       | jq -er 'objects | select(.number) | "\(.title) (\(.state))\n\(.body // "" | .[0:2000])"' 2>/dev/null) || j="GitHub did not give this issue."
-    o+=$'\n\n## Issue #'"$i"$'\n'"$j"
+    h=$(awk -F'\t' -v i="$i" '$1 == i { print $2; exit }' <<<"${hs:-}"); o+=$'\n\n## Issue #'"$i"$'\n'"$j"$'\n'"Conveyor: ${h:-hold not known (the control record could not be read)}"
   done
   while IFS= read -r w; do
     p=$ST/${w#conveyor/state/}; p=${p%/}

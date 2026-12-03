@@ -9,7 +9,7 @@
 # hides no other word on its line. The /units pane's tab is named "the actions tab" in lower case (docs/units.md):
 # bug caught by the fixture's last line: the check refuses that name, so the page cannot describe the tab.
 set -uo pipefail
-ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 fail() { echo "FAIL [actions]: $*" >&2; exit 1; }
 # hits <file>...: each line that names one, as <file>:<line>: <word>.
 hits() {

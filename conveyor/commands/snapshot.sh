@@ -176,7 +176,7 @@ snapbuild() {
   snapfacts && snappy
 }
 snapkeep() {
-  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep
+  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ ! -e "$a" ] || had+=("$a"); done
   for a in "$KEPT".*.asked; do
     p=${a#"$KEPT".}; p=${p%.asked}
@@ -188,8 +188,10 @@ snapkeep() {
   # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
   # the bash build gives it on fd SNAPSAY, the caller's stderr; pylib.snapshot gives it on stderr, which snapfailed
   # passes over. Either way the caller sees it before the build ends (#282), and a failure never records it.
+  # SNAPQUIET: the caller's stderr is /dev/null, which the build's own (the pipe) cannot show: no note is marked said.
+  q=''; [ ! /dev/fd/2 -ef /dev/null ] || q=1
   exec {e}> >(tee -- "$KEPT.err" >&2) && ep=$! || return 1
-  { : > "$KEPT.at" && SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
+  { : > "$KEPT.at" && SNAPQUIET=$q SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
     && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; } 4>&2 2>&"$e"; rc=$?
   exec {e}>&-; wait "$ep" 2>/dev/null || :
@@ -361,14 +363,13 @@ snapprint() {
   # health.loop as loop.json (SAYS) says now, as recordsNow is: true while the process it names runs and started when
   # it says (p_alive), else false. A loop that starts writes loop.json, and one that ends changes no file, so the kept
   # snapshot can say either wrong until the next build, and the stream built one with --fresh for each (watch.py).
-  # Only the shape the loop writes is read (run.sh: {"pid":<n>,"started":"<ps lstart>",...}, jq -c): with no
-  # loop.json, or any other shape, the kept health.loop stands. The kept value is set only when it can differ: loop.json
+  # Only the shape the loop writes is read (saysloop(), lib/paths.sh): with no loop.json, or any other shape, the kept
+  # health.loop stands. The kept value is set only when it can differ: loop.json
   # is newer than the build (a loop started since), or no loop runs and the kept snapshot says true somewhere (one
   # grep: an idle machine's reads run no jq for it). A loop that ran at the build and still runs is the build's true.
   # Programs more, only while loop.json has that shape: p_alive's ps (two while the process lives), and that grep.
-  local lj lv=''
-  { lj=$(< "$SAYS"); } 2>/dev/null && [[ $lj =~ ^\{\"pid\":([1-9][0-9]*),\"started\":\"([^\"\\]+)\"[,}] ]] \
-    && { lv=false; ! p_alive "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || lv=true; }
+  local lv=''
+  saysloop; case $? in 0) lv=true ;; 1) lv=false ;; esac
   if [ -n "$lv" ] && { [ "$SAYS" -nt "$KEPT" ] || { [ "$lv" = false ] && LC_ALL=C grep -q '"loop":true' "$KEPT"; }; }; then
     jf+=" | (.health | objects | .loop) = $lv"
   fi

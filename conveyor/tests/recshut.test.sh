@@ -128,6 +128,8 @@ t_shutturn() {
   [ "$(jq -c 'map(.number)' "$ST/issues.json")" = '[]' ] || fail "the sample's open list still counts the closed #7: $(cat "$ST/issues.json")"
   [ "$(st "select(.card == \"$c8\") | .step" | tr '\n' ' ')" = 'picked blocked ' ] || fail "#8, open but not in the open list, was shut: $(grep "$c8" "$ST/cards.jsonl")"
   echo '[]' > "$STUB/closed-issues.json"; echo "[$(issue 7 2026-01-01)]" > "$STUB/issues.json"; echo 'cat a.txt > "$STUB/resumed"; exit 1' > "$STUB/build"
+  # Floor 0: the pick of #7 reads the host's real free disk (state(), lib/control.sh), which a loaded host has under the 3 GB default.
+  tune '.tunables.minFreeDiskGb = 0'
   # loop: only a whole turn shows reopened() giving #7 back and the pick starting it from the kept patch.
   loop run 1 >/dev/null 2>&1
   grep -q "\"card\":\"$c7\"" "$ST/retried.jsonl" && ! grep -q "\"card\":\"$c7\"" "$ST/cards.jsonl" || fail "the turn did not give back the reopened #7"
@@ -200,6 +202,9 @@ t_shutblocked() {
   [ "$(st "select(.card == \"$c8\") | [.step, .reason] | join(\"|\")" | tail -n 1)" = 'closed|shut by the owner' ] \
     || fail "shut 8, of the blocked card of the open #8, did not close it as shut by the owner: $(grep "$c8" "$ST/cards.jsonl")"
   # #9 is open too: the turn picking it shows the turn reached its pick, so a turn that ended early cannot pass for one that left #8 alone.
+  # Floor 0: the turn's pick reads the host's real free disk (state(), lib/control.sh); a loaded host under the 3 GB
+  # default paused it, and the case failed as "picked nothing".
+  tune '.tunables.minFreeDiskGb = 0'
   # loop: only a whole turn shows both of the ways a turn takes an open issue again, reopened() and pick, leave #8 alone.
   loop run 1 > "$T/$CASE/run.out" 2>&1 || fail "the turn after shut 8 exited non-zero: $(tail -n 20 "$T/$CASE/run.out")"
   [ -n "$(st 'select(.issue == 9 and .step == "picked") | .card')" ] || fail "the turn after shut 8 picked nothing, so it did not show #8 is left alone: $(tail -n 20 "$T/$CASE/run.out")"
@@ -376,11 +381,13 @@ t_done() {
   ! loop retry 7 >/dev/null 2>&1 || fail "retry took back a card that closed its issue"
 }
 
-# The reviewer disagrees: blocked, its findings posted, the issue left open.
+# The reviewer disagrees after the card's one rebuild for its ALREADY-DONE line (adfix, as card() keeps it, set:
+# alreadyfix.test.sh has the first NO-GO): blocked, its findings posted, the issue left open, and no second rebuild.
 t_donenogo() {
   donewt 8 "$DONE"; echo "$NOGO" > "$STUB/review.1"
-  fx_in 'cd "$R" && nochange c0-8 8 "$CONVEYOR_CARDS/c0-8" "the brief of # Issue #8:"'
+  fx_in 'cd "$R" && adfix=told && nochange c0-8 8 "$CONVEYOR_CARDS/c0-8" "the brief of # Issue #8:"'
   [ "$RC" = 0 ] || fail "nochange exited $RC: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/sessions" ] || fail "a second NO-GO of an ALREADY-DONE line got another build session: $(cat "$STUB/sessions")"
   # Bug (#495): the reason said the kept folder holds the session's errors, but the review writes its own in their place.
   local c=c0-8
   st 'select(.issue == 8 and .step == "blocked") | .reason' | grep -qF "the issue asks. Its session's output and the last error output (of its review, when the review started) are kept in kept/$c/. ALREADY-DONE: a.txt already" || fail "a NO-GO on ALREADY-DONE does not say the kept errors are the review's: $(st 'select(.issue == 8 and .step == "blocked") | .reason')"
@@ -414,6 +421,10 @@ t_doneoutside() {
     && grep -qF '## Issue #23' "$STUB/asked" && grep -A1 -F '## conveyor/state/testactions/z1' "$STUB/asked" | grep -qF 'rewrite a.test.sh' && ! grep -qF '## Issue #14' "$STUB/asked" \
     && grep -qE 'left out [0-9]+ more files of conveyor/state/testactions/' "$STUB/asked" \
     || fail "the reviewer was not given the issues and state files the line names: $(cat "$STUB/asked")"
+  # #2726: the reviewer must be told the Conveyor: line under each issue is the proof of its hold, or it still asks for
+  # `control hold` output; and that line must reach it.
+  grep -qF 'take it as the proof of its hold' "$STUB/asked" && grep -A3 -F '## Issue #21' "$STUB/asked" | grep -q '^Conveyor: ' \
+    || fail "the reviewer was not told to take each issue's Conveyor: line as the proof of its hold: $(cat "$STUB/asked")"
   [ "$(st '.step' | tr '\n' ' ')" = "picked start review closed " ] || fail "steps of a card whose work was done outside the repository: $(st '.step' | tr '\n' ' ')"
   [ "$(st 'select(.step == "closed") | [.result, .reason] | join("|")')" = "ok|Done outside the repository: $OUT" ] || fail "closed line: $(st 'select(.step == "closed")')"
   [ "$(cat "$STUB/closed" 2>&1)" = 14 ] && grep -qF 'I judged 3 files and filed 3 issues.' "$STUB/close-comments" && grep -qF "$OUT" "$STUB/close-comments" \
@@ -463,6 +474,43 @@ t_doneoutsidepaths() {
   pagesays_recshut docs/cards.md 'cut at 4000 bytes, and at most 40000 characters in all' "a folder of 48000 characters was cut at 40000: $(grep -F 'left out' "$T/$CASE/run.out")"
   pagesays_recshut docs/cards.md 'The files that the line names come first, then its folders' "the file named after the folder came before the folder's records"
   pagesays_recshut docs/cards.md 'A file that the limit leaves out is counted in the evidence, not shown.' "the evidence counted 2 files left out"
+}
+
+# Bug (#2726): the DONE-OUTSIDE reviewer got each issue as GitHub gives it, not whether Conveyor holds it, so it blocked
+# a card whose filed issues were all held for lack of `control hold` output. Each issue now ends with its hold and its
+# reasons, as the snapshot's held list gives them: #31 held (its older release does not win), #32 released (a release
+# with a sum, as `control release` writes it), #33 not in the record, #34 held again by the pick after an edit (who
+# changed it, not "your hold"), #35 in no record but waiting on open #14 (not on closed #16; the snapshot holds it, so
+# "not in the control record" was wrong). Fails if the line is missing, or names the wrong hold, reason or time.
+t_doneoutsidehold() {
+  local h
+  setup "[$(issue 14 2026-12-01), $(issue 35 2026-12-01 | jq -c '.body = "Depends on: #14, #16"')]"
+  jq -cn '{held: [31, 34], released: {"31": "2026-11-01T00:00:00Z", "32": {at: "2026-12-03T10:00:00Z", sum: ("a" * 64)}, "34": {at: "2026-12-02T10:00:00Z", sum: ("b" * 64), changed: "someone"}}}' > "$ST/control.json"
+  fx_in 'outsidefacts "DONE-OUTSIDE: filed #31 and #32, and #33 to #35" 2726'
+  [ "$RC" = 0 ] || fail "outsidefacts exited $RC: $(head -c 400 "$T/$CASE/run.out")"
+  h=$(awk '/^## Issue #/ { i = $3 } /^Conveyor: / { print i " " $0 }' "$T/$CASE/run.out")
+  [ "$h" = $'#31 Conveyor: held (your hold)\n#32 Conveyor: released at 2026-12-03T10:00:00Z\n#33 Conveyor: not in the control record\n#34 Conveyor: held (changed by @someone after your yes)\n#35 Conveyor: held (waits for #14)' ] \
+    || fail "the reviewer's facts for #31 held, #32 released, #33 not in the record, #34 changed and #35 waiting gave: $h"
+}
+
+# Bug (#2726): open issues that cannot be read must not pass for "waits for nothing": the hold from the control record
+# stays, and the line says whether it waits is not known. Fails if the line drops the hold or claims to know the waits.
+t_doneoutsideholdnoopen() {
+  setup '['; jq -cn '{held: [31], released: {}}' > "$ST/control.json"
+  fx_in 'outsidefacts "DONE-OUTSIDE: filed #31" 2726'
+  [ "$RC" = 0 ] || fail "outsidefacts exited $RC: $(head -c 400 "$T/$CASE/run.out")"
+  [ "$(grep '^Conveyor: ' "$T/$CASE/run.out")" = 'Conveyor: held (your hold); whether it waits for a dependency is not known (the open issues could not be read)' ] \
+    || fail "open issues that could not be read gave: $(grep '^Conveyor: ' "$T/$CASE/run.out")"
+}
+
+# Bug (#2726): a control record that cannot be read must not pass for "not held" or "held": each issue says its hold
+# is not known. Fails if an unreadable record gives any other line, or none.
+t_doneoutsideholdbad() {
+  setup '[]'; printf '{"held": [31' > "$ST/control.json"
+  fx_in 'outsidefacts "DONE-OUTSIDE: filed #31 and #32" 2726'
+  [ "$RC" = 0 ] || fail "outsidefacts exited $RC: $(head -c 400 "$T/$CASE/run.out")"
+  [ "$(grep '^Conveyor: ' "$T/$CASE/run.out")" = $'Conveyor: hold not known (the control record could not be read)\nConveyor: hold not known (the control record could not be read)' ] \
+    || fail "an unreadable control record gave: $(grep '^Conveyor: ' "$T/$CASE/run.out")"
 }
 
 # closed() on card c0-<issue>'s worktree, at main's commit h as the reviewer read it, after main moved to m by

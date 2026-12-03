@@ -4,7 +4,7 @@
 # /plugin lines, then /conveyor-belt:setup with its questions answered), run in a clean Docker container whose user,
 # host and home are neutral (dev@acme, /home/dev), on an invented project (acme-api) with a local origin. Behind each
 # line runs what it runs: claude's plugin commands, then conveyor.sh setup with the answers and conveyor.sh doctor, the
-# output shown as printed. gh and claude are stand-ins, as in README.test.sh: gh answers as a signed-in account with
+# output shown as printed. gh and claude are stand-ins: gh answers as a signed-in account with
 # the release and labels, claude records the plugin install. Writes <out dir>/beat2.txt (the session as typed and
 # printed) and <out dir>/beat2.js (the same text for the composition: window.BEAT2 = "...").
 # Exit 1 when Docker does not run, the container fails, or doctor names anything missing.

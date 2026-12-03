@@ -143,6 +143,75 @@ EOF2
 # machine's Conveyor could find, and ran on after it. t_machineterm's TERM, with that variable set: the same end.
 t_machinekept() { export CONVEYOR_MACHINE_KEPT=1; term_ends; }
 
+# The ps of every shell the case starts from here on: at machinestop's first call after its freeze (the process groups
+# of what it stopped, a list of pids), once, while the file <gate> stands, it signals the event frozen and holds until
+# the event hold, so the case kills machinestop's caller at that point; every other call is ps's own.
+psgated() { # <gate>
+  local evp
+  ps() { if [ "${FUNCNAME[1]:-}" = machinestop ] && [[ ${4:-} == *,* ]] && rm "$PSGATE" 2>/dev/null; then
+      echo frozen > "$PSEV/frozen"; read -r _ < "$PSEV/hold"; fi; command ps "$@"; }
+  export -f ps; export PSGATE=$1 PSEV=$T/$CASE/ev
+  ev_pipe frozen && ev_pipe hold && : > "$PSGATE" || fail "the gate of ps could not be made"
+}
+
+# D1. Bug it catches (#2709): machinestop's caller ended right after its freeze step (a service manager's kill at a
+# plugin update, a hook at its time limit) left each process it had stopped in state T, with nothing to send it CONT or
+# KILL. A shell with the engine loaded stops two trees, each a process group of its own as a loop is; at its first
+# step after the freeze (all of them stopped) it is killed with KILL: soon after, no process of the trees is left.
+t_machinestopkilled() {
+  local d=$T/$CASE a b c evp
+  mkdir -p "$d/main/conveyor/state" && export XDG_CONFIG_HOME=$d/config && ev_pipe trees || fail "the case's folders could not be made"
+  psgated "$d/gate"
+  set -m # each tree a process group of its own
+  bash -c 'sleep 600 & sleep 600 & echo up > "$1"; wait' _ "$evp" & a=$! # sleep: stand-ins held until the stop ends them
+  bash -c 'sleep 600 & sleep 600 & echo up > "$1"; wait' _ "$evp" & b=$! # sleep: stand-ins held until the stop ends them
+  set +m
+  ev_wait trees 30 && ev_wait trees 30 || fail "the trees did not start"
+  MSALL=$(below "$a"; below "$b"); trap 'kill -KILL $MSALL 2>/dev/null' EXIT
+  cat > "$d/caller.sh" <<'EOF'
+m=$1 src=$2; shift 2
+cd "$m" && export CONVEYOR_MAIN=$m && . "$src/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$src/commands/machine.sh")" || exit 9
+MACHINE_MARK=CONVEYOR_MACHINE_ID=t.$$ MACHINE_READERS=''
+mkdir -p "$MACH" && machinestop "$@"
+EOF
+  bash "$d/caller.sh" "$d/main" "$SRC" "$a" "$b" > "$d/caller.out" 2>&1 & c=$!
+  ev_wait frozen "$(loadlimit 30)" || fail "machinestop did not reach its step after the freeze: $(cat "$d/caller.out")"
+  [ "$(ps -o stat= -p "$(paste -sd, - <<<"$MSALL")" | grep -c '^T')" = "$(grep -c . <<<"$MSALL")" ] || fail "the freeze did not stop each process of the trees: $(running $MSALL)"
+  kill -KILL "$c"; wait "$c" 2>/dev/null
+  ev_signal hold # the ps its caller ran goes on and ends, as one does when its caller is killed
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ -z "$(running $MSALL)" ]' 'running $MSALL' \
+    || fail "machinestop's caller was killed after its freeze, and processes it stopped are still there (T: stopped): $(running $MSALL)"
+  trap - EXIT; wait "$a" "$b" 2>/dev/null || : # the trees ended on the stop's TERM
+}
+
+# D2. Bug it catches (#2709): a plugin update moves the machine's Conveyor to a new commit by a restart of its service;
+# a stop cut short after its freeze (the service manager's kill) left the loop and the card in flight stopped (state
+# T) for good. The machine runs here whole, not a call of machinestop (t_machinestopkilled): only the real machine
+# shows the old loop and card's session ended and the next machine's loop and look over the card together. With #1
+# in its build: TERM, the machine killed at that point, then the machine started from a copy of the engine (the new
+# commit): no process of the old machine is left, one loop runs on the new copy, and #1 is given back and built again.
+t_machinemoved() {
+  local new=$T/$CASE/new f n
+  mkdir -p "$new" && psgated "$T/$CASE/gate"
+  machine1
+  wait_until '[ -e "$SH/run/solo-1" ]' || fail "#1 did not start: $(cat "$SH/machine.out")"
+  MSALL=$(below "$mp"); trap 'kill -KILL $MSALL 2>/dev/null' EXIT
+  for f in "$SRC"/*; do [ "${f##*/}" = state ] || cp -r "$f" "$new/" || fail "the engine was not copied as the new commit"; done
+  rm -f "$SH/run/solo-1"
+  kill -TERM "$mp"
+  ev_wait frozen "$(loadlimit 30)" || fail "the machine's stop did not reach its step after the freeze: $(cat "$SH/machine.out")"
+  kill -KILL "$mp"; wait "$mp" 2>/dev/null
+  ev_signal hold
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ -z "$(running $MSALL)" ]' 'running $MSALL' \
+    || fail "the machine was killed after its stop's freeze, and its loop or card is still there (T: stopped): $(running $MSALL)"
+  ( cd "$S" && CONVEYOR_MAIN=$S exec bash "$new/conveyor.sh" machine > "$SH/moved.out" 2>&1 ) & mp=$!
+  trap 'kill -TERM $mp 2>/dev/null; wait $mp 2>/dev/null' EXIT
+  wait_until '[ -e "$SH/run/solo-1" ]' || fail "#1 was not built again on the new commit: $(cat "$SH/moved.out")"
+  grep -qF 'issue #1 is given back' "$SH/moved.out" || fail "the new loop did not give #1 back: $(cat "$SH/moved.out")"
+  [ "$(jq -r '.checkout // empty' "$S/conveyor/state/loop.json")" -ef "$new" ] || fail "the loop does not run on the new commit: $(cat "$S/conveyor/state/loop.json")"
+  n=$(pgrep -P "$mp" -f 'conveyor\.sh serve' | grep -c .); [ "$n" = 1 ] || fail "$n loops run under the new machine, not one: $(running $(pgrep -P "$mp"))"
+}
+
 # Bug: a loop held back wrote why at every turn, the same line each time, so the output of the machine's Conveyor
 # grew for as long as it ran (a pack that does not read holds every turn's push and pick: one line a second). Held
 # for many turns by the same reason, the loop says it once; and once more when it holds the loop again later.

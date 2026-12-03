@@ -524,8 +524,9 @@ t_judgemodel() {
   printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution"}}' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}' > "$STUB/codex-usage"
   judgeone 8 "$STUB/review"
   # Bug (#1380): a Codex judge's line kept no stats, or no model in them, as a Claude judge's has.
-  [ "$(jf 8 '.judge.stats | tojson')" = '{"turns":1,"tools":{"command_execution":1},"models":["x"]}' ] \
-    || fail "the Codex judge's turns, tool calls and model are not in its stats: $(jf 8 '.judge | tojson')"
+  # Bug (#2164): it kept no cacheHit, the share of its input read from the cache (60 of the 100 above: 0.6).
+  [ "$(jf 8 '.judge.stats | tojson')" = '{"cacheHit":0.6,"turns":1,"tools":{"command_execution":1},"models":["x"]}' ] \
+    || fail "the Codex judge's cache share, turns, tool calls and model are not in its stats: $(jf 8 '.judge | tojson')"
   [ "$(jf 8 '[.verdict, .judge.model] | join(" ")')" = "GO x" ] && [ "$(wc -l < "$STUB/judges")" = 1 ] && grep -qxF 'F1 [inside the diff; proof line: none] [P1] a.txt:2 wrong word' "$STUB/asked" \
     || fail "the judge on the reviewer's CLI did not read the review, or another judge ran: $(jf 8 '.judge | tojson') $(wc -l < "$STUB/judges")"
   [ "$(loop control judge default | jq -c .judge)" = null ] || fail "control judge default did not clear the setting"

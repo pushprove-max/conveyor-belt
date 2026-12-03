@@ -140,6 +140,8 @@ t_judgeback() {
 # Bug caught: cardfix() did not give rounded() the review's line, so the fix round kept no reason and the judge of the
 # next review was told the finding with none. The review is judged (judgeone) and cardfix() is called on its line as
 # card() holds it (rline), its fix session stubbed; the next review is then judged, and its judge must be told the reason.
+# rline is judgeone's fields less the verdict it adds for jf(): card() holds no verdict there, and the card-line
+# schema refuses one (reviewlines() writes nothing).
 t_judgebackrun() {
   local f='[P1] a.txt:2 wrong word. Proof: a.txt:2'
   judging "[$(issue 7 2026-01-01)]"; FXWT=$T/$CASE/cards/c7
@@ -147,7 +149,7 @@ t_judgebackrun() {
   echo 'F1 ACCEPT: the word is wrong in the change. Cost to every card: none' > "$STUB/judge.1"
   judgeone 7 -
   afterrun "$(issue 7 2026-01-01)" '' \
-    'c=c7 n=7 rline=$(cat "$wt.fields") fixed=0 sprompt="" br="" rep=""; session() { (cd "$1" && echo fix2 >> a.txt); }; checked() { :; }
+    'c=c7 n=7 rline=$(jq -c "del(.verdict)" "$wt.fields") fixed=0 sprompt="" br="" rep=""; session() { (cd "$1" && echo fix2 >> a.txt); }; checked() { :; }
      cardfix; echo "$go $refix" > "$T/$CASE/fix"'
   [ "$(cat "$T/$CASE/fix")" = 'next 1' ] || fail "cardfix() on c7's judged NO-GO ($f) did not go to fix round 1: $(cat "$T/$CASE/fix" "$T/$CASE/run.out" 2>&1)"
   jq -e --arg l "$f" -s 'map(select(.round == 1 and .line == $l)) | length == 1 and .[0].reason == "the word is wrong in the change"' "$FXWT.rounds/findings.jsonl" >/dev/null \

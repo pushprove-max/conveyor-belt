@@ -586,8 +586,9 @@ t_lintgatetrial() {
   tune '.pipelineFiles = ["pipe.txt"]'
   fx_wt 'echo BAD >> pipe.txt && echo two >> a.txt' pipe.txt base a.txt one
   # shellcheck disable=SC2016 # expanded in fx_in's shell
+  # A whole trial pick, as modelpick() writes it: the record schema (Pick, pylib/schema.py) refuses a line with less.
   fx_in 'session() { echo lintfix >> "$STUB/did"; echo base > "$1/pipe.txt"; echo "{}"; }; checked() { :; }
-    PICK="{\"trial\":true}" PICKCARD=c7; trialflag "$FXWT"; lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
+    PICK="{\"group\":\"small code\",\"choice\":{\"model\":\"m\",\"effort\":null},\"by\":\"auto\",\"trial\":true,\"mode\":\"on\"}" PICKCARD=c7; trialflag "$FXWT"; lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
   [ "$(cat "$T/$CASE/run.out")" = 'rc=2' ] && [ "$(did)" = lintfix ] || fail "lintgate on c7 (pipe.txt BAD, fixed by the session) did not fix and return 2: $(cat "$T/$CASE/run.out"); $(did)"
   # The retry line keeps its pick (.trial), with no pipeline files: a line with no pick would leave the Board on the
   # first line's pick (jq/rows.jq reads the last pick), the warning still shown.

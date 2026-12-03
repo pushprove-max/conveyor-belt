@@ -202,7 +202,9 @@ see only that project. It shows:
   in the queue. An issue you released that is now in the queue shows on its own line:
   `released by you: #9 at 2026-11-24T10:15:00Z`. The Foreman does not hold such an issue again. When auto gives
   that answer, the release does not show as yours. When the Foreman, the standing kind `review-retry` or auto retries
-  the card of a held issue, the card goes back, but the issue stays held until you release it. To see who or what took a hold off, look in
+  the card of a held issue, the card goes back, but the issue stays held until you release it. One hold is not
+  yours: Conveyor holds an issue when its card stops on a question to you. After you answer in the issue, such a retry
+  releases that hold too, unless you held the issue yourself or the retry has `--no-decision`. To see who or what took a hold off, look in
   `<state folder>/holds-dropped.jsonl`: each line gives the time, the issue and who or what took the hold off
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.
@@ -503,7 +505,8 @@ blocked card as `not yet reported`, or names it in its own first wake (`<project
 <why>`), the Foreman cannot end its turn until it takes a step on that card: it logs an act
 for it with `auto act`, it asks you about it, or the card moves (retried, shut or landed). The same holds on a turn
 that you open, while `foreman status` names a card `not yet reported`, also when the build host is down and the
-status shows the last snapshot. A card that has waited two minutes or more for your answer to the decision its build
+status shows the last snapshot. A `retry` of the card counts as a step also when its health does not read and the
+last snapshot still shows it blocked. A card that has waited two minutes or more for your answer to the decision its build
 session asked is named too, as `not yet reported: asks #N (card <id>)`, on any turn. The Foreman cannot end the turn
 until it asks you about that card, you answer a question that names the card, or the card leaves its decision step.
 With auto on in full, a card whose question `auto decide` lists under `## Waiting for the owner` in the auto log
@@ -557,8 +560,9 @@ that the Foreman's watchers still use. A later update deletes it, after those wa
 `/units` and its pane show one Foreman line:
 
 - **Foreman listening**, in the colour for success: this session is the Foreman, its waiter runs from the Conveyor
-  version that the project uses now, and its four watchers run. A new waiter that has not started its watchers yet
-  shows each of them as `starting`, and the line still says the Foreman is listening.
+  version that the project uses now, and its four watchers run. A watcher that the waiter has not started yet, or
+  starts again after a short pause, shows as `starting`, and the line still says the Foreman is listening. While a
+  stop replaces the waiter, each watcher shows as `starting`.
 - **Foreman not listening**, in the colour for a warning, with the reason:
   - `not the Foreman session`: another session has the Foreman role, or no session has it. In the Foreman's own
     session, run `/conveyor-belt:foreman` to take the role again.
@@ -567,8 +571,8 @@ that the Foreman's watchers still use. A later update deletes it, after those wa
     stopped. Your next message to the Foreman starts it again.
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
-  - `watcher down: <name>`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped and did not start
-    again, after the waiter started its watchers.
+  - `watcher down: <name>`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped too many times in
+    an hour, and the waiter does not start it again until the next stop. A `WATCHER DOWN` wake names it.
 
 `/units` and the pane show one more line under it: the session that has the role, the waiter's process and its
 version, and the state of each watcher. A project where no session has the role and no Foreman is set up shows no

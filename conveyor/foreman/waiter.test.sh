@@ -121,7 +121,8 @@ wait_until '[ "$(logged "is down until the next stop")" = 1 ]' || fail "a watche
 grep -qxF "echo \$\$ >> $T/starts; exit 1" "$FD/watchers.down" || fail "watchers.down does not name the watcher set down: $(cat "$FD/watchers.down")"
 stop "echo \$\$ >> $T/long; sleep 600"; rc=$? # sleep: a watcher that finds nothing
 [ "$rc" = 2 ] && grep -q '^WATCHER DOWN: ' "$T/wake" || fail "the stop did not deliver the WATCHER DOWN of the turn (exit $rc): $(cat "$T/wake")"
-! grep -q . "$FD/watchers.down" || fail "the next stop's waiter still names a watcher down in watchers.down: $(cat "$FD/watchers.down")"
+# Issue 2714: a new waiter that starts all four leaves no watchers.down. Bug it catches: a blank file left behind.
+[ ! -e "$FD/watchers.down" ] || fail "the next stop's waiter, which starts all its watchers, left a watchers.down: '$(cat "$FD/watchers.down")'"
 }
 
 # The same rule in the stop's waiter: it wakes the session, and the waiter that listens next leaves that watcher out.
@@ -474,6 +475,8 @@ t_startlive() {
 fixture startlive
 echo '{}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$SRC/waiter.sh" > /dev/null 2>&1 & sw=$!
 up "$sw" || fail "the stop (waiter.sh, input {}) started no waiter"
+# watchers.pid names the watcher before its first line writes starts: under load the count below read no starts file.
+wait_until '[ -s "$T/starts" ]' || fail "the stop's watcher (waiter $sw) never wrote its start to starts"
 out=$(echo '{}' | CONVEYOR_WAITER_START=1 CONVEYOR_FOREMAN_WATCHERS="$W" timeout "$(loadlimit 15)" bash "$SRC/waiter.sh" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] || fail "CONVEYOR_WAITER_START=1 waiter.sh (input {}) with the stop's waiter $sw running did not end with 0 (exit $rc): $out"
 [ "$(wpid)" = "$sw" ] && kill -0 "$sw" || fail "CONVEYOR_WAITER_START=1 waiter.sh (input {}) replaced the stop's waiter $sw: waiter.pid names $(wpid)"
@@ -626,13 +629,21 @@ cases=(handoff restart why downheld downstop stalestop stalefail stalerace goneb
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
+# report <stop>: each case's output, then `ok <case>` or its FAIL line; 1 when one did not pass. A <stop> (a TERM or INT,
+# as of the file's time limit) names each case not passed then. Bug: the report ran only once all cases ended, so a
+# limit that ended the file before a stalled case's own wait (WAIT_CEILING, 120 s) ran out named no case.
+report() {
+  local c bad=0
+  for c in "${cases[@]}"; do
+    cat "$B/$c.out" >&2
+    # A passing case prints `ok <case>`, named as its FAIL line names it: the main-red proof reads a case's pass from that line.
+    if [ -e "$B/$c.passed" ]; then echo "ok $c"; else bad=1; [ -z "$1" ] || echo "FAIL [$c]: had not passed when $1 stopped the file" >&2; [ -n "$1" ] || [ -s "$B/$c.out" ] || echo "FAIL [$c]: ended with no word" >&2; fi
+  done
+  return "$bad"
+}
+trap 'report "a TERM"; exit 1' TERM; trap 'report "an INT"; exit 1' INT
 for c in "${cases[@]}"; do ("t_$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
 wait
-bad=0
-for c in "${cases[@]}"; do
-  cat "$B/$c.out" >&2
-  # A passing case prints `ok <case>`, named as its FAIL line names it: the main-red proof reads a case's pass from that line.
-  if [ -e "$B/$c.passed" ]; then echo "ok $c"; else bad=1; [ -s "$B/$c.out" ] || echo "FAIL [$c]: ended with no word" >&2; fi
-done
-[ "$bad" = 0 ] || exit 1
+trap - TERM INT
+report '' || exit 1
 echo ok

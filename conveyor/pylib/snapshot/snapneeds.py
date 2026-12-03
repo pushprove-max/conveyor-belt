@@ -147,10 +147,13 @@ def pushwhy(h, chk, fx, ctl):
     if not chk:
         return "the push of main keeps failing"
     who = pe.get("card") if pe.get("issue") == 0 else f"#{tostring(pe.get('issue'))}"
-    t = f"push blocked: {tostring(pe.get('check'))} failed after {tostring(who)}. A retry will fail too, so the push waits until a fix lands on main"
+    t = f"push blocked: {tostring(pe.get('check'))} failed after {tostring(who)}"
+    st = g(fx, "state")
+    # A landed fix is on main: the push no longer waits for one (only for Push now or a loop to push it).
+    if st != "landed":
+        t += ". A retry will fail too, so the push waits until a fix lands on main"
     if fx is None:
         return t
-    st = fx.get("state")
     t += ". Its fix card is not picked yet" if fx.get("card") is None else f". Its fix card {fx['card']} landed" if st == "landed" \
         else f". Its fix card {tostring(fx['card'])} is {tostring(st)}"
     r = g(alt(ctl, {}), "rules")

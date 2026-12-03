@@ -442,7 +442,7 @@ cardfailed() {
   # Its own run's files kept as passed and not run, and those it ran some cases of (testlist.sh carriedrec()): the
   # step that ran them whole is an earlier one. A run the owner's skip-tests fix ended (ownfix: cardtest()) is no void run and runs nothing on main: its failures so far go to the fix round.
   cr='{}'; [ -z "$own" ] || cr=$(carriedrec "$wt"); local ownfix=''; [ "${TEST_OWNSKIP:-}" != fix ] || ownfix=1; TEST_OWNSKIP=''
-  if [ -z "$ownfix$MUTWHY" ] && t=$(voidrun "$wt" "$rc"); then
+  if [ -z "$ownfix${MUTWHY:-}" ] && t=$(voidrun "$wt" "$rc"); then
     [[ $t == "exit $rc: a problem of the host, not of a test: "* ]] && hostwaited "$wt" || voids=$((voids + 1))
     record "$c" "$n" test fail "$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000' | jq -cRs --slurpfile x <(testrec "$wt" "$rc" "$sec") --slurpfile o <(printf '%s' "$cr") --arg r "no result: $t" \
       '$x[0] as $x | $o[0] as $o | sub("\n+$"; "") as $t | $x + $o + {reason: $r} + (if $t == "" then {} else {tail: $t} end)' | beforemark)"
@@ -450,9 +450,9 @@ cardfailed() {
     echo "conveyor: card $c: its test run gave no result ($t): the test step runs again"
     go=again; return
   fi
-  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "$MUTWHY" ] || out='' # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
+  out=$(testfails "$wt.test" "$rc"); [ -z "$ownfix" ] || out=$(ownfails "$wt" "${out:-null}"); [ -z "${MUTWHY:-}" ] || out='' # with its first try's failures (lib/skiptests.sh); a failed mutation check (mutstep(), lib/mutate.sh) has none, and nothing runs on main
   # What still did not pass runs on main first (mainred.sh verdicts()): each failure's verdict goes on the test line.
-  [ -z "$ownfix$MUTWHY" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
+  [ -z "$ownfix${MUTWHY:-}" ] && t=$(verdicts "$c" "$wt" "${out:-null}") || t='{"verdicts":[]}'
   # Where the failed run goes (testroute()). The machine is at fault (mainred.sh verdicts(): machine, issue 221), with no
   # failure the card's: its test line is `held`, not `fail` (the card's test step is not counted as failed), and it
   # waits for the machine hold (below).

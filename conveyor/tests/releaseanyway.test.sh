@@ -11,6 +11,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseanyway.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseparts.sh"
 
 # Bugs: --anyway releases a head no release-prep suite ran on, so a commit no one tested goes out; or, over the red run
 # of the head, it is still refused (no honest way to release), runs the suite again, or posts a success status the
@@ -91,7 +92,7 @@ relskipnotes() {
     && git -C "$R" push -q origin main || fail "the fixture could not be made"
   O=$(git -C "$R" rev-parse HEAD)
 }
-# fakeended: the stand-in run under way (fakerun, releaseparts.test.sh) has ended: gone, or a zombie this shell has not reaped.
+# fakeended: the stand-in run under way (fakerun, helpers/releaseparts.sh) has ended: gone, or a zombie this shell has not reaped.
 fakeended() { local st; st=$(ps -o stat= -p "$FAKE" 2>/dev/null); [ -z "$st" ] || [[ $st == Z* ]]; }
 # Bugs (issue 2070): `release-run skip <version> --by <who>` leaves the release-prep of that version running, so its
 # suite holds the release lock and the release is refused; or it runs the suite all the same; or the release goes out

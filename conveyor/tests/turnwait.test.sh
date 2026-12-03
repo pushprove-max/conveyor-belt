@@ -60,6 +60,58 @@ t_turnwaitadopted() {
   [ "$w" -lt "$lim" ] || fail "the turn's wait did not end at once on an adopted card that had ended (${w} ms; limit $lim ms: 2000 ms times the load factor $CASE_LOAD)"
 }
 
+# Bug (decisionthird stalled after its card blocked): bash 5.3 can go on listing a job as running in `jobs -rp` after
+# its process has ended and been reaped (one that ends while the loop's URG wake cuts short `wait -n`). cardsrun()
+# counted it as a card, so running stayed 1 with no card left, and runends() never let the `run` end; a machine hold's
+# look (prober) so listed held it too. The jobs stand-in gives that list: the ended job, a card that still builds, and
+# pid 1, a pid used again by a process that is no job of this shell. Only the card counts, and the run may end once it
+# has ended.
+t_runghostjob() {
+  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p' "$SRC/lib/run.sh")"
+  declare -f cardsrun runends >/dev/null || fail "no cardsrun() or runends() in lib/run.sh"
+  # shellcheck disable=SC2034 # took, serve and waits are read by the cardsrun() and runends() under test
+  local -A mine=() took=()
+  # shellcheck disable=SC2034
+  local running runcards ghost card serve='' pusher='' waits='' prober
+  ( exit 0 ) & ghost=$!; wait "$ghost"
+  sleep 30 & card=$!; mine[$card]='c1-1 1' # sleep: a card that still builds
+  # shellcheck disable=SC2329 # called by p_jobs(), in the cardsrun() and runends() under test
+  jobs() { printf '%s\n' "$ghost" "$card" 1; }
+  cardsrun
+  kill "$card" 2>/dev/null; wait "$card" 2>/dev/null; mine=()
+  [ "$running" = 1 ] && [ "$runcards" = $'c1-1\n' ] \
+    || { unset -f jobs; fail "with an ended job and a pid of another process listed beside the card, cardsrun() counted running=$running, cards '${runcards//$'\n'/ }': want 1, c1-1"; }
+  prober=$ghost; cardsrun
+  [ "$running" = 0 ] \
+    || { unset -f jobs; fail "with the card gone, cardsrun() still counted running=$running from an ended job and a pid of another process"; }
+  # The stand-in stays until runends() has run: the real job list no longer holds the reaped prober, so a runends()
+  # that trusts `jobs -rp` would pass only with the stand-in gone.
+  runends || { unset -f jobs; fail "runends() kept the run going on a machine hold's look (prober) that had ended and that \`jobs -rp\` still listed"; }
+  unset -f jobs
+}
+
+# Bug (harmbatchloop timed out after all four cards finished): cardsrun() counted as a card every live job of the loop
+# that no side-job name (pusher, prober and the rest) held, so a job that is no card kept running at 1 with mine empty,
+# and runends() never let the second `run` end: it waited one POLL after another. Here a live job no name holds runs
+# beside one card; only the card counts, and once it has ended the run may end.
+t_runstrayjob() {
+  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p' "$SRC/lib/run.sh")"
+  declare -f cardsrun runends >/dev/null || fail "no cardsrun() or runends() in lib/run.sh"
+  # shellcheck disable=SC2034 # took, serve, pusher, waits and prober are read by the cardsrun() and runends() under test
+  local -A mine=() took=()
+  # shellcheck disable=SC2034
+  local running runcards stray card serve='' pusher='' waits='' prober='' got
+  sleep 30 & stray=$! # sleep: a live job of the loop that is no card and that no side-job name holds
+  sleep 30 & card=$!; mine[$card]='c1-1 1' # sleep: a card that still builds
+  cardsrun; got="$running ${runcards//$'\n'/ }"
+  kill "$card" 2>/dev/null; wait "$card" 2>/dev/null; unset 'mine[$card]'
+  cardsrun; got+="| $running"
+  runends; got+=" ends $?"
+  kill "$stray" 2>/dev/null; wait "$stray" 2>/dev/null
+  [ "$got" = '1 c1-1 | 0 ends 0' ] \
+    || fail "with a live job that is no card beside card c1-1, then with the card gone, cardsrun() and runends() gave '$got', not '1 c1-1 | 0 ends 0': the job was counted as a card"
+}
+
 # Bug (1.12.0 release, serve): a `run` counted its cards running (cardsrun()) after its turn's turnended() had looked at
 # them, so a card whose job ended between the two was in no count and was not ended: the run ended with the card still
 # in mine, its <card>.exit left in the cards folder, and any process of it left holding the run lock. Here run() picks

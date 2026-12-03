@@ -266,6 +266,35 @@ class LoopState(unittest.TestCase):
         self.assertEqual(healthin.daywhy({"rules": {"dayusd": 10}}, {"usd": 9.5}), "today's spend $9.50 is 90% or more of the $10 daily limit")
         self.assertIsNone(healthin.daywhy({"rules": {"dayusd": 10}}, None))
 
+    def test_loopruns_reads_a_gone_loop(self):
+        # Issue 2710. Bug it catches: the snapshot's health read the run lock alone, so a lock held by the cards'
+        # processes of a loop that was killed alone read as a running loop while loop.json named a gone process. The
+        # lock is held here as such a process holds it; loop.json in the loop's shape names this process (live), this
+        # process with another start time (its pid used again), and an ended child (gone); another shape says nothing.
+        import fcntl
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(state=os.path.join(d, "cards.jsonl"))
+            says = os.path.join(d, "loop.json")
+            f.path.side_effect = lambda k: says if k == "SAYS" else None
+            self.assertFalse(healthin.loopruns(f), "a lock no process holds")
+            fd = os.open(f.state + ".run", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            p = subprocess.Popen(["true"])
+            p.wait()
+            me, start = os.getpid(), procs.started(os.getpid())
+            for text, want in [(None, True), (json.dumps({"pid": me, "started": start, "state": "running"}, separators=(",", ":")), True),
+                               (json.dumps({"pid": me, "started": "Thu Jan  1 00:00:00 1970"}, separators=(",", ":")), False),
+                               (json.dumps({"pid": p.pid, "started": start, "state": "running"}, separators=(",", ":")), False),
+                               (json.dumps({"state": "running", "pid": p.pid, "started": start}, separators=(",", ":")), True)]:
+                if text is None:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(says)
+                else:
+                    with open(says, "w", encoding="utf-8") as w:
+                        w.write(text + "\n")
+                self.assertEqual(healthin.loopruns(f), want, f"run lock held, loop.json {text}")
+
 
 def inputs(cards, waits):
     """The last jq's inputs (Snap's i) of the snapshot of the cards: nothing else known, no GitHub issue but three."""
@@ -442,10 +471,16 @@ class OpenCards(unittest.TestCase):
         import io
         import types
         with tempfile.TemporaryDirectory() as d:
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"))
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"), o={})
             e5 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5", "note": "é"})}
             e6 = {"line": 3, "field": "rerun", "time": "t", "record": json.dumps({"card": "c6"})}
             err = io.StringIO()
+            # Bug caught (recmovedsnapquiet): snapkeep's build writes to a pipe, never /dev/null, so its caller's
+            # /dev/null comes as the fact quiet=1; with it the note is given but not marked said.
+            f.o = {"quiet": "1"}
+            records.qsay(f, [("moved", e5)], io.StringIO())
+            f.o = {}
+            self.assertFalse(os.path.exists(os.path.join(d, "q.jsonl.said")), "qsay() with the fact quiet=1 marked the note said")
             # Bug caught (#2558, review): an err of /dev/null (no one reads it) marked the note said.
             with open(os.devnull, "w", encoding="utf-8") as null:
                 records.qsay(f, [("moved", e5)], null)
@@ -467,7 +502,7 @@ class OpenCards(unittest.TestCase):
         import threading
         import types
         with tempfile.TemporaryDirectory() as d:
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"))
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"), o={})
             e5 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5"})}
             real, at, err = fcntl.flock, threading.Event(), io.StringIO()
 
@@ -499,7 +534,7 @@ class OpenCards(unittest.TestCase):
         import types
         with tempfile.TemporaryDirectory() as d:
             q = os.path.join(d, "q.jsonl")
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5, path=lambda n: q)
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5, path=lambda n: q, o={})
             e2 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c2"})}
             e5 = {"line": 3, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5"})}
             k5 = records.cksum((records.qline(e5) + "\n").encode("utf-8"))
@@ -545,7 +580,7 @@ class OpenCards(unittest.TestCase):
             d = os.path.join(top, "state[1]")
             a, q = os.path.join(d, "archive"), os.path.join(d, "quarantined.jsonl")
             os.makedirs(a)
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5,
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5, o={},
                                       path={"QUARANTINE": q, "RETRIED": os.path.join(d, "retried.jsonl")}.get)
             with open(os.path.join(a, "ended.jsonl"), "w", encoding="utf-8") as h:
                 h.write(rec("c7", "landed") + "\n")

@@ -448,6 +448,60 @@ class Live(unittest.TestCase):
         self.assertEqual([o["x"], o["models"]], [{"retried": True}, ["m"]])
 
 
+class CallerPath(unittest.TestCase):
+    def test_clis_on_callers_path(self):
+        """Bug: the daemon's build (conveyor.sh snapshot through the state daemon) looked for and ran the CLIs on the
+        daemon's own PATH, so a CLI the caller took off PATH was still offered, and one it put on was not (clis.test.sh
+        clislist, clisseat). The caller's PATH comes as the fact path: the build looks a CLI up there and runs it from
+        there; with the fact left out, the build's own PATH."""
+        with tempfile.TemporaryDirectory() as d:
+            for who in ("daemon", "caller", "other"):
+                os.mkdir(os.path.join(d, who))
+            for who, model in (("daemon", "dmn/m-1"), ("caller", "clr/m-1")):
+                snapfix.write(os.path.join(d, who, "opencode"), f"#!/bin/sh\necho {model}\n")
+                os.chmod(os.path.join(d, who, "opencode"), 0o755)
+            base = [a if a != "clinames=" else "clinames=opencode"
+                    for a in snapfix.snapargs("/nonexistent/main", d, {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})]
+            two = f"{d}/other:{d}/caller"
+            with mock.patch.dict(os.environ, {"PATH": f"{d}/daemon:{os.environ.get('PATH', '')}"}):
+                for path, installed, models in (([f"path={two}"], ["opencode"], ["clr/m-1"]),
+                                                (["path="], [], None),
+                                                ([f"path={d}/other"], [], None),
+                                                ([], ["opencode"], ["dmn/m-1"])):
+                    f = facts.Facts(d, facts.parse(base + path))
+                    self.assertEqual(hostcli.Host(f, None).installed(), installed, path)
+                    if models:
+                        self.assertEqual(hostcli.climodels(f, "opencode"), (models, False), path)
+
+    def test_preset_missing_on_callers_path(self):
+        """Bug: presetlist() looked a CLI up on the daemon's own PATH, so a Rules preset that seats a CLI the caller
+        has not got was not marked kept (the missing word named no CLI), and one the caller has was. The words the
+        preset reader is given name as missing each CLI of clinames not on the fact path."""
+        with tempfile.TemporaryDirectory() as d:
+            for who in ("daemon", "caller"):
+                os.mkdir(os.path.join(d, who))
+            snapfix.write(os.path.join(d, "daemon", "opencode"), "#!/bin/sh\n")
+            os.chmod(os.path.join(d, "daemon", "opencode"), 0o755)
+            snapfix.write(os.path.join(d, "caller", "codex"), "#!/bin/sh\n")
+            os.chmod(os.path.join(d, "caller", "codex"), 0o755)
+            base = [a if a != "clinames=" else "clinames=codex opencode"
+                    for a in snapfix.snapargs("/nonexistent/main", d, {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})]
+            base += ["presets0=/nonexistent/p0.json", "presets=/nonexistent/p.json", "presettop=[]", "presetrules=[]",
+                     "suitetag=conveyor-suite-ex"]
+            ctl = importlib.import_module("pylib.control")
+            words = []
+
+            def grab(w, _needed):  # the words presetlist() hands the preset reader; stop there
+                words.append(next(x for x in w if x.startswith("missing=")))
+                raise ctl.Fails("stop")
+            with mock.patch.dict(os.environ, {"PATH": f"{d}/daemon"}), mock.patch.object(ctl, "options", grab):
+                for path, miss in (([f"path={d}/caller"], "missing=opencode"), (["path="], "missing=codex opencode"),
+                                   ([], "missing=codex")):
+                    words.clear()
+                    self.assertIsNone(parts.presetlist(facts.Facts(d, facts.parse(base + path))), path)
+                    self.assertEqual(words, [miss], path)
+
+
 class Routes(unittest.TestCase):
     def test_routesnow(self):
         # The Claude routes: with no proxy set, the subscription serves both seats; with one, each seat's role.

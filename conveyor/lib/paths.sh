@@ -155,6 +155,12 @@ HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # A `control hold` of one takes its note away, as the hold is then the holder's (splitunnote(), lib/control.sh).
 # shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
 SPLITHELD=${STATE%/*}/split-held.json
+# The issues held for their card's question that no one held before it, {"<issue>": "<card>"} (askhold(),
+# lib/control.sh): a retry not the owner's, after the owner's decision, releases such a hold (again(),
+# commands/retry.sh). Another hold of an issue notes it "" (askother()), and a release takes its note away
+# (askunnote()). An issue with no note was held by none of these since this file came in (an engine before it).
+# shellcheck disable=SC2034 # read by lib/control.sh and commands/retry.sh, which conveyor.sh sources beside this file
+ASKHELD=${STATE%/*}/ask-held.json
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
 # lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum, unless a card split it (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
@@ -167,6 +173,17 @@ RELBODIES=${STATE%/*}/released-bodies
 # may run older code than health's, which then reads the record another way; health takes the loop's word that it
 # picks nothing.
 SAYS=${STATE%/*}/loop.json
+# What loop.json (SAYS) says of its loop now: 0 when the process it names runs and started when it says (p_alive), 1
+# when that process is gone or the pid now runs a process started at another time, 2 when it says nothing (no
+# loop.json, or another shape). Only the shape the loop writes is read (turnsay() and sayself(), lib/run.sh:
+# {"pid":<n>,"started":"<ps lstart>",...}, jq -c). A loop killed alone leaves its cards' processes, forks of it that
+# hold its run lock, so the lock is held with no loop (issue 2710): health and the snapshot (healthin.loopruns() too)
+# read a lock held under a gone loop as no loop, and run() ends those processes (runreap()).
+saysloop() {
+  local lj
+  { lj=$(< "$SAYS"); } 2>/dev/null && [[ $lj =~ ^\{\"pid\":([1-9][0-9]*),\"started\":\"([^\"\\]+)\"[,}] ]] || return 2
+  p_alive "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
 # The declined list: every review finding that is not built, one line each: {id, time, card, issue, finding, by (who
 # declined it: code, judge or owner), why, kind (when the reason has one), repo}, ruled (when the latest ruling was
 # made) and was (the rulings it replaced: [{time, by, why, kind}], oldest first) once it was declined under another

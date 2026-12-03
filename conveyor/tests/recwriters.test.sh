@@ -248,11 +248,12 @@ t_recputbackrace() {
     {line: 3, field: "later", time: "2026-11-02T00:00:00Z", record: $bad}' > "$ST/quarantined.jsonl"
   ( flock 9 && : > "$d/held" && wait_until '[ -e "$d/go" ]' ) 9>>"$ST/cards.jsonl.checked.lock" &
   wait_until '[ -e "$d/held" ]' || fail "the test never took the lock on the checked file"
-  (loop check > "$d/a.out" 2>&1; echo $? > "$d/a.rc") & a=$!
+  # The engine itself, not the Zygote's fork (`loop`): only a process under $a and $b shows its flock to flocking.
+  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/a.out" 2>&1; echo $? > "$d/a.rc") & a=$!
   wait_until "[ -s '$d/a.rc' ] || flocking $a 5" || { : > "$d/go"; wait; fail "the first check never waited for the checked file's lock"; }
   [ ! -s "$d/a.rc" ] || { : > "$d/go"; wait; fail "the first check ended while the checked file's lock was held: $(cat "$d/a.out")"; }
   mkdir -p "$ST/archive/ended.jsonl"
-  (loop check > "$d/b.out" 2>&1; echo $? > "$d/b.rc") & b=$!
+  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/b.out" 2>&1; echo $? > "$d/b.rc") & b=$!
   wait_until "[ -s '$d/b.rc' ] || flocking $b 5" || { : > "$d/go"; wait; fail "the second check never waited for the checked file's lock"; }
   rmdir "$ST/archive/ended.jsonl"; : > "$d/go"; wait
   [ "$(cat "$d/a.rc")" = 0 ] || fail "the first check failed (exit $(cat "$d/a.rc")): $(cat "$d/a.out")"
@@ -286,9 +287,10 @@ t_recputbacklock() {
   jq -cn --arg ok "$(qrec 2)" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $ok}' > "$ST/quarantined.jsonl"
   ( flock 9 && : > "$d/held" && wait_until '[ -e "$d/go" ]' && jq -cn --arg ok "$(qrec 4)" '{line: 3, field: "rerun", time: "2026-11-02T00:00:00Z", record: $ok}' >> "$ST/quarantined.jsonl" ) 9>>"$ST/cards.jsonl" &
   wait_until '[ -e "$d/held" ]' || fail "the other process never took the records' lock"
-  (loop check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
+  # The engine itself, not the Zygote's fork (`loop`): only a process under $! shows its flock to flocking.
+  (CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/check.out" 2>&1; echo $? > "$d/check.rc") &
   # The check's flock on the records' lock, under the check, or the check's end.
-  wait_until "[ -s '$d/check.rc' ] || flocking $! 9"
+  wait_until "[ -s '$d/check.rc' ] || flocking $! 9" || { : > "$d/go"; wait; fail "the check never waited for the records' lock: $(cat "$d/check.out")"; }
   [ ! -s "$d/check.rc" ] || { : > "$d/go"; wait; fail "the check ended while another process held the records' lock: $(cat "$d/check.out")"; }
   : > "$d/go"; wait
   [ "$(cat "$d/check.rc")" = 0 ] || fail "the check failed (exit $(cat "$d/check.rc")): $(cat "$d/check.out")"
@@ -357,7 +359,7 @@ def waited(*a, **k):
     with real(*a, **k) as fd:
         yield fd
 records.waited = waited
-f = types.SimpleNamespace(state=st + "/cards.jsonl", st=st, locklimit=60, path={"QUARANTINE": st + "/quarantined.jsonl", "RETRIED": st + "/retried.jsonl"}.get)
+f = types.SimpleNamespace(state=st + "/cards.jsonl", st=st, locklimit=60, o={}, path={"QUARANTINE": st + "/quarantined.jsonl", "RETRIED": st + "/retried.jsonl"}.get)
 sys.exit(0 if records.putback(f, sys.stderr) else 1)' "$ST" "$d/split" > "$d/py.out" 2>&1; echo $? > "$d/py.rc") &
   wait_until "[ -s '$d/py.rc' ] || [ -e '$d/split' ]" || { : > "$d/go"; wait; fail "the snapshot's put-back never waited for the records' lock: $(cat "$d/py.out")"; }
   [ ! -s "$d/py.rc" ] || { : > "$d/go"; wait; fail "the snapshot's put-back ended while another process held the records' lock: $(cat "$d/py.out")"; }
@@ -402,7 +404,7 @@ t_reclist() {
   wt=$wt engine_once 'cd "$CONVEYOR_MAIN" && tests "$wt" || exit 1
     record c7 7 test pass "$(jq -cn --argjson x "$(testrec "$wt" 0 1)" --argjson r "$(firstrun "$wt" pass)" --argjson s "$(slowrec "$wt")" "\$x + \$r + \$s")"' \
     > "$T/$CASE/run.out" 2>&1 || fail "the test step failed: $(cat "$T/$CASE/run.out")"
-  [ "$(st 'select(.step == "test") | .list | tojson')" = '{"mode":"changed","files":1,"by":"name"}' ] || fail "the test line has no list of the changed tests: $(cat "$ST/cards.jsonl")"
+  [ "$(st 'select(.step == "test") | .list | tojson')" = '{"mode":"changed","files":1,"by":"name","reasons":{"lib/cartsum.test.js":"cov:lib/cartsum.js"}}' ] || fail "the test line has no list of the changed tests: $(cat "$ST/cards.jsonl")"
   recok "$ST/cards.jsonl" "a card's narrowed test run"
 }
 
@@ -426,7 +428,7 @@ t_recother() {
     speedproof c7 "$wt" "{\"number\":7}" f.test.sh || exit 1
     push c7 7; closed c7 7 "$wt" "ALREADY-DONE: f.test.sh is fast"' > "$T/$CASE/run.out" 2>&1 || fail "a writer failed: $(cat "$T/$CASE/run.out")"
   recsteps "the other writers" test bugproof push closed
-  [ "$(st 'select(.step == "test") | .list | tojson')" = '{"mode":"changed","files":1,"by":"own"}' ] || fail "the test line's list is not the card's own test file: $(st 'select(.step == "test")')"
+  [ "$(st 'select(.step == "test") | .list | tojson')" = '{"mode":"changed","files":1,"by":"own","reasons":{"f.test.sh":"own"}}' ] || fail "the test line's list is not the card's own test file: $(st 'select(.step == "test")')"
   [ "$(st 'select(.step == "bugproof") | .speed | tojson')" = '{"file":"f.test.sh","before":10,"after":4,"fix":"sped up","into":[]}' ] \
     || fail "the bugproof line has no speed with both CPU numbers: $(st 'select(.step == "bugproof")')"
   [ "$(st 'select(.step == "push") | [.result, .kind, .check] | join(" ")')" = 'fail check fast-checks' ] || fail "the push line has no kind and check: $(st 'select(.step == "push")')"

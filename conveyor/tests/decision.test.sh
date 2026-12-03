@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline, usdcard: a card's worktree and its priced step lines
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh" # nopush
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/decision.sh" # ASKJSON, askcard, askdirect, askstart: askowner() run as cardbuild() runs it
 
 # Issue 7 (or the issues given) set up with each Claude session's stream naming session b1-2, with the context its
 # .claudelast needs (as warmfix() gives it), and $STUB/build set to <build>: the stub runs it in the worktree, with the
@@ -20,8 +21,6 @@ asksetup() { # <build> [issues, a JSON array]
     {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
   printf '%s\n' "$1" > "$STUB/build"; printf '%s\n' "$ASKJSON" > "$STUB/ask.json"
 }
-ASKJSON='{"question": "Which line goes in a.txt?", "options": ["one", "two", "three"]}'
-askcard() { st 'select(.step == "decision") | .card' | head -n 1; }
 
 # Bug it catches: a card that meets a choice the issue does not settle could only stop or guess, and a new session
 # started from nothing. A build session that writes the decision file gets a decision line with its question and
@@ -166,34 +165,6 @@ t_decisionthird() {
   [ "$(st 'select(.step == "decision") | .card' | grep -c .)" = 2 ] || fail "the third request got a decision line of its own"
 }
 
-# askowner() as cardbuild() calls it, for card <card> of issue 7 (its worktree and picked line: usdcard): the build
-# session that asked, b1-2, ran on claude-opus-5-5 at effort medium (its .claudelast, as claudelast() writes it) and
-# spent $2 (usdline's price); `conveyor.sh decide <card> 1` answers it; block() when it fails. run.out ends with
-# "ask: <exit>". The case waits for the decision line: the wait is askowner()'s own, which only another process ends.
-askdirect() { # <card> [<commands before askowner()>] [<commands after it>], as askstart() takes them
-  askstart "$@"; loop decide "$1" 1 > /dev/null 2>&1 || fail "decide $1 1 failed"
-  wait "$ASKPID"
-}
-# askdirect() up to the decision line: askowner() waits, in the background process ASKPID. <commands before> run in
-# askowner()'s shell before it, <commands after> after it, with $t its output and $w the worktree. The card's issue is
-# ASKN, 7 when unset.
-askstart() { # <card> [<commands before askowner()>] [<commands after it>]
-  local w=$CARDS/$1 p
-  mkdir -p "$w/.conveyor" && printf '%s\n' "$ASKJSON" > "$w/.conveyor/decision.json" \
-    && jq -cn '{id: "b1-2", end: 0, ctx: 1, model: "claude-opus-5-5", account: "", step: "build"}' > "$w.claudelast" \
-    || fail "the asking session's files could not be written"
-  # shellcheck disable=SC2034 # read by the commands fx_in runs
-  ASKC=$1 ASKF='{"model":"claude-opus-5-5","effort":"medium","sec":1,"tokens":{"claude":100000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":100000},"ok":true}'
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in 'SEATCARD=${ASKN:-7}; w=$CARDS/$ASKC; cd "$R" || exit 1
-    '"${2:-:}"'
-    t=$(askowner "$ASKC" "${ASKN:-7}" "$w" "$ASKF"); rc=$?; [ $rc = 0 ] || block "$ASKC" "${ASKN:-7}" "$w" "build: $t"
-    '"${3:-:}"'
-    echo "ask: $rc"' & p=$!
-  wait_until '[ -n "$(askcard)" ]' "cat '$T/$CASE/run.out'" || fail "askowner() wrote no decision line"
-  ASKPID=$p
-}
-
 # Bug it catches: decide made <worktree>.decided and wrote the number into it after, so a card that looked between the
 # two read an empty answer and blocked while decide said it went on. decide is held just before the answer takes its
 # name (its ln): the card's answer file is not there yet, and once decide goes on the card goes on with option 1.
@@ -290,6 +261,34 @@ t_decisionswitch() {
   grep -q 'Conveyor took commit new2' "$T/$CASE/run.out" || fail "the card did not meet commit new2 as the answer began its build: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#2729): the answer began the build step again in askowner()'s $(...), so switchcode() took the loop's
+# newer commit there alone and removed the copy of the old commit that the card's own process still ran from (CODE):
+# the card's next Python call, the reviewer's seat lookup, failed with "No module named 'pylib'". The card's copy of
+# old1 is cardload()'s, in the card's shell, so its .code.pid names that shell as a card's run makes it. The new commit
+# is $R's HEAD; the copies (codeuse: the old one a link to this engine) and the engine-file diff (noengine) are
+# stand-ins, so the switch reaches its removal of old copies. Bug it catches too: a subshell that took no commit at all
+# started the answer's build on the old code. The answer takes the commit; the card's next step, begun in its own
+# shell, takes it again and removes the old copy. A commit that changes no engine file: t_decisionswitchlight.
+t_decisionswitchsub() {
+  local c=c20260101T000000-belt-7 p
+  setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"; usdcard 7 "$c"; p=$(git -C "$R" rev-parse HEAD)
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  askdirect "$c" 'OWN="" RAN=old1 issue='"'$(issue 7 2026-01-01)'"' vrule=""
+    noengine() { return 1; }; codeuse() { if [ "$2" = cardcache ]; then ln -s "$HERE" "$4/conveyor"; else mkdir -p "$6/conveyor"; fi && : > "${5}"; }
+    cardload old1 "$ASKC" && [ "$CODE" = "$CARDS/$ASKC.code/old1/conveyor" ] || exit 1
+    jq -cn --argjson p "$$" --arg c "$(git -C "$R" rev-parse HEAD)" --arg d "$R" '\''{pid: $p, commit: $c, checkout: $d}'\'' > "$SAYS" || exit 1' \
+    '[ -d "$CODE/pylib" ] && echo "copy kept"; CONVEYOR_STDB_DIRECT=1 SEAT_K=x seat reviewer > /dev/null && echo "seat ok"
+    began "$ASKC" 7 review && echo "ran $RAN"; [ -e "$CARDS/$ASKC.code/old1" ] || echo "old copy gone"'
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "askowner() failed: $(cat "$T/$CASE/run.out")"
+  grep -qxF 'copy kept' "$T/$CASE/run.out" && grep -qxF 'seat ok' "$T/$CASE/run.out" && ! grep -q 'pylib' "$T/$CASE/run.out" \
+    || fail "the answer's build start in askowner()'s subshell removed the card's code copy, or the seat lookup after it failed: $(cat "$T/$CASE/run.out")"
+  grep -qF "Conveyor took commit $p; the card goes on with the new code from its build step" "$T/$CASE/run.out" \
+    || fail "the answer's build did not take commit $p: $(cat "$T/$CASE/run.out")"
+  grep -qF "Conveyor took commit $p; the card goes on with the new code from its review step" "$T/$CASE/run.out" \
+    && grep -qxF "ran $p" "$T/$CASE/run.out" && grep -qxF 'old copy gone' "$T/$CASE/run.out" \
+    || fail "the card's own shell did not take commit $p at its review step and remove its copy of old1: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the answer resumed the session on the builder's seat of the time of the answer, so a seat moved to
 # another model while the card waited started that session on it. And the belt still showed the card waiting once
 # the answer came, as no line marked its build again. The resume runs on claude-opus-5-5 though the seat is m now,
@@ -303,6 +302,51 @@ t_decisionseat() {
     || fail "the answer did not resume b1-2 on the model it asked from (claude-opus-5-5, medium): $(cat "$STUB/sessions")"
   [ "$(st 'select(.card == "c20260101T000000-belt-7") | .step + (.of // "" | if . == "" then "" else " " + . end)' | tail -n 2 | tr '\n' ,)" = 'decision,start build,' ] \
     || fail "the answer did not mark the card's build again after its decision line: $(st 'select(.card == "c20260101T000000-belt-7") | .step' | tr '\n' ,)"
+}
+
+# D1 of #2728. Bug it catches: after the owner answered a card blocked on its build's question (here in the issue
+# body) and gave it back with `retry`, the new card's build resumed the old card's Claude session (--resume b1-2), a
+# session of another worktree, so it made no change and stopped, and the answer never reached a build. The new
+# card's first build session starts fresh (no --resume) in a worktree of its own, with the answer in its brief.
+t_decisionretrynew() {
+  local c1 c2 at
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree: the first session (b1-2) changes nothing and
+  # asks the owner; the second, the retried card's, keeps its brief and worktree and makes the change (session c3-4).
+  asksetup 'n=$(wc -l < "$STUB/sessions"); if [ "$n" = 1 ]; then jq -cn '"'"'{type: "system", subtype: "init", session_id: "b1-2"}, {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, result: "Changed nothing.\nNEEDS-OWNER: one or two in a.txt", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}'"'"' > "$STUB/claude-usage"
+    elif [ "$n" = 2 ]; then cp "$STUB/brief" "$STUB/brief.2"; echo "$PWD" > "$STUB/wt.2"; echo two >> a.txt; jq -cn '"'"'{type: "system", subtype: "init", session_id: "c3-4"}, {type: "result", is_error: false, session_id: "c3-4", num_turns: 1, result: "Added two.", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}'"'"' > "$STUB/claude-usage"; fi'
+  # loop: the block comes from the card's real build and block steps, and the old card's .claudelast from its session.
+  loop run --only 7 > "$T/$CASE/run1.log" 2>&1
+  c1=$(st 'select(.issue == 7 and .step == "blocked") | .card' | head -n 1)
+  [ -n "$c1" ] && [[ $(st "select(.card == \"$c1\" and .step == \"blocked\") | .reason") == *"waits for the owner's decision: one or two in a.txt" ]] \
+    || fail "#7's build (reply NEEDS-OWNER: one or two in a.txt) did not block on the owner's question: $(st 'select(.issue == 7) | .step + " " + .reason')"
+  # The owner's answer, an edit of the issue's body a second after the block, as `retry` reads it (ownerdecided()).
+  at=$(st "select(.card == \"$c1\" and .step == \"blocked\") | .time | fromdate + 1 | todate")
+  jq -c --arg at "$at" 'map(if .number == 7 then .edits = [{by: "o", at: .createdAt, text: .body}, {by: "o", at: $at, text: (.body + "\n\nOwner decision: option two.")}]
+    | .body += "\n\nOwner decision: option two." else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" \
+    || fail "the owner's answer on #7 could not be put in the gh stub"
+  loop retry 7 > "$T/$CASE/retry.log" 2>&1 || fail "retry 7 after the owner's answer in the body failed: $(cat "$T/$CASE/retry.log")"
+  # It runs with the ASKRESUME and ASKSEAT of the old card's session, as a process the answered session started had
+  # them (askowner() exported them to it): the engine must take neither from its environment.
+  # loop: the retried card's own pick, worktree and brief make the build session this case reads.
+  ASKRESUME=b1-2 ASKSEAT='{"model":"m-old","agent":"claude","effort":"low"}' loop run --only 7 > "$T/$CASE/run2.log" 2>&1
+  c2=$(st "select(.issue == 7 and .step == \"picked\" and .card != \"$c1\") | .card" | head -n 1)
+  [ -n "$c2" ] && [ -s "$STUB/brief.2" ] || fail "retry 7 gave no new card a build session: $(st 'select(.issue == 7) | .card + " " + .step + " " + .reason'); $(cat "$T/$CASE/run2.log")"
+  ! sed -n 2p "$STUB/sessions" | grep -q -- '--resume\|m-old' || fail "the retried card $c2's build resumed a session, or ran on the old card's seat, instead of starting fresh: $(sed -n 2p "$STUB/sessions")"
+  ! grep -q -- '--resume b1-2' "$STUB/sessions" || fail "a session after the retry resumed the old card $c1's session b1-2: $(cat "$STUB/sessions")"
+  [ "$(cat "$STUB/wt.2")" = "$T/$CASE/cards/$c2" ] || fail "the retried card's build ran in $(cat "$STUB/wt.2"), not in its own worktree cards/$c2"
+  grep -qF 'Owner decision: option two.' "$STUB/brief.2" || fail "the retried card $c2's build brief does not hold the owner's answer: $(head -c 2000 "$STUB/brief.2")"
+}
+
+# D1 of #2728. Bug it catches: askowner() gave the resumed session its id as ASKRESUME=<id> before the call, which
+# bash exports, so each process that session started (an engine command among them) held the old card's session id.
+# The answer still resumes b1-2, and the claude process it runs holds no ASKRESUME or ASKSEAT.
+t_decisionnoexport() {
+  setup "[$(issue 7 2026-01-01)]"
+  echo 'echo "${ASKRESUME-unset} ${ASKSEAT-unset}" > "$STUB/askenv"; echo two >> a.txt' > "$STUB/build"
+  usdcard 7 c20260101T000000-belt-7; askdirect c20260101T000000-belt-7
+  grep -q '^ask: 0$' "$T/$CASE/run.out" && grep -q -- '--resume b1-2' "$STUB/sessions" \
+    || fail "the answer did not resume b1-2: $(cat "$STUB/sessions" "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/askenv")" = 'unset unset' ] || fail "the resumed session's claude process holds ASKRESUME and ASKSEAT (want 'unset unset'): $(cat "$STUB/askenv")"
 }
 
 # Bug it catches: a fix (or rebase) session that wrote the decision file left it in the change, or made the card wait.
@@ -410,6 +454,42 @@ t_decisioncodex() {
     && [ -z "$(st 'select(.step == "decision") | .card')" ] || fail "askowner() on a Codex build's record did not refuse it: $(cat "$T/$CASE/run.out")"
 }
 
+# Issue 2725. Bug it catches: a Claude build whose output names its session id and model but no usage on its last
+# answer (it ended on its question) got no .claudelast from claudelast(), so askowner() blocked it with "only a Claude
+# build session can ask" and the owner never saw the question. The card's build session (buildsession(), as
+# cardbuild() runs it) writes a valid decision file; its stream names b1-2 and its model, and no answer of it has a
+# usage. The card waits on an open decision, and `decide <card> 1` resumes that session with option 1.
+t_decisionnousage() {
+  local c=c20260101T000000-belt-7 p
+  setup '[]'; usdcard 7 "$c"
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree
+  echo 'case " $* " in *" --resume "*) cp "$STUB/brief" "$STUB/answer" ;; *) mkdir -p .conveyor && cp "$STUB/ask.json" .conveyor/decision.json ;; esac' > "$STUB/build"
+  printf '%s\n' "$ASKJSON" > "$STUB/ask.json"
+  jq -cn '{type: "system", subtype: "init", session_id: "b1-2", model: "m"},
+    {type: "assistant", session_id: "b1-2", message: {content: [{type: "text", text: "I asked the owner."}]}},
+    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage" \
+    || fail "the stand-in build stream could not be written"
+  # The wait is askowner()'s own, which only another process (decide) ends.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'SEATCARD=7; w=$CARDS/'"$c"'; cd "$R" && began '"$c"' 7 build || exit 1
+    t=$(buildsession '"$c"' 7 "$w" "Do it."); rc=$?; printf "%s\n" "$t"; echo "ask: $rc"' & p=$!
+  wait_until '[ -n "$(askcard)" ] || ! kill -0 '"$p"' 2>/dev/null' "cat '$T/$CASE/run.out'" || fail "the build neither asked nor ended"
+  [ -n "$(askcard)" ] || { wait "$p"; fail "the Claude build with no usage on its last answer got no open decision: $(cat "$T/$CASE/run.out")"; }
+  loop decide "$c" 1 > /dev/null 2>&1 || fail "decide $c 1 failed"
+  wait "$p"
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the build did not go on with the answer: $(cat "$T/$CASE/run.out")"
+  grep -q -- '--resume b1-2' "$STUB/sessions" && grep -qx 'The owner chose option 1: one' "$STUB/answer" \
+    || fail "decide $c 1 did not resume session b1-2 with option 1: $(cat "$STUB/sessions") / $(cat "$STUB/answer" 2>&1)"
+  # Bug it catches: claudelast() saving ctx 0, not null, for that no-usage session: fixresume() and warmdue() would take
+  # the 0 as a known context under the limit, so a fix would resume, and a ping would warm, a session of unknown context.
+  # The record's own model and account are given, so only its ctx can keep it out.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'FIXWARMPING=60; w=$CARDS/'"$c"'; jq -c "{ctx}" "$w.claudelast"
+    echo "fix=[$(fixresume "$w" "$(jq -r .model "$w.claudelast")" "$(jq -r .account "$w.claudelast")")]"; warmdue "$w" > /dev/null && echo "warm: due" || echo "warm: none"'
+  grep -qx '{"ctx":null}' "$T/$CASE/run.out" && grep -qx 'fix=\[\]' "$T/$CASE/run.out" && grep -qx 'warm: none' "$T/$CASE/run.out" \
+    || fail "the no-usage session b1-2 is not kept out of a fix resume and a warm ping: $(cat "$T/$CASE/run.out")"
+}
+
 # Picked card <card> of issue <n> asks <decision json> and gets option 1 (askdirect()). Its worktree is main with no
 # change and its resumed session changes nothing, replying <reply>. The build line is written from askowner()'s fields
 # (as checked() writes it, lib/card.sh), then the card's review step finds no change (emptychange(), then nochange(),
@@ -430,7 +510,7 @@ wfcard() { # <card> <n> <decision json> <reply> [forged]
     pre='ASKF=$(jq -c ". + {wontfix: \"option 2: WONT-FIX: an earlier answer\"}" <<<"$ASKF")'
   fi
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  askdirect "$1" "$pre" '[ $rc != 0 ] || { record "$ASKC" "$ASKN" build ok "$t" && emptychange "$ASKC" "$ASKN" "$w" "" && nochange "$ASKC" "$ASKN" "$w" brief; }'
+  askdirect "$1" "$pre" '[ $rc != 0 ] || { record "$ASKC" "$ASKN" build ok "$t" && emptychange "$ASKC" "$ASKN" "$w" "" && nochange "$ASKC" "$ASKN" "$w" brief; echo "nochange: $?"; }'
 }
 
 # Issue 2676 (D1). Bug it catches: the owner chose an option that ends the card with no change (won't fix), the
@@ -446,6 +526,8 @@ t_decisionwontfix() {
     || fail "option 1 \"WONT-FIX: leave the gap open\" answered, then no change: card $c's build line lacks the answer, or the card did not end with a closed line that names it: $(st "select(.card == \"$c\") | [.step, .reason, .wontfix] | @json") $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/closed" 2>&1)" = 7 ] && grep -qF -- '--reason not planned' "$STUB/close-comments" && [ ! -e "$CARDS/$c" ] \
     || fail "option 1 \"WONT-FIX: leave the gap open\" answered: #7 was not closed as not planned, or the worktree was kept: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
+  # Bug it catches too: nochange() ran `! wontfix || return`, so it returned 1 after it closed the card, and card() ended with that failure.
+  grep -qxF 'nochange: 0' "$T/$CASE/run.out" || fail "nochange() closed card $c for its won't-fix answer but did not exit 0: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: auto decide chose the won't-fix option (decide with CONVEYOR_DECIDEBY decision, as askcards() sends a

@@ -78,6 +78,8 @@ t_doctornopack() {
   grep -q "^missing: the pack $S/.conveyor/project.json; fix: run /conveyor-belt:setup" <<<"$out" || fail "doctor with no pack: $out"
 }
 # jq, git and gh not on PATH: each is named, and the project's checks are named as not checked; so is a valid host file.
+# Bug caught: with the jq builtin loaded (tools/sh-accel/load.sh, the runner's BASH_ENV), `command -v jq` held with no
+# jq on PATH, so doctor read the host file with jq and named it unreadable, with a fix, not as not checked.
 t_doctortools() {
   local X out; sample; X=$D/conveyor/conveyor.sh
   echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json"; out=$(cd "$S" && CONVEYOR_MAIN=$S PATH=$(without jq git gh) bash "$X" doctor 2>&1) && fail "doctor passed with no jq, git or gh: $out"
@@ -85,6 +87,25 @@ t_doctortools() {
     && grep -q '^missing: git (none on PATH); fix: run /conveyor-belt:setup' <<<"$out" && grep -q '^missing: gh, the GitHub CLI (none on PATH); fix: run /conveyor-belt:setup' <<<"$out" \
     && grep -q '^not checked: the pack' <<<"$out" && grep -q '^not checked: the host file' <<<"$out" && ! grep -q 'host file.*fix' <<<"$out" \
     || fail "doctor with no jq, git or gh: $out"
+}
+# jq alone not on PATH, git there. Bugs caught: the pack check, read with jq, ran when git alone was found (it named
+# the pack missing); and the optional checks read with jq (Serena, the lean settings, auto-update, the loops) ran with
+# no jq, so each printed a line read from nothing ("note: serena is not installed", "ok: one Conveyor loop ...") in
+# place of no line. A loop stands in, a bash running a file named conveyor.sh with serve on the case's host file (as
+# doctorloops finds one by its process, with no jq), so the loops check has a line to print when it runs.
+t_doctornojq() {
+  local X out sh=$T/$CASE/stand bp; sample; X=$D/conveyor/conveyor.sh
+  mkdir -p "$sh/co" && mkfifo "$sh/up" || fail "the stand-in's folder was not made"
+  printf '%s\n' 'sleep 60 & trap "kill $!" TERM; echo up > "$UP"; wait' > "$sh/conveyor.sh" # sleep: a stand-in loop until killed below
+  ( cd "$sh/co" && UP=$sh/up exec bash "$sh/conveyor.sh" serve ) & bp=$! # loop: a stand-in that sleeps, no loop run
+  read -r _ < "$sh/up" # the barrier: the stand-in has made its exec and set its trap
+  out=$(cd "$S" && CONVEYOR_MAIN=$S PATH=$(without jq) bash "$X" doctor 2>&1); local rc=$?
+  kill -TERM "$bp"; wait "$bp" 2>/dev/null
+  [ "$rc" != 0 ] || fail "doctor passed with no jq: $out"
+  grep -q '^not checked: the pack, its models' <<<"$out" && ! grep -q '^\(ok\|missing\): the pack' <<<"$out" \
+    || fail "doctor with no jq but git checked the pack: $out"
+  ! grep -qi 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out" \
+    || fail "doctor with no jq ran a check read with jq (Serena, lean settings, auto-update or loops): $(grep -i 'serena\|lean settings\|auto-update\|Conveyor loop' <<<"$out")"
 }
 # Bug caught (#110): a Mac ran Apple's jq 1.7.1, first on PATH, which rejects the engine's code, and doctor said only
 # "ok: jq". It names jq below its minimum, with the version found and where. The stub answers --version as Apple's

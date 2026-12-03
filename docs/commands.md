@@ -83,13 +83,20 @@
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
   If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
-  an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. If the issue
+  an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
+  when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless
+  you held the issue yourself or the retry has `--no-decision`. It also releases that hold when a retry by an older
+  version of Conveyor gave the card back and left the issue held. If the issue
   has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. If another
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
   When you answer a card's question, run `conveyor.sh decide <card> <answer>` before `retry`. For a card of a GitHub
-  issue, answer in the issue instead: edit its body, or add a comment. An edit or comment counts when it comes from the
-  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. Without an answer kept after the card blocked,
+  issue, you can also answer in the issue: edit its body, or add a comment. An edit or comment counts when it comes from the
+  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. The next card's
+  brief shows your answer under `## Owner decisions`: each such comment after the card blocked, and the text under each
+  `## Owner decision` heading of the body that you wrote, oldest first. A heading in a code block does not count. If
+  `retry` cannot read a line of the body and you edited the body after the card blocked, `retry` names that line and
+  changes nothing. If you did not edit it, `retry` uses only your comments. Without an answer kept after the card blocked,
   `retry`, `retry --fresh` and `retry <issue> --usd` refuse the card, change nothing and exit 2. The refusal names
   `decide` and `--no-decision`. `retry <issue | card id> --no-decision` gives the card back with no answer. `retry`
   of a split's umbrella checks each slice in the same way: it gives back the other slices and names each slice it
@@ -97,7 +104,11 @@
   asked with options (see `decide <card id> <option number>` below) is not checked.
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
-  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
+  it back. A card can also stop at its pick, with no line after it. When no loop runs, or the loop's list of its cards
+  was written after the pick and leaves that card out, `retry` says that the card ended at its pick, blocks it and
+  gives it back. When a `Depends on:` line holds the issue, an empty one too, `retry` first names that line: the pick
+  does not take the issue while that line stands. If `retry` then refuses, the reason it refuses is its last line.
+  `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
   card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
   the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the
   card's pid and, one per line, each process under it with its pid and its command line, cut to 120 characters.
@@ -161,9 +172,18 @@
   reviewed with it: give the card back with `conveyor.sh retry <card id> --fresh`, or with `retry <card id>` to keep
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
   The command refuses a card that is in flight or landed and a card that its review closed as already done, and says
-  which of these it is. It refuses a card with a GitHub issue
-  too, and prints only its usage line: edit the text of that issue instead. It refuses a decision that is only a number
-  when the card does not wait on a question that its build session asked: give the decision in words. When it refuses,
+  which of these it is. On a blocked or shut card of a GitHub issue, it adds the decision in the same form to the
+  end of that issue's text, and `retry <issue>` then gives the card back with it. It refuses the id of a card that
+  was given back when a newer card of the issue is in flight or landed. When the loop picks a card of the issue while
+  the command writes the text, the command says which card and exits 1: that card can be built without the
+  decision. An id that names no card is
+  refused: the command says it is no card id. It refuses a decision that is only a number
+  when the card does not wait on a question that its build session asked: give the decision in words. When a build on
+  another CLI than Claude Code asked a question and the card blocked, the card keeps that question. Then a number
+  keeps the text of that option as the decision, and words keep the words. A number that is not one of the options is
+  refused, and the line says how many options there are. On such a card of a GitHub issue, the decision is kept in
+  `decided/<issue>.md` in the state folder, under `## Owner decisions`, and the brief of each next card of the issue
+  has it after the issue's text: give the card back with `conveyor.sh retry <issue>`. When it refuses,
   it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
 - `conveyor.sh decide <card id> <option number> [--asked <time>]` answers a card that waits for your decision: its
@@ -252,6 +272,10 @@ The loop:
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
   (`conveyor/README.md`, Why the machine is busy).
+- `perf --json` prints the machine's load now, its readings and the processes that use it most, as one JSON object.
+  `perf --sample` adds one line of the same readings to `perf.jsonl` in the state folder: run it once a minute to keep
+  a history. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range to the object (`conveyor/README.md`,
+  Why the machine is busy).
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,

@@ -59,7 +59,7 @@ partran() { # <worktree>
 }
 # A whole-suite run's files, for the Tests page (the snapshot's tests part, testspart() of lib/testfiles.sh): a line
 # for the run appended to $SUITERUNS, {time, how (full: the Board's full test suite, lib/fulltest.sh; release:
-# release-prep's, commands/release-prep.sh), sha, wall (<wall seconds>, start to end, given for a run of every file; else null), files: {<file>: {result: ok or fail (its `-- ok|FAIL <file>` line;
+# release-prep's, commands/release-prep.sh), sha, wall (<wall seconds>, start to end, given for a run of every file not stopped at its limit: fullwall(), lib/fulllimit.sh; else null), files: {<file>: {result: ok or fail (its `-- ok|FAIL <file>` line;
 # null with none), sec (its last `TESTRUN sec` line's), cpu (its last such line's that gives one; null with none)}}}, read from the times its runner's own
 # report gave (<worktree>.reported, reported()), then the logs the run in <worktree> wrote (testlogs()) and its output
 # (<worktree>.test), so a runner's own line wins. A run that names no file adds no line. Given <yield seconds> (the

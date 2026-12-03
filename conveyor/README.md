@@ -82,7 +82,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
 - `failfast`: the rule Stop a card's tests at the first failure, on by default. On, a card's test step ends at its
   first failed case: no other test file or case starts, the files that still run stop, and the step names the files
-  that did not run. Each file's command gets `CONVEYOR_TEST_FAILFAST=1`. The run again after such a stop runs the failed
+  that did not run. Each file's command gets `CONVEYOR_TEST_FAILFAST=1`. Each worker of `test.poolCommand` gets a
+  path in `CONVEYOR_TEST_RED`. When a worker makes that file as soon as a test of its file fails, the other workers
+  stop then, and its own file runs to its end. The run again after such a stop runs the failed
   file, so the cases after the failed one run too; its cases that passed run again too, unless the test command
   leaves out the cases that its `CONVEYOR_TEST_RERUN` list names as passed. Off, the step runs every case that it
   selects. A release's suite runs every case with either setting. A main-red fix card's test step does not stop at
@@ -256,7 +258,10 @@ cycle, an add to an issue whose card is already running, and a remove of a numbe
 ## The loop's turn
 
 `run()` in `lib/run.sh` is the loop of `conveyor.sh run` and `conveyor.sh serve`. It takes the run lock and then
-goes turn after turn. Each turn calls these functions in this order:
+goes turn after turn. A loop that was stopped alone, for example after an update, can leave the processes of its cards
+behind. They hold its run lock, and no loop is over them. When `loop.json` names a loop whose process is gone, the
+next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
+`"loop": false` until that start, as the snapshot does. Each turn calls these functions in this order:
 
 - `turnopen` reads the pack, the machine hold and the control record, and starts the push when one is due. It also
   finds the code that a `serve` restarts on.
@@ -2464,6 +2469,15 @@ that names none has none, and the Board shows both of
 its buttons disabled with that reason. It runs only when asked, from Push and tests on the Board's Overview tab (`conveyor.sh full-test`),
 on main as it is at that moment, in a worktree of that commit alone and on one of the machine's test slots. Cards keep
 landing while it runs. One run at a time per project: a second press while one runs is refused and says so.
+The run's time limit is not the card's `testTimeout`. It is 2 times the time of the last run of every file on record for
+the project, and at least 1 hour. With no such run on record, the limit is 4 hours. A run that stopped at its time
+limit is not such a run. A release's suite run keeps its own limits.
+A run that stops at its time limit ends as cut. Its line says "stopped at its time limit, <s> s, after <done> of <of>
+cases; <n> not run". `foreman status` and the snapshot's `fullTest` show that line. A cut run lists its failed cases,
+but runs none of them alone and does not run the suite again.
+A run that ends by itself with no list of its files (`test-full.log`) runs each failed case alone in the file that the
+case's record names. A failed case with no such file is listed as "file not known", not confirmed as a code bug, and
+does not run again. Such a run does not run the whole suite again.
 
 - **Run full test suite** (`full-test`) runs it and shows the result, passed or failed with each failed case, and
   pushes nothing.
@@ -2522,7 +2536,11 @@ they added are removed. Ignored files,
 such as the linked dependencies, stay. Each run alone also puts back the files in the checkout's Git directory as it
 found them, and removes the files that the run added there. This does not include the `objects`, `refs`, `logs`,
 `worktrees` and `modules` folders, symbolic links or empty folders. Thus a pass that the runner records in a file there
-does not make it skip the file in the next run alone. The verdicts:
+does not make it skip the file in the next run alone. When the control record's `suiteMode` is `parallel`, the runs
+alone of different cases go side by side, at most the control record's `suiteAtOnce` at a time. Each case runs in its
+own copy of the worktree, and each run takes a test slot of its own. The three runs of one case still go one after
+another. In serial mode, the cases run alone one at a time. A run on a remote machine (a box) also runs them one at a
+time. The verdicts:
 
 - passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
 - failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine,

@@ -238,12 +238,24 @@ def refs(path):
     if ext in (".sh", ".py", ".jq", ".service", ""):
         text = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
     # The parts of the engine (conveyor/lib/*.sh) and the scripts of its commands (conveyor/commands/*.sh), sourced
-    # by conveyor.sh, read HERE as it sets it: the engine folder.
+    # by conveyor.sh, read HERE as it sets it: the engine folder; and CODE, the folder they run the engine Python from
+    # (PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state): the engine folder or a copy of it.
     if re.fullmatch(r"conveyor/(?:lib|commands)/[^/]+\.sh", path) and ".test." not in path:
-        text = "HERE=" + mk("conveyor") + "\n" + text
+        text = "HERE=" + mk("conveyor") + "\nCODE=" + mk("conveyor") + "\n" + text
     # The scripts of Foreman mode source lib.sh, which sets FHERE to their own folder.
     if re.fullmatch(r"conveyor/foreman/[^/]+\.sh", path) and ".test." not in path:
         text = "FHERE=" + mk("conveyor/foreman") + "\n" + text
+    # The Foreman modules (pylib/foreman/) reach those scripts through common.py FHERE (the foreman folder) and CODE
+    # (the engine folder): os.path.join(common.FHERE, "note.sh"), common.FHERE + "/archive.py". Only such a path is
+    # read; the bare folder (common.py FHERE = os.path.join(CODE, "foreman"), the definition dropped here) is not, as
+    # the walk would take it for all of the folder files. A bash -c script given the folder as its $1
+    # (["bash", "-c", <script that sources "$1/pollwait.sh">, "_", common.FHERE]) reads each "$1/<path>" in it as that path.
+    if re.fullmatch(r"conveyor/pylib/foreman/[^/]+\.py", path) and ".test." not in path:
+        text = re.sub(r"^(?:CODE|FHERE)\s*=.*$", "", text, flags=re.M)
+        text = re.sub(r"([\x27\"]-c[\x27\"]\s*,\s*)\x27([^\x27]*)\x27(?=\s*,\s*[\x27\"]_[\x27\"]\s*,\s*(?:common\.)?FHERE\b(?!\s*\+))",
+                      lambda m: m.group(1) + "\x27" + re.sub(r"\$(?:1|\{1\})(?=/)", mk("conveyor/foreman"), m.group(2)) + "\x27", text)
+        text = re.sub(r"\b(?:common\.)?(FHERE|CODE)\b(?:\s*\+\s*[\x27\"](/[^\x27\"]*)[\x27\"]|(?=\s*,\s*[\x27\"]))",
+                      lambda m: mk(os.path.join({"FHERE": "conveyor/foreman", "CODE": "conveyor"}[m.group(1)], (m.group(2) or "/")[1:])), text)
     text = rewrite(text, here, ext in (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx"))
     # A test builds its fixtures by paths a variable completes: they are not loads of the release.
     if ".test." not in os.path.basename(path):
@@ -294,13 +306,16 @@ def refs(path):
             if p in files:
                 out.add(p)
     # A module run by name from a folder the call puts on PYTHONPATH (PYTHONPATH="$HERE" python3 -S -m pylib.state, or -c "$PYMOD" pylib.state):
-    # its file and the __init__.py of each package above it. A module whose package is in no such folder (the
+    # its file and the __init__.py of each package above it; a run of a package (a folder: -m pylib.testsel) runs its
+    # __init__.py and __main__.py. A module whose package is in no such folder (the
     # standard library: python3 -m py_compile) is not of the engine; one whose package is there must be whole.
     places = re.findall(r"\bPYTHONPATH=\"?" + M, text)
     for mod in re.findall(r"\bpython3?(?:\s+-[A-Za-z]+)*\s+(?:-m|-c\s+\"\$PYMOD\")\s+([\w.]+)", text) if places else []:
         parts = mod.split(".")
         for b in (b for b in places if norm(os.path.join(b, parts[0])) in dirs):
-            need = [os.path.join(b, *parts[:i], "__init__.py") for i in range(1, len(parts))] + [os.path.join(b, *parts) + ".py"]
+            last = [os.path.join(b, *parts, "__init__.py"), os.path.join(b, *parts, "__main__.py")] \
+                if norm(os.path.join(b, *parts)) in dirs else [os.path.join(b, *parts) + ".py"]
+            need = [os.path.join(b, *parts[:i], "__init__.py") for i in range(1, len(parts))] + last
             for p in map(norm, need):
                 if p not in files:
                     sys.exit("closure: %s: python3 -m %s runs %s, but it is missing or untracked" % (path, mod, p))

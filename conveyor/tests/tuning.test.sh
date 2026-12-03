@@ -366,7 +366,7 @@ t_tuningzsharray() {
   local out
   out=$(. "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
     # Linux's regex library accepts an empty alternative, so no run here can show macOS's refusal: the expression is
-    # checked for one, then run through the same [[ =~ ]] as tn_zshline.
+    # checked for one, then matched the same way as tn_zshline.
     [[ $TN_ZSHARRAY != *'(|'* && $TN_ZSHARRAY != *'||'* && $TN_ZSHARRAY != *'|)'* ]] || echo "empty alternative in $TN_ZSHARRAY"
     for l in 'x=(a b)' 'y=1 x=(a b) z' 'x=1'; do
       if [[ $l =~ $TN_ZSHARRAY ]]; then printf '[%s]' "${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; else printf '[none]'; fi

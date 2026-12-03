@@ -105,9 +105,10 @@ t_benchpromptcheck() {
 
 # Bugs: the replay builds its prompt by hand, not through the engine version's reviewed(), so two engine versions that
 # would send other prompts compare exact; the retry of a review that ended with no verdict is not counted as a
-# session; the replay's change is not the recorded bytes; it writes outside its out folder, or runs where the
-# recorded cards folder already exists (beside live cards); an engine version is $SRC itself or a copy of its state/,
-# so each replay copies the live loop's records (GBs on a build checkout) past the run's temp share.
+# session, or the engine's probe before each Codex session (`codex exec --help`) is counted as one; the replay's
+# change is not the recorded bytes; it writes outside its out folder, or runs where the recorded cards folder
+# already exists (beside live cards); an engine version is $SRC itself or a copy of its state/, so each replay copies
+# the live loop's records (GBs on a build checkout) past the run's temp share.
 t_benchreplay() {
   setup '[]'
   local d=$T/$CASE in=$T/$CASE/in at=$T/$CASE/at v1=$T/$CASE/v1 out
@@ -133,6 +134,16 @@ t_benchreplay() {
   cmp -s "$in/staged.diff" "$d/a/snap/staged.diff" && cmp -s "$in/trailers" "$d/a/snap/trailers" || fail "the replayed change or trailers are not the recorded bytes"
   [ "$(<"$d/a/snap/worktree")" = "$at/cards/c7" ] && [ "$(tail -n 1 "$d/a/prompt.1")" = '# Issue: body of the issue' ] && cmp -s "$d/a/prompt.1" "$d/a/prompt.2" \
     || fail "the replay's reviewer did not read the brief at the recorded worktree, or its retry read another prompt"
+  # Bug: a probe of a CLI that this fixture's review never sends is counted as a session: `claude --help`
+  # (claudedyn(), lib/control.sh), `codex features list` (codexcaps(), when exec --help lists its flags) and
+  # `opencode run --help` (the OpenCode 2.x check, lib/paths.sh). Each goes to the replay's shim as its caller sends it.
+  local probe a
+  for probe in 'claude --help' 'codex features list' 'opencode run --help'; do
+    read -ra a <<<"$probe"
+    [ -x "$d/a/bin/${a[0]}" ] || fail "the replay made no shim for ${a[0]}: $(ls "$d/a/bin")"
+    "$d/a/bin/${a[0]}" "${a[@]:1}" < /dev/null > /dev/null 2>&1 || :
+    [ "$(wc -l < "$d/a/launches")" = 2 ] && [ ! -e "$d/a/prompt.3" ] || fail "the probe '$probe' was counted as a session: $(tr '\n' ' ' < "$d/a/launches")"
+  done
   out=$(rp "$v1" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"
   # The second engine version: one byte more in the review's instructions.
   copy_engine "$d/v2" --with-tests && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \

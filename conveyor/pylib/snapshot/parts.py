@@ -11,7 +11,6 @@ import fcntl
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -347,7 +346,7 @@ def presetlist(f):
     from .. import control as ctlpkg
     if not f.o.get("presets0"):
         return None
-    miss = " ".join(c for c in f.clinames.split() if not shutil.which(f.clibin.get(c, c)))
+    miss = " ".join(c for c in f.clinames.split() if not f.which(f.clibin.get(c, c)))
     words = [f"{k}={f.o.get(k, '')}" for k in ("presets0", "presets", "presettop", "presetrules", "suitetag")] + [
         f"nowmax={f.nowmax}", f"lanesmax={f.lanesmax}", f"lanekinds={enc(f.lanekinds)}", f"cardidre={f.cardidre}",
         f"efforts={enc(f.efforts)}", f"clinames={f.clinames}", f"missing={miss}", f"clock={f.now}",

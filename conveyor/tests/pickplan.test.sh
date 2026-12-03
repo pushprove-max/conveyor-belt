@@ -4,7 +4,8 @@
 # Engine cases: the pick plans outside the card records' lock, with its GitHub reads, and holds it only to choose again
 # on the records read there, with the plan's GitHub answers, and append the picked line (pick(), lib/pickplan.sh).
 # Each case runs the loop's pick turn (turnpick, lib/run.sh), the real caller, but t_pickplanpause, which calls pick()
-# as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read.
+# as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read; and
+# t_pickplanbackparents, which calls pick() and its give-backs (tcback()), as only their lines are under test.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -161,6 +162,45 @@ t_pickplancommit() {
   grep -q '^upnext plan free$' <<<"$calls" && grep -q '^testpick plan free$' <<<"$calls" && grep -q '^farstates plan free$' <<<"$calls" \
     || fail "the plan's calls of upnext(), testpick() and farstates() were not seen, so the watch proves nothing: $calls"
   ! grep -qE ' commit | held$' <<<"$calls" || fail "the pick's commit built the candidate list again, or a read of it ran under the records' lock: $calls"
+}
+
+# Bug it catches: the give-backs after the commit (tcback(), which pick() calls under the card records' lock) read the
+# review follow-ups' parent issues again under that lock (tcparents(): a closed parent's body asked of GitHub), or
+# pick() gave them no plan reading, or the wrong line of pick.tc, so a follow-up whose parent's `Depends on:` line
+# names a card shut without landing was held but never blocked. Here pick() runs whole, with the real partshut():
+# closed parent #7 names card A, shut. cX (in the plan) and cY (filed by tcadd() after the commit, before the
+# give-backs, same parent #7) are blocked on A by #7's line; cZ (parent #8, no such line) is picked, and cP (no
+# follow-up, a stale pdeps that names A) is not blocked; no gh call runs in the give-backs. With no plan reading, the
+# give-backs say so and block by the record's lines alone: cO, whose own body names A.
+t_pickplanbackparents() {
+  local a=c20261101T000000-main-0 out y o
+  setup "[]"
+  printf 'Fix it.\n\nDepends on: %s\n' "$a" > "$STUB/body.7" && printf 'Fix it.\n' > "$STUB/body.8" && mkdir -p "$ST/testactions" && jq -n --arg a "$a" '{cards: [
+    {id: $a, title: "a", body: "Do a.", time: "2026-10-31T00:00:00Z", card: $a, label: "Card"},
+    {id: "cX", title: "x", body: "Do x.", time: "2026-11-01T00:00:00Z", card: null, label: "Review follow-up of #7", parent: 7},
+    {id: "cZ", title: "z", body: "Do z.", time: "2026-11-03T00:00:00Z", card: null, label: "Review follow-up of #8", parent: 8},
+    {id: "cP", title: "p", body: "Do p.", time: "2026-11-04T00:00:00Z", card: null, label: "Card", pdeps: "Depends on: \($a)"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue, or the parents' bodies, were not written"
+  fx_in 'append "$(line "'"$a"'" 0 picked ok "{\"noIssue\":\"Card\",\"entry\":\"'"$a"'\"}")" && append "$(line "'"$a"'" 0 closed ok "{\"reason\":\"$OWNSHUT\"}")"'
+  [ "$RC" = 0 ] || fail "card A's picked and shut lines were not written: $(cat "$T/$CASE/run.out")"
+  # stub: a gh that counts each call made in the give-backs (in ghcalls, once inback is there), ahead of the fixture's on the PATH, as the parents' read runs gh under timeout, not a function
+  mkdir -p "$T/$CASE/bin" && printf '%s\n' '#!/usr/bin/env bash' "[ ! -e '$T/$CASE/inback' ] || echo \"\$*\" >> '$T/$CASE/ghcalls'" "exec '$STUB/gh' \"\$@\"" > "$T/$CASE/bin/gh" \
+    && chmod +x "$T/$CASE/bin/gh" || fail "the counting gh stub was not written"
+  # tcback() wrapped only to file cY as another writer would between the commit and the give-backs; then the real one runs.
+  fx_in 'PATH=$T/$CASE/bin:$PATH; eval "$(declare -f tcback | sed "1s/^tcback /pptcback /")"
+    tcback() { : > "$T/$CASE/inback"; tcadd "" y "Do y." "" "Review follow-up of #7" "[\"follow-up\"]" 7 > "$T/$CASE/y" && pptcback "$@"; }
+    p=$(pick "" "" "[]") && echo "pick: $p"'
+  out=$(cat "$T/$CASE/run.out"); y=$(cat "$T/$CASE/y" 2>&1)
+  [ "$(grep '^pick: ' <<<"$out")" = 'pick: cZ 0 false' ] && [ -n "$y" ] && [ ! -e "$T/$CASE/ghcalls" ] \
+    && [ "$(st 'select(.step == "blocked") | "\(.card) \(.waitsOn)"' | sort)" = "$(printf '%s\n' "cX $a" "$y $a" | sort)" ] \
+    || fail "with #7's line naming shut A, the pick's give-backs did not block cX and cY ($y) on A alone, or asked GitHub ($(cat "$T/$CASE/ghcalls" 2>/dev/null)): $(st 'select(.step == "blocked")'): $out"
+  fx_in 'PATH=$T/$CASE/bin:$PATH; tcadd "" o "Do o.
+
+Depends on: '"$a"'" "" Card > "$T/$CASE/o" && tcback null ""; echo "back: $?"'
+  out=$(cat "$T/$CASE/run.out"); o=$(cat "$T/$CASE/o" 2>&1)
+  grep -qx 'back: 0' <<<"$out" && [ -n "$o" ] && [ ! -e "$T/$CASE/ghcalls" ] && grep -qF "the pick's plan kept no reading of the review follow-ups' parent issues" <<<"$out" \
+    && [ "$(st "select(.step == \"blocked\" and .card == \"$o\") | .waitsOn")" = "$a" ] \
+    || fail "with no plan reading, the give-backs did not say so and block cO ($o) by its own line, or asked GitHub ($(cat "$T/$CASE/ghcalls" 2>/dev/null)): $(st 'select(.step == "blocked")'): $out"
 }
 
 # Bug it catches: each pick of a loop turn after the third on the turn's shared plan (PICKTURN) counted the

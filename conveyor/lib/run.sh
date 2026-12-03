@@ -366,12 +366,11 @@ shutends() { # <card id> <step>
   elif [ "$2" = land ] && [ "$w" != cap ]; then echo "conveyor: card $1 is in its land step; it is left to land" >&2; return 1
   elif [ "$q" = file ]; then echo "conveyor: card $1 has begun filing its follow-ups or the slices of its issue; it is left to finish" >&2; return 1; fi; echo "$n"
 }
-# run()'s cards in progress (running), set in run()'s own variables: its jobs less the push (pusher) and the other
-# jobs beside the cards (the heal passes, HEALSREJUDGER and HEALSFIXER, among them), and the cards it took over (took). A push so leaves its builder slot free. runcards: the card
-# ids of those it counts, one a line, from the same read of the jobs: one whose job ended, not yet reaped, is in neither.
+# run()'s cards in progress (running), set in run()'s own variables: the cards it holds (mine) whose job still runs, and the cards it took over (took).
+# Any other job (the push, the heal passes, the timer, a job no name holds) is no card: a push leaves its builder slot free, and a `run` with no card
+# left may end (runends()). runcards: the card ids it counts, one a line, from the same read of the jobs: one whose job ended, not yet reaped, is not counted.
 cardsrun() {
-  local j p; j=$(jobs -rp); runcards=''; for p in "${!mine[@]}"; do { [[ -v took[$p] ]] || grep -qxF -- "$p" <<<"$j"; } && runcards+=${mine[$p]%% *}$'\n'; done
-  running=$(($(printf '%s' "$j" | grep -cvx -e "${pusher:-0}" -e "${tester:-0}" -e "${taker:-0}" -e "${muter:-0}" -e "${sorter:-0}" -e "${prober:-0}" -e "${merger:-0}" -e "${fixer:-0}" -e "${asker:-0}" -e "${HEALSREJUDGER:-0}" -e "${HEALSFIXER:-0}") + ${#took[@]}))
+  local p; p_jobs; runcards=''; running=0; for p in "${!mine[@]}"; do { [[ -v took[$p] ]] || grep -qxF -- "$p" <<<"$P_JOBS"; } && { runcards+=${mine[$p]%% *}$'\n'; running=$((running + 1)); }; done
 }
 # The wait that ends a turn, in run()'s own variables: until the turn's timer, one of the loop's cards (mine), the
 # push (pusher), the machine hold's look (prober, which runends() waits for) or the sort the pick waits for (sorter,
@@ -389,14 +388,14 @@ turnwait() {
   local j=() p
   [ -z "${nudged:-}" ] || { nudged=''; return 0; }
   [ -z "$pusher" ] || j+=("$pusher")
-  for p in "$prober" "${sorter:-}"; do [ -z "$p" ] || ! jobs -rp | grep -qx "$p" || j+=("$p"); done
+  for p in "$prober" "${sorter:-}"; do [ -z "$p" ] || ! p_jobruns "$p" || j+=("$p"); done
   for p in "${j[@]}" "${!mine[@]}"; do kill -0 "$p" 2>/dev/null || return 0; done
   wait -n "$timer" "${j[@]}" "${!mine[@]}" 2>/dev/null; nudged=''
 }
 # A `run` (not a serve) may end at this turn, read in run()'s own variables: no card of its own runs or is left in mine (one
 # whose job ended after turnended() is in no count until the next turn ends it), no push (pusher) or machine-hold look (prober) is under way, and no pick waits.
 runends() {
-  [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$serve" ] && [ -z "$pusher" ] && [ -z "$waits" ] && { [ -z "$prober" ] || ! jobs -rp | grep -qx "$prober"; }
+  [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$serve" ] && [ -z "$pusher" ] && [ -z "$waits" ] && { [ -z "$prober" ] || ! p_jobruns "$prober"; }
 }
 # Sets due, in run()'s own variables: the script a `serve` restarts on once its code is stale (the pinned commit's
 # install, or the checkout's own), so the loop goes on picking on its stale code until it restarts (fresh(),
@@ -431,19 +430,19 @@ turnopen() {
   # A pack that follows the plugin's main or its releases: its pushed main, or newest release, is looked at once every IDLE seconds (take(),
   # lib/install.sh), a job beside the cards, never counted as one and given no run lock; a commit it takes is restarted
   # on at a later turn unless it changes no engine code (stale()).
-  if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - ttook)) -ge "$IDLE" ] && { [ -z "$taker" ] || ! jobs -rp | grep -qx "$taker"; } \
+  if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - ttook)) -ge "$IDLE" ] && { [ -z "$taker" ] || ! p_jobruns "$taker"; } \
     && packget plugin.follow f && [ -n "$f" ]; then
     ttook=$SECONDS; ( take ) 8>&- < /dev/null & taker=$!
   fi
   # A red release run's fix cards (relfixes(), lib/fulltest.sh): looked at once every IDLE seconds, a job beside the
   # cards as take() is; once each has landed and is in the commit release-prep tests (relhead(), lib/push.sh) and no card is open, it starts release-prep again.
-  if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - rtried)) -ge "$IDLE" ] && { [ -z "$fixer" ] || ! jobs -rp | grep -qx "$fixer"; }; then
+  if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - rtried)) -ge "$IDLE" ] && { [ -z "$fixer" ] || ! p_jobruns "$fixer"; }; then
     rtried=$SECONDS; ( relfixes ) 8>&- < /dev/null & fixer=$!
   fi
   # The blocked cards with kept work, and the held issues the nightly whole test filed, put to the owner as decisions,
   # the auto pass over a new one while auto is on, and the step each answer names (needsjob(), lib/needsask.sh): looked
   # at once every IDLE seconds, a job beside the cards as relfixes() is.
-  if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - atried)) -ge "$IDLE" ] && { [ -z "$asker" ] || ! jobs -rp | grep -qx "$asker"; }; then
+  if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - atried)) -ge "$IDLE" ] && { [ -z "$asker" ] || ! p_jobruns "$asker"; }; then
     atried=$SECONDS; ( needsjob ) 8>&- < /dev/null & asker=$!
   fi
   # The seats and the host's CLIs are worked out once in this shell (clis, its words dropped), so the check below,
@@ -526,12 +525,12 @@ turnended() {
 turnside() {
   # The whole test on main (maintest()), looked at once a minute: a job beside the cards, never counted as one, and
   # given no run lock (fd 8), so a loop that ends while it runs leaves the checkout free for the next loop.
-  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - mtried)) -ge 60 ] && { [ -z "$tester" ] || ! jobs -rp | grep -qx "$tester"; }; then
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - mtried)) -ge 60 ] && { [ -z "$tester" ] || ! p_jobruns "$tester"; }; then
     mtried=$SECONDS; ( maintest ) 8>&- < /dev/null & tester=$!
   fi
   # The idle mutation checks (mutnext(), lib/mutate.sh), looked at once a minute: a job beside the cards, never
   # counted as one, and given no run lock. No card's step runs one.
-  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - utried)) -ge 60 ] && { [ -z "$muter" ] || ! jobs -rp | grep -qx "$muter"; }; then
+  if [ -n "$serve" ] && [ -z "$new" ] && [ -z "$nopack" ] && [ $((SECONDS - utried)) -ge 60 ] && { [ -z "$muter" ] || ! p_jobruns "$muter"; }; then
     utried=$SECONDS; ( mutnext ) 8>&- < /dev/null & muter=$!
   fi
   # The monthly test-speed survey's issue (survey(), lib/survey.sh), looked at once a minute, in the loop itself: a
@@ -560,7 +559,7 @@ turncount() {
   # while the hold stands: a job beside the cards, never counted as one, and given no run lock; a `run` does not end
   # while it runs (runends()). Once its files pass on main the hold goes, so the next turn picks again and the cards on
   # hold test again.
-  if [ -n "$mhold" ] && [ $((SECONDS - htried)) -ge "$POLL" ] && { [ -z "$prober" ] || ! jobs -rp | grep -qx "$prober"; }; then
+  if [ -n "$mhold" ] && [ $((SECONDS - htried)) -ge "$POLL" ] && { [ -z "$prober" ] || ! p_jobruns "$prober"; }; then
     htried=$SECONDS; ( machineprobe ) 8>&- < /dev/null & prober=$!
   fi
   # Looked at again at each turn: a commit taken or landed later that brings the engine back to the code the loop runs
@@ -626,7 +625,7 @@ seatissues() { # <control record> <open issues, a json list>
   jq -r --slurpfile i <(printf '%s' "$2") '$i[0] as $i | .cards // {} | keys[] | select(tonumber | IN($i[].number))' <<<"$1" 2>/dev/null
 }
 turnask() {
-  fudepthcap; if declare -p took >/dev/null 2>&1; then healsparked "${#took[@]}"; else healsparked 0; fi; healsrejudgeturn; healsfixedturn; healsexpire; [ "$now" != running ] || healssweep # first when no adopted or land-branch card still runs older code, then at each turn, the parked findings of the self-heals list become harm (healsparked()); until its mark is written, the judge names the way of healing of each open self-heals entry that has none, in the background (healsrejudgeturn()); after a landing, the open entries main now fixes leave the list, in the background (healsfixedturn()); an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
+  fudepthcap; if [[ $(declare -p took 2>/dev/null) == 'declare -A took='* ]]; then healsparked "${#took[@]}"; else healsparked 0; fi; healsrejudgeturn; healsfixedturn; healsexpire; [ "$now" != running ] || healssweep # took counts only as run()'s assigned associative array, as a caller's scalar or valueless took fails "${#took[@]}" under set -u and ends the turn; first when no adopted or land-branch card still runs older code, then at each turn, the parked findings of the self-heals list become harm (healsparked()); until its mark is written, the judge names the way of healing of each open self-heals entry that has none, in the background (healsrejudgeturn()); after a landing, the open entries main now fixes leave the list, in the background (healsfixedturn()); an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   # The open issues a pick reads, asked before the sample starts, so the sample reads them from ISSUES, never from GitHub under the records' lock.
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
@@ -676,7 +675,7 @@ turnask() {
   [ "$asking" != 1 ] || [ -z "$issues" ] || umbrellas "$issues"
   # The sample of the minute, and while a card is in progress a weekly limit reading (reading() asks at
   # most every LIMIT_TTL seconds). Both are taken out of the loop's job list (they may take seconds: the sample asks
-  # GitHub for the queue, and a job of the loop's would count as a card).
+  # GitHub for the queue, and no turn waits for them).
   if [ $((SECONDS - sampled)) -ge "$SAMPLE" ]; then
     sampled=$SECONDS; ( sample "$building" "$cap" "$now" "$mhold" >/dev/null 2>&1 8>&- & )
     [ "$running" = 0 ] || ( reading >/dev/null 2>&1 8>&- & )
@@ -723,8 +722,12 @@ run() { # [max-cards] [serve]
   # flock still refuses one opened anew beside a running loop: the variable alone never passes the lock. No hook,
   # session, review or test under the loop is given fd 8 (git(), above, and the 8>&- where each starts), so one that
   # sets the variable opens the file anew and is refused.
+  # The start lock (sl), from before the run lock to the loop's first loop.json: runreap() (lib/machine.sh) runs under it, so it never takes a loop that has just taken the lock, and not yet said so, for one left by a gone loop.
+  local sl; exec {sl}>>"$STATE.runstart" && flock -w 30 "$sl" || { echo "conveyor: another loop has been starting here for 30 seconds" >&2; exit 1; }
   if [ -n "${CONVEYOR_ADOPT:-}" ] && [ /dev/fd/8 -ef "$STATE.run" ]; then adopt=$CONVEYOR_ADOPT; held=${CONVEYOR_KIDS:-}; else exec 8>>"$STATE.run"; fi; unset CONVEYOR_ADOPT CONVEYOR_KIDS
-  flock -n 8 || { echo "conveyor: a loop is already running here; a second one would pass the builder cap" >&2; exit 1; }
+  flock -n 8 || { [ -z "$adopt" ] && runreap; } || { echo "conveyor: a loop is already running here; a second one would pass the builder cap" >&2; exit 1; }
+  # Said now (sayself()), for a card it adopted that begins a step before its first turn: the commit read as its files loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
+  self=$(p_started $$); sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"; exec {sl}>&-
   # The cards in flight of the loop this one restarted from, as "<pid> <card> <issue> <commit>" lines: still this
   # process's children, running the code they started on. They are this loop's own cards from here on.
   while read -r p c n k; do [ -z "$p" ] || { mine[$p]="$c $n"; took[$p]=$k; }; done <<<"$adopt"
@@ -732,10 +735,7 @@ run() { # [max-cards] [serve]
   # A loop killed during its push left it. A push record whose process lives is a push that runs (the Board's Push
   # now, under the push lock): it stays.
   p=$(jq -r '.pid | numbers' "$PUSHING" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null || rm -f "$PUSHING"
-  self=$(p_started $$); codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
-  # Said now (sayself()), for a card it adopted that begins a step before its first turn: the commit read as its files
-  # loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
-  sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"
+  codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   # A wake (wakeloop(), lib/control.sh, on a hold, a release, an order, a filing, a card's end (cardrun()) or a ready card queued (tcadd())) is URG: it kills the turn's timer, as the turn's own end does,
   # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
@@ -771,7 +771,7 @@ run() { # [max-cards] [serve]
     # (idlemerge(), lib/push.sh, which checks the rule and the card records) is looked at once every IDLE seconds: a job
     # beside the cards, never counted as one, and given no run lock.
     if [ -n "$serve" ] && [ -z "$nopack" ] && [ -z "$new" ] && [ "$running" = 0 ] && [ -z "$pusher" ] && [ $((SECONDS - gtried)) -ge "$IDLE" ] \
-      && { [ -z "$merger" ] || ! jobs -rp | grep -qx "$merger"; }; then
+      && { [ -z "$merger" ] || ! p_jobruns "$merger"; }; then
       gtried=$SECONDS; ( idlemerge ) 8>&- < /dev/null & merger=$!
     fi
     # A card that landed after this turn's push check is owed a push no turn has tried: one more turn makes it.

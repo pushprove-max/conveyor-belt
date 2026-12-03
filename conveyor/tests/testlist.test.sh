@@ -77,8 +77,8 @@ t_testlistlinkhygiene() {
       | "\($k) -> \(.)"' "$SRC/../.conveyor/test-links.json" 2>&1)
   [ -z "$got" ] || fail ".conveyor/test-links.json holds bystander links: $got"
   got=$(jq -c '[(.["conveyor/lib/card.sh"] | map(select(startswith("conveyor/tests/port")))), .["docs/units.md"]]' "$SRC/../.conveyor/test-links.json" 2>&1)
-  [ "$got" = '[["conveyor/tests/port.test.sh","conveyor/tests/portagain.test.sh","conveyor/tests/portauto.test.sh","conveyor/tests/portfix.test.sh"],[".claude/scripts/__tests__/dashboard.test.sh","README-pages.test.sh"]]' ] \
-    || fail ".conveyor/test-links.json lost a genuine link of conveyor/lib/card.sh to the port tests or of docs/units.md to its doc test: $got"
+  [ "$got" = '[["conveyor/tests/port.test.sh","conveyor/tests/portagain.test.sh","conveyor/tests/portauto.test.sh","conveyor/tests/portfix.test.sh"],[".claude/scripts/__tests__/dashboard.test.sh"]]' ] \
+    || fail ".conveyor/test-links.json lost a genuine link of conveyor/lib/card.sh to the port tests or of docs/units.md to its Board test: $got"
 }
 
 # The project's own map wins over the name: .conveyor/test-links.json links lib/cartsum.js to far/cartsum.test.js.

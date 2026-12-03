@@ -6,7 +6,7 @@ its work kept, until you retry or close it.
 
 A card that is blocked with its work kept also shows as an open decision on the Board, once. The recommended option is
 "Retry keeping the work": the loop gives the card back as `conveyor.sh retry <issue>` does. Only your own answer releases a held issue:
-your answer on the Board, or one given with `decision.sh answer <id> <answer> --by owner`. When auto or the Foreman gives the answer, a held issue stays held until you release it. "Fresh retry" gives it back
+your answer on the Board, or one given with `decision.sh answer <id> <answer> --by owner`. When auto or the Foreman gives the answer, a held issue stays held until you release it, except for the hold of a card's question that you answered in the issue (see below). "Fresh retry" gives it back
 as `retry <issue> --fresh` does, and the next card builds from nothing. "Leave it held" changes nothing.
 The loop looks for answers after each wait of the `tunables.idle` setting in the pack, and acts on an answer then. If you
 retry or shut the card by hand first, the loop closes the decision and takes no step.
@@ -285,10 +285,14 @@ blocks the card in the same way, with the reason "<step>: the session changed no
 question>". Neither card gets a fix session or a review. Conveyor posts the reason on the issue and holds the issue,
 as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
-you, release the issue in **Held**. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
+you, release the issue in **Held**. If the issue was not held before the card blocked, a retry by the Foreman or by
+auto after your answer also releases it. If you held the issue yourself, before or after the block, it stays held
+until you release it. Only an older version of Conveyor is different: it kept no record of a hold you added after the block,
+so the retry releases that hold too. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
 click **Retry**. Before you click it, keep your answer on the card with `conveyor.sh decide <card> <answer>`. Retry
 refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
-issue, or a `decide` of a card with no GitHub issue. `conveyor.sh retry <issue | card id> --no-decision` gives the card
+issue, or a `decide` of the card. The next card's brief shows that answer under `## Owner
+decisions`, so the build does not ask again. `conveyor.sh retry <issue | card id> --no-decision` gives the card
 back with no answer. A main-red fix card is not blocked in this way: it runs its
 cases again on main.
 
@@ -327,7 +331,14 @@ files its issue, and card test steps keep the case off.
 
 A "Push blocked" fix card (see Push, below) is not a main-red fix card here, also when main is red at its commit.
 Its cases passing on main do not close it, as its push check can still fail. Before its build session it runs no
-case. Its change is checked as a bug card's change. When its session changes no file, it goes the way below.
+case. Its change is checked as a bug card's change. When its session changes no file, the push's check runs again
+on main as it is now. Conveyor runs `git push --dry-run` of main from the card's worktree, so git runs main's
+pre-push hook as it does for the push: one run for each push URL, with that URL's own copy of the branch. All
+runs together get one `tunables.pushTimeout`. When the check passes, and any cases of the card also pass on main, the card ends as
+`closed`, and its `closed` line names the check and main's commit. When the check fails, the card is blocked. Its
+reason names each failing test that the run names, whatever the session's reply says, and the push block stays.
+When main has no pre-push hook that can run, the card is blocked and its reason says so. The card is also blocked
+when the dry run fails but no hook run fails, for example when a push URL refuses the push or cannot be reached.
 
 Any other build session that changes no file blocks the card with "the session made no change", unless
 its reply ends with one of two lines:
@@ -338,12 +349,18 @@ its reply ends with one of two lines:
   reviewer checks each `Done when` item against the evidence that the line names. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
-  limit leaves out is counted in the evidence, not shown.
+  limit leaves out is counted in the evidence, not shown. For each issue that the line names, the reviewer also sees
+  whether Conveyor holds it at the time of the review, with the reasons that the Board's **Held (not built)** column shows for it:
+  `Conveyor: held (your hold)`, `Conveyor: held (waits for #14)`, `Conveyor: released at <time>`,
+  `Conveyor: not in the control record`, or `Conveyor: hold not known (the control record could not be read)`. The
+  session does not have to run `control hold` to prove that an issue it filed is held.
 
 When the reviewer answers GO, Conveyor closes the issue and the card ends as `closed`, not landed. For
 `DONE-OUTSIDE`, the issue's closing comment is the session's report, and the card's reason starts "Done outside
-the repository". When the reviewer answers NO-GO, or gives no clear verdict, the card is blocked, and the reason
-gives what the reviewer found.
+the repository". When the reviewer answers NO-GO to an `ALREADY-DONE` line for the first time, the card is built again,
+and the build session gets the reviewer's findings. Its change is checked and reviewed like any build's change. If it
+changes nothing again, its reply goes the same way as above, and a second NO-GO blocks the card. When the reviewer answers NO-GO to a `DONE-OUTSIDE` line, or gives no clear verdict,
+the card is blocked, and the reason gives what the reviewer found.
 
 Before a build, fix or review session starts, Conveyor checks that the CLI of its seat is on PATH. An update or a
 reinstall can remove a CLI for a short time. So when the CLI is missing, Conveyor reads the host's CLIs again for
@@ -426,7 +443,12 @@ no longer waits on the question, the decision closes.
 card and its issue: when they are spent, the answer blocks the card.
 
 A card can ask 2 decisions. A third request blocks the card with the reason "asked more than 2 decisions". A
-decision file that is not in this form also blocks the card, and the reason says why. Only the build session can ask:
+decision file that is not in this form also blocks the card, and the reason says why. A build on Codex, OpenCode or
+another CLI cannot wait for your answer: its question blocks the card, and the card keeps the question in
+`kept/<card id>/decision.json` in the state folder. `conveyor.sh decide <card id> <option number>` then keeps that
+option as your decision, and `decide <card id> <decision>` keeps your words. `retry` starts a new build with it. For a
+card of a GitHub issue, the decision is kept in `decided/<issue>.md` in the state folder, and the brief of each next
+card of the issue has it after the issue's text. Only the build session can ask:
 the file that a fix or rebase session writes is removed, and the card does not wait. The decision file is never part
 of the card's change: the work that a blocked or shut card keeps does not have it.
 

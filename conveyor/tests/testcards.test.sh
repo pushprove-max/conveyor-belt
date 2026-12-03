@@ -488,7 +488,7 @@ t_nipartclosed() {
   echo '7 8 OPEN' > "$STUB/subs"
   fx_in 'tcadd "" "Finding" "Body." "" "Review follow-up of #8" "[\"follow-up\"]" 8 > /dev/null'
   id=$(jq -r '.cards[0].id' "$(nicards)")
-  fx_in "ONLY='[7]' ONLYNAMED='[7]'; "'declare -A shuts=() mine=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=null
+  fx_in "ONLY='[7]' ONLYNAMED='[7]'; "'declare -A shuts=() mine=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= ctl=null
     turnask >/dev/null 2>&1; echo "$ONLY"; echo "7 8 CLOSED" > "$STUB/subs"; turnask >/dev/null 2>&1; echo "$ONLY" && locked testpick "$(jq -c . "$STUB/issues.json")"'
   [ "$(cat "$T/$CASE/run.out")" = $'[7]\n[7,8]\n'"$id 0 false" ] \
     || fail "a run limited to the closed #7, its part #8 open and then closed, did not give [7] and then [7,8] and take the follow-up card $id of #8: $(cat "$T/$CASE/run.out")"

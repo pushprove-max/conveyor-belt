@@ -561,10 +561,11 @@ for s in build landed; do
   ! grep -q '^needs you: push blocked' <<<"$out" || fail "pushError.fix state $s, needsYou false: a needs-you line for the push block, with nothing for the owner to do: $out"
 done
 # Fourth review: with the rule off and no loop running, the line said "start the loop", but a started loop does not
-# push with the rule off (owed(), lib/push.sh): the step is Push now.
+# push with the rule off (owed(), lib/push.sh): the step is Push now. Bug it also catches: the same line said "it will
+# not pass on a retry" while it told the owner to push again, though the landed fix makes the next push pass.
 snap "\"landed\" as \$s | true as \$y | $e | .health.loop = false | .control = {rules: {push: false}}"
 out=$(cd "$M" && bash "$SRC/../conveyor.sh" foreman status 2>&1) || fail "foreman status failed: $out"
-grep -qxF 'needs you: push blocked: typecheck-web failed after #12; it will not pass on a retry; its fix card c20261115T115900-alpha-0 landed, and the rule Push when a card lands is off: push main (Push now)' <<<"$out" \
+grep -qxF 'needs you: push blocked: typecheck-web failed after #12; its fix card c20261115T115900-alpha-0 landed, and the rule Push when a card lands is off: push main (Push now)' <<<"$out" \
   || fail "pushError.fix state landed, needsYou true, health loop false, control rules push false: no needs-you line saying Push now in: $out"
 snap "\"blocked\" as \$s | true as \$y | $e"
 out=$(cd "$M" && bash "$SRC/../conveyor.sh" foreman status 2>&1) || fail "foreman status failed: $out"

@@ -243,7 +243,11 @@ t_repairlands() {
   # loop: card() writes the pass line with the lane's reason and lands while the hold stands; no function gives them
   ( loop run 1 > "$STUB/run.out" 2>&1 ) & lp=$!
   # A card the lane does not pass waits for the machine: the control is mended then, so that the run ends.
-  wait_until '[ -n "$(st '"'"'select(.step == "landed") | .issue'"'"')" ] || grep -qs "waiting for the machine" "$T/$CASE/cards/"*.live' 'cat "$STUB/run.out"' \
+  # The ceiling is the run's own work (a build, a review, the card's two runs, main's run and the lane's three clean
+  # runs), scaled by the load factor: the case alone took 30 s on a quiet machine and 106 s on a busy one, so
+  # wait_until's fixed 120 s ran out under a full test's load. It stays under the case's own limit (the file's
+  # # timeout: line), so a hang still fails here.
+  WAIT_CEILING=$(loadlimit 240) wait_until '[ -n "$(st '"'"'select(.step == "landed") | .issue'"'"')" ] || grep -qs "waiting for the machine" "$T/$CASE/cards/"*.live' 'cat "$STUB/run.out"' \
     || fail "the card neither landed nor waited: $(cat "$STUB/run.out")"
   [ -n "$(st 'select(.step == "landed") | .issue')" ] || sed -i '/^main fail three$/d' "$STUB/plan"
   wait "$lp"; out=$(cat "$STUB/run.out")

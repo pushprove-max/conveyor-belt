@@ -101,7 +101,9 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
 # outsider's save; when the owner and an outsider both saved in it, or a save in it has no known login, it leaves no
 # owner's copy (the owner may have taken theirs out and the outsider written its own); a deleted version before it
 # leaves the yes. The count
-# starts at the kept text's place in the history, RELBODIES/<issue>.rev (relrev()): that version may be deleted since,
+# starts at the kept text's place in the history, RELBODIES/<issue>.rev (relrev()), with the text at that place
+# (RELBODIES/<issue>.revtext when the kept text is not that version, as after the owner's decision: relrevput()),
+# and the lines follow the kept text: that version may be deleted since,
 # and any other version, deleted or not, is not a start. No clock is read. History that cannot be read (more than 100
 # versions, a version with no save time, a version with no text that is not deleted, a newest version that is not the
 # text, a first not saved by the author; said on stderr, also when it grew past 100 since the place was kept), no kept
@@ -109,7 +111,7 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
 # still has text that is not the kept text (the owner's copies before the release would count again) adds no line, nor
 # does gh failing (said on stderr): the card then waits for the yes, and the next turn reads again.
 relyes() { # <issue> <the issue json>
-  local q p long="conveyor: #$1: its edit history has more than 100 versions, so no line added since your yes counts"
+  local q p t long="conveyor: #$1: its edit history has more than 100 versions, so no line added since your yes counts"
   [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
   p=$(cat "$RELBODIES/$1.rev" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] \
     || { if [ -z "$p" ] && [ -e "$RELBODIES/$1.rev" ]; then echo "$long" >&2
@@ -122,7 +124,8 @@ relyes() { # <issue> <the issue json>
       part) echo "conveyor: #$1: its edit history could not be read whole, so no line added since your yes counts" >&2 ;;
     esac
   else echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; fi
-  jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg p "$p" "$RELVJQ"'$r[0] as $r
+  t=$RELBODIES/$1.md; [ ! -e "$RELBODIES/$1.revtext" ] || t=$RELBODIES/$1.revtext
+  jq -c --rawfile b "$t" --rawfile kept "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg p "$p" "$RELVJQ"'$r[0] as $r
     | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
     def times($a): [yes[] | select(. == $a)] | length;
     ($r.data.repository[$k]? // null) as $i | [$r.data.viewer.login?, $r.data.repository.owner.login? | strings] as $who
@@ -139,14 +142,14 @@ relyes() { # <issue> <the issue json>
               | [., c($k[$i])] | min)) as $t
         | range($t) as $_ | $a] end
       else [] end) as $add
-    | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
+    | .body = $kept + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
 }
 # <issue>'s edit history as GitHub's GraphQL API gives it, with who asks (viewer) and the repository's owner; fails
 # when gh fails or gives no viewer.
 relhist() { # <issue>
   local q
   q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
-    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
+    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body createdAt author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
     && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" && printf '%s\n' "$q"
 }
 # relv(<the issue of relhist()>): its versions oldest first, [{by, at, gone, text}] (with no edit, the text as opened;
@@ -191,8 +194,12 @@ relrevnew() { # <issue> <the text file> [later] [the file to write, in place of 
   p=$(relrev "$1" "$2" "${3:-}"); r=$?
   case $r in 0 | 2) printf '%s\n' "$p" > "$f" ;; 1) return 0 ;; *) return 1 ;; esac
 }
-relrevput() { # <issue> [the file relrevnew() wrote, in place of RELBODIES/<issue>.rev.new]
-  local f=$RELBODIES/$1.rev n=${2:-$RELBODIES/$1.rev.new}
+# With [the text file], the text at that place is kept as RELBODIES/<issue>.revtext, when the kept text is not that
+# version (the owner's decision added to the text of the yes: carddecideissue(), lib/testcardact.sh); with none, it is
+# removed, as the kept text is the version at the place.
+relrevput() { # <issue> [the file relrevnew() wrote, in place of RELBODIES/<issue>.rev.new] [the text file]
+  local f=$RELBODIES/$1.rev n=${2:-$RELBODIES/$1.rev.new} t=${3:-}
+  if [ -z "$t" ]; then rm -f "$f"text || return 1; elif [ "$t" != "$f"text ]; then mv -f "$t" "$f"text || return 1; fi
   if [ -e "$n" ]; then mv -f "$n" "$f"; else rm -f "$f"; fi
 }
 # The pick's read again (rehold(), lib/pick.sh) of the place of each kept text (RELBODIES) that has none, as its read at
@@ -203,18 +210,20 @@ relrevput() { # <issue> [the file relrevnew() wrote, in place of RELBODIES/<issu
 # and the next pick reads again. An empty place (more than 100 versions) is not read again. Under the records' lock,
 # but for the read of GitHub: the pick's plan (pickholds(), lib/pickplan.sh) asks with read outside the lock, which
 # writes each place as RELBODIES/<issue>.rev.pick, then with put under it, which keeps each such place and reads none.
+# The text read for is the one at the place (RELBODIES/<issue>.revtext, relrevput()) when it is kept, else the kept text.
 relrevs() { # <open issues json> <the control record> [read | put]
-  local n f s
+  local n f s t
   [[ $2 == *'"sum":"'* ]] || return 0 # no release keeps a sum: no jq for it, as in edited()
   for n in $(jq -r --argjson c "$2" '.[] | (.number | tostring) as $k | select(($c.released[$k] | objects | .sum | type) == "string"
       and $c.released[$k].changed == null and (.number | IN(($c.held // [])[]) | not)) | $k' <<<"$1"); do
     f=$RELBODIES/$n
     [ -e "$f.md" ] && [ ! -e "$f.rev" ] || continue
     s=$(p_sha256 < "$f.md") && [ -n "$s" ] && [ "$s" = "$(jq -r --arg k "$n" '.released[$k].sum' <<<"$2")" ] || continue
+    t=''; [ ! -e "$f.revtext" ] || t=$f.revtext
     case ${3:-} in
-      read) relrevnew "$n" "$f.md" later "$f.rev.pick" ;;
-      put) [ ! -e "$f.rev.pick" ] || relrevput "$n" "$f.rev.pick" ;;
-      *) relrevnew "$n" "$f.md" later && relrevput "$n" ;;
+      read) relrevnew "$n" "${t:-$f.md}" later "$f.rev.pick" ;;
+      put) [ ! -e "$f.rev.pick" ] || relrevput "$n" "$f.rev.pick" ${t:+"$t"} ;;
+      *) relrevnew "$n" "${t:-$f.md}" later && relrevput "$n" "" ${t:+"$t"} ;;
     esac || echo "conveyor: #$n: the place of the text you said yes to could not be kept in $RELBODIES; the next pick reads it again" >&2
   done
 }

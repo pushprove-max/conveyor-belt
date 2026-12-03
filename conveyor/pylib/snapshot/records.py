@@ -247,11 +247,13 @@ def qline(e):
 
 def qsay(f, s, err):
     """qsay(): a moved entry's note is said once; QUARANTINE.said holds the cksum of each entry's line said, read and
-    added under that file's lock. To an err of /dev/null nothing is marked said, as no one reads it."""
+    added under that file's lock. To an err of /dev/null nothing is marked said, as no one reads it; nor with the fact
+    quiet (snapkeep's caller's stderr is /dev/null, where err is its pipe to KEPT.err)."""
     try:
         quiet = os.path.samestat(os.fstat(err.fileno()), os.stat(os.devnull))
     except (AttributeError, OSError, ValueError):
         quiet = False
+    quiet = quiet or f.o.get("quiet") == "1"
     with contextlib.ExitStack() as x:
         q = said = None
         if not quiet and any(w == "moved" for w, _ in s):
