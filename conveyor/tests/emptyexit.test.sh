@@ -84,3 +84,26 @@ t_emptyapi() {
   [ "$(wc -l < "$STUB/sessions")" = 3 ] || fail "after its empty-end resume was refused by the API, the build was not run exactly 3 times (resumed for an empty end a second time): $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
   [ "$(sed -n 's/^line=//p' "$T/$CASE/run.out" | jq -r '.resumedEmpty')" = true ] || fail "the build's line lost resumedEmpty after the API retry: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: a build that stalled after $1 of recorded usage, whose stall resume then spent $2 and ended with exit
+# 0, no reply and no change, got an empty-end resume capped at 3 (--max-budget-usd 3): the cap left out the stalled
+# try's dollars (x.spent, session1(), lib/session.sh), as watch() clears the stall marker for the next try. Tries: 1
+# answers with 50000 output tokens ($1 on claude-opus-5-5) and stalls (a real stall: watch() must end it and clear its
+# marker on the next try, which a stub of watch() cannot show); 2 (the stall's resume) costs $2 and ends empty; 3 (the
+# empty-end resume) makes a change. Its cap is 5 less 1 less 2: 2.
+t_emptystallusd() {
+  local c3
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one; tune '.tunables.stuck = 2 | .tunables.reviewPause = 1'
+  cat > "$STUB/build" <<'EOT'
+n=$(wc -l < "$STUB/sessions")
+[ "$n" != 1 ] || { echo '{"type":"assistant","session_id":"0aa1-b2","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":50000}}}'; exec sleep 60; } # sleep: a stalled try, ended by the engine
+echo '{"type":"assistant","session_id":"0aa1-b2"}'; [ "$n" != 3 ] || echo two >> a.txt
+jq -cn '{type: "result", is_error: false, result: "", num_turns: 10, usage: {input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100000}}'; exit 0
+EOT
+  seatset model claude-opus-5-5; loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export CONVEYOR_CLAUDEHEADLESS=0001; f=$(session "$FXWT" "Build the issue.") && printf "line=%s\n" "$f"'
+  c3=$(sed -n '3s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions")
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [ "$c3" = 2 ] \
+    || fail "after a stalled try spent \$1 and its resume \$2 with no reply, the empty-end resume's cap ('$c3') is not 2 of the card's \$5: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
+}

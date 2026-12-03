@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The commands each open card takes in the snapshot (pylib/snapshot/acts.py), against the shell's own functions run
-on the same cards folder: actsnap() (lib/snapshot.sh) with skipmodes(), skiprun(), ownfails() and ownfailed()
-(lib/skiptests.sh), testfails() (lib/testrun.sh), stuckcard() and shutends() (lib/run.sh), the state database's
-answers given by a stub that reads the fixture's lines. Run by conveyor/unit/unit.sh when a module named below
+"""The commands each open card takes in the snapshot (pylib/snapshot/acts.py): a run's failure to fix against the
+shell's own ownfailed() (lib/skiptests.sh, which skip-tests runs) on the same cards folder, the state database's
+answers given by a stub that reads the fixture's lines; each card's commands against the values the bash snapshot's
+actsnap() gave on the same folder. Run by conveyor/unit/unit.sh when a module named below
 changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_acts.py."""
 # unit: conveyor/pylib/snapshot/acts.py
 import importlib
@@ -22,7 +22,7 @@ snapfix = importlib.import_module("pylib.tests.snapfix")
 
 FNS = [("testlogs", "lib/session.sh"), ("testfails", "lib/testrun.sh"), ("failout", "lib/failat.sh"), ("tapjq", "lib/failat.sh"),
        ("partjq", "lib/failat.sh"), ("ownfails", "lib/skiptests.sh"), ("ownfailed", "lib/skiptests.sh"), ("skiprun", "lib/skiptests.sh"),
-       ("skipmodes", "lib/skiptests.sh"), ("stuckcard", "lib/run.sh"), ("shutends", "lib/run.sh"), ("actsnap", "lib/snapshot.sh")]
+       ("stuckcard", "lib/run.sh"), ("shutends", "lib/run.sh")]
 # The state database (stdb ask card <card>) and the records (recs) as the fixture's lines; the pack's test.command.
 STUBS = f""". {CONVEYOR}/lib/portable.sh || exit 1
 """ + """stdb() { [ "$1 $2" = "ask card" ] && jq -c --arg c "$3" 'select(.card == $c)' "$LINES"; }
@@ -75,7 +75,7 @@ RUNS = {
 
 
 class Own(unittest.TestCase):
-    def test_failure_to_fix_as_the_shell(self):
+    def test_failure_to_fix_as_skip_tests(self):
         """Bug caught: the Board's Skip tests fix button shows (or not) otherwise than skip-tests takes it: a run has a
         failure to fix when a log names a failed file (not one refused for want of room), a run of one file named by
         its command, a failure line of the output before any file of the run began (not a to-do one, nor one in a TAP
@@ -107,8 +107,9 @@ def line(card, issue, step, t, **kw):
 
 
 class Acts(unittest.TestCase):
-    def test_commands_as_the_shell(self):
-        """Bug caught: the Python snapshot gives every open card no command (acts {}), or others than actsnap(): land
+    def test_commands(self):
+        """Bug caught: the Python snapshot gives every open card no command (acts {}), or others than the bash
+        snapshot's actsnap() gave (the values below are its own): land
         (and fix, with a failure to fix) while the card's Test step runs, shut while shut would end it (not a land
         step but one that waits for room under the cap, nor one that files; the step read as stuckcard prints it, a
         start with no step reading as its process's state); none for a card with no process line, and no entry for
@@ -131,11 +132,7 @@ class Acts(unittest.TestCase):
             for c in ("cA-1", "cG-7", "cK-11"):
                 write(os.path.join(cards, c + ".live"), json.dumps({"step": "build"}) + "\n" + json.dumps({"step": "test", "pid": me}) + "\n")
             write(os.path.join(cards, "cA-1.testlog", "a"), "== t/a.sh\n-- FAIL t/a.sh\n")
-            write(os.path.join(d, "lines"), "".join(json.dumps(x) + "\n" for x in ls))
-            rc, out, err = snapfix.bash(shell() + "\nactsnap", LINES=os.path.join(d, "lines"), CARDS=cards, CMD="")
-            self.assertEqual(rc, 0, err)
             got = acts.acts(F(cards), ls)
-        self.assertEqual(got, json.loads(out))
         self.assertEqual(got, {"cA-1": ["land", "fix", "shut"], "cB-2": ["shut"], "cC-3": [], "cD-4": [], "cF-6": [], "cG-7": ["shut"],
                                "cH-8": ["shut"], "cI-9": [], "cJ-10": ["shut"], "cK-11": ["land", "shut"]})
 
@@ -147,6 +144,17 @@ class Acts(unittest.TestCase):
             for text in ("{", '{"step":"test","pid":1}\n{"step":"test","pid":2}\n', '{"step":"test","pid":4194311}', "3\n"):
                 write(os.path.join(d, "c1.live"), text)
                 self.assertFalse(acts.skiprun("c1", ls, d), text)
+
+    def test_values_stream(self):
+        """Bug caught: values() reads one value a line, not a stream as jq reads it, so two values on one line or an
+        array over two lines (a ledger line, the alert rules' output, which watch_alerts.py and watch_limit.py read) do
+        not read; or a value that does not read is passed over."""
+        self.assertEqual(acts.values('{"a":1} [2]\n[3,\n 4]\n'), [{"a": 1}, [2], [3, 4]])
+        self.assertEqual(acts.values(""), [])
+        self.assertEqual(acts.values(" \n\t"), [])
+        with self.assertRaises(acts.Bad):
+            acts.values('{"a":1} x\n[2]')
+        self.assertEqual(acts.values('{"a":1} [2,\n x', whole=False), [{"a": 1}], "not whole: the values before the first that does not read")
 
 
 if __name__ == "__main__":

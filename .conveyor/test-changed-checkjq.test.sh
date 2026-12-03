@@ -51,14 +51,16 @@ listing() {
   git -C "$R" commit -qam "$1" || { echo "not ok - the change to $1 could not be committed"; return 1; }
 }
 rc=0
-# schema.py, the record check's rules: every file its area and links give (batch.test.sh and its four links,
-# testruns.test.sh among them) fits in the first n: a selector that drops any one of them fails here, not only one
-# that drops testruns.test.sh.
+# schema.py, the record check's rules: its area and links give more files than n, so a card runs the first n of the
+# listing and, past the cap, each file the links give the change (testlist.sh linkskept()). The listing names every
+# given file (a selector that drops any one fails here), and the card runs batch.test.sh and testruns.test.sh. Bug: the
+# test asked for all of them in the first n, which the area's four case files and four links never fit.
 if listing conveyor/pylib/schema.py; then
-  missing=$(head -n "$n" "$T/list" | LC_ALL=C sort -u | LC_ALL=C comm -23 "$T/files" -)
-  if [ -z "$missing" ] && grep -qxF conveyor/tests/batch.test.sh "$T/files" && grep -qxF conveyor/tests/testruns.test.sh "$T/files"; then
-    echo "ok - a change to conveyor/pylib/schema.py alone lists all $(wc -l < "$T/files") of its test files in the first $n (test.cardFiles) a card runs"
-  else echo "not ok - a change to conveyor/pylib/schema.py alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', missing '$(paste -sd' ' <<< "$missing")' (batch.test.sh and testruns.test.sh must both be given)"; rc=1; fi
+  dropped=$(LC_ALL=C sort -u "$T/list" | LC_ALL=C comm -23 "$T/files" -)
+  ran=$({ head -n "$n" "$T/list"; jq -r '.["conveyor/pylib/schema.py"] // [] | .[]' "$HERE/test-links.json"; } | LC_ALL=C sort -u)
+  if [ -z "$dropped" ] && grep -qxF conveyor/tests/batch.test.sh <<< "$ran" && grep -qxF conveyor/tests/testruns.test.sh <<< "$ran"; then
+    echo "ok - a change to conveyor/pylib/schema.py alone lists all $(wc -l < "$T/files") of its test files, and a card runs batch.test.sh and testruns.test.sh"
+  else echo "not ok - a change to conveyor/pylib/schema.py alone, given '$(paste -sd' ' "$T/files")', lists '$(paste -sd' ' "$T/list")', drops '$(paste -sd' ' <<< "$dropped")', and a card runs '$(paste -sd' ' <<< "$ran")' (the first $n and the links; batch.test.sh and testruns.test.sh must both run)"; rc=1; fi
 else rc=1; fi
 # upnext.jq: deps.test.sh, its test (TESTS_OF), comes first, then its area's case files and its link (metrics.test.sh)
 # by name, so a linked file does not push a case file of the area out of the first n. Bug: by name alone, deps.test.sh
@@ -74,9 +76,16 @@ else rc=1; fi
 # card that dropped such a link from test-links.json alone did not run the check that catches it.
 jq 'del(.["conveyor/lib/bugproof.sh"][] | select(. == "conveyor/tests/ocambient.test.sh"))' "$R/.conveyor/test-links.json" > "$T/links" \
   && cp "$T/links" "$R/.conveyor/test-links.json" && : > "$T/files" \
-  && (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_FILELIST=$T/files bash .conveyor/test-changed.sh) > "$T/out" 2>&1 \
+  && rm -f "$T/also" \
+  && (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_ALSO=$T/also CONVEYOR_TEST_FILELIST=$T/files bash .conveyor/test-changed.sh) > "$T/out" 2>&1 \
   || { echo "not ok - the listing of a change to .conveyor/test-links.json alone failed: $(cat "$T/out")"; rc=1; }
 if grep -qxF .conveyor/test-map-areas.test.sh "$T/list"; then
   echo "ok - a change to .conveyor/test-links.json alone lists .conveyor/test-map-areas.test.sh"
 else echo "not ok - a change to .conveyor/test-links.json alone (the ocambient.test.sh link of conveyor/lib/bugproof.sh dropped) lists '$(paste -sd' ' "$T/list")', not .conveyor/test-map-areas.test.sh"; rc=1; fi
+# The loop's Test step takes from the listing only the files it gave it, and those the listing names in
+# CONVEYOR_TEST_ALSO (testlist.sh nocaseask(), cardlist.sh alsoin()): no map or link gives the loop test-map-areas.test.sh.
+# Bug: the listing named it in its list alone, so a card that dropped the link still did not run it.
+if grep -qxF .conveyor/test-map-areas.test.sh "$T/also" 2>/dev/null; then
+  echo "ok - a change to .conveyor/test-links.json alone hands the loop .conveyor/test-map-areas.test.sh (CONVEYOR_TEST_ALSO)"
+else echo "not ok - a change to .conveyor/test-links.json alone (the ocambient.test.sh link of conveyor/lib/bugproof.sh dropped) names '$(paste -sd' ' "$T/also" 2>/dev/null)' in CONVEYOR_TEST_ALSO, not .conveyor/test-map-areas.test.sh"; rc=1; fi
 exit "$rc"

@@ -70,9 +70,9 @@ t_hmrecs() {
   ! rm_seed '' 2026-01 2>/dev/null || fail "rm_seed with no folder passed"
 }
 
-# A runner of the CLI <cli> <stub> <comment file> that shows its error in stdout, stderr and the comment. The fix
+# A runner of the CLI <cli> <stub> <record file> that shows its error in stdout, stderr and the record. The fix
 # (HM_RAW none) puts the error through cliwords(), lib/session.sh, as the engine shows a CLI's failure; the bug shows
-# it raw in the one place HM_RAW names (out, err or comment), and only for the CLI and exit HM_AT names (`codex 2`), so
+# it raw in the one place HM_RAW names (out, err or record), and only for the CLI and exit HM_AT names (`codex 1`), so
 # a check that stops at the first CLI or exit cannot catch it.
 hm_run() {
   local o w rc raw=''
@@ -80,23 +80,26 @@ hm_run() {
   [ "$1 $rc" != "${HM_AT:-}" ] || raw=$HM_RAW
   if [ "$raw" = out ]; then printf '%s\n' "$o"; else printf '%s\n' "$w"; fi
   if [ "$raw" = err ]; then printf '%s\n' "$o" >&2; else printf '%s\n' "$w" >&2; fi
-  if [ "$raw" = comment ]; then printf '%s failed: %s\n' "$1" "$o" > "$3"; else printf '%s failed: %s\n' "$1" "$w" > "$3"; fi
+  if [ "$raw" = record ]; then printf '%s failed: %s\n' "$1" "$o" > "$3"; else printf '%s failed: %s\n' "$1" "$w" > "$3"; fi
   return 1
 }
 hm_none() { :; }                                      # the bug: a runner that never runs the CLI shows no token
-hm_mute() { "$2" > /dev/null 2>&1; }                  # the bug: a runner that posts no comment shows no token
-hm_seen() { "$2" > /dev/null 2>&1; echo "$1 failed" > "$3"; } # runs the CLI and posts a comment with no error text
+hm_mute() { "$2" > /dev/null 2>&1; }                  # the bug: a runner that writes no record shows no token
+hm_seen() { "$2" > /dev/null 2>&1; echo "$1 failed" > "$3"; } # runs the CLI and writes a record with no error text
 hm_exit1() { # the bug: the agy stub made for exit 124 exits 1, so agy is never run at the timeout's exit
   local s
   s=$(< "$2") && [ "$1" = agy ] && s=${s/$'\nexit 124'/$'\nexit 1'}
   printf '%s\n' "$s" > "$2.run" && chmod +x "$2.run" && hm_run "$1" "$2.run" "$3"
 }
-# Bugs: code that runs an agent CLI showed the bearer token of the CLI's error in its stdout, its stderr or the comment
-# it posts, for one CLI and exit past the first; agy's error result did not carry the token; or cr_check passed such
-# code, or a runner that never ran the CLI or posted no comment, or did not run each of the four CLIs at each exit (a
-# stub's log held the exit it was meant to end with, not the one it ended with).
+# Bugs: code that runs an agent CLI showed the bearer token of the CLI's error in its stdout, its stderr or the record
+# it writes, for one CLI and exit past the first (a signal's exit too); agy's error result did not carry the token; OpenCode 2.x's row
+# sent 1.x's error shape ({name, data}), so the table never ran the 2.x error the engine reads, and its shape check
+# passed a 2.x error with no error.type; or
+# cr_check passed such code, or a runner that never ran the CLI or wrote no record, or did not run each CLI of the table
+# at each exit (a stub's log held the exit it was meant to end with, not the one it ended with), or ran other CLIs than
+# the one a case named, or a CLI the table does not have.
 t_hmredact() {
-  local d=$T/$CASE e cli rc want='' HM_RAW HM_AT
+  local d=$T/$CASE e cli rc v2 want='' HM_RAW HM_AT
   eval "$(sed -n '/^cliwords() {/,/^}/p' "$SRC/lib/session.sh")"
   for cli in $CR_CLIS; do
     cr_payload "$cli" | grep -qF "$CR_MARK" || fail "cr_payload $cli has no $CR_MARK"
@@ -104,21 +107,30 @@ t_hmredact() {
   done
   cr_payload agy | jq -e --arg m "$CR_MARK" '.event == "result" and .result.status == "ERROR" and (.result.error.message | contains($m))' > /dev/null \
     || fail "cr_payload agy is not an agy error result with $CR_MARK in result.error.message: $(cr_payload agy)"
+  v2='.type == "error" and (.error | has("data") | not) and (.error.type | strings) and (.error.status | numbers) and (.error.message | contains($m))'
+  cr_payload opencode-v2 | jq -e --arg m "$CR_MARK" "$v2" > /dev/null \
+    || fail "cr_payload opencode-v2 is not OpenCode 2.x's error ({type, message, status}, APISAID) with $CR_MARK in error.message: $(cr_payload opencode-v2)"
+  # the bug: the check passed a 2.x error with no error.type, a field of the shape APISAID reads
+  e=$(cr_payload opencode-v2 | jq -c 'del(.error.type)')
+  ! jq -e --arg m "$CR_MARK" "$v2" <<< "$e" > /dev/null || fail "the opencode-v2 shape check passed $e, which has no error.type"
   ! cr_payload gemini 2>/dev/null || fail "cr_payload of a CLI it does not know passed"
   ! cr_check hm_run '' 2>/dev/null || fail "cr_check with no folder passed"
   for e in hm_none hm_mute; do
-    ! cr_check "$e" "$d/$e" 2>/dev/null || fail "cr_check passed $e, a runner that never ran the CLI or posted no comment"
+    ! cr_check "$e" "$d/$e" 2>/dev/null || fail "cr_check passed $e, a runner that never ran the CLI or wrote no record"
   done
   HM_RAW=none; e=$(cr_check hm_exit1 "$d/exit1" 2>&1) && fail "cr_check passed hm_exit1, whose agy stub for exit 124 exits 1"
   [[ $e == *'did not run the agy stub (exit 124)'* ]] && [ "$(cat "$d/exit1/run/ran")" = 'agy 1' ] \
     || fail "cr_check on hm_exit1 did not fail at the agy stub's real exit 1 for exit 124: $e; the stub logged $(cat "$d/exit1/run/ran")"
-  for e in 'out codex 2' 'err opencode 124' 'comment agy 1'; do
+  for e in 'out codex 1' 'err opencode-v2 143' 'record agy 137'; do
     HM_RAW=${e%% *} HM_AT=${e#* }
     ! cr_check hm_run "$d/$HM_RAW" 2>/dev/null || fail "cr_check passed hm_run with the error raw in its $HM_RAW for $HM_AT"
   done
   HM_RAW=none; e=$(cr_check hm_run "$d/clean" 2>&1) || fail "cr_check failed hm_run, the fixed runner: $e"
   [ "$(cat "$d/clean/ran")"$'\n' = "$want" ] || fail "cr_check hm_run did not run each CLI at each exit once: $(cat "$d/clean/ran")"
-  grep -q 'left out' "$d/clean/run/comment" || fail "hm_run's comment shows no error: $(cat "$d/clean/run/comment")"
+  grep -q 'left out' "$d/clean/run/record" || fail "hm_run's record shows no error: $(cat "$d/clean/run/record")"
+  e=$(cr_check hm_run "$d/one" opencode-v1 2>&1) && [ "$(cat "$d/one/ran")" = "$(printf 'opencode-v1 %s\n' $CR_CODES)" ] \
+    || fail "cr_check hm_run opencode-v1 did not run that CLI alone at each exit: $e; it ran $(cat "$d/one/ran")"
+  ! cr_check hm_run "$d/none" gemini 2>/dev/null || fail "cr_check passed a CLI the table does not have (gemini)"
 }
 
 # Bugs: a helper wrote a file or a symlink's target outside the folder its caller named, or its fixtures took over the

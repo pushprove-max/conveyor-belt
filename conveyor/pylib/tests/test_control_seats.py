@@ -104,6 +104,13 @@ class Seat(Base):
         self.refused("model", "claude", "-x", keys=SEATKEYS)
         self.refused("model", "claude", "m", keys=SEATKEYS[:2], said="needs clis=")
 
+    def test_an_antigravity_seat_takes_the_efforts_agy_lists_its_model_with(self):
+        """Bug caught: an Antigravity seat took every effort agy takes, though agy lists gem-2 at high alone and
+        refuses another (max for Neon); a model it lists no effort for (gem-1) keeps agy's."""
+        keys = [SEATKEYS[0], "efforts=" + json.dumps({**EFFORTS, "antigravity": ["low", "high"]}), 'clis={"antigravity": ["gem-1", "gem-2-high"]}']
+        self.refused("model", "antigravity", "gem-2", "low", keys=keys, said="gem-2 takes no effort low (it takes high)")
+        self.assertEqual(self.rec("judge", "antigravity", "gem-1", "low", keys=keys)["judge"], {"cli": "antigravity", "model": "gem-1", "effort": "low"})
+
     def test_the_judge_on_always_and_rare(self):
         """Bug caught: judge always kept a kind twice or out of order, judge rare kept a level twice or unsorted, or
         none did not clear it."""
@@ -246,7 +253,8 @@ class SeatsInForce(unittest.TestCase):
         self.assertEqual(json.loads(seats.allowed("", "", m0)), {"claude": ["c"], "codex": ["d"]})
 
     def test_settings_say_where_each_seat_comes_from_and_what_is_missing(self):
-        """Bug caught: modelsettings()'s port named a seed seat as the record's, offered the OpenCode builder an
+        """Bug caught: the seats' settings (once modelsettings() of lib/control.sh, now hostcli.modelsettings() of the
+        snapshot) named a seed seat as the record's, offered the OpenCode builder an
         effort, missed a CLI that is not installed, or gave the judge another default than the first model of
         another CLI; one it cannot work out was not null."""
         c = {"model": {"cli": "opencode", "model": "p/m", "effort": None}}
@@ -255,6 +263,23 @@ class SeatsInForce(unittest.TestCase):
                          ("control", [], "opencode is not installed on this host (not on PATH)"))
         self.assertEqual((s["reviewer"]["modelFrom"], s["reviewer"]["agent"], s["judge"]["default"]), ("seed", "codex", "claude-r"))
         self.assertEqual(control.settings({"a": "{}", "c": "{", "e": "{}", "h": "{}"}), "null\n")
+
+    def test_an_antigravity_model_takes_the_efforts_agy_lists_it_with(self):
+        """Bug caught: the Board offered every effort agy's CLI takes for each Antigravity model (max for Neon, which
+        agy refuses): modelEfforts names a model's own efforts, those `agy models` lists a slug for (gemini-4-neon-low
+        and -xhigh for gemini-4-neon-high), and agy's EFFORTS for one with none listed, or with no report or list."""
+        e = {**EFFORTS, "antigravity": ["low", "high", "xhigh", "max"]}
+        a = {**MODELS, "antigravity": ["gemini-4-neon-high", "gemini-9-x"]}
+        rep = {"antigravity": ["gemini-4-neon-low", "gemini-4-neon-xhigh", "gemini-4-carbon-low"]}
+        s = json.loads(seats.settings(json.dumps(a), "null", json.dumps(e), json.dumps(rep)))
+        # Each listed slug's name with no effort at its end too, which the Board's Other… takes (gemini-4-neon).
+        want = {"gemini-4-neon-high": ["low", "xhigh"], "gemini-9-x": e["antigravity"], "gemini-4-neon-low": ["low", "xhigh"],
+                "gemini-4-neon-xhigh": ["low", "xhigh"], "gemini-4-carbon-low": ["low"], "gemini-4-neon": ["low", "xhigh"],
+                "gemini-4-carbon": ["low"]}
+        self.assertEqual([s[k]["modelEfforts"] for k in seats.SEATS], [want] * 3)
+        for h in ("{}", '{"antigravity": null}', '{"antigravity": "gemini-9-x-low"}'):
+            s = json.loads(seats.settings(json.dumps(a), "null", json.dumps(e), h))
+            self.assertEqual(s["builder"]["modelEfforts"], {m: e["antigravity"] for m in a["antigravity"]}, h)
 
 
 class Routes(Base):
@@ -336,8 +361,9 @@ class Entry(Base):
 # The engine's own control(), sourced with the engine's facts (lib/control.sh; PYMOD of lib/records.sh; CAP0, EFFORTS,
 # CLINAMES, OKMODELS, MISSING and acctdir() of lib/paths.sh), its GitHub reads and side effects stubbed, the host's report
 # (hostclis) and the pack's models.allowed (packget) read from S/clis and S/allowed. Each line of S/actions runs under
-# CONVEYOR_PY_VERIFY=1, which makes the action both ways and refuses any difference in exit, stdout or control.json;
-# each line prints the action, its exit, verify's complaint and what pylib.control made (each kind once, by a comma).
+# CONVEYOR_PY_VERIFY=1, which checks a helper of lib/paths.sh or lib/preset.sh the action calls against its shell (the
+# action itself has no shell to check against); each line prints the action, its exit, verify's complaint and what
+# pylib.control made (each kind once, by a comma).
 HARNESS = r'''
 R=$1 S=$2
 HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds HOST=$S/host.json
@@ -390,11 +416,10 @@ done < "$S/lines"
 
 
 class Parity(Base):
-    def test_each_seat_and_account_action_is_byte_for_byte_lib_control_sh(self):
+    def test_each_seat_and_account_action_is_made_by_pylib_control(self):
         """Bug caught: control() made a seat, card or account action with jq alone (not in CTLPY, so pylib.control
-        never made it, even when it asked pylib.control a lookup on the way), or pylib.control's change differs from lib/control.sh's in its exit, the record it
-        prints or control.json's bytes. One bash for all the lines: the parity is with lib/control.sh's own
-        control(), which only a bash runs."""
+        never made it, even when it asked pylib.control a lookup on the way), or the action failed. One bash for all
+        the lines: control() is lib/control.sh's own, which only a bash runs."""
         self.put({"cards": {"9": {"reviewer": {"model": "gpt-x"}}}, "newer": {"t": "café"}})
         self.put('{"claude":null,"codex":["gpt-x"],"opencode":null,"antigravity":null}', os.path.join(self.dir, "clis"))
         self.put(ALLOWED, os.path.join(self.dir, "allowed"))
@@ -417,16 +442,17 @@ class Parity(Base):
         self.assertEqual([(*x[:3], "apply " + x[0].split()[0] in x[3].split(",")) for x in got],
                          [(x, "0", "", True) for x in actions], p.stdout)
 
-    def test_each_seat_route_account_and_preset_helper_is_byte_for_byte_the_shell(self):
-        """Bug caught: seat(), modelsallowed(), modelsettings(), proxyroute(), routekey(), codexargs(), acctdir(),
-        acctenv() or a preset action stayed on the shell's jq alone (pylib.control never made it, even when it asked
-        pylib.control a lookup on the way), or pylib.control's answer differs from the shell's own in its exit, its
-        bytes or control.json's, as when each side of a preset write read its own newest issue (pyonce(),
-        lib/control.sh). One bash for all the lines:
-        the parity is with the engine's own shell functions, which only a bash runs."""
+    def test_each_seat_route_account_and_preset_helper_is_made_by_pylib_control(self):
+        """Bug caught: seat(), modelsallowed(), proxyroute(), routekey(), codexargs(), acctdir(), acctenv() or a
+        preset action stayed on the shell's jq alone (pylib.control never made it, even when it asked pylib.control a
+        lookup on the way), or, for acctenv() (lib/paths.sh) and the preset actions (lib/preset.sh), which keep their
+        shell to check against, pylib.control's answer differs from the shell's own in its exit, its bytes or
+        control.json's, as when each side of a preset write read its own newest issue (pyonce(), lib/control.sh). One
+        bash for all the lines: the helpers are the engine's own shell functions, which only a bash runs."""
         self.put({"model": {"cli": "codex", "model": "gpt-x", "effort": "low"}, "cards": {"12": {"builder": {"model": "claude-b"}}},
                   "fix": {"model": "claude-a"}, "start": "held", "startHeld": [{"from": 3, "to": None}]})
-        self.put('{"claude":null,"codex":["gpt-x"],"opencode":null}', os.path.join(self.dir, "clis"))
+        # agy lists gem-1 at two efforts: modelsettings()'s modelEfforts gives gem-1 those alone, on both sides.
+        self.put('{"claude":null,"codex":["gpt-x"],"opencode":null,"antigravity":["gem-1-low","gem-1-high"]}', os.path.join(self.dir, "clis"))
         self.put(ALLOWED, os.path.join(self.dir, "allowed"))
         self.put({"baseUrl": "https://p.example.com", "keyEnv": "PK", "roles": {"builder": "fallback"}}, os.path.join(self.dir, "proxy"))
         self.put({"accounts": [{"name": "work", "configDir": ""}, {"name": "work", "configDir": "~/w"}],
@@ -437,10 +463,10 @@ class Parity(Base):
         self.put("sk-file\n", os.path.join(self.dir, "key"))
         os.chmod(os.path.join(self.dir, "key"), 0o600)
         # Each line, and what pylib.control must make for it: the helper's own answer, not only a lookup it asks on the
-        # way (seat() and modelsettings() ask allowed first, codexargs() asks routekey after its route).
+        # way (seat() asks allowed first, codexargs() asks routekey after its route).
         want = {"seat builder": "ask seats", "SEATCARD=12 seat builder": "ask seats",
                 "SEATCARD=12 PICKSEAT='{\"model\":\"claude-a\"}' seat judge": "ask seats", "seat fix": "ask seats",
-                "modelsettings": "ask settings", "proxyroute": "ask route", "PROXY_NOW=1 proxyroute": "ask route",
+                "proxyroute": "ask route", "PROXY_NOW=1 proxyroute": "ask route",
                 "PROXY_ROLE=reviewer proxyroute codex": "ask route", "routekey \"$(< \"$S/proxy\")\"": "ask routekey",
                 "routekey '{\"keyFile\":\"key\"}' service": "ask routekey", "codexargs": "ask codexroute",
                 "acctdir work": "ask acctdir", "acctenv work": "ask acctenv", "acctenv nobody": "ask acctenv",

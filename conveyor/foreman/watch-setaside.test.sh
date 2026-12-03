@@ -121,8 +121,10 @@ stopped() {
   [ "$rc" = 0 ] || wake="alpha's health read $3 never began"
   return "$rc"
 }
+# Its wc pads the count with spaces, as macOS's does, so each host runs the macOS shape. Bug caught: the count was
+# compared as text, so on macOS the padded count never equalled the read number, and the case never signalled its FIFO.
 healthask() { # <case> <the health read that says the note and hangs>: alpha's health, for the ask
-  printf '%s' "alpha:health) echo >> $T/$1/health.n; if [ \"\$(wc -l < $T/$1/health.n)\" = $2 ]; then cat $T/n2 >&2; echo >> $T/$1/began; exec sleep 60; fi; cat $T/health5 ;;" # sleep: the slow health read the waiter's stop comes in
+  printf '%s' "alpha:health) wc() { printf '%8s\n' \"\$(command wc \"\$@\")\"; }; echo >> $T/$1/health.n; if [ \$((\$(wc -l < $T/$1/health.n))) = $2 ]; then cat $T/n2 >&2; echo >> $T/$1/began; exec sleep 60; fi; cat $T/health5 ;;" # sleep: the slow health read the waiter's stop comes in
 }
 rechecked() {
   local ask

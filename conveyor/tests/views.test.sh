@@ -171,7 +171,7 @@ latestart() {
   after() { q '[.belt[] | select(.landed) | [.card, .step, .track.detailAt, .track.label, (.track.detail[14:16] | map(.state[0:1]) | join("")), .track.steps[5].state[0:1], .track.reason]]'; }
 }
 # One read: a card that lands while the snapshot is built (here just after the state database wrote the snapshot's copy of the records, before the rows, health and the prices are read) is in no part of that snapshot. Not as health asks gh: the snapshot asks GitHub before its build begins (snapask), so a card landed then is in the whole snapshot.
-# Run with both builds (snapboth, helpers/snapboth.sh). Bug it catches too: pylib.snapshot read the pause hook from its
+# Run by snapboth (helpers/snapboth.sh). Bug it catches too: pylib.snapshot read the pause hook from its
 # own environment, which the daemon's build has not, so its copied point ran no hook and the late card was never written.
 t_snapshotlate() { snapboth snaplatecase; }
 snaplatecase() { latestart

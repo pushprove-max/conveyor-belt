@@ -51,7 +51,7 @@ t_snaptestskip() {
 # build's pause point cardruns (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh), just before the card runs are read,
 # sends that TERM to its own group from the hook, which ignores it, as a step started after the TERM was sent: it never
 # gets it. The hook stands for that step for 1 s and notes whether the snapshot's scratch folder (in its own TMPDIR)
-# was still there all that time. Run with both builds (snapboth, helpers/snapboth.sh). Bug it catches: a stopped
+# was still there all that time (snapboth, helpers/snapboth.sh). Bug it catches: a stopped
 # snapshot that removes its folder while the step it runs still reads it, or a stop that ends the snapshot made
 # beside it.
 t_snapstop() { snapboth snapstopcase; }
@@ -73,6 +73,11 @@ snapstopcase() {
   # the case is its parent, so the case polls for its end: the hook's note and both scratch folders empty.
   wait_until "[ -e '$T/$CASE/stop.rc' ] && [ -z \"\$(ls -A '$T/$CASE/tmp1')\" ] && [ -z \"\$(ls -A '$T/$CASE/tmp2')\" ]" \
     || fail "the stopped snapshot did not end, or left its scratch folder: $(ls -AR "$T/$CASE/tmp1" "$T/$CASE/tmp2")"
+  # Bug (self-heals list): the Python build, stopped by TERM, ended with no cleanup run and left its own link to the
+  # kept copy of the card records (cards.jsonl.copy.r<pid>, made before cardruns) in the state folder for good. Both
+  # builds have ended here (the case waited for the one made, and the stopped one emptied its scratch folder).
+  [ -z "$(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')" ] \
+    || fail "a snapshot left its link to the kept copy of the card records in the state folder: $(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')"
   for i in 1 2; do
     if [ "$(cat "$T/$CASE/rc$i")" = 143 ]; then stopped+="$i"
     elif [ "$(cat "$T/$CASE/rc$i")" = 0 ] && jq -e '.belt | arrays' "$T/$CASE/out$i" >/dev/null 2>&1; then made+="$i"; fi

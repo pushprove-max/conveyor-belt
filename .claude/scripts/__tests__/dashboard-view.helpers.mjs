@@ -292,8 +292,10 @@ export const clone = (x) => JSON.parse(JSON.stringify(x));
 
 // Overview is the live page: what reports and what changes the loop. Rules holds each thing set once; Belt 3D is a
 // tab of its own, 3D View, and the Tests panel one of its own, Tests.
-// The Board's part, the Rules part, the Tests part and the machine part are each drawn as more than one panel, [id, title] in their part's order.
+// The Board's part, the Rules part, the Tests part, the machine part and the Release part (its Diff Scan on the Tests
+// tab) are each drawn as more than one panel, [id, title] in their part's order.
 export const SPLIT = {
+  release: [['release', 'Release'], ['release-diffscan', 'Diff Scan']],
   board: [['board-loop', 'Pause and stop'], ['board-push', 'Push and tests'], ['board', 'Held and queued issues']],
   rules: [['rules-presets', 'Presets'], ['rules', 'Rules'],
     ['rules-produce', 'Queue forecast'], ['rules-prices', 'Model prices'], ['rules-issues', 'All open issues']],
@@ -315,15 +317,15 @@ export const OVERVIEW_SIZES = { 'board-loop': 'full', needs: 'wide', health: 'sm
   metrics: 'wide', cost: 'small', landed: 'wide', release: 'small', declined: 'wide', 'rules-produce': 'small' };
 export const RULES_SIZES = { 'machine-all': 'full', 'rules-presets': 'full', rules: 'full', machine: 'full', 'rules-prices': 'full' };
 export const BELT3D_IDS = ['belt3d'];
-export const TESTS_IDS = family('tests');
-export const TESTS_SIZES = { tests: 'full', 'tests-settings': 'full' };
+export const TESTS_IDS = [...family('tests'), 'release-diffscan'];
+export const TESTS_SIZES = { tests: 'full', 'tests-settings': 'full', 'release-diffscan': 'full' };
 export const BENCH_IDS = ['bench'];
 // The Self-heals tab's page, drawn from the Declined part (not a file of the panel list).
 export const SELFHEALS_IDS = ['selfheals'];
 export const TAB = (id) => (RULES_IDS.includes(id) ? 'rules' : BELT3D_IDS.includes(id) ? 'belt3d' : TESTS_IDS.includes(id) ? 'tests'
   : BENCH_IDS.includes(id) ? 'bench' : SELFHEALS_IDS.includes(id) ? 'selfheals' : 'overview');
-// The Overview's report parts: each a part of the list drawn as its own one panel, in the Overview's order.
-export const OVERVIEW = OVERVIEW_IDS.filter((id) => LIST.includes(id) && !SPLIT[id]);
+// The Overview's report parts: each a part of the list drawn as its own one panel on the Overview, in its order.
+export const OVERVIEW = OVERVIEW_IDS.filter((id) => LIST.includes(id) && family(id).filter((x) => OVERVIEW_IDS.includes(x)).length === 1);
 
 // boot.js in page `w`, as a browser runs it: each file it adds runs in its order and then has its load event, which
 // starts the page after the last (one in `failing` fails to load: its error event). jsdom here runs no script file of

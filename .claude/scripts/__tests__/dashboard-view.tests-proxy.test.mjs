@@ -128,6 +128,23 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
   const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
   setSize(w, 'tests', 'small');
   assert.equal(panel(w, 'tests').dataset.size, 'small', 'the width menu set the Tests panel to Small');
+  smallStatus(w);
+  assert.ok(rowOf(w, X).querySelector('.tests-status .tests-whole-cost'), 'the wholeOnly row shows its cost sentence');
+  assert.ok(rowOf(w, E2E).querySelector('.tests-status .tests-proxy-why'), 'the proxy row shows its why');
+  // Bug it catches: the width check read only width and min-width, so a large padding on the Status heading or on a
+  // chip in a Status cell widened Status past the Small panel and these checks still passed. The review's proof rule,
+  // and the same padding on a chip, are added to app.css's rules in turn: the same checks (smallStatus) must fail on
+  // each, naming it, so a check dropped from them fails here too.
+  for (const [rule, named] of [['.tests-table th.tests-status { padding-left: 500px; }', /^<th class="[^"]*tests-status[^"]*"> and its parents in the cell have sides of 508px/],
+    ['.tests-table .tests-status .chip-ok { padding-right: 500px; }', /^<span class="chip chip-ok[^"]*"> and its parents in the cell have sides of 524px/]]) {
+    const pad = w.document.createElement('style'); pad.textContent = rule; w.document.head.append(pad);
+    assert.throws(() => smallStatus(w), (e) => { assert.match(String(e.actual), named, `with ${rule}, the Small panel checks name it`); return true; }, `with ${rule}, the Small panel checks pass`);
+    pad.remove();
+  }
+});
+
+// The Small panel checks of the heading and every row's Status cell (the case above), on the page as w draws it now.
+function smallStatus(w) {
   const table = panel(w, 'tests').querySelector('.tests-scroll > .tests-table');
   const rows = Array.from(table.querySelectorAll('thead tr, tbody tr.tests-row'));
   assert.ok(rows.length >= 3, `the head and two or more file rows are drawn: ${rows.length}`);
@@ -149,28 +166,7 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
     // 8ch: 16ch and 8ch with File's 24ch and its padding stay inside the Small panel.
     assert.equal(wider(w, last, 16, 8), undefined, `${what} sets no width over 16ch and no sides over 8ch`);
   }
-  assert.ok(rowOf(w, X).querySelector('.tests-status .tests-whole-cost'), 'the wholeOnly row shows its cost sentence');
-  assert.ok(rowOf(w, E2E).querySelector('.tests-status .tests-proxy-why'), 'the proxy row shows its why');
-});
-
-// Bug it catches: the width check read only width and min-width, so a large padding on the Status heading or on a chip
-// in a Status cell widened Status past the Small panel and the case above still passed. This adds the review's proof
-// rule (and the same padding on a chip) to app.css's rules, and the check must name each one.
-test('Tests proxy: a large padding on the Status heading or on a Status chip fails the Small panel width check', () => {
-  const w = boot({ tab: 'tests', width: 1440 });
-  deliver(w, snap());
-  const st = w.document.createElement('style');
-  st.textContent = `${cssAt(1440)}\n.tests-table th.tests-status { padding-left: 500px; }\n.tests-table .tests-status .chip-ok { padding-right: 500px; }`;
-  w.document.head.append(st);
-  setSize(w, 'tests', 'small');
-  const table = panel(w, 'tests').querySelector('.tests-scroll > .tests-table');
-  const head = table.querySelector('thead th.tests-status'), chip = table.querySelector('tbody td.tests-status .chip-ok');
-  assert.ok(head && chip, 'the Status heading and a Status cell with an ok chip are drawn');
-  const proof = 'th.tests-status { padding-left: 500px }';
-  assert.match(wider(w, head, 16, 8) || '', /^<th class="[^"]*tests-status[^"]*"> and its parents in the cell have sides of 508px/, `with ${proof}, the heading is named`);
-  const msg = wider(w, chip.closest('td'), 16, 8) || '';
-  assert.match(msg, /^<span class="chip chip-ok[^"]*"> and its parents in the cell have sides of 524px/, `with .chip-ok { padding-right: 500px }, the chip is named: ${msg}`);
-});
+}
 
 // Bug it catches: the sticky Status heading is a stacking context of its own, so its hint (below it, z-index 5) is held
 // at the heading's level, and the sticky Status cells of the rows after it (the same level, later in the page) painted

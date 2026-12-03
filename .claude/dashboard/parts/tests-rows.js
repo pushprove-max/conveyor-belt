@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, draw, placed;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw, placed;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -53,6 +53,7 @@
     });
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', runs.length ? `Last runs, oldest first: ${runs.map((r) => `${one(r.cpu)}${opt.has(r) ? ` (the ${optRunSaid(opt.get(r))})` : ''}`).join(', ')} CPU s` : 'No runs');
+    if (!runs.length) el.append('—');  // no CPU run (a Wall only file): a dash, as each figure with no value shows
     return el;
   }
   // ---- an opened row (#130, the owner's mockup D): the tabs Overview, Timeline (N), Judge and Mutation ----
@@ -288,9 +289,13 @@
   function more(f) {
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
-    // Overview: the diagnosis, the rest of its actions, the editors picked, the tiles, its failures, its Debug run and the 3 latest events.
-    const ov = h('div', 'tests-overview'), acts = rowActions(f), fl = failures(f);
+    // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts them in the row: noteEl; app.css),
+    // less the Wall only reason that the diagnosis (stateOf) shows, the rest of its actions, the editors picked, the
+    // tiles, its failures, its Debug run and the 3 latest events.
+    const ov = h('div', 'tests-overview'), acts = rowActions(f), fl = failures(f), notes = h('div', 'tests-notes-whole');
+    notesOf(f).filter((n) => n[0] !== 'tests-wall-why').forEach((n) => notes.append(noteEl(n, true)));
     ov.append(diagnosis(f));
+    if (notes.childNodes.length) ov.append(notes);
     if (acts) ov.append(acts);
     ov.append(...editors(f), tiles(f));
     if (fl) ov.append(fl);
@@ -382,7 +387,7 @@
     let drawn = false;
     const more = S.ctxs.tests.more('files', shownFiles, (part) => { if (drawn) { draw(); return; } drawn = true;
       part.concat(shownFiles.slice(part.length).filter((f) => S.open.has(f.file))).forEach((f) => body.append(...fileRow(f, q, any))); }, ROWS, S.el && S.el.querySelector('.tests-files > .show-more'));
-    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, wrap, more);
+    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, sortPick(shownFiles, col), wrap, more);
     return el;
   }
   // The filter chips over the table (table): All, and each status with its count of files.
@@ -424,43 +429,26 @@
     }
     return { shownFiles, col };
   }
-  // The table's head row: a sort button a column, and the header checkbox over the files that match (drawn or past Show more).
-  function headRow(shownFiles, col) {
-    const h = S.ctx.h, head = h('tr');
-    COLS.forEach(([key, words, , hint]) => {
-      const th = h('th', key === 'status' ? 'tests-status' : undefined), on = col && col[0] === key, dir = on ? S.sort.dir : null;
-      th.scope = 'col';
-      th.setAttribute('aria-sort', on ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
-      // The header checkbox selects every row shown (the search and the filter), or, when all of them are, clears them.
-      if (key === 'file') {
-        const n = shownFiles.filter((f) => S.sel.has(f.file)).length, all = h('input', 'tests-check');
-        all.type = 'checkbox'; all.dataset.act = 'select-all';
-        all.checked = n > 0 && n === shownFiles.length; all.indeterminate = n > 0 && n < shownFiles.length;
-        all.disabled = !shownFiles.length;
-        all.setAttribute('aria-label', `Select the ${shownFiles.length} files that match`);
-        all.onchange = () => {  // a property: the box the draw keeps takes its new copy's, which reads the files shown now
-          const on2 = n < shownFiles.length;
-          shownFiles.forEach((f) => (on2 ? S.sel.add(f.file) : S.sel.delete(f.file)));
-          S.keep = { act: 'select-all' }; draw();
-          say(on2 ? `${S.sel.size} selected.` : 'Selection cleared for the files that match.');
-        };
-        th.append(all);
-        if (S.sel.size) th.append(h('span', 'tests-selected', `${S.sel.size} selected`));
-      }
-      const b = button(`${words}${on ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}`, 'btn-quiet tests-sort', `sort-${key}`, `Sort by ${words}`, () => {
-        S.sort = { key, dir: on ? (dir === 'asc' ? 'desc' : 'asc') : key === 'file' ? 'asc' : 'desc' };
-        S.keep = { act: `sort-${key}` }; draw();
-        say(`Sorted by ${words}, ${S.sort.dir === 'asc' ? (key === 'file' ? 'A to Z' : 'lowest first') : key === 'file' ? 'Z to A' : 'highest first'}`);
-      });
-      // The hint shows on hover and on focus (app.css), and is read with the heading.
-      const tip = h('span', 'tests-hint', hint);
-      tip.id = `tests-hint-${key}`; tip.setAttribute('role', 'tooltip');
-      b.setAttribute('aria-describedby', tip.id);
-      th.append(b, tip); head.append(th);
-    });
-    return head;
-  }
+  // The table's head row and the phone's Sort select: parts/tests-sort.js.
   const cell = (x, cls) => { const td = S.ctx.h('td', cls); td.append(x); return td; };
+  // The long notes of file f's status, each [class, text]: why it failed (#188), what each proxy check line does, why
+  // it never ran (#189), what a whole-only file costs and why a Wall only file has no CPU time (#190).
+  function notesOf(f) {
+    const out = notCard(f).length ? [['tests-fail-kinds', `Failed: ${failKinds(f)}`]] : [];
+    if (marks(f).some((m) => m[0] === 'proxy')) proxyOf(f).forEach((x) => out.push(['tests-proxy-why', proxySaid(x)]));
+    if (marks(f).some((m) => m[0] === 'never') && neverWhy(f)) out.push(['tests-never-why', `Not run: ${neverWhy(f)}`]);
+    if (f.wholeOnly === true) out.push(['tests-whole-cost', wholeCost()]);
+    if (wallOnly(f)) out.push(['tests-wall-why', wallWhy(f)]);
+    return out;
+  }
+  // One note of notesOf, [cls, text], drawn by the Board's shared text renderer (a code span in place of backticks).
+  // In the Status cell (fileChips) it is a tests-clamp span, which app.css cuts at 2 lines and puts under the chips on a
+  // phone only, with its whole text in its title; whole: a paragraph of the open row's Overview (more), never cut.
+  function noteEl([cls, text], whole) {
+    const el = S.ctx.text.fill(S.ctx.h(whole ? 'p' : 'span', `tests-quiet ${whole ? '' : 'tests-clamp '}${cls}`), text, S.ctx.text.repoOf({ repoUrl: S.d.repoUrl }), new Set(), 'notes');
+    if (!whole) el.title = el.textContent;
+    return el;
+  }
   // The row of file f in the table, and under it its open runs (more) when it is open. q: the search text; any: the
   // project's issue address (issueOf).
   function fileRow(f, q, any) {
@@ -488,9 +476,12 @@
     const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.dataset.detail = ''; more2.append(td);
     return [tr, more2];
   }
-  // The status of file f (fileRow): chips; its issue as a link; Runs other test files and Whole suite only as grey text.
+  // The status chips of file f (fileRow): chips; its issue as a link; Runs other test files and Whole suite only as
+  // grey text; its long notes (notesOf, noteEl) each in its place among them, as on a desktop; app.css moves the notes
+  // under the chips on a phone only.
   function fileChips(f, any) {
-    const h = S.ctx.h, chips = h('span', 'rules-marks');
+    const h = S.ctx.h, chips = h('span', 'rules-marks'), notes = notesOf(f).map((n) => noteEl(n, false));
+    const put = (cls) => chips.append(...notes.filter((s) => s.classList.contains(cls)));
     // The kinds of its failures (#188) follow the place of Fails often: those that count for it; apart, the Caught count
     // (one source, issue 2634), then the card failures, with their cards on hover: a card that did not land, or that
     // changed the file, is a card failure but not a catch.
@@ -499,7 +490,7 @@
     const tell = () => {
       if (told) return;
       told = true;
-      if (notCard(f).length) chips.append(h('span', 'tests-quiet tests-fail-kinds', `Failed: ${failKinds(f)}`));
+      put('tests-fail-kinds');
       const n = num(f.caught) || 0, cards = caughtOf(f), c = h('span', 'tests-quiet tests-card-fails', `failed on ${plural(cards.length, 'card change', 'card changes')}`);
       if (n > 0) chips.append(h('span', 'tests-quiet tests-caught-cards', `caught ${plural(n, 'card change', 'card changes')}`));
       c.title = `The card's own change made it fail: ${cards.map((x) => (num(x.issue) ? `#${x.issue}` : String(x.card))).join(', ')}. Caught counts one only when its card landed and left the file as it was.`;
@@ -511,22 +502,21 @@
         const p = proxyOf(f), c = S.ctx.chip(`${words}: ${p.length === 1 ? 'line' : 'lines'} ${p.map((x) => x.line).join(', ')}`, tone);
         c.classList.add('tests-proxy');
         c.title = p.map((x) => `${x.line}: ${x.text}`).join('\n');
-        chips.append(c, ...p.map((x) => h('span', 'tests-quiet tests-proxy-why', proxySaid(x))));
+        chips.append(c);
+        put('tests-proxy-why');
         return;
       }
       chips.append(k === 'issue' ? issueOf(f, any) : k === 'runner' || k === 'whole' ? h('span', 'tests-quiet', words) : S.ctx.chip(words, tone));
     });
     tell();
-    // Why a file never ran (#189), when the engine can tell.
-    if (marks(f).some((m) => m[0] === 'never') && neverWhy(f)) chips.append(h('span', 'tests-quiet tests-never-why', `Not run: ${neverWhy(f)}`));
-    // What a whole-only file costs, and why a Wall only file has no CPU time, with what can record it (#190).
-    if (f.wholeOnly === true) chips.append(h('span', 'tests-quiet tests-whole-cost', wholeCost()));
-    if (wallOnly(f)) chips.append(h('span', 'tests-quiet tests-wall-why', wallWhy(f)));
+    // Why it never ran (#189), what a whole-only file costs and why a Wall only file has no CPU time (#190).
+    ['tests-never-why', 'tests-whole-cost', 'tests-wall-why'].forEach(put);
     // A grey fact, not a problem chip: a file that never fails may check nothing.
     if ((num(f.runsOnRecord) || 0) >= NEVER && num(f.caught) === 0) chips.append(h('span', 'tests-quiet tests-never', 'Never caught anything'));
     return chips;
   }
-  // The figures of a timed file f (fileRow), a cell each, from CPU s to Mutants caught.
+  // The figures of a timed file f (fileRow), a cell each, from CPU s to Mutants caught, each with its column's heading
+  // (data-label), which app.css shows over it on a phone, where the head row is hidden.
   function figureCells(f) {
     const last = obj(f.lastRun) || {};
     // The newest run's clock time, with its date and time on hover.
@@ -541,7 +531,8 @@
     const mut = cell(mutCell(f), 'tests-num tests-mutants'), md = mutDone(f);
     if (md) mut.title = `Checked ${S.ctx.when(md.at)} on commit ${String(md.sha || 'not recorded').slice(0, 7)}`;
     return [cell(one(f.cpu), 'tests-num'), cell(one(f.median), 'tests-num'), cell(pct(f.change), 'tests-num'),
-      cell(bars(f)), cell(num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`, 'tests-num'), cell(count === null ? '—' : String(count), 'tests-num'), took, caught, mut];
+      cell(bars(f)), cell(num(last.clockPerCpu) === null ? '—' : `${one(last.clockPerCpu)}×`, 'tests-num'), cell(count === null ? '—' : String(count), 'tests-num'), took, caught, mut]
+      .map((td, i) => { td.dataset.label = COLS[i + 1][1]; return td; });
   }
 
   // ---- Test limits ----
@@ -663,7 +654,7 @@
           button('Build the test map', behind ? 'btn-quiet' : 'btn-primary', 'map-build', 'Build the test map', start('build')));
         ctl.append(h('span', 'board-from', `Runs the whole suite once with ${m.tool}. ${num(m.suiteSec) === null
           ? 'No whole-suite run is recorded: it takes about as long as the whole suite, or more.'
-          : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`} Admins only.`));
+          : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`}`));
       } else if (m.own === true) {
         ctl.append(h('span', 'board-from', `${S.ctx.cap(m.toolWhy || 'the project keeps this map itself: Conveyor does not make it')}.`));
       } else {
@@ -793,7 +784,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, draw } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, headRow, sortPick, draw } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

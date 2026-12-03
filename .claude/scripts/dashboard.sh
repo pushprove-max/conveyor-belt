@@ -420,10 +420,10 @@ lanes() {
 # (its folder's mark names one), since: when the mark claimed it; lastWakeAt: when a wake was last relayed (last-wake.txt); waiting: the wakes owed to it, not relayed yet (pending/), the first line of
 # each. The machine part adds its notes on blocked cards at each publish (fmlive, dashboard_panels.sh): with no mark and no note, no Foreman: held false, and the page says so. When the host file names
 # an ssh target and a Foreman's first record's main is not on this machine (the belt runs on the host), the Foreman runs in a checkout here whose remote is that repository (lib.sh's mine and FD), so its
-# folder is read there (checkout_of); with no such checkout, under main as before. A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
+# folder is read there (checkout_of); with no such checkout, the host file's stateDir for its own checkout, else the Board's own foremen/<first project>/ (no Foreman runs here, and the host's notes need a folder on this machine). A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
 # the host notes a model with no built-in price in the host's folder (noprice(), conveyor/lib/control.sh), which this machine does not read: each such note the snapshot of one of the Foreman's projects
 # gives (priceNotes, in <conveyor part>) is added to the folder read here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note dismissed or filed
-# here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here; while no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give is. Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the note: the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again.
+# here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here; while no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give is. Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the note: the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
 # checkout_of <repo> [<ledger>]: the main checkout on this machine whose remote the pack names (.remote, default
 # origin) has that repository's name as the last part of its address (lib.sh's repo_name), looked for in the
 # checkout holding the record's ledger, then in the folders beside the Board's own checkout. Nonzero when none has.
@@ -441,7 +441,7 @@ checkout_of() {
   return 1
 }
 foremen() { # <conveyor part>
-  local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away
+  local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none
   # The copies are made again each read: a Foreman whose notes are gone has none left.
   rm -rf "$OUT/plugin-bugs"
   [ -e "$cfg" ] || cfg=$PP_MAIN/conveyor/host.json
@@ -465,26 +465,26 @@ foremen() { # <conveyor part>
     && IFS= read -r -d '' ssh && IFS= read -r -d '' led; do
     # With ssh, the belt runs on the host, whether or not its main is also a path here (the same path on both): the
     # Foreman is here, and a main not on this machine is the host's, so the Foreman runs in a checkout matched by its remote.
-    away=''
+    away='' none=''
     if [ -n "$ssh" ] && [ -d "$main" ]; then
       away=1
     elif [ -n "$ssh" ]; then
       [[ $led != "~/"* ]] || led=$HOME/${led#"~/"}
-      here=$(checkout_of "$(jq -r '.[0]' <<<"$projects")" "$led") && main=$here && away=1
+      if here=$(checkout_of "$(jq -r '.[0]' <<<"$projects")" "$led"); then main=$here; else none=1; fi; away=1
     fi
     dir=$main/conveyor/state
     [ -z "$sd" ] || { [ "$main" != "$hm" ] && [ "$(cd "$main" 2>/dev/null && pwd -P)" != "$(cd "$hm" 2>/dev/null && pwd -P || echo "$hm")" ]; } || dir=$sd
-    dir=$dir/foreman
-    # The host's notes for models with no built-in price; only a note of noprice()'s form, one line, is added.
+    if [ -n "$none" ] && [ "$dir" != "$sd" ]; then dir=$OUT/foremen/$(jq -r '.[0] | gsub("[^A-Za-z0-9._-]"; "_")' <<<"$projects"); else dir=$dir/foreman; fi
+    # The host's notes for models with no built-in price (noprice()'s form) and its repeated-block notes (repeatnote()'s, lib/repeats.sh), one line each: once a model or signature, as the ledger (price-notes.txt, repeat-notes.txt) lists.
     [ -z "$away" ] || ( mkdir -p "$dir" && { flock -w 30 9 || exit 1
-      while IFS= read -r l; do
-        m=${l#*" · No built-in price for "}; m=${m%%": "*}
-        ! grep -qxF -- "$m" "$dir/price-notes.txt" 2>/dev/null || continue
-        grep -qF -- " · No built-in price for $m: " "$dir/plugin-bugs.md" 2>/dev/null \
+      while IFS= read -r -d '' k && IFS= read -r -d '' m && IFS= read -r -d '' n && IFS= read -r -d '' l; do
+        ! grep -qxF -- "$m" "$dir/$k" 2>/dev/null || continue
+        grep -qF -- "$n" "$dir/plugin-bugs.md" 2>/dev/null \
           || { [ -s "$dir/plugin-bugs.md" ] || printf '# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n'; printf '%s\n' "$l"; } >> "$dir/plugin-bugs.md" || continue
-        printf '%s\n' "$m" >> "$dir/price-notes.txt"
-      done < <(jq -r --argjson p "$projects" '.records | arrays | .[] | objects | select(.repo | IN($p[])) | .snap.priceNotes | arrays | .[] | strings
-          | select((contains("\n") or contains("\r") | not) and test("^- [^ ]+ · card - · No built-in price for (claude|gpt)-[A-Za-z0-9._\\[\\]-]+: "))' "$1" 2>/dev/null)
+        printf '%s\n' "$m" >> "$dir/$k"
+      done < <(jq -j --argjson p "$projects" '.records | arrays | .[] | objects | select(.repo | IN($p[])) | .snap | objects | def one: strings | select(test("[\\r\\n]") or contains("\u0000") | not);
+          ((.priceNotes | arrays | .[] | one | select(test("^- [^ ]+ · card - · No built-in price for (claude|gpt)-[A-Za-z0-9._\\[\\]-]+: ")) | capture(" · No built-in price for (?<m>[^ :]+): ").m as $m | ["price-notes.txt", $m, " · No built-in price for \($m): ", .]),
+           (.repeatNotes | arrays | .[] | one | select(test("^- [^ ]+ · card [^ ]+ · Repeated block: .+? \\([0-9]+ cards in [0-9]+ days\\): ") and (test("filed as #"; "i") | not)) | capture(" · Repeated block: (?<s>.+?) \\([0-9]+ cards in [0-9]+ days\\): ").s as $s | ["repeat-notes.txt", $s, " · Repeated block: \($s) (", .])) | .[] | ., "\u0000"' "$1" 2>/dev/null)
       # A copy not filed here goes when a snapshot names its model as filed or dismissed on the host (priceFiled). While
       # no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give goes instead: a note
       # they only stop giving may still be open on the host (the project that noted it left the group).
@@ -503,7 +503,7 @@ foremen() { # <conveyor part>
       # written in a copy that keeps its mode, then moved over it.
       cp -p -- "$b" "$b.new" && jq -Rr --argjson g "$gone" '. as $l | select($g | any(.l == $l) | not)' "$b" > "$b.new" && mv -- "$b.new" "$b" || exit 1
       cp -p -- "$k" "$k.new" && jq -Rr --argjson g "$gone" '. as $m | select($g | any(.m == $m) | not)' "$k" > "$k.new" && mv -- "$k.new" "$k"; } 9>>"$dir/noprice.lock" ) \
-      || echo "dashboard: the notes for models with no built-in price could not be added to $dir/plugin-bugs.md" >&2
+      || echo "dashboard: the host's notes could not be added to $dir/plugin-bugs.md" >&2
     sid='' since=''; { read -r sid since < "$dir/session"; } 2>/dev/null || true
     [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || since=''
     wake=$(stat -c %Y "$dir/last-wake.txt" 2>/dev/null) && wake=$(iso "$wake") || wake=''

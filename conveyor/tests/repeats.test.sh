@@ -436,3 +436,23 @@ t_repeatnotefail() {
     && grep -qF '); nothing filed' "$T/$CASE/block.out" || fail "the failed note is not said: $(cat "$T/$CASE/block.out")"
   ! jq -e '.noted | length > 0' "$ST/repeats.json" >/dev/null 2>&1 || fail "a note that could not be written is on the record: $(cat "$ST/repeats.json")"
 }
+
+# The snapshot gives each open repeated-block note of the Foreman's plugin-bugs.md (repeatNotes), so a Board on a
+# separate machine adds it to the notes it shows, files and dismisses. Bug it catches (repeats.sh repeatnote()): the
+# snapshot gave only the notes for models with no built-in price, so the build machine's repeated-block notes never
+# reached that Board. A filed line, a note whose signature a filed line names and a note of another kind are not given;
+# with no plugin-bugs.md, none is.
+t_repeatnotesnap() {
+  local b a c d
+  setup '[]'
+  b=$ST/foreman/plugin-bugs.md
+  [ "$(loop snapshot --fresh | jq -c .repeatNotes)" = '[]' ] || fail "with no plugin-bugs.md, the snapshot gives repeatNotes other than []"
+  a='- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 7) · evidence: repeats.json in the state folder'
+  c='- 2026-12-01T00:00:00Z · card c20261201T000000-y-2 · Repeated block: review N: cause (3 cards in 30 days): review 1: cause · evidence: repeats.json in the state folder'
+  d='- 2026-12-01T00:00:00Z · card c20261201T000000-y-3 · Repeated block: land: no push (3 cards in 30 days): land: no push · evidence: repeats.json in the state folder'
+  mkdir -p "$ST/foreman"
+  printf '%s\n\n%s\n%s\n%s\n%s\n%s\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$a" "$c" "$d" "${d/ · evidence:/ filed as #12 · evidence:}" \
+    '- 2026-12-01T00:00:00Z · card - · No built-in price for claude-new-9: the belt runs it · evidence: -' > "$b"
+  [ "$(loop snapshot --fresh | jq -c .repeatNotes)" = "$(jq -cn --arg a "$a" --arg c "$c" '[$a, $c]')" ] \
+    || fail "the snapshot does not give the two open repeated-block notes alone ($(grep '^- ' "$b")): $(loop snapshot --fresh | jq -c .repeatNotes)"
+}

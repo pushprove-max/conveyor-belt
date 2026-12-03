@@ -393,10 +393,11 @@ ask() {
   [ -z "${CONVEYOR_REVIEWRETRY:-}" ] || fm+="CONVEYOR_REVIEWRETRY=$(printf %q "$CONVEYOR_REVIEWRETRY") "
   [ "$3" != retry ] || fm+='CONVEYOR_RETRYBY=foreman '
   if [ -n "${CONVEYOR_FOREMAN_ASK:-}" ]; then CONVEYOR_REPO=$1 CONVEYOR_MAIN=$2 CONVEYOR_CMD="${*:3}" bash -c "$CONVEYOR_FOREMAN_ASK" < "${ASK_IN:-/dev/null}"; return; fi
-  case $3 in card | testissue) benefit_line "${@: -1}" || return 2; issueform "${@: -1}" > /dev/null || { echo "foreman: not filed: $ISSUEFORM_WHY" >&2; return 2; } ;; esac
-  local i k=0
+  local i k=0 w
+  # issueform's own text says why: no Done-when section, or a line the fence reader refuses (it names the line).
+  case $3 in card | testissue) benefit_line "${@: -1}" || return 2; w=$(issueform "${@: -1}") || { echo "foreman: not filed: $w" >&2; return 2; } ;; esac
   if [ "$3" = parts ] && [ "${5:-}" = --new ]; then # parts <parent> --new <title> <body>...: each body is an issue's
-    for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); issueform "${!i}" > /dev/null || { echo "foreman: not filed: part $k: $ISSUEFORM_WHY" >&2; return 2; }; done
+    for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: part $k: $w" >&2; return 2; }; done
   fi
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"
@@ -704,9 +705,9 @@ recheck() {
 }
 # heard <file>, for watch-conveyor.sh record(): the notes of a set-aside record (qsay(), lib/views.sh) in the reads'
 # stderr, saved in <file>. The read marks a moved card's note said, so no later read prints it again: the poll wakes on
-# it (setasiderows) or no one sees it.
+# it (setasiderows) or no one sees it. Each note goes out as it is read (a pipe as <file>: the status's health read).
 heard() {
-  grep -F 'conveyor: a set-aside record of card ' "$1" 2>/dev/null || :
+  grep --line-buffered -F 'conveyor: a set-aside record of card ' "$1" 2>/dev/null || :
 }
 # setasiderows <notes>: a poll row (<key> TAB <kind> TAB <issues> TAB <text>) for each note heard() gave, once each, its
 # key the note's cksum: the next poll, which does not hear it again, drops the key, so each note wakes once.

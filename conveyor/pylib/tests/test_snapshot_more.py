@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """More of the snapshot's port (pylib/snapshot/) on fixtures: the benefit hold of the pick (BENEFIT, lib/benefit.sh),
-the files a failed test case counts for (OWNERS, lib/testfiles.sh) and the dollars of a list of steps (lib/snapshot.sh),
-each against that jq run on the same fixtures; the cards folder's live records, claims and main-red titles; the loop's
+the files a failed test case counts for (OWNERS, lib/testfiles.sh), each against that jq run on the same fixtures; the
+dollars of a list of steps, the check run's progress and the drift watch, against fixed values; the cards folder's live records, claims and main-red titles; the loop's
 state; and the machine's processes and disk. Run by conveyor/unit/unit.sh when a module named below changes, or from
 the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_more.py."""
 # unit: conveyor/pylib/snapshot/benefitwait.py
@@ -20,7 +20,10 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot
 # unit: conveyor/pylib/snapshot/release.py
 # unit: conveyor/pylib/snapshot/stuck.py
 # unit: conveyor/pylib/snapshot/records.py
+import calendar
+import contextlib
 import importlib
+import io
 import json
 import os
 import re
@@ -76,6 +79,25 @@ BODIES = [
     "Fix the docs.\n\n~~~\n~~~\nBenefit: Not measured.",
     "Fix the docs.\n\n~~~\nBenefit: Not measured.\n\n\n",
     "", None,
+    # #17: `Benefit: Not measured`, `Security` in a first fence and a guard sentence in a second whose time phrase
+    # (`during security reviews`) names a risk the fix does not guard; the old risk reader counted that `security` as
+    # guarded and freed the claim with no approval.
+    ("Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged."
+     "\n~~~\n\n~~~\nThis change does not say\n\nThis fix prevents data loss during security reviews without adding a new"
+     " compliance risk.\n~~~"),
+    # #18: an unmatched closing quote after `s` before another word (`writes’ today`); the old denial reader removed
+    # that quote, counted `security` as a benefit and freed the claim with no approval.
+    ("Speed up the cache.\n\nBenefit: No live case known. This fix does not change the warning that reads Write failed"
+     " because the security check rejected the writes’ today."),
+    # #19: a fence line hidden in an HTML comment before the claim; unfenced() read it as an opener, so the claim read
+    # as fenced and the issue was not held, though GitHub shows the claim as plain text. The reader refuses it at line 3,
+    # so it is held. #20: a `<` before a digit is no
+    # HTML, so its fenced claim is still none.
+    "Fix the docs.\n\n<!--\n~~~\n-->\nBenefit: Not measured.",
+    "Fix the docs in <5 s.\n~~~\nBenefit: Not measured.\n~~~",
+    # #21: a claim only a fence holds, in a text the fence reader refuses (pylib/fences.py: a CR, which GitHub reads as
+    # a line end and the reader does not): held, as its fences are not read.
+    "Fix the docs.\rSee below.\n~~~\nBenefit: Not measured.\n~~~",
 ]
 
 
@@ -84,35 +106,41 @@ class Hold(unittest.TestCase):
         # Whether the pick holds an issue for its benefit (BENEFIT, lib/benefit.sh): a wrong answer either picks an
         # issue the owner must approve first or holds one that is free to build.
         # The jq reads the issues as the pick gives them, through benefitmarked() (lib/benefit.sh), which marks the
-        # fences with unfenced(); the port runs unfenced() too. The last two claims have benefitYes, true and false.
+        # fences with unfenced(); the port runs the same reader (pylib/fences.py) in-process. The last two claims have benefitYes, true and false.
         xs = [{"number": i, "body": b} for i, b in enumerate(BODIES)]
         xs += [{"number": 98, "body": BODIES[0], "benefitYes": True}, {"number": 99, "body": BODIES[0], "benefitYes": False}]
         prog = quoted("lib/benefit.sh", "BENEFIT")
         r = subprocess.run(["bash", "-c", '. "$1" && benefitmarked "$(cat)"', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
                            input=json.dumps(xs), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr[:600])
+        # Bug it catches (#21): a text the fence reader refuses failed the pick's whole read, or was let go with no
+        # line named.
+        self.assertIn("line 1: a carriage return", r.stderr)
+        # Bug it catches (#19): the hold skipped the reader for a text with HTML in it, so it was held with no line
+        # named; the port (held()) must name each refused line as the shell does, in the same words.
+        self.assertIn("line 3: a line that starts an HTML block or comment (<!--)", r.stderr)
         want = jq(prog + " map(benefitwait)", json.loads(r.stdout))
-        got = [benefitwait.benefitwait(x) for x in xs]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            got = [benefitwait.benefitwait(x) for x in xs]
+        self.assertEqual(err.getvalue().splitlines(), r.stderr.splitlines())
         self.assertEqual(enc(got), want)
         # Bug it catches: a claim read from the wrong lines (prose, a fenced claim) or one a benefitYes did not release;
         # #8, a text saved with \r\n, freed when its closing fence with \r after it did not close the block; #11 and #12,
-        # marks or NULs in the text that hid a claim.
-        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 99], enc(got))
+        # marks or NULs in the text that hid a claim; #17, a risk word in the guard's time phrase or a fence that freed
+        # the claim, in the snapshot (this port) or the picker (the jq above, BENEFIT of lib/benefit.sh); #18, an
+        # unmatched closing quote after `s` that hid a word and freed the claim; #21, a text the reader refuses.
+        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 17, 18, 19, 21, 99], enc(got))
 
-    def test_marked_keeps_the_body_out_of_arguments(self):
-        # Bug: marked() passed the issue body as an argument of bash, which any local account reads with ps; a private
-        # issue's body leaked. It goes on stdin.
+    def test_marked_reads_in_process(self):
+        # Bug: marked() ran bash and a second copy of the fence reader's way in (filing-cause.sh), and before that passed
+        # the issue body as an argument of bash, which any local account reads with ps. It calls pylib/fences.py in
+        # this process now: no process starts, so the body is in no process's arguments.
         body = "No live case known. A private body.\n~~~\nsecret line\n~~~"
-        real, seen = subprocess.run, []
-        def spy(args, **kw):
-            seen.append((args, kw.get("input")))
-            return real(args, **kw)
-        with mock.patch.object(benefitwait.subprocess, "run", spy):
+        no = AssertionError("marked() started a process")
+        with mock.patch.object(subprocess, "run", side_effect=no), mock.patch.object(subprocess, "Popen", side_effect=no):
             got = benefitwait.marked(body)
         self.assertEqual(got, "No live case known. A private body.\n\u0002~~~\n\u0001secret line\n~~~")
-        self.assertEqual(len(seen), 1)
-        self.assertFalse(any("private" in a or "secret" in a for a in seen[0][0]), f"marked({body!r}) ran {seen[0][0]}")
-        self.assertEqual(seen[0][1], body, f"marked({body!r}) gave stdin {seen[0][1]!r}")
 
 
 class Owners(unittest.TestCase):
@@ -132,16 +160,13 @@ class Owners(unittest.TestCase):
 
 
 class Dollars(unittest.TestCase):
-    def test_step_dollars_are_jq(self):
-        # usd, priced, leftout and estimated of a list of steps (the snapshot's jq): a card's dollars are null while
-        # a step has no price, and the totals count that step out; each rounds to 4 places as jq does.
-        with open(os.path.join(CONVEYOR, "lib", "snapshot.sh"), encoding="utf-8") as f:
-            text = f.read()
-        defs = "".join(m[0] for m in re.finditer(r"^    def (usd|priced|leftout|estimated): [^\n]*;$", text, re.MULTILINE))
-        self.assertEqual(len(re.findall(r"def ", defs)), 4, "the four defs in lib/snapshot.sh")
+    def test_step_dollars(self):
+        """Bug caught: a card's dollars given while a step has no price, or the totals counting that step in, or a
+        rounding other than to 4 places: usd, priced, leftout and estimated of a list of steps must be the values the
+        bash snapshot's jq (its defs of those names, lib/snapshot.sh) gave."""
         lists = [[], [{"usd": 0.12345}, {"usd": 1.00005, "estimate": 1}], [{"usd": 1}, {"usd": None}], [{"usd": 2.5}, {}]]
-        want = jq(defs + " map([usd, priced, leftout, estimated])", lists)
-        self.assertEqual(enc([[snapdefs.usd(x), snapdefs.priced(x), snapdefs.leftout(x), snapdefs.estimated(x)] for x in lists]), want)
+        self.assertEqual([[snapdefs.usd(x), snapdefs.priced(x), snapdefs.leftout(x), snapdefs.estimated(x)] for x in lists],
+                         [[0, 0, 0, 0], [1.1235, 1.1235, 0, 1], [None, 1, 1, 0], [None, 2.5, 1, 0]])
         self.assertEqual([snapdefs.dollars(v) for v in (None, 0, 1.006, 12.3)], ["not known", "$0.00", "$1.01", "$12.30"])
 
 
@@ -320,23 +345,16 @@ CHECKRUNS = [('{"name":"ci","sha":"abc","started":"2026-11-10T01:00:00.5Z","ende
 
 
 class CheckRun(unittest.TestCase):
-    def test_checkok_and_took_are_jq(self):
-        # The check run's progress read as the Belt shows it (CHECKRUN_OK, CHECKRUN_SHOW's took): a run of another
-        # shape is said to be unreadable, never drawn half.
-        prog = quoted("lib/snapshot.sh", "CHECKRUN_OK")
-        for out in CHECKRUNS:
-            r = subprocess.run(["jq", "-cs", prog], input=out.encode(), capture_output=True, check=True)
-            self.assertEqual(enc(release.checkok(out)), r.stdout.decode().strip(), out)
-        took = re.search(r"def took:.*?end;", quoted("lib/snapshot.sh", "CHECKRUN_SHOW"), re.DOTALL)
-        if took is None:
-            self.fail("no took in CHECKRUN_SHOW")
+    def test_checkok_and_took(self):
+        """Bug caught: a check run's progress of another shape (a lane state not known, no lanes, two runs, an
+        ended that is no time) was drawn half on the Belt; it must be said to be unreadable. And took() must give
+        the times as the Belt shows them (rounded down, hours with two-digit minutes). The values are the ones the
+        bash checkRun (CHECKRUN_OK, CHECKRUN_SHOW's took, lib/snapshot.sh) gave."""
+        bad = '{"error":"it printed JSON that does not match the check-run shape"}'
+        self.assertEqual([enc(release.checkok(out)) for out in CHECKRUNS], ['{"run":' + CHECKRUNS[0] + '}'] + [bad] * 5)
         secs = [-5, 0, 59.9, 60, 3599, 3600, 3660, 7322.5]
-        self.assertEqual(enc([release.took(s) for s in secs]), jq(took[0] + " map(took)", secs))
+        self.assertEqual([release.took(s) for s in secs], ["0s", "0s", "59s", "1m", "59m", "1h 00m", "1h 01m", "2h 02m"])
 
-
-# The shell's driftof() of a records copy and a retried file ($1, $2): its STATE.drift key line, then its drift value.
-DRIFTSH = """k=$({ printf '%s\\n' "$(jq -cR "$DL" "$1")"; grep -hE '"step":"(worktree|landed|closed|blocked)"' -- "$2" || [ $? = 1 ]; } | cksum)
-printf '%s\\n' "$k"; jq -cR "$DI" "$1" | cat - "$2" | bash "$3" --json /dev/stdin"""
 # Two engine commits; the later one's card landed after a 120 s wait (waitSec) and a retried one closed after 60 s;
 # a line with no card, an empty retried file and a quote in a title are the odd data.
 DRIFTCARDS = [json.dumps(o, separators=(",", ":")) for o in (
@@ -352,29 +370,51 @@ DRIFTOLD = [json.dumps(o, separators=(",", ":")) for o in (
 
 
 class Drift(unittest.TestCase):
-    def test_driftof_is_the_shells(self):
-        """driftof() keys STATE.drift as the shell does (bug: a zlib crc32 key, never the shell's `<cksum> <bytes>`,
-        so each side made the drift again) and keeps each closing line's waitSec and each worktree line's engine
-        (bug: both were dropped, so every wait was missing and no card had an engine)."""
-        sh = snapfix.source("lib/snapshot.sh")
-        dl, di = (re.search(rf"^{v}='(.*?)'$", sh, re.MULTILINE | re.DOTALL) for v in ("DRIFTLINE", "DRIFTIN"))
-        if dl is None or di is None:
-            self.fail("no DRIFTLINE or DRIFTIN in lib/snapshot.sh")
-        for old, waits in ((DRIFTOLD, 1.5), ([], 2)):
+    def test_driftof(self):
+        """driftof() keys STATE.drift by `<cksum> <bytes>` of the lines it reads (bug: a zlib crc32 key, never that
+        form, so the key never matched and the drift was made again at each build) and keeps each closing line's
+        waitSec and each worktree line's engine (bug: both were dropped, so every wait was missing and no card had an
+        engine). The keys and values are the ones the bash driftof() (DRIFTLINE, DRIFTIN, lib/snapshot.sh) gave."""
+        before = ('"before":{"engine":"aaaa1111","cards":1,"landed":1,"blocked":0,"tokens":6,"minutes":30,"reviews":0,"fixes":0,"waits":0.5,'
+                  '"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}}')
+        want = {
+            # card b's 120 s wait, with c's 60 s when retried
+            "retried": ("3632169699 747", '{' + before + ',"after":{"engine":"bbbb2222","cards":2,"landed":1,"blocked":0,"tokens":2,"minutes":25,'
+                        '"reviews":1,"fixes":0,"waits":1.5,"spread":{"tokens":2.1,"minutes":7.1,"reviews":null,"fixes":0,"waits":0.7}},'
+                        '"small":["before","after"]}'),
+            "none": ("965270094 574", '{' + before + ',"after":{"engine":"bbbb2222","cards":1,"landed":1,"blocked":0,"tokens":3,"minutes":30,'
+                     '"reviews":1,"fixes":0,"waits":2,"spread":{"tokens":null,"minutes":null,"reviews":null,"fixes":null,"waits":null}},'
+                     '"small":["before","after"]}')}
+        for name, old in (("retried", DRIFTOLD), ("none", [])):
             with tempfile.TemporaryDirectory() as t:
-                for n, ls in (("cards", DRIFTCARDS), ("retried", old)):
-                    with open(os.path.join(t, n), "w", encoding="utf-8") as f:
-                        f.write("".join(y + "\n" for y in ls))
-                r = subprocess.run(["bash", "-c", DRIFTSH, "drift", os.path.join(t, "cards"), os.path.join(t, "retried"),
-                                    os.path.join(CONVEYOR, "bench", "drift.sh")], capture_output=True, check=True,
-                                   env={**os.environ, "DL": dl[1], "DI": di[1]})
-                k, v = r.stdout.decode().split("\n", 1)
                 f = mock.Mock(state=os.path.join(t, "state"))
                 got = release.driftof(f, DRIFTCARDS, old)
-                self.assertEqual(enc(got), v.strip(), old)
-                self.assertEqual(got["after"]["waits"], waits, old)  # card b's 120 s, with c's 60 s when retried
                 with open(f.state + ".drift", encoding="utf-8") as kf:
-                    self.assertEqual(kf.readline().strip(), k.strip(), old)
+                    self.assertEqual((kf.readline().strip(), enc(got)), want[name], name)
+
+    def test_driftin_gives_drift_sh_answer(self):
+        """Bug caught (#1564 review): the drift watch gave bench/drift.sh the whole copy of the card records each time a
+        card started or ended. It gives what drift.sh reads of each line (driftin()) instead, and the answer must be
+        bench/drift.sh's own from the whole lines: four cards on two engine commits, with tokens, reviews, fixes,
+        waits, a blocked card, a card still running and fields drift.sh does not read."""
+        t0 = calendar.timegm((2026, 3, 1, 0, 0, 0))
+        lines = []
+        for i in range(1, 6):
+            steps = [("picked", {}), ("worktree", {"engine": "aaaa1111" if i < 3 else "bbbb2222", "pid": 9}), ("review", {"reason": "P1 x"}),
+                     ("fix", {}), ("review", {})]
+            steps += [] if i == 5 else [("blocked", {"waitSec": 120})] if i == 4 else [("landed", {"waitSec": i * 60, "sha": "abc"})]
+            for n, (s, x) in enumerate(steps):
+                lines.append({"card": f"c{i}", "issue": i, "step": s, "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0 + i * 3600 + n * 300)),
+                              "tokens": {"claude": i * 10 + n, "codex": n}, "result": "ok", **x})
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, "cards.jsonl")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("".join(json.dumps(o) + "\n" for o in lines))
+            whole = json.loads(subprocess.run(["bash", os.path.join(CONVEYOR, "bench", "drift.sh"), "--json", p], capture_output=True, check=True).stdout)
+        self.assertEqual((whole["before"]["cards"], whole["after"]["cards"], whole["after"]["blocked"], whole["before"]["fixes"]), (2, 2, 1, 1),
+                         f"the fixture does not give two groups with tokens, fixes and waits: {whole}")
+        self.assertGreater(whole["before"]["waits"], 0, whole)
+        self.assertEqual(enc(release.drift([release.driftin(o) for o in lines])), enc(whole))
 
 
 class OpenCards(unittest.TestCase):

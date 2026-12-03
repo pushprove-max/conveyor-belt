@@ -18,7 +18,8 @@
 # (cardnew(), lib/testaction.sh), and the Design check of the Foreman's filing hook (a part with a `## What to build`
 # section needs a `## Design` section, filing-cause.sh no_design), and the Done-when check gh_write makes of each
 # issue it files (issueform(), lib/issueform.sh). Fenced blocks are taken out as that hook takes
-# them out (its unfenced): a heading in a fenced block, a list item's block too, is no heading. A heading is a whole
+# them out (its unfenced): a heading in a fenced block, a list item's block too, is no heading, and a part whose body
+# the fence reader refuses (UNFENCED_WHY, which names the line) is not filed. A heading is a whole
 # line, so a `## Design` after a quote in a prose line is none (the hook's has_heading also reads one after a quote,
 # for a body in a shell quote, which a part's body is not). Each part
 # after the first gets the line `Depends on: #<the part before it>`, so they land in order. Each is attached to
@@ -32,7 +33,8 @@ newparts() { # <parent> <title> <body> [<title> <body>]...
   for ((i = 1; i < $#; i += 2)); do
     t=${!i} j=$((i + 1)); body=${!j}
     [[ -n ${t//[[:space:]]/} && $t != *$'\n'* && -n ${body//[[:space:]]/} ]] || { echo "usage: conveyor.sh parts <parent> --new <title> <body> <title> <body>... (part $(((i + 1) / 2)): a title of one line and a body)" >&2; return 2; }
-    h=$(unfenced 0 "" "$body")
+    # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+    h=$(unfenced 0 "" "$body") || { printf -v h "$UNFENCED_WHY" "$h"; echo "conveyor: part $(((i + 1) / 2)): $h Nothing filed." >&2; return 2; }
     grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$h" || { echo "conveyor: part $(((i + 1) / 2)) has no \"## Cause\" section, which its fix issue needs (it has the pack's type label, as a Foreman order's has): add it and run the command again; nothing filed" >&2; return 2; }
     ! grep -qE '^[[:space:]]*##[[:space:]]+What to build[[:space:]]*$' <<<"$h" || grep -qE '^[[:space:]]*##[[:space:]]+Design[[:space:]]*$' <<<"$h" \
       || { echo "conveyor: part $(((i + 1) / 2)) has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }

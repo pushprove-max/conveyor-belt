@@ -546,8 +546,8 @@ t_judgeddeleted() {
     3: f3
     4: z4' ] || fail "the judge's message after fix round 2 does not hold the line round 1 added and round 2 deleted: $(cat "$T/$CASE/judged")"
 }
-# Bug it catches (#2649): a reviewer seat lookup that failed (modelsallowed(), or pysame 'seat()' and the ctlask seats
-# it runs) blocked the card as "the pack's models.allowed lists no reviewer model", a false configuration fault that
+# Bug it catches (#2649): a reviewer seat lookup that failed (modelsallowed(), or the ctlask seats that seat() runs
+# through seatpy()) blocked the card as "the pack's models.allowed lists no reviewer model", a false configuration fault that
 # sent the owner to a pack that was fine, and lost the real cause. Each entry (<stand-in>|<step>|<error>) forces one
 # failure with a stand-in for one step of the lookup; the last call is the real lookup on a pack with no reviewer model.
 t_reviewseatfail() {
@@ -556,7 +556,6 @@ t_reviewseatfail() {
   for f in 'seatpy() { echo "pylib.control: the seats broke" >&2; return 4; }|ctlask seats) failed with exit 4|the seats broke' \
     'seatpy() { :; }|gave 0 parts, not 5|' 'seatpy() { printf "%s\0" a b c d; }|gave 4 parts, not 5|' \
     'seatpy() { printf "%s\0" a b c d e; }|seat is not one this engine reads: b|' \
-    'export CONVEYOR_PY_VERIFY=1; seatjq() { printf "%s\0" a b c d e; }|ctlask seats) failed with exit 1|seat() is not the shell'"'"'s' \
     'modelsallowed() { echo "packget broke" >&2; return 1; }|modelsallowed() failed|packget broke'; do
     IFS='|' read -r stub step err <<<"$f"
     fx_in "$stub"'; review "$CARDS/c7" brief'

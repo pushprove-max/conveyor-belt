@@ -246,6 +246,18 @@ class IssueAndDay(unittest.TestCase):
         data = "\n".join([line("build", card="a"), line("build", repo="other"), line("build").replace(',"repo":"r"', "")])
         self.assertEqual(json.loads(run("issue", "r", data=data)[1]), [json.loads(line("build", card="a"))])
 
+    def test_a_token_count_of_one_cli_or_none_passes(self):
+        """Bug caught: Tokens needed both claude and codex, so the record check, steps and issue refused a session
+        line of one CLI ({"claude": n} or {"codex": n}) or of none ({}), and the step's cost was not known."""
+        lines = [line("build", tokens={"claude": 59575}, usage={"output": 1}), line("review", tokens={"codex": 100}),
+                 line("fix", tokens={})]
+        data = "\n".join(lines)
+        self.assertEqual(views.schema.check(lines), [], data)
+        for args in (("steps",), ("issue", "r")):
+            code, out, err = run(*args, data=data)
+            self.assertEqual((code, err), (0, ""), args)
+            self.assertEqual([o["tokens"] for o in json.loads(out)], [{"claude": 59575}, {"codex": 100}, {}], args)
+
     def test_a_reviews_judge_call_is_dated_by_its_judge_line(self):
         """Bug caught: the judge call a review line holds was dated by the review line, so one whose judge line was written
         before the local midnight (EST5: 04:59:59Z) and its review line after it counted today, while the snapshot (by

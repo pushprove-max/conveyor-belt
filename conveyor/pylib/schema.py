@@ -72,8 +72,10 @@ Mode = Literal["shadow", "on"]
 
 
 class Tokens(Shape):
-    claude: float
-    codex: float
+    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the
+    # readers take a missing count as 0.
+    claude: float = ABSENT
+    codex: float = ABSENT
 
 class Wide(Shape):
     command: str
@@ -512,6 +514,8 @@ class CardRecord(Shape):
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT
+    # The card's process runs outside the machine's service (pidfields(), lib/records.sh).
+    offService: Literal[True] = ABSENT
     tail: AStr = ABSENT
     firstTry: ADict = ABSENT
     doneWhen: Annotated[DoneWhen, ALT] = ABSENT
@@ -581,6 +585,7 @@ class CardRecord(Shape):
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
     origin: Annotated[Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"], ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
+    dependsOn: list[float | str] = ABSENT  # the picked line's: what the issue's Depends on lines named at the pick (depsback(), lib/pick.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
     bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
     willcheckLockSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -661,11 +666,13 @@ def card_rules(r):
         or (g("done") == "main" and g("sha") == "" and g("product") is None),
         g("done") is None or step == "landed",
         g("outside") is None or step == "filed",
+        g("offService") is None or step == "worktree" or (step == "start" and of == "split"),
         g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start",
         "lockSec" not in r or step == "picked",
+        "dependsOn" not in r or step == "picked",
         "reloadSec" not in r or step == "start",
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),

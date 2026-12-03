@@ -10,7 +10,13 @@ your answer on the Board, or one given with `decision.sh answer <id> <answer> --
 as `retry <issue> --fresh` does, and the next card builds from nothing. "Leave it held" changes nothing.
 The loop looks for answers after each wait of the `tunables.idle` setting in the pack, and acts on an answer then. If you
 retry or shut the card by hand first, the loop closes the decision and takes no step.
-A card stopped for your yes, and a main-red fix card, are not put as decisions.
+A main-red fix card is not put as a decision.
+
+A card that stops for your yes, to a lint policy change or to a visible change, also shows as an open decision, once.
+The question names the kind first, then the files or the change. The recommended option is "Approve and retry": the
+loop does what **Approve** on the Board does. It adds the line `Visible change approved:` and the change to the
+card's GitHub issue, or to the card when it has no issue, then gives the card back. "Leave it held" changes nothing.
+If you approve, retry or shut the card first, the loop closes the decision and takes no step.
 
 When the nightly whole test files an issue for a test that fails on main and the issue is held, the held issue also shows
 as an open decision. The recommended option is "Release it, first in the order": the loop puts the issue first in
@@ -44,8 +50,9 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
   `Depends on: <card id>`. Each part's brief holds the umbrella issue's current title and body, so a ruling you put
   in the umbrella reaches every part, also after the split. If you released an umbrella that another person wrote,
-  the brief holds the title and text you released, as the umbrella's own card does. A part gets this text only from an issue
-  that Conveyor split. If the umbrella is very long, the brief holds its start
+  the brief holds the title and text you released, as the umbrella's own card does. If another person wrote the
+  umbrella and Conveyor keeps no text that you released, the brief does not hold the umbrella's text: it says that
+  Conveyor cannot read the umbrella. A part gets this text only from an issue that Conveyor split. If the umbrella is very long, the brief holds its start
   and says where the rest is. If Conveyor cannot read the umbrella, the brief says so and the card continues. The
   Board shows each as "Split part of #<umbrella>". At the next turn after each part card
   is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
@@ -346,6 +353,10 @@ finished, the card goes on to review. If the session failed, the reason `session
 lines of the CLI's error output. For each step, a build, a review or a test run, the card log also shows the shell's
 message.
 
+A failed session, and a failed Claude or Antigravity review, shows at most the last 12 lines of the CLI's error output
+that are not blank. Conveyor cuts each line at 300 characters. It changes that output as it does for a session that
+did not start: your home folder shows as `~`, and text that looks like a credential is not shown.
+
 A failed Codex review has no line of the CLI's output under its reason. The reason names the file that keeps that
 output, such as `<card>.review.events`, in the card's kept folder: `kept/<card>` in the state folder (`conveyor.sh
 state-dir` prints it). The CLI's error output is beside it, as `<card>.review.err`. A later review of the same card
@@ -385,7 +396,11 @@ same session goes on, on the model it asked from, with the option you chose as i
 its build step again and leaves Needs you.
 An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
-not blocked, and the belt does not pick the issue again.
+not blocked, and the belt does not pick the issue again. When the answer is not yours (`auto decide` or the Foreman
+gave it in the ledger), the `wontfix` value, the closed line and the comment say so and do not name you.
+`conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
+session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
+that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
@@ -1097,7 +1112,8 @@ note that its change could not be kept is counted. A block of a session that mad
 change and said why in its last reply is not counted: the reply gives the cause of that card. At most 3 such issues are open at a
 time (`conveyor/README.md`, Repeat issues). In a project that is not the plugin's own repository, Conveyor files no
 issue in the project's repository. It writes a plugin-problem note in place of the issue. The Board's Plugin problems
-pane shows the note, and you can file it in the plugin's repository or dismiss it.
+pane shows the note, and you can file it in the plugin's repository or dismiss it. A Board that reads a separate build
+machine shows the build machine's notes too.
 
 The full test suite of this repository, `.conveyor/test-full.sh`, runs each area file under `conveyor/tests/`. It
 does not run the whole engine test, so each engine case runs once ([releases.md](releases.md)).

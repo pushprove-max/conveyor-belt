@@ -89,3 +89,19 @@ t_relscanprep() {
   jq -e --slurpfile r "$run" '.release.patternWarnings == $r[0].patternWarnings' <<<"$s" > /dev/null \
     || fail "the snapshot's release.patternWarnings is not run.json's: $(jq -c .release.patternWarnings <<<"$s")"
 }
+
+# release-prep end to end with a diff scan that fails: a direct call of relscan() (t_relscan) cannot show that
+# release-prep keeps the scan's error, and t_relscanprep's scan ends with none. Bug it catches (self-heals list):
+# release-prep that drops a patternWarnings with an error, or fails the run on it. The patterns list has an entry of an
+# unknown key, which commitaudit.py refuses.
+t_relscanpreperr() {
+  local out run=$T/$CASE/cards/release/run.json
+  relsetup true
+  mkdir -p "$ST/testactions" && printf '%s\n' '[{"id": "xyzzy", "regex": "XYZZY", "reason": "r", "bad": 1}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns list could not be written"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep with a diff scan that fails, failed: $out"
+  jq -e --arg o "$O" '.state == "passed" and .patternWarnings.sha == $o and .patternWarnings.baseTag == "v1.0.0" and .patternWarnings.count == 0
+      and .patternWarnings.items == [] and (.patternWarnings.error | test("failed \\(exit 1\\): .*unknown key"))' "$run" > /dev/null \
+    && grep -qF 'conveyor: release-prep: no diff scan warnings: ' <<<"$out" \
+    || fail "release-prep with a patterns entry of an unknown key did not pass and keep the scan's error in run.json's patternWarnings, or say so: $out $(jq -c .patternWarnings "$run" 2>&1)"
+}

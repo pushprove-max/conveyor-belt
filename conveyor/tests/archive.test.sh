@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the archive of finished cards' lines and the landed list, as their readers read them: allrecs() and
-# archrows() (the all-time totals), landedall() (the pick and adopted()), the ended list (the pick, the Tests page's
+# the snapshot's archrows() (pylib/snapshot/rowsio.py: the all-time totals), landedall() (the pick and adopted()), the ended list (the pick, the Tests page's
 # pick and its history, umbrellas(), reopened(), retry, the main-red pick and slicetake()); and the archive run that
 # moves the lines there (archiverun(), lib/archive.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -289,16 +289,24 @@ t_archmain() {
 # Bugs: the snapshot reads the archive files as they are when it reads them, not as they were with its copy of the
 # records: an archive run between the two moves a card into the archive the copy holds too, and the Board counts its
 # landing twice. The run is made to act at that point through the snapshot itself: between its copy and its read of
-# the archive (archrows()).
+# the archive, at the build's pause point rows (CONVEYOR_SNAP_HOOK, procs.snaphook() of pylib/snapshot/procs.py),
+# where the hook waits for the case's run.
 t_archsnap() {
+  local hook=$T/$CASE/hook p
   setup '[]'
   # The snapshot's landed list holds today's landings alone: cA landed seconds ago, and the run, with ARCHIVE_DAYS 0,
   # moves it (a run within seconds of midnight would date it yesterday).
   landcard cA 0 "$(ago 0.0001)" > "$ST/cards.jsonl"
-  fx_in 'ARCHIVE_DAYS=0; . "$SRC/lib/snapshot.sh" && . "$SRC/lib/setup.sh" || exit 9; eval "real_$(declare -f archrows)"; archrows() { archiverun >&2; real_archrows "$@"; }
-    snapshot | jq -c "[.landedCount, [.landed[].card]]"'
-  [ -z "$(livecards)" ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[1,["cA"]]' ] \
-    || fail "the snapshot counted cA, moved to the archive after its copy, other than once: live '$(livecards)'; $(cat "$T/$CASE/run.out")"
+  # The hook at rows notes it is there, then waits for the run: its open of the FIFO go returns when the case opens it.
+  mkfifo "$T/$CASE/go" || fail "the FIFO go could not be made"
+  printf '#!/usr/bin/env bash\n[ "$1" = rows ] || exit 0\n: > %q\n: < %q\nexit 0\n' \
+    "$T/$CASE/at" "$T/$CASE/go" > "$hook" && chmod +x "$hook" || fail "the hook could not be written"
+  CONVEYOR_SNAP_HOOK=$hook loop snapshot --fresh > "$T/$CASE/snap.out" 2> "$T/$CASE/snap.err" & p=$!
+  wait_until "[ -e '$T/$CASE/at' ]" || { kill "$p" 2>/dev/null; fail "the snapshot did not reach its pause point rows: $(cat "$T/$CASE/snap.err")"; }
+  fx_in 'ARCHIVE_DAYS=0; . "$SRC/lib/setup.sh" || exit 9; archiverun'
+  : > "$T/$CASE/go"; wait "$p" || fail "the snapshot failed: $(cat "$T/$CASE/snap.err")"
+  [ -z "$(livecards)" ] && [ "$(jq -c '[.landedCount, [.landed[].card]]' "$T/$CASE/snap.out")" = '[1,["cA"]]' ] \
+    || fail "the snapshot counted cA, moved to the archive after its copy, other than once: live '$(livecards)'; $(cat "$T/$CASE/run.out"); $(jq -c '[.landedCount, .landed]' "$T/$CASE/snap.out")"
 }
 
 # Bugs: the archive run moves a finished parent card whose landed line names a follow-up that has not ended: cO (#5)

@@ -95,12 +95,16 @@ healsfixedturn() {
   [ -z "$HEALSFIXER" ] || ! jobs -rp | grep -x "$HEALSFIXER" > /dev/null || return 0
   ( healsfixed ) 8>&- < /dev/null & HEALSFIXER=$!
 }
-# healsfixed(): the landed card records (step landed, result ok) whose time is after the mark (HEALSFIXEDMARK, lib/paths.sh)
-# are read in time order, each with the files its commit changed (git diff-tree in main's checkout; a commit main
-# cannot read changes none). With no mark it writes the time of the newest landed line (or the start of 1970 for none)
-# and checks nothing, so a first pass does not check the whole history. Then healsfixedpick() names the open entries to
+# healsfixed(): the landed card records (step landed, result ok, a card id the judge's answer can name) after the mark
+# (HEALSFIXEDMARK, lib/paths.sh: `<time> <card>...`, the cards of that second it finished; a mark of a time alone, as
+# older code wrote it, names none) are read in (time, card) order: those of a later second, and those of the mark's
+# second that it does not name, so a landing of that second appended after the pass, in any card order, is not skipped.
+# Each is read with the files its commit changed (git diff-tree in main's checkout; a commit main cannot read changes
+# none). A mark line of another shape fails the pass. With no mark it writes the newest landed time and its cards (or
+# the start of 1970 for none) and checks nothing, so a first pass does not check the whole history. Then healsfixedpick() names the open entries to
 # ask, and healsfixedask() asks the judge and closes the fixed ones. The mark then moves to the last landed line whose
-# entries were all asked (with the ids asked so far of the next one, when a pass asks only part of its entries). A failed step writes no mark, keeps the entries the calls before it closed, and touches
+# entries were all asked (with a `<card> <id>` line for each entry asked so far of a landed card not finished, when a
+# pass asks only part of its entries). A failed step writes no mark, keeps the entries the calls before it closed, and touches
 # HEALSFIXEDTRY, so the pass does not run again for an hour. One pass at a time (its own lock, HEALSFIXEDLOCK).
 healsfixed() {
   local w fd rc=0
@@ -114,26 +118,32 @@ healsfixed() {
   : > "$HEALSFIXEDTRY"; exec {fd}>&-
   echo "conveyor: the self-heals entries that landed cards fix could not all be checked, so the pass runs again in an hour" >&2; return 1
 }
+# The card ids healsfixed() reads (jq regex): the landed lines it reads, and the card a judge's FIXED line names.
+HEALSCARDRE='[0-9A-Za-z_.-]{1,80}'
 # The steps of healsfixed() in its folder <w>; fails when one fails.
 healsfixedrun() { # <w>
   local w=$1 mark s fl sub l
   mark=$(head -n 1 "$HEALSFIXEDMARK" 2>/dev/null) || mark=''
-  turncards | jq -Rc 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.card | type) == "string"
-    and (.sha | strings | test("^[0-9a-f]{4,64}$")) and (.time | type) == "string") | {card, sha, time}' | jq -sc 'sort_by(.time)' > "$w/landed" || return 1
-  if [ -z "$mark" ]; then jq -r 'last.time // "1970-01-01T00:00:00Z"' "$w/landed" > "$HEALSFIXEDMARK"; return; fi
+  turncards | jq -Rc --arg cre "$HEALSCARDRE" 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.card | strings | test("^" + $cre + "$"))
+    and (.sha | strings | test("^[0-9a-f]{4,64}$")) and (.time | type) == "string") | {card, sha, time}' | jq -sc 'sort_by(.time, .card)' > "$w/landed" || return 1
+  if [ -z "$mark" ]; then jq -r 'last.time as $t | if $t == null then "1970-01-01T00:00:00Z" else ([$t, (.[] | select(.time == $t) | .card)] | join(" ")) end' "$w/landed" > "$HEALSFIXEDMARK"; return; fi
+  [[ $mark =~ ^[^[:space:]]+( [^[:space:]]+)*$ ]] || { echo "conveyor: line 1 of $HEALSFIXEDMARK is not <time> [<card>...]: $mark" >&2; return 1; }
   : > "$w/lands"
   while IFS= read -r l; do
     s=$(jq -r .sha <<<"$l") || return 1
     fl=$(git -C "$MAIN" diff-tree --no-commit-id --name-only -r "$s" 2>/dev/null) || { fl=''; echo "conveyor: main has no commit $s of landed card $(jq -r .card <<<"$l"), so no entry is checked for it" >&2; }
     sub=$(git -C "$MAIN" show -s --format=%s "$s" 2>/dev/null) || sub=''
     jq -c --arg f "$fl" --arg s "$sub" '. + {files: ($f | split("\n") | map(select(. != ""))), subject: $s}' <<<"$l" >> "$w/lands" || return 1
-  done < <(jq -c --arg m "$mark" '.[] | select(.time > $m)' "$w/landed")
+  done < <(jq -c --arg m "$mark" '($m | split(" ")) as [$t] | ($m | split(" ") | .[1:]) as $c | .[] | select(.time > $t or (.time == $t and (IN(.card; $c[]) | not)))' "$w/landed")
   [ -s "$w/lands" ] || return 0
-  tail -n +2 "$HEALSFIXEDMARK" | jq -Rsc 'split("\n") | map(select(test("^h[0-9A-Za-z-]{1,40}$")))' > "$w/done" || return 1
-  healsfixedpick "$w" || return 1
+  # The mark's lines after the first: `<card> <id>`, an entry an earlier pass asked of that landed card. A line of an
+  # id alone (no card: the mark's shape before) is dropped, so that entry is asked again once; any other line fails.
+  tail -n +2 "$HEALSFIXEDMARK" | jq -Rsc --arg f "$HEALSFIXEDMARK" 'split("\n") | to_entries | map(.value as $v | select($v != "")
+    | if $v | test("^[^[:space:]]+ h[0-9A-Za-z-]{1,40}$") then $v | split(" ") | {card: .[0], id: .[1]} elif $v | test("^h[0-9A-Za-z-]{1,40}$") then empty
+      else error("conveyor: line \(.key + 2) of \($f) is not <card> <id>: \($v)") end)' > "$w/done" || return 1
+  healsfixedpick "$w" "$mark" || return 1
   if [ "$(jq '.ask | length' "$w/pick")" != 0 ]; then healsfixedask "$w" || return 1; fi
-  jq -r --arg m "$mark" 'if .part != null then (.last // $m), .part[] else .last // empty end' "$w/pick" > "$w/mark" \
-    && { [ ! -s "$w/mark" ] || mv -f "$w/mark" "$HEALSFIXEDMARK"; }
+  jq -r --arg m "$mark" '(.last // $m), (.done[] | "\(.card) \(.id)")' "$w/pick" > "$w/mark" && mv -f "$w/mark" "$HEALSFIXEDMARK"
 }
 # jq, after HEALSONE (lib/paths.sh) and AREAJQ (lib/areas.sh): of a finding's text (made one line), the code line its
 # proof quotes, as proofline() (lib/excerpts.sh) reads it: the last `At <file>:<line>: `<text>``, its text up to the
@@ -142,8 +152,9 @@ healsfixedrun() { # <w>
 HEALSFIXEDJQ='def fixquotes: [capture("^.*At (?<f>[A-Za-z0-9_./-]+):[0-9]{1,9}: `(?<t>.+)`") | {file: (.f | ltrimstr("./")), text: (.t | one)} | select(.text != "")];
   def fixfiles: [fileof(null; ""), (scan("At ([A-Za-z0-9_./-]+):[0-9]{1,9}:") | .[0] | ltrimstr("./"))] | map(strings) | unique;'
 # The entries healsfixed() asks the judge about, in <w>/pick: {ask: [{id, finding, cards: [{card, subject, sha}]}], last:
-# the time of the last landed line of <w>/lands whose entries are all in ask, or null, part: null or the ids asked so
-# far of the landed line after last (below)}. An entry is an open one of the self-heals list (no batch card holds it;
+# the `<time> <card>...` of the last landed line of <w>/lands whose entries are all in ask (each card of that second the
+# mark <mark> or this pass finished), or null, part: null or the [{card, id}] this pass asked of the landed line after
+# last (below), done: the [{card, id}] the mark keeps, those of <w>/done whose card this pass did not finish and part}. An entry is an open one of the self-heals list (no batch card holds it;
 # any effect) that names a file a landed card changed. It is not asked when the line its proof quotes is still in that
 # file in main's checkout (a line that holds the text, white space made one space), and is asked when it quotes none.
 # It is asked with each card of <w>/lands (in time order, those past the limit too: main as the judge reads it holds
@@ -151,11 +162,12 @@ HEALSFIXEDJQ='def fixquotes: [capture("^.*At (?<f>[A-Za-z0-9_./-]+):[0-9]{1,9}: 
 # the quoted line nor the last card that changed the file is sure to be that card, and when a change made outside
 # them fixed it, none is. At most HEALSREJUDGEMAX
 # times HEALSFIXEDCALLS entries: a landed line whose entries would pass that waits for the next pass. When the first
-# landed line of a pass has more, the first of them are asked and part names them with those the mark's file
-# (<w>/done, a JSON list) says earlier passes asked of that line, which this pass does not ask again; the mark keeps
-# its time, so the next pass asks the rest.
-healsfixedpick() { # <w>
-  local w=$1 p
+# landed line a pass does not finish has more, the first of them are asked and part names them with that line's card;
+# the mark's file (<w>/done, [{card, id}]) names what earlier passes asked of each card, which a pass does not ask
+# again of that card alone (a line of another card, one whose record came later, asks it again with that card), and
+# the mark keeps its time, so the next pass asks the rest.
+healsfixedpick() { # <w> <mark>
+  local w=$1 m=$2 p
   if [ -e "$SELFHEALS" ]; then
     jq -c --slurpfile l "$w/lands" "$HEALSONE$AREAJQ$HEALSFIXEDJQ"'([$l[].files[]] | unique) as $all | select(type == "object" and .batched == null and (.id | type) == "string")
       | ((.finding | strings) // "") as $t | {id, finding: ($t | one), quotes: ($t | fixquotes), files: ($t | fixfiles)} | select(any(.files[]; IN($all[])))' "$SELFHEALS" > "$w/entries" || return 1
@@ -163,15 +175,17 @@ healsfixedpick() { # <w>
   while IFS= read -r p; do
     { git -C "$MAIN" cat-file blob "HEAD:$p" 2>/dev/null || :; } | jq -Rsc --arg p "$p" "$HEALSONE"'{($p): (split("\n") | map(one))}' || return 1
   done < <(jq -r '.quotes[].file' "$w/entries" | sort -u) | jq -sc 'add // {}' > "$w/texts" || return 1
-  jq -cn --slurpfile e "$w/entries" --slurpfile l "$w/lands" --slurpfile x "$w/texts" --slurpfile was "$w/done" --argjson cap $((HEALSREJUDGEMAX * HEALSFIXEDCALLS)) '$x[0] as $x | $was[0] as $was
+  jq -cn --slurpfile e "$w/entries" --slurpfile l "$w/lands" --slurpfile x "$w/texts" --slurpfile was "$w/done" --arg m "$m" --argjson cap $((HEALSREJUDGEMAX * HEALSFIXEDCALLS)) '$x[0] as $x | $was[0] as $was
     | [$e[] | select((.quotes | length) == 0 or any(.quotes[]; . as $q | any(($x[$q.file] // [])[]; contains($q.text)) | not))] as $need
-    | reduce ($l | to_entries[]) as $d ({ask: [], last: null, part: null, stop: false}; if .stop then . else (.ask | map(.id)) as $have
-      | [$need[] | select(any(.files[]; IN($d.value.files[])) and (IN(.id; $have[]) | not) and ($d.key > 0 or (IN(.id; $was[]) | not)))] as $n
-      | if (.ask | length) + ($n | length) <= $cap then .ask += $n | .last = $d.value.time
+    | reduce $l[] as $d ({ask: [], last: null, part: null, stop: false, took: [], lt: ($m | split(" ") | .[0]), lc: ($m | split(" ") | .[1:])}; if .stop then . else (.ask | map(.id)) as $have
+      | [$need[] | select(any(.files[]; IN($d.files[])) and (IN(.id; $have[]) | not) and (IN({card: $d.card, id}; $was[]) | not))] as $n
+      | if (.ask | length) + ($n | length) <= $cap then .ask += $n | .took += [$d.card]
+          | (if .lt == $d.time then .lc += [$d.card] else .lt = $d.time | .lc = [$d.card] end) | .last = ([.lt] + .lc | join(" "))
         elif (.ask | length) > 0 then .stop = true
-        else .ask = $n[0:$cap] | .part = ((if $d.key == 0 then $was else [] end) + ($n[0:$cap] | map(.id))) | .stop = true end end)
+        else .ask = $n[0:$cap] | .part = ($n[0:$cap] | map({card: $d.card, id})) | .stop = true end end)
+    | .done = [(.took as $t | $was[] | select(IN(.card; $t[]) | not)), (.part // [])[]]
     | .ask |= map(. as $a | {id, finding, cards: [$l[] | select(any(.files[]; IN($a.files[]))) | {card, subject, sha}]})
-    | del(.stop)' > "$w/pick" || return 1
+    | del(.stop, .took, .lt, .lc)' > "$w/pick" || return 1
   [ "$(jq '.part == null' "$w/pick")" = true ] || echo "conveyor: a landed card names more self-heals entries than a pass asks about; the next pass asks the rest" >&2
 }
 # The judge calls of healsfixed() (judgecall(), lib/review.sh, as healsrejudge() calls it, in a worktree of main at
@@ -191,8 +205,9 @@ healsfixedask() { # <w>
   git -C "$MAIN" worktree add -q --detach "$w/wt" >/dev/null 2>&1 || return 1
   for ((i = 0; rc == 0 && i < n; i += HEALSREJUDGEMAX)); do
     rm -f "$w/wt.judge"
-    # Written again for each call: judgecall() cleans the worktree (git clean) after its call.
-    mkdir -p "$w/wt/.conveyor-landed" || { rc=1; break; }
+    # Written again for each call, in a folder that ignores itself: each try of judgecall() cleans the worktree (git
+    # clean, judgetry()), which keeps ignored files, and a try after a stall runs the same prompt with no call here.
+    rm -rf "$w/wt/.conveyor-landed" && mkdir "$w/wt/.conveyor-landed" && echo '*' > "$w/wt/.conveyor-landed/.gitignore" || { rc=1; break; }
     while IFS= read -r s; do
       git -C "$MAIN" show --format= --no-color --no-ext-diff --no-renames "$s" > "$w/wt/.conveyor-landed/$s.diff" || { rc=1; break; }
     done < <(jq -r --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" '[.ask[$i:$i + $m][].cards[].sha] | unique[]' "$w/pick")
@@ -200,8 +215,8 @@ healsfixedask() { # <w>
     jq -r --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" --arg d "$w/wt/.conveyor-landed" '.ask[$i:$i + $m][] | "\(.id): \(.finding)",
       (.cards[] | "  Landed card: \(.card): \(.subject); its change (git show) is the file \($d)/\(.sha).diff")' "$w/pick" > "$w/asked" || { rc=1; break; }
     CALLSTEP=sort CALLACT='the judge says which self-heals entries main now fixes' judgecall "$w/wt" "$(healsfixedprompt)" "# The entries"$'\n'"$(<"$w/asked")" >/dev/null || { rc=1; break; }
-    jq -cRn --slurpfile a "$w/pick" --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" '$a[0].ask[$i:$i + $m] as $b
-      | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*.]+$"; "") | capture("^(?<id>h[0-9A-Za-z-]{1,40}):?[[:space:]]+(?:(?<v>FIXED)[[:space:]]+(?<c>[0-9A-Za-z_.-]{1,80})|(?<o>OPEN))$")]
+    jq -cRn --slurpfile a "$w/pick" --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" --arg cre "$HEALSCARDRE" '$a[0].ask[$i:$i + $m] as $b
+      | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*.]+$"; "") | capture("^(?<id>h[0-9A-Za-z-]{1,40}):?[[:space:]]+(?:(?<v>FIXED)[[:space:]]+(?<c>" + $cre + ")|(?<o>OPEN))$")]
       | group_by(.id) | map(select(length == 1) | .[0] | select(.v == "FIXED")) as $f
       | $b[] | . as $e | ($f[] | select(.id == $e.id) | .c) as $c | select(any($e.cards[]; .card == $c)) | {id, card: $c}' "$w/wt.judge" >> "$w/fixed" 2>/dev/null || { rc=1; break; }
   done

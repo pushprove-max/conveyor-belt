@@ -289,8 +289,9 @@ t_capshut() {
 
 # Bug it catches: the Board's Stop, keep work and Start over (On the belt) showed on every card that had not landed,
 # also on one waiting in its land step for a release run, which shut leaves to land: two presses did nothing. The
-# snapshot's acts (actsnap()) name shut only for a card shut ends (shutends()): c1-7 waits in its land step for room
-# under the cap (shut ends it), c2-8 for a release run (shut leaves it), c3-9 is in its review (shut ends it).
+# snapshot's acts (each belt card's, acts() of pylib/snapshot/acts.py) name shut only for a card shut ends (as
+# shutends() of lib/run.sh): c1-7 waits in its land step for room under the cap (shut ends it), c2-8 for a release run
+# (shut leaves it), c3-9 is in its review (shut ends it).
 t_capshutacts() {
   local p c id n of w
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-01),$(issue 9 2026-01-01)]"
@@ -301,10 +302,10 @@ t_capshutacts() {
       '{card: $c, issue: $n, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}
        | (. + {step: "worktree", pid: $p, started: $s}), (. + {step: "start", of: $of} + (if $w == "none" then {} else {waitFor: $w} end))' >> "$ST/cards.jsonl"
   done
-  fx_in '. "$HERE/lib/snapshot.sh" && actsnap'
+  out=$(loop snapshot --fresh | jq -c '[.belt[] | {key: .card, value: .acts}] | from_entries')
   kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
-  [ "$(cat "$T/$CASE/run.out")" = '{"c1-7":["shut"],"c2-8":[],"c3-9":["shut"]}' ] \
-    || fail "actsnap, c1-7 waiting in land for the cap, c2-8 for a release run, c3-9 in review: $(cat "$T/$CASE/run.out")"
+  [ "$out" = '{"c1-7":["shut"],"c2-8":[],"c3-9":["shut"]}' ] \
+    || fail "the snapshot's acts, c1-7 waiting in land for the cap, c2-8 for a release run, c3-9 in review: $out"
 }
 
 # Bug it catches (R246): halt (control stop) spared every card with a filed line, so a card past its filing that waits in

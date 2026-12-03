@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's tests, testMap and testActions made in Python (pylib/snapshot/tests.py, testhist.py, testscan.py,
-testproxy.py, testmap.py), against the shell's (testspart(), lib/testfiles.sh; mapboard(), lib/testmap.sh; testacts(),
-lib/testaction.sh, with the jq of lib/snapshot.sh that makes the three fields from them) on the same state folder and
-main checkout: each field the same JSON text, number for number and key for key (the keys of tests that suite.py
-makes too: test_snapshot_suite.py tests them on records of their own). Run by conveyor/unit/unit.sh when a module named
+testproxy.py, testmap.py), against the values the bash snapshot gave on the same state folder and main checkout
+(golden_snapshot_tests.py): each field the same JSON text, number for number and key for key (the keys of tests that
+suite.py makes too: test_snapshot_suite.py tests them on records of their own). Run by conveyor/unit/unit.sh when a module named
 below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_tests.py."""
 # unit: conveyor/pylib/snapshot/tests.py
 # unit: conveyor/pylib/snapshot/testhist.py
@@ -16,20 +15,20 @@ import importlib
 import io
 import json
 import os
-import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 assemble = importlib.import_module("pylib.snapshot.assemble")
-parts = importlib.import_module("pylib.snapshot.parts")
+procs = importlib.import_module("pylib.snapshot.procs")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 snapfix = importlib.import_module("pylib.tests.snapfix")
+golden = importlib.import_module("pylib.tests.golden_snapshot_tests")
 enc = jqv.enc
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
@@ -80,11 +79,13 @@ def line(card, issue, step, t, **kw):
 
 
 def commit(main, msg, files):
+    """The commit of files on main, at a fixed time, so its id and the times read from it are the same on each run."""
     for p, t in files.items():
         write(os.path.join(main, p), t)
     git = ["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    at = {"GIT_AUTHOR_DATE": "2026-12-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-12-01T00:00:00Z"}
     for a in (["add", "-A"], ["commit", "-qm", msg]):
-        subprocess.run(git + a, check=True, capture_output=True)
+        subprocess.run(git + a, check=True, capture_output=True, env={**os.environ, **at})
     return subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
 
@@ -188,64 +189,44 @@ def fixture(d, full, kept=False):
     return main, st
 
 
-SHELL = r"""
-export CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 XDG_CONFIG_HOME=$3
-. "$4/conveyor.sh" state-dir > /dev/null && for l in $SNAPLIBS; do . "$4/lib/$l.sh" || exit 9; done && names || exit 9
-tp=$(testspart "$5" 2>/dev/null) && [ -n "$tp" ] || tp=null
-svy=$(surveystate 2>/dev/null) && [ -n "$svy" ] || svy=null
-tm=$(mapboard "$MAIN" 2>/dev/null) && [ -n "$tm" ] || tm=null
-printf '%s\n' "$tp" "$tm" "$(testacts)" "$svy" "$(spsnap)" "$(spnow)" | jq -c .
-jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
-  --argjson tl "${TESTACTION_TIMEOUT:-null}" '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd, tl: $tl}'
-"""
+# The engine's limits the snapshot is asked with (FLAKY_DAYS, lib/flaky.sh; TAMAX, lib/testaction.sh; TADEBUGMAX and
+# TADEBUGLIMIT, lib/testdebug.sh).
+LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
+
+
+def fill(v):
+    """v with each placeholder of golden_snapshot_tests.py put as its value on this machine."""
+    if isinstance(v, dict):
+        return {k: fill(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [fill(x) for x in v]
+    return {"{x1500}": "x" * 1500, "{linux}": sys.platform.startswith("linux")}.get(v, v) if isinstance(v, str) else v
 
 
 class Same(unittest.TestCase):
-    def compare(self, full, kept=False):
+    def compare(self, case, full, kept=False):
+        """The Python snapshot's tests, testMap and testActions on the fixture, with 16 cores, each the same JSON text,
+        number for number and key for key, as the bash snapshot's (GOLDEN[case]). Gives (the record, those fields)."""
         with tempfile.TemporaryDirectory() as d:
             main, st = fixture(d, full, kept)
-            with assemble.zone("UTC"):
-                since = parts.days(NOW)[1]
-            # The test-slot pool the Python snapshot is given (testpool), so testtmpfs() of suiteNow counts the same slots.
-            env = {"CONVEYOR_NOW": str(NOW), "TZ": "UTC", "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS"),
-                   "CONVEYOR_TEST_POOL": f"2:{d}/slots"}
-            r = subprocess.run(["bash", "-c", SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, since],
-                               env={**os.environ, **env}, capture_output=True, text=True, timeout=200, check=False)
-            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
-            tp, tm, acts, svy, spl, spn, consts = r.stdout.splitlines()
-            sh = json.loads(consts)
-            # The load errors the shell kept by each file's content: removed, so the Python snapshot finds them itself.
-            shutil.rmtree(os.path.join(st, "testactions", "neverloads"), ignore_errors=True)
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(os.path.join(st, "testactions", "neverloads"))
             out, err = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = assemble.run(st, snapfix.snapargs(main, d, sh))
+            with mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, snapfix.snapargs(main, d, LIMITS))
             self.assertEqual(rc, 0, err.getvalue()[-2000:])
             # The record as printed: each number keeps its text, so enc() gives each field's text back as printed.
             py = jqv.loads(out.getvalue())
-            # The shell snapshot's own jq that makes the three fields (lib/snapshot.sh snapshot()), given what it is given
-            # there: the parts above, the record's control and modelSettings, and the limits names() loaded.
-            prog = re.search(r"\| (\.testActions = \{.*?\| \.testMap = \$tm\[0\])", snapfix.source("lib/snapshot.sh"))
-            if prog is None:
-                self.fail("lib/snapshot.sh makes testActions, tests and testMap with no jq this test can find")
-            wrap = {"tp": f"[{tp}]", "tm": f"[{tm}]", "ta": acts, "svy": svy, "spl": f"[{spl}]", "spn": f"[{spn}]",
-                    **{k: enc(sh[k]) for k in ("tl", "tdx", "tdl", "tam")}}
-            got = subprocess.run(["jq", "-c", *(x for k, v in wrap.items() for x in ("--argjson", k, v)), f"{prog[1]} | [.tests, .testMap, .testActions]"],
-                                 input=enc({"control": py["control"], "modelSettings": py["modelSettings"]}),
-                                 capture_output=True, text=True, check=True).stdout
-            want = dict(zip(("tests", "testMap", "testActions"), jqv.loads(got)))
+            want = fill(golden.GOLDEN[case])
             for k, v in want.items():
-                self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the shell's the second")
+                self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the bash snapshot's the second")
             return py, want
 
-    def test_fields_as_the_shell(self):
+    def test_fields(self):
         """Bug caught: the Python snapshot has no tests, testMap or testActions (they were left to this part of the
         port), or makes one of them otherwise than the shell on the same records, files and checkout: a run, failure,
         catch, flaky count, filing, edit, case, hollow case, proxy line, never-run reason, total or setting; the map's
         state, age, tool and build; or the actions' list, texts, the Tests seat and an action's time limit (null where
         the shell gives the pack's tunables.testActionTimeout)."""
-        py, want = self.compare(True)
+        py, want = self.compare("fields", True)
         # Bug caught: the limit is the schema's default (or null), not the project's tunables.testActionTimeout; the
         # comparison above then holds the Python limit to the same override.
         self.assertEqual((want["testActions"]["limit"], py["testActions"]["limit"]), (TALIMIT, TALIMIT))
@@ -271,14 +252,14 @@ class Same(unittest.TestCase):
         snapshot gives these fields otherwise than the shell (a list for none where the shell has none, a field
         missing, a state other than none), or, with the pack's tunables.testActionTimeout unset, a null action limit in
         place of the schema's default."""
-        py, _ = self.compare(False)
+        py, _ = self.compare("no_source_state", False)
         self.assertEqual((py["testMap"]["state"], py["testActions"]["actions"], py["tests"]["edits"]), ("none", [], []))
 
     def test_kept_map(self):
         """Bug caught: for a made map the project keeps itself (the pack's test.map set), the Python testMap leaves
         out made, seconds, updated and notMapped (the shell gives null, null, null and []), or reads them from that
         map."""
-        py, _ = self.compare(False, kept=True)
+        py, _ = self.compare("kept_map", False, kept=True)
         m = py["testMap"]
         self.assertEqual((m["state"], m.get("made", "missing"), m.get("seconds", "missing"), m.get("updated", "missing"), m.get("notMapped")),
                          ("made", None, None, None, []))

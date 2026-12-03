@@ -13,9 +13,11 @@
 # must not (#5: the old sentence reader held it), nor a claim that only a code fence holds, of backticks, of tildes or
 # in a list item (#6 to #8), nor a line that does not start with the label and a space (#9, #10), nor a `Benefit:` line
 # with no unmeasured token (#11). A named risk no longer frees a claim (#13: `guards against data loss` read as a
-# guard freed it); `even while` and `but because` are no longer read (#14). A text saved with \r\n line ends keeps its
-# claim after a closed fence (#15: a closing fence with \r after it closed nothing, so the claim read as fenced). An
-# empty or missing text holds nothing (#16, #17), and benefitYes true frees a claim (#18). Each body runs through
+# guard freed it); `even while` and `but because` are no longer read (#14). A guard word used as a noun modifier in a
+# phrase after the risk no longer frees a claim (#15, #16: `stop` in `an emergency stop test` or `a stop command` split
+# `and data loss` off the denial). A text saved with \r\n line ends keeps its claim after a closed fence (#17: a closing
+# fence with \r after it closed nothing, so the claim read as fenced). An empty or missing text holds nothing (#18,
+# #19), and benefitYes true frees a claim (#20). Each body runs through
 # benefitmarked() as the pick reads it.
 t_benefitclaim() {
   local -a body=($'Speed up the cache.\n\nBenefit: Not measured.' $'Speed up the cache.\n\nBenefit: No live case known.'
@@ -27,10 +29,12 @@ t_benefitclaim() {
     $'Speed up the cache.\n\n```\nBenefit: Saves 2 s.\n```\nBenefit: Not measured.'
     $'Write the file first.\n\nBenefit: No live case known.\nGuards: data loss.'
     $'Speed up the cache.\n\nBenefit: No live case; it does not touch the cache even while security checks run, but because it logs.'
+    $'Speed up the cache.\n\nBenefit: No live case known. It does not address latency and data loss that can occur during an emergency stop test.'
+    $'Speed up the cache.\n\nBenefit: No live case known. It does not address latency and data loss that can occur during a stop command.'
     $'Fix the docs.\r\n```\r\nBenefit: Saves 2 s.\r\n```\r\nBenefit: Not measured.\r\n' '')
-  local -a want=(true true true true false false false false false false false true true true true false false false)
+  local -a want=(true true true true false false false false false false false true true true true true true false false false)
   setup '[]'
-  # #17 has no body and #18 has benefitYes: true; the others are the bodies above, in order.
+  # #19 has no body and #20 has benefitYes: true; the others are the bodies above, in order.
   fx_in 'benefitmarked "$(jq -cn "\$ARGS.positional | map({body: .}) + [{}, {body: \"Benefit: Not measured.\", benefitYes: true}]" --args "${body[@]}")" | jq -c "$BENEFIT .[] | benefitwait"'
   local -a got; mapfile -t got < "$T/$CASE/run.out"
   local i

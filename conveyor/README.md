@@ -70,6 +70,13 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   not picked without one. Off, no card or issue waits for that line: the build brief and the review do not ask for it,
   the build brief of a follow-up still gives the line of the parent issue that it inherits the yes from, the reviewer still answers the USER-VISIBLE line (kept on the card's review line), and the card lands as any other.
   A visible change landed while it is off was never approved; the Board says so beside the switch.
+  A card that stops for this yes, or for the yes to a lint policy change, is also an open decision, `yes-<card>`,
+  once. Its recommended option is "Approve and retry": the loop does what the Board's Approve does. A card with no
+  GitHub issue gets `conveyor.sh cardyes <card> "Visible change approved: ..."`, then `retry <card>`. A card of a
+  GitHub issue gets the line `Visible change approved: ...` at the end of the issue's text, then `retry <issue>`.
+  "Leave it held" changes nothing. `auto decide` answers it by its usual rules, so with auto on the card does not wait
+  for you, unless its text holds a word of `auto.reserved` or an item of your profile. An answer that is neither
+  option opens the decision again. If you approve, retry or shut the card first, the loop closes the decision.
 - `lint`: the rule Lint check, on by default. On, each card's change goes through the review gate (Lint, below)
   before each review and the landing gate before it lands. The exception is a review of the change that the landing
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
@@ -190,10 +197,10 @@ pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merg
 `conveyor.sh control dep-guard on|off` sets the dependency guard (`depGuard` in the record; a record saved before it
 reads as on). On, an issue is never picked while an issue its `Depends on:` lines name is open, nor while a follow-up
 filed from one is: a release, the order list and a retry do not change that. A review follow-up with no GitHub issue
-waits on each open issue that its parent issue's `Depends on:` lines name. These lines are read at each pick, so a line
+waits on each open issue, and each card that has not landed, that its parent issue's `Depends on:` lines name. These lines are read at each pick, so a line
 added to the parent after the follow-up was filed holds it too. It also waits while the parent's body cannot be read, or
 while the parent has a `Depends on:` line that is not a list of `#N`. `conveyor.sh foreman status` shows such a wait as
-`waiting: <card> on #<n> (from #<parent>)`, or as `waiting: <card> on the Depends on: lines of #<parent>, which do
+`waiting: <card> on #<n> (from #<parent>)` (a card by its id), or as `waiting: <card> on the Depends on: lines of #<parent>, which do
 not read`. Off, `conveyor.sh control force <issue>`
 adds the issue to `forced`, and it is picked despite its open dependencies; it leaves `forced` once a card of it has
 landed or its issue is closed. With the guard on, `control force` is refused (exit 2) and changes nothing; a forced
@@ -386,7 +393,8 @@ A card the loop has picked is stopped with `conveyor.sh shut <card id>` as befor
 the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed shapes only:
 
 - A claim is a line that starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`
-  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`foreman/filing-cause.sh`), and a claim in
+  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`foreman/filing-cause.sh`, which runs the
+  one fence reader, `pylib/fences.py`), and a claim in
   a fence does not count. An issue with a claim is held until it gets `benefitYes`.
 - `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its
   newest 100 comments and its newest 100 label changes. The owner is the account gh is signed in as, the
@@ -394,6 +402,9 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
   and a space, has text after that, and has at most 500 characters. An approval line in a code fence does not count:
   `benefitfences()` marks the fences of each comment and each version of the text that has an approval line with
   `unfenced()`. The question goes to gh on stdin, so a long list of issues with a claim does not stop gh.
+  `unfenced()` refuses a text with a line that starts an HTML block or comment (such as `<!--` or `<details>`) or a
+  CR not in a CRLF line end. Such a text gives no yes, and a claim in such an issue text holds it, also in a code
+  fence. The refusal on stderr names the line.
 - `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
   `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
   account saved has a line whose letters start with `benefit` (other than a `Benefit:` line) and an owner's version
@@ -469,7 +480,8 @@ case. A word that is not a level is refused, and the setting does not change.
 `conveyor.sh control judge light <model> [effort]` sets a light judge: a second model that judges a review in place of
 the judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
 other review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review, and the
-effort one that its CLI takes; else the command refuses it and the setting does not change. With no effort, it runs at
+effort one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
+command refuses it and the setting does not change. With no effort, it runs at
 medium. `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review.
 When the pack stops listing the model, the judge judges every review again.
 
@@ -509,7 +521,7 @@ When the judge fails, the review stays as the reviewer wrote it, and its finding
 `healssort.jsonl` of the state folder logs a sort. That file logs each run with each item, its kind and the judge's
 reason. A sort that cannot read the open issues logs nothing, so the loop tries again.
 An entry of the self-heals list that no batch card holds, and that nobody saw again, leaves the list after the days of the Rules setting `healsdays`
-(`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
+(`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire, and a parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not either. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at each turn.
 An open entry that a landed card fixes on main leaves the list after that landing, of any effect. After a landing, the loop checks each open entry whose
@@ -632,7 +644,7 @@ refuses the call as Claude Code does, with the hook's message, as the table show
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
 | Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `bash` call (`shell` on 2.x); a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`; `patch` on 2.x): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`; `patch` on 2.x): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `opencode run` denies its question tool, and the plugin refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `task` (`subagent` on 2.x) |
@@ -697,7 +709,7 @@ session runs. A refusal is exit 2 with the hook's message, which Codex gives the
 | Guard | Claude session | Codex session |
 | --- | --- | --- |
 | Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks | PreToolUse hooks, matcher `Bash` | the hook runs them on each command (Codex names its shell tool `Bash`); a command a hook rewrites runs as rewritten. Commands run without a terminal (`--disable unified_exec_tty`), so their input is closed: Codex's `write_stdin`, which types into a command already running and is given no PreToolUse hook, can then only wait for more output, and keys sent with it are refused by Codex ("stdin is closed for this session"), so no command typed into a running shell gets past the guards. A Codex that does not know the feature fails to start rather than run with it on |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the hook runs them on each file of an `apply_patch` call (Codex's file tool), read as for OpenCode (`opencode/screen.mjs`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch, and a patch that does not read as one is refused |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, `bugfix-test-lock.sh`, `decided-write-guard.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the hook runs them on each file of an `apply_patch` call (Codex's file tool), read as for OpenCode (`opencode/screen.mjs`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch, and a patch that does not read as one is refused |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the hook refuses `spawn_agent` and every other agent tool |
@@ -2702,7 +2714,8 @@ the commits that the dossier read go to `<id>.shas`. The session gets the dossie
 First, a line for each pattern:
 `PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <summary>`. The tier is one of `LINT`,
 `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`, `REFACTOR` and `RULE-AUDIT`. No field holds a `|`. The target is a path
-of the repository with no `.` or `..` part, no `//` and no `/` at its end. Then a block for each card: a
+of the repository with no `.` or `..` part, no `//` and no `/` at its end. The signature is `none` or the id of a
+diff signature that the dossier gives. Then a block for each card: a
 `CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
 
 A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
@@ -2747,7 +2760,10 @@ leaves it. When the store cannot be written, the scan ends failed.
 The snapshot gives the scans in `tests.patternScan`:
 - `running`: the pattern scan that runs now, or else the queued one that was asked first. It is `null` when there is
   none.
-- `latest`: the scan that ended done last, with its `patterns`, `cards`, `skipped` and `commit`, or `null`.
+- `latest`: the scan that ended done last, with its `patterns`, `cards`, `skipped`, `commit`, `source`,
+  `promoteHarm`, `dropStale` and `clusterBatches`, or `null`. Its `selfHeals` gives `promoteHarm`, `dropStale`,
+  `escalationRadar` and `clusters` of the `selfHeals` part of its dossier. It is `null` when the dossier has no such
+  part or does not read.
 - `watermarkSha`, `lastScanId`, `lastScanAt` and `patterns`: as in the store.
 - `commitsSinceWatermark`: the number of commits on main after `watermarkSha`. It is `null` when the store has no
   watermark or main does not hold it.
@@ -2775,8 +2791,9 @@ pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with 
 `REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
-`landed` when any of them lands. `filedEvidence` keeps the `signature`, `baselinePerWeek` and `healIds` of the scan
-of each filed card. When a card lands, the pattern takes the values of that card, and its rates measure that card. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
+`landed` when any of them lands on main (the pack's `defaultBranch`), also after the archive run moved its records
+out. `filedEvidence` keeps the `signature`, `baselinePerWeek`, `healIds` and `area` of the scan of each filed card.
+When a card lands, the pattern takes the values of that card, and its rates measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
 pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
 pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
@@ -3370,26 +3387,15 @@ socket named.
 The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold
 exactly. The message names the place of that number. Change that number, then run the action
-again. A number such as `50.0` is kept as it is written. To compare these actions with the shell's own, set
-`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh control` or `conveyor.sh preset`. These actions then run both ways:
-the `control` actions that `CTLPY` in `conveyor/lib/control.sh` names, and the `preset` actions `list`, `show`, `diff`,
-`apply`, `putback` and `undo`. The two ways use one clock and one read of the newest issue number. The other actions,
+again. A number such as `50.0` is kept as it is written. The `control` actions and the snapshot run only in Python.
+To compare the `preset` actions `list`, `show`, `diff`, `apply`, `putback` and `undo` with the shell's own, set
+`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh preset`. These actions then run both ways. The two ways use one
+clock and one read of the newest issue number. The other actions,
 such as `preset save`, `export`, `import` and `delete`, run only in the shell. When the exit codes, the bytes they print or the bytes of `control.json` are not the same, the command says
 how they differ and exits 1. The shell's change stays, and the action ends as it does without the check. With
-`CONVEYOR_PY_VERIFY=1` in the engine's environment, each seat, route, key and account a session asks for is also
-worked out both ways. When the two are not the same, stderr says which one differs, but not its value (a key can be
-in it), and the session gets no answer for it.
-
-To compare the snapshot with the shell's own build, set `CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh snapshot`
-(or in the environment of `conveyor.sh watch`). Each build of the snapshot then runs both ways, at one clock
-(`CONVEYOR_NOW` when you set it). Two
-readings of the machine can change between the two builds, so they can differ by a small amount: `health.diskFreeKb`
-by 1,048,576 KB (1 GiB) or less, and `testSlots.used` by 2 or less. When any other field is not the same, stderr
-names each field that differs (the first 20) with both values. The build is then not kept, and the snapshot exits 3.
-The Board shows the last snapshot that was kept, with the first line of that message as the reason the snapshot
-could not be made. An input of the snapshot (such as the card records) can change while the builds run. So the
-Python build runs once before the shell's build and once after it, and a field passes when the shell's build has it
-as one of the two Python builds has it. The snapshot you get is the second Python build.
+`CONVEYOR_PY_VERIFY=1` in the engine's environment, each account folder a session asks for is also worked out both
+ways. When the two are not the same, stderr says which one differs, but not its value, and the session gets no
+answer for it.
 
 The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conveyor/unit/unit.sh` runs them with
 `unittest` when the module changes, and all of them when `unit.sh` changes. A failed case makes `unit.sh` exit 1.

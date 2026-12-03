@@ -300,7 +300,10 @@ Set `test.poolCommand` to `python3 <its path>`, and put your pytest arguments af
 pytest one time, and it loads the modules that the `conftest.py` at the top of your checkout imports one time. pytest
 still runs that `conftest.py` for each file, but its imports are already done. On Linux, each file runs in a copy of the worker, so
 the module globals that one file sets do not go to the next file. On macOS, each file runs in the worker itself, and
-the worker removes the modules of your checkout that the file imported.
+the worker removes the modules of your checkout that the file imported. The worker also puts a space before an end
+line that your `conftest.py` writes, or that a test writes after its file has ended. Your code runs in a process
+that the started worker reads, and the started worker keeps only its own end lines. Thus a line that your code writes
+to any output it has cannot give the result of a file.
 
 For `node:test`, Conveyor has a worker of this kind too: `conveyor/tools/reporters/conveyor_node_worker.mjs` in the
 plugin. Set `test.poolCommand` to `node <its path>`. The worker runs each file in a process of its own, so the globals
@@ -667,9 +670,10 @@ again.
 ## Self-heals expiry
 
 The rule `healsdays` sets how many days an entry of the Self-heals list can go unfixed and unseen
-before it leaves the list. An entry of effect harm does not expire. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
+before it leaves the list. An entry of effect harm does not expire. A parked `cleanup` entry (a follow-up kept on
+the list for a harm batch card) does not expire either. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
 
-An entry that a batch card holds does not expire. An entry that nobody has seen again for that many days moves to a record
+An entry that a batch card holds does not expire. Any other entry that nobody has seen again for that many days moves to a record
 of expired entries, with the date and the reason `expired`. A finding that the judge sorts to the list again later takes its entry back from the record. A finding seen again
 while its entry is on the list is of the card that saw it: the next batch card of its area waits until that card lands or
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
@@ -924,7 +928,7 @@ Conveyor then fits each choice to the pack:
   list names it, else to the first model of the list.
 - For a seat with no pick list, a model that `models.allowed` does not list for the seat changes to the project's
   model for the seat. When the pack does not allow that model either, it changes to the first model that the pack
-  allows. The judge can give the seat any effort that the model's CLI takes.
+  allows. The judge can give the seat any effort that the model takes (see the list below).
 - An effort outside the range of the model changes to the nearest end of the range.
 
 The pick list changes only the judge's choice. `models.allowed` stays the list for the settings that you set by hand,
@@ -933,7 +937,9 @@ the model menus and Pick for me.
 Set a pick list in `.conveyor/project.json` as `pick.<builder|reviewer|judge>`: an object with a key for each model,
 and `{"min": "<effort>", "max": "<effort>"}` as its value. Each model must be one that `models.allowed` lists for the
 seat. Each effort must be one that the model's CLI takes: Claude takes `low`, `medium`, `high`, `xhigh` and `max`, and
-Codex takes `minimal`, `low`, `medium`, `high` and `xhigh`. You can leave out `min` or `max`: then the range has no
+Codex takes `minimal`, `low`, `medium`, `high` and `xhigh`. An Antigravity model takes the efforts that `agy models`
+lists for it: `agy models` lists `gemini-4-neon-low` to `gemini-4-neon-xhigh`, so `gemini-4-neon-high` takes no
+`max`. A model that `agy models` lists no efforts for takes each effort that `agy` takes. You can leave out `min` or `max`: then the range has no
 limit on that side. For example, `"builder": {"claude-opus-5-5": {"min": "medium", "max": "high"}}` changes a choice
 of Sonnet 5.5 at `low` to Opus 5.5 at `medium`.
 
@@ -943,7 +949,7 @@ judge can give the seat. For each selected model, choose the lowest and the high
 Then click **Save** for the seat. When you clear all the checkboxes of a seat and click **Save**, Conveyor removes its
 list. `conveyor.sh pick models <builder|reviewer|judge> <model>[=<min>-<max>]...` and `conveyor.sh pick models
 <seat> clear` do the same, for example `pick models builder claude-opus-5-5=medium-high claude-sonnet-5-5=-low`.
-Conveyor refuses a model that the seat does not allow, an effort that the model's CLI does not take, and a lowest
+Conveyor refuses a model that the seat does not allow, an effort that the model does not take, and a lowest
 effort that comes after the highest effort. Then the pack does not change.
 
 The `pick` field of the card has `asked`: the three seats as Conveyor fitted them, and the judge's model. Each seat
@@ -1690,7 +1696,11 @@ not release it. The Board shows the issue as skipped by the rule `no live benefi
 The owner is the repository's owner, the GitHub account that Conveyor uses (the account gh is signed in as) or a login
 in the pack's `owners` list. An approval line starts with `Benefit approved:` and a space, then your reason, and has at
 most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. An approval line in a code fence
-does not count, so you can show the form in a fence and the issue stays held. One of these releases the issue:
+does not count, so you can show the form in a fence and the issue stays held. Conveyor does not read code fences in
+text that has a line that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its
+line), or a carriage return (CR) not in a CRLF line end. So an approval line in such a comment or text
+does not count, and a claim in such an issue holds it, also in a code fence. The loop's log names the line. Use the
+label for a yes there. One of these releases the issue:
 
 - A comment by the owner with an approval line. Conveyor reads the newest 100 comments. A comment that someone edited
   does not count, because each account that can write to the repository can edit any comment. To approve again, add
@@ -1975,7 +1985,8 @@ To use Antigravity for a seat:
 1. Install the Antigravity CLI (`agy`) on the machine that runs the loop, and sign in ([Setup](setup.md)).
 2. Set the seat: `conveyor.sh control model antigravity <model> [effort]` for the builder,
    `conveyor.sh control reviewer antigravity <model> [effort]`, `conveyor.sh control judge antigravity <model> [effort]`
-   or `conveyor.sh control tests antigravity <model> [effort]`. `agy models` lists the models.
+   or `conveyor.sh control tests antigravity <model> [effort]`. `agy models` lists the models. The effort must be one
+   that `agy models` lists for the model. If it lists no efforts for the model, the effort can be any that `agy` takes.
 
 With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
 can read, list and search the files of the folder it runs in ([Commands](commands.md)). It can also run one search
@@ -2001,7 +2012,9 @@ line at the start of a line with a `- <item>` bullet under it, or has a second s
 says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
 block does not count as the section. But if its `# Done when` or `## Done when` heading is at the start of a line, it
 still counts as a second heading. A fenced code block in the section with a bullet at the indent of the section's own
-bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body.
+bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body. Conveyor also refuses a
+body whose code fences it cannot read, and names the line: a carriage return (CR) not in a CRLF line end, or a line
+that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its line).
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

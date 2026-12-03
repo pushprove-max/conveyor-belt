@@ -111,7 +111,8 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     es=$(jq -cs --arg a "$a" --argjson ids "$ids" --slurpfile b <(printf '%s\n' "$busy") --slurpfile tc <(printf '%s\n' "$tac") \
       'map(objects | select((if $ids == [] then (.area // "") == $a else .id | IN($ids[]) end) and .batched == null)) | map(.card as $c | . + {wait: (([$c, ((first($tc[0][] | select((.was // []) | index($c))) | .card) // $c)]
         | any(IN($b[0].cards[]))) or (.from == "review" and (.issue | IN($b[0].issues[]))))})' "$lf" 2>/dev/null) || es='[]'
-    w=$(jq 'map(select(.wait)) | length' <<<"$es"); es=$(jq -c 'map(select(.wait | not) | del(.wait))' <<<"$es")
+    # A parked [cleanup] entry written as harm before cleanmark() (cleanparked) files as cleanup: healsparked() has not set it when no loop turn ran since the upgrade (bug: a bug label and no Cleanup: line).
+    harmargs ha; w=$(jq 'map(select(.wait)) | length' <<<"$es") && es=$(jq -c "${ha[@]}" "$HEALSHARMJQ"'map(select(.wait | not) | del(.wait) | if cleanparked then .effect = "cleanup" else . end)' <<<"$es") || exit 1
     k=$(jq length <<<"$es")
     [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
     [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to land or close)"); nothing filed" >&2; exit 2; }
@@ -721,19 +722,19 @@ healsexpiry() {
   # list locked by another writer (healsbatch() holds it across its GitHub calls) is left to the next turn: the loop never waits on it.
   ( flock -n 9 || exit 0
     days=$(ctl 2>/dev/null | jq -r '.rules.healsdays // empty') && [ -n "$days" ] && t=$(clock) || exit 1
-    # An entry of effect harm is a real bug: it never expires, however long nobody sees it.
-    q='def lastat: try ((.seen // .time) | fromdateiso8601) catch null; def open: type == "object" and .batched == null;
-      def expires: open and .effect != "harm" and lastat != null and lastat + $days * 86400 <= ($t | fromdateiso8601);'
-    jq -c --arg t "$t" --argjson days "$days" "$q"'select(expires)
+    # An entry of effect harm (a real bug), or a parked cleanup one (a follow-up the owner's batch files: harmentry, lib/healsharmbatch.sh), never expires, however long nobody sees it.
+    harmargs ha; q=$HEALSHARMJQ'def lastat: try ((.seen // .time) | fromdateiso8601) catch null; def open: type == "object" and .batched == null;
+      def expires: open and (harmentry | not) and lastat != null and lastat + $days * 86400 <= ($t | fromdateiso8601);'
+    jq -c --arg t "$t" --argjson days "$days" "${ha[@]}" "$q"'select(expires)
       | . + {dropped: {time: $t, why: "expired"}} | if .expired.why == "harm" then . else del(.expired) end' "$f" > "$f.drop" \
-      && jq -c --arg t "$t" --argjson days "$days" "$q"'if open and lastat == null then .seen = $t
+      && jq -c --arg t "$t" --argjson days "$days" "${ha[@]}" "$q"'if open and lastat == null then .seen = $t
         elif expires then empty else . end' "$f" > "$f.new" \
       && { [ ! -s "$f.drop" ] || cat "$f.drop" >> "$HEALSDROPPED"; } && { cmp -s "$f" "$f.new" || mv -f "$f.new" "$f"; }
     rc=$?; rm -f "$f.new" "$f.drop"; exit $rc ) 9>>"$f.lock"
 }
-# Each open entry of the self-heals list (no batch card holds it) whose why is FUCAP or FULOW (lib/followups.sh)
-# and whose effect is self-heals, as such a parked finding was written before capheals() and followups() wrote it as
-# harm, gets effect harm; no other entry changes. Under the list's lock, as healsadd() takes it; a turn that finds the
+# Each open entry of the self-heals list (no batch card holds it) whose why is FUCAP or FULOW (lib/followups.sh) and whose effect is self-heals, as such a parked finding was written before capheals() and followups() wrote it as
+# harm, gets effect harm; each open parked entry (parkedwhy) of a [cleanup] P2 or P3 (cleanfinding, lib/healsharmbatch.sh), written as harm or self-heals before they wrote it as cleanup, gets effect cleanup
+# (it says how many on stderr when there are any; bug: such entries filed their batch as a bug with no Cleanup: line); no other entry changes. Under the list's lock, as healsadd() takes it; a turn that finds the
 # lock held changes nothing and tries at the next. The mark (HEALSPARKED, lib/paths.sh) is written last, so a failure
 # leaves the fix to run again at the next turn, and the fix then finds none it already marked. Before the mark, it does not run while
 # <old cards> is not 0: the cards the loop adopted from the loop before it (took, run(), lib/run.sh) run the code they
@@ -753,11 +754,11 @@ healsparked() { # <old cards>
   while IFS=$'\t' read -r p t; do [ -z "$p" ] || { [ "$p" != starting ] && ! p_alive "$p" "$t"; } || return 0; done <<<"$o"; }
   ( flock -n 9 || exit 0
     # FUCAP at any cap (fucapwhy): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
-    q=$HEALSHARMJQ'def parked: type == "object" and .batched == null and .effect == "self-heals" and (.why == $fulow or (.why | fucapwhy));'
-    harmargs ha
-    n=0; [ ! -s "$f" ] || n=$(jq -n "${ha[@]}" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
-    [ "$n" = 0 ] || { jq -c "${ha[@]}" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
+    q=$HEALSHARMJQ'def open: type == "object" and .batched == null; def parked: open and .effect == "self-heals" and (.why == $fulow or (.why | fucapwhy)) and (cleanfinding | not); def cleaned: open and cleanparked;'
+    harmargs ha; n=0 c=0; [ ! -s "$f" ] || read -r n c < <(jq -rn "${ha[@]}" "$q"'[inputs] | "\(map(select(parked)) | length) \(map(select(cleaned)) | length)"' "$f") || exit 1; [[ $n =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] || exit 1
+    [ "$n$c" = 00 ] || { jq -c "${ha[@]}" "$q"'if parked then .effect = "harm" elif cleaned then .effect = "cleanup" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
+    [ "$c" = 0 ] || echo "conveyor: marked $c parked findings marked [cleanup] on the self-heals list as cleanup" >&2
     if [ "$m" = "$HEALSPARKEDAS" ] && [ "$n" = 0 ]; then exit 0; fi
     echo "$HEALSPARKEDAS" > "$HEALSPARKED" || exit 1
     echo "conveyor: marked $n parked findings on the self-heals list as harm" >&2 ) 9>>"$f.lock" \

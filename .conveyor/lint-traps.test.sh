@@ -16,9 +16,9 @@ no() { n=$((n + 1)); bad=1; echo "not ok $n - $1"; }
 . "$HERE/../conveyor/lib/lint.sh"
 # check <name> <want: the finding's rule, or empty for none> <line>...: lint-traps.sh on <name>.sh, a file of the line
 # $PRE (default `set -o pipefail`) and the lines, must exit 1 with the one finding <want> on the last line, as the
-# engine reads it, or exit 0 with no output.
+# engine reads it, or exit 0 with no output. With $FIX set, the finding's text must also name $FIX, the fix it gives.
 check() {
-  local name=$1 want=$2 rc=0 out found; shift 2
+  local name=$1 want=$2 rc=0 out found text; shift 2
   mkdir -p "$(dirname "$T/$name.sh")"; printf '%s\n' "${PRE-set -o pipefail}" "$@" > "$T/$name.sh"
   out=$(cd "$T" && bash "$HERE/lint-traps.sh" "$name.sh" 2>&1) || rc=$?
   if [ -z "$want" ]; then
@@ -27,8 +27,10 @@ check() {
   fi
   printf '%s\n' "$out" > "$T/$name.out"; printf '%s.sh\0' "$name" > "$T/$name.paths"
   found=$(lintfindings "$T/$name.out" "$T/$name.paths" | jq -sc 'map([.line, .code])')
-  [ "$rc" = 1 ] && [ "$found" = "[[$(($# + 1)),\"$want:\"]]" ] && ok "$name: a $want finding" \
-    || no "$name: lines $*: want one $want finding on line $(($# + 1)), got exit $rc, engine read $found: $out"
+  text=$(lintfindings "$T/$name.out" "$T/$name.paths" | jq -r '.text')
+  [ "$rc" = 1 ] && [ "$found" = "[[$(($# + 1)),\"$want:\"]]" ] && [[ "$text" == *"${FIX-}"* ]] \
+    && ok "$name: a $want finding${FIX:+ that names $FIX}" \
+    || no "$name: lines $*: want one $want finding on line $(($# + 1))${FIX:+ that names $FIX}, got exit $rc, engine read $found: $out"
 }
 
 # Bug T1: a space-joined list made into a JSON array passed the lint (two items give `[a b]`, which jq refuses).
@@ -62,7 +64,17 @@ check sha256-good '' 'h=$(p_sha256 < "$f")'
 check conveyor/lib/stat-bad raw-gnu-stat-date 's=$(stat -c %Y "$f")'
 check .claude/hooks/date-bad raw-gnu-stat-date 'e=$(date -u -d "$t" +%s)'
 check conveyor/commands/stat-good '' 's=$(p_stat "$f"); e=$(p_date "$t" +%s); d=$(date -u +%s)'
-# Bug: the rule is for engine and hook code only; a stat -c outside those folders was a finding.
+# Bug: find -newermt (GNU only; portable.sh wraps it as p_newer) passed the lint, and the rule did not read
+# conveyor/foreman/ or conveyor/tools/, so a stat -c or find -newermt there passed too. FIX: a finding that did not
+# name p_newer, the wrapper to use in place of find -newermt, passed.
+FIX=p_newer check conveyor/lib/newer-bad raw-gnu-stat-date '[ -n "$(find "$f" -newermt "@$t")" ] && echo new'
+FIX=p_newer check conveyor/foreman/newer-bad raw-gnu-stat-date 'find "$f" -newermt "@$t" -print'
+check conveyor/foreman/stat-bad raw-gnu-stat-date 's=$(stat -c %Y "$f")'
+check conveyor/tools/date-bad raw-gnu-stat-date 'e=$(date -d "$t" +%s)'
+check conveyor/foreman/newer-good '' 'p_newer "$f" 60 && find "$d" -newer "$f" -name x'
+# Bug: the rule is for engine and hook code only; a stat -c outside those folders was a finding. .claude/scripts/
+# stays out: dashboard.sh puts the Mac's GNU tools first on its PATH.
+check .claude/scripts/newer-outside '' 'find "$f" -newermt "@$t"'
 check scripts/stat-outside '' 's=$(stat -c %Y "$f")'
 # Bug: a bashism in a /bin/sh file, or in an `sh -c` string, passed the lint; dash fails on it.
 PRE='#!/bin/sh' check sh-dbracket sh-bashism 'if [[ -n "$x" ]]; then echo y; fi'
@@ -75,8 +87,9 @@ check sh-c-multiline sh-bashism "sh -c '" 'x=1' "[[ -n \$x ]] && echo y'"
 PRE='#!/bin/sh' check sh-good '' "[ -n \"\$x\" ] && grep -q '[[:space:]]' f"
 check bash-good '' 'if [[ -n "$x" ]]; then mapfile -t a < f; fi; bash -c "[[ -n \$EPOCHSECONDS ]]"'
 # Bug: portable.sh, which holds the raw calls, and test files, were findings.
-check conveyor/lib/portable '' 'p_realpath() { realpath -m -- "$1"; }' 'p_stat() { stat -c "%s %Y" "$@"; }'
-check conveyor/lib/x.test '' 'h=$(sha256sum < f); d=$(date -d "$t" +%s)'
+check conveyor/lib/portable '' 'p_realpath() { realpath -m -- "$1"; }' 'p_stat() { stat -c "%s %Y" "$@"; }' \
+  'p_newer() { [ -n "$(find "$1" -newermt "@$2")" ]; }'
+check conveyor/lib/x.test '' 'h=$(sha256sum < f); d=$(date -d "$t" +%s); find "$f" -newermt "@$t"'
 # Bug: a line the author kept on purpose, with its why above it, was a finding for one of the new rules.
 PRE='#!/bin/sh' check conveyor/lib/optout-new '' '# lint-traps: runs in a Linux container' 'd=$(realpath "$1")' \
   '# lint-traps: runs in a Linux container' 'h=$(sha256sum < f)' '# lint-traps: runs in a Linux container' \

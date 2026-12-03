@@ -49,6 +49,11 @@ for t in "${FOREMAN[@]}" "${SESSION[@]}" conveyor/foreman/waiter.test.sh; do ech
 # The prices test's old name, as a stub that no link names, and this checkout's pack, whose test settings the card's
 # testsel() reads (the check below).
 echo ':' > "$R/conveyor/foreman/watch-prices.test.sh"; cp "$HERE/project.json" "$R/.conveyor/"
+# The Foreman package's __init__.py, outside the map as the real map keeps the package, and stubs of two of the tests
+# the links give the package's files.
+mkdir -p "$R/conveyor/pylib/foreman" && cp "$ROOT/conveyor/pylib/foreman/__init__.py" "$R/conveyor/pylib/foreman/"
+echo '{"outside": "conveyor/pylib/foreman/"}' >> "$R/.conveyor/engine-areas.json"
+echo ':' > "$R/conveyor/foreman/watch-alerts.test.sh"; echo ':' > "$R/conveyor/foreman/watch-idle.test.sh"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
 
 # listed <file> <sed script>: the listing of the change the sed script makes to <file>; the change is undone after.
@@ -99,6 +104,31 @@ grep -qxF conveyor/foreman/watch-conveyor-prices.test.sh <<<"$sel" \
 ! grep -qxF conveyor/foreman/watch-prices.test.sh <<<"$sel" \
   || no "a change to conveyor/foreman/watch-conveyor.sh: testsel() selects watch-prices.test.sh, which no link names: the check above proves nothing"
 git -C "$R" reset -q && git -C "$R" checkout -q -- .
+# Bug: a change to a file of the Foreman's Python package alone (pylib/foreman/, which the map keeps outside) ran none
+# of its tests: the name rule looks beside the module, and its tests are beside the wrappers, in foreman/. Links per
+# module left out __init__.py, so the links name the package's files by one key, conveyor/pylib/foreman/*.py, which a
+# file added later matches too: a change to __init__.py, which no wrapper is named after, selects the tests of both
+# watchers, for this script's listing and for the card's Test step (lib/testlist.sh changelinks(), which listcmd() runs
+# past its cap, and which reads a key with a *; testsel() reads exact keys only). waiter.test.sh, which no link of the
+# package names, is not selected.
+PYMODULE=conveyor/pylib/foreman/__init__.py
+listed "$PYMODULE" '$a\
+X = 1'
+for t in conveyor/foreman/watch-alerts.test.sh conveyor/foreman/watch-idle.test.sh; do
+  grep -qxF "$t" "$T/list" 2>/dev/null || no "a change to $PYMODULE: the listing does not select $t: list '$(tr '\n' ' ' < "$T/list" 2>&1)'"
+done
+! grep -qxF conveyor/foreman/waiter.test.sh "$T/list" 2>/dev/null \
+  || no "a change to $PYMODULE: the listing selects waiter.test.sh, which no link of the package names: the check above proves nothing"
+sed '$a\
+X = 1' "$R/$PYMODULE" > "$T/e" && cat "$T/e" > "$R/$PYMODULE" && git -C "$R" add -A
+sel=$( (export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards; cd "$R" && . "$ROOT/conveyor/conveyor.sh" state-dir > /dev/null \
+  && eval "$(grep '^\. "\$HERE/lib/' "$ROOT/conveyor/commands/run.sh" | sed "s#\$HERE#$ROOT/conveyor#")" && names && changelinks "$R") 2>&1)
+for t in conveyor/foreman/watch-alerts.test.sh conveyor/foreman/watch-idle.test.sh; do
+  grep -qxF "$t" <<<"$sel" || no "a change to $PYMODULE: the card's changelinks() does not select $t: $(tr '\n' ' ' <<<"$sel")"
+done
+! grep -qxF conveyor/foreman/waiter.test.sh <<<"$sel" \
+  || no "a change to $PYMODULE: changelinks() selects waiter.test.sh, which no link of the package names: the check above proves nothing"
+git -C "$R" reset -q && git -C "$R" checkout -q -- .
 # Bug: askfiling() (foreman/lib.sh, outside the map) is tested only by conveyor/tests/askfiling.test.sh, whose area,
 # testaction, holds none of the Foreman's files: a change to the filing ask alone ran none of its cases. It was linked
 # then, but sorted last of the files linked to lib.sh, and the card's cap of them kept the first by name. The engine's
@@ -126,5 +156,5 @@ else
 fi
 git -C "$R" checkout -q -- .
 
-[ "$fails" = 0 ] && echo "ok - a change to each Foreman start-text file selects the Foreman size and text tests, one to foreman/lib.sh the filing ask's cases, and one to watch-conveyor.sh the missing-price test"
+[ "$fails" = 0 ] && echo "ok - a change to each Foreman start-text file selects the Foreman size and text tests, one to foreman/lib.sh the filing ask's cases, one to watch-conveyor.sh the missing-price test, and one to pylib/foreman/__init__.py the watchers' tests"
 exit "$fails"

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the split before the build (splitcheck(), lib/slices.sh) while a slice that an earlier card of the same
-# issue filed for its grown change is still open. The helpers (slices, big, SPLIT2, FXWT) are slices.test.sh's.
+# issue filed for its grown change is still open, or while the issue got a dependency after the pick. The helpers (slices, big, SPLIT2, FXWT) are slices.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -43,4 +43,21 @@ t_slicesopenunread() {
   [ "$RC" = 0 ] && [ "$(jq -s length "$STUB/filed")" = 1 ] || fail "splitcheck c1-7 7, with the open issues unread, filed a slice or ended the card (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(splitwhy)" = '["split",null,"two parts; the open follow-ups of #7 could not be read, so no slice is filed and the issue is built whole"]' ] \
     || fail "the split line of splitcheck c1-7 7, with the open issues unread, does not say why no slice was filed: $(cat "$ST/cards.jsonl")"
+}
+# Bug caught (review): #7 got `Depends on: #6` after its pick, as the judge split it under the rule On; splitcheck()
+# filed slices that name only the slices before them and ended the card, so the first slice built while #6 was open.
+# The stub judge adds the line to #7 on GitHub as it answers: the card is given back to the queue (its lines in the
+# retried file, no blocked line), no slice is filed, #7 is not held, and the log names #6.
+t_slicesopendeps() {
+  slices on "$SPLIT2" "[$(big 7)]"
+  export CONVEYOR_SPLIT_CMD='cat > "$STUB/prompt"; jq -c "map(if .number == 7 then .body += \"\nDepends on: #6\" else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; cat "$STUB/answer"'
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && echo "$c" > "$STUB/card" || exit 8; splitcheck "$c" 7'
+  local c; c=$(cat "$STUB/card" 2>/dev/null)
+  [ "$RC" = 1 ] && [[ $c == *-7 ]] || fail "splitcheck of card '$c' of #7, which got Depends on: #6 as the judge split it, did not end the card (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ ! -s "$STUB/filed" ] || fail "splitcheck $c 7, with Depends on: #6 added as the judge split #7, filed slices: $(jq -sc 'map({number, title})' "$STUB/filed")"
+  [ "$(jq -c .held "$ST/control.json")" = '[]' ] || fail "splitcheck $c 7, with Depends on: #6 added as the judge split #7, held #7: $(jq -c .held "$ST/control.json")"
+  [ -z "$(st "select(.card == \"$c\") | .step")" ] && grep -qs "\"card\":\"$c\",\"issue\":7,\"step\":\"picked\"" "$ST/retried.jsonl" && ! grep -qs '"step":"blocked"' "$ST"/*.jsonl \
+    || fail "card $c of #7, with Depends on: #6 added as the judge split it, was not given back to the queue: cards $(st "select(.card == \"$c\") | .step" | tr '\n' ' '); retried $(cat "$ST/retried.jsonl" 2>&1)"
+  grep -qF "conveyor: card $c: #7 got a Depends on line for #6 after the pick; the card is given back" "$T/$CASE/run.out" \
+    || fail "card $c given back for Depends on: #6 as the judge split #7: its log does not name #6: $(cat "$T/$CASE/run.out")"
 }

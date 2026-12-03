@@ -419,7 +419,7 @@ if [ "${1:-}" = --status ]; then
         elif $now - . < 60 then "under a minute ago" else "\($now - . | took) ago" end' <<<"$rec" 2>/dev/null) && [ -n "$age" ] || age='at an unknown time'
       echo "$repo: the last snapshot, made $age (a new one failed: $why):"
     else keepsnap "$repo" "$rec"; awk -v r="$repo" 'NF { print r ": " $0 }' "$errf"; fi # and its notes: one said once (a set-aside record that stays: qsay(), lib/views.sh) dropped here is said by no later read
-    : > "$errf"; rec=$(recheck "$repo" "$main" "$rec" "$errf"); heard "$errf" | awk -v r="$repo" '{ print r ": " $0 }' # the notes its health read said (lib.sh)
+    recheck "$repo" "$main" "$rec" /dev/fd/3 3>&1 > "$errf" | heard /dev/stdin | while IFS= read -r l; do printf '%s: %s\n' "$repo" "$l"; done; rec=$(cat -- "$errf") # each note its health read said (lib.sh), printed as said: a status the ask's limit stops mid-read (over ssh) has printed it already, and no later read says it; not awk, which reads a pipe a block at a time (mawk)
     # The engine the snapshot names stopped (health engineStopped), read again now as ps shows it on the machine the
     # snapshot came from (#1107): a snapshot made before a SIGCONT, minutes old, still names it stopped. One that runs
     # or has ended is no longer a stopped engine, and a card it held is no longer held by it (one whose own process is

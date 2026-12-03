@@ -11,9 +11,9 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# The snapshot's modelSettings (what the Board's model choices show), as snapshot() makes it: the host's CLI report read
-# when due (hostclis), then modelsettings(), with no whole snapshot around them.
-msettings() { modelsengine snapshot 'hostclis due >/dev/null 2>&1; modelsettings'; }
+# The snapshot's modelSettings (what the Board's model choices show), from a whole snapshot: the host's CLI report read
+# when due, then the seats' settings (modelsettings(), pylib/snapshot/hostcli.py).
+msettings() { loop snapshot --fresh 2>/dev/null | jq -c .modelSettings; }
 
 # Bugs: a Claude model is refused as the reviewer, or one named with no CLI, or a Codex effort for it, is
 # accepted; the Reviewer choices are not the five models, or its efforts not those of the program in force; a Claude

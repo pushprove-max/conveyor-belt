@@ -11,10 +11,10 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # After setup: the pack's checks.progress prints $STUB/run.json (and notes each run in $STUB/ran). Each case is on a
 # main of its own, so the two that wait out the command's 5 s (t_checkrunleft, t_checkrunbad) run beside the first.
-# crjson prints what the snapshot's checkRun is made of: the engine's own checkrun() (lib/snapshot.sh), with the engine
-# sourced as conveyor.sh sources it and the case's main. A whole snapshot for each look cost this file about 0.4 CPU s a
-# look, over 20 looks, and took it past the 8 CPU s budget (#477): the snapshot is looked at whole only where what is
-# proven is the snapshot's (no field without a progress command, the stream, the rest of a snapshot standing).
+# crjson prints what the snapshot's checkRun is made of: the engine's own checkrun() (pylib/snapshot/release.py), on the
+# case's main, its pack and its state folder. A whole snapshot for each look cost this file about 0.4 CPU s a look, over
+# 20 looks, and took it past the 8 CPU s budget (#477): the snapshot is looked at whole only where what is proven is
+# the snapshot's (no field without a progress command, the stream, the rest of a snapshot standing).
 crpack() {
   tune --arg c "echo x >> $STUB/ran; cat $STUB/run.json" '.checks = {run: [], progress: $c}'
   mkrun() { # <passed> <failed> <running> <queued> <ended: seconds ago, or null>
@@ -26,15 +26,21 @@ crpack() {
     rm -f "$ST/checkrun.json"  # its last answer, kept for 10 s
   }
   crjson() {
-    # shellcheck source=/dev/null # the snapshot's libraries, by the list snapshot.sh names (SNAPLIBS)
-    ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done || exit 1
-      d=$(mktemp -d "$T/$CASE/cr.XXXXXX") || exit 1; checkrun "$d"; rc=$?; rm -rf "$d"; exit $rc )
+    PYTHONPATH=$SRC python3 -S -c 'import json, sys
+from pylib.snapshot import release
+from pylib.snapshot.jqv import enc
+class F:
+    main, st = sys.argv[1], sys.argv[2]
+    def get(self, k):
+        with open(self.main + "/.conveyor/project.json", encoding="utf-8") as fh:
+            return json.load(fh).get(k)
+print(enc(release.checkrun(F())))' "$R" "$ST"
   }
   cr() { crjson | jq -c ".checkRun | $1"; }
 }
 
-# The run's counts, time left and block in the snapshot and in the stream; the command run once in 10 s, also when
-# two snapshots ask at once; a progress that is not a command refused by the pack check.
+# The run's counts, time left and block in the snapshot and in the stream; the command run once in 10 s; a progress
+# that is not a command refused by the pack check.
 t_checkrun() {
   setup '[]'
   [ "$(loop snapshot --fresh | jq 'has("checkRun")')" = false ] || fail "a pack without checks.progress gives a checkRun field"
@@ -66,15 +72,8 @@ t_checkrun() {
   # Asked again within 10 s, the command is not run again.
   rm -f "$STUB/ran" "$ST/checkrun.json"; cr .name >/dev/null; cr .name >/dev/null
   [ "$(wc -l < "$STUB/ran")" = 1 ] || fail "the progress command ran $(wc -l < "$STUB/ran") times in two snapshots 10 s apart or less"
-  # Two snapshots at once: still one run. They are at the lock at once whatever the machine's pace: the case holds
-  # the lock until each waits there (its flock runs under it), and from then on no step is the case's to take in time.
-  rm -f "$STUB/ran" "$ST/checkrun.json"
-  ( exec 9>>"$ST/checkrun.json.lock"; flock 9; : > "$STUB/held"; until [ -e "$STUB/go" ] || [ ! -d "$STUB" ]; do sleep 0.1; done ) &
-  wait_until '[ -e "$STUB/held" ]' || fail "the case could not hold the progress command's lock"
-  cr .name > /dev/null & first=$!; cr .name > /dev/null & second=$!
-  wait_until "under $first flock && under $second flock" || fail "two snapshots at once did not both wait at the progress command's lock"
-  : > "$STUB/go"; wait
-  [ "$(wc -l < "$STUB/ran")" = 1 ] || fail "the progress command ran $(wc -l < "$STUB/ran") times in two snapshots at once"
+  # Two snapshots at once, both at the lock before either reads: test_two_readers_at_the_lock_run_the_command_once in
+  # conveyor/pylib/tests/test_snapshot_checkrun.py, with an event barrier on the real flock.
 }
 
 # The time left, and a run that ended; a command that leaves a child in the background.

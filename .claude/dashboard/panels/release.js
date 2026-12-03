@@ -10,7 +10,8 @@
 // the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the version has
 // notes (its draft in the state folder, or notes on main) and the suite passed on main's head (a full test run that passed there counts), and for a version released
-// already; above them, release-prep's diff scan warnings (parts/release-scan.js), which disable nothing; and the
+// already; above them, release-prep's diff scan warnings (parts/release-scan.js), which disable nothing, with a shortcut to the Tests
+// tab's Diff Scan (a panel of this part, from the same file: diffPanel()); and the
 // changes since the tag, closed until opened. Each button acts on a
 // second click. Draft notes, Run the full test suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
 // <version>`: release-prep alone, which, when the version has no notes, writes a notes draft to the state folder, then
@@ -767,7 +768,7 @@
 
   const releasing = (d) => list(d.records).filter((r) => r && r.release && typeof r.release === 'object' && r.release.releases === true);
 
-  window.DASH_APP.panel({
+  const mod = {
     id: 'release',
     title: 'Release',
     help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests needs only the notes.']],  // app.js, panel()
@@ -790,5 +791,7 @@
       ctx.patch(el, [ul]);
       scrollToNotes(el, ctx);
     },
-  });
+  };
+  window.DASH_APP.panel(mod);
+  window.DASH_APP.panel(window.DASH_APP.use('release-scan', {}).diffPanel(mod.id));  // the Tests tab's Diff Scan, of this part
 })();

@@ -599,7 +599,10 @@ is.
   host over SSH copies the host's notes about a model with no built-in price. It removes such a copy, unless it was
   filed on this Board, by itself when it
   refreshes after the host filed or dismissed that note, or, for a host that does not say so, when the host no longer
-  gives the note. You do not click **Dismiss** for it. When no note is left and no link to a filed issue shows, the
+  gives the note. You do not click **Dismiss** for it. Such a Board also copies the host's repeated-block notes, one
+  note for each repeated cause, so you can file or dismiss them here. A note you dismiss here does not come back from
+  the host. For a project that this machine has no checkout of, the Board keeps these copies in `foremen/<project>/`
+  in its own folder. When no note is left and no link to a filed issue shows, the
   pane goes away.
 - To file a note, click **File on GitHub** in its row. A preview opens below the note. The title is the first clause
   of the note. A note made only of an unchecked cause takes its title from the first clause of the cause. The body holds
@@ -909,7 +912,10 @@ one control, and the value in force is the selected part.
 2. **Models & AI**
    - **Card seats**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
-     (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models. The
+     (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
+     the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
+     If `agy models` shows no efforts for that model, the menu lists each effort that `agy` takes. If the model you
+     pick or type does not take the effort you chose, the effort goes back to the default. The
      Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
      to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
@@ -1165,7 +1171,10 @@ the three seats side by side under the setting (one under another on a narrow sc
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click
 **Remove** to take a model off the list. The **Add a model** menu under the table lists the other models that the seat
-allows, antigravity models too. The effort menus of a model show the efforts of its CLI. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
+allows, antigravity models too. The effort menus of a model show the efforts of its CLI. For an antigravity model,
+they show only the efforts that `agy models` lists for that model, or each effort that `agy` takes if it lists none.
+A saved effort that the model does not take shows with "(not taken)" after it. **Save** sends it, and the seat is
+refused until you choose another effort. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
 changes" beside them. **Save** sends each seat that changed, and no other. **Cancel** puts back the saved lists. If you
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list
@@ -1626,7 +1635,8 @@ When the scan found 1 or more warnings, a **Diff scan warnings** box shows above
 the tag and the commit of the scan and how many warnings it found. Under that, it lists each warning that
 `release/run.json` keeps: its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and
 line, and what it found. When the scan found more warnings than the box lists, the last line says how many it does not
-list.
+list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
+it.
 Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
 make it. The box does not show when the scan found no warnings, when the scan failed or when the project has no
 release tag.
@@ -1764,7 +1774,8 @@ issue number, as a link, and the issue title.
 
 The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the Commit patterns box, the
 figures, the table of test files, Test edits by cards, Removed by Optimize, and Recent actions. The settings of the
-tests are in the Test settings panel, after the Tests panel on the same tab.
+tests are in the Test settings panel, after the Tests panel on the same tab. The Diff Scan panel comes after Test
+settings.
 
 The Test map part shows the state of the [test map](configuration.md#the-test-map). A made map shows how many source
 files and test files it maps, how many commits it is behind main, when it was made and how long its run took. It
@@ -1820,9 +1831,17 @@ Pick the commits to scan in **Scan**:
 - **Area / file**: the whole history of one path. Type the path, such as `src/`.
 - **Diff scan**: the commits of one range. Type `base..head`, or the SHA of one commit.
 
+Pick what the scan reads in **Source**: **Commits + Self-heals**, **Commits only** or **Self-heals only**. When you
+do not pick one, a Diff scan reads the commits only, and the other modes read both. A scan of the self-heals reads
+the Self-heals list, its dropped entries and the docs list. It does not change them.
+
 The scan runs on the Tests model. To use a different model for one scan, pick a CLI, a model and an effort in
 **Model**. **Run scan** starts the scan (`conveyor.sh testaction pattern-scan`, in [commands](commands.md)). It changes
-nothing. With no Tests model and no model picked, the button is off and says why. While the scan runs, the box shows a
+nothing. With no Tests model and no model picked, the button is off and says why. When you click **Run scan**, the box
+shows a bar at once, with "sent to the build machine, waiting for its answer." When the build machine starts the scan,
+the box shows "Started." with its answer, until the scan shows as running. If the build machine refuses the scan,
+**Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
+after it started, **Run scan** comes back with a line that gives the time the build machine took the scan. While the scan runs, the box shows a
 bar of the time used, the text of the session as it comes, **Stop** and **Copy**. Only an admin can start or stop a
 scan.
 
@@ -1835,13 +1854,36 @@ cards that you checked, with your edits (`conveyor.sh pattern-scan file`). The b
 before it files one: if it refuses one card, it files none. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
-cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss** and **File N selected
-cards** send to the build machine.
+cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
+cards** and the buttons of the self-heal parts below send to the build machine.
+
+When the scan read the self-heals, its drawer has four more parts:
+
+- **Promote to harm**: the self-heals that the scan finds to be real bugs, then the open P0 and P1 harm entries and
+  the entries on a file or of a kind that often moved up to harm before. Each shows its id, its severity and why.
+  **Move N up to harm** moves the entries that you checked up to harm (`conveyor.sh heals harm`). Click it, then
+  click it again. Each entry gets its own follow-up card at once and leaves the list.
+- **Drop stale / duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
+  entry on the same file and line. A duplicate names the newer entry that stays. **Drop N stale/duplicate** takes
+  the entries that you checked off the list (`conveyor.sh heals drop`). Click it, then click it again.
+- **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
+  many areas), their ids and the cause. When a card of the scan cites an entry of the group in its proof, **File
+  prevention card** files that card. Otherwise, **Batch-fix cluster** files batch cards of the entries
+  (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
+- **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
+  scan puts the patterns of these places before P3 cleanup.
+
+At first, the entries that the scan names are checked, and the entries that only its dossier gives are not. A change
+of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
+its question. When you move up more entries than the build
+machine takes in one request, the Board sends them in parts. An entry that you moved up or dropped shows so, and you cannot check it
+again. To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
+([Self-heals tab](#self-heals-tab)).
 
 Each landed pattern shows how many times a week it came back before its card landed and after: Before → After. A
 chip says "Helped" when it comes back less often now, "Still recurring" when it does not, and "Waiting for commits"
 until a scan counts the commits after the landing. A pattern with no signature shows "Not measured": a scan cannot
-count it.
+count it. A pattern whose signature a scan does not know shows "Not measured" too, with "no scan counts its signature".
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the
@@ -2000,6 +2042,13 @@ sort the table by that column. Click it again to reverse the order. An arrow sho
 you pick a column, the files that need a look come first, then the highest CPU seconds. Type part of a file's path, or
 part of a case name, in the search box to see only the files that match it. The search matches file paths and case
 names. A row that a case name found shows that case beside the file name. The search and a filter chip work together.
+
+On a phone, the table has no heading row. Each test file is a block. The first line has the checkbox and the file's
+name. Then come the figures, three to a line, each under the name of its column. Then comes the status, on its full
+width. A long note in the status shows only 2 lines: open the file to read all of it in Overview. The bar above the
+table has the checkbox that selects every file that matches. To sort the table on a phone, pick a column in the
+**Sort by** list in that bar. It sorts as a first click on that column heading does. Click **Reverse** to reverse
+the order, as a second click on the heading does.
 
 Click a file's name to open its row. The row has four tabs: Overview, Timeline (with its count of events), Judge and
 Mutation. Overview shows first. Use the left and right arrow keys to move between the tabs.
@@ -2187,6 +2236,18 @@ settings are saved:
 - **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
   Each is in a box of its own (`conveyor/README.md`, Test actions).
+
+### Diff Scan
+
+The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
+Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
+started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
+kind, its pattern, its severity when it has one, its file and line, and what it found. When the scan found more warnings
+than the table lists, the last line says how many it does not list.
+
+When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
+project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the Release
+panel's **Diff scan warnings** box opens this panel.
 
 ## Benchmarks tab
 
@@ -2394,7 +2455,11 @@ comes here and gets no follow-up card, except a finding of a release fix card or
 With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it, for the project that **Show** shows. Entries of
+  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it, for the project that **Show** shows.
+  **Audit self-heal patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
+  click it, then click it again. The Tests tab of that project then opens, and its Commit patterns box shows the scan
+  ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
+  **Show**. When the build machine refuses the scan, the note above the rows says why. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it

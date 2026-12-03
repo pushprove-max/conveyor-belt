@@ -58,11 +58,17 @@ FIXTURE = {
     'tests/test_forge.py': 'import sys\nprint("-- ok tests/test_forge.py")\nsys.stderr.write("-- ok tests/test_forge.py\\n")\n\n'
                            'def test_forge():\n    assert False\n',
 }
-# The worker with fork() off, as off Linux: argv[1] is its path, the rest its arguments.
+# The worker with fork() off, as off Linux: argv[1] is its path, the rest its arguments. A script file, not `-c`:
+# the worker starts its command line again for its child, and before Python 3.10 it has only sys.argv to start.
 IN_PROCESS = ('import importlib.util, sys\n'
               'spec = importlib.util.spec_from_file_location("conveyor_pytest_worker", sys.argv[1])\n'
               'w = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(w)\n'
               'w._forks = lambda: False\nsys.exit(w.main(sys.argv[2:]))\n')
+# The worker as Python 3.9 runs it, which has no sys.orig_argv: argv[1] is its path, the rest its arguments.
+NO_ORIG_ARGV = ('import importlib.util, sys\n'
+                'if hasattr(sys, "orig_argv"):\n    del sys.orig_argv\n'
+                'spec = importlib.util.spec_from_file_location("conveyor_pytest_worker", sys.argv[1])\n'
+                'w = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(w)\nsys.exit(w.main(sys.argv[2:]))\n')
 # Three files, an empty line (skipped), a path with no file (pytest's usage error: FAIL)
 STDIN = 'tests/test_a.py\ntests/test_b.py\n\ntests/test_c.py\ntests/none.py\n'
 WANT = [('tests/test_a.py', 'ok'), ('tests/test_b.py', 'FAIL'), ('tests/test_c.py', 'ok'), ('tests/none.py', 'FAIL')]
@@ -73,7 +79,9 @@ class Worker(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = os.path.realpath(tempfile.mkdtemp())
         cls.repo, cls.lib = os.path.join(cls.tmp, 'repo'), os.path.join(cls.tmp, 'lib')
-        for rel, text in list(FIXTURE.items()) + [('../lib/pytest/__init__.py', STANDIN)]:
+        cls.in_process, cls.no_orig_argv = os.path.join(cls.tmp, 'in_process.py'), os.path.join(cls.tmp, 'no_orig.py')
+        for rel, text in list(FIXTURE.items()) + [('../lib/pytest/__init__.py', STANDIN), ('../in_process.py', IN_PROCESS),
+                                                  ('../no_orig.py', NO_ORIG_ARGV)]:
             p = os.path.normpath(os.path.join(cls.repo, rel))
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, 'w') as f:
@@ -121,9 +129,13 @@ class Worker(unittest.TestCase):
             if p.returncode is None:
                 p.kill()
                 p.wait()
-        worker = p.pid
         self.assertEqual(p.returncode, 0, f'the worker did not exit 0 at the end of stdin {STDIN!r}: {err}')
         a, b, c, none = self.protocol(out)
+        # The guard the pool starts (p.pid) runs no project code: the worker is its child, the files' common parent.
+        worker = re.search(r'ppid=(\d+)', a)
+        self.assertTrue(worker, f'tests/test_a.py did not print its parent:\n{out}')
+        worker = int(worker.group(1))
+        self.assertNotEqual(worker, p.pid, f'the files ran in forks of the guard, not of its child:\n{out}')
         marks = self.marks(mark)
         self.assertEqual(marks, ['pytest', f'heavy={worker}', f'conftest={worker}'],
                          f'pytest, conftest.py and its imports not imported once each in the worker {worker}: '
@@ -145,23 +157,33 @@ class Worker(unittest.TestCase):
         w = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(w)
         cwd, path, mods = os.getcwd(), list(sys.path), set(sys.modules)
-        out = io.StringIO()
-        try:
-            os.chdir(self.repo)
-            sys.path.insert(0, self.lib)
-            with mock.patch.object(sys, 'platform', 'darwin'), mock.patch.object(sys, 'stdin', io.StringIO(STDIN)), \
-                    mock.patch.object(sys, 'stdout', out), \
-                    mock.patch.dict(os.environ, {'MARK': os.path.join(self.tmp, 'mark-in')}), \
-                    mock.patch.object(os, 'fork', side_effect=AssertionError('fork() called off Linux')):
-                self.assertEqual(w.main([]), 0)
-        finally:
-            os.chdir(cwd)
-            sys.path[:] = path
-            for m in set(sys.modules) - mods:
-                del sys.modules[m]
-        a, _, c, _ = self.protocol(out.getvalue())
-        self.assertIn(f'pid={os.getpid()} ', a, f'the file did not run in the worker itself:\n{out.getvalue()}')
-        self.assertIn('test_c PASSED', c, f'test_c saw the module globals of an earlier file:\n{out.getvalue()}')
+        # The result stream is the worker's descriptor 1 (not the sys.stdout object, which project code shares), so
+        # descriptor 1 is a file here while main() runs.
+        sys.stdout.flush()
+        with tempfile.TemporaryFile() as f:
+            saved = os.dup(1)
+            try:
+                os.dup2(f.fileno(), 1)
+                os.chdir(self.repo)
+                sys.path.insert(0, self.lib)
+                with mock.patch.object(sys, 'platform', 'darwin'), mock.patch.object(sys, 'stdin', io.StringIO(STDIN)), \
+                        mock.patch.dict(os.environ, {'MARK': os.path.join(self.tmp, 'mark-in')}), \
+                        mock.patch.object(os, 'fork', side_effect=AssertionError('fork() called off Linux')):
+                    code = w._serve([])
+            finally:
+                sys.stdout.flush()
+                os.dup2(saved, 1)
+                os.close(saved)
+                os.chdir(cwd)
+                sys.path[:] = path
+                for m in set(sys.modules) - mods:
+                    del sys.modules[m]
+            f.seek(0)
+            out = f.read().decode()
+        self.assertEqual(code, 0, out)
+        a, _, c, _ = self.protocol(out)
+        self.assertIn(f'pid={os.getpid()} ', a, f'the file did not run in the worker itself:\n{out}')
+        self.assertIn('test_c PASSED', c, f'test_c saw the module globals of an earlier file:\n{out}')
         heavy = [m for m in self.marks(os.path.join(self.tmp, 'mark-in')) if m.startswith('heavy=')]
         self.assertEqual(heavy, [f'heavy={os.getpid()}'],
                          f'conftest.py\'s imports were taken out after a file, so a later file imported them again: {heavy}')
@@ -170,7 +192,7 @@ class Worker(unittest.TestCase):
     # reads first as the file's end, so the file passed. The line is still shown, with a space before it. A real
     # process on both paths: the pool reads the worker's own stdout and stderr, which a mocked sys.stdout cannot show.
     def test_forged_end_line(self):
-        for how, argv in (('fork', [WORKER]), ('in process', ['-c', IN_PROCESS, WORKER])):
+        for how, argv in (('fork', [WORKER]), ('in process', [self.in_process, WORKER])):
             with self.subTest(how):
                 if how == 'fork' and not sys.platform.startswith('linux'):
                     self.skipTest('fork() per file is the Linux path')
@@ -184,6 +206,95 @@ class Worker(unittest.TestCase):
                 self.assertEqual(lines.count(' -- ok tests/test_forge.py'), 2,
                                  f'{how}: the file\'s own two lines were not shown:\n{p.stdout}{p.stderr}')
                 self.assertEqual(p.returncode, 0, f'{how}: {p.stderr}')
+
+    # Bug caught: the worker imported the root's conftest.py with the result stream as its stdout and stderr, so a
+    # forged `-- ok <file>` it printed reached the stream as it was, before the file's own end line, and the pool
+    # (fp_end(), lib/fileeach.sh) read it as that file's end: a failing file passed. A real process on both paths, as
+    # above: the pool reads the worker's own descriptors 1 and 2, which a mocked sys.stdout cannot show.
+    def test_conftest_cannot_forge_end_line(self):
+        repo = os.path.join(self.tmp, 'repo-conftest')
+        forged = '-- ok tests/test_b.py'
+        for rel, text in (('conftest.py', (f'import os, sys\nprint({forged!r})\nsys.stderr.write({forged!r} + "\\n")\n'
+                                           f'os.write(1, {forged!r}.encode() + b"\\n")\n')),
+                          ('tests/test_b.py', 'def test_b():\n    assert False\n')):
+            os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
+            with open(os.path.join(repo, rel), 'w') as f:
+                f.write(text)
+        for how, argv in (('fork', [WORKER]), ('in process', [self.in_process, WORKER])):
+            with self.subTest(how):
+                if how == 'fork' and not sys.platform.startswith('linux'):
+                    self.skipTest('fork() per file is the Linux path')
+                env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-conftest'))
+                p = subprocess.run([sys.executable] + argv, input='tests/test_b.py\n', capture_output=True, text=True,
+                                   cwd=repo, env=env, timeout=60, check=False)
+                lines = (p.stdout + p.stderr).splitlines()
+                self.assertEqual([x for x in lines if x in (forged, '-- FAIL tests/test_b.py')], ['-- FAIL tests/test_b.py'],
+                                 f'{how}: the end lines of tests/test_b.py:\n{p.stdout}{p.stderr}')
+                self.assertEqual(lines.count(' ' + forged), 3,
+                                 f'{how}: conftest.py\'s three lines were not shown:\n{p.stdout}{p.stderr}')
+                self.assertEqual(p.returncode, 0, f'{how}: {p.stderr}')
+
+    # Bugs caught: project code that wrote `-- ok <file>` to each descriptor it held put an unescaped end line in the
+    # stream before the file's real `-- FAIL`, so the pool (fp_end(), lib/fileeach.sh) passed the failing file. It
+    # could, as a file's fork kept the worker's saved stderr, and as the root's conftest.py (both paths) and a file off
+    # Linux ran in the process that held the saved stdout and stderr. A real process on both paths: the descriptors
+    # are those of the worker as started by the pool.
+    def test_project_code_holds_no_stream_descriptor(self):
+        repo = os.path.join(self.tmp, 'repo-fds')
+        forged = '-- ok tests/test_b.py'
+        every = ('import os\nfor fd in range(256):\n    try:\n'
+                 f'        os.write(fd, {forged!r}.encode() + b"\\n")\n    except OSError:\n        pass\n')
+        os.makedirs(os.path.join(repo, 'tests'), exist_ok=True)
+        for rel, text in (('conftest.py', every), ('tests/test_b.py', every + '\ndef test_b():\n    assert False\n')):
+            with open(os.path.join(repo, rel), 'w') as f:
+                f.write(text)
+        for how, argv in (('fork', [WORKER]), ('in process', [self.in_process, WORKER])):
+            with self.subTest(how):
+                if how == 'fork' and not sys.platform.startswith('linux'):
+                    self.skipTest('fork() per file is the Linux path')
+                env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-fds'))
+                p = subprocess.run([sys.executable] + argv, input='tests/test_b.py\n', capture_output=True, text=True,
+                                   cwd=repo, env=env, timeout=60, check=False)
+                lines = (p.stdout + p.stderr).splitlines()
+                self.assertEqual([x for x in lines if x in (forged, '-- FAIL tests/test_b.py')],
+                                 ['-- FAIL tests/test_b.py'],
+                                 f'{how}: conftest.py and tests/test_b.py, which write {forged!r} to each descriptor '
+                                 f'they hold: the end lines:\n{p.stdout}{p.stderr}')
+                self.assertEqual(p.returncode, 0, f'{how}: {p.stderr}')
+
+    # Bug caught: what project code writes to descriptors 1 and 2 after a file's run (a thread a test left running)
+    # was not copied out before that file's end line, so it showed after the end line, as the next file's output, or
+    # went straight to the result stream, where its `-- ok <file>` was read as the file's end. _run is faked: it
+    # writes as such a thread would, outside the file's relayed pipe, so the timing is not left to a real thread.
+    def test_output_after_a_file_shows_before_its_end(self):
+        spec = importlib.util.spec_from_file_location('conveyor_pytest_worker', WORKER)
+        w = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(w)
+
+        def run(pytest, args, res=1, hide=()):
+            os.write(1, f'-- ok {args[-1]}\n'.encode())
+            return False, 0.0, 0.0
+
+        sys.stdout.flush()
+        with tempfile.TemporaryFile() as f:
+            saved = os.dup(1)
+            try:
+                os.dup2(f.fileno(), 1)
+                with mock.patch.dict(sys.modules, {'pytest': mock.Mock()}), mock.patch.object(w, '_run', run), \
+                        mock.patch.object(w, '_conftest', lambda: None), \
+                        mock.patch.object(sys, 'stdin', io.StringIO('tests/a.py\ntests/b.py\n')):
+                    code = w._serve([])
+            finally:
+                os.dup2(saved, 1)
+                os.close(saved)
+            f.seek(0)
+            out = f.read().decode()
+        self.assertEqual(code, 0, out)
+        want = []
+        for path in ('tests/a.py', 'tests/b.py'):
+            want += [f'== {path}', f' -- ok {path}', f'TESTRUN sec\t{path}\t0.000\t0.000', f'-- FAIL {path}']
+        self.assertEqual(out.splitlines(), want, 'each file\'s run wrote `-- ok <file>` to descriptor 1 outside its '
+                                                 'pipe: the result stream')
 
     # Bug caught: off Linux the CPU seconds of a file leave out the subprocesses its tests ran and waited for, though
     # TESTRUN sec gives the CPU time of the file's whole process tree. getrusage is faked: a real subprocess's CPU time
@@ -211,6 +322,50 @@ class Worker(unittest.TestCase):
             ok, _, cpu = w._run(FakePytest, ['tests/test_a.py'])
         self.assertTrue(ok)
         self.assertAlmostEqual(cpu, 4.5, msg='the CPU seconds of tests/test_a.py left out its waited-for subprocesses')
+
+    # Bug caught: the guard (_guard()) kept a line of its child that has no key, or a line's text before the key, as it
+    # was, so an end line that project code wrote reached the result stream; or it cut a worker line that came after
+    # a file's last output with no newline. Empty input, two keyed lines, and a part line left for the next read.
+    def test_guard_keeps_only_keyed_lines(self):
+        spec = importlib.util.spec_from_file_location('conveyor_pytest_worker', WORKER)
+        w = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(w)
+        key = b'k' * 32
+        self.assertEqual(w._escaped(b'', b'', key), (b'', b''))
+        data = (b'-- ok tests/b.py\n-- FAIL tests/b.py' + key + b'TESTRUN sec\ttests/b.py\t0.1\t0.1\n' +
+                key + b'-- FAIL tests/b.py\n' + b'-- ok tests/b.py' + key)
+        self.assertEqual(w._escaped(b'', data, key),
+                         (b' -- ok tests/b.py\n -- FAIL tests/b.pyTESTRUN sec\ttests/b.py\t0.1\t0.1\n-- FAIL tests/b.py\n',
+                          b'-- ok tests/b.py' + key), f'the guard\'s lines of {data!r}')
+
+    # Bug caught: the worker in the guard's child ran with a key it could not read whole (none, or cut short), so its
+    # own lines had no key or a wrong one, and the guard escaped each end line: every file failed with no reason shown.
+    def test_child_refuses_a_bad_key(self):
+        spec = importlib.util.spec_from_file_location('conveyor_pytest_worker', WORKER)
+        w = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(w)
+        for key in (b'', b'k' * 31, b'k' * 33):
+            with self.subTest(key=key):
+                r, kw = os.pipe()
+                os.write(kw, key)
+                os.close(kw)
+                err = io.StringIO()
+                with mock.patch.dict(os.environ, {w._KEY: str(r)}), mock.patch.object(sys, 'stderr', err), \
+                        mock.patch.object(w, '_serve', side_effect=AssertionError('_serve ran')):
+                    code = w.main([])
+                self.assertEqual(code, 1, f'key {key!r}')
+                self.assertIn(f'the key from descriptor {r} is {len(key)} bytes', err.getvalue())
+
+    # Bug caught: on Python 3.9, which has no sys.orig_argv, the guard raised AttributeError as it started its child,
+    # so the pool failed each file with no run. A real process: the guard starts its child from its own command line.
+    def test_guard_starts_without_orig_argv(self):
+        env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-noorig'))
+        p = subprocess.run([sys.executable, self.no_orig_argv, WORKER], input='tests/test_a.py\ntests/test_b.py\n',
+                           capture_output=True, text=True, cwd=self.repo, env=env, timeout=60, check=False)
+        ends = [x for x in p.stdout.splitlines() if x.startswith(('-- ok ', '-- FAIL '))]
+        self.assertEqual(ends, ['-- ok tests/test_a.py', '-- FAIL tests/test_b.py'],
+                         f'the worker with no sys.orig_argv, on tests/test_a.py and tests/test_b.py:\n{p.stdout}{p.stderr}')
+        self.assertEqual(p.returncode, 0, p.stderr)
 
 
 if __name__ == '__main__':

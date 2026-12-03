@@ -61,6 +61,7 @@ class Names:
         if p.startswith("file://"):
             p = p[7:]
         p = os.path.realpath(p if os.path.isabs(p) else os.path.join(self.root, p))
+        # lint-traps: only turns a runner's name into a file name of the worktree; this never opens the file
         if not p.startswith(self.root + os.sep) or not os.path.isfile(p):
             return None
         return os.path.relpath(p, self.root)

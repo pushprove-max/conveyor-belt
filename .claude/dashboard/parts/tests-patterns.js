@@ -5,10 +5,15 @@
 // watermark ("N commits since last scan", or "Not scanned yet" with no watermark) and, of the landed patterns that have
 // a rate before and after (tracked), how many recur less now. A mode picks the commits the scan reads: Incremental (from
 // the watermark: no flag, which the engine takes so), Last 30d (--since 30d), All commits (--since all), Area / file
-// (--since all --area <path>) or Diff scan (--diff <base>..<head> or <sha>). CLI, Model and Effort pick a model for
+// (--since all --area <path>) or Diff scan (--diff <base>..<head> or <sha>). Source picks what it reads, always sent:
+// Commits + Self-heals (--source both), Commits only (--source commits) or Self-heals only (--source selfheals; the
+// Self-heals tab's Audit self-heal patterns starts one, parts/heals-audit.js). Not picked, it is Commits only for a
+// Diff scan (the engine's default with --diff, lib/patternscan.sh) and Commits + Self-heals else. CLI, Model and Effort pick a model for
 // this run alone (--model <cli>:<model>:<effort>), from the lists of the Debug a case box (parts/tests-debug.js); with
 // none picked, the Tests model runs it. Run scan sends POST control {action: pattern-scan, args: [the flags]}
-// (`conveyor.sh testaction pattern-scan`); with no Tests model and no model picked it is disabled and says so. While a
+// (`conveyor.sh testaction pattern-scan`); with no Tests model and no model picked it is disabled and says so. From its
+// click until the data shows the scan, the box shows a bar and the sending state, then the answer (S.psSent, sentBox());
+// a refusal shows under Run scan (#2680). While a
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
 // The newest scan that ended done (latest) opens in a drawer: its patterns by tier, each with its severity, how often
 // it recurs a week, its status in the store and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
@@ -16,19 +21,36 @@
 // a fold to edit its title and text (none for a card filed: the scan's filed), and File N selected cards
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
 // parts/tests-suite.js). Each landed pattern shows its rate a week before → after its card landed: Helped (lower),
-// Still recurring, Waiting for commits (no rate after yet), or Not measured (no signature to count). A mode, a model, a box ticked or a
-// text typed is kept here (S.psForm, S.psPick) and sends nothing: only Run scan, Stop, Dismiss and File send.
+// Still recurring, Waiting for commits (no rate after yet), or Not measured (no signature to count).
+// A scan that read the self-heals (latest.selfHeals: its dossier's, or a triage line of its text) has four more parts in
+// its drawer (triage()): Promote to harm (its PROMOTE-HARM lines, then the dossier's promoteHarm), whose checked entries
+// Move N up to harm sends as heals [harm, <id>...]; Drop stale / duplicate (DROP-STALE, then dropStale; an entry both
+// give shows the dossier's fields, such as the keptId of a duplicate, under the line's), whose Drop N stale/duplicate
+// sends heals [drop, <id>...], each in requests of at most the ids the build machine takes (DASH_APP.healsMax,
+// parts/heals-page.js); Root-cause clusters (CLUSTER-BATCH),
+// each with File prevention card (pattern-scan-file of the scan's cards whose PROOF cites an entry of it) or, with no
+// such card, Batch-fix cluster (heals [batch, <area, or - for multi>, <id>...]: one batch card or more); the move, the
+// drop and the batch each act on a second click (ctx.twice, app.js; data-arm names the entries, so a change of them
+// asks again); and Escalation radar (the entries moved
+// up to harm before, by area, file and family). An entry of the scan's own lines is checked at first, one the dossier
+// alone gives is not; an entry moved or dropped here is marked so and can no longer be checked.
+// A mode, a model, a box ticked or a text typed is kept here (S.psForm, S.psPick) and sends nothing: only Run scan,
+// Stop, Dismiss, File and the triage buttons send.
 (function () {
   'use strict';
   let S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-    modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, NAME;
+    modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME, NAME;
   const WHY_MAX = 300;  // a reason to dismiss, as dashboard_server.py's said_ok (MAX_SAID) takes it
   const MODES = [['incremental', 'Incremental'], ['30d', 'Last 30d'], ['all', 'All commits'], ['area', 'Area / file'], ['diff', 'Diff scan']];
+  const SOURCES = [['both', 'Commits + Self-heals'], ['commits', 'Commits only'], ['selfheals', 'Self-heals only']];
   // The tiers of a prevention (PSTIERS, lib/patternscan.sh), in the order the drawer shows them, each with its words.
   const TIERS = [['LINT', 'Lint checks'], ['TEST-INVARIANT', 'Test invariants'], ['AREA-RULE', 'Area rules'],
     ['BRIEF-HINT', 'Brief hints'], ['REFACTOR', 'Refactors'], ['RULE-AUDIT', 'Ignored rules']];
   const TONE = { P0: 'bad', P1: 'bad', P2: 'warn', P3: 'quiet' };
   const SHA = /^[0-9a-f]{7,64}$/;
+  // The Source of form f: the one picked, else Commits only for a Diff scan (the engine reads no self-heals with --diff
+  // unless --source both is given) and Commits + Self-heals for the other modes.
+  const sourceOf = (f) => f.source || (f.mode === 'diff' ? 'commits' : 'both');
   const ps = () => obj(tests() && tests().patternScan) || {};
   const latest = () => { const l = obj(ps().latest); return l && typeof l.id === 'string' ? l : null; };
   const patternsOf = (l) => list(l.patterns).filter((p) => obj(p) && typeof p.id === 'string' && typeof p.summary === 'string' && typeof p.target === 'string');
@@ -40,12 +62,28 @@
   // The choices made in the drawer of scan l: the cards checked (at first, each card not filed (l.filed, as the Suite
   // speed box reads a plan's: filedOf()) of a pattern still proposed), the texts typed and the reasons to dismiss, kept
   // until another scan is the newest.
+  // With the self-heal triage: the entries checked to move up to harm (harm) and to drop (drop), at first those of the
+  // scan's own lines, and the entries moved or dropped here (done: id → harm or drop) and the clusters batched here.
   function picks(l) {
     if (!S.psPick || S.psPick.id !== l.id) {
       const open = (c) => { const s = stored(c.pattern); return !filedOf(l, c.n) && (!s || s.status === 'proposed'); };
-      S.psPick = { id: l.id, cards: new Set(cardsOf(l).filter(open).map((c) => c.n)), edits: new Map(), why: new Map() };
+      const own = (k) => new Set(healRows(l, k).filter((x) => x.own).map((x) => x.id));
+      S.psPick = { id: l.id, cards: new Set(cardsOf(l).filter(open).map((c) => c.n)), edits: new Map(), why: new Map(),
+        harm: own('promoteHarm'), drop: own('dropStale'), done: new Map(), batched: new Set() };
     }
     return S.psPick;
+  }
+  // The entries of a triage list k (promoteHarm or dropStale) of scan l: its own lines' (own), then those of its
+  // dossier's selfHeals that they do not name, each id once. An entry both name keeps the line's fields over the
+  // dossier's: the dossier's alone (file, line, the keptId of a duplicate) still show.
+  function healRows(l, k) {
+    const by = new Map(), sh = obj(l.selfHeals) || {};
+    [[l[k], true], [sh[k], false]].forEach(([xs, own]) => list(xs).forEach((x) => {
+      if (!obj(x) || typeof x.id !== 'string') return;
+      const was = by.get(x.id);
+      by.set(x.id, was ? { ...x, ...was } : { ...x, own });
+    }));
+    return Array.from(by.values());
   }
   const running = () => {
     const a = actions().find((x) => x.action === 'pattern-scan' && live(x)), r = obj(ps().running);
@@ -66,6 +104,8 @@
     mode.append(h('span', 'board-label', 'Scan'), seatSelect('pattern-mode', 'Scan mode', MODES, f.mode, (x) => { f.mode = x; draw(); }));
     if (f.mode === 'area') mode.append(field('pattern-area', 'Area or file: a path of the project', f.area, (v) => { f.area = v; }, { placeholder: 'src/', max: 200 }));
     if (f.mode === 'diff') mode.append(field('pattern-diff', 'Diff scan: base..head or a commit SHA', f.diff, (v) => { f.diff = v; }, { placeholder: 'base..head', max: 120 }));
+    const src = h('div', 'tests-act-row tests-patterns-source');
+    src.append(filled('span', 'board-label', 'Source', null), seatSelect('pattern-source', 'Source of this scan', SOURCES, sourceOf(f), (x) => { f.source = x; }));
     const clis = Object.keys(obj(S.d.clis) || {}), seat = tmodel(), model = h('div', 'tests-act-row tests-patterns-model');
     model.append(h('span', 'board-label', 'Model'), seatSelect('pattern-cli', 'CLI of this scan', [['', seat ? `Tests model (${seat.cli} · ${seat.model})` : 'Tests model']].concat(clis.map((c) => [c, c])), f.cli,
       (x) => { Object.assign(f, { cli: x, model: x ? modelsOf(x)[0] || '' : '', effort: x ? effortFor(x, f.effort) : '' }); draw(); }));
@@ -75,32 +115,64 @@
         : field('pattern-model', 'Model of this scan, not listed', f.model, (v) => { f.model = v; }, { placeholder: `a ${f.cli} model`, max: 192 }),
       seatSelect('pattern-effort', 'Effort of this scan', effortsOf(f.cli).map((e) => [e, e]), f.effort, (x) => { f.effort = x; }));
     }
-    return [mode, model];
+    return [mode, src, model];
   }
   // The flags of Run scan, or why it cannot start (a string). A path or range typed goes as typed: the build machine
-  // checks it (dashboard_server_patterns.py) and its refusal shows in the note.
+  // checks it (dashboard_server_patterns.py) and its refusal shows under Run scan (runRow()).
   function scanArgs() {
     const f = S.psForm, out = [], area = f.area.trim(), diff = f.diff.trim(), m = f.model.trim();
     if (f.mode === '30d' || f.mode === 'all') out.push('--since', f.mode);
     if (f.mode === 'area') { if (!area) return 'type the area or file to scan.'; out.push('--since', 'all', '--area', area); }
     if (f.mode === 'diff') { if (!diff) return 'type the range (base..head) or the commit SHA to scan.'; out.push('--diff', diff); }
+    out.push('--source', sourceOf(f));
     if (f.cli) {
       if (!MODEL.test(m) || !f.effort) return `pick a model and an effort of ${f.cli} for this scan.`;
       out.push('--model', `${f.cli}:${m}:${f.effort}`);
     }
     return out;
   }
-  function runRow() {
+  // Run scan's state from its click until the data shows the scan (#2680), kept on this page alone: S.psSent,
+  // {at: the click's ms, state: sending, started or refused, text: the answer or why, took: the ms the started answer
+  // came}. Sending and started show the live box at once (sentBox()); a refusal shows under Run scan, and not in the
+  // panel's note. It goes when the data shows the scan running, or a scan of the store begun at or after the click's
+  // second (one that ran and ended between two refreshes: the store keeps whole seconds); a started scan not shown so
+  // LATE_MS after its answer gives Run scan back with a line that says so. It is of one project: take() (panels/tests.js)
+  // drops it when another project shows.
+  const LATE_MS = 5 * 60 * 1000;
+  const late = (s) => s.state === 'started' && S.ctx.now() - s.took >= LATE_MS;
+  function sent(a) {
+    const s = S.psSent, l = latest(), t = l && typeof l.start === 'string' ? Date.parse(l.start) : NaN;
+    // A send whose answer was for another project (send() calls no then on it) leaves sending with nothing busy.
+    if (s && (a || (s.state === 'started' && t >= Math.floor(s.at / 1000) * 1000) || (s.state === 'sending' && !S.busy))) S.psSent = null;
+    return S.psSent;
+  }
+  function runRow(s) {
     const h = S.ctx.h, row = h('div', 'tests-act-row'), can = !!(S.psForm.cli || tmodel());
     const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', () => {
-      const args = scanArgs();
-      if (typeof args === 'string') { say(`Not started: ${args}`); return; }
-      send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim());
+      const args = scanArgs(), at = S.ctx.now(), back = (state, text) => { S.psSent = { at, state, text, took: S.ctx.now() }; };
+      if (typeof args === 'string' || S.busy) { back('refused', typeof args === 'string' ? args : WAIT); draw(); return; }
+      back('sending', '');
+      // A refresh with the same data draws nothing, so the line of a scan not shown LATE_MS on is drawn by a timer.
+      const wait = () => { const s = S.psSent; setTimeout(() => { if (S.psSent === s) draw(); }, LATE_MS); };
+      // The refusal shows under Run scan alone: no gives send() an empty note in place of its "Not done:".
+      send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim(), (t) => { back('started', t.replace(/^conveyor: /, '')); wait(); },
+        (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; });
     });
     b.disabled = !can;
-    row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing. Admins only.'
+    row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing.'
       : `${NO_SEAT} Or pick a CLI, a model and an effort for this scan.`));
-    return row;
+    if (!s) return [row];
+    return [row, filled('p', 'tests-fact tests-refused', s.state === 'refused' ? `Not started: ${s.text}`
+      : `The build machine took the scan at ${S.ctx.stamp(s.took)}, but the Board has not shown it running.`, null)];
+  }
+  // Run scan sent and not yet shown in the data: runBox()'s look, with a bar that goes on, and the build machine's answer.
+  function sentBox(s) {
+    const h = S.ctx.h, el = h('div', 'tests-box tests-patterns-live'), head = h('div', 'tests-box-head');
+    head.append(h('span', 'board-label', NAME), progress(`${s.state === 'sending' ? 'Sending' : 'Started'}: ${NAME}`));
+    if (s.state === 'sending') head.append(h('span', 'board-from', SENDING));
+    el.append(head);
+    if (s.state === 'started') el.append(h('pre', 'tests-out', 'Started. Its text shows here as it comes.'), ...(s.text ? [filled('p', 'board-from', s.text, null)] : []));
+    return el;
   }
   // A scan that runs or waits: a bar of its time used, its text as it comes, Stop and Copy.
   function runBox(a) {
@@ -177,6 +249,135 @@
     if (mine.length) { const ul = h('ul', 'tests-list tests-patterns-cards'); mine.forEach((c) => ul.append(cardRow(l, c, pk, repo))); li.append(ul); }
     return li;
   }
+  // ---- the self-heal triage of a scan that read the self-heals ----
+  const filled = (tag, cls, s, repo) => S.ctx.text.fill(S.ctx.h(tag, cls), s, repo, new Set(), 'notes');
+  // A button of the triage, its words as fill draws them; with ask (drawn by fill too), it acts on a second click
+  // (ctx.twice, tier spend or final) for the entries ids of the button at slot (the scan and the kind, or the cluster).
+  // The Tests page keeps a button's node from one draw to the next with the listeners of its first draw (PLACE,
+  // parts/tests-rows.js), and shows the new copy's words: so a first click is kept in S.psArmed, one a slot: the
+  // entries it was for and the end of its window. Each draw of the slot takes it out, and only a draw for the same
+  // entries in that window arms its copy up to the same end: so the words shown and the kept node's armed click always
+  // agree, and a draw for other entries ends the first click for good (checking an entry, then unchecking it, does not
+  // bring it back). slot and ids are the node's key there too (data-item), so other entries get a new button.
+  function act2(text, act, label, go, ask, tier, slot, ids = '') {
+    const b = S.ctx.text.fill(button('', 'btn-quiet', act, label, ask ? null : go), text, null, new Set(), 'notes');
+    if (!ask) return b;
+    const arm = `${slot}:${ids}`, was = S.psArmed.get(slot);
+    b.dataset.arm = arm; b.dataset.item = `arm:${arm}`;
+    S.psArmed.delete(slot);
+    S.ctx.twice(b, tier, S.ctx.text.fill(document.createDocumentFragment(), ask, null, new Set(), 'notes'), () => { S.psArmed.delete(slot); go(); });
+    b.addEventListener('click', () => { if (b.dataset.armed !== undefined) S.psArmed.set(slot, { arm, end: Number(b.dataset.armEnd) }); });
+    if (was && was.arm === arm && was.end > Date.now()) { b.dataset.armEnd = String(was.end); b.click(); }
+    return b;
+  }
+  // heals [kind, <id>...] of the ids, in requests of at most the ids the build machine takes (DASH_APP.healsMax), one
+  // after another; the first refusal stops the rest. Each entry a request took is marked done at once.
+  function healsSend(kind, ids, o, pk) {
+    const max = window.DASH_APP.healsMax[kind], said = [];
+    const go = (i) => {
+      const xs = ids.slice(i, i + max);
+      send('heals', [kind, ...xs], (t) => `${o.did}: ${(said.length ? said : [t.replace(/\n/g, ' ')]).join('; ')}`, (t) => {
+        said.push(t.replace(/\n/g, ' '));
+        xs.forEach((id) => { pk.done.set(id, kind); pk[kind].delete(id); });
+        if (i + max < ids.length) go(i + max);
+      });
+    };
+    go(0);
+  }
+  const HEALS = {
+    harm: { head: 'Promote to harm', act: 'pattern-harm-move', tier: 'spend', box: 'Move up to harm', did: 'Moved up to harm',
+      what: 'Self-heals that are real bugs. Each one you move up gets its own follow-up card at once (`conveyor.sh heals harm`).',
+      none: 'The scan found no self-heal to move up to harm.', label: (n) => `Move ${n} up to harm`, ask: (n) => `Click again to move ${n} up to harm` },
+    drop: { head: 'Drop stale / duplicate', act: 'pattern-drop-now', tier: 'final', box: 'Drop', did: 'Dropped',
+      what: 'Self-heals whose file is gone, whose quoted line is gone, or that repeat a newer entry on the same line (`conveyor.sh heals drop`). A drop cannot be undone.',
+      none: 'The scan found no stale or duplicate self-heal.', label: (n) => `Drop ${n} stale/duplicate`, ask: (n) => `Click again to drop ${n} now` },
+  };
+  function healRow(x, kind, pk, repo) {
+    const h = S.ctx.h, li = h('li', 'tests-patterns-heal'), box = h('input'), set = pk[kind], did = pk.done.get(x.id);
+    const tag = kind === 'harm' ? x.severity : x.kind, kept = typeof x.keptId === 'string' ? `The newer entry \`${x.keptId}\` stays.` : null;
+    const where = typeof x.file === 'string' && x.file ? `\`${x.file}${num(x.line) !== null ? `:${x.line}` : ''}\`` : null;
+    li.dataset.item = `${kind}:${x.id}`;
+    box.type = 'checkbox'; box.dataset.act = `pattern-${kind}`; box.setAttribute('aria-label', `${HEALS[kind].box}: ${x.id}`);
+    box.checked = !did && set.has(x.id); box.disabled = !!did;
+    box.addEventListener('change', () => { if (box.checked) set.add(x.id); else set.delete(x.id); draw(); });
+    li.append(box, ' ', filled('span', 'tests-patterns-heal-id', `\`${x.id}\``, repo));
+    if (typeof tag === 'string') li.append(' ', S.ctx.chip(tag, kind === 'harm' ? TONE[tag] || 'quiet' : 'quiet'));
+    const said = [where, typeof x.reason === 'string' ? x.reason : null, kept].filter(Boolean).join(' ');
+    if (said) li.append(' ', filled('span', 'tests-patterns-summary', said, repo));
+    if (did) li.append(' ', S.ctx.chip(HEALS[did].did, 'ok'));
+    return li;
+  }
+  // Promote to harm or Drop stale / duplicate: its entries, and its button, which acts on the second click for the
+  // entries checked at the first (data-arm: the scan, the kind and the ids).
+  function healPart(l, kind, pk, repo) {
+    const h = S.ctx.h, o = HEALS[kind], rows = healRows(l, kind === 'harm' ? 'promoteHarm' : 'dropStale'), ul = h('ul', `tests-list tests-patterns-${kind}`);
+    ul.dataset.item = `triage:${kind}`;
+    ul.append(filled('li', 'board-label', o.head, repo), filled('li', 'board-from', rows.length ? o.what : o.none, repo));
+    rows.forEach((x) => ul.append(healRow(x, kind, pk, repo)));
+    if (!rows.length) return ul;
+    const sel = rows.filter((x) => pk[kind].has(x.id) && !pk.done.has(x.id)).map((x) => x.id), words = o.label(sel.length);
+    const b = act2(words, o.act, words, () => { if (sel.length) healsSend(kind, sel, o, pk); }, o.ask(sel.length), o.tier, `${l.id}:${kind}`, sel.join(','));
+    b.disabled = !sel.length;
+    const li = h('li', 'tests-act-row');
+    li.dataset.item = `${kind}-act`;
+    li.append(b);
+    ul.append(li);
+    return ul;
+  }
+  // Root-cause clusters: each CLUSTER-BATCH line, with File prevention card (the scan's cards not filed whose PROOF
+  // cites an entry of it) or else Batch-fix cluster, on a second click (batch cards of its entries, in its area, - for
+  // multi: heals batch puts at most HEALSBATCHMAX entries in a card, lib/heals.sh, so a large cluster files more than one).
+  function clusterPart(l, cs, pk, repo) {
+    const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-clusters');
+    const xs = list(l.clusterBatches).filter((c) => obj(c) && typeof c.id === 'string' && typeof c.area === 'string' && Array.isArray(c.ids));
+    ul.dataset.item = 'triage:clusters';
+    ul.append(filled('li', 'board-label', 'Root-cause clusters', repo), filled('li', 'board-from', xs.length
+      ? 'Self-heals with one root cause, in one area or more. File the scan\'s card that prevents the cause, or batch cards that fix the entries (`conveyor.sh heals batch`).'
+      : 'The scan found no cluster of self-heals with one root cause.', repo));
+    xs.forEach((c) => {
+      const li = h('li', 'tests-patterns-cluster'), ids = c.ids.filter((x) => typeof x === 'string'), multi = c.area === 'multi';
+      const cause = typeof c.cause === 'string' ? `: ${c.cause}` : '';
+      li.dataset.item = `cluster:${c.id}`;
+      li.append(S.ctx.chip(plural(ids.length, 'entry', 'entries'), 'info'), ' ',
+        filled('span', 'tests-patterns-summary', `\`${c.id}\`, ${multi ? 'many areas' : `area \`${c.area}\``}${cause}`, repo), ' ',
+        filled('span', 'board-from', ids.map((x) => `\`${x}\``).join(' '), repo));
+      const prev = cs.filter((k) => !gone(k.pattern) && !filedOf(l, k.n) && list(k.proof).some((x) => ids.includes(x)));
+      if (prev.length) {
+        li.append(' ', act2('File prevention card', 'pattern-cluster-file', `File the ${plural(prev.length, 'card', 'cards')} that prevent ${c.id}`, () => fileCards(l, pk, prev, 'pattern-scan-file')));
+      } else if (pk.batched.has(c.id)) {
+        li.append(' ', S.ctx.chip('Batch cards filed', 'ok'));
+      } else {
+        li.append(' ', act2('Batch-fix cluster', 'pattern-cluster-batch', `File batch cards of the ${plural(ids.length, 'entry', 'entries')} of ${c.id}`,
+          () => send('heals', ['batch', multi ? '-' : c.area, ...ids], (t) => `Batch cards filed: ${t.replace(/\n/g, ' ')}`, () => pk.batched.add(c.id)),
+          `Click again to file batch cards of ${plural(ids.length, 'entry', 'entries')}`, 'spend', `${l.id}:batch:${c.id}`, ids.join(',')));
+      }
+      ul.append(li);
+    });
+    return ul;
+  }
+  // Escalation radar: the self-heals moved up to harm before, by area, file and family (the dossier's escalationRadar).
+  function radarPart(sh, repo) {
+    const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-radar'), r = obj(sh && sh.escalationRadar), n = r ? num(r.count) : null;
+    ul.dataset.item = 'triage:radar';
+    ul.append(filled('li', 'board-label', 'Escalation radar', repo));
+    if (!n) { ul.append(filled('li', 'board-from', 'No self-heal was moved up to harm before.', repo)); return ul; }
+    ul.append(filled('li', 'board-from', `${plural(n, 'self-heal was', 'self-heals were')} moved up to harm before. The scan puts the patterns of these places first.`, repo));
+    [['areas', 'area', 'Areas'], ['files', 'file', 'Files'], ['families', 'family', 'Families']].forEach(([k, f, words]) => {
+      const xs = list(r[k]).filter((x) => obj(x) && typeof x[f] === 'string' && num(x.count) !== null);
+      if (!xs.length) return;
+      const li = h('li', 'tests-patterns-radar-row');
+      li.dataset.item = `radar:${k}`;
+      li.append(filled('span', 'board-label', words, repo), ...xs.flatMap((x) => [' ', filled('span', 'tests-patterns-radar-hit', `\`${x[f]}\`: ${x.count}`, repo)]));
+      ul.append(li);
+    });
+    return ul;
+  }
+  // The four triage parts, for a scan that read the self-heals: its dossier has selfHeals, or its text gave a triage line.
+  function triage(l, cs, pk, repo) {
+    const sh = obj(l.selfHeals);
+    if (!sh && !['promoteHarm', 'dropStale', 'clusterBatches'].some((k) => list(l[k]).length)) return [];
+    return [healPart(l, 'harm', pk, repo), healPart(l, 'drop', pk, repo), clusterPart(l, cs, pk, repo), radarPart(sh, repo)];
+  }
   function drawer(l) {
     const h = S.ctx.h, d = h('details', 'tests-patterns-drawer'), was = S.el && S.el.querySelector('.tests-patterns-drawer'), pk = picks(l);
     const pats = patternsOf(l), cs = cardsOf(l), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
@@ -196,11 +397,13 @@
     const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'pattern-file', `File the ${sel.length} cards selected`,
       () => fileCards(l, pk, sel, 'pattern-scan-file'));
     file.disabled = !sel.length;
-    d.append(file);
+    d.append(file, ...triage(l, cs, pk, repo));
     return d;
   }
   // Each landed pattern of the store: its rate a week before → after its card landed, and whether that helped. One with
-  // no signature is never measured (commitaudit.py landed() counts the commits of a signature only): Not measured.
+  // no signature is never measured (commitaudit.py landed() counts the commits of a signature only): Not measured. So
+  // is one whose signature a scan found it counts no commits of (signatureKnown false, psstore()): a typo such as
+  // raw-fsyn, which no later scan rates.
   function landed() {
     const h = S.ctx.h, xs = list(ps().patterns).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'landed');
     if (!xs.length) return null;
@@ -209,9 +412,9 @@
     ul.append(h('li', 'board-label', 'Landed patterns'));
     xs.forEach((x) => {
       const t = tracked().find((y) => y.id === x.id), li = h('li', 'tests-patterns-after'), said = h('span', 'tests-patterns-summary');
-      const sig = typeof x.signature === 'string' && x.signature !== '';
+      const named = typeof x.signature === 'string' && x.signature !== '', sig = named && x.signatureKnown !== false;
       const [word, tone] = t ? (t.afterPerWeek < t.baselinePerWeek ? ['Helped', 'ok'] : ['Still recurring', 'warn']) : sig ? ['Waiting for commits', 'quiet'] : ['Not measured', 'quiet'];
-      const rate = t ? `Before → After: ${t.baselinePerWeek} → ${t.afterPerWeek} a week` : sig ? 'Before → After: no rate after yet' : 'Before → After: no signature to count';
+      const rate = t ? `Before → After: ${t.baselinePerWeek} → ${t.afterPerWeek} a week` : sig ? 'Before → After: no rate after yet' : named ? 'Before → After: no scan counts its signature' : 'Before → After: no signature to count';
       li.dataset.item = `landed:${x.id}`;
       S.ctx.text.fill(said, `\`${x.id}\`${typeof x.summary === 'string' ? `: ${x.summary}` : ''}`, null, new Set(), 'notes');
       li.append(S.ctx.chip(rate, 'info'), ' ', S.ctx.chip(word, tone), ' ', said);
@@ -221,9 +424,11 @@
   }
 
   function patternsPart() {
-    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), done = landed();
+    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), done = landed(), s = sent(a);
     el.append(h('h3', 'board-head', 'Commit patterns'), ...facts(), ...form());
-    el.append(a ? runBox(a) : runRow());
+    if (a) el.append(runBox(a));
+    else if (s && s.state !== 'refused' && !late(s)) el.append(sentBox(s));
+    else el.append(...runRow(s));
     if (l) el.append(drawer(l));
     if (done) el.append(done);
     return el;
@@ -231,9 +436,9 @@
 
   window.DASH_APP.part('tests-patterns', function (shared) {
     ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-      modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw } = shared);
+      modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null });
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: null });
     return { patternsPart };
   });
 })();

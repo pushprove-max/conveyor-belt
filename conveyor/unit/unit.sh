@@ -5,8 +5,9 @@
 # (conveyor/tests/*.test.sh) pays for a scratch repository and a card run. Each unit file here, <name>.unit.sh, names
 # the engine file it tests in a `# unit: <path from the repository root>` line, sources that file, and defines its cases
 # as `u_<name>() {` functions at the left; a case fails by calling fail <why>, or by a non-zero exit. The Python
-# modules' unit files are conveyor/pylib/tests/test_<module>.py, each of conveyor/pylib/<module>.py and of each other
-# module it names in a `# unit: <path from the repository root>` line of its own (one a line), run by unittest
+# modules' unit files are conveyor/pylib/tests/test_<module>.py, each of conveyor/pylib/<module>.py, and the Foreman's
+# conveyor/pylib/tests/foreman/test_<module>.py, each of conveyor/pylib/foreman/<module>.py; each is also of each other
+# file it names in a `# unit: <path from the repository root>` line of its own (one a line), run by unittest
 # (PYTHONPATH=conveyor python3 -S -m unittest), one process a file, in conveyor/: -m puts the folder it runs in first
 # on the path, so a pylib/ or unittest.py in the caller's folder is never loaded.
 # Usage: unit.sh [<changed file>...]: with no file, every unit file; else the unit files that name a changed file (a
@@ -29,12 +30,13 @@ for u in "$HERE"/*.unit.sh; do
   done
 done
 py=() PYT=$(cd "$HERE/../pylib/tests" 2>/dev/null && pwd -P)
-for u in "$PYT"/test_*.py; do
+for u in "$PYT"/test_*.py "$PYT"/foreman/test_*.py; do
   [ -f "$u" ] || continue
   if [ $# = 0 ]; then py+=("$u"); continue; fi
   of=$(sed -n 's/^# unit: \([^ ]*\)$/\1/p' "$u")
+  d=${u#"$PYT"/} d=${d%"${u##*/}"} # the package folder of its module: foreman/ for pylib/tests/foreman/
   for f; do
-    case $f in "${u#"$ROOT"/}"|"${SRC#"$ROOT"/}/pylib/${u##*/test_}"|"$REL/unit.sh") py+=("$u"); break ;; esac
+    case $f in "${u#"$ROOT"/}"|"${SRC#"$ROOT"/}/pylib/$d${u##*/test_}"|"$REL/unit.sh") py+=("$u"); break ;; esac
     [ -n "$of" ] && grep -qxF -- "$f" <<<"$of" && { py+=("$u"); break; }
   done
 done

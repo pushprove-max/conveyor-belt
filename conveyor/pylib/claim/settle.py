@@ -158,9 +158,11 @@ def inconflicts(wt, tree, conflicts):
 
 
 def unionfit(wt, conflicts, tests, ix):
-    """unionfit() (lib/claim.sh): <wt>.patch merged three-way onto wt's HEAD keeping both sides of the conflicts of its
-    test files (git's union merge). It fits when no conflict is left, a change is, and its id outside the test files is
-    ix. The worktree is left as the merge left it."""
+    """Test files at landing: <wt>.patch merged three-way onto wt's HEAD keeping both sides of the conflicts of its
+    test files (tests: test files by the pack's tests.patterns, testpaths() in lib/issues.sh, with names plain enough
+    to write as a gitattributes pattern), main's then the card's (git's union merge). It fits when no conflict is left,
+    in a code file either, a change is, and its id outside the test files is ix (unionx() of the change as it was).
+    The worktree is left as the merge left it."""
     attrs = "".join(f'"/{f}" merge=union\n' for f in conflicts if f in tests)
     if not attrs:
         return False

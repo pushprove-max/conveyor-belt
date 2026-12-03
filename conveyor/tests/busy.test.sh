@@ -211,3 +211,14 @@ t_busystopped() {
   [ "$(grep '^{' <<<"$out" | jq -c '[[.groups[].processes[] | [.pid, .stopped]], [.other[] | [.pid, .stopped, (.engine | type)]]]')" = "[[[200,false],[$s,true]],[[$e,true,\"string\"]]]" ] \
     || fail "work does not list the idle stopped process with its card and the stopped engine with no card, or lists the idle running one: $out"
 }
+
+# Bug: lib/machine.sh read MACH, which only lib/pick.sh sets, when it was sourced (RESTARTNOW=$MACH/...). With nounset
+# on, busyfn (and `why`, `work` and `perf`, which source machine.sh and not pick.sh) stopped at the source with "MACH:
+# unbound variable", so t_busykernel failed before its disk counter check. Sourced as busyfn sources it, MACH unset,
+# machine.sh must load and name the restart marker under the machine folder.
+t_busymachsource() {
+  setup '[]'
+  local out
+  out=$(set -u; unset MACH; busyfn eval 'echo "${MACH-unset} $RESTARTNOW"' 2>&1) || fail "busyfn with MACH unset did not load lib/machine.sh: $out"
+  [[ $out == 'unset '*/machine/restart-now.json ]] || fail "busyfn with MACH unset: want MACH still unset and RESTARTNOW under the machine folder, got: $out"
+}

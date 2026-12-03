@@ -15,6 +15,8 @@ own), each for what the shared stub cannot do:
 
 - `apiroute.test.sh`: setup's own `PATH` folder (`$G`), whose `codex` only keeps its arguments.
 - `cardseats.test.sh`: a judge seat (`--tools Read,Grep,Glob`) and a pick that keep their prompt, arguments and route.
+- `cliexits.test.sh`: each CLI of the exit-path table (`helpers/cliredact.sh`), whose runs go to the table's stub of
+  each cell after the shared stub's work, so the run ends on that cell's exit.
 - `clis.test.sh`: each CLI in a folder of its own, put on `PATH` or left off, and a `codex` that lists models.
 - `codex.test.sh`: a Codex build that keeps its arguments, folder and prompt, runs the case's command, and can be a
   Codex whose help names no `--dangerously-bypass-hook-trust`.

@@ -41,13 +41,13 @@ t_restartnowback() {
   rstnowsetup
   mkdir -p "${RN%/*}" && echo '[{"repo":"other","card":"c-x"}]' > "$RN" || fail "the other project's entry"
   local k now
-  sleep 60 & k=$! # sleep: no wait; a stand-in for the card's process, alive while --now runs, then killed and reaped before the look
+  CONVEYOR_MACHINE_ID=t.1 sleep 60 & k=$! # sleep: no wait; a stand-in for the card's process under the service (its mark), alive while --now reads, then killed by the service stop and reaped before the look
   jq -cn --arg c "$RSTNOWC" --argjson p "$k" --arg s "$(p_started "$k")" '{card:$c,issue:0,time:"2026-01-01T00:00:01Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:"",step:"worktree",pid:$p,started:$s}' >> "$ST/cards.jsonl"
-  fx_in 'systemctl() { echo "systemctl $*" >> "$STUB/kicks"; }; launchctl() { echo "launchctl $*" >> "$STUB/kicks"; }
+  fx_in 'systemctl() { echo "systemctl $*" >> "$STUB/kicks"; kill "$k"; }; launchctl() { echo "launchctl $*" >> "$STUB/kicks"; kill "$k"; }
     machinerestart --now || exit 3
     cp "$RESTARTNOW" "$STUB/listed"'
   now="exit $RC: $(cat "$T/$CASE/run.out")"
-  kill "$k"; wait "$k"
+  kill "$k" 2>/dev/null; wait "$k" # the stub's kill ended it already when it ran
   fx_in 'revive ""'
   [[ $now == "exit 0:"* ]] && [ "$RC" = 0 ] && [ -s "$STUB/kicks" ] || fail "machine-restart --now ($now), then the loop's look (exit $RC), failed or restarted nothing: $(cat "$STUB/kicks" "$T/$CASE/run.out" 2>&1)"
   [ "$(jq -cS 'sort_by(.card)' "$STUB/listed")" = "[{\"card\":\"c-x\",\"repo\":\"other\"},{\"card\":\"$RSTNOWC\",\"repo\":\"main\"}]" ] \
@@ -154,6 +154,86 @@ t_restartnowpicked() {
   [ -z "$(st "select(.card == \"$crashed\")")" ] \
     && grep -qF "card $crashed had an open record and its process was gone; it is blocked, its work kept, and it is given back" "$STUB/look.out" \
     || fail "the card a crash stopped before --now was not given back, or was said to be stopped by --now: $(st "select(.card == \"$crashed\") | .step" | tr '\n' ' ') $(cat "$STUB/look.out")"
+}
+
+# Bugs it catches: --now listed cards whose processes the service does not run (a `land-branch` from a terminal), so
+# when such a process died the look said --now stopped its card, as a card the restart ended, not as a crash's
+# (t_restartnowcrash). Card A's process lives at the read before the stop and dies during the stop (the stub kills
+# it): the second read found it gone and listed it. Card B still starts at that read (no process named, so it is
+# listed then), names a live process during the stop, outlives the restart and dies after: it stayed listed. Neither
+# carries the machine's mark (CONVEYOR_MACHINE_ID). The list after --now names neither, beside another project's
+# entry, and the look gives both back as a crash's, not naming --now.
+t_restartnowsurvived() {
+  rstnowsetup
+  mkdir -p "${RN%/*}" && echo '[{"repo":"other","card":"c-x"}]' > "$RN" || fail "the other project's entry"
+  local sa sb now c cb=c20260101T000000-t-2 # sa, sb: not a and b, which restartgo() makes local
+  env -u CONVEYOR_MACHINE_ID sleep 60 & sa=$! # sleep: no wait; card A's land-branch process, killed in the stub's stop
+  env -u CONVEYOR_MACHINE_ID sleep 60 & sb=$! # sleep: no wait; card B's land-branch process, alive through --now, killed after
+  jq -cn --arg c "$RSTNOWC" --argjson p "$sa" --arg s "$(p_started "$sa")" '{card:$c,issue:0,time:"2026-01-01T00:00:01Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:"",step:"worktree",pid:$p,started:$s}' >> "$ST/cards.jsonl"
+  jq -cn --arg c "$cb" '{card:$c,issue:0,time:"2026-01-01T00:00:01Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:"",step:"picked",noIssue:"Split part of #7"}' >> "$ST/cards.jsonl"
+  fx_in 'systemctl() { kill "$sa"
+      jq -cn --arg c "$cb" --argjson p "$sb" --arg s "$(p_started "$sb")" "{card:\$c,issue:0,time:\"2026-01-01T00:00:02Z\",tokens:{claude:0,codex:0},result:\"ok\",sha:\"\",reason:\"\",step:\"worktree\",pid:\$p,started:\$s}" >> "$ST/cards.jsonl"; }
+    launchctl() { systemctl "$@"; }
+    machinerestart --now || exit 3
+    cp "$RESTARTNOW" "$STUB/listed"'
+  now="exit $RC: $(cat "$T/$CASE/run.out")"
+  kill "$sa" "$sb" 2>/dev/null; wait "$sa" "$sb" # the stub's kill ended A already
+  [[ $now == "exit 0:"* ]] || fail "machine-restart --now failed ($now)"
+  [ "$(jq -c . "$STUB/listed" 2>&1)" = '[{"repo":"other","card":"c-x"}]' ] \
+    || fail "--now listed a card the service does not run (A died during the stop, B outlived it), or lost the other project's entry: $(cat "$STUB/listed" 2>&1)"
+  fx_in 'revive ""'
+  [ "$RC" = 0 ] || fail "the loop's look failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  for c in "$RSTNOWC" "$cb"; do
+    [ "$(jq -r "select(.card == \"$c\") | .step" "$ST/retried.jsonl" 2>/dev/null | tail -n 1)" = blocked ] && [ -z "$(st "select(.card == \"$c\")")" ] \
+      || fail "card $c, whose land-branch process died, was not given back: $(st "select(.card == \"$c\") | .step" | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
+    grep -qF "card $c had an open record and its process was gone; it is blocked, its work kept, and it is given back" "$T/$CASE/run.out" \
+      || fail "the look said --now stopped card $c, which the service does not run: $(cat "$T/$CASE/run.out")"
+  done
+}
+
+# Bug it catches: a `land-branch` from a terminal that named its process only during the stop, and whose process
+# died before the read after it, was listed, and the look said --now stopped it. Card A has its picked line alone at
+# the read before the stop; card B has no line then. In the stop each card's process, a branch card's with no
+# CONVEYOR_MACHINE_ID (a terminal's), writes its worktree line through the real writer, cardopen() (lib/card.sh), and
+# dies at once after it (killed in deps(), its next step), with no closing line. The list after --now names neither,
+# beside another project's entry, and the look gives both back as a crash's.
+t_restartnowlatecrash() {
+  setup "[]"
+  RN=$XDG_CONFIG_HOME/conveyor/machine/restart-now.json
+  mkdir -p "${RN%/*}" && echo '[{"repo":"other","card":"c-x"}]' > "$RN" || fail "the other project's entry"
+  jq -cn --argjson p "$$" --arg t "$(p_started $$)" '{pid: $p, started: $t, running: 1}' > "$ST/loop.json"
+  git -C "$R" branch lb main || fail "the branch the cards land"
+  local now c cb=c20260101T000000-t-2
+  jq -cn --arg c "$RSTNOWC" '{card:$c,issue:0,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:"",step:"picked",branch:"lb"}' >> "$ST/cards.jsonl"
+  fx_in 'cd "$R" || exit 3
+    crashed() { # <card>: its process runs it (card(), as land-branch does) outside the service and dies after its worktree line
+      ( unset CONVEYOR_MACHINE_ID; cp=$BASHPID
+        deps() { kill -9 "$cp"; }
+        card "$1" 0 lb "$(git rev-parse lb)"; exit 3 ) & wait $!
+      [ $? = 137 ] || { echo "card $1 did not die in its deps step"; exit 3; }
+    }
+    systemctl() {
+      crashed "$RSTNOWC"
+      jq -cn --arg c "$cb" "{card:\$c,issue:0,time:\"2026-01-01T00:00:01Z\",tokens:{claude:0,codex:0},result:\"ok\",sha:\"\",reason:\"\",step:\"picked\",branch:\"lb\"}" >> "$ST/cards.jsonl"
+      crashed "$cb"; }
+    launchctl() { systemctl "$@"; }
+    machinerestart --now || exit 3
+    cp "$RESTARTNOW" "$STUB/listed"'
+  now="exit $RC: $(cat "$T/$CASE/run.out")"
+  [[ $now == "exit 0:"* ]] || fail "machine-restart --now failed ($now)"
+  for c in "$RSTNOWC" "$cb"; do
+    [ "$(st "select(.card == \"$c\") | .step" | tr '\n' ' ')" = "picked worktree " ] && [ "$(st "select(.card == \"$c\" and .step == \"worktree\") | .offService")" = true ] \
+      || fail "card $c's worktree line, as cardopen() writes it, does not mark its process as outside the service, or the card did not end there: $(st "select(.card == \"$c\")")"
+  done
+  recok "$ST/cards.jsonl" "pidfields() for a worktree line" # bug: the record check refused the mark
+  [ "$(jq -c . "$STUB/listed" 2>&1)" = '[{"repo":"other","card":"c-x"}]' ] \
+    || fail "--now listed a land-branch card that named its process during the stop and died (A: picked before, B: no line before), or lost the other project's entry: $(cat "$STUB/listed" 2>&1)"
+  fx_in 'revive ""'
+  [ "$RC" = 0 ] || fail "the loop's look failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  for c in "$RSTNOWC" "$cb"; do
+    grep -qF "card $c had an open record and its process was gone; it is blocked, its work kept, and it is given back" "$T/$CASE/run.out" \
+      || fail "the look said --now stopped card $c, which the service does not run, or did not give it back: $(cat "$T/$CASE/run.out")"
+  done
 }
 
 # F2. Bug it catches: a look that blocked a listed card (block(): its change kept, its worktree gone) and was stopped

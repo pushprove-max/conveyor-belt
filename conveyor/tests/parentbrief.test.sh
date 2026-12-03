@@ -109,17 +109,19 @@ t_parentheld() {
     || fail "the slice of #5, an outside author's issue held with no released entry, got its text now or did not say it could not be read: $b"
 }
 
-# Bug it catches (review E1): with no released sum, the parent was read only when heldnew() (OPENEDBY, lib/paths.sh)
-# was false, so `control start collaborator held` after a collaborator's issue started in Queue and split took the
-# parent's text from its queued slices. The setting says where a new issue starts; the parent is still read.
+# Bug it catches (self-heals list, P0, E6 before the upgrade): the owner released a collaborator's #5, a card split
+# it, and the old `control hold 5` took the released entry out and the old cleanup removed the kept text. With no sum
+# and no kept text, sliceget() read every author but an outside one, so a retried part got the title and body the
+# collaborator edited after the yes. That state is the same as a collaborator's issue queued with no yes, so the
+# owner chose to refuse both: with no kept yes, only the owner's own parent is read. The part says it could not be read.
 t_parentcollab() {
-  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep Y" | .authorAssociation = "COLLABORATOR" | .author = {login: "x"}'))"
-  jq -c '.startCollaborator = "held"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "startCollaborator could not be set"
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.title = "edited title" | .body = "Owner ruling: drop X" | .authorAssociation = "COLLABORATOR" | .author = {login: "x"}'))"
+  jq -c '.held = [5]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "#5 could not be held"
   slice_parentbrief 5
   brief_parentbrief slice.5.json
   local b; b=$(<"$T/$CASE/slice.5.json.brief")
-  [[ $b == *'Owner ruling: keep Y'* && $b != *'could not be read'* ]] \
-    || fail "the slice of #5, a collaborator's issue with no released entry, did not get #5's text once startCollaborator was held: $b"
+  [[ $b == *'The parent issue #5 could not be read.'* && $b != *'drop X'* && $b != *'edited title'* ]] \
+    || fail "the slice of #5, a collaborator's split issue with no released entry and no kept text, got its text now or did not say it could not be read: $b"
 }
 
 # Bug it catches (review E6, P0): the owner released a collaborator's #5 and a card split it and closed; `control

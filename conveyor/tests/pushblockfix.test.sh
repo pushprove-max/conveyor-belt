@@ -182,8 +182,8 @@ t_pushblockinflight() {
 # real snapshot is stopped after its read of the record, at the copy (the build's pause hook, CONVEYOR_SNAP_HOOK, at
 # its point copied: no other way holds the real snapshot there); the real pick is started and the
 # snapshot goes on once the pick has ended or waits on the snapshot's shared lock of the record. The printed snapshot
-# names the card on the belt and as the fix card, in its step, and the real watcher's wake names it. Run with both builds
-# (snapboth, helpers/snapboth.sh). Bug it catches too: pylib.snapshot read the pause hook from its own environment, which
+# names the card on the belt and as the fix card, in its step, and the real watcher's wake names it (snapboth and
+# snaploop, helpers/snapboth.sh). Bug it catches too: pylib.snapshot read the pause hook from its own environment, which
 # the daemon's build has not, so it never stopped at copied and the snapshot ended before the pick.
 t_pushblockpickafter() { snapboth pickaftercase; }
 pickaftercase() {
@@ -192,7 +192,7 @@ pickaftercase() {
   exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" || fail "the loop's run lock could not be taken"
   mkfifo "$f/go" || fail "the case's fifo was not made"
   printf '#!/bin/sh\n[ "$1" != copied ] || { : > %q; read -r _ < %q; }\n' "$f/atcopy" "$f/go" > "$f/hook" && chmod +x "$f/hook" || fail "the case's hook was not written"
-  ( CONVEYOR_SNAP_HOOK=$f/hook snapfresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
+  ( CONVEYOR_SNAP_HOOK=$f/hook snaploop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
   wait_until "[ -e '$f/atcopy' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached its copy nor ended"
   [ -e "$f/atcopy" ] || fail "the snapshot ended before its copy: $(cat "$f/snap.err")"
   fx_in 'locked redpick; echo "exit $?"' & pp=$!
@@ -200,15 +200,6 @@ pickaftercase() {
   wait_until "! kill -0 $pp 2>/dev/null || { ! flock -n -x '$L' true && flock -n -s '$L' true; }" || fail "the pick neither ended nor waited on the snapshot's lock"
   echo > "$f/go"; wait "$sp" || fail "the snapshot failed: $(cat "$f/snap.err")"
   wait "$pp"; [ "$(tail -n 1 "$f/run.out")" = 'exit 0' ] && c=$(head -n 1 "$f/run.out") && c=${c%% *} && [ -n "$c" ] || fail "the pick failed: $(cat "$f/run.out")"
-  if [ "$SNAPBUILD" = py ]; then
-    # pylib.snapshot called directly prints its build's own record, with no print of `conveyor.sh snapshot` (snapprint's
-    # PUSHFIXNOW, commands/snapshot.sh, which names a fix card picked after the build read the record): held at copied,
-    # it read the push block before the pick, so it names no fix card and has none on the belt. Port 8b's
-    # `conveyor.sh snapshot` builds with it, and runs the checks below on its record.
-    [ "$(jq -c --arg c "$c" '[.health.pushError | .kind, .fix.card], [.belt[]? | select(.card == $c)]' "$f/snap" | tr -d '\n')" = '["check",null][]' ] \
-      || fail "pylib.snapshot, held at copied while fix card $c was picked, did not give the push block it read before the pick: $(jq -c --arg c "$c" '{pushError: .health.pushError, belt: [.belt[]? | select(.card == $c)]}' "$f/snap")"
-    exec {lk}>&-; return
-  fi
   [ "$(jq -c --arg c "$c" '[.health.pushError.fix | .card, .state, .needsYou], [.belt[]? | select(.card == $c) | .card]' "$f/snap" | tr -d '\n')" = "[\"$c\",\"brief\",false][\"$c\"]" ] \
     || fail "a snapshot whose read of the main-red record came before the pick of fix card $c does not show the card on the belt and name it the push block's fix card in its step: $(jq -c --arg c "$c" '{fix: .health.pushError.fix, belt: [.belt[]? | select(.card == $c)]}' "$f/snap")"
   watchpoll 0

@@ -9,7 +9,7 @@
 NO_EXCEPTIONS=''
 # issue_no_exceptions: 0 when the issue filing_read read has a body, as gh is given it (FT_DW, the body
 # issue_no_donewhen reads: the body file, or testissue's body word), that, with its
-# fenced code left out (unfenced), has a line in its `## Done when` section with a doc word (`docs/`, `README`, `.md`,
+# fenced code left out (FT_TEXT, which filing_read reads it into with unfenced), has a line in its `## Done when` section with a doc word (`docs/`, `README`, `.md`,
 # `brief`, `guide`, `help text`, `say`, which `says` holds, read in any case, also inside a longer word) and a flat word
 # as a whole word in any case (`no`, `never`, `only`, `every`, `all`, `nothing`, `none`, `always`), and its `## Design`
 # section has no line `Exceptions: <text>` or `- Exceptions: <text>` (spaces before it allowed). A section heading is
@@ -36,7 +36,7 @@ issue_no_exceptions() {
         fi ;;
       design) [[ $l =~ $el ]] && ex=1 ;;
     esac
-  done < <(unfenced 0 "" "$FT_DW")
+  done <<<"$FT_TEXT"
   [ -n "$hit" ] && [ "$ex" = 0 ] || return 1
   printf -v NO_EXCEPTIONS 'Not run: a "## Done when" line asks the docs or the brief to state a flat rule (a rule with no, never, only, every, all, nothing, none or always), and the "## Design" section has no "Exceptions:" line. Each review then finds another case the rule does not cover. Add a line "Exceptions:" to the "## Design" section that names each case the rule does not cover, or "Exceptions: none, checked in <file:function>", and file the issue again. The line: "%s"' "${hit:0:200}"
   # 0 once the refusal text is made (foreman.sh filing gives it to deny).

@@ -41,10 +41,11 @@ ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at l
 # with one Done-when heading whose section has a fenced "#" or "##" line before a bullet, or a fenced bullet at the
 # indent of the section's own bullets, does not pass: DONEWHEN ends the section at that line, or reads that bullet as an item. A CRLF
 # body is read as LF. It prints ISSUEFORM_TWICE with the line numbers of each Done-when heading, fenced too, and
-# returns 1. Otherwise prints ISSUEFORM_WHY and returns 1.
+# returns 1. A body the fence reader refuses prints UNFENCED_WHY (filing-cause.sh), which names the line, and returns 1.
+# Otherwise prints ISSUEFORM_WHY and returns 1.
 issueform() {
-  local b twice dw=$DWSECT'dwheads(.)' sect
-  b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'} # unfenced() does not close a fence with CR after it
+  local b twice dw=$DWSECT'dwheads(.)' sect u
+  b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'} # unfenced() refuses a CR
   # The Done-when headings, by DONEWHEN's own rule (DWSECT's dwhead): its whitespace is jq's. Bug: an awk copy read a
   # no-break space as no space, so a second "## Done when<no-break space>" heading passed, and DONEWHEN read the first
   # section alone.
@@ -52,20 +53,25 @@ issueform() {
   # The bullets DONEWHEN reads, read by its own rule (DWSECT): its whitespace is jq's, a no-break space among it, which
   # an awk copy of the rule did not read as a space. Bug: a fenced "-<no-break space>text" passed here and was an item there.
   sect=$DWSECT'dwbullets(.)'
+  # The body with its fenced text out, read once, its own last line breaks kept (the x). A body the fence reader
+  # refuses does not pass: it prints UNFENCED_WHY, which names the line.
+  # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+  u=$(unfenced 0 "" "$b" && printf x) || { printf "$UNFENCED_WHY"'\n' "$u"; return 1; }
+  u=${u%x}
   # DONEWHEN must read the same bullets with the fenced text taken out as with it in: a fenced heading that it reads in
   # place of the section, or a fenced "#" or "##" line (a "## Example", a shell comment) that ends the section before
   # a bullet, changes them. With a second heading that is the cause, and a second heading that is not fenced is
   # refused too; with one heading the section has no bullet DONEWHEN reads as it is.
-  if [ -n "$twice" ] && [ "$(unfenced 0 "" "$b" | jq -Rs "$dw"' | length')" -gt 1 ]; then
+  if [ -n "$twice" ] && [ "$(printf '%s' "$u" | jq -Rs "$dw"' | length')" -gt 1 ]; then
     printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; return 1
   fi
-  if [ "$(jq -Rsc "$sect" <<<"$b")" != "$(unfenced 0 "" "$b" | jq -Rsc "$sect")" ]; then
+  if [ "$(jq -Rsc "$sect" <<<"$b")" != "$(printf '%s' "$u" | jq -Rsc "$sect")" ]; then
     if [ -n "$twice" ]; then printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; else printf '%s\n' "$ISSUEFORM_WHY"; fi
     return 1
   fi
   # The awk reads its input to the end: an exit at the first bullet closed the pipe, and with pipefail (the filing hook,
-  # gh_write) unfenced's SIGPIPE on a long body made a good body fail at random.
-  unfenced 0 "" "$b" | awk '
+  # gh_write) the writer's SIGPIPE on a long body made a good body fail at random.
+  printf '%s' "$u" | awk '
     ok { next }
     { l = $0; sub(/\r$/, "", l) }
     tolower(l) ~ /^##[ \t]+done when[ \t]*$/ { s = 1; next }

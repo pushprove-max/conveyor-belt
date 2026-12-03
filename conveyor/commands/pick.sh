@@ -6,7 +6,8 @@
 # the rule Pick settings may give one seat, each with its effort range (<min> or <max> left empty: no bound on that
 # side), saved in main's pack as pick.<seat> (packset(), lib/testfiles.sh), from the Board's Rules tab (Pick
 # settings), or taken off, so the pick may give the seat any model models.allowed lists for it, at any effort. A
-# model the seat does not allow, an effort its model's program does not take (cardok(), lib/control.sh), or a min
+# model the seat does not allow, an effort its model does not take (cardok(), lib/control.sh: an Antigravity model
+# takes those `agy models` lists it with), or a min
 # that comes after its max, is refused with why, and the pack is left as it was. Sourced by conveyor.sh.
 if [ "${2:-}" = models ]; then
   . "$HERE/lib/prompts.sh" || exit 1

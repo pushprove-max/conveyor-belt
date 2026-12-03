@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """pylib.control (pylib/control/), the control record's core actions in Python: its read, check and write of
-control.json, its actions, its daemon call, and its parity with lib/control.sh's control() under CONVEYOR_PY_VERIFY.
+control.json, its actions, its daemon call, and lib/control.sh's control() that runs it, against what control()'s jq
+gave for the same actions.
 Run by conveyor/unit/unit.sh when a module named below changes (PYTHONPATH=conveyor python3 -S -m unittest), or from
 the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_control_core.py."""
 # unit: conveyor/pylib/control/__init__.py
@@ -9,6 +10,7 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_control_
 # unit: conveyor/pylib/control/checks.py
 # unit: conveyor/pylib/control/rules.py
 # unit: conveyor/lib/control.sh
+import hashlib
 import importlib
 import io
 import json
@@ -248,8 +250,8 @@ class Calls(Base):
 
 
 # The engine's own control(), sourced with the engine's facts (lib/control.sh, lib/paths.sh's CAP0 and records.sh's
-# PYMOD read from their files), its GitHub reads and side effects stubbed: each line of the actions file is run under
-# CONVEYOR_PY_VERIFY=1, which makes the action both ways and refuses any difference in exit, stdout or control.json.
+# PYMOD read from their files), its GitHub reads and side effects stubbed: each line of the actions file is run, and
+# prints the line, its exit, then its stdout, control.json and the log of dropped holds, each as a JSON text.
 HARNESS = r'''
 R=$1 S=$2
 HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds-dropped.jsonl
@@ -259,92 +261,78 @@ eval "$(grep '^CAP0=' "$R/lib/paths.sh")"
 names() { :; }; openissues() { echo '[]'; }; endedrecs() { :; }; turncards() { :; }; packget() { printf -v "$2" %s 'area:'; }
 movedlocked() { :; }; blockclear() { :; }; signinback() { :; }; splitunnote() { :; }; wakeloop() { echo "$a" >> "$S/woke"; }
 nowrefuse() { echo '[6,7]'; }; relsums() { echo '{"5":"'"$(printf 'a%.0s' {1..64})"'"}'; }; stdb() { [ "$1" = sync ]; }
-# pylib.control's python3, which a case can make read its own clock in another second than jq's (S/pyclock: the
-# seconds an empty clock= takes) or print one more last newline (S/pynl): the differences verify must find or prevent.
-python3() { local x=() y
-  for y; do [[ $y != clock= || ! -e $S/pyclock ]] || y=clock=$(< "$S/pyclock"); x+=("$y"); done
-  command python3 "${x[@]}"; y=$?; [ ! -e "$S/pynl" ] || echo; return "$y"; }
 while IFS= read -r l; do
-  # A line's leading NAME=value words are its environment (CONVEYOR_NOW= for none); the rest, shell-quoted,
-  # control()'s arguments.
-  ( export CONVEYOR_PY_VERIFY=1 CONVEYOR_NOW=1767225600; eval "set -- $l"; while [[ ${1:-} =~ ^[A-Z_]+= ]]; do export "$1"; shift; done
-    control "$@" ) > /dev/null 2> "$S/err"; rc=$?
-  printf '%s\t%s\t%s\n' "$l" "$rc" "$(grep -m1 CONVEYOR_PY_VERIFY "$S/err")"
+  # A line's leading NAME=value words are its environment; the rest, shell-quoted, control()'s arguments.
+  ( export CONVEYOR_NOW=1767225600; eval "set -- $l"; while [[ ${1:-} =~ ^[A-Z_]+= ]]; do export "$1"; shift; done
+    control "$@" ) > "$S/out" 2> "$S/err"; rc=$?
+  h=null; [ ! -e "$S/holds-dropped.jsonl" ] || h=$(jq -Rsc . < "$S/holds-dropped.jsonl")
+  printf '%s\t%s\t%s\t%s\t%s\n' "$l" "$rc" "$(jq -Rsc . < "$S/out")" "$(jq -Rsc . < "$S/control.json")" "$h"
 done < "$S/actions"
 '''
 
 
+def sha(rc, out, ctl, holds):
+    """The first 16 hex digits of the sha256 of [exit, stdout, control.json, the log of dropped holds or null] as
+    compact JSON: the form the values the bash control() gave are kept in."""
+    return hashlib.sha256(json.dumps([rc, out, ctl, holds], separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
+
+
 class Parity(Base):
-    def verify(self, actions):
-        """control() of each line of actions under CONVEYOR_PY_VERIFY=1: [(line, exit, verify's complaint)]. One bash
-        for all the lines: the parity is with lib/control.sh's own control(), which only a bash runs."""
+    def run_actions(self, actions):
+        """control() of each line of actions: [(line, exit, the sha() of its exit, stdout, control.json and the log of
+        dropped holds)]. One bash for all the lines: control() is lib/control.sh's own, which only a bash runs."""
         with open(os.path.join(self.dir, "actions"), "w", encoding="utf-8") as f:
-            f.write("\n".join(actions) + "\n")
+            f.write("\n".join(x for x, _ in actions) + "\n")
         env = dict(os.environ, PATH=os.environ.get("PATH", ""), HOME=self.dir)
-        for k in ("CONVEYOR_RELEASEBY", "CONVEYOR_UNLABELED", "CTLSYNC", "CONVEYOR_SETUP_KEYS", "CONVEYOR_STDB_SOCK"):
+        for k in ("CONVEYOR_RELEASEBY", "CONVEYOR_UNLABELED", "CTLSYNC", "CONVEYOR_SETUP_KEYS", "CONVEYOR_STDB_SOCK", "CONVEYOR_PY_VERIFY"):
             env.pop(k, None)
         p = subprocess.run(["bash", "-c", HARNESS, "harness", CONVEYOR, self.dir], env=env, capture_output=True, text=True, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
-        return [tuple(x.split("\t")) for x in p.stdout.splitlines()]
+        got = []
+        for x in p.stdout.splitlines():
+            line, rc, out, ctl, holds = x.split("\t")
+            got.append((line, rc, sha(rc, json.loads(out), json.loads(ctl), json.loads(holds))))
+        return got
 
-    def test_each_core_action_is_byte_for_byte_lib_control_sh(self):
+    def test_each_core_action_is_byte_for_byte_the_jq(self):
         """Bug caught: pylib.control's hold, release, now, order, unpin, cap, guard, mode or rules change, or its
-        refusal, differs from lib/control.sh's control() in its exit, the record it prints or control.json's bytes."""
+        refusal, differs from what lib/control.sh's control() gave with its own jq (the values below are its own,
+        each the sha() of the action's exit, the record it prints, control.json's bytes and the log of dropped
+        holds), each action on the record the actions before it left."""
         self.put(RECORD)
-        # The refusals (exit 2), each on the record the actions before it left.
+        actions = [("hold 8 4 5", "82c0028003c2c474"), ("release 5 3", "e62432072c71ddaa"),
+                   ("CONVEYOR_RELEASEBY=retry release 4", "beda4424954cd2e1"), ("CONVEYOR_UNLABELED=1 release 9", "de03b0d2fc54c6fb"),
+                   ("now 7", "69d6ed6020289f8a"), ("order 9 c20260101T000000-p-9 9", "2abfa6ee4b00a9f4"),
+                   ("order --was '[\"9\",\"c20260101T000000-p-9\"]' 4", "733c83cc836e0bd4"), ("unpin 4 8", "141982d4f1ee05d1"),
+                   ("cap 2 keep", "10c14ee3ed7bc2e6"), ("cap 2", "9188a5692e8bdfca"), ("cap off", "55c2a977ee4eb6a1"),
+                   ("guard 40", "69a0000f06aa2414"), ("guard off", "cc09486adcf814a4"), ("pause", "6cd99ebacaa64b22"),
+                   ("stop", "b43b7b65e33c909b"), ("resume", "9a190393e5638d6e"),
+                   ("rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build", "3cadeab77d92270a"),
+                   ("rules pick=shadow teststeponly=on", "b06d906e3780deb4"), ("rules teststeponly=on testskip=on", "375a6bf0a871ccd0"),
+                   ("rules teststep=solo", "375a6bf0a871ccd0"), ("rules teststeponly=off", "42771f5d6b731525"),
+                   ("CTLSYNC=1 hold 6", "913a669488005e0d"), ("order --was '[\"1\"]' 4", "8315ad50ff018ee9"), ("cap 0", "8315ad50ff018ee9"),
+                   ("hold 0", "8315ad50ff018ee9"), ("rules P4=on", "8315ad50ff018ee9"), ("order x", "8315ad50ff018ee9")]
+        # The refusals (exit 2).
         refused = {"cap 2 keep", "rules teststeponly=on testskip=on", "rules teststep=solo", "order --was '[\"1\"]' 4",
                    "cap 0", "hold 0", "rules P4=on", "order x"}
-        actions = ["hold 8 4 5", "release 5 3", "CONVEYOR_RELEASEBY=retry release 4", "CONVEYOR_UNLABELED=1 release 9",
-                   "now 7", "order 9 c20260101T000000-p-9 9", "order --was '[\"9\",\"c20260101T000000-p-9\"]' 4",
-                   "unpin 4 8", "cap 2 keep", "cap 2", "cap off", "guard 40", "guard off", "pause", "stop", "resume",
-                   "rules area:old=on area:new=off healsdays=7 cardusd=off pushbatchwhen=02:30 serena=review,build",
-                   "rules pick=shadow teststeponly=on", "rules teststeponly=on testskip=on", "rules teststep=solo",
-                   "rules teststeponly=off", "CTLSYNC=1 hold 6", "order --was '[\"1\"]' 4", "cap 0", "hold 0",
-                   "rules P4=on", "order x"]
-        got = self.verify(actions)
-        self.assertEqual([x[0] for x in got], actions, "the harness did not run each action")
-        for line, rc, complaint in got:
+        got = self.run_actions(actions)
+        self.assertEqual([x[0] for x in got], [x for x, _ in actions], "the harness did not run each action")
+        for (line, rc, h), (_, want) in zip(got, actions):
             with self.subTest(action=line):
-                self.assertEqual((rc, complaint), ("2" if line in refused else "0", ""))
+                self.assertEqual((rc, h), ("2" if line in refused else "0", want))
 
-    def test_numbers_jq_keeps_as_written_are_byte_for_byte_lib_control_sh(self):
+    def test_numbers_jq_keeps_as_written_are_byte_for_byte_the_jq(self):
         """Bug caught: pylib.control refused, or wrote back otherwise than jq, a record of numbers with a fraction
         (a guard of 50.0 that `control preset` saves), an exponent or -0, or held, ordered, released or counted
-        such a number otherwise than lib/control.sh's control() (5.0 and 5 are one issue; nowAsked 2.0 + 1 is 3)."""
+        such a number otherwise than lib/control.sh's control() did with its own jq (5.0 and 5 are one issue;
+        nowAsked 2.0 + 1 is 3). The values are its own, each the sha() of the action's exit, stdout, control.json
+        and the log of dropped holds."""
         self.put('{"guard": 50.0, "cap": 6.0, "held": [5.0, 3], "order": [5.0], "nowAsked": 2.0, "startSeen": [-0],'
                  ' "newer": {"n": [5e1, 100e-2, 0.1]}}')
-        actions = ["pause", "hold 5 4", "order --was '[\"5.0\"]' 5 9", "release 5", "now 7"]
-        self.assertEqual(self.verify(actions), [(x, "0", "") for x in actions])
-
-    def test_verify_dates_both_on_one_clock(self):
-        """Bug caught: with no CONVEYOR_NOW, verify let pylib.control and jq each read their own clock, so a release
-        made across a second boundary was reported as a difference (exit 1) after jq's write. Here Python's clock
-        reads another second (S/pyclock) whenever it is given none."""
-        self.put({"held": [5]})
-        with open(os.path.join(self.dir, "pyclock"), "w", encoding="utf-8") as f:
-            f.write("0")
-        self.assertEqual(self.verify(["CONVEYOR_NOW= release 5"]), [("CONVEYOR_NOW= release 5", "0", "")])
-
-    def test_verify_says_when_the_two_differ_and_ends_the_action(self):
-        """Bug caught: CONVEYOR_PY_VERIFY let a difference pass, or, once jq's release was written, skipped the
-        loop's wake. A guard of 50.0000000000000001, which control.sh reads and pylib.control refuses, differs in
-        exit: verify says so and exits 1, and the release still wakes the loop."""
-        self.put('{"guard": 50.0000000000000001, "held": [5]}')
-        (_, rc, complaint), = self.verify(["release 5"])
-        self.assertEqual(rc, "1")
-        self.assertIn("pylib.control's control release is not lib/control.sh's: exit 1, not 0", complaint)
-        self.assertNotIn(b'"held":[5]', self.file(), "jq's release was not written")
-        with open(os.path.join(self.dir, "woke"), encoding="utf-8") as f:
-            self.assertEqual(f.read(), "release\n", "the release that verify found different did not wake the loop")
-
-    def test_verify_compares_a_last_newline(self):
-        """Bug caught: verify compared what the two print with their last newlines cut (a command substitution),
-        so an extra newline from pylib.control (S/pynl) passed."""
-        self.put({"held": [5]})
-        open(os.path.join(self.dir, "pynl"), "w", encoding="utf-8").close()
-        (_, rc, complaint), = self.verify(["guard 40"])
-        self.assertEqual(rc, "1")
-        self.assertIn("pylib.control's control guard is not lib/control.sh's: it printed", complaint)
+        actions = [("pause", "93d5a3fe598a9b17"), ("hold 5 4", "8bcd4591ebd476fd"), ("order --was '[\"5.0\"]' 5 9", "2ba8607e32b7a10a"),
+                   ("release 5", "43d8785fae62d6fd"), ("now 7", "ddfd76555b953f15")]
+        self.assertEqual(self.run_actions(actions), [(x, "0", h) for x, h in actions])
+        self.assertIn(b'"cap":6.0,"guard":50.0,"held":[3,4],"order":[5,9],"now":[7]', self.file())
 
 
 if __name__ == "__main__":

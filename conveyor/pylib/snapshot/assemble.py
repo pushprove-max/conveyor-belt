@@ -15,6 +15,7 @@ It calls git and gh only where the shell does."""
 import contextlib
 import os
 import re
+import signal
 import sys
 import threading
 import time
@@ -73,8 +74,22 @@ def zone(tz):
             time.tzset()
 
 
-def run(folder, args, mine=lambda p: p):
-    """The record of the state folder, printed; the exit (see the usage)."""
+def stoppable(f):
+    """Run alone (main()): a stop (TERM or HUP, as `timeout` sends) ends the process with no finally run, so build()'s
+    link to the kept copy would stay in the state folder for good. The link goes first, then the process ends by that
+    signal, as the shell's trap removes its own (lib/snapshot.sh)."""
+    def stop(s, _frame):
+        with contextlib.suppress(OSError):
+            os.unlink(records.link(f))
+        signal.signal(s, signal.SIG_DFL)
+        os.kill(os.getpid(), s)
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, stop)
+
+
+def run(folder, args, mine=lambda p: p, alone=False):
+    """The record of the state folder, printed; the exit (see the usage). alone: run as its own process (main()), not
+    in the daemon's thread, so a stop removes the build's link (stoppable())."""
     try:
         o = parse(args)
     except Refused as e:
@@ -84,6 +99,8 @@ def run(folder, args, mine=lambda p: p):
         if o.get(k):
             mine(o[k])
     f = Facts(mine(folder), o)
+    if alone:
+        stoppable(f)
     with LOCK, zone(o.get("tz", "")):
         r = build(f, sys.stderr)
     if r is None:
@@ -96,7 +113,7 @@ def main(argv):
     if not argv or "=" in argv[0]:
         print(USAGE, file=sys.stderr)
         return 2
-    return run(argv[0], argv[1:])
+    return run(argv[0], argv[1:], alone=True)
 
 
 def build(f, err):

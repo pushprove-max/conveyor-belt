@@ -15,7 +15,12 @@
 # version of the text means the owner's line can be a fix of it, so the text gives no yes.
 # $fe (benefitfences()): each text that has an approval line, with its lines as benefitmarked() marks them (a line in a
 # code fence starts \001 or \002, so it is no approval line). Only an approval line with no mark gives a yes: an
-# owner's example of the line in a code fence (in a comment or the text) is no yes.
+# owner's example of the line in a code fence (in a comment or the text) is no yes. A text the fence reader refuses
+# (pylib/fences.py: a line that starts an HTML block or comment, inside which GitHub reads no fence, or a CR not in a
+# CRLF line end) has each line marked \001, so it gives no yes: a fence line hidden in `<!-- -->` would make a reader
+# read the real opener as a closer and an approval line in a fence as outside it. Likewise a claim in such a text
+# counts wherever it is (benefitmarked() gives that issue no benefitmarked, so it stays held). Each refusal names its
+# line on stderr.
 # ownadd($v; $who; $fe): an approval line outside a code fence that a version saved by the owner put in as a new line,
 # and that each later version kept outside a code fence. The owner's version only puts lines in (benefitadded): the
 # version before is its lines with some taken out, in order, and each line taken out is an approval line outside a
@@ -87,10 +92,12 @@ benefityes() { # <open issues json>
 }
 # The code fences in the text the benefit hold reads (benefitwait, which upread() in lib/pick.sh gives the issues this
 # way): each issue with a claim in its text (benefitclaims) gets benefitmarked, that text as unfenced()
-# (foreman/filing-cause.sh, the one reader of code fences) marks it: \001 before each line in a block, \002 before its
-# opening fence, so no line there starts `Benefit:` or `Guards:`. Each line end is first made a \n (GitHub saves \r\n,
-# and a closing fence with \r after it closes nothing), and a NUL in the text is taken out, as bash takes it out of the
-# text it reads (benefitlf). Only those issues run awk, one each; a jq or awk that fails fails the call.
+# (foreman/filing-cause.sh, which runs pylib/fences.py, the one reader of code fences) marks it: \001 before each line
+# in a block, \002 before its opening fence, so no line there starts `Benefit:` or `Guards:`. Each line end is first
+# made a \n (GitHub saves \r\n, and the reader refuses a CR), and a NUL in the text is taken out, as bash takes it out
+# of the text it reads (benefitlf). A text the reader refuses (HTML, a CR) gets no benefitmarked, so it stays held, and
+# its refusal, which names the line, goes to stderr. Only those issues run the reader, one each; a jq that fails, or a
+# reader that fails other than by a refusal, fails the call.
 . "${BASH_SOURCE[0]%/*}/../foreman/filing-cause.sh" || return 1
 benefitmarked() { # <open issues json>
   local ts m
@@ -99,23 +106,31 @@ benefitmarked() { # <open issues json>
   m=$(benefitunfenced <<<"$ts") || return 1
   jq -c --slurpfile m <(printf '%s\n' "$m") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {benefitmarked: .[1]} end)' <<<"$1"
 }
-# Each text of stdin, a JSON string a line (null stays null), as unfenced() marks it, a JSON string a line.
+# Each text of stdin, a JSON string a line (null stays null), as unfenced() marks it, a JSON string a line; null for a
+# text the fence reader refuses, whose refusal (`line <n>: ...`) goes to stderr.
 benefitunfenced() {
   local t
   while IFS= read -r t; do
-    [ "$t" = null ] || { t=$(jq -r . <<<"$t") && t=$(unfenced 0 "" "$t" 1) && t=$(printf '%s' "$t" | jq -Rs .); } || return 1
+    if [ "$t" != null ]; then
+      t=$(jq -r . <<<"$t") || return 1
+      if t=$(unfenced 0 "" "$t" 1); then t=$(printf '%s' "$t" | jq -Rs .) || return 1
+      elif [ $? = 2 ]; then printf '%s\n' "$t" >&2; t=null # the reader's hold line (HELD, pylib/fences.py)
+      else return 1; fi
+    fi
     printf '%s\n' "$t"
   done
 }
 # $fe of benefityes() from GitHub's answer (stdin): each text in it (an issue's text, a version of it or a comment) that
-# has an approval line, with its lines as benefitunfenced() marks them, as benefitmarked() does ({} when no text has
-# one). Only those texts run awk, one each; a jq or awk that fails fails it.
+# has an approval line, with its lines as benefitunfenced() marks them, as benefitmarked() does, or each marked \001
+# in a text the fence reader refuses (its refusal, which names the line, goes to stderr) ({} when no text has one).
+# Each such text runs the reader once; a jq that fails, or a reader that fails other than by a refusal, fails it.
 benefitfences() {
   local ts m
   ts=$(jq -c "$BENEFIT"' [.data.repository // {} | .[] | objects | .body, (.userContentEdits.nodes // [] | .[].diff),
     (.comments.nodes // [] | .[].body) | strings | select(benefitapproves)] | unique[]') || return 1
   [ -n "$ts" ] || { echo '{}'; return 0; }
   m=$(jq -c "$BENEFIT benefitlf" <<<"$ts") && m=$(benefitunfenced <<<"$m") || return 1
-  jq -cn "$BENEFIT"' [$t, $m] | transpose | map({key: .[0], value: [.[1] | splits("\n")]}) | from_entries' \
+  jq -cn "$BENEFIT"' [$t, $m] | transpose | map({key: .[0], value: (if .[1] == null then [.[0] | benefitlf | sub("\n+$"; "") | splits("\n") | "\u0001" + .]
+    else [.[1] | splits("\n")] end)}) | from_entries' \
     --slurpfile t <(printf '%s\n' "$ts") --slurpfile m <(printf '%s\n' "$m")
 }

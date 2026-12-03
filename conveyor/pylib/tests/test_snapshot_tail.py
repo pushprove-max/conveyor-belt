@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot adds to its record before it prints it (pylib/snapshot/snaptail.py, declined.py, heals.py), each
-against the shell's own program (lib/snapshot.sh, lib/control.sh) run on the same fixture: the Declined part,
-reviewerRates, the self-heals part, moved.json's sight, HISTORY's sum and the cuts of the lists; and the parts read
+against the values the bash snapshot gave on the same fixture: the Declined part, reviewerRates, the self-heals
+part, moved.json's sight, HISTORY's sum and the cuts of the lists; and the parts read
 from the pack, the since of each column's issue and the lanes' keys. Run by conveyor/unit/unit.sh when a module named
 below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_tail.py."""
 # unit: conveyor/pylib/snapshot/snaptail.py
@@ -11,11 +11,11 @@ import importlib
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -26,6 +26,7 @@ declined = importlib.import_module("pylib.snapshot.declined")
 heals = importlib.import_module("pylib.snapshot.heals")
 facts = importlib.import_module("pylib.snapshot.facts")
 snapfix = importlib.import_module("pylib.tests.snapfix")
+enc = importlib.import_module("pylib.snapshot.jqv").enc
 
 NOW = snapfix.NOW
 T = "2026-11-10T12:00:00Z"
@@ -52,27 +53,6 @@ class F:
     def text(self, k, d=""):
         v = self.pack_.get(k)
         return d if v is None else v if isinstance(v, str) else json.dumps(v)
-
-
-def shfn(name, file="lib/snapshot.sh"):
-    return snapfix.shfn(name, file)
-
-
-bash = snapfix.bash
-
-
-def grab(rx, src):
-    """The first group of the program the pattern finds in the engine's source; a test that cannot find it fails."""
-    m = re.search(rx, src)
-    if m is None:
-        raise AssertionError(f"no {rx} in the source")
-    return m[1]
-
-
-def jq(program, data, *args):
-    """snapfix.jq at the fixture's clock (CONVEYOR_NOW), as the snapshot's jq reads now."""
-    with mock.patch.dict(os.environ, {"CONVEYOR_NOW": str(NOW)}):
-        return snapfix.jq(program, data, *args)
 
 
 def read(path):
@@ -114,53 +94,88 @@ ARCH = [{"card": "c9", "step": "review", "time": "2026-10-01T00:00:00Z", "model"
 
 
 class Declined(unittest.TestCase):
-    def jq(self, dl, rec, old, arch):
-        """The Declined part's jq of lib/snapshot.sh on the files, with the shell's fallback."""
-        prog = grab(r"--slurpfile arch \"\$d/ajudged\" '([^']*)'", snapfix.source("lib/snapshot.sh"))
-        with tempfile.TemporaryDirectory() as d:
-            for n, xs in (("dl", dl), ("rec", lines(*rec)), ("old", lines(*old)), ("arch", lines(*arch))):
-                write(os.path.join(d, n), "".join(x + "\n" for x in xs))
-            r = subprocess.run(["jq", "-cs", "--slurpfile", "rec", f"{d}/rec", "--slurpfile", "old", f"{d}/old", "--slurpfile", "arch",
-                                f"{d}/arch", prog, f"{d}/dl"], env={**os.environ, "CONVEYOR_NOW": str(NOW)}, capture_output=True, text=True,
-                               check=False)
-        return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else {"shown": [], "rest": []}
-
-    def test_declined_as_the_shell(self):
-        """Bug caught: the Python snapshot has no Declined part, or reads it otherwise than the shell: a judge's line
-        must carry the round and numbered findings of the review it was declined in (the archive's reviews count, a
-        finding with no number gives null), a main-red card's line its name, and dismissed or old lines go to rest."""
+    def test_declined(self):
+        """Bug caught: the Python snapshot has no Declined part, or reads it otherwise: a judge's line must carry the
+        round and numbered findings of the review it was declined in (the archive's reviews count, a finding with no
+        number gives null), a main-red card's line its name, and dismissed or old lines go to rest. The value is the
+        one the bash snapshot's Declined jq (lib/snapshot.sh) gave."""
         got = declined.declined(F("/nonexistent"), DL, REC, OLD, ARCH)
-        self.assertEqual(got, self.jq(DL, REC, OLD, ARCH))
-        c1 = next(x for x in got["shown"] if x["card"] == "c1")
-        self.assertEqual((c1["round"], [x["n"] for x in c1["findings"]]), (1, [1, 2]))
-        self.assertEqual([x["card"] for x in got["rest"]], ["c1", "r1", "c2"])
+        judge = {"by": "judge"}
+        self.assertEqual(got, {
+            "shown": [{"card": "c9", "finding": "F9", **judge, "time": "2026-11-10T08:00:00Z", "round": 1, "findings": [{"n": 1, "finding": "F9"}]},
+                      {"card": "c2", "finding": "other", **judge, "time": "2026-11-10T07:00:00Z", "round": None, "findings": None},
+                      {"card": "c1", "finding": "F1  bad\nthing", **judge, "kind": "nit", "time": "2026-11-10T05:00:00Z",
+                       "was": [{"by": "judge", "kind": "harm", "time": "2026-11-10T01:00:00Z"}, 3], "round": 1,
+                       "findings": [{"n": 1, "finding": "F0"}, {"n": 2, "finding": "F1 bad thing"}]}],
+            "rest": [{"card": "c1", "finding": "F2 x", "by": "owner", "kind": "harm", "time": "2026-11-10T02:00:00Z", "dismissed": "2026-11-10T02:00:00Z"},
+                     {"card": "r1", "finding": "red", "by": "owner", "time": "2026-11-01T00:00:00Z", "name": "Main is red (abcdef012345)"},
+                     {"card": "c2", "finding": 7}]})
 
     def test_a_line_that_does_not_read(self):
         """Bug caught: a declined list with a line that is not JSON gives part of the list in place of none, as the
-        shell's jq stops on it."""
+        bash snapshot's jq stopped on it."""
         bad = [*DL[:2], "{bad"]
         self.assertEqual(declined.declined(F("/x"), bad, REC, OLD, ARCH), {"shown": [], "rest": []})
-        self.assertEqual(self.jq(bad, REC, OLD, ARCH), {"shown": [], "rest": []})
         self.assertEqual(declined.declined(F("/x"), [], [], [], []), {"shown": [], "rest": []})
 
-    def test_reviewer_rates_as_the_shell(self):
-        """Bug caught: reviewerRates is left out, or counted otherwise than reviewerrates(): a declined finding takes
-        the kind its declined line held at the review's time (its was, before a later ruling), self-heals findings
-        count as accepted or outside, reviews older than 30 days, with no model or whose judge ruled nothing are not
-        counted, and a declined list cut by a bad line is read up to it."""
+    def test_reviewer_rates(self):
+        """Bug caught: reviewerRates is left out, or counted otherwise: a declined finding takes the kind its declined
+        line held at the review's time (its was, before a later ruling), self-heals findings count as accepted or
+        outside, reviews older than 30 days, with no model or whose judge ruled nothing are not counted, and a
+        declined list cut by a bad line is read up to it. The values are the ones the bash reviewerrates()
+        (lib/snapshot.sh) gave."""
         dl = [*DL, "{bad", lines({"card": "c2", "finding": "other", "by": "judge", "kind": "late", "time": "2026-11-10T01:00:00Z"})[0]]
-        with tempfile.TemporaryDirectory() as d:
-            write(os.path.join(d, "dl"), "".join(x + "\n" for x in dl))
-            write(os.path.join(d, "rec"), "".join(x + "\n" for x in lines(*REC)))
-            write(os.path.join(d, "old"), "".join(x + "\n" for x in lines(*OLD)))
-            rc, out, err = bash(shfn("reviewerrates") + '\nreviewerrates "$0/dl" "$0/rec" "$0/old"', d,
-                                HEALSONE=snapfix.quoted("lib/paths.sh", "HEALSONE"))
-        self.assertEqual(rc, 0, err)
         got = declined.reviewerrates(F("/x"), dl, [*REC, *OLD])
-        self.assertEqual(got, json.loads(out))
-        self.assertEqual([(r["key"], r["byKind"]) for r in got], [("m1/high", {"harm": 1, "none": 1}), ("m2/", {})])
+        self.assertEqual(enc(got), '[{"key":"m1/high","model":"m1","effort":"high","reviews":2,"accepted":2,"declined":2,"outside":2,'
+                                   '"byKind":{"harm":1,"none":1},"findings":6,"declinedPct":33},{"key":"m2/","model":"m2","effort":null,'
+                                   '"reviews":1,"accepted":2,"declined":0,"outside":0,"byKind":{},"findings":2,"declinedPct":0}]')
         self.assertEqual(declined.reviewerrates(F("/x"), [], [{"step": "review", "model": "m", "time": T, "judge": "x"}]), [])
         self.assertIsNone(declined.reviewerrates(F("/x"), [], [{"step": "review", "model": "m", "time": T, "judge": {"accepted": [], "declined": ["s"]}}]))
+
+    def test_reviewer_rates_two_models(self):
+        """Bug caught: nothing added up the judge's rulings by reviewer, so no one could see which reviewer model's
+        findings the judge declines most. Two reviewer models: each gets its own reviews, findings, accepted, declined,
+        outside, declined share and declined kinds. The kind is the judge's ruling that the declined list's line for
+        the card and finding (matched with the finding's spaces made one) held at the review's time, else the judge
+        line's own, else "none"; a line of the list that the judge did not write gives no kind. Not counted: a review
+        older than 30 days, one whose judge failed, one with no model, and a line that is no review. Bug caught too:
+        the findings the judge sent to the self-heals list or the docs list (judge.selfheals) were dropped, so c2's two
+        (one accepted, one OUTSIDE) were in no count; and a ruling made after the review (c1's z, ruled again as claim
+        wrong at 12:00) replaced the kind the review was counted with (cannot happen, kept in was)."""
+        def rev(card, t, model, effort, judge):
+            return {"card": card, "issue": int(card[1:]), "step": "review", "time": f"2026-{t}Z", "model": model, "effort": effort, "judge": judge}
+        op, gx = "claude-opus-5-5", "gpt-5.5-codex"
+        recs = [{"card": "c1", "issue": 1, "step": "picked", "time": "2026-11-30T09:00:00Z", "model": op},
+                rev("c1", "11-30T10:00:00", op, "high", {"model": "gpt-5.5", "accepted": [{"n": 1, "finding": "[P1] a.sh:1 x"}],
+                    "declined": [{"n": 2, "finding": "[P2] a.sh:2 y", "reason": "claim wrong: no", "kind": "claim wrong"},
+                                 {"n": 3, "finding": "[P3]  a.sh:3   z", "reason": "rare case: rare", "kind": "rare case"}],
+                    "outside": [{"n": 4, "finding": "[P2] b.sh:1 old"}]}),
+                rev("c2", "11-29T10:00:00", op, "high", {"accepted": [{"n": 1, "finding": "[P1] c.sh:1 a"}, {"n": 2, "finding": "[P2] c.sh:2 b"}],
+                    "declined": [], "selfheals": [{"n": 3, "finding": "[P3] c.sh:3 h", "effect": "self-heals"},
+                                                  {"n": 4, "finding": "[P3] c.sh:4 d", "effect": "docs drift", "outside": True}]}),
+                rev("c3", "11-28T10:00:00", gx, "xhigh", {"accepted": [], "declined": [{"n": 1, "finding": "[P2] d.sh:1 w", "reason": "no reason kind"}],
+                                                          "outside": []}),
+                rev("c4", "10-01T10:00:00", op, "high", {"accepted": [{"n": 1, "finding": "[P1] e.sh:1 old"}], "declined": []}),
+                rev("c5", "11-30T11:00:00", gx, "xhigh", {"failed": "the judge call failed"}),
+                {k: v for k, v in rev("c6", "11-30T11:00:00", op, "", {"accepted": [{"n": 1, "finding": "[P1] f.sh:1 q"}], "declined": []}).items()
+                 if k not in ("model", "effort")}]
+        dl = lines({"id": "a", "time": "2026-11-30T09:59:59Z", "card": "c1", "issue": 1, "finding": "[P3] a.sh:3 z", "by": "judge",
+                    "why": "claim wrong: ruled again", "kind": "claim wrong", "repo": "r", "ruled": "2026-11-30T12:00:00Z",
+                    "was": [{"time": "2026-11-30T09:59:59Z", "by": "judge", "why": "cannot happen: guarded", "kind": "cannot happen"}]},
+                   {"id": "b", "time": "2026-11-28T10:00:01Z", "card": "c3", "issue": 3, "finding": "[P2] d.sh:1 w", "by": "code", "why": "fixed: x",
+                    "kind": "fixed", "repo": "r"})
+        dec1 = F("/x", clock=lambda: 1796083200)  # 2026-12-01T00:00:00Z
+        self.assertEqual(enc(declined.reviewerrates(dec1, dl, recs)),
+                         '[{"key":"claude-opus-5-5/high","model":"claude-opus-5-5","effort":"high","reviews":2,"accepted":4,"declined":2,"outside":2,'
+                         '"byKind":{"claim wrong":1,"cannot happen":1},"findings":8,"declinedPct":25},{"key":"gpt-5.5-codex/xhigh",'
+                         '"model":"gpt-5.5-codex","effort":"xhigh","reviews":1,"accepted":0,"declined":1,"outside":0,"byKind":{"none":1},'
+                         '"findings":1,"declinedPct":100}]')
+        # With no judged review the part is an empty list (none yet), never null (unknown); with no declined list the
+        # kinds are the judge's lines' own.
+        self.assertEqual(declined.reviewerrates(dec1, [], []), [])
+        one = [{"card": "c1", "step": "review", "time": "2026-11-30T10:00:00Z", "model": "m",
+                "judge": {"accepted": [], "declined": [{"finding": "f", "kind": "cannot happen"}]}}]
+        self.assertEqual([(r["key"], r["byKind"]) for r in declined.reviewerrates(dec1, [], one)], [("m/", {"cannot happen": 1})])
 
 
 SIGHT = {"1": {"col": "held", "other": False, "nodep": False, "alone": True, "by": {"labels": [], "fu": False, "p": "P2"}},
@@ -180,44 +195,40 @@ MOVED = {"2": {"col": "queue", "at": "2026-11-01T00:00:00Z", "seen": "2026-11-01
          "9": {"col": "held", "at": "2026-11-04T00:00:00Z", "left": "2026-11-07T00:00:00Z", "rules": {"P3": False}}}
 
 
-class Moved(unittest.TestCase):
-    def both(self, moved, control):
-        """(the shell's sight and moved.json, the port's) of the same state folder."""
-        out = []
-        for side in ("sh", "py"):
-            with tempfile.TemporaryDirectory() as st:
-                if moved is not None:
-                    write(os.path.join(st, "moved.json"), moved)
-                write(os.path.join(st, "control.json"), control)
-                if side == "sh":
-                    rc, o, _ = bash("\n".join([f"RULED='{snapfix.quoted('lib/control.sh', 'RULED')}'", shfn("movedwrite", "lib/control.sh"),
-                                                 shfn("movedsaw", "lib/control.sh"), 'movedsaw "$0" "$1"']),
-                                      json.dumps(SIGHT), T, MOVED=os.path.join(st, "moved.json"), STATE=os.path.join(st, "cards.jsonl"))
-                    sight = json.loads(o) if rc == 0 else None
-                else:
-                    sight = snaptail.moved(F(st), SIGHT, T)
-                out.append((sight, read(os.path.join(st, "moved.json"))))
-        return out
+def fresh(at=None):
+    """The sight of SIGHT at T as moved() gives it: each column's entry seen now, dated at (each key's, else now)."""
+    return {k: {"col": v["col"], "other": v["other"], "by": v["by"], "seen": T, "at": (at or {}).get(k, T)} for k, v in SIGHT.items()}
 
-    def test_sight_as_the_shell(self):
-        """Bug caught: the Python snapshot writes no moved.json, or dates the columns otherwise than movedsaw(): a
-        release a rule or something besides the owner's hold kept in Held keeps its time (dep: its dependencies do
-        not count), one released and seen in Queue came there when it left, an alone hold the record no longer has
-        leaves its entry as it was, a newer entry is kept and an old one of a closed issue dropped."""
-        (ssh, msh), (spy, mpy) = self.both(json.dumps(MOVED), json.dumps({"held": [1]}))
-        self.assertEqual((spy, json.loads(mpy)), (ssh, json.loads(msh)))
-        self.assertEqual(json.loads(mpy)["2"], MOVED["2"])
-        self.assertEqual([spy[k]["at"] for k in ("3", "4", "9")], ["2026-11-05T00:00:00Z", "2026-11-03T00:00:00Z", "2026-11-04T00:00:00Z"])
-        self.assertEqual(("7" in json.loads(mpy), "8" in json.loads(mpy)), (True, False))
+
+class Moved(unittest.TestCase):
+    def run_moved(self, moved, control):
+        """The sight and moved.json of a state folder holding moved.json (None: no file) and the control record."""
+        with tempfile.TemporaryDirectory() as st:
+            if moved is not None:
+                write(os.path.join(st, "moved.json"), moved)
+            write(os.path.join(st, "control.json"), control)
+            sight = snaptail.moved(F(st), SIGHT, T)
+            return sight, read(os.path.join(st, "moved.json"))
+
+    def test_sight(self):
+        """Bug caught: the Python snapshot writes no moved.json, or dates the columns otherwise: a release a rule or
+        something besides the owner's hold kept in Held keeps its time (dep: its dependencies do not count), one
+        released and seen in Queue came there when it left, an alone hold the record no longer has leaves its entry as
+        it was, a newer entry is kept and an old one of a closed issue dropped. The values are the ones the bash
+        movedsaw() (lib/control.sh) gave."""
+        sight, moved = self.run_moved(json.dumps(MOVED), json.dumps({"held": [1]}))
+        want = fresh({"3": "2026-11-05T00:00:00Z", "4": "2026-11-03T00:00:00Z", "5": "2026-11-03T00:00:00Z", "9": "2026-11-04T00:00:00Z"})
+        self.assertEqual(sight, want)
+        self.assertEqual(json.loads(moved), {**want, "2": MOVED["2"], "7": MOVED["7"]})
 
     def test_unreadable_files(self):
         """Bug caught: a moved.json or control record that does not read stops the sight, or an entry that is not an
         object is written over: none reads as {}, a control record that does not read keeps no hold out, and a
-        moved.json entry the shell's jq stops on leaves moved.json as it was and no since."""
-        for moved, control in ((None, ""), ("[1]", "{"), ('{"5": 3}', "{}")):
-            (ssh, msh), (spy, mpy) = self.both(moved, control)
-            self.assertEqual((spy, mpy and json.loads(mpy)), (ssh, msh and json.loads(msh)), (moved, control))
-        self.assertEqual((spy, json.loads(mpy)), (None, {"5": 3}))
+        moved.json entry that does not read leaves moved.json as it was and no since (as the bash movedsaw() did)."""
+        for moved, control in ((None, ""), ("[1]", "{")):
+            sight, kept = self.run_moved(moved, control)
+            self.assertEqual((sight, json.loads(kept)), (fresh(), fresh()), (moved, control))
+        self.assertEqual(self.run_moved('{"5": 3}', "{}"), (None, '{"5": 3}'))
 
 
 AREAMAP = {"paths": {"src/": "area:core", "README.md": "area:docs"}, "other": "area:misc"}
@@ -225,7 +236,7 @@ TESTMAP = {"sources": {"src/a.py": ["tests/test_a.py"]}, "shared": ["src/b.py"]}
 
 
 class Heals(unittest.TestCase):
-    def test_selfheals_as_the_shell(self):
+    def test_selfheals(self):
         """Bug caught: the Python snapshot has no selfheals, or points an entry elsewhere than healspos(): the first
         file:line of the finding wins, a path in a card's worktree reads as the repository's, a path out of it or
         with .. is none, a line is given only for a file the map names; batched entries are left out, the newest
@@ -257,23 +268,22 @@ class Heals(unittest.TestCase):
             write(os.path.join(st, "testactions", "cards.json"), '{"cards":[{"id":"t-1","card":"ct1"},{"id":"t-2"}]}')
             write(os.path.join(st, "healssort.jsonl"), 'x\n{"time":"t","ended":"e","items":[{"moved":null},{"effect":"x","done":true,"moved":1},{}],'
                   '"judge":{"failed":"why"}}\n')
-            env = {"SELFHEALS": f"{st}/selfheals.jsonl", "DOCSDRIFT": f"{st}/docsdrift.jsonl", "HEALSDROPPED": f"{st}/healsdropped.jsonl",
-                   "HEALSSORT": f"{st}/healssort.jsonl", "CARDS": cards, "TACARDS": f"{st}/testactions/cards.json",
-                   "HEALSENDEDJQ": snapfix.quoted("lib/healsharmbatch.sh", "HEALSENDEDJQ"), "AREAJQ": snapfix.quoted("lib/areas.sh", "AREAJQ"),
-                   "HEALSPOSJQ": snapfix.quoted("lib/healspos.sh", "HEALSPOSJQ"), "HEALOFJQ": snapfix.quoted("lib/heals.sh", "HEALOFJQ"), "M": json.dumps(AREAMAP), "TM": json.dumps(TESTMAP)}
-            rc, out, err = bash(f'areamap() {{ echo "$M"; }}; healsmap() {{ echo "$TM"; }}; recs() {{ cat "{st}/recs"; }}; endedrecs() {{ cat "{st}/ended"; }}\n'
-                                + shfn("healsended") + "\n" + shfn("healssnap") + "\nhealssnap", **env)
-            self.assertEqual(rc, 0, err)
             with mock.patch.object(heals, "areamap", lambda f: AREAMAP), mock.patch.object(heals, "healsmap", lambda f: TESTMAP):
                 got = heals.healssnap(F(st), recs, ended)
-        self.assertEqual(got, json.loads(out))
-        self.assertEqual([(e["file"], e["line"], e["tests"]) for e in got["entries"]][-3:],
-                         [("src/b.py", 9, []), ("src/c.py", None, []), ("src/a.py", 12, ["tests/test_a.py"])])
-        self.assertEqual([e["heal"] for e in got["entries"]][-3:], [None, "again", "docs"])
-        self.assertEqual([e["heal"] for e in got["docs"]["entries"]], ["wait", None])
-        self.assertEqual(got["sorted"], {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"})
-        self.assertEqual([[(x.get("dropped") or {}).get("ended") for x in got["dropped"]], got["entries"][0]["expired"]["ended"]],
-                         [[True, False, True, True, None, None, None], False])
+        # The value the bash healssnap() (lib/snapshot.sh) gave: the newest first, each with its file, line, tests and heal.
+        none = {"file": None, "line": None, "tests": [], "heal": None}
+        self.assertEqual(got, {
+            "entries": [{**es[7], "expired": {**es[7]["expired"], "ended": False}, **none}, {**es[6], **none}, {**es[5], **none},
+                        {**es[4], **none, "file": "hooks/x.ts"}, {**es[2], **none, "file": "src/b.py", "line": 9},
+                        {**es[1], "heal": "again", "file": "src/c.py", "line": None, "tests": []},
+                        {**es[0], "file": "src/a.py", "line": 12, "tests": ["tests/test_a.py"]}],
+            "areas": [{"area": None, "count": 4}, {"area": "area:core", "count": 2}, {"area": "area:docs", "count": 1}],
+            "docs": {"entries": [{"time": "b", "area": "d", "why": "fix the guide later", "heal": "wait"}, {"time": "a", "area": "d", "heal": None}],
+                     "areas": [{"area": "d", "count": 2}]},
+            "dropped": [{"dropped": {"time": "f", "why": "harm", "filed": 100203, "ended": True}}, {"dropped": {"time": "e", "why": "harm", "ended": False}},
+                        {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True}},
+                        {"dropped": {"time": "c", "why": "harm", "filed": 100201, "ended": True}}, {"dropped": {"time": "b"}}, {"dropped": {"time": "a"}}, {}],
+            "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}})
 
     def test_harm_ended_after_the_queue_trim(self):
         """Bug caught: a move up to harm of an entry with no GitHub issue whose card landed read as not ended once
@@ -292,14 +302,9 @@ class Heals(unittest.TestCase):
             ended = line("ct9b", "landed") + "\n"
             write(os.path.join(st, "recs"), "".join(x + "\n" for x in recs))
             write(os.path.join(st, "ended"), ended)
-            env = {"SELFHEALS": f"{st}/selfheals.jsonl", "HEALSDROPPED": f"{st}/healsdropped.jsonl", "TACARDS": f"{st}/testactions/cards.json",
-                   "HEALSENDEDJQ": snapfix.quoted("lib/healsharmbatch.sh", "HEALSENDEDJQ")}
-            rc, out, err = bash(f'recs() {{ cat "{st}/recs"; }}; endedrecs() {{ cat "{st}/ended"; }}\n' + shfn("healsended") + "\nhealsended", **env)
-            self.assertEqual(rc, 0, err)
             es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in ("t-1", "t-9", "t-8", "t-6")] + [{"expired": {"time": "a", "why": "harm", "filed": "t-7"}}]
             got = heals.healsended(F(st), es, recs, ended)
-        self.assertEqual(json.loads(out), {"t-1": True, "t-9": True}, "the shell's healsended()")
-        self.assertEqual(got, {"t-1": True, "t-9": True}, "the Python healsended()")
+        self.assertEqual(got, {"t-1": True, "t-9": True}, "the value the bash healsended() (lib/snapshot.sh) gave")
 
     def test_map_read(self):
         """Bug caught: the test map a batch reads is taken otherwise than mapread(): lines of areas give each source
@@ -326,7 +331,7 @@ class Heals(unittest.TestCase):
             self.assertIsNone(heals.healsmap(f))
 
 
-FULL = {"landed": [{"card": "a", "usd": 1.5, "estimate": True}, {"card": "b", "usd": 2}, {"card": "c", "usd": 0.25}],
+FULL: dict[str, Any] = {"landed": [{"card": "a", "usd": 1.5, "estimate": True}, {"card": "b", "usd": 2}, {"card": "c", "usd": 0.25}],
         "belt": [{"card": "c", "landed": True}, {"card": "d"}],
         "branches": [{"card": "b1", "issue": 7, "title": "t", "time": "2026-11-01T00:00:00Z"},
                      {"card": "b2", "issue": 8, "title": "u", "time": "2026-11-09T00:00:00Z"},
@@ -344,32 +349,34 @@ LK = [{"issue": 7, "title": "t"}, {"issue": 0, "title": "lane"}, {"issue": 9, "t
 
 
 class Cuts(unittest.TestCase):
-    def test_cuts_as_the_shell(self):
-        """Bug caught: the Python snapshot prints the lists whole, or cuts them otherwise than the shell: landed keeps
-        a card still on the belt, branches the newest row of each lane's change past the cut, pushedCards one in the
-        landing pull request; metrics.steps holds the last 25 hours' steps, landedUsd and landedEstimate their sums."""
-        prog = grab(r"--arg hs \"\$hs\" '([^']*)' \"\$d/full\"", snapfix.source("lib/snapshot.sh"))
+    def test_cuts(self):
+        """Bug caught: the Python snapshot prints the lists whole, or cuts them otherwise: landed keeps a card still on
+        the belt, branches the newest row of each lane's change past the cut, pushedCards one in the landing pull
+        request; metrics.steps holds the last 25 hours' steps, landedUsd and landedEstimate their sums. The values are
+        the ones the bash snapshot's cut (lib/snapshot.sh) gave."""
+        m = FULL["metrics"]
         for hs in ("123-4", ""):
-            want = jq(prog, FULL, "--argjson", "k", "1", "--argjson", "p", "1", "--argjson", "lk", json.dumps(LK), "--arg", "hs", hs)
             got = snaptail.cuts(F("/x"), json.loads(json.dumps(FULL)), hs or None, LK)
-            self.assertEqual(got, json.loads(want), hs)
-        self.assertEqual(([x["card"] for x in got["landed"]], [x["card"] for x in got["branches"]], [x["card"] for x in got["pushedCards"]]),
-                         (["a", "c"], ["b2", "b3", "b1"], ["p1", "p2"]))
-        self.assertEqual((got["landedUsd"], got["landedEstimate"], got["historySum"]), (3.75, 1, None))
+            self.assertEqual(got, {
+                "landed": [FULL["landed"][0], FULL["landed"][2]], "belt": FULL["belt"],
+                "branches": [FULL["branches"][i] for i in (1, 2, 0)], "pushedCards": FULL["pushedCards"][:2],
+                "metrics": {"cards": m["cards"][:1], "rates": m["rates"], "blockedSpend": m["blockedSpend"], "splitOutcome": m["splitOutcome"],
+                            "steps": [{"card": "a", "issue": 4, "steps": [{"step": "review", "time": "2026-11-10T06:00:00Z", "writes": 3}], "name": "n"}]},
+                "cost": {"cards": [1], "unpriced": [3]}, "declinedRest": [5], "historySum": hs or None, "landedUsd": 3.75, "landedEstimate": 1}, hs)
 
-    def test_history_as_the_shell(self):
-        """Bug caught: HISTORY is not written, or historySum is another sum than the shell's: it is the cksum of the
-        lists written less every waitMaxSec and runSec and the origins, so it moves with an entry and not with the
-        clock; a history that cannot be written gives none and says so."""
-        src = snapfix.source("lib/snapshot.sh")
-        pick = grab(r"hf=\$\(mktemp \"\$HISTORY\.XXXXXX\"\) && jq -c '([^']*)'", src)
-        less = grab(r"hs=\$\(jq -c '([^']*)' \"\$hf\"\)", src)
+    def test_history(self):
+        """Bug caught: HISTORY is not written, or historySum is another sum: it is the cksum of the lists written less
+        every waitMaxSec and runSec and the origins, so it moves with an entry and not with the clock; a history that
+        cannot be written gives none and says so. The file and the sum are the ones the bash snapshot (lib/snapshot.sh)
+        wrote and gave."""
+        m = FULL["metrics"]
         with tempfile.TemporaryDirectory() as st:
             hs = snaptail.history(F(st), FULL, io.StringIO())
-            want = jq(pick, FULL)
-            self.assertEqual(json.loads(read(os.path.join(st, "history.json"))), json.loads(want))
-            r = subprocess.run(["bash", "-c", 'jq -c "$0" | cksum | tr " " -', less], input=want, capture_output=True, text=True, check=True)
-            self.assertEqual(hs, r.stdout.strip())
+            self.assertEqual(json.loads(read(os.path.join(st, "history.json"))), {
+                "landed": FULL["landed"], "metrics": {"cards": m["cards"], "origins": {"h24": {"o": 1}, "d7": {"o": 2}},
+                                                      "blockedSpend": m["blockedSpend"], "splitOutcome": m["splitOutcome"]},
+                "cost": FULL["cost"], "declinedRest": FULL["declinedRest"], "pushedCards": FULL["pushedCards"]})
+            self.assertEqual(hs, "1789323418-696")
             moved = json.loads(json.dumps(FULL))
             moved["metrics"]["cards"][0]["metrics"]["waitMaxSec"] = 99
             self.assertEqual(snaptail.history(F(st), moved, io.StringIO()), hs)

@@ -43,9 +43,8 @@ t_modelsadd() {
   setup '[]'
   jq -cn '{at: (now | floor), clis: {codex: ["gpt-a", "gpt-b"]}, px: false}' > "$ST/clis.json"
   tune '.models.allowed.codex = ["gpt-a"]'
-  looks 'modelsettings null | jq -c ".reviewer | [.allowed.codex, [.choices[] | select(startswith(\"gpt-\"))], .model]"
-    for m in gpt-a gpt-b; do for s in reviewer judge; do printf "%s %s: [%s]\n" "$s" "$m" "$(cardok "$s" "$m" medium)"; done; done'
-  out=$(cat "$T/$CASE/out")
+  looks 'for m in gpt-a gpt-b; do for s in reviewer judge; do printf "%s %s: [%s]\n" "$s" "$m" "$(cardok "$s" "$m" medium)"; done; done'
+  out=$(mlreviewer '[.allowed.codex, [.choices[] | select(startswith("gpt-"))], .model]'; cat "$T/$CASE/out")
   [ "$out" = '[["gpt-a","gpt-b"],["gpt-a","gpt-b"],"gpt-a"]
 reviewer gpt-a: []
 judge gpt-a: []
@@ -121,9 +120,8 @@ t_pxmodelsadd() {
   local d=$T/$CASE/px out; mkdir -p "$d"
   pxstub
   pxmodels "http://127.0.0.1:$(cat "$d/port")"
-  looks 'hostclis fresh >/dev/null && modelsettings null | jq -c ".reviewer | [.clis.codex.models, .allowed.codex]"
-    printf "[%s]\n" "$(cardok reviewer gpt-d medium)"'
-  out=$(cat "$T/$CASE/out")
+  looks 'hostclis fresh >/dev/null && printf "[%s]\n" "$(cardok reviewer gpt-d medium)"'
+  out=$(mlreviewer '[.clis.codex.models, .allowed.codex]'; cat "$T/$CASE/out")
   [ "$out" = '[["gpt-b","gpt-d","gpt-a"],["gpt-a","gpt-b","gpt-d"]]
 []' ] || fail "the models the Codex proxy lists are not offered and taken beside the pack's and Codex's: $out"
   [ "$(cat "$d/asked")" = "/v1/models Bearer $PXKEY" ] || fail "the proxy's model list was not asked once with the route's key: $(cat "$d/asked" 2>&1)"
@@ -216,8 +214,8 @@ t_pxmodelssub() {
   local d=$T/$CASE/px out; mkdir -p "$d"
   pxstub
   pxmodels "http://127.0.0.1:$(cat "$d/port")" subscription
-  looks 'hostclis fresh >/dev/null && modelsettings null | jq -c ".reviewer | [.clis.codex.models, .allowed.codex]"'
-  out=$(cat "$T/$CASE/out")
+  looks 'hostclis fresh >/dev/null'
+  out=$(mlreviewer '[.clis.codex.models, .allowed.codex]')
   [ "$out" = '[["gpt-b"],["gpt-a","gpt-b"]]' ] && [ ! -e "$d/asked" ] \
     || fail "a proxy-only model is offered to a reviewer on the subscription: $out $(cat "$d/asked" 2>&1)"
 }
@@ -227,8 +225,8 @@ t_pxmodelssub() {
 t_pxmodelsdown() {
   local p; p=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') || fail "no free port"
   pxmodels "http://127.0.0.1:$p"
-  looks 'hostclis fresh >/dev/null && modelsettings null | jq -c ".reviewer | [.clis.codex.models, .allowed.codex]"'
-  out=$(cat "$T/$CASE/out")
+  looks 'hostclis fresh >/dev/null'
+  out=$(mlreviewer '[.clis.codex.models, .allowed.codex]')
   [ "$out" = '[["gpt-b"],["gpt-a","gpt-b"]]' ] || fail "with the proxy not answering, the menu is not the pack's and Codex's models: $out"
 }
 
@@ -248,6 +246,9 @@ looks() { # <commands>
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" && names && eval "$1" ) > "$T/$CASE/out" 2>&1 || fail "a look failed: $(cat "$T/$CASE/out")"
 }
+# The Reviewer's menu the Board reads (the snapshot's modelSettings.reviewer, from a whole snapshot), through the jq
+# <filter>, one line.
+mlreviewer() { loop snapshot --fresh 2>/dev/null | jq -c ".modelSettings.reviewer | $1"; } # <filter>
 # The models the last look found with no price, as a JSON list.
 missing() { jq -c .missing "$ST/noprice.json" 2>&1; }
 # Bug: the look piped the models into the price check (NOPRICE_CMD). A check that ended without reading them (the

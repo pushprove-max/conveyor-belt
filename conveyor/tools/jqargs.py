@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""jqargs.py <shell file>...: each jq call in the files whose program is one argument over LIMIT bytes, one line each,
-`<file>:<line>: the jq program here is <n> bytes as one argument, over <LIMIT>: give it to jq with -f <file>`; exit 1
+"""jqargs.py <shell file>...: each jq call in the files whose program is one argument over LIMIT bytes, one line for
+each line of the files (its largest), `<file>:<line>: the jq program here is <n> bytes as one argument, over <LIMIT>: give it to jq with -f <file>`; exit 1
 when there is one, 0 when there is none.
 
 Linux refuses one argument over 128 KiB (MAX_ARG_STRLEN, "Argument list too long"), and a jq program the engine builds
@@ -10,9 +10,17 @@ A program's size is the bytes of its text (quotes removed) and, for what it puts
 assignment of that name gives it (each append adds its value to that); an UPPERCASE name is the engine's, assigned in
 any of the files, any other name is its function's own. A command substitution that names a file under jq/
 (`$(<"$CODE/jq/x.jq")`) adds the size of that file, as a name set by `jqran <name> x.jq` (lib/paths.sh) does; any
-other command substitution, a positional parameter or a name nothing assigns (data from the caller or a command) adds 0. The program is the first argument that is not an option
-or an option's value; after an array expansion ("${a[@]}", "$@") among the options, each such argument can be; a call
-with -f or --from-file has none.
+other command substitution, a positional parameter outside a helper (below) or a name nothing assigns (data from the
+caller or a command) adds 0. The program is the first argument that is not an option or an option's value; after an
+array expansion ("${a[@]}", "$@") among the options, each such argument can be; a call with -f or --from-file has none.
+
+A helper is a function whose jq call (or call of another helper) takes the function's own arguments: "$@" ("${@:2}"),
+$N, ${!#}, or a name of the function's own that an assignment gives one of those (`local f=$2`). Each call of a
+helper is a jq call too, measured at the call's line, with the text the helper adds: "$@" is the call's arguments,
+after an array expansion (a shift before it is not followed, so each can be the program); $N is the largest of the
+call's arguments from the Nth on (${!#}, the last, from the 1st on). A name given more than one value takes a size no
+less than each: the largest text, and for its $N the least N. A helper's function is the last name() before its line,
+as for a name's scope.
 
 The shell is read by its quoting, command substitutions, parameter expansions, heredocs, [[ ]] and case patterns.
 A file this reader cannot follow (a quote, a $( or a ${ left open, a ) with nothing to close) is refused: exit 2 with
@@ -32,6 +40,9 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=")
 JQFILE = re.compile(r"jq/([A-Za-z0-9_.-]+\.jq)\b")
 VALUED = {"--arg": 3, "--argjson": 3, "--slurpfile": 3, "--rawfile": 3, "-L": 2, "--indent": 2}
+POS = re.compile(r"[1-9][0-9]*")
+SPLICE = [("arr", "")]  # "$@": a function's own arguments
+DEPTH = 8  # helpers of helpers followed, at most (a function that calls itself would go on)
 
 
 class Unread(Exception):
@@ -42,16 +53,27 @@ class Unread(Exception):
 
 
 class Word:
-    """A shell word: its parts, ("lit", text), ("var", name), ("arr", name) or ("sub", text), and its first line."""
+    """A shell word: its parts, ("lit", text), ("var", name), ("arr", name), ("sub", text) or ("any", words) (a
+    name that holds its function's arguments, Inline: the largest of those words), and its first line. read() sets where, (file, scope), and at, (file,
+    line): the place a program in it is reported."""
 
     def __init__(self, line):
         self.line = line
         self.segs = []
+        self.where = None
+        self.at = None
+        self.owns = None  # own()'s answer, once asked: a word's parts are not changed after that
+        self.size = None  # Sizes.word()'s, the same way
+        self.formula = None  # form()'s, the same way
 
     def lit(self):
         if all(s[0] == "lit" for s in self.segs):
             return "".join(s[1] for s in self.segs)
         return None
+
+
+UNKNOWN = Word(0)  # a helper's "$@" put before its call's arguments: an array expansion, the options it holds not known
+UNKNOWN.segs = [("arr", "$@")]
 
 
 class Cmd:
@@ -80,6 +102,7 @@ class Reader:
         self.heredocs = []
         self.cmds = []
         self.funcs = []  # the line of each name() in the file, in order: a lowercase name is its function's own
+        self.names = []  # the name of each, in the same order
 
     def scope(self, line):
         return bisect.bisect_right(self.funcs, line)
@@ -200,6 +223,7 @@ class Reader:
             self.skip_parens()
         elif self.ch(1) == ")":  # name(): its body is a command of its own
             self.funcs.append(self.line())
+            self.names.append(cmd.words[-1].lit() if cmd.words else None)
             self.i += 2
             cmd.words.clear()
         else:
@@ -324,12 +348,12 @@ class Reader:
             return ("var", m.group(0))
         if n is not None and n in "0123456789@*#?$!-":
             self.i += 2
-            return ("arr" if n in "@*" else "var", "")
+            return ("arr", "") if n in "@*" else ("var", n if n.isdigit() else "")
         self.i += 1
         return ("lit", "$")
 
     def brace(self):
-        """${...}: the name it expands, an array's ("arr"), or a number ("lit" 0: ${#x}, ${!x})."""
+        """${...}: the part it gives, expansion()."""
         at = self.i
         self.i += 2
         while True:
@@ -348,13 +372,7 @@ class Reader:
                 self.i += 1
                 if c == "}":  # a bare { nests nothing in bash; a ${ inside is read whole above
                     break
-        inner = self.t[at + 2:self.i - 1]
-        m = NAME.match(inner)
-        if m and inner[m.end():].startswith(("[@]", "[*]")):
-            return ("arr", m.group(0))
-        if inner in ("@", "*"):
-            return ("arr", "")
-        return ("var", m.group(0)) if m and not inner.startswith(("#", "!")) else ("lit", "0")
+        return expansion(self.t[at + 2:self.i - 1])
 
     def backtick(self, w):
         at = self.i
@@ -438,10 +456,27 @@ class Reader:
             self.i += 1
 
 
+def expansion(inner):
+    """The part a ${inner} gives: the name it expands ("var"; $N's number, 1 for ${!#}), an array's ("arr"; "" for
+    "$@", also "${@:2}"), or a number ("lit" 0: ${#x}, ${!x})."""
+    m = NAME.match(inner)
+    if m and inner[m.end():].startswith(("[@]", "[*]")):
+        return ("arr", m.group(0))
+    if inner in ("@", "*") or inner.startswith(("@:", "*:")):
+        return ("arr", "")
+    if inner == "!#":  # the last argument: in a helper, any of its call's arguments ($1 from the 1st on)
+        return ("var", "1")
+    n = POS.match(inner)
+    if n:
+        return ("var", n.group(0))
+    return ("var", m.group(0)) if m and not inner.startswith(("#", "!")) else ("lit", "0")
+
+
 def jq_programs(args):
     """The words of a jq call's args that can be its program: the first that is not an option or an option's value;
     none with -f. After an array expansion ("${a[@]}", "$@") the options it holds are not known, so each word after it
-    that is not an option or an option's value can be the program."""
+    that is not an option or an option's value can be the program. The array expansion is in the list too (it can hold
+    the program; its size is 0, but a helper's "$@" there takes its caller's program, Calls)."""
     i = 0
     unknown = False
     out = []
@@ -454,6 +489,7 @@ def jq_programs(args):
         elif a is not None and a.startswith("-") and a != "-":
             i += 1
         elif any(s[0] == "arr" for s in args[i].segs):
+            out.append(args[i])
             unknown = True
             i += 1
         else:
@@ -493,8 +529,9 @@ def jqran_assign(p, r, words, assigns):
         assigns.setdefault(key(words[1].lit(), where), []).append((False, [("sub", "jq/" + words[2].lit())], where))
 
 
-def read(p, assigns, calls):
-    """Reads file p: each assignment into assigns, each jq program word into calls."""
+def read(p, assigns, cmds):
+    """Reads file p: each assignment into assigns, each command into cmds as (its words, the name of its function or
+    None)."""
     r = Reader(Path(p).read_text(encoding="utf-8", errors="replace"))
     try:
         r.commands()
@@ -515,9 +552,164 @@ def read(p, assigns, calls):
                 where = (p, r.scope(w.line))
                 assigns.setdefault(key(a[0], where), []).append((a[1], a[2], where))
         jqran_assign(p, r, words, assigns)
+        for w in words:
+            w.where = (p, r.scope(w.line))
+            w.at = (p, w.line)
+        s = r.scope(words[0].line) if words else 0
+        cmds.append((words, r.names[s - 1] if s else None))
+
+
+def held(segs, where, at):
+    """A word of the parts segs, read in where (file, scope), reported at at."""
+    w = Word(at[1])
+    w.segs = list(segs)
+    w.where = where
+    w.at = at
+    return w
+
+
+class Inline:
+    """Each word with each name of its function's own whose value holds the function's arguments ($N, "$@") put in
+    as its values ("any" of the values each assignment gives, then each append's), so form() reaches a helper's
+    argument held in a name (`local f=$2; jq ... "...$f"`). Its size stays the name's: the largest value, plus each
+    append."""
+
+    def __init__(self, assigns):
+        self.assigns = assigns
+        self.memo = {}
+
+    def values(self, k):
+        if k not in self.memo:
+            self.memo[k] = []  # a name whose value holds itself adds nothing more
+            self.memo[k] = [(add, self.word(held(s, at, (at[0], 0)))) for add, s, at in self.assigns.get(k, [])]
+        return self.memo[k]
+
+    def word(self, w):
+        segs = []
+        for k, v in w.segs:
+            vals = self.values(key(v, w.where)) if k == "var" and NAME.fullmatch(v) and not SHARED.fullmatch(v) else []
+            if any(own(x) for _, x in vals):
+                segs.append(("any", tuple(x for add, x in vals if not add)))
+                segs += [("any", (x,)) for add, x in vals if add]
+            else:
+                segs.append((k, v))
+        return w if segs == w.segs else held(segs, w.where, w.at)
+
+
+def own(w):
+    """Whether word w holds its function's own arguments: "$@", or $N (also in a name that holds them, Inline)."""
+    if w.owns is None:
+        w.owns = w.segs == SPLICE or any(k == "var" and POS.fullmatch(v) or k == "any" and any(own(x) for x in v)
+                                         for k, v in w.segs)
+    return w.owns
+
+
+# A formula is a size in a function's own arguments: (fixed bytes, the N of each $N it holds, least first), each $N
+# the largest of the arguments from the Nth on.
+def fadd(a, b):
+    return (a[0] + b[0], tuple(sorted(a[1] + b[1])))
+
+
+def fmax(fs):
+    """A formula no less than each of fs: the largest fixed bytes, and at each place of the $N taken (least first) the
+    least N there (the arguments from an earlier N hold those of each later one)."""
+    fs = list(fs)
+    if not fs:
+        return (0, ())
+    w = max(len(f[1]) for f in fs)
+    return (max(f[0] for f in fs), tuple(min(f[1][k] for f in fs if len(f[1]) > k) for k in range(w)))
+
+
+def form(w, sizes):
+    """The formula of word w: each $N, "$@" in it (any of the arguments) and each name that holds them (Inline) by
+    its N, each other part measured (Sizes)."""
+    if w.formula is None:
+        f = (0, ())
+        for k, v in w.segs:
+            if k == "var" and POS.fullmatch(v):
+                t = (0, (int(v),))
+            elif k == "arr" and v == "":
+                t = (0, (1,))
+            elif k == "any":
+                t = fmax(form(x, sizes) for x in v)
+            else:
+                t = (sizes.of([(k, v)], w.where), ())
+            f = fadd(f, t)
+        w.formula = f
+    return w.formula
+
+
+def apply(f, args, sizes):
+    """Formula f of a helper, for a call with arguments args: its formula in the caller's own arguments. $N is the
+    largest of args from the Nth on (a shift before it is not followed)."""
+    out = (f[0], ())
+    for n in f[1]:
+        out = fadd(out, fmax(form(x, sizes) for x in args[n - 1:]))
+    return out
+
+
+def by_name(cmds):
+    """Each word of the commands with a text of its own (any word can be a call), by that text: [(the word, the
+    command's words, its index there, the command's function)]."""
+    out = {}
+    for words, fn in cmds:
         for j, w in enumerate(words):
-            if w.lit() == "jq":
-                calls += [(p, prog, (p, r.scope(prog.line))) for prog in jq_programs(words[j + 1:])]
+            t = w.lit()
+            if t:
+                out.setdefault(t, []).append((w, words, j, fn))
+    return out
+
+
+class Calls:
+    """Each jq program's size, with its place (out: [((file, line), bytes)]). Of each jq call, and of each call of a
+    helper (a function whose jq call can take its own arguments as the program: "$@", $N, or a name that holds them,
+    Inline), followed DEPTH helpers deep. A helper is kept as the formulas of its programs and whether its "$@" can
+    be one."""
+
+    def __init__(self, cmds, assigns, sizes):
+        self.sizes = sizes
+        self.out = []
+        self.forms = {}  # a helper's name: the formulas of its programs
+        self.new = ({}, set())  # the formulas, and the helpers whose "$@" can be a program, found in the last round
+        inline = Inline(assigns)
+        self.named = by_name([([inline.word(w) for w in words], fn) for words, fn in cmds])
+        for _, words, j, fn in self.named.get("jq", []):
+            self.take(jq_programs(words[j + 1:]), fn)
+        splice = set()
+        for _ in range(DEPTH):
+            fs, ss = self.new[0], self.new[1] - splice
+            if not fs and not ss:
+                break
+            splice |= ss
+            self.new = ({}, set())
+            for name in set(fs) | ss:
+                self.round(name, fs.get(name, ()), name in ss)
+
+    def round(self, name, fs, spliced):
+        """Each call of helper name, for its formulas fs and, when spliced, its "$@"."""
+        for w, words, j, fn in self.named.get(name, []):
+            for f in fs:
+                self.result(apply(f, words[j + 1:], self.sizes), fn, w.at)
+            if spliced:  # the call's arguments after an array expansion (a shift is not followed)
+                self.take(jq_programs([UNKNOWN, *words[j + 1:]]), fn)
+
+    def take(self, progs, fn):
+        """Programs progs of a jq call (or a helper's "$@") in function fn."""
+        for p in progs:
+            self.out.append((p.at, self.sizes.word(p)))  # its own size, each $N as 0
+            if fn and own(p) and p.segs == SPLICE:
+                self.new[1].add(fn)
+            elif fn and own(p):
+                self.result(form(p, self.sizes), fn, p.at)
+
+    def result(self, f, fn, at):
+        """Formula f of a program at place at in function fn: its size when it takes none of fn's arguments (or fn is
+        none), else one of fn's own formulas."""
+        if not fn or not f[1]:
+            self.out.append((at, f[0]))
+        elif f not in self.forms.setdefault(fn, set()):
+            self.forms[fn].add(f)
+            self.new[0].setdefault(fn, set()).add(f)
 
 
 class Sizes:
@@ -534,7 +726,15 @@ class Sizes:
                 total += self.var(key(v, where))
             elif kind == "sub":
                 total += sum((JQ_DIR / f).stat().st_size for f in set(JQFILE.findall(v)) if (JQ_DIR / f).is_file())
+            elif kind == "any":
+                total += max((self.word(w) for w in v), default=0)
         return total
+
+    def word(self, w):
+        """The size of word w, once: its parts are not changed after it is measured."""
+        if w.size is None:
+            w.size = self.of(w.segs, w.where)
+        return w.size
 
     def var(self, k):
         if k in self.memo:
@@ -548,16 +748,17 @@ class Sizes:
 
 def scan(paths):
     assigns = {}
-    calls = []
+    cmds = []
     for p in paths:
-        read(p, assigns, calls)
+        read(p, assigns, cmds)
     sizes = Sizes(assigns)
-    found = []
-    for p, prog, where in calls:
-        n = sizes.of(prog.segs, where)
+    order = {p: i for i, p in reversed(list(enumerate(paths)))}
+    found = {}  # a place met again (a helper's program at each call, a helper of more than one formula): its largest
+    for at, n in Calls(cmds, assigns, sizes).out:
         if n > LIMIT:
-            found.append(f"{p}:{prog.line}: the jq program here is {n} bytes as one argument, over {LIMIT}: give it to jq with -f <file>")
-    return found
+            found[at] = max(n, found.get(at, 0))
+    return [f"{p}:{line}: the jq program here is {n} bytes as one argument, over {LIMIT}: give it to jq with -f <file>"
+            for (p, line), n in sorted(found.items(), key=lambda x: (order[x[0][0]], x[0][1]))]
 
 
 def main(argv):

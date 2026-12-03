@@ -108,6 +108,137 @@ class LintPyTraps(unittest.TestCase):
         # A file named only like a test folder is read: conveyor/pylib/snapshot/tests.py is engine code.
         self.assertEqual(self.found("snapshot/tests.py", RAW), [(5, "raw-fsync")])
 
+    def test_realpath_containment_is_a_finding_in_the_lint_form(self):
+        # Bug: a path resolved with os.path.realpath, checked to be in a folder, then opened landed with no finding,
+        # though a symlink can change between the check and the open (.conveyor/rules/guards.md).
+        text = ("import os\n\n\ndef read(x, root):\n    p = os.path.realpath(x)\n    if p.startswith(root):\n"
+                "        return open(p).read()\n")
+        self.put("a.py", text)
+        rc, lines, _ = self.run_main("a.py")
+        self.assertEqual((rc, lines), (1, [f"a.py:6: realpath-contain: {lint.RWHY}"]), f"a.py: {text!r}")
+
+    def test_every_form_of_realpath_containment_is_a_finding(self):
+        # Bug: an alias of os or os.path, `from os.path import realpath`, a name taken from the resolved one, the
+        # resolved path as startswith's argument, os.path.commonpath, a relpath checked for `..`, a call inline, a
+        # top-level check or a lambda hid the check.
+        text = ("import os as o\nimport os.path as op\nfrom os import path as P\nfrom os.path import realpath as rp\n"
+                "\n\ndef f(x, r):\n    a = o.path.realpath(x)\n    b = a + '/'\n    b.startswith(r)\n"
+                "    r.startswith(op.realpath(x))\n    o.path.commonpath([P.realpath(x), r])\n"
+                "    c = rp(x)\n    n = o.path.relpath(c, r)\n    n.startswith('..')\n"
+                "    o.path.relpath(rp(x), r).startswith('..')\n\n\nrp(1).startswith('/')\n"
+                "g = lambda x: o.path.realpath(x).startswith('/')\n")
+        self.assertEqual(self.found("a.py", text), [(10, "realpath-contain"), (11, "realpath-contain"),
+                                                    (12, "realpath-contain"), (15, "realpath-contain"),
+                                                    (16, "realpath-contain"), (19, "realpath-contain"),
+                                                    (20, "realpath-contain")])
+
+    def test_relpath_compared_with_parent_is_a_finding(self):
+        # Bug: a relpath of a resolved path checked by comparing it, or its first part, with `..` or os.pardir (or
+        # `..` found in it) was no finding, though it is the same containment check as startswith; a relpath compared
+        # with anything else is no check.
+        text = ("import os\n\n\ndef f(x, r):\n    n = os.path.relpath(os.path.realpath(x), r)\n    a = n == '..'\n"
+                "    b = n.split(os.sep)[0] != os.pardir\n    c = '../' in n\n    d = n == 'a.py'\n    return a, b, c, d\n")
+        self.assertEqual(self.found("a.py", text), [(6, "realpath-contain"), (7, "realpath-contain"),
+                                                    (8, "realpath-contain")])
+
+    def test_relpath_checked_against_a_collection_of_parent_markers_is_a_finding(self):
+        # Bug: a relpath's first part checked with `in` or `not in` against a set, tuple or list that holds os.pardir
+        # or `..` was no finding, as only the outer operands were read; a collection with no parent marker is no check.
+        text = ("import os\n\n\ndef f(x, r):\n    p = os.path.realpath(x)\n"
+                "    if os.path.relpath(p, r).split(os.sep, 1)[0] not in {os.pardir}:\n        open(p)\n"
+                "    a = os.path.relpath(p, r).split(os.sep)[0] in ('..', '.')\n"
+                "    b = os.path.relpath(p, r) in ['a', 'b']\n    return a, b\n")
+        self.assertEqual(self.found("a.py", text), [(6, "realpath-contain"), (8, "realpath-contain")])
+
+    def test_file_exemption_does_not_hide_a_callers_value(self):
+        # Bug: a realpath of a path joined from __file__ and a caller's name was exempt as a __file__ use, though the
+        # caller picks the path that is checked and opened; a path from __file__ and os names alone stays exempt.
+        text = ("import os\nfrom os.path import join, dirname\n\n\ndef f(x, root):\n"
+                "    p = os.path.realpath(os.path.join(os.path.dirname(__file__), x))\n"
+                "    if p.startswith(root):\n        open(p)\n"
+                "    q = os.path.realpath(join(dirname(__file__), '..', 'a'))\n    q.startswith(root)\n"
+                "    os.path.realpath(__file__, strict=x.s).startswith(root)\n")
+        self.assertEqual(self.found("a.py", text), [(7, "realpath-contain"), (11, "realpath-contain")])
+
+    def test_file_exemption_does_not_hide_an_env_value_or_a_shadowed_os_name(self):
+        # Bug: a realpath of __file__ joined with an os.environ read was exempt, as only os and __file__ were named;
+        # and a parameter or assignment that shadows an os.path name made its call look like os.path's.
+        text = ("import os\nfrom os.path import join\n\n\ndef f(root):\n"
+                "    p = os.path.realpath(os.path.join(os.path.dirname(__file__), os.environ['INPUT_PATH']))\n"
+                "    p.startswith(root)\n\n\ndef g(root, join):\n"
+                "    os.path.realpath(join(__file__, 'a')).startswith(root)\n"
+                "    os.path.realpath(os.path.join(__file__, 'a')).startswith(root)\n")
+        self.assertEqual(self.found("a.py", text), [(7, "realpath-contain"), (11, "realpath-contain")])
+
+    def test_file_exemption_does_not_hide_a_parameter_named_file(self):
+        # Bug: a parameter named __file__ (or an assignment to it) was read as the module's own path and exempt,
+        # though the caller supplies the path that is checked and opened.
+        text = ("import os\n\n\ndef read(__file__, root):\n    p = os.path.realpath(__file__)\n"
+                "    if p.startswith(root):\n        return open(p).read()\n")
+        self.assertEqual(self.found("a.py", text), [(6, "realpath-contain")], f"a.py: {text!r}")
+        put = "import os\n__file__ = input()\nos.path.realpath(__file__).startswith('/')\n"
+        self.assertEqual(self.found("b.py", put), [(3, "realpath-contain")], f"b.py: {put!r}")
+
+    def test_file_exemption_does_not_hide_file_bound_by_an_os_import(self):
+        # Bug: `from os import curdir as __file__` made __file__ the working folder, which the caller picks, yet the
+        # check was exempt, as rebound() skips os and os.path imports.
+        for imp in ("from os import curdir as __file__", "from os.path import sep as __file__",
+                    "import os.path as __file__"):
+            text = (f"import os\n{imp}\n\n\ndef read(root):\n"
+                    "    p = os.path.realpath(os.path.join(__file__, 'report.json'))\n"
+                    "    if p.startswith(root):\n        return open(p).read()\n")
+            self.assertEqual(self.found("a.py", text), [(7, "realpath-contain")], f"a.py: {text!r}")
+
+    def test_one_name_imported_as_two_os_path_functions_may_be_either(self):
+        # Bug: `from os.path import realpath as resolve` at module scope and `dirname as resolve` in another function
+        # made every resolve() read as dirname, so a realpath containment check in read() was no finding; nor may
+        # such a name exempt a __file__ path.
+        text = ("from os.path import realpath as resolve\n\n\ndef read(x, root):\n    p = resolve(x)\n"
+                "    if p.startswith(root):\n        return open(p).read()\n\n\n"
+                "def other(y):\n    from os.path import dirname as resolve\n    return resolve(y)\n")
+        self.assertEqual(self.found("a.py", text), [(6, "realpath-contain")], f"a.py: {text!r}")
+        mixed = ("import os\nfrom os.path import dirname as d\n\n\ndef f(root):\n"
+                 "    os.path.realpath(d(__file__)).startswith(root)\n\n\n"
+                 "def g(x):\n    from os.path import expanduser as d\n    return d(x)\n")
+        self.assertEqual(self.found("b.py", mixed), [(6, "realpath-contain")], f"b.py: {mixed!r}")
+
+    def test_import_os_path_binds_os_for_both_rules(self):
+        # Bug: `import os.path` binds os, but os.fsync and os.path.realpath under it were no finding.
+        text = "import os.path\n\n\ndef f(x, fd):\n    os.fsync(fd)\n    return os.path.realpath(x).startswith('/')\n"
+        self.assertEqual(self.found("a.py", text), [(5, "raw-fsync"), (6, "realpath-contain")])
+
+    def test_realpath_not_used_as_a_containment_check_is_no_finding(self):
+        # Bug: a realpath of __file__, a realpath used as a key or compared whole, a relpath only printed, a resolved
+        # name checked in another function or before it was resolved, or a realpath not taken from os was a finding.
+        text = ("import os\nimport mylib\n\nHERE = os.path.dirname(os.path.realpath(__file__))\n"
+                "HERE.startswith('/')\nos.path.realpath(__file__).startswith('/')\n\n\n"
+                "def f(x, r, keys):\n    k = os.path.realpath(x)\n    keys[k] = 1\n    print(os.path.relpath(k, r))\n"
+                "    return k == r\n\n\ndef g(k, r):\n    mylib.realpath(k).startswith(r)\n    return k.startswith(r)\n"
+                "\n\ndef h(x):\n    x.startswith('file://')\n    x = os.path.realpath(x)\n    return x\n")
+        self.assertEqual(self.found("a.py", text), [])
+
+    def test_realpath_containment_opt_out_needs_its_why(self):
+        # Bug: a check kept on purpose with its why was a finding, a bare marker hid one, or a test file was read.
+        check = "import os\n\n\ndef f(x, r):\n    return os.path.realpath(x).startswith(r)\n"
+        why = check.replace("    return", "    # lint-traps: the name is only shown, never opened\n    return")
+        self.assertEqual(self.found("a.py", why), [])
+        bare = check.replace("    return", "    # lint-traps:\n    return")
+        self.assertEqual(self.found("b.py", bare), [(6, "realpath-contain")])
+        self.assertEqual(self.found("tests/c.py", check), [])
+
+    def test_opt_out_marker_inside_a_string_hides_no_finding(self):
+        # Bug: the opt-out was searched in raw lines, so a string that holds `# lint-traps: x` on the line above (or a
+        # line of a triple-quoted string) hid a realpath-contain or raw-fsync finding with no comment at all.
+        check = ("import os\n\n\ndef read(root, name):\n    p = os.path.realpath(os.path.join(root, name))\n"
+                 "    label = \"# lint-traps: status\"\n    if p.startswith(root):\n        return open(p).read()\n"
+                 "    return label\n")
+        self.assertEqual(self.found("a.py", check), [(7, "realpath-contain")])
+        raw = RAW.replace("    os.fsync", "    s = '''\n    # lint-traps: in a string'''\n    os.fsync")
+        self.assertEqual(self.found("b.py", raw), [(7, "raw-fsync")])
+        # A real comment after code on the line above still opts out.
+        kept = check.replace("\"# lint-traps: status\"", "\"x\"  # lint-traps: the name is only shown")
+        self.assertEqual(self.found("c.py", kept), [])
+
     def test_two_files_each_reported_and_an_empty_one_passes(self):
         # Bug: the second file's finding was lost, or an empty file failed.
         self.put("a.py", RAW)

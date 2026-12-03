@@ -415,3 +415,31 @@ t_swearmsavetwo() {
   [ "$o" = "conveyor: the arm's spec is not a JSON object; nothing saved" ] || fail "bench swe arms save Example '$s' did not say its spec is not a JSON object: $o"
   [ -z "$(ls "$B/arms" 2>/dev/null)" ] || fail "bench swe arms save Example '$s' wrote an arm: $(ls "$B/arms")"
 }
+
+# Bug: bench/swe.sh named the task list, and bench/swe_arms.sh a result key, a saved arm's ID and a project-rules
+# arm's inputs (the sha of the card rules and of each area rule file, swe_inputs), with GNU sha256sum, which macOS has
+# not: there each hash came out empty (tasks.<revision>..jsonl, arm-, "card": ""). A macOS run of the tests cannot
+# catch it, as its PATH has Homebrew's sha256sum. Here P_OS=Darwin, a sha256sum that fails and a shasum that takes
+# only `-a 256` stand in for macOS: each name and hash must be the one this host gives. The functions are called
+# directly on a scratch folder: the run's copy of the project (SWE_FZ) holds the pack and the two rule files.
+t_swemacsha() {
+  local mac=$T/$CASE/mac fz=$T/$CASE/fz o
+  mkdir -p "$mac" "$fz/main/.conveyor" "$fz/main/rules" && printf '#!/bin/sh\nexit 127\n' > "$mac/sha256sum" \
+    && printf '#!/bin/sh\n[ "$1 $2 $#" = "-a 256 2" ] || exit 2\nexec "%s"\n' "$(command -v sha256sum)" > "$mac/shasum" \
+    && chmod +x "$mac/sha256sum" "$mac/shasum" || fail "the stand-in macOS hash tools were not made"
+  echo 'Rule A.' > "$fz/main/.conveyor/card-rules.md" && echo 'Area A.' > "$fz/main/rules/a.md" \
+    && jq '.areas = {"x.py": "rules/a.md"}' "$SRC/lib/test-pack.json" > "$fz/main/.conveyor/project.json" || fail "the run's copy of the project was not made"
+  o=$(export HERE=$SRC RTAG=x ST=$T/$CASE/st MAIN=$fz/main; . "$SRC/lib/packread.sh" && . "$SRC/bench/swe.sh" && export SWE_DIR=$T/$CASE/swe SWE_FZ=$fz \
+      SWE_SET='{"dataset":"d","revision":"r","seed":"s","swebench":"v","cpus":1,"memory":"1g","taskTimeout":60}'
+    swe_armwhy() { :; } # the spec's check reads the project's models, which this case does not test: the arm passes it
+    swe_ctlin() { echo '{}'; } # the arm's control record reads the sandbox's seats, which hash nothing: any record does
+    names() { swe_list r s && swe_reskey '{"kind":"conveyor","name":"conveyor"}' c0 '' '{"a":1}' \
+      && swe_armsave Example '{"kind":"agent","recipe":"solo","cli":"claude","model":"m"}' \
+      && swe_inputs '{"kind":"conveyor","name":"conveyor","rules":"project"}' m | jq -c .rules; }
+    a=$(names) && b=$(P_OS=Darwin PATH=$mac:$PATH names) && printf '%s\n--\n%s\n' "$a" "$b" 2>&1) || fail "the names were not made: $o"
+  h() { sha256sum < "$1" | cut -d' ' -f1; }
+  local nl=$'\n' re="^$T/$CASE/swe/tasks\\.r\\.[0-9a-f]{12}\\.jsonl"$'\n''[0-9a-f]{12}-c0'$'\n''arm-[0-9a-f]{12}'$'\n'
+  re+='\{"areas":\[\{"file":"rules/a\.md","glob":"x\.py","sha":"'"$(h "$fz/main/rules/a.md")"'"\}\],"card":"'"$(h "$fz/main/.conveyor/card-rules.md")"'","mode":"project"\}$'
+  [ "${o%%"$nl--$nl"*}" = "${o#*"$nl--$nl"}" ] || fail "a name or rule hash differs with no sha256sum, as on macOS (this host's first, then the stand-in's): $o"
+  [[ ${o%%"$nl--$nl"*} =~ $re ]] || fail "the names on this host are not a task list, a result key, an arm ID and the rules' inputs with the sha256 of each rule file: $o"
+}

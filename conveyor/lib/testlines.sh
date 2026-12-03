@@ -106,12 +106,13 @@ cachetests() { # <changes>
 # whose test file ran no line of a source kept the row of that source's blob, and another card's edit of that line,
 # which its own test file ran, kept its pass.
 lineshit() { # <worktree> <rows> [<tree>]
-  local rows=$2 off=''
+  local rows=$2 off='' p
   if [ -n "${3:-}" ]; then
     off=$(linesoff "$1" "$2" "$3"); [ -z "$off" ] || { printf '%s\n' "$off"; rows=$(rowsless "$2" "$off"); }
   fi
   [ -n "$rows" ] || return 0
-  jq -Rrn --rawfile d <(cut -f2,3 <<<"$rows" | lineshunks "$1" "${3:-}") -f "$CODE/jq/ranlines.jq" <<<"$rows" 2>/dev/null || cut -f1 <<<"$rows"
+  # jq/ranlines.jq at the loop's commit (jqran(), lib/paths.sh), not the checkout's, which a landing moves on.
+  jqran p ranlines.jq && jq -Rrn --rawfile d <(cut -f2,3 <<<"$rows" | lineshunks "$1" "${3:-}") "$p" <<<"$rows" 2>/dev/null || cut -f1 <<<"$rows"
 }
 # Of <rows> ($TESTLINES's), the test files, one a line, whose row has no tree, or a tree other than <tree> that differs
 # from it in the test file or an input of the file's last pass in $TESTCACHE (or that cannot be read, or with no pass

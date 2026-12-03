@@ -68,7 +68,7 @@ test('Test map: the files not mapped are counted and listed, folded, with why', 
 test('Test map: Build the test map sends the build, shows a bar of the files done with Stop, then the result', async () => {
   const w = boot({ tab: 'tests' });
   deliver(w, withMap(MADE));
-  assert.match(part(w).textContent, /Runs the whole suite once with V8 coverage\. The last whole-suite run took 3:00: it takes about that long, or more\. Admins only\./);
+  assert.match(part(w).textContent, /Runs the whole suite once with V8 coverage\. The last whole-suite run took 3:00: it takes about that long, or more\./);
   w.reply = reply('conveyor: the test map is being built with V8 coverage');
   act(part(w), 'map-build').click();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'testmap', args: ['build'], repo: 'sample' }]);
@@ -152,4 +152,26 @@ test('Benchmarks: the Tests page has no "moved" line, no to-bench button and no 
   assert.equal(page.querySelector('[data-act="to-bench"]'), null, 'no Open Benchmarks button');
   assert.equal(page.querySelector('[data-act^="bench-"]'), null, 'no Benchmarks control is left on the Tests page');
   assert.ok(!page.textContent.includes('Benchmarks moved'), 'no "Benchmarks moved" text');
+});
+
+// Bug it guards (#2687): the notes beside Run scan, Plan suite speedup and Build the test map ended with "Admins only.",
+// which only repeated the server's own refusal on the page. Each note now ends at the sentence before it, the Test map
+// note in both its forms: with a last whole-suite run and with none recorded.
+test('Tests tab: the Commit patterns, suite plan and Test map notes end without "Admins only."', () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, withMap(MADE));
+  const notes = Array.from(tp(w).querySelectorAll('.board-from'), (n) => n.textContent);
+  for (const note of [
+    'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing.',
+    'A session on the Tests model reads the suite and plans settings and cards. It changes nothing.',
+    'Runs the whole suite once with V8 coverage. The last whole-suite run took 3:00: it takes about that long, or more.',
+  ]) assert.ok(notes.includes(note), `the note is drawn whole, with no sentence after it: ${note}\nnotes: ${JSON.stringify(notes)}`);
+  assert.ok(!tp(w).textContent.includes('Admins only'), 'no text of the Tests tab says "Admins only"');
+  // Before the first whole-suite run mapboard() sends suiteSec: null, and the Build note takes its other form: it too
+  // ends without "Admins only.".
+  next(w, withMap({ ...MADE, suiteSec: null }));
+  const before = Array.from(part(w).querySelectorAll('.board-from'), (n) => n.textContent);
+  const none = 'Runs the whole suite once with V8 coverage. No whole-suite run is recorded: it takes about as long as the whole suite, or more.';
+  assert.ok(before.includes(none), `the note with no whole-suite run recorded is drawn whole: ${none}\nnotes: ${JSON.stringify(before)}`);
+  assert.ok(!tp(w).textContent.includes('Admins only'), 'no text of the Tests tab says "Admins only" with no run recorded');
 });

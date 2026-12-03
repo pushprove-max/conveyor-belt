@@ -286,6 +286,20 @@ t_willcheckpatterns() {
     || fail "with no store, or a store of a dismissed and a landed pattern only ($stale), the section is not the one with no pattern: $(cat "$T/$CASE/none") @@ $(cat "$T/$CASE/stale")"
 }
 
+# Bug: a word with no dot or slash was never a name, so an issue that says `Update LICENSE` (a root file with no
+# extension that main tracks) got no line for an active pattern that targets LICENSE. Odd data: `Makefile`, tracked
+# only as sub/Makefile, is prose, not the end of that path, so p-make is not listed.
+t_willcheckpatroot() {
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$R/sub" && echo a > "$R/LICENSE" && echo a > "$R/sub/Makefile" && git -C "$R" add -f LICENSE sub/Makefile && git -C "$R" commit -qm files \
+    || fail "main's files could not be committed"
+  mkdir -p "$ST/testactions" && jq -cn --argjson p "[$(wcpat p-license proposed P2 LICENSE),$(wcpat p-make proposed P1 sub/Makefile)]" '{patterns: $p}' > "$ST/testactions/patterns.json" \
+    || fail "the patterns store could not be written"
+  ISSUE=$(wcissue $'Update LICENSE and the Makefile.\n\n## Done when\n- The year is right') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE"'
+  [ "$RC" = 0 ] && [ "$(grep '^- Pattern \[' "$T/$CASE/run.out")" = '- Pattern [p-license]: Rule of p-license: keep the lock.' ] \
+    || fail "the section of an issue that says 'Update LICENSE and the Makefile', with patterns on LICENSE and sub/Makefile, does not list p-license alone (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # A store that is there but does not read fails willcheck() (the build or fix blocks), with an error that names the
 # store and what is wrong. Bugs: a store that is not JSON, empty, two objects, a pattern with no id, a status the
 # engine does not give, or an active pattern with no target, gives a section that leaves its patterns out; an error

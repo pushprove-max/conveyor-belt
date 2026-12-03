@@ -28,15 +28,19 @@
 # issues count by their numbers only: the same-file check's `Depends on` line (overlap(), lib/pick.sh) changes a body
 # during the turn (its released sum moved with it: relkeep()), and the commit's check fails an issue whose body it was
 # given is not the plan's (planissue()), which may now wait on another. A pick of the now list (NOWONLY) or beyond the
-# cap (BEYOND) plans its own.
+# cap (BEYOND) plans its own. After a wake (PLANONLY, turnpicks(), lib/pick.sh) a pick commits on the turn's plan alone:
+# with none kept, or a commit that finds it stale, it picks nothing and plans nothing; only a pick of the now list
+# still plans its own.
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   [ -z "${LOCKHELD:-}" ] || { pickrun "$@"; return; }
   local d r rc t=2 k='' kept=''
   : >> "$STATE" || return 1 # the card records, made as the lock makes them (lockedfor): the plan's check() reads them first
   if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && [ -z "${NOWONLY:-}${BEYOND:-}" ] && k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${1:-}" "${2:-}" "${4:-}" "$k" | p_sha256) && [ -n "$k" ]; then
     d=$PICKTURN/plan; [ ! -e "$d/key" ] || [ "$(cat "$d/key" 2>/dev/null)" != "$k" ] || kept=1
+    [ -n "$kept" ] || [ -z "${PLANONLY:-}" ] || return 0
     [ -n "$kept" ] || { rm -rf "$d" && mkdir "$d" && ghplan "$d"; } || { rm -rf "$d"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
-  else k=''; d=$(mktemp -d) && ghplan "$d" || { rm -rf "${d:-}"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }; fi
+  else [ -z "${PLANONLY:-}" ] || [ -n "${NOWONLY:-}" ] || return 0
+    k=''; d=$(mktemp -d) && ghplan "$d" || { rm -rf "${d:-}"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }; fi
   while [ "$t" -gt 0 ]; do
     rm -rf "$d/missed" "$d/back" "$d/day" "$d/failed" || break
     if [ -n "$kept" ]; then kept='' r=plan # the turn's plan: this pick plans only when its commit finds it stale
@@ -49,6 +53,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
       r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=replay PICKPASS=commit PICKBACKF=$d/back DAYSPENT=$d/day lockedfor pick fresh pickrun "$@"); rc=$?
       [ ! -e "$d/missed" ] || { [ "$rc" = 0 ] && [ -n "$r" ] && [ "$r" != wait ]; } || { r=again rc=0; } # a read it lacked: what the commit chose without it is not the pick's
       [ ! -s "$d/back" ] || [ "$r" = stale ] || [ "$r" = again ] || lockedfor "the pick's give-backs" tcback "$(cat "$d/back")" > /dev/null || : # only after a commit that asked for a card with no GitHub issue (testpick())
+      if [ "$r" = again ] && [ -n "$k" ] && [ -n "${PLANONLY:-}" ]; then rm -f "$d/key"; return 0; fi # after a wake the turn's plan is not made again: stale, it ends the turn's picks
       [ "$r" != again ] || continue
     else rc=0; fi
     [ -n "$k" ] || rm -rf "$d"; [ -z "$r" ] || printf '%s\n' "$r"; return "$rc"
@@ -138,13 +143,15 @@ planfail() { # <the candidate: what changed>
   echo "conveyor: 3 of the pick's planned candidates were picked, held or shut since its plan; nothing is picked, and the pick plans again" >&2; return 2
 }
 # The commit's check of a candidate against <the control record> read under the lock: what changed since the plan, or
-# nothing. An issue (<issue>, 0 for a card) held; a rule, the dependency guard, a force or a start seen changed (the
-# queue's reading of each candidate, jq/upnext.jq and testpick(), rests on them); out of the release limit read under
-# the lock (RELONLY: rellimit(), lib/pick.sh), by the issue's number or the card's names (<names>, a json list).
+# nothing. An issue (<issue>, 0 for a card) held; a rule, the dependency guard or a force changed, or a start seen left
+# (the queue's reading of each candidate, jq/upnext.jq and testpick(), rests on them); out of the release limit read
+# under the lock (RELONLY: rellimit(), lib/pick.sh), by the issue's number or the card's names (<names>, a json list).
+# A start seen that only grew (a `control now` or a release since: issue 2689) changes no candidate of the plan: it
+# lets only its own issues out of a hold, and those the plan read as held are none of its candidates.
 planctl() { # <the control record> <issue, or 0> [<names>]
-  jq -r --slurpfile p "$GHPLAN/reads/pick.ctl" --argjson n "$2" --argjson e "${3:-[]}" --argjson rel "${RELONLY:-null}" 'def k: [.rules, .depGuard, .forced, .startSeen];
+  jq -r --slurpfile p "$GHPLAN/reads/pick.ctl" --argjson n "$2" --argjson e "${3:-[]}" --argjson rel "${RELONLY:-null}" 'def k: [.rules, .depGuard, .forced];
     . as $c | if $n != 0 and ($n | IN($c.held[]?)) then "held"
-    elif k != ($p[0] | k) then "a rule of the control record changed"
+    elif k != ($p[0] | k) or (($p[0].startSeen // []) - ($c.startSeen // [])) != [] then "a rule of the control record changed"
     elif $rel != null and (if $n != 0 then $n | IN($rel.issues[]?) else any($e[]; IN($rel.cards[]?)) end | not) then "out of the release limit"
     else empty end' <<<"$1"
 }

@@ -284,7 +284,10 @@ q '[.panels.health.data.records[] | .unchecked] == [2, null] and .panels.rules.d
 # the pin's answer or after it: this check fails then.
 pin=$(( $(jq -rn '"2026-11-05T00:00:02Z" | fromdate') - 1 ))  # the pin's answer, 12:00:01 by this machine's clock
 early() { jq -e --argjson pin "$pin" "($1 | fromdate) as \$r | \$r < \$pin and \$r >= \$pin - 59" <(json) >/dev/null; }
-q '[.panels.health.data.records[] | .snapshotAt] == ["2026-11-05T00:00:02Z", null]' "the kept snapshot's time reaches Health; a snapshot that does not say has none"
+q '.panels.health.data.records[1].snapshotAt == null' "a snapshot that does not say when it was made has no snapshotAt in Health"
+# Bug it catches too: Health dated the snapshot by the host's raw snapshotAt, so a host clock behind this one showed
+# Old before the next read was due. Health's snapshotAt is the record's readAt, by this machine's clock.
+early .panels.health.data.records[0].snapshotAt || fail "with the host 2 s ahead and its reply 2 s slow, Health's snapshotAt is not before the pin's answer at snapshotAt 2026-11-05T00:00:02Z less 1 s (nor within 60 s of it): $(json | jq -c '.panels.health.data.records[0].snapshotAt')"
 # Bug it catches: the stream's snapshotEvery (the seconds to its next read) did not reach Health, which then showed an
 # unchanged snapshot as Old a minute after each read; a snapshot with none gives null (Old after a minute).
 q '[.panels.health.data.records[] | .snapshotEvery] == [300, null]' "the stream's snapshotEvery reaches Health; a snapshot with none has null"
@@ -847,6 +850,39 @@ run
 [ "$(grep -c '^- ' "$SN")" = 1 ] && grep -q 'new-5: x filed as #12' "$SN" \
   || fail "with priceFiled naming both models, the unfiled note added here is not taken out, or the one filed here is: $(cat "$SN")"
 q '.panels.health.data.pluginBugs | map([.repo, (.notes | length)]) == [["sample", 1]]' "Plugin problems still shows a note filed on the host"
+# Bug (repeatnote(), conveyor/lib/repeats.sh): the host's repeated-block notes stayed in its own plugin-bugs.md, and the
+# Board here added only its notes for models with no built-in price, so Plugin problems could not show, file or
+# dismiss them. Each of two signatures is added once (a snapshot that gives one twice adds it once); a line of two
+# lines and a filed line are not added; one dismissed here does not come back from the host's snapshot.
+RN1='- 2026-12-02T09:00:00Z · card c20261202T090000-sample-3 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 4242) · evidence: repeats.json in the state folder'
+RN2='- 2026-12-02T09:00:00Z · card c20261202T090000-sample-4 · Repeated block: review N: cause (3 cards in 30 days): review 1: cause · evidence: repeats.json in the state folder'
+RS=$(jq -cn --arg a "$RN1" --arg b "$RN2" '{repeatNotes: [$a, $b, $a, "\($b)\n- x", ($b | sub("cause ·"; "c filed as #4 ·") | sub("review N: cause"; "review N: c"))]}')
+answer "$(snap "$RS")" "$P_URL" 1794000000 "$(snap)" "$C_URL" 0
+run
+[ "$(grep ' · Repeated block: ' "$SN")" = "$RN1"$'\n'"$RN2" ] || fail "the host's repeated-block notes ($RS) were not added here once each: $(cat "$SN")"
+q '.panels.health.data.pluginBugs[0].notes | map(.line | select(contains(" · Repeated block: "))) | length == 2' "Plugin problems does not show the host's two repeated-block notes"
+grep -vxF -- "$RN1" "$SN" > "$SN.new" && mv "$SN.new" "$SN"
+run
+[ "$(grep -c ' · Repeated block: ' "$SN")" = 1 ] && grep -qxF -- "$RN2" "$SN" || fail "a repeated-block note dismissed here came back from the host's snapshot ($RS): $(cat "$SN")"
+[ "$(sort "${SN%/*}/repeat-notes.txt" 2>&1)" = $'build: the process was gone (pid N)\nreview N: cause' ] || fail "repeat-notes.txt does not list each added signature once: $(cat "${SN%/*}/repeat-notes.txt" 2>&1)"
+# Bug (a project checked out only on the build machine): with no checkout here whose origin is widgetshop, its folder
+# was looked for under the host's main (/srv/cd), which is not on this machine, and the host's notes in its snapshot
+# were never added, so Plugin problems could not show, file or dismiss them. The Board's own folder keeps them.
+git -C "$T/widgetshop-here" remote remove origin
+WN=$OUT/foremen/widgetshop/plugin-bugs.md
+WS2=$(jq -cn --arg a "$RN1" --arg n "${PN//new-9/new-4}" '{repeatNotes: [$a], priceNotes: [$n]}')
+answer "$(snap)" "$P_URL" 1794000000 "$(snap "$WS2")" "$C_URL" 0
+run
+[ "$(grep '^- ' "$WN" 2>&1)" = "${PN//new-9/new-4}"$'\n'"$RN1" ] \
+  || fail "with ssh and no checkout of widgetshop here, its snapshot's notes ($WS2) are not in the Board's folder: $(cat "$WN" 2>&1)"
+q '.panels.health.data.pluginBugs | map(select(.repo == "widgetshop")) | map([.file, (.notes | map(.line))]) == [["'"$WN"'", ["'"${PN//new-9/new-4}"'", "'"$RN1"'"]]]' \
+  "with ssh and no checkout of widgetshop here, Plugin problems does not offer its host's notes from the Board's folder"
+q '.panels.machine.data.foremen | map(select(.projects == ["widgetshop"]) | .held) == [false]' "a project with no checkout here has a Foreman that holds the role"
+# Dismissed here (the server takes the line out), the note does not come back from the host's snapshot.
+grep -vxF -- "$RN1" "$WN" > "$WN.new" && mv "$WN.new" "$WN"
+run
+[ "$(grep -c '^- ' "$WN")" = 1 ] && ! grep -qF ' · Repeated block: ' "$WN" \
+  || fail "with no checkout of widgetshop here, a dismissed note came back from the host's snapshot ($WS2): $(cat "$WN")"
 # Bug (R10): with the Board's checkout and the build machine's at the same path, the record's main exists here too, and
 # the host's note was never added: the import ran only for a main not on this machine. ssh names the host.
 mkdir -p "$T/same/conveyor/state/foreman"
@@ -1130,6 +1166,13 @@ old=$(ago 600); echo 2 > "$T/ssh-ahead"
 answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap '{"snapshotAt": "'"$old"'"}')" "$C_URL" 0; run
 json | jq -e --arg s "$old" '[.panels.board.data.others[] | ($s | fromdate) - (.readAt | fromdate) | . >= 3 and . <= 60] == [true]' >/dev/null \
   || fail "with the host 2 s ahead and snapshotAt $old in the other record's snapshot, its readAt is not that time less the host's lead: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
+# Bug it catches: the host's clock runs 60 s behind, so a snapshot made now is stamped 60 s ago. Health dated by the
+# host's raw snapshotAt (or the earlier of it and readAt, which passes the 2 s ahead check above) showed it Old a
+# minute early. Health's snapshotAt is readAt: snapshotAt plus the host's lag, within a few seconds of the read.
+echo -60 > "$T/ssh-ahead"; b0=$(date +%s) lag=$(ago 60)
+answer "$(snap '{"snapshotAt": "'"$lag"'"}')" "$P_URL" 0 "$(snap)" "$C_URL" 0; run
+json | jq -e --argjson b "$b0" '(.panels.health.data.records[0].snapshotAt | fromdate) - $b | . >= -5 and . <= 60' >/dev/null \
+  || fail "with the host 60 s behind and snapshotAt $lag in the first record's snapshot, Health's snapshotAt is not when the read began ($b0): $(json | jq -c '.panels.health.data.records[0].snapshotAt')"
 rm -f "$T/ssh-ahead"
 answer 'not json' "$P_URL" 0 "$(snap)" "$C_URL" 0
 run

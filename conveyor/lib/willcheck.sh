@@ -68,10 +68,14 @@ reviewrule() { # <start>
 willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
   local x r k s own rules='{}' l now m names files t0 t1 t2 out pf pats
   x=$(jq -c --arg area "${AREA:-}" "$SPLITSIZE"' | .doneWhen' <<<"$2") || return 1
-  names=$(jq -c '[.title, .body | strings | scan("[A-Za-z0-9_./-]+") | sub("\\.+$"; "") | ltrimstr("./") | select(test("[./]"))] | unique' <<<"$2") || return 1
+  names=$(jq -c '[.title, .body | strings | scan("[A-Za-z0-9_./-]+") | sub("\\.+$"; "") | ltrimstr("./") | select(. != "")] | unique' <<<"$2") || return 1
   files=$(git -C "$MAIN" ls-files) || { echo "willcheck: the files main tracks could not be listed" >&2; return 1; }
+  # A word with no dot or slash is a name only when main tracks it whole, as a root file with no extension
+  # (`LICENSE`); it is never matched as the end of a path, as most such words are prose. Bug: such a file was
+  # dropped, so an issue that named it got no line for an active pattern that targets it.
   names=$(jq -cRn --argjson n "$names" '[inputs | select(. != "")] as $f | ($f | INDEX(.)) as $t
-    | [$n[] | ., (select($t[.] == null) | . as $x | [$f[] | select(endswith("/" + $x))] | select(length == 1) | .[0])] | unique' <<<"$files") || return 1
+    | [$n[] | if test("[./]") then ., (select($t[.] == null) | . as $x | [$f[] | select(endswith("/" + $x))] | select(length == 1) | .[0])
+        else select($t[.] != null) end] | unique' <<<"$files") || return 1
   own=$(printf '%s' "${3:-}" | jq -sc 'map(objects | .line | strings)') || return 1
   pf=${TESTACTS:-${STATE%/*}/testactions}/patterns.json; pats='[]'
   if [ -e "$pf" ]; then

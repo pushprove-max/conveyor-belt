@@ -81,6 +81,27 @@ t_fupdepslate() {
   [ ! -s "$T/$CASE/run.out" ] || fail "testpick given open issues $after took the review follow-up $FPID after its parent #7 gained \"Depends on: #8\", #8 open: $(cat "$T/$CASE/run.out")"
 }
 
+# D1. Bug it catches: a "Depends on: <card id>" line the owner added to the parent #7 after its review follow-up was
+# queued did not hold the follow-up while that card waited to land: testpick() read the parent's issue numbers and
+# other repositories' references only, so the follow-up started early; and neither snapshot build (pylib.snapshot,
+# and the bash one CONVEYOR_PY_VERIFY=1 checks it against) showed the wait. Once that card lands, the follow-up is picked.
+t_fupcarddep() {
+  fpsetup open 'Fix it.'
+  local b after out
+  fx_in 'tcadd "" "Blocker" "Body." ""'; b=$(cat "$T/$CASE/run.out")
+  after=$(jq -c --arg b "$b" 'map(if .number == 7 then .body += "\n\nDepends on: \($b)" else . end)' "$STUB/issues.json")
+  printf '%s\n' "$after" > "$STUB/issues.json"
+  fx_in "TCPROBE=id testpick '$after'"
+  grep -q "^c:$b " "$T/$CASE/run.out" && ! grep -q "^c:$FPID " "$T/$CASE/run.out" \
+    || fail "a look of testpick given open issues $after (#7: Depends on: $b, not landed) did not hold the follow-up $FPID while $b is ready: $(cat "$T/$CASE/run.out")"
+  out=$(CONVEYOR_PY_VERIFY=1 loop snapshot --fresh) || fail "no snapshot, or its two builds differ"
+  [ "$(jq -c --arg c "$FPID" '.queue.cards[] | select(.card == $c) | [.waitsFor, .fromParent]' <<<"$out")" = "[[\"$b\"],{\"parent\":7,\"waitsFor\":[\"$b\"]}]" ] \
+    || fail "the snapshot of the follow-up $FPID of #7 (Depends on: $b, not landed) does not wait on $b from #7: $(jq -c .queue.cards <<<"$out")"
+  jq -cn --arg c "$b" '{card: $c, issue: 0, step: "landed", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
+  fppick "$after"
+  [ "$(cat "$T/$CASE/run.out")" = "$FPID 0 false" ] || fail "testpick given open issues $after did not take the follow-up $FPID of #7 once $b landed: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the Foreman's `retry --fresh` of a blocked follow-up put it straight back on the belt although its
 # parent #7 had since gained "Depends on: #8, #9" (the owner's fix for the cause it blocked on), so it blocked again.
 # The card given back waits behind both issues and is picked as a new card once they close.

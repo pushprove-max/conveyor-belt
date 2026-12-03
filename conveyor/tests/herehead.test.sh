@@ -78,3 +78,33 @@ t_jqran() {
     y=$(jqran z p.jq && printf '%s' "$z") && printf '%s|%s|%s' "$RAN" "$y" "$(grep -c '^-C .* show ' "$log")" ) 2>&1)
   [ "$got" = "$Dc|p at B|0" ] || fail "samecode() moved RAN $B to the docs-only $Dc: got '$got' (RAN|p.jq read in a subshell|git shows), want '$Dc|p at B|0'"
 }
+# Bug (review of #2645): jqran() covered the $(<file) reads, while the jq programs a card of the loop runs by
+# `jq -f "$CODE/jq/<file>"` (lineshit(), linkslive(), mutsample(), cachemisses()) still read the checkout, so once a
+# landing moved it past RAN they ran the new file on the old shell's input. Here the real functions run in the engine
+# (fx_in) on a checkout whose HEAD moved past RAN: each file gives a marker of its commit, and each function's output
+# must carry its own file's marker at RAN (so a fallback or an empty output cannot pass), never the checkout's.
+t_jqranreads() {
+  local r=$T/$CASE/r w=$T/$CASE/w A f got
+  setup '[]'
+  mkdir -p "$r/conveyor/jq" "$w/.conveyor" && git init -q "$r" && r=$(cd "$r" && pwd -P) || fail "the case's checkout was not made"
+  ln -s "$SRC/lib" "$r/conveyor/lib" # code.awk, which lineshunks() reads from HERE
+  for f in ranlines linkslive mutants misses; do printf '{at: "%s.jq at RAN"}\n' "$f" > "$r/conveyor/jq/$f.jq"; done
+  git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.com commit -qm A && A=$(git -C "$r" rev-parse HEAD) || fail "commit A was not made"
+  for f in ranlines linkslive mutants misses; do printf '{at: "%s.jq of the checkout"}\n' "$f" > "$r/conveyor/jq/$f.jq"; done
+  git -C "$r" -c user.name=t -c user.email=t@example.com commit -qam B || fail "commit B was not made"
+  printf '{"a.sh": ["a.test.sh"]}\n' > "$w/.conveyor/test-links.json"; printf 'if [ 1 = 1 ]; then echo x; fi\n' > "$w/a.sh"
+  printf '{"env": {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}}\n' > "$T/$CASE/settings.json"
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"s1"}' '{"type":"assistant","message":{"id":"m1"}}' > "$w.out"
+  printf '%s\n' '{"type":"assistant","sessionId":"s1","message":{"id":"m1"}}' > "$T/$CASE/s1.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine's shell (fx_in)
+  fx_in "HERE=$r/conveyor CODE=$r/conveyor RAN=$A OWN='' CARD_SETTINGS=$T/$CASE/settings.json; JQRAN=()
+    d=\$(claudeprojdir '$w' '$T/$CASE/acct') && mkdir -p \"\$d\" && cp '$T/$CASE/s1.jsonl' \"\$d/\" || exit 8
+    lineshit '$w' \"\$(printf 'a.test.sh\ta.sh\t%040d\t1-1\t1-1' 0)\"; echo '|lineshit'
+    linkslive '$w'; echo '|linkslive'
+    mutsample '$w' 7 a.sh && printf '%s' \"\$MUT_LIST\"; echo '|mutsample'
+    cachemisses '{\"model\":\"m\"}' '$w.out' '$w' '$T/$CASE/acct' claude; echo '|cachemisses'"
+  got=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $got != *'of the checkout'* ]] \
+    && [[ $got == *'ranlines.jq at RAN'*'|lineshit'*'linkslive.jq at RAN'*'|linkslive'*'mutants.jq at RAN'*'|mutsample'*'misses.jq at RAN'*'|cachemisses'* ]] \
+    || fail "jq programs run on a checkout moved past RAN $A: want each function's output (before its |name) to carry its file's 'at RAN' marker and none 'of the checkout'; exit $RC, got: $got"
+}

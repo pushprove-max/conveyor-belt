@@ -412,23 +412,6 @@ testouts() {
     "${m[@]}" < /dev/null 2>/dev/null)
   echo "${o:-{\}}"
 }
-# The cards the loop leaves out of its count against the card cap: each card in its land step (<worktree>.nocap holds land, capmark(),
-# lib/run.sh) that does not wait (no <worktree>.idle), and each card of a batch that has landed (batchlanded()), as one object by card,
-# true each; {} for none. The Board shows them as offCap.
-offcaps() {
-  local f c s o=''
-  for f in "$CARDS"/*.nocap "$CARDS"/*.batch; do
-    c=${f##*/}; c=${c%.*}; [ -e "$f" ] || continue
-    if batchlanded "$c"; then o+=$c$'\n'
-    elif [ "$f" = "$CARDS/$c.nocap" ] && [ ! -e "$CARDS/$c.idle" ] && read -r s < "$f" && [ "$s" = land ]; then o+=$c$'\n'; fi
-  done
-  jq -Rsc 'split("\n") | map(select(. != "") | {(.): true}) | add // {}' <<<"$o"
-}
-aways() { # each card that gave way (giveway()): {to: the issue it gave way to, toCard: that card's id (null on a claim from before it was kept), fixing: for the fix of its failed tests}, as one object by card
-  local f c o=''
-  for f in "$CARDS"/*.claim; do c=${f##*/}; [ ! -e "$f" ] || o+=$(jq -c --arg c "${c%.claim}" 'select(.away == true and (.to | type) == "number") | {($c): {to, toCard: (.toCard | strings // null), fixing: (.fixing == true)}}' "$f" 2>/dev/null)$'\n'; done
-  if [ -n "$o" ]; then jq -cs 'add // {}' <<<"$o"; else echo '{}'; fi
-}
 # cycles: every set of open issues that depend on each other, lowest number first in each; those issues are
 # never picked, nor is any issue that waits on one of them. null when gh did not list the open issues.
 # before: the open issues waiting for the owner's yes before their build (SEE's before; none while the control

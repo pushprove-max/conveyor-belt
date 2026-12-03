@@ -69,9 +69,6 @@ t_host() {
   l=$(locale -a 2>/dev/null | grep -iE '^(de_DE|en_DK|fr_FR|nl_NL)\.utf-?8$' | head -1)
   [ -z "$l" ] || [ "$(LC_ALL=$l p p_mtimens "$T/f")" = 1700000000250000000 ] || fail "mtimens in $l: $(LC_ALL=$l p p_mtimens "$T/f")"
   [ "$(TZ=UTC p p_date 2026-11-10 +%s)" = 1794268800 ] || fail "date: $(TZ=UTC p p_date 2026-11-10 +%s)"
-  # The snapshot reads its three days, each with its midnight, from one p_dates: a line each, in order.
-  k=$(printf '%s\n' 2026-11-10 '2026-11-10 6 days ago' | TZ=UTC p p_dates '+%F %s' | paste -sd ' ' -)
-  [ "$k" = "2026-11-10 1794268800 2026-11-04 1793750400" ] || fail "dates: $k"
   p p_newer "$T/f" 60 && fail "a file changed long ago is new"
   touch "$T/f"; p p_newer "$T/f" 60 || fail "a file changed now is not new"
   sleep 30 & k=$!; s=$(p p_started $k) # sleep: a stand-in for a running process

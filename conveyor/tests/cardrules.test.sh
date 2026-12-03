@@ -153,27 +153,41 @@ t_teststeponlypack() {
   ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
 }
 
-# This repository's own areas map and its five area rule files (#2658, #2670), in a fixture project. Bug it catches: two
+# This repository's own areas map and its six area rule files (#2658, #2670), in a fixture project. Bug it catches: two
 # globs of the map name the same rule file, and an issue that names a path of each got that file twice; or an issue
 # that names no mapped path (docs/board.md) got an area rule file; or a rule file grew past 150 words.
 t_arearulesonce() {
-  local f n h two none
+  local f n h w x two none
   setup "[]"
   mkdir -p "$R/.conveyor/rules" && cp "$SRC"/../.conveyor/rules/*.md "$R/.conveyor/rules/" \
     && tune --slurpfile p "$SRC/../.conveyor/project.json" '.areas = $p[0].areas' \
     || fail "this repository's area rule files or its areas map could not be copied into the fixture"
+  mkdir -p "$R/hooks" || fail "the fixture's top hooks/ folder could not be made"
   fx_in 'cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/session.sh and conveyor/lib/review.sh break\"}" > "$T/$CASE/rules.two" \
     && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none" \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/healsrejudge.sh breaks\"}" > "$T/$CASE/rules.heals" \
+    && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/claim.sh breaks\"}" > "$T/$CASE/rules.claim" \
+    && ok=1 && for p in lib/pick.sh lib/lane.sh lib/card.sh lib/cardland.sh jq/upnext.jq; do
+      cardrules "{\"title\": \"t\", \"body\": \"conveyor/$p breaks\"}" > "$T/$CASE/rules.${p#*/}" || ok=
+    done && [ -n "$ok" ] \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/tests/cardrules.test.sh and .claude/scripts/__tests__/dashboard-view.health.test.mjs break\"}" > "$T/$CASE/rules.tests" \
     && ok=1 && for p in conveyor/tests/helpers/swebench.sh .claude/scripts/__tests__/dashboard_handlers.py \
       conveyor/pylib/tests/test_snapshot_more.py README.test.sh hooks/units.test.mjs hooks/units.test.tsx; do
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.glob.${p##*/}" || ok=
+    done && [ -n "$ok" ] && for p in conveyor/lib/benefit.sh conveyor/lib/donewhen.sh conveyor/lib/issueform.sh \
+      conveyor/pylib/snapshot/benefit.py conveyor/pylib/snapshot/benefitwait.py; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.guard.${p##*/}" || ok=
+    done && [ -n "$ok" ] && for p in .claude/dashboard/panels/board.js .claude/dashboard/parts/board-rows.js \
+      panels/board.js parts/board-rows.js; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.board.${p//\//_}" || ok=
+    done && [ -n "$ok" ] \
+    && cardrules "{\"title\": \"t\", \"body\": \"board.js and hooks/sources.ts break\"}" > "$T/$CASE/rules.notail" \
+    && for p in conveyor/foreman/stop.sh conveyor/foreman/watch-conveyor.sh conveyor/lib/machine.sh; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.foreman.${p##*/}" || ok=
     done && [ -n "$ok" ]'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
   two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
-  # Bug it catches (#2670): each of the two test files matches two test globs, and the issue got
-  # .conveyor/rules/test-hygiene.md twice, or not at all.
+  # Bug it catches (#2670): each of the two test files matches two test globs, and the issue got test-hygiene.md twice, or not at all.
   h=$(head -n 1 "$R/.conveyor/rules/test-hygiene.md")
   [ "$(grep -cxF -- "$h" "$T/$CASE/rules.tests")" = 1 ] \
     || fail "an issue naming conveyor/tests/cardrules.test.sh and .claude/scripts/__tests__/dashboard-view.health.test.mjs did not get .conveyor/rules/test-hygiene.md exactly once: $(cat "$T/$CASE/rules.tests")"
@@ -182,7 +196,7 @@ t_arearulesonce() {
     [ "$(grep -cxF -- "$h" "$f")" = 1 ] || fail "an issue naming the test file ${f##*/rules.glob.} did not get .conveyor/rules/test-hygiene.md exactly once: $(cat "$f")"
   done
   [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.glob.*' | wc -l)" = 6 ] || fail "the card rules were not made for all six test paths"
-  for f in board-state guards cli-adapters records-state test-hygiene; do
+  for f in board-state guards cli-adapters records-state test-hygiene foreman-process; do
     n=$(wc -w < "$R/.conveyor/rules/$f.md"); [ "$n" -le 150 ] || fail "the area rule file .conveyor/rules/$f.md has $n words, over 150"
     h=$(head -n 1 "$R/.conveyor/rules/$f.md")
     ! grep -qxF -- "$h" <<<"$none" || fail "an issue naming docs/board.md got the area rule file .conveyor/rules/$f.md: $none"
@@ -190,12 +204,57 @@ t_arearulesonce() {
   h=$(head -n 1 "$R/.conveyor/rules/cli-adapters.md")
   [ "$(grep -cxF -- "$h" <<<"$two")" = 1 ] \
     || fail "an issue naming conveyor/lib/session.sh and conveyor/lib/review.sh did not get .conveyor/rules/cli-adapters.md exactly once: $two"
-  # Bug it catches (#2669): the map lost conveyor/lib/healsrejudge.sh, so a card on it misses the (time, id) cursor rule.
+  # Bug it catches (#2669): the map lost conveyor/lib/healsrejudge.sh or conveyor/lib/claim.sh, so a card on it misses
+  # the records-state rules (the (time, id) cursor rule, the lock before the read). Each is mapped by its own line.
   h=$(head -n 1 "$R/.conveyor/rules/records-state.md")
-  [ "$(grep -cxF -- "$h" "$T/$CASE/rules.heals")" = 1 ] \
-    || fail "an issue naming conveyor/lib/healsrejudge.sh did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.heals")"
-  grep -qF '(time, id)' "$T/$CASE/rules.heals" \
-    || fail "an issue naming conveyor/lib/healsrejudge.sh did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.heals")"
+  # The same bug for the files that read the control record, the card records and the issues around the pick lock:
+  # pick.sh, lane.sh, card.sh, cardland.sh and upnext.jq.
+  for f in heals:lib/healsrejudge.sh claim:lib/claim.sh pick.sh:lib/pick.sh lane.sh:lib/lane.sh card.sh:lib/card.sh \
+    cardland.sh:lib/cardland.sh upnext.jq:jq/upnext.jq; do
+    [ "$(grep -cxF -- "$h" "$T/$CASE/rules.${f%%:*}")" = 1 ] \
+      || fail "an issue naming conveyor/${f#*:} did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.${f%%:*}")"
+    grep -qF '(time, id)' "$T/$CASE/rules.${f%%:*}" \
+      || fail "an issue naming conveyor/${f#*:} did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.${f%%:*}")"
+  done
+  # Bug it catches: the Markdown gate readers (the benefit hold, the approval line, the Done-when check) were not
+  # mapped to .conveyor/rules/guards.md, so a card on them missed the heading-outside-a-fence and allowlist rules. The
+  # two pylib files keep .conveyor/rules/records-state.md as well, from conveyor/pylib/*.
+  h=$(head -n 1 "$R/.conveyor/rules/guards.md")
+  for f in "$T/$CASE"/rules.guard.*; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && grep -qF 'outside a code fence and a quote' "$f" \
+      || fail "an issue naming ${f##*/rules.guard.} did not get .conveyor/rules/guards.md exactly once: $(cat "$f")"
+  done
+  h=$(head -n 1 "$R/.conveyor/rules/records-state.md")
+  for f in "$T/$CASE"/rules.guard.benefit.py "$T/$CASE"/rules.guard.benefitwait.py; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] || fail "an issue naming ${f##*/rules.guard.} lost .conveyor/rules/records-state.md: $(cat "$f")"
+  done
+  # Bug it catches: the Board panel (panels/board.js and parts/board-*.js) saves part of a setting and keeps drafts like
+  # the Rules panel, but got no .conveyor/rules/board-state.md: it was not mapped, or the issue named it without
+  # .claude/dashboard/ (panels/board.js, parts/board-rows.js) and the whole glob was matched to the path as written.
+  h=$(head -n 1 "$R/.conveyor/rules/board-state.md")
+  for f in "$T/$CASE"/rules.board.*; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && grep -qF 'never cuts an array' "$f" \
+      || fail "an issue naming ${f##*/rules.board.} (/ as _) did not get .conveyor/rules/board-state.md exactly once: $(cat "$f")"
+  done
+  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.board.*' | wc -l)" = 4 ] || fail "the card rules were not made for all four Board panel paths"
+  # Bug it catches: the tail match was too wide. A bare file name (board.js) got the Board rules, or a path whose first
+  # folder is at the top of the checkout (hooks/sources.ts, with hooks/ made above) got .claude/hooks/*'s guards.md.
+  for f in board-state guards; do
+    ! grep -qxF -- "$(head -n 1 "$R/.conveyor/rules/$f.md")" "$T/$CASE/rules.notail" \
+      || fail "an issue naming board.js and hooks/sources.ts got .conveyor/rules/$f.md: $(cat "$T/$CASE/rules.notail")"
+  done
+  # Bug it catches: the Foreman stop and watch paths and conveyor/lib/machine.sh were mapped to no area rule, so a card
+  # on them missed the pid-and-start-time check and the second-actor test rule. Each brief must hold the whole file, and
+  # the file must keep its three rules: a brief cut short, or a file that lost rule 2 or 3, fails here.
+  h=$(head -n 1 "$R/.conveyor/rules/foreman-process.md"); w=$(cat "$R/.conveyor/rules/foreman-process.md")
+  for x in 'pid and start time' 'comes from the code that starts those processes' 'with a second actor'; do
+    grep -qF -- "$x" <<<"$w" || fail ".conveyor/rules/foreman-process.md lost the rule with the words '$x': $w"
+  done
+  for f in "$T/$CASE"/rules.foreman.*; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && [[ $(cat "$f") == *"$w"* ]] \
+      || fail "an issue naming ${f##*/rules.foreman.} did not get the whole of .conveyor/rules/foreman-process.md exactly once: $(cat "$f")"
+  done
+  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.foreman.*' | wc -l)" = 3 ] || fail "the card rules were not made for all three Foreman paths"
 }
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,

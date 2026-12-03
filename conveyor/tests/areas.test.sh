@@ -182,7 +182,7 @@ t_areacardrootticks() { rootfirst '`README.md`'; }
 t_areacardrootplain() { rootfirst 'README.md'; }
 # Bug: the Board's batch sheet read each entry's file from its finding with no map, so a root file the map names
 # (README.md) cited with no line was no file, and the sheet offered 3 cards where `heals batch` files 2. The snapshot
-# now gives each open entry the file healsgroups() groups it by (healssnap(), lib/snapshot.sh).
+# now gives each open entry the file healsgroups() groups it by (healssnap(), pylib/snapshot/heals.py).
 t_areasnapfile() {
   amap; tune '.labels.areaPaths.paths["README.md"] = "area:docs"'
   local x id f n=0
@@ -192,9 +192,10 @@ t_areasnapfile() {
     jq -cn --arg id "h0000000000$id" --arg f "$f" --argjson n "$n" '{id: $id, time: "2026-11-2\($n)T00:00:00Z", card: "c5", issue: 5, repo: "r", area: null, finding: $f, why: "it heals", effect: "self-heals", from: "review"}
       + if $id | endswith("b1") then {batched: 77} else {} end' >> "$ST/selfheals.jsonl"
   done
-  fx_in '. "$SRC/lib/snapshot.sh" && healssnap'
+  loop snapshot --fresh > "$T/$CASE/snap" 2> "$T/$CASE/snap.err"; RC=$?
+  jq -c .selfheals "$T/$CASE/snap" > "$T/$CASE/run.out" 2>&1 || RC=1
   [ "$RC" = 0 ] && [ "$(jq -c '.entries | map([.id[-2:], .file])' "$T/$CASE/run.out")" = '[["n1",null],["a1",null],["c1","lib/a.sh"],["r2","README.md"],["r1","README.md"]]' ] \
-    || fail "healssnap of findings naming \`README.md\` (mapped), README.md:3, a path under the card worktrees, /etc/x.sh and none gave (exit $RC): $(cat "$T/$CASE/run.out")"
+    || fail "the snapshot's selfheals of findings naming \`README.md\` (mapped), README.md:3, a path under the card worktrees, /etc/x.sh and none gave (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 # Bug (review of #1693): a setting in backticks in the body (`labels.areaPaths`) was read as a root file, so the body
 # had a file of the map's other and cardarea() never read the title's README.md. A root name counts only when the map

@@ -13,10 +13,15 @@ count a line once: it is reached when any report hit it. A report matches the te
 not name (a test, a document) is not counted. Formats:
   lcov  LCOV tracefiles: SF (the source, absolute or from <worktree>) and DA (<line>,<hits>) records.
 """
+import io
 import json
 import os
 import re
 import sys
+
+# The engine's Python library (../pylib), as `python3 -I` puts no PYTHONPATH on the path: its no-follow reader.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pylib.nofollow import read
 
 
 def files(p, since):
@@ -52,6 +57,7 @@ def lcov(p, root):
             if line.startswith("SF:"):
                 s = line[3:]
                 a = os.path.realpath(s if os.path.isabs(s) else os.path.join(root, s))
+                # lint-traps: only maps a report's source to a name in root; main() reads f with read() of pylib/nofollow.py
                 f = os.path.relpath(a, root) if a.startswith(root + os.sep) else None
                 da = {}
             elif line.startswith("DA:"):
@@ -100,22 +106,26 @@ def main():
         return {"unknown": "the coverage report names no file of the tested tree"}
     patch = added(sys.stdin.read())
     out, count, checked = [], 0, 0
-    for f in sorted(patch):
-        if f not in seen:
-            continue
-        try:
-            with open(os.path.join(root, f), "rb") as fh:
-                size = sum(1 for _ in fh)
-        except OSError:
-            return {"unknown": f"the coverage report names {f}, which the tested patch does not have"}
-        if max(seen[f]) > size:
-            return {"unknown": f"the coverage report names line {max(seen[f])} of {f}, which has {size} lines in the tested patch"}
-        mine = patch[f] & seen[f]
-        miss = mine - hits.get(f, set())
-        checked += len(mine)
-        count += len(miss)
-        if miss:
-            out.append({"file": f, "lines": ranges(miss)})
+    top = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for f in sorted(patch):
+            if f not in seen:
+                continue
+            # A link (or a file below one) put in place after lcov()'s check is refused by the same open that reads.
+            text = read(top, os.fsencode(f))
+            if text is None:
+                return {"unknown": f"the coverage report names {f}, which the tested patch does not have"}
+            size = sum(1 for _ in io.BytesIO(text))
+            if max(seen[f]) > size:
+                return {"unknown": f"the coverage report names line {max(seen[f])} of {f}, which has {size} lines in the tested patch"}
+            mine = patch[f] & seen[f]
+            miss = mine - hits.get(f, set())
+            checked += len(mine)
+            count += len(miss)
+            if miss:
+                out.append({"file": f, "lines": ranges(miss)})
+    finally:
+        os.close(top)
     return {"uncovered": out, "count": count, "checked": checked}
 
 

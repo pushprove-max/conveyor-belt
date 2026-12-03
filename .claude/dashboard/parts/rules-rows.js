@@ -116,7 +116,7 @@
       // This CLI lists no models and the pack none for it: its model is typed in.
       model = h('input', 'field rules-field');
       model.type = 'text'; model.value = v.model; model.placeholder = `a ${cli} model`;
-      model.addEventListener('input', () => modelEdit(M, { model: model.value }, false));
+      model.addEventListener('input', () => { modelEdit(M, { model: model.value }, false); M.refill(model.value.trim()); });
       typedSave(M, model);
     } else {
       model = h('select', 'field board-select');
@@ -129,27 +129,27 @@
         else if (v.model) opt(model, v.model, `${v.model} (not listed)`, true);
       }
       model.disabled = !cli;
-      model.addEventListener('change', () => modelEdit(M, model.value === OTHER ? { other: true, model: typed ? v.model : '' } : { other: false, model: model.value }, true));
+      model.addEventListener('change', () => { const own = ownEfforts(M.s, cli, model.value); modelEdit(M, model.value === OTHER ? { other: true, model: typed ? v.model : '' } : { other: false, model: model.value, ...(own && !own.includes(v.effort) ? { effort: '' } : {}) }, true); });
       if (typed) {
         // Other…: a name the list does not have, typed in beside it.
         field = h('input', 'field rules-field');
         field.type = 'text'; field.value = v.model; field.placeholder = `a ${cli} model`;
         field.dataset.act = `${key}-model-other`; field.setAttribute('aria-label', `${name} model, not listed`);
-        field.addEventListener('input', () => modelEdit(M, { model: field.value, other: true }, false));
+        field.addEventListener('input', () => { modelEdit(M, { model: field.value, other: true }, false); M.refill(field.value.trim()); });
         typedSave(M, field);
       }
     }
     model.dataset.act = `${key}-model`; model.setAttribute('aria-label', `${name} model`);
     return { model, field };
   }
-  // The effort menu of M's role.
+  // The effort menu of M's role. ownEfforts: the efforts the Antigravity model m takes, from seat s's modelEfforts (modeleffs() of lib/paths.sh: agy refuses another), else null: its CLI's. A model picked that does not take the effort picked starts at the default effort. M.refill(m): the menu again for the model m typed in (Other…, no redraw while typed); an effort m does not take goes back to the default effort, so Save never sends it.
+  const ownEfforts = (s, cli, m) => (cli === 'antigravity' && s && s.modelEfforts && Array.isArray(s.modelEfforts[m]) ? s.modelEfforts[m] : null);
   function effortPick(M) {
-    const { name, key, s, v, cli, of } = M;
-    const effort = S.ctx.h('select', 'field board-select');
+    const { name, key, s, v, cli, of } = M, effort = S.ctx.h('select', 'field board-select');
     effort.dataset.act = `${key}-effort`; effort.setAttribute('aria-label', `${name} effort`);
-    opt(effort, '', `Default effort${s.effortFrom === 'seed' && s.effort ? ` (${s.effort})` : ''}`, v.effort === '');
-    list(of ? of.efforts : s.efforts).forEach((e) => opt(effort, e, e, e === v.effort));
-    effort.disabled = !cli;
+    const fill = (m, now) => { effort.replaceChildren(); opt(effort, '', `Default effort${s.effortFrom === 'seed' && s.effort ? ` (${s.effort})` : ''}`, now === ''); list(ownEfforts(s, cli, m) || (of ? of.efforts : s.efforts)).forEach((e) => opt(effort, e, e, e === now)); };
+    fill(v.model.trim(), v.effort); effort.disabled = !cli;
+    M.refill = (m) => { const own = ownEfforts(s, cli, m), drop = !!own && !own.includes(effort.value); if (drop && effort.value) modelEdit(M, { effort: '' }, false); fill(m, drop ? '' : effort.value); };
     effort.addEventListener('change', () => modelEdit(M, { effort: effort.value }, true));
     return effort;
   }
@@ -553,14 +553,13 @@
       lists === null || pickAt === 'off' || pickAt === null ? null : pickSeats(lists, ms, effs)));
   }
   const rangeText = (g) => (g.min && g.max ? `${g.min} to ${g.max}` : g.min ? `${g.min} or higher` : g.max ? `${g.max} or lower` : 'any effort');
-  // The models the pack allows seat k (ms: the snapshot's modelSettings), each once, {id, efforts}: the efforts of its
-  // own program (effs; an OpenCode builder takes none).
+  // The models the pack allows seat k (ms: the snapshot's modelSettings), each once, {id, efforts}: the efforts of its own program (effs; an OpenCode builder takes none), an Antigravity model's own when the seat names them (ownEfforts).
   function pickModels(k, ms, effs) {
     const allowed = ms[k] && ms[k].allowed && typeof ms[k].allowed === 'object' ? ms[k].allowed : {}, models = [];
     Object.keys(allowed).forEach((cli) => list(allowed[cli]).forEach((m) => {
       const id = cli === 'opencode' ? `opencode:${m}` : m;
       if (typeof m === 'string' && m && !models.some((x) => x.id === id)) {
-        models.push({ id, efforts: k === 'builder' && cli === 'opencode' ? [] : list(effs[cli]).filter((e) => typeof e === 'string' && e) });
+        models.push({ id, efforts: k === 'builder' && cli === 'opencode' ? [] : list(ownEfforts(ms[k], cli, m) || effs[cli]).filter((e) => typeof e === 'string' && e) });
       }
     }));
     return models;
@@ -645,7 +644,8 @@
       if (!efforts.length) { cell(); return; }
       const sel = h('select', 'field board-select');
       sel.dataset.act = `pick-${which}-${k}-${id}`; sel.setAttribute('aria-label', `${name}, ${id}: ${which === 'min' ? 'lowest' : 'highest'} effort`);
-      [''].concat(efforts).forEach((e) => { const o = h('option', null, e || 'Any'); o.value = e; o.selected = e === (g[which] || ''); sel.append(o); });
+      // A saved bound the model does not take (max for Neon) shows as itself, not as Any, as Save still sends it.
+      const gone = g[which] && !efforts.includes(g[which]) ? [g[which]] : []; [''].concat(efforts, gone).forEach((e) => { const o = h('option', null, gone.includes(e) ? `${e} (not taken)` : e || 'Any'); o.value = e; o.selected = e === (g[which] || ''); sel.append(o); });
       sel.addEventListener('change', () => { if (sel.value) g[which] = sel.value; else delete g[which]; keep(); });
       cell(sel);
     });

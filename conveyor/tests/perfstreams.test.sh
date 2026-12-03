@@ -101,6 +101,23 @@ t_perfslotonce() {
     || fail "perf_pipe of the test line that line cP 7 test ok '{\"sec\":60,\"wait\":10,\"slotWait\":10}' wrote (its waits [slot 10]): want slotLockWait 10 and tests 50, got $out"
 }
 
+# Bug: the records-lock wait before a mutation check (mutstep(), lib/mutate.sh: in the test line's sec, not in its
+# slotWait) counted as test time and as no wait in the Health panel. A one-second run that ended 3 s or more before a
+# one-second check, with no slot wait: the test line that line() then writes holds that wait as records, and perf_pipe
+# counts it in slotLockWait and takes it out of tests, which keeps the run's and the check's 2 s.
+t_perflockwait() {
+  setup '[]'
+  local out
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  perfin 'mkdir -p "$CARDS" || exit 9; e=$((EPOCHSECONDS - 3)); sec=1 TEST_STEPWAIT=0 TEST_STEPEND=$e TEST_STEPWAITAT=""
+    mutgate() { SECONDS=$((SECONDS + 1)); MUTOFF=""; return 0; }; mutstep "$CARDS/cP"
+    l=$(line cP 7 test ok "$(jq -cn --argjson s "$sec" "{sec: \$s, slotWait: 0}")") && printf "%s\n" "$l" && a=$(jq -rn "now - 3600 | floor | todate") && perf_pipe "$a" null null null <<<"$l"'
+  out=$(cat "$T/$CASE/run.out")
+  jq -se '[.[0].waits[]? | select(.name == "records") | .sec] as $g | ($g | length) == 1 and $g[0] >= 3 and .[0].sec == $g[0] + 2
+    and .[1].wallSec.tests == 2 and .[1].wallSec.slotLockWait == $g[0]' <<<"$out" > /dev/null \
+    || fail "mutstep after a one-second run that ended 3 s before a one-second check, then the test line and perf_pipe of it: want the line's waits to hold one records wait of 3 s or more, sec that wait + 2, tests 2 and slotLockWait that wait, got $out"
+}
+
 # Bug: a Codex retry was dated by the start of its session file, else, with that file removed (codexreview() removes a
 # passed review's), by the output's last write, so a range counted refusals from before it, and a review that began
 # before the range gave none of the retries it made in it. Codex gives a retry no time: it is dated by the time it cannot

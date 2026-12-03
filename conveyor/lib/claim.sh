@@ -175,13 +175,8 @@ claimpy() { # <command> [arg...]
 # the diff other than its `diff --git`, `index`, `---` and `+++` lines) counts as outside. In pylib/claim/settle.py.
 inconflicts() { claimpy inconflicts "$@"; } # <worktree> <tree> <files that conflict>
 
-# Test files at landing (settle()). A three-way merge of the card's change (<worktree>.patch) onto main, the worktree's
-# HEAD, that left a conflict in a test file the change names (one of <test files>: a test file by the pack's
-# tests.patterns, testpaths() in issues.sh, and with a name plain enough to write as a gitattributes pattern) is made again keeping both sides of those files' conflicts, main's then the card's (git's
-# union merge). It fits when that leaves no conflict, in a code file either, and a change that is not empty and
-# whose lines outside the test files the change names are the card's own (<id>: unionx() of the change as it was).
-# The worktree is left as the merge left it. In pylib/claim/settle.py, which settle()'s move (claimpy move) runs itself.
-unionfit() { claimpy unionfit "$@"; } # <worktree> <files that conflict, one a line> <test files, one a line> <id>
+# Test files at landing (settle()): the union merge of a test file that conflicts is unionfit() of
+# pylib/claim/settle.py, which settle()'s move (claimpy move) runs itself.
 # The fast resolver (the owner, 2026-11-18, #381): a three-way merge of the card's change (<worktree>.patch) onto main
 # that left conflicts is first given to one judge call (judgecall(), lib/review.sh: the judge seat, no tools), with the
 # judge on in the control record: only the conflicts (diff3 style, the base between the two sides) and a few lines

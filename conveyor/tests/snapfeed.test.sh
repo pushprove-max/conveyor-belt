@@ -33,7 +33,7 @@ t_snapfeedgone() {
 # feed and adds c9 to the records, an input change that makes the writer build again. A build that was still running when the feed was
 # removed can have read it after the removal (in use, watch.py can remove it before health reads ghreach), so it is not
 # put in place: the kept snapshot stays as it was before the removal, and the writer ends with no second build.
-# Run with both builds (snapboth and snaploop, helpers/snapboth.sh).
+# Run by snapboth and snaploop (helpers/snapboth.sh).
 t_snapfeedwriter() { snapboth snapfeedwritercase; }
 snapfeedwritercase() {
   local g=$T/$CASE/github
@@ -55,7 +55,7 @@ snapfeedwritercase() {
 # Bug (#2214 follow-up): watch.py removes its feed with shutil.rmtree, which removes the files first and the folder
 # last. A build that read the feed once ghreach was gone (ghReached false) still found the folder when it ended, and
 # the writer put that build in place. Here the held build's feed loses its files and keeps its folder, the point inside
-# that removal: the build is not put in place, and the kept snapshot stays as it was. Run with both builds (snapboth).
+# that removal: the build is not put in place, and the kept snapshot stays as it was (snapboth).
 t_snapfeedfiles() { snapboth snapfeedfilescase; }
 snapfeedfilescase() {
   local g=$T/$CASE/github

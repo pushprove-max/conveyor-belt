@@ -249,8 +249,6 @@ p_ctimens() { LC_ALL=C stat -c '%.9Z' -- "$@" 2>/dev/null | tr -d .; } # <file>.
 
 # <date> (as GNU date -d reads it: "6 days ago", "2026-11-10") in <format>.
 p_date() { date -d "$1" "$2"; } # <date> <+format>
-# Each <date> on stdin (one a line, as p_date's) in <format>, one a line, from one date program.
-p_dates() { date -f - "$1"; } # <+format>
 
 # The id of the `git diff -U0` text on stdin: a hash of it without its line-number headers (@@) and blob lines (index),
 # so the same change at other line numbers, or on another commit, has the same id, and a change of whitespace has

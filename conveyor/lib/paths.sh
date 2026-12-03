@@ -194,8 +194,9 @@ HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.healtry
 # The pass that closes the open self-heals entries main now fixes, after landings (healsfixed(), lib/healsrejudge.sh):
-# HEALSFIXEDMARK the time of the last landed card record it finished, then the ids of the entries it already asked of
-# the next one, one a line, when a pass could ask only part of them (healsfixedpick()); HEALSFIXEDTRY an empty file touched when
+# HEALSFIXEDMARK the time of the last landed card record it finished and each card of that second it finished (`<time> <card>...`; a
+# line of that second counts as done only when the mark names its card), then `<card> <id>`, one a line, for
+# each entry it already asked of a landed card it did not finish, when a pass could ask only part of them (healsfixedpick()); HEALSFIXEDTRY an empty file touched when
 # a pass failed (no pass within the hour after its time); HEALSFIXEDLOCK its lock, so one pass runs at a time.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfheals.fixedtry HEALSFIXEDLOCK=${STATE%/*}/selfheals.fixed.lock
@@ -218,7 +219,7 @@ HEALSSORT=${STATE%/*}/healssort.jsonl
 # is when that was known, other that the snapshot saw something besides your hold or a rule keep it in Held, by what a
 # rule of the control record reads of it (labels, fu: a follow-up, p: its priority), and left when `control release`
 # took it out of Held (a release of an issue something else holds, a rule as the record now stands among it, does not). No step records a move
-# between Held and Queue: a snapshot dates the moves it sees (movedsaw), and `control hold` and `release` their own
+# between Held and Queue: a snapshot dates the moves it sees (movedsaw(), pylib/snapshot/snaptail.py), and `control hold` and `release` their own
 # (movedhold). Each writes it under the lock.
 MOVED=${STATE%/*}/moved.json
 # The whole of the lists the snapshot cuts to their newest SNAPKEEP (lib/snapshot.sh), as the last snapshot left them:
@@ -379,13 +380,21 @@ EFFORTS='{"claude":["low","medium","high","xhigh","max"],"codex":["minimal","low
 # priced($pr), on a model name, is its row in the price table $pr ({<model>: {input, output}}, pickcall()'s): the
 # name's own, else its OpenCode name with no opencode: mark, else an agy slug's with no effort at its end
 # (gemini-4-neon-high is priced as gemini-4-neon, as known() of dashboard_limit_pricing.py prices it); null with none.
+# modeleffs($g; $e; $h), on a model name of the CLI $g, is the efforts that model takes, from EFFORTS ($e) and the
+# host's report $h (hostclis()): an Antigravity model's are those that `agy models` lists a slug for, its name with no
+# effort at its end then -<effort> (gemini-4-neon-high takes low and xhigh when gemini-4-neon-low and
+# gemini-4-neon-xhigh are listed), as agy refuses an effort its model has not; one with none listed, and a model of
+# another CLI, takes its CLI's EFFORTS.
 # shellcheck disable=SC2034 # read by lib/control.sh and lib/pick.sh, which conveyor.sh sources beside this file
 OKMODELS='def okmodels($s): def oc: startswith("opencode:"); . as $a | ($a.antigravity // [] | map(strings | select(test("^[A-Za-z0-9][A-Za-z0-9._:-]*$")))) as $agy | if $s == "builder" then {claude: ($a.claude // [] | map(strings)), opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/]+/.")))),
     codex: ($a["codex-builder"] // [] | map(strings)), antigravity: $agy}
   else {codex: ($a.codex // [] | map(strings | select(oc | not))), claude: ($a["claude-reviewer"] // [] | map(strings | select(oc | not))),
     opencode: ($a.opencode // [] | map(strings | select(test("^opencode:[^/[:space:]]+/[^[:space:]]+$")))), antigravity: $agy} end;
   def seed($s): {model: ([okmodels($s)[][]] | first), effort: "medium"};
-  def priced($pr): $pr[.] // $pr[sub("^opencode:"; "")] // $pr[sub("^(?<m>(gemini|claude)-.+)-(low|medium|high|xhigh|max)$"; "\(.m)")];'
+  def priced($pr): $pr[.] // $pr[sub("^opencode:"; "")] // $pr[sub("^(?<m>(gemini|claude)-.+)-(low|medium|high|xhigh|max)$"; "\(.m)")];
+  def modeleffs($g; $e; $h): if $g != "antigravity" then $e[$g]
+    else $e.antigravity as $all | sub("-(\($all | join("|")))$"; "") as $s | (($h | objects | .antigravity) // [] | arrays) as $l
+      | [$all[] | select(("\($s)-\(.)") as $x | $l | index([$x]) != null)] | if . == [] then $all else . end end;'
 # The models.allowed of a pack that sets none (modelsallowed()): Claude's are this list, as Claude Code reports no
 # list of the models an account can use; Codex's are the ones Codex reports (climodels()), none when it is not
 # installed, and these only when an installed Codex has reported none. A pack that sets a codex list with a model in it
@@ -470,9 +479,9 @@ OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | s
 # parent), so the snapshot names whose text it grew from (fromline) once the parent is closed too.
 FROMLINE='From: %s, who opened the issue this follows up.'
 # jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches,
-# and as the snapshot's reviewerrates() (lib/snapshot.sh) matches a review's finding to its declined line. Here, as
-# every command loads this file first, so the snapshot has it from any command.
-# shellcheck disable=SC2034 # read by lib/followups.sh, lib/declinedadd.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh, lib/donewhen.sh and lib/snapshot.sh
+# and as the snapshot's reviewerrates() (one() of pylib/snapshot/declined.py) matches a review's finding to its declined
+# line. Here, as every command loads this file first.
+# shellcheck disable=SC2034 # read by lib/followups.sh, lib/declinedadd.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh and lib/donewhen.sh
 HEALSONE='def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");'
 # That line for open issue <n> (its follow-up's or split part's), or nothing: fromof() of the issue in the open issues
 # the last pick asked GitHub for (ISSUES, asked(): the issue json a card holds has no author). Nothing for the owner's
@@ -496,8 +505,9 @@ sliceparent() { # <issue json>
 # edit after the owner's release that the owner did not make never reaches the part. With no released sum (a `control
 # hold` took the entry out), relbody() refuses it while the text of the yes is kept (RELBODIES), which the pick keeps
 # for an issue that was split (rehold(), lib/pick.sh): no author's edit after the hold reaches a retried part. With no
-# sum and no kept text (one never released, or one split before the pick kept it), it is read only when its author is
-# not outside (openedby(), OPENEDBY): an outside author's issue is never picked without a yes. Fails when it is no such
+# sum and no kept text (one never released, or one split before the pick kept it), it is read only when the owner
+# opened it (openedby(), OPENEDBY): a collaborator's issue in that state may have had a yes that an older hold and
+# cleanup took out, so its text now may hold edits the owner never approved. Fails when it is no such
 # issue, cannot be read or is refused, or who opened it cannot be read. A card
 # reads its slice's parent once (slicepre(), in cardopen(), lib/card.sh, which keeps SLICEP and SLICEJ local):
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
@@ -505,7 +515,7 @@ sliceget() { # <parent number>
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
   local v c a; wassplit "$1" && v=$(ghissue "$1" fresh 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
     && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
-      || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role != "outside"' <<<"$a" >/dev/null 2>&1; }; } \
+      || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
     && printf '%s\n' "$v"
 }
 # 0 when the records hold a split or grown line of #<n> that split it (its own card's change split for its size, too):

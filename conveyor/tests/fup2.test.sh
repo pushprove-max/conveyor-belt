@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the rule p2followups (queue, hold or batch: p2rule() and followups(), lib/followups.sh) for the
 # follow-ups of a review with no P0 or P1 finding, and the kind a P2 or P3 parked on the self-heals list in place of
-# a follow-up (P2BATCH, FULOW, FUCAP) takes.
+# a follow-up (P2BATCH, FULOW, FUCAP, PIPEHEAL) takes.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -64,4 +64,17 @@ t_fup2parkclean() {
   [ "$RC" = 0 ] && jq -e -s --arg p "$p" --arg c "$c" --arg d "$d" --arg e "$e" --arg l "$(sed -n 2p "$T/$CASE/run.out")" --arg k "$(sed -n 3p "$T/$CASE/run.out")" \
       'map([.finding, .why, .effect]) == [[$p, $l, "harm"], [$c, $l, "cleanup"], [$d, $k, "harm"], [$e, $k, "cleanup"]]' "$ST/selfheals.jsonl" > /dev/null \
     || fail "followups of c1-7 (depth 1, findings '$p' and '$c') and c2-7 (at the cap, findings '$d' and '$e') did not list each P2 as harm and each [cleanup] P3 as cleanup, with FULOW, then FUCAP (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# Bug it catches: a [cleanup] P3 that names a pipeline file (PIPEHEAL) went on the self-heals list as harm, so its
+# batch was built as a bug with no Cleanup: line. Odd data: a [P1][cleanup] and a P2 with no mark there stay harm.
+t_fup2pipeclean() {
+  local c='[P3][cleanup] a.txt:4 the comment is stale' p='[P1][cleanup] a.txt:1 the gate is open' q='[P2] a.txt:2 the word is wrong'
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Follow-up depth: 1"')]"; tune '.pipelineFiles = ["a.txt"]'
+  printf '%s\n' "$c" "$p" "$q" 'VERDICT: NO-GO' > "$STUB/r.review"
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" && printf "%s\n" "$PIPEHEAL"'
+  [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '[]' ] && [ ! -s "$STUB/filed" ] \
+    && jq -e -s --arg c "$c" --arg p "$p" --arg q "$q" --arg w "$(sed -n 2p "$T/$CASE/run.out")" \
+      'map([.finding, .why, .effect]) == [[$c, $w, "cleanup"], [$p, $w, "harm"], [$q, $w, "harm"]]' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "followups of c1-7 (depth 1, pipelineFiles [a.txt]) with the findings '$c', '$p' and '$q' did not list them with PIPEHEAL as cleanup, harm and harm (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }

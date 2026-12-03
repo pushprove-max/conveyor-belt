@@ -32,4 +32,16 @@ jq '.health.stuck = [{card: "c5", issue: 5, step: "build", since: "2026-12-01T03
 export CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in snapshot) cat $T/snap5 ;; health) echo '$N' >&2; cat $T/health5 ;; *) exit 3 ;; esac"
 OUT=$(CONVEYOR_MAIN=$M bash "$SRC/watch-conveyor.sh" --status 2>/dev/null) || fail "the status failed: $OUT"
 [ "$(grep -cxF "alpha: $N" <<<"$OUT")" = 1 ] || fail "the status of a snapshot with stuck card c5, whose health read gave the note '$N' on its stderr, does not show it once: $OUT"
+# The same health read says the note, then hangs past the status's stop, as `foreman.sh ask alpha foreman status` over
+# ssh is stopped at the ask's limit. Bug caught: the status printed the health read's notes only from its temporary
+# file once the read ended, so a status stopped mid-read lost a note said once. The status's output is a FIFO read line
+# by line until the note, while the health read still runs: a direct call of recheck() cannot show the status's order.
+. "$SRC/../lib/portable.sh" # p_execsid
+mkfifo "$T/out" && exec 4<> "$T/out" || fail "the status's output FIFO was not made"
+hung="case \$CONVEYOR_CMD in snapshot) cat $T/snap5 ;; health) echo '$N' >&2; exec sleep 60 ;; *) exit 3 ;; esac" # sleep: the slow health read the stop comes in
+CONVEYOR_FOREMAN_ASK=$hung CONVEYOR_MAIN=$M p_execsid bash "$SRC/watch-conveyor.sh" --status >&4 2>/dev/null & w=$!
+OUT='' got=''
+while IFS= read -r -t 30 -u 4 l; do OUT+=$l$'\n'; [ "$l" != "alpha: $N" ] || { got=1; break; }; done
+kill -TERM -- "-$w" 2>/dev/null; wait "$w" 2>/dev/null; exec 4<&-
+[ -n "$got" ] || fail "a status whose health read said the note '$N' and then hung did not print it before its stop; output: $OUT"
 echo "ok [status-note]"

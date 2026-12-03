@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The dependency reads of the cards with no GitHub issue that wait to be picked, made in Python
-(pylib/snapshot/queued.py), against the shell's (queuedparents() and queuedfar(), lib/snapshot.sh, with parentlines()
-and parentbodies(), lib/partwait.sh, and farstates(), lib/issues.sh) on the same state folder with no GitHub folder:
-cf and cp, which tcqueue reads into the snapshot's queue.cards, the same JSON text key for key. gh is a stub on PATH
-for both. Run by conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
+(pylib/snapshot/queued.py), against the values the bash snapshot gave (queuedparents() and queuedfar(),
+lib/snapshot.sh, with parentlines() and parentbodies(), lib/partwait.sh, and farstates(), lib/issues.sh) on the same
+state folder with no GitHub folder: cf and cp, which the snapshot reads into its queue.cards, the same JSON text key
+for key. gh is a stub on PATH. Run by conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_queued.py."""
 # unit: conveyor/pylib/snapshot/queued.py
 # unit: conveyor/pylib/snapshot/assemble.py
@@ -12,7 +12,6 @@ import importlib
 import io
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -97,31 +96,15 @@ def fixture(d):
     return main, st
 
 
-# The shell's reads with no GitHub folder: the block of snapshot() that makes cardfar and cardparents, cut from
-# lib/snapshot.sh ($5), run on each record of the cards given ($6...; "-" for none), {cf, cp} a line as the record's jq
-# reads them; then the limits snapargs() needs.
-SHELL = r"""
-export CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 XDG_CONFIG_HOME=$3
-. "$4/conveyor.sh" state-dir > /dev/null && for l in $SNAPLIBS; do . "$4/lib/$l.sh" || exit 9; done && names || exit 9
-eval "blk() { $5
-  jq -cn --slurpfile cf \"\$cardfar\" --slurpfile cp \"\$cardparents\" '{cf: \$cf[0], cp: \$cp[0]}'; }"
-GITHUB=''
-mkdir -p "${TACARDS%/*}" || exit 9
-for t in "${@:6}"; do
-  rm -f "$TACARDS"; [ "$t" = - ] || cp "$t" "$TACARDS" || exit 9
-  d=$(mktemp -d) && blk && rm -rf "$d" || exit 9
-done
-jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
-  '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd}'
-"""
+# The engine's limits the snapshot is asked with (FLAKY_DAYS, lib/flaky.sh; TAMAX, lib/testaction.sh; TADEBUGMAX and
+# TADEBUGLIMIT, lib/testdebug.sh).
+LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 
 
-def block():
-    """The block of snapshot() that reads cardfar and cardparents, cut from lib/snapshot.sh."""
-    m = re.search(r"^  local cardfar=/dev/null cardparents=/dev/null\n.*?^  fi$", snapfix.source("lib/snapshot.sh"), re.MULTILINE | re.DOTALL)
-    if m is None:
-        raise AssertionError("lib/snapshot.sh reads cardfar and cardparents with no block this test can find")
-    return m[0]
+def ask(*ns):
+    """The question of the parents' bodies the bash snapshot asked gh (api graphql) for the issues ns."""
+    return ("query=query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { "
+            + " ".join(f"i{n}: issue(number: {n}) {{ body }}" for n in ns) + " } }")
 
 
 class Same(unittest.TestCase):
@@ -132,19 +115,6 @@ class Same(unittest.TestCase):
         self.main, self.st = fixture(d)
         # The stub first on PATH, before any gh of this machine.
         self.env = {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}", "GHBODIES": os.path.join(d, "bodies.json"), "GHLOG": os.path.join(d, "ghlog")}
-
-    def shell(self, recs):
-        """[{cf, cp}] of the shell, one for each record text of recs (None: no file), and the limits snapargs() needs."""
-        d, files = self.d.name, []
-        for i, t in enumerate(recs):
-            files.append("-" if t is None else os.path.join(d, f"rec{i}"))
-            if t is not None:
-                write(files[-1], t)
-        env = {**self.env, "TZ": "UTC", "CONVEYOR_TEST_POOL": f"2:{d}/slots", "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
-        rc, out, err = snapfix.bash(SHELL, "-", self.main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, block(), *files, **env)
-        self.assertEqual(rc, 0, err[-2000:])
-        *got, consts = out.splitlines()
-        return [jqv.loads(x) for x in got], json.loads(consts)
 
     def asks(self):
         """The questions of the parents' bodies gh was asked since the last call."""
@@ -167,68 +137,55 @@ class Same(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         return jqv.loads(pout.getvalue()), seen[0]
 
-    def test_fields_as_the_shell(self):
+    def test_fields(self):
         """Bug caught: with no GitHub folder the Python snapshot gives cf and cp as null (left to this part of the
-        port), or reads them otherwise than the shell on the same folder: a parent's lines joined, one GitHub cannot
-        give or with a line that is no list of #N nor one card id as null, a landed or held follow-up's parent asked, the far states
-        of the parents' lines and the cards' own (closed, open, one gh cannot read with its error), or the bodies lost
-        when gh exits 1 beside an answer."""
+        port), or reads them otherwise than the bash snapshot did on the same folder (the values below are its own):
+        a parent's lines joined, one GitHub cannot give or with a line that is no list of #N nor one card id as null,
+        a landed or held follow-up's parent asked, the far states of the parents' lines and the cards' own (closed,
+        open, one gh cannot read with its error), or the bodies lost when gh exits 1 beside an answer."""
         rec = json.dumps({"cards": CARDS})
-        (want,), consts = self.shell([rec])
-        sh = self.asks()
         write(os.path.join(self.st, "testactions", "cards.json"), rec)
-        r, (cf, cp) = self.snapshot(consts)
-        self.assertEqual(self.asks(), sh, "the Python snapshot asked GitHub for other parents than the shell")
-        self.assertEqual(enc(cp), enc(want["cp"]), "cp: the Python snapshot's is the first, the shell's the second")
-        self.assertEqual(enc(cf), enc(want["cf"]), "cf: the Python snapshot's is the first, the shell's the second")
-        # The fixture reaches the branches it is built for, and the record shows them: without this the comparison
-        # above proves little.
-        self.assertEqual(cp, {"12": "Depends on: #3\nDepends on: other/x#5\nDepends on: c20261110T020000-ex-0", "13": None, "14": None})
-        self.assertEqual(cf, {"other/x#5": {"open": False}, "gone/y#9": {"open": True, "error": "GraphQL: Could not resolve to a Repository"},
-                              "tools #7": {"open": True}})
+        r, (cf, cp) = self.snapshot(LIMITS)
+        self.assertEqual(self.asks(), [ask(12, 13, 14)], "the Python snapshot asked GitHub for other parents than the bash snapshot")
+        self.assertEqual(enc(cp), '{"12":"Depends on: #3\\nDepends on: other/x#5\\nDepends on: c20261110T020000-ex-0","13":null,"14":null}')
+        self.assertEqual(enc(cf), '{"other/x#5":{"open":false},"gone/y#9":{"open":true,"error":"GraphQL: Could not resolve to a Repository"},'
+                                  '"tools #7":{"open":true}}')
         qc = {c["card"]: c for c in r["queue"]["cards"]}
-        self.assertEqual(qc["e1"]["fromParent"], {"parent": 12, "waitsFor": [3]})
+        # #12's card id line holds its follow-up too: that card has no landed line (else it started before it landed).
+        self.assertEqual(qc["e1"]["fromParent"], {"parent": 12, "waitsFor": [3, "c20261110T020000-ex-0"]})
         self.assertEqual([qc[k]["fromParent"]["unread"] for k in ("e2", "e3")], [True, True])
         self.assertEqual(qc["e4"]["waitsFor"], ["gone/y#9", "tools #7"])
 
     def test_no_source_state(self):
         """Bug caught: with no record of the cards (no file), or an empty one, the Python snapshot gives cf or cp
-        otherwise than the shell (null both), or asks GitHub."""
-        (none, empty), consts = self.shell([None, ""])
-        self.assertEqual([none, empty], [{"cf": None, "cp": None}] * 2)
-        self.assertEqual(self.asks(), [])
-        # The shell's run leaves its last record (the empty one) in place: remove it, so the first read has no file.
+        otherwise than the bash snapshot did (null both), or asks GitHub."""
         rec = os.path.join(self.st, "testactions", "cards.json")
-        os.remove(rec)
-        _, got = self.snapshot(consts)
+        _, got = self.snapshot(LIMITS)
         self.assertEqual(got, (None, None))
         write(rec, "")
-        _, got = self.snapshot(consts)
+        _, got = self.snapshot(LIMITS)
         self.assertEqual(got, (None, None))
         self.assertEqual(self.asks(), [])
 
-    def test_odd_records_as_the_shell(self):
-        """Bug caught: a record of the cards the shell's jq cannot read (not JSON, cards no list, an entry no object, a
-        card id or a body of another type) gives cf or cp where the shell gives null, or the reverse; an empty list
-        gives other than {}; and over 100 parents are not asked 100 a question as the shell asks them."""
+    def test_odd_records(self):
+        """Bug caught: a record of the cards that does not read (not JSON, cards no list, an entry no object, a card id
+        or a body of another type) gives cf or cp where the bash snapshot gave null, or the reverse; an empty list
+        gives other than {}; and over 100 parents are not asked 100 a question as the bash snapshot asked them. The
+        values are the bash snapshot's own."""
         recs = ["not json", '{"cards": {}}', '{"cards": []}', '{"cards": [3]}', json.dumps({"cards": [follow(1, 2, card=5)]}),
                 json.dumps({"cards": [entry(1, body=7)]}), json.dumps({"cards": [follow(i, i) for i in range(1, 102)]})]
-        want, consts = self.shell(recs)
-        sh = self.asks()
-        f = facts.Facts(self.st, facts.parse(snapfix.snapargs(self.main, self.d.name, consts)))
+        f = facts.Facts(self.st, facts.parse(snapfix.snapargs(self.main, self.d.name, LIMITS)))
         got = []
         with mock.patch.dict(os.environ, self.env):
             for t in recs:
                 write(os.path.join(self.st, "testactions", "cards.json"), t)
                 cf, cp = queued.far(f)
                 got.append({"cf": cf, "cp": cp})
-        self.assertEqual(self.asks(), sh)
-        for t, g, w in zip(recs, got, want):
-            self.assertEqual(enc(g), enc(w), f"the record {t[:80]}: the Python read is the first, the shell's the second")
+        self.assertEqual(self.asks(), [ask(*range(1, 101)), ask(101)])
         self.assertEqual([enc(x) for x in got[:6]], ['{"cf":null,"cp":null}'] * 2 + ['{"cf":{},"cp":{}}'] + ['{"cf":null,"cp":null}'] * 2
                          + ['{"cf":null,"cp":{}}'])
-        self.assertEqual([len(re.findall(r" i\d+: issue", q)) for q in sh], [100, 1])
-        self.assertEqual(got[6]["cp"]["12"], BODIES["12"].split("\n", 1)[1])
+        bodies = {"12": BODIES["12"].split("\n", 1)[1], "15": BODIES["15"], "16": BODIES["16"]}
+        self.assertEqual(enc(got[6]), enc({"cf": {"other/x#5": {"open": False}}, "cp": {str(i): bodies.get(str(i)) for i in range(1, 102)}}))
 
 
 if __name__ == "__main__":
