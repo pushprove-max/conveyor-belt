@@ -17,6 +17,7 @@ PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/foreman/watch-limit.sh
 # unit: conveyor/foreman/note.sh
 # unit: conveyor/foreman/tell.sh
+# unit: conveyor/foreman/stop.sh
 import json
 import os
 import shutil
@@ -26,6 +27,7 @@ import unittest
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 WRAPPERS = ("watch-alerts", "flaky-fresh", "watch-idle", "watch-limit", "note", "tell", "idle-fresh")
+WRAPPERS = ("watch-alerts", "flaky-fresh", "watch-idle", "watch-limit", "note", "tell", "stop")
 # The stand-in module: what it was given and its pid as JSON on stdout, a line on stderr, and the exit code it was told.
 STAND_IN = """import json, sys, os
 print(json.dumps({"module": os.path.basename(__file__), "argv": sys.argv[1:], "stdin": sys.stdin.read(), "pid": os.getpid()}))

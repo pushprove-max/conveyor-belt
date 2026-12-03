@@ -1,0 +1,284 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The cards not yet reported (stop.py reply): the stop is refused, at every stop, while a card of this Foreman's
+projects is not yet reported and the turn took no step on it. Retrying or shutting the card is always open (asking the
+owner too, unless auto is on in full), so the turn can always end.
+A card the wake names "<repo>: not yet reported: blocked <ref>" (watch-conveyor.sh unreported), or names in its own
+first wake as "<repo>: <ref> is blocked since <time>: <why>" (watch-conveyor.sh record, read as the same line), needs,
+since it blocked, a change of its state (health no longer holds it blocked as the line says: common.blocked_now and
+fresh_gone), an act logged under a standing kind (a row of a ruling log written at or after the block time health gives,
+and not marked void, nor the engine's log of a follow-up it let through: common.act_row) or an AskUserQuestion of this
+turn whose one question names it and whose result is no error (one a hook denied never reached the owner). The lines
+are read from last-wake.txt only in a turn that the wake opens (a meta entry that holds it), and only for a project
+this Foreman watches (mine): wake text the owner pastes or quotes in a prompt is no wake, and another Foreman's
+project is not this one's. A card whose record's health does not read (the build host not reached) is still held: its
+block time is then read from the snapshot the watcher kept of that record for the card id its line names, and only
+when that snapshot does not list that card does its act count from the wake's time (last-wake.txt's).
+The ruling logs read are this Foreman's own ($FD/rulings.jsonl) and the one of the record's host (common.hostacts). A
+text names the card only by its id, or, for a card the line names by its issue ("#<n>"), by its project with that issue
+written together ("<project> #<n>", "<project> issue #<n>", not after a "/"), or by the GitHub repository of the
+record's main checkout where its belt runs (common.host_slug on the host file's ssh target, else repo_slug here),
+owner and name, with the issue: "<owner>/<name>#<n>" or the issue's link. Not by "#<n>" alone, nor by a fork's link:
+two projects can each have an issue #7, and the Foreman's records share one ruling log on a machine.
+A card `foreman status` names "not yet reported" is held so too, whatever opened the turn: one health lists blocked for
+two of the watcher's polls (2 x 60 s) or more that no wake was put for (its key is not in conveyor-reported.txt), or
+that a wake still pending, or one relayed at a stop a hook refused, names (bug, issue 1657: the status named such a card
+while the Foreman replied "Idle"). So is a card health lists in its asks for 2 minutes or more, named "not yet
+reported: asks <ref> (card <id>)": only the owner's answer clears it: this turn's AskUserQuestion that names it, or an
+owner's ruling (source "ask", not void) since it asked whose question names it; a standing act does not. With auto on in
+full the owner is away and the picker is refused, so its question listed for the owner in the auto log clears it too
+(bug, issue 2675). Its age is read on the clock common.filing_now gives (CONVEYOR_NOW when set)."""
+import glob
+import os
+import re
+
+from ..cardruns import epoch
+from ..snapshot.acts import Bad, values
+from ..snapshot.jqv import (
+    JqError,
+    each,
+    g,
+    jcmp,
+    loads,
+    test,
+    todate,
+    tostring,
+    truth,
+    unique,
+)
+from . import common
+
+NYR = re.compile(r"[A-Za-z0-9._-]+: not yet reported: blocked .+")
+
+
+def wake_left(turn, w, repos):
+    """The "not yet reported" lines of the wake (last-wake.txt) of a turn the wake opens, of the projects repos."""
+    if not w or not turn["meta"] or w not in turn["opening"]:
+        return []
+    out = []
+    for x in common._read(common.FD + "/last-wake.txt").split("\n"):
+        line = x if NYR.fullmatch(x) else ""
+        m, i = re.match(r"[A-Za-z0-9._-]+: ", x), x.find(" is blocked since ")
+        if m and i > m.end() and re.match(r"[0-9T:-]+Z: ", x[i + len(" is blocked since "):]):
+            line = x[:m.end()] + "not yet reported: blocked " + x[m.end():i]
+        out += [line] if line and line not in out else []
+    return [x for x in out if x.split(": ", 1)[0] in repos]
+
+
+def _cat(pattern):
+    """cat of the files a glob names, in order, less its last newlines ("" with none)."""
+    return "".join(common._read(p, whole=True) for p in sorted(glob.glob(pattern))).rstrip("\n")
+
+
+def pending():
+    """The wakes still pending, and, when the waiter relayed them at a stop a hook refused, those relayed then, a line
+    apiece."""
+    pend = _cat(common.PENDING + "/*.wake")
+    k = common._read(common.FD + "/sent-stop").split("\n", 1)[0]
+    if k and k in common._read(common.FD + "/refused-stops").split("\n"):
+        pend += "\n" + _cat(common.PENDING + "/*.wake.sent-*")
+    return pend.split("\n")
+
+
+def _status_line(r, i, seen, pend):
+    """`foreman status`'s line of the blocked entry i of record r, or None when it is reported."""
+    why = i.get("why") if isinstance(i.get("why"), str) else ""
+    ref, card, since = tostring(i.get("ref")), tostring(i.get("card")), i["since"]
+    if why.startswith("asks: "):
+        return f"{r}: not yet reported: asks {ref} (card {card})"
+    nr, byissue = f"{r}: not yet reported: blocked {ref}", test(i.get("ref"), "^#[0-9]+$")
+    if f"{r}/blocked:{card}" not in seen or any(
+            byissue and (p.startswith(f"{r}: {ref} is blocked since {since}:") or p == nr)
+            or p.startswith(f"{r}: {ref} (card {card}) is blocked since {since}:") or p == f"{nr} (card {card})"
+            for p in pend):
+        return f"{nr} (card {card})"
+    return None
+
+
+def status_left(left, nowall):
+    """left, then each other card `foreman status` names "not yet reported" (nowall: blocked_now's object, with the
+    kept snapshot's cards of a record whose health does not read), sorted. JqError where jq stops."""
+    seen = common._read(common.FD + "/conveyor-reported.txt").split("\n")
+    pend, t, out = pending(), common.filing_now(), []
+    for r, items in nowall.items():
+        for i in each(items):
+            s = epoch(i.get("since")) if isinstance(i, dict) and isinstance(i.get("since"), str) else False
+            if s is not False and t - (t if s is None else s) >= 120:
+                out += [x for x in [_status_line(r, i, seen, pend)] if x is not None]
+    return left + unique([x for x in out if x not in left])
+
+
+def names(texts, c, r, n, slug):
+    """Whether a text names the card id c, or the issue n with the project r, or with the repository slug
+    ("owner/name"), written together; a word is matched whole, as #7 is not #70, c7 is not c70 and alpha is not
+    alpha-2, and a project's name not after a "/", as fork/alpha is another repository."""
+    def word(w):
+        return r"(?<![A-Za-z0-9._-])" + w + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])"
+    pats = [re.compile(word(re.escape(c)))] if c else []
+    if n:
+        pats.append(re.compile(word(r"(?<!/)" + re.escape(r) + r"(?:'s)?(?:\s+issue)?\s*#" + n)))
+        pats += [re.compile(r"(?:^|[^A-Za-z0-9._/-]|://[A-Za-z0-9.-]+/)" + re.escape(slug) + r"(?:#|/issues/)" + n
+                            + r"(?![0-9])", re.IGNORECASE)] if slug else []
+    return any(p.search(x) for x in texts if isinstance(x, str) for p in pats)
+
+
+def _since(rows, since):
+    return [x.get("answer") for x in rows if isinstance(x.get("utc"), str) and x["utc"] >= since]
+
+
+def _json(x):
+    """fromjson? of a line: None when it does not read."""
+    try:
+        return loads(x)
+    except ValueError:
+        return None
+
+
+def _norm(s):
+    return re.sub(r" $", "", re.sub(r"^ ", "", re.sub(r"\s+", " ", s), count=1), count=1)
+
+
+def automode(path):
+    """lib/standing.sh automode, read for its log: the log of the auto mode at path when it is on in full; None when
+    it is off, narrow or does not read."""
+    try:
+        vs = values(common._read(path))
+    except Bad:
+        return None
+    logs = [v["log"] for v in vs if isinstance(v, dict) and v.get("scope") == "full" and isinstance(v.get("since"), str)
+            and isinstance(v.get("log"), str)]
+    return "\n".join(logs) if logs else None
+
+
+class Cards:
+    """What the stop reads, once each, to judge the cards: the turn, health now, this Foreman's ruling log, the
+    record's slug, its host's acts and its auto log's lines."""
+
+    def __init__(self, turn, now):
+        self.turn, self.now = turn, now
+        log = common._read(common.FD + "/rulings.jsonl")
+        # This Foreman's own ruling log: rows of an act, {utc, answer}; and its owner's live rulings, {utc, answer: the
+        # question}: a row of the owner's answer to a picker (.claude/hooks/ruling-log.sh, source "ask") with an answer
+        # given, a question as text, and no void mark of any value: a ruling the owner withdrew answers nothing.
+        self.acts = common.act_rows(log)
+        self.own = [{"utc": v.get("utc"), "answer": v["question"]} for v in map(_json, log.split("\n"))
+                    if isinstance(v, dict) and v.get("source") == "ask" and not truth(v.get("void"))
+                    and isinstance(v.get("answer"), str) and v["answer"] and isinstance(v.get("question"), str)]
+        wake = common.FD + "/last-wake.txt"
+        # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
+        self.wt = todate(int(os.stat(wake).st_mtime)) if os.path.exists(wake) else ""
+        self.slug, self.hostacts, self.hostwait = {}, {}, {}
+        self.auto, self.autoread = None, False
+
+    def _slug(self, r):
+        """The repository of the record where its belt runs, read once: "" when it does not read."""
+        if r not in self.slug:
+            m = common.recmain(r)
+            self.slug[r] = ((common.host_slug(m) if common.host_ssh() else common.repo_slug(m)) or "") if m else ""
+        return self.slug[r]
+
+    def entry(self, r, ref, c, kind, kept):
+        """(since, card, why) health gives for the card, or else the kept snapshot's for the card of the line's id
+        alone: a snapshot kept before the card was retried names the card before it (each retry is a new card), whose
+        block time is older and whose act is no step on this one. An asks line takes the entry of the card's asking."""
+        rows = self.now.get(r) if truth(self.now.get(r)) else (kept.get(r) if c else None)
+        try:
+            for x in each(rows, True):
+                if jcmp(g(x, "ref"), ref) == 0 and (not c or jcmp(g(x, "card"), c) == 0) and (
+                        kind != "asks" or isinstance(g(x, "why"), str) and x["why"].startswith("asks: ")):
+                    return tuple(x.get(k) if isinstance(x.get(k), str) else "" for k in ("since", "card", "why"))
+        except JqError:
+            pass
+        return "", "", ""
+
+    def autowait(self, r, c):
+        """With auto on in full in this session's project (its state folder's auto/mode.json), the auto log's lines of
+        the questions `auto decide` left for the owner, and, with an ssh build host, those of the host's log, where the
+        engine there runs auto decide; None while auto is not on in full."""
+        if not self.autoread:
+            self.autoread = True
+            t = common._out(["bash", common.ENGINE, "state-dir"])
+            log = automode(f"{t}/auto/mode.json") if t is not None else None
+            self.auto = common.autowait(common._read(log)) if log is not None else None
+        if self.auto is None:
+            return None
+        if c and r not in self.hostwait:
+            m = common.recmain(r) if common.host_ssh() else None
+            self.hostwait[r] = common.hostautowait(m) if m else ""
+        return self.auto + ("\n" + self.hostwait[r] if self.hostwait.get(r) else "")
+
+    def left_for_owner(self, r, c, hw):
+        """Whether `auto decide` listed the question the card asks now under "## Waiting for the owner" ("- ask-<card
+        id>: Card <card id> (#<issue>) asks: <question> (<why>)", as commands/auto.sh hold writes it), compared on the
+        length both have: a line left from an older asking of the card clears nothing."""
+        w = self.autowait(r, c)
+        if not w or not c or not hw.startswith("asks: "):
+            return False
+        q, p = _norm(hw[len("asks: "):]), f"- ask-{c}: Card {c} (#"
+        for x in w.split("\n"):
+            m = re.match(r"[^)]*\) asks: ", x[len(p):]) if x.startswith(p) else None
+            if m:
+                y = _norm(re.sub(r" \([^()]*\)$", "", x[len(p) + m.end():], count=1).removesuffix("…"))
+                k = min(len(y), len(q))
+                if k > 0 and y[:k] == q[:k]:
+                    return True
+        return False
+
+    def cleared(self, line, kept):
+        """Whether the turn took a step on the card of the line: asked the owner about it, logged an act naming it
+        since it blocked (blocked), or had the owner's answer naming it since it asked (asks)."""
+        m = re.fullmatch(r"([A-Za-z0-9._-]+): not yet reported: (blocked|asks) (.+)", line)
+        if not m:
+            return True
+        r, kind, ref = m.groups()
+        cm = re.fullmatch(r"(.+) \(card ([A-Za-z0-9._-]+)\)", ref)
+        ref, c = (cm.group(1), cm.group(2)) if cm else (ref, "")
+        # Only a line that names the card by its issue gives one: a named card's issue (a follow-up's) is its parent's.
+        nm = re.fullmatch(r"#([0-9]+)", ref)
+        n = nm.group(1) if nm else ""
+        slug = self._slug(r) if n else self.slug.get(r, "")
+        since, hc, hw = self.entry(r, ref, c, kind, kept)
+        since, c = since or self.wt, c or hc
+        if names(self.turn["asks"], c, r, n, slug):
+            return True
+        if kind == "asks":
+            return bool(since) and names(_since(self.own, since), c, r, n, slug) or self.left_for_owner(r, c, hw)
+        if not since:
+            return False
+        if r not in self.hostacts:
+            m = common.recmain(r)
+            self.hostacts[r] = common.hostacts(m) if m else []
+        return names(_since(self.acts + self.hostacts[r], since), c, r, n, slug)
+
+
+def unreported(turn, w):
+    """The refusal of a stop that leaves a card not yet reported, "" when none is left."""
+    repos = [r for r, _ in common.mine(quiet=True) or []]
+    left, now = wake_left(turn, w, repos), None
+    if repos:
+        now = common.blocked_now(repos)
+        try:
+            left = status_left(left, {**common.keptblocked(now, repos), **now})
+        except JqError:
+            pass
+    if not left:
+        return ""
+    lrepos = sorted({x.split(":", 1)[0] for x in left})
+    now = common.blocked_now(lrepos) if now is None else now
+    try:
+        left = [x for x in left if not common.fresh_gone(x, now)]
+    except JqError:
+        pass
+    cards, kept = Cards(turn, now), common.keptblocked(now, lrepos)
+    keep = [x for x in left if not cards.cleared(x, kept)]
+    kb = "; ".join(x for x in keep if ": not yet reported: blocked " in x)
+    ka = "; ".join(x for x in keep if ": not yet reported: asks " in x)
+    t = (f"A blocked card is not yet reported: {kb}. Before the turn ends, take a step on each one: retry or shut it, or "
+         "take a standing kind and log it with `auto act <kind> \"<what you did>\"`, or ask the owner with "
+         "AskUserQuestion. Name the card in the act or the question by its card id, or, for a card named here by its "
+         "issue, by its project with its issue written together, as `<project> #<n>`. A plan to do it later is not a "
+         "step.") if kb else ""
+    a = (f"A card that asks the owner a decision is not yet reported: {ka}. Before the turn ends, ask the owner its "
+         "question with AskUserQuestion, or answer its decision so that the card leaves its decision step. Name the card "
+         "in the question by its card id. With auto on in full, run `auto decide`: a question it lists under \"## "
+         "Waiting for the owner\" in the auto log waits for the owner, and the turn can end.") if ka else ""
+    return " ".join(x for x in (t, a) if x)

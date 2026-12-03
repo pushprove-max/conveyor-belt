@@ -130,7 +130,7 @@ t_closurepyrel() {
 t_closureforeman() {
   local o=$T/$CASE.out f
   (cd "$SRC/.." && bash conveyor/tools/closure.sh) > "$o" || fail "closure.sh failed on this checkout: $(head -c 500 "$o")"
-  for f in __init__ common tell note watch_alerts flaky_fresh watch_idle watch_limit; do
+  for f in __init__ common tell note watch_alerts flaky_fresh watch_idle watch_limit stop overlines plugin_notes unreported; do
     grep -qxF "conveyor/pylib/foreman/$f.py" "$o" || fail "the release set misses conveyor/pylib/foreman/$f.py, which a Foreman wrapper runs or its module imports"
   done
 }

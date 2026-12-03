@@ -16,7 +16,24 @@ import sys
 import tempfile
 import time
 
-CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # conveyor/
+from ..snapshot.acts import values
+from ..snapshot.jqv import (
+    JqError,
+    capture,
+    each,
+    g,
+    gsub,
+    jcmp,
+    jin,
+    loads,
+    opt,
+    startswith,
+    sub,
+    test,
+    tostring,
+)
+
+CODE =os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # conveyor/
 FHERE = os.path.join(CODE, "foreman")
 ENGINE = os.path.join(CODE, "conveyor.sh")
 CONVEYOR_MAIN = HOSTF = FD = NAME = MARK = PENDING = ""
@@ -109,17 +126,21 @@ def records(quiet=False):
     return [(r["repo"], r["main"]) for r in recs]
 
 
-def repo_name(m=None):
-    """The repository name of checkout m (default CONVEYOR_MAIN), from the address of the remote its pack names
-    (.remote, default origin); "" when there is none."""
-    m = m or CONVEYOR_MAIN
+def _remote_url(m):
+    """The address of the remote checkout m's pack names (.remote, default origin); None when there is none."""
     try:
         with open(os.path.join(m, ".conveyor/project.json"), encoding="utf-8") as f:
             r = _field(json.loads(f.read()), "remote")
     except (OSError, ValueError):
         r = None
     r = r if isinstance(r, str) and r else "origin"
-    u = _out(["git", "-C", m, "remote", "get-url", "--", r])
+    return _out(["git", "-C", m, "remote", "get-url", "--", r])
+
+
+def repo_name(m=None):
+    """The repository name of checkout m (default CONVEYOR_MAIN), from the address of the remote its pack names
+    (.remote, default origin); "" when there is none."""
+    u = _remote_url(m or CONVEYOR_MAIN)
     if u is None:
         return ""
     u = re.split(r"[/:]", u.removesuffix("/").removesuffix(".git"))[-1]
@@ -276,12 +297,14 @@ def _turn():
         f.write(f"{os.getpid()} {time.time():.6f}\n")
 
 
-def _read(p):
+def _read(p, whole=False):
+    """The file's text, less its last newlines unless whole; "" when it does not read."""
     try:
         with open(p, encoding="utf-8", errors="surrogateescape") as f:
-            return f.read().rstrip("\n")
+            t = f.read()
     except OSError:
         return ""
+    return t if whole else t.rstrip("\n")
 
 
 class _Late(Exception):
@@ -374,3 +397,306 @@ def recmain(repo):
         if r == repo and m:
             return m
     return None
+
+
+def foreman(sid):
+    """Whether session sid is the Foreman: the marked one, or, while no session was ever marked, any when the launcher
+    set CONVEYOR_FOREMAN=1."""
+    if sid and sid == marked():
+        return True
+    return not os.path.exists(MARK) and os.environ.get("CONVEYOR_FOREMAN") == "1"
+
+
+def filing_now():
+    """Epoch seconds now: CONVEYOR_NOW when it is a number."""
+    n = os.environ.get("CONVEYOR_NOW", "")
+    return int(n) if re.fullmatch(r"[0-9]+", n) else int(time.time())
+
+
+def stop_key(path):
+    """The uuid of the transcript's last assistant entry (the reply that stops), which names one stop; "" with none.
+    Only lines that hold "type":"assistant" are read, as jq reads them: it stops at a line that does not read."""
+    if not path or not os.path.isfile(path):
+        return ""
+    lines = [x for x in _read(path).split("\n") if '"type":"assistant"' in x]
+    key = ""
+    for v in values("\n".join(lines), whole=False):
+        u = opt(v, "uuid")
+        if opt(v, "type") == "assistant" and isinstance(u, str):
+            key = u
+    return key
+
+
+def refused_put(key):
+    """Notes a stop a hook refused in $FD/refused-stops, which keeps the last 20; the waiter reads it."""
+    if not key:
+        return
+    f = FD + "/refused-stops"
+    try:
+        os.makedirs(FD, exist_ok=True)
+        with open(f, "a", encoding="utf-8", errors="surrogateescape") as o:
+            o.write(key + "\n")
+        keep = _read(f).split("\n")[-20:]
+        with open(f"{f}.{os.getpid()}", "w", encoding="utf-8", errors="surrogateescape") as o:
+            o.write("\n".join(keep) + "\n")
+        os.replace(f"{f}.{os.getpid()}", f)
+    except OSError:
+        pass
+
+
+def slug_of(s):
+    """"owner/name" of git@host:owner/name.git or https://host/owner/name, lower case; None for none, as for a remote
+    that is a folder on this machine."""
+    s = s.removesuffix("/")
+    if s.startswith(("/", ".", "~", "file:")):
+        return None
+    s = s.removesuffix(".git").replace(":", "/")
+    if s.count("/") < 2:
+        return None
+    head, n = s.rsplit("/", 1)
+    s = (head.rsplit("/", 1)[-1] + "/" + n).lower()
+    return s if re.fullmatch(r"[a-z0-9._-]+/[a-z0-9._-]+", s) else None
+
+
+def repo_slug(m):
+    """slug_of the remote checkout m's pack names; None when there is none."""
+    u = _remote_url(m)
+    return None if u is None else slug_of(u)
+
+
+def host_slug(main):
+    """repo_slug of a main checkout on the host file's ssh target; None when it names none, or the host does not answer
+    within 10 s."""
+    t = host_ssh()
+    if not t:
+        return None
+    c = (f"cd {shlex.quote(main)} || exit 1; r=$(jq -r {shlex.quote('.remote // \"origin\" | strings')} "
+         '.conveyor/project.json 2>/dev/null); git remote get-url -- "${r:-origin}"')
+    rc, u = _limited(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, c], 10)
+    return slug_of(u.rstrip("\n")) if rc == 0 else None
+
+
+def plugin_home():
+    """Whether one of the Foreman's projects (mine) is the plugin's own repository: its checkout's remote (ledger) is
+    the one this plugin's plugin.json names, owner and name alike."""
+    try:
+        with open(os.path.join(CODE, "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            u = _field(json.loads(f.read()), "repository")
+    except (OSError, ValueError):
+        return False
+    u = _field(u, "url") if isinstance(u, dict) else u
+    want = slug_of(u) if isinstance(u, str) else None
+    if not want:
+        return False
+    for repo, main in mine(quiet=True) or []:
+        m = ledger(repo, main) if main else None
+        if m is not None and repo_slug(m) == want:
+            return True
+    return False
+
+
+# The open lines of state.md (owed.sh OPENAWK, archive.py's split): an item starts at a line beginning '- DONE', or
+# beginning '- ' and ending ' - DONE', and runs over the indented lines after it; those items are left out.
+DONE_ITEM = re.compile(rb"- DONE|- .* - DONE[ \t]*\Z")
+
+
+def open_lines(path):
+    """The open lines of the state file at path, each with its newline, as bytes (their count is the cap's); None
+    when it does not read."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    lines = data.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()  # awk's records: a last newline ends a line, and starts none
+    out, skip = [], False
+    for x in lines:
+        if DONE_ITEM.match(x):
+            skip = True
+        elif x[:1] in (b" ", b"\t"):
+            out += [] if skip else [x + b"\n"]
+        else:
+            skip = False
+            out.append(x + b"\n")
+    return b"".join(out)
+
+
+def owed_is(line):
+    """owed.sh owed_is: whether the line names an owed check (the word OWED in capitals, and "check", "beside",
+    "compare" or "list differences", each a whole word)."""
+    return bool(re.search(r"(?:^|[\W_])OWED(?:[\W_]|$)", line)
+                and re.search(r"(?:^|[\W_])(?:check|beside|compare|list differences)(?:[\W_]|$)", line.lower()))
+
+
+def _cardrow(x, why):
+    """A blocked card as blocked_now gives it: {ref, card, since, why}, its ref its name or "#<issue>"."""
+    n = x.get("name")
+    return {"ref": n if isinstance(n, str) else "#" + tostring(x.get("issue")), "card": x.get("card"),
+            "since": x.get("since"), "why": why}
+
+
+def _reason(x):
+    return gsub(tostring(x.get("reason")), r"\s+", " ")[:240]
+
+
+def _health(h):
+    """blocked_now's lists of one record's health: (blocked and asks, or None; waiting, or None)."""
+    b = w = None
+    if isinstance(h.get("blocked"), list):
+        asks = h.get("asks") if isinstance(h.get("asks"), list) else []
+        b = [_cardrow(x, _reason(x)) for x in h["blocked"] if isinstance(x, dict)] + [
+            _cardrow(x, "asks: " + gsub(x["question"], r"\s+", " ")[:200]) for x in asks
+            if isinstance(x, dict) and isinstance(x.get("question"), str)]
+    if isinstance(h.get("waiting"), list):
+        w = [_cardrow(x, _reason(x)) for x in h["waiting"] if isinstance(x, dict)]
+    return b, w
+
+
+def blocked_now(repos, both=False):
+    """The blocked cards of each record named, as `conveyor.sh health` reads them now: {<repo>: [{ref, card, since,
+    why}]}, each followed by health's asks (why "asks: <the question, its first 200 characters>"). A record whose health
+    does not read, or gives no blocked list, is not in it. With both: {blocked: that, waiting: the same of the cards
+    health holds waiting for the owner's yes}."""
+    now, wnow = {}, {}
+    for repo in repos:
+        main = recmain(repo) if repo else None
+        rc, out = ask(repo, main, "health", limit=10) if main else (1, "")
+        try:
+            h = loads(out) if rc == 0 else None
+        except ValueError:
+            h = None
+        if isinstance(h, dict):
+            b, w = _health(h)
+            now.update({} if b is None else {repo: b})
+            wnow.update({} if w is None else {repo: w})
+    return {"blocked": now, "waiting": wnow} if both else now
+
+
+def _kept(s, r):
+    """keptblocked's reading of one value of a kept snapshot (NOWBLOCKED: the cards recordsNow holds blocked when it
+    has both lists): {r: [blocked_now's rows]}; JqError where jq stops."""
+    rn = g(s, "recordsNow")
+    rn = rn if isinstance(rn, dict) else None
+    hb = g(s, "health", "blocked")
+    if g(s, "recordsNewer") is True and isinstance(hb, list) and rn is not None and isinstance(rn.get("blocked"), list):
+        c = [g(x, "card") for x in rn["blocked"] if isinstance(x, dict)]
+        hb = [x for x in hb if jin(g(x, "card"), c)]
+    if rn is not None and all(isinstance(rn.get(k), list) for k in ("blocked", "waiting")) \
+            and isinstance(g(s, "health"), dict):
+        hb = [x for x in rn["blocked"] if isinstance(x, dict) and isinstance(x.get("card"), str)]
+    return {r: [_cardrow(x, _reason(x)) for x in (hb if isinstance(hb, list) else []) if isinstance(x, dict)]}
+
+
+def keptblocked(live, repos):
+    """The blocked cards of the watcher's kept snapshot ($FD/conveyor-snapshot-<repo>.json) of each record named that
+    live (blocked_now's object) does not hold, in blocked_now's form; a record with no snapshot kept gives nothing."""
+    out = {}
+    for r in repos:
+        if not r or r in live:
+            continue
+        try:
+            with open(f"{FD}/conveyor-snapshot-{r}.json", encoding="utf-8", errors="surrogateescape") as f:
+                vs = values(f.read(), whole=False)
+        except OSError:
+            continue
+        for v in vs:
+            try:
+                out.update(_kept(v, r))
+            except JqError:
+                pass
+    return out
+
+
+# FRESH (lib.sh): the forms of a wake's card line, each with its kind.
+FRESH_YES = "needs the owner's yes"
+FRESH_LINES = (
+    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
+      r"since (?<t>[0-9T:-]+Z): (?<why>.*)$"), FRESH_YES),
+    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
+      r"(?<why>.*)$"), "blocked"),
+    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
+      r"\(since (?<t>[0-9T:-]+Z)\): (?<why>.*)$"), "still blocked"),
+    (r"^(?<r>[A-Za-z0-9._-]+): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
+
+
+def _fresh_same(c, i):
+    """Whether health's entry i still holds the card of line c (FRESH's capture) as the line says."""
+    if startswith(tostring(g(i, "why")), "asks: ") or jcmp(g(i, "ref"), c["ref"]):
+        return False
+    if c.get("id") is not None and jcmp(g(i, "card"), c["id"]) or c.get("t") is not None and jcmp(g(i, "since"), c["t"]):
+        return False
+    w = c.get("why")
+    if w is not None and c["k"] != FRESH_YES:
+        w = sub(sub(w, r"; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\s\S]*$", ""),
+                r" \(as of [0-9]{2}:[0-9]{2}Z\)$", "")
+    return w is None or jcmp(w, g(i, "why")) == 0
+
+
+def fresh_gone(line, now, wnow=None):
+    """FRESH's card test (lib.sh): whether a wake line names a card its record no longer holds as the line says,
+    by health read now (now: blocked_now's object; wnow: its waiting one, for a needs-the-yes line). A line of no card
+    form, a record not read, or a review-retry line that was not logged is kept. JqError where jq stops."""
+    c = next((dict(d, k=k) for p, k in FRESH_LINES if (d := capture(line, p)) is not None), None)
+    if c is None or c.get("why") is not None and test(c["why"], r"; #[0-9]+ was retried \(review-retry\), but the act "
+                                                               r"was not logged: "):
+        return False
+    cur = opt(wnow if c["k"] == FRESH_YES else now, c["r"])
+    return cur is not None and not any(_fresh_same(c, i) for i in each(cur))
+
+
+def act_row(v):
+    """ACTROW (lib.sh): a standing act's row of a ruling log, not void, and not the engine's log of a follow-up (its
+    findings can name any card)."""
+    if not isinstance(v, dict) or v.get("source") != "standing" or v.get("void") is True or v.get("by") == "engine":
+        return False
+    a = v.get("answer")
+    return not (v.get("kind") == "review-followup" and isinstance(a, str)
+                and re.search(r" was not held: [^:]* only files of that card.s change: ", a))
+
+
+def act_rows(text):
+    """The acts (act_row) of a ruling log's text, one JSON row a line, as {utc, answer}."""
+    out = []
+    for x in text.split("\n"):
+        try:
+            v = loads(x)
+        except ValueError:
+            continue
+        if act_row(v):
+            out.append({"utc": v.get("utc"), "answer": v.get("answer")})
+    return out
+
+
+def hostacts(main):
+    """The acts (act_rows) in the ruling log of the record's host, where ask runs, read as it is (rulings.sh
+    rulings_log), so an older pinned engine's acts count too; none with no log."""
+    log = ('. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && '
+           '{ [ ! -e "$l" ] || cat -- "$l"; }')
+    return act_rows(askrun(f'{engine_at(main)} && CONVEYOR_MAIN={shlex.quote(main)} bash -c {shlex.quote(log)} _ "$e"',
+                           10)[1])
+
+
+# AUTOWAITAWK: the "- ask-" lines an auto log (commands/auto.sh) lists under its "## Waiting for the owner" heading
+# alone, the questions auto decide left for the owner; autowait() is its reading here, the awk text the host's.
+AUTOWAITAWK = '/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/'
+
+
+def autowait(text):
+    on, out = False, []
+    for x in text.split("\n"):
+        if x.startswith("## "):
+            on = x == "## Waiting for the owner"
+        elif on and x.startswith("- ask-"):
+            out.append(x)
+    return "\n".join(out)
+
+
+def hostautowait(main):
+    """AUTOWAITAWK's lines of the auto log on the record's host, where ask runs, as the auto mode of the record's state
+    folder there names it; nothing while auto is off there."""
+    cmd = (f'{engine_at(main)} && s=$(CONVEYOR_MAIN={shlex.quote(main)} bash "$e" state-dir) && '
+           '. "${e%/conveyor.sh}/lib/standing.sh" && l=$(automode "$s/auto/mode.json" | jq -re .log) && '
+           f'awk {shlex.quote(AUTOWAITAWK)} "$l"')
+    return askrun(cmd, 10)[1].rstrip("\n")

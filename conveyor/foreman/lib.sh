@@ -412,7 +412,7 @@ engine_at() {
   printf 'cd %q && if jq -e ".plugin == null" .conveyor/project.json >/dev/null 2>&1; then e=$PWD/conveyor/conveyor.sh; else p=$(if jq -e .plugin.follow .conveyor/project.json >/dev/null 2>&1; then jq -er %q .git/conveyor-engine.json; else jq -er %q .conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi' \
     "$1" '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))'
 }
-# ACTROW (jq, for hostacts and stop.sh): a standing act's row (lib/standing.sh standinglog), not void, and not the engine's
+# ACTROW (jq, for hostacts; stop.sh reads it as pylib/foreman/common.py act_row): a standing act's row (lib/standing.sh standinglog), not void, and not the engine's
 # log of a follow-up (lib/fufile.sh: its findings can name any card), by "engine" or, from an older pin, unmarked.
 ACTROW='select(.source == "standing" and .void != true and .by != "engine" and ((.kind == "review-followup" and (.answer | type == "string" and test(" was not held: [^:]* only files of that card.s change: "))) | not))'
 # hostacts <main>: the acts (ACTROW) in the ruling log of the record's host, where ask runs, one JSON line each, {utc,
@@ -423,7 +423,7 @@ hostacts() {
     '. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && { [ ! -e "$l" ] || cat -- "$l"; }'
   ASK_LIMIT=10 askrun "$cmd" | jq -cR "fromjson? | objects | $ACTROW | {utc, answer}"
 }
-# AUTOWAITAWK (awk, for hostautowait and stop.sh): the "- ask-" lines an auto log (commands/auto.sh) lists under its
+# AUTOWAITAWK (awk, for hostautowait; stop.sh reads it as pylib/foreman/common.py autowait): the "- ask-" lines an auto log (commands/auto.sh) lists under its
 # "## Waiting for the owner" heading alone, the questions auto decide left for the owner.
 AUTOWAITAWK='/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/'
 # hostautowait <main>: AUTOWAITAWK's lines of the auto log on the record's host, where ask runs, as the auto mode of the
