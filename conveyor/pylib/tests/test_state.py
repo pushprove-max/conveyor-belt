@@ -114,19 +114,29 @@ PORTBAD = [json.dumps(line("review", portDiff=True, scope="whole")), json.dumps(
 DEPSBAD = [json.dumps(line("picked", dependsOn=[True])), json.dumps(line("picked", dependsOn="#6")), json.dumps(line("worktree", dependsOn=[6]))]
 
 
-def fixtures():
-    """The fixture lines: GOOD, each of its fields left out or of a wrong type, each field of the schema on a picked
-    line as null, false and of a wrong type, and lines of no record at all."""
-    out = list(GOOD)
+def generated():
+    """Each fixture line made of GOOD, as (tag, line): each field of a GOOD line left out ('<step> -<field>') or of a
+    wrong type ('<step> <field>=odd'), the same for each key of an object field ('<step> -<field>.<key>'), and each
+    field of the schema on a picked line as null, false and of a wrong type ('null <field>', 'false <field>',
+    'odd <field>')."""
+    out = []
     for g in GOOD:
+        s = g["step"]
         for k, v in g.items():
-            out += [{x: w for x, w in g.items() if x != k}, {**g, k: ODD}]
+            out += [(f"{s} -{k}", {x: w for x, w in g.items() if x != k}), (f"{s} {k}=odd", {**g, k: ODD})]
             items = v if isinstance(v, dict) else v[0] if isinstance(v, list) and v and isinstance(v[0], dict) else {}
             for kk in items:
-                inner = [{x: w for x, w in items.items() if x != kk}, {**items, kk: ODD}]
-                out += [{**g, k: i if isinstance(v, dict) else [i] + v[1:]} for i in inner]
+                inner = [(f"{s} -{k}.{kk}", {x: w for x, w in items.items() if x != kk}), (f"{s} {k}.{kk}=odd", {**items, kk: ODD})]
+                out += [(tg, {**g, k: i if isinstance(v, dict) else [i] + v[1:]}) for tg, i in inner]
     for k in schema.FIELDS:
-        out += [{**GOOD[0], k: x} for x in (None, False, ODD)]
+        out += [(f"{n} {k}", {**GOOD[0], k: x}) for n, x in (("null", None), ("false", False), ("odd", ODD))]
+    return out
+
+
+def fixtures():
+    """The fixture lines: GOOD, the generated() lines, each of them again on step future, and lines of no record at
+    all (EXTRA)."""
+    out = list(GOOD) + [o for _, o in generated()]
     # Each of them again on a step only a newer engine knows: each field's type is all that tells such a line's kind,
     # so each field of a wrong type here must be bad.
     out += [{**o, "step": "future"} for o in out if isinstance(o.get("step"), str)]
@@ -143,6 +153,64 @@ def fixtures():
                     json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
                     json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
                     json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
+    return [json.dumps(o) for o in out] + EXTRA
+
+
+# The fixture lines last in fixtures(), in this order: the check refuses each one but those of EXTRATAKEN.
+EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
+         json.dumps(line("picked", newField=1)), json.dumps(line("review", scope="partial")), json.dumps(line("picked", scope="fix")), json.dumps(line("picked", pingedAt=T)),
+         *PORTBAD, json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
+         json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
+         json.dumps(line("picked", lane=1.5)),
+         # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
+         json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
+         json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+         *WILLBAD,
+         json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
+         json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
+         json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
+# The EXTRA lines the check takes, as jq read them (schema.py's DATE and commit()): fromdate takes spaces and one-digit
+# numbers and any day up to 31, and test("...$") a line end after the commit.
+EXTRATAKEN = {json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")), json.dumps(line("picked", time="2026-02-30T00:00:00Z")),
+              json.dumps(line("picked", tip="a" * 40 + "\n"))}
+# The generated() lines the check takes, by tag, the same that check.jq took before state.py's check replaced it: a
+# field or a key the step does not need left out, a key of an open object (review's judge) of any type, and the
+# schema fields of no fixed type; a field added since (picked's dependsOn) is held the same way. Each other '<step> ...' and 'odd ...' line is refused, and each line on step future.
+TAKEN = {f"{s} {f}" for s, fs in {
+    "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn",
+    "build": "-mutationResumes -willcheckLockSec -willcheckSec -wontfix",
+    "filed": "-followups -outside",
+    "fix": "-willcheckSec",
+    "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
+    "landed": "-diff -rollout -testedits -waitSec",
+    "lint": "-lint.gate",
+    "odd": "firstTry judge kept leftover of product stats title usage",
+    "picked": "-beyond -cardKind -dependsOn -entry -lane -lockSec -noIssue -pick -pick.asked -pick.judged -pick.seats -repo -testFile -tip",
+    "pushed": "-check -flaky -kind -log -pr",
+    "rebase": "-port",
+    "review": "-alsoUsed -alsoUsed.stats -answers -bookSec -cacheFirst -counts -diag -diag.cli -diag.compactions -diag.serviceTier"
+              " -diag.toolOutBytes -diag.toolOutMax -diag.toolsExposed -diag.toolsExtra -doneLines -doneWhen -doneWhen.notes"
+              " -doneWhenHolds -doneWhenItems -excerpts -judge -judge.sec -misses -portDiff -proofLines -reused -rollout -route"
+              " -sameClass -scope -spent -spent.usd -survived -trust -waits alsoUsed.stats=odd alsoUsed.usage=odd answers.first=odd"
+              " judge.sec=odd judge=odd spent.usd=odd",
+    "split": "-split.answer -split.cards -split.filed -split.forced -split.held -split.labels -split.resumed -split.slices",
+    "start": "-before -handed -handed.to -plan -reloadSec -replaces.open -slices -waitFor",
+    "test": "-before -brokeMain -carried -caseTotal -checks -clocks -clocks.a -coverage -ended -failures -failures.notRun"
+            " -failures.ownLimit -failures.stopped -list -list.age -mainRun -partial -ran -ranCases -ranCases.a -ranWhole -refused"
+            " -rerun -rerun.tail -reused -run -selected -selected.kept -skipped -slotWait -slotsFree -slow -slow.cpu -slow.from -timed"
+            " -times -times.a -verdicts -wait -wholeSuite -why -why.a",
+    "warm": "-pingedAt",
+}.items() for f in fs.split()}
+# The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
+NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
+           "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
+           "dependsOn", "offService"}
+FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "pingedAt", "sameClass",
+            "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
+            "noIssue", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
+            "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",
+            "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
+            "dependsOn", "offService"}
 
 
 class Folder(unittest.TestCase):
@@ -218,6 +286,20 @@ class Check(Folder):
         self.assertEqual(self.call("check", "-", data=data.encode()), (0, out, ""), f"state.py check - of {len(texts)} fixture lines")
         refused = {int(x.split("\t")[0]) for x in got}
         self.assertFalse(refused & set(range(1, len(GOOD) + 1)), f"the check refused a GOOD fixture line: {got[:3]} {err}")
+        # Bug caught: the check takes an EXTRA line the engine never writes (lane 1.5, a field named "") and the asserts
+        # below miss it, as they name only some EXTRA lines; or it no longer reads a time or a tip as jq read it.
+        extra = set(range(len(texts) - len(EXTRA) + 1, len(texts) + 1))
+        self.assertEqual({texts[i - 1] for i in extra - refused}, EXTRATAKEN, "the EXTRA fixture lines the check took")
+        # Bug caught: the check takes a generated() line check.jq refused (a GOOD line with tokens.claude left out, or
+        # a field of the wrong type), or one on step future; or it refuses one check.jq took (TAKEN, NULLBAD, FALSEBAD).
+        gen = generated()
+        fut = range(len(GOOD) + len(gen) + 1, len(texts) - len(EXTRA) + 1)
+        want = {len(GOOD) + j + 1 for j, (tg, _) in enumerate(gen) if tg not in TAKEN and not (
+            tg.startswith("null ") and tg[5:] not in NULLBAD or tg.startswith("false ") and tg[6:] not in FALSEBAD)} | set(fut)
+        own = set(range(len(GOOD) + 1, len(GOOD) + len(gen) + 1)) | set(fut)
+        tag = {len(GOOD) + j + 1: tg for j, (tg, _) in enumerate(gen)}
+        self.assertEqual((sorted(tag.get(i, texts[i - 1]) for i in want - refused), sorted(tag[i] for i in own & refused - want)),
+                         ([], []), "the generated() fixture lines the check took though check.jq refused them, and those it refused though check.jq took them")
         # A review line's scope other than whole, fix or reused (bug: a scope cardreview() never writes, taken by the check).
         scope = texts.index(json.dumps(line("review", scope="partial"))) + 1
         self.assertIn(scope, refused, f"the check tooka review line of scope partial: {texts[scope - 1]}")

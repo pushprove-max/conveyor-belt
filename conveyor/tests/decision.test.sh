@@ -214,6 +214,21 @@ t_decisionanswer() {
   grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the card did not go on with the answer decide gave: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: another card's build session ran `conveyor.sh decide` on a waiting card (its process carries
+# CONVEYOR_CARDRUN) and answered it, so the card could close as won't fix on an answer no one gave. decide refuses it,
+# leaves no answer file, and the owner's answer after it still goes through.
+t_decisioncardrun() {
+  local c=c20260101T000000-belt-7 out rc
+  setup '[]'; usdcard 7 "$c"
+  askstart "$c"
+  out=$(CONVEYOR_CARDRUN=c20260101T000000-belt-8 loop decide "$c" 1 2>&1); rc=$?
+  [ "$rc" = 2 ] && [ ! -e "$CARDS/$c.decided" ] && [[ $out == *"a card answers no decision"* ]] \
+    || { loop decide "$c" 1 > /dev/null 2>&1; wait "$ASKPID"; fail "decide $c 1 from card c20260101T000000-belt-8's process was not refused (exit $rc): $out"; }
+  loop decide "$c" 1 > /dev/null 2>&1 || fail "the owner's decide $c 1 after the refused one failed"
+  wait "$ASKPID"
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the card did not go on with the owner's answer: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: a Board button of a question the card no longer asks answered the card's next question with its
 # number, and one of a card that waits on no decision fell through to carddecide(), which keeps the number as a blocked
 # card's decision. While c7 waits, its records name a second question (asked at Q2): decide --asked with the time of
@@ -431,6 +446,19 @@ t_decisionwontfix() {
     || fail "option 1 \"WONT-FIX: leave the gap open\" answered, then no change: card $c's build line lacks the answer, or the card did not end with a closed line that names it: $(st "select(.card == \"$c\") | [.step, .reason, .wontfix] | @json") $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/closed" 2>&1)" = 7 ] && grep -qF -- '--reason not planned' "$STUB/close-comments" && [ ! -e "$CARDS/$c" ] \
     || fail "option 1 \"WONT-FIX: leave the gap open\" answered: #7 was not closed as not planned, or the worktree was kept: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
+}
+
+# Bug it catches: auto decide chose the won't-fix option (decide with CONVEYOR_DECIDEBY decision, as askcards() sends a
+# ledger answer not marked as the owner's), and the closed line and the public comment on #7 said the owner chose it.
+t_decisionwontauto() {
+  local c=c20260101T000000-belt-7 r
+  setup "[$(issue 7 2026-01-01)]"
+  CONVEYOR_DECIDEBY=decision wfcard "$c" 7 '{"question": "Close the gap?", "options": ["WONT-FIX: leave the gap open (Recommended)", "Fix it"]}' 'Left as asked.'
+  r=$(st "select(.card == \"$c\" and .step == \"closed\") | .reason")
+  [ "$r" = "Won't fix: an answer not the owner's (auto decide's or a Foreman's) chose to end the card with no change, option 1: WONT-FIX: leave the gap open (Recommended)" ] \
+    && [ "$(cat "$STUB/closed" 2>&1)" = 7 ] && grep -qF "an answer not the owner's (auto decide's or a Foreman's) chose to leave this issue as it is, option 1:" "$STUB/close-comments" \
+    && ! grep -qF 'the owner chose' "$STUB/close-comments" \
+    || fail "option 1 answered by a decision not the owner's: card $c's closed line or #7's comment does not say so, or credits the owner: $r $(cat "$STUB/close-comments" 2>&1)"
 }
 
 # Issue 2676 (D2). Bug it would catch: a session with no change was closed as won't fix with no such answer. The

@@ -150,7 +150,8 @@ t_needsdecideold() {
 # Bug it catches: with auto on and no Foreman, a card that asked the owner a decision waited for good, or auto picked an
 # answer for it that the owner must give. One run of the loop's job (needsjob(), whose needsauto() runs `auto decide`)
 # decides ND7, whose option 2 is recommended: logged under "## Decisions", answered in the ledger, and sent to the card
-# with `decide` (its answer file holds 2). ND8, with no recommended option, and n9, whose recommended option the pack's
+# with `decide` (its answer file holds 2, then "decision": the answer is not the owner's, so a won't-fix close does not
+# say the owner chose it, as it did). ND8, with no recommended option, and n9, whose recommended option the pack's
 # auto.reserved holds ("delete"), are each listed once under "## Waiting for the owner", left open, and given no answer;
 # a second run of the job lists them no second time.
 t_needsdecideauto() {
@@ -159,12 +160,12 @@ t_needsdecideauto() {
   ndcard "$n9" 9 2026-12-01T10:10:00Z 'Drop the old table?' 'delete it (Recommended)' 'keep it'
   naauto on; najob
   # Bug: a job that did not run needsask again after needsauto left ND7's auto answer for the next pass to send.
-  [ "$(cat "$T/$CASE/cards/$ND7.decided" 2>&1)" = 2 ] \
-    || fail "one run of the job did not send auto's answer to $ND7: $(cat "$T/$CASE/cards/$ND7.decided" 2>&1) $(ndrows "$ND7") $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/cards/$ND7.decided" 2>&1)" = $'2\ndecision' ] \
+    || fail "one run of the job did not send auto's answer to $ND7, marked not the owner's: $(cat "$T/$CASE/cards/$ND7.decided" 2>&1) $(ndrows "$ND7") $(cat "$T/$CASE/run.out")"
   najob
   w=$(awk '/^## Waiting for the owner$/ { on = 1; next } on' "$AUTOLOG")
   awk '/^## Decisions$/ { on = 1 } /^## Waiting for the owner$/ { on = 0 } on' "$AUTOLOG" | grep -q "^### [0-9][0-9]:[0-9][0-9] ask-$ND7: " \
-    && [ "$(ndrows "$ND7" | jq -r 'last.answer')" = '2. people' ] && [ "$(cat "$T/$CASE/cards/$ND7.decided" 2>&1)" = 2 ] \
+    && [ "$(ndrows "$ND7" | jq -r 'last.answer')" = '2. people' ] && [ "$(cat "$T/$CASE/cards/$ND7.decided" 2>&1)" = $'2\ndecision' ] \
     || fail "auto did not decide ask-$ND7 with its recommended option, log it and send it to the card: $(ndrows "$ND7") $(cat "$AUTOLOG") $(cat "$T/$CASE/run.out")"
   [ "$(grep -c "^- ask-$ND8: .*(no recommended option)$" <<<"$w")" = 1 ] && [ "$(grep -c "^- ask-$n9: .*(reserved: delete)$" <<<"$w")" = 1 ] \
     && [ "$(grep -c '^- ' <<<"$w")" = 2 ] || fail "ask-$ND8 and ask-$n9 are not each listed once for the owner: $(cat "$AUTOLOG")"
