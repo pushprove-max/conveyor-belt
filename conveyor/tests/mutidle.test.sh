@@ -155,19 +155,31 @@ t_mutstepsec() {
     || fail "mutstep after a 5-second run and a 30-second failed check: $(cat "$T/$CASE/run.out" "$T/$CASE/cards/c7.test" 2>&1)"
 }
 
-# The end of the Test step's runs (TEST_STEPEND, its test line's runEnd) moves by the mutation check's own seconds,
-# never to the time mutstep() is called. A one-second run ended 3 seconds ago (stepwait end), then settle() waited for
-# the records lock; with the rule Mutation checks off (the real mutgate()) the end stays, and a check that moves bash's
-# clock 30 seconds (no real wait) moves it 30. Bug it catches: mutstep() set the end to the time after the lock wait
-# but did not add that wait to sec, so the running hours placed the run seconds later than it was.
+# The Test step's runs and its mutation check each keep the seconds they ran in. A one-second run ended 3 seconds ago
+# (stepwait end, TEST_STEPEND), then settle() waited for the records lock. With the rule Mutation checks off (the real
+# mutgate()) the end, sec and the slot wait stay: the lock wait is no running time. A check that then moves bash's
+# clock one second (no real wait) ends the runs one second after its start, and the lock wait, from the run's end to
+# the check's start, is in sec and the slot wait and in TEST_STEPWAITAT; the running hours' reader (runs(),
+# pylib/snapshot/timerates.py) then gives the run's second before the wait and the check's after it. Bug it catches:
+# mutstep() moved the end by the check's seconds only, so the reader placed the check right after the run, before the
+# lock wait, and a check that ran in the next hour was counted in the hour before.
 t_mutstepend() {
   setup '[]'; mkdir -p "$T/$CASE/cards" || fail "the cards folder could not be made"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'e=$((EPOCHSECONDS - 3)); sec=1 TEST_STEPWAIT=0 TEST_STEPEND=$e; mutstep "$T/$CASE/cards/c7"; rc=$?
-    echo "off: $(mutwhen) rc=$rc moved=$((TEST_STEPEND - e)) sec=$sec"
-    mutgate() { SECONDS=$((SECONDS + 30)); return 0; }; mutstep "$T/$CASE/cards/c7"; echo "check: rc=$? moved=$((TEST_STEPEND - e)) sec=$sec"'
-  grep -qx 'off: off rc=0 moved=0 sec=1' "$T/$CASE/run.out" && grep -qx 'check: rc=0 moved=30 sec=31' "$T/$CASE/run.out" \
-    || fail "mutstep after a one-second run that ended 3 seconds before it (TEST_STEPEND), with the rule off, then with a 30-second check: $(cat "$T/$CASE/run.out")"
+    echo "off: $(mutwhen) rc=$rc moved=$((TEST_STEPEND - e)) sec=$sec wait=$TEST_STEPWAIT at=$TEST_STEPWAITAT"
+    mutgate() { SECONDS=$((SECONDS + 1)); return 0; }; mutstep "$T/$CASE/cards/c7"
+    echo "check: rc=$? e=$e end=$TEST_STEPEND sec=$sec wait=$TEST_STEPWAIT at=$TEST_STEPWAITAT"'
+  grep -qx 'off: off rc=0 moved=0 sec=1 wait=0 at=' "$T/$CASE/run.out" \
+    || fail "mutstep with the rule off after a one-second run that ended 3 seconds before it (TEST_STEPEND=now-3, sec=1): $(cat "$T/$CASE/run.out")"
+  local e end s w f t r
+  read -r e end s w f t <<< "$(sed -n 's/^check: rc=0 e=\([0-9]*\) end=\([0-9]*\) sec=\([0-9]*\) wait=\([0-9]*\) at=\([0-9]*\):\([0-9]*\) $/\1 \2 \3 \4 \5 \6/p' "$T/$CASE/run.out")"
+  [ -n "$t" ] && [ "$f" = "$e" ] && [ $((t - e)) -ge 3 ] && [ "$end" = $((t + 1)) ] && [ "$s" = $((t - e + 2)) ] && [ "$w" = $((t - e)) ] \
+    || fail "mutstep with a one-second check after a one-second run that ended 3 seconds before it (TEST_STEPEND=now-3, sec=1): $(cat "$T/$CASE/run.out")"
+  r=$(PYTHONPATH="$SRC" python3 -S -c 'import json, sys; from pylib.snapshot.timerates import runs; b, e, f, t = map(int, sys.argv[1:]); print(json.dumps(runs(b, e, [[f, t]])))' \
+    $((end - s)) "$end" "$f" "$t")
+  [ "$r" = "[[$((e - 1)), $e], [$t, $((t + 1))]]" ] \
+    || fail "the running hours' reader, given runEnd=$end sec=$s slotWaitAt=[[$f, $t]], placed the step's seconds at $r, not the run's second before the lock wait and the check's after it"
 }
 
 # The Test step's slot wait (TEST_STEPWAIT, its test line's slotWait) counts its mutation check's waits for a slot.

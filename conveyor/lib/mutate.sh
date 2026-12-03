@@ -191,13 +191,19 @@ mutgate() { # <the card's worktree> [step: test or build]
 # check's), 2 the check could not run (MUTWHY says why). Its seconds, its waits for a slot too, are added to card()'s
 # sec, the step's time on its test line (bash's dynamic scope), and its waits for a slot (the growth of TEST_SLOTS) to
 # the step's slot wait (TEST_STEPWAIT, which stepwait() ended before the check), and when they were (the growth of
-# TEST_SLOTSAT) to TEST_STEPWAITAT, so they are not counted as running time; its seconds are added to the end of the step's runs (TEST_STEPEND) too.
+# TEST_SLOTSAT) to TEST_STEPWAITAT, so they are not counted as running time; the end of the step's runs (TEST_STEPEND) moves to the check's end, with the wait before the check counted as above.
 mutstep() { # <worktree>
-  local x s=$SECONDS w=${TEST_SLOTS:-0} a=${#TEST_SLOTSAT}; mutgate "$1"; x=$?; s=$((SECONDS - s)); sec=$((sec + s))
-  # The end moves by the check's own seconds, as sec does: not to now, as a wait between stepwait end and here (settle()'s
-  # records lock) is in neither, and an end moved by it placed the step's runs that much later.
+  local x s=$SECONDS c=$EPOCHSECONDS g=0 w=${TEST_SLOTS:-0} a=${#TEST_SLOTSAT}; mutgate "$1"; x=$?; s=$((SECONDS - s)); sec=$((sec + s))
+  # A check that took seconds ends the step's runs (TEST_STEPEND) when it ended. A wait between stepwait end and its
+  # start (g, settle()'s records lock) is added to sec and to the slot wait, and when it was to TEST_STEPWAITAT, so the
+  # running hours place the runs before it and the check after it. A check that took none (Mutation checks off) leaves
+  # the end and sec alone: an end moved by that wait placed the step's runs that much later.
   # shellcheck disable=SC2034 # TEST_STEPEND is read by testrec() (lib/testrun.sh) and reusedrec() (lib/testcache.sh)
-  [ -z "${TEST_STEPWAIT:-}" ] || { TEST_STEPWAIT=$((TEST_STEPWAIT + ${TEST_SLOTS:-0} - w)); TEST_STEPWAITAT+=${TEST_SLOTSAT:a}; [[ ! ${TEST_STEPEND:-} =~ ^[0-9]+$ ]] || TEST_STEPEND=$((TEST_STEPEND + s)); }
+  [ -z "${TEST_STEPWAIT:-}" ] || {
+    [ "$s" = 0 ] || [[ ! ${TEST_STEPEND:-} =~ ^[0-9]+$ ]] || {
+      [ "$c" -le "$TEST_STEPEND" ] || { g=$((c - TEST_STEPEND)); TEST_STEPWAITAT+="$TEST_STEPEND:$c "; sec=$((sec + g)); }
+      TEST_STEPEND=$((TEST_STEPEND + g + s)); }
+    TEST_STEPWAIT=$((TEST_STEPWAIT + g + ${TEST_SLOTS:-0} - w)); TEST_STEPWAITAT+=${TEST_SLOTSAT:a}; }
   [ $x != 1 ] || printf 'conveyor: %s\n' "$MUTWHY" >> "$1.test"
   return $x
 }

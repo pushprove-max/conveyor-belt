@@ -1011,8 +1011,9 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 
 - `sec`: all the step took, and apart from it `wait`, the seconds it waited for a test slot, and `run`, the seconds
   its command ran (null when not known: a batch run another card made).
-- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. The running hours of
-  `conveyor.sh snapshot` leave this time out.
+- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. When a mutation check ran
+  after the runs, it also has the wait between the runs and the check. The running hours of `conveyor.sh snapshot`
+  leave this time out.
 - `slotWaitAt`: when those waits were, `[[<from>, <to>], ...]` in seconds since 1970. Left out when the step did not
   wait. The running hours leave out the hours that the step only waited.
 - `runEnd`: when the step's runs ended, in seconds since 1970. The running hours put the step's time before it, not
