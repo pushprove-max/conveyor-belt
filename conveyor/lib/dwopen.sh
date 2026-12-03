@@ -43,12 +43,15 @@ DWFROM='if any(.[] | objects; .doneWhen != null) then "" else
     | capture("kept patch of card (?<c>c[A-Za-z0-9-]+)").c) // "" end'
 # The unmet items of card <card>'s last Done-when check, as a JSON list (DWOPEN; [] when every item is met or there is
 # no check). A retry that lands, or tests, a kept patch with no build has no check of its own: the check of the card
-# whose patch it carries counts, and so on back up the chain (DWFROM, at most 20 cards). Prints why and fails when its
-# lines cannot be read, or the chain is longer or goes round.
+# whose patch it carries counts, and so on back up the chain (DWFROM, at most 20 cards). A card's lines are those of
+# the ended list and the card records (cardall(), lib/records.sh), then those of the retried file, where retry()
+# (lib/issues.sh) moved the lines of the card whose patch a retry carries. The retried file is read last: a move
+# between the two reads shows a line twice, never loses it. Prints why and fails when its lines cannot be read, or
+# the chain is longer or goes round.
 dwopen() { # <card>
   local l o c=$1 f seen=" $1 " i
   for ((i = 0; i < 20; i++)); do
-    l=$(stdb ask card "$c") || { echo "the lines of card $c could not be read, so the Done-when check of card $1 is not known"; return 1; }
+    l=$(cardall "$c" && stdb ask lines retried | jq -Rc --arg c "$c" 'fromjson? | objects | select(.card == $c)') || { echo "the lines of card $c could not be read, so the Done-when check of card $1 is not known"; return 1; }
     f=$(jq -rs "$DWFROM" <<<"$l" 2>&1) || { echo "the worktree line of card $c could not be read, so the Done-when check of card $1 is not known: ${f:0:400}"; return 1; }
     if [ -z "$f" ]; then
       o=$(jq -cs "$DWOPEN" <<<"$l" 2>&1) || { echo "the Done-when check of card $c could not be read: ${o:0:400}"; return 1; }

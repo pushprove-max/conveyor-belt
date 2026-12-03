@@ -4,7 +4,8 @@
 # Engine cases (issue 2706): a card that lands with Done-when items not met keeps its issue open (lib/dwopen.sh): its
 # commit says Refs, not Closes (landone(), lib/claim.sh), and the push comments on the issue with the unmet items and
 # waits for no close (dwkept(), pushone() in lib/push.sh), nor does the merge of the pull request with Land as pr
-# (mergeone()). A retry that lands a kept patch reads the check of the card it came from; a trailer that would close
+# (mergeone()). A retry that lands a kept patch reads the check of the card it came from, in the card records or the
+# retried file; a trailer that would close
 # the issue refuses the landing. A card with every item met still closes its issue.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -97,6 +98,21 @@ t_dwopenchain() {
   grep -qx 'Refs #7' <<<"$msg" && ! grep -q 'Closes #7' <<<"$msg" || fail "c7, landing c6's kept patch with D2 and D3 not met, closes #7: $msg"
   [ "$(jq -sc '[.[] | select(.card == "c7" and .step == "landed") | .open]' "$ST/cards.jsonl")" = '[["D2: item 2 of the issue","D3: item 3 of the issue"]]' ] \
     || fail "c7's landed line does not name c6's unmet D2 and D3: $(grep '"c7"' "$ST/cards.jsonl" | tail -n 2)"
+}
+
+# Bug it catches: retry() moves the blocked card's lines from the card records to the retried file, and dwopen() read
+# the card records alone, so the card that lands the kept patch read no check and its commit closed the issue. Blocked
+# c7's check leaves D2 and D3 unmet; once the real retry of issue 7 has moved its lines, c8, landing c7's kept patch,
+# must still read D2 and D3 as not met.
+t_dwopenretried() {
+  ckpt blocked_kept
+  dw_fix 1 '[]' '["D1 met: a.txt", "D2 not met: left for later", "D3 not met: left for later"]'
+  fx_in 'retry 7 && ! jq -e "select(.card == \"c7\")" "$ST/cards.jsonl" > /dev/null; echo "rc $?"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" || fail "the retry of issue 7 did not move c7's lines out of the card records: $(cat "$T/$CASE/run.out")"
+  dw_wt c8 'landing from the kept patch of card c7: no build and no review'
+  fx_in 'dwopen c8; echo "rc $?"'
+  grep -qx '\["D2: item 2 of the issue","D3: item 3 of the issue"\]' "$T/$CASE/run.out" && grep -qx 'rc 0' "$T/$CASE/run.out" \
+    || fail "c8, landing the kept patch of retried c7 with D2 and D3 not met, does not read them as open: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the Closes line said Refs, but a commit trailer the builder wrote (`Fixes: #7`, added to the message
