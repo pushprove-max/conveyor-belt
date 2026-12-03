@@ -344,8 +344,10 @@ its reply ends with one of two lines:
 
 When the reviewer answers GO, Conveyor closes the issue and the card ends as `closed`, not landed. For
 `DONE-OUTSIDE`, the issue's closing comment is the session's report, and the card's reason starts "Done outside
-the repository". When the reviewer answers NO-GO, or gives no clear verdict, the card is blocked, and the reason
-gives what the reviewer found.
+the repository". When the reviewer answers NO-GO to an `ALREADY-DONE` line for the first time, the card is built again,
+and the build session gets the reviewer's findings. Its change is checked and reviewed like any build's change. If it
+changes nothing again, its reply goes the same way as above, and a second NO-GO blocks the card. When the reviewer answers NO-GO to a `DONE-OUTSIDE` line, or gives no clear verdict,
+the card is blocked, and the reason gives what the reviewer found.
 
 Before a build, fix or review session starts, Conveyor checks that the CLI of its seat is on PATH. An update or a
 reinstall can remove a CLI for a short time. So when the CLI is missing, Conveyor reads the host's CLIs again for

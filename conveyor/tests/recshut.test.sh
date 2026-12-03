@@ -381,11 +381,13 @@ t_done() {
   ! loop retry 7 >/dev/null 2>&1 || fail "retry took back a card that closed its issue"
 }
 
-# The reviewer disagrees: blocked, its findings posted, the issue left open.
+# The reviewer disagrees after the card's one rebuild for its ALREADY-DONE line (adfix, as card() keeps it, set:
+# alreadyfix.test.sh has the first NO-GO): blocked, its findings posted, the issue left open, and no second rebuild.
 t_donenogo() {
   donewt 8 "$DONE"; echo "$NOGO" > "$STUB/review.1"
-  fx_in 'cd "$R" && nochange c0-8 8 "$CONVEYOR_CARDS/c0-8" "the brief of # Issue #8:"'
+  fx_in 'cd "$R" && adfix=told && nochange c0-8 8 "$CONVEYOR_CARDS/c0-8" "the brief of # Issue #8:"'
   [ "$RC" = 0 ] || fail "nochange exited $RC: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/sessions" ] || fail "a second NO-GO of an ALREADY-DONE line got another build session: $(cat "$STUB/sessions")"
   # Bug (#495): the reason said the kept folder holds the session's errors, but the review writes its own in their place.
   local c=c0-8
   st 'select(.issue == 8 and .step == "blocked") | .reason' | grep -qF "the issue asks. Its session's output and the last error output (of its review, when the review started) are kept in kept/$c/. ALREADY-DONE: a.txt already" || fail "a NO-GO on ALREADY-DONE does not say the kept errors are the review's: $(st 'select(.issue == 8 and .step == "blocked") | .reason')"

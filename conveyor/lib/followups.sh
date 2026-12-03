@@ -68,6 +68,7 @@
 # keeps the issue (and, as any failure not written, is tried again).
 . "$HERE/lib/standing.sh" || exit 1
 . "$HERE/lib/fufile.sh" || exit 1 # fufile(): one follow-up of followups()
+. "$HERE/lib/alreadyfix.sh" || exit 1 # alreadyfix(): the one rebuild of an ALREADY-DONE line the reviewer refused (nochange())
 MAIN_TEST_EVERY=3600 MAIN_ALONE=3
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() {
@@ -669,7 +670,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # did its work outside the repository: records in the state folder, issues filed) goes to one review the same way
 # (OUTSIDE): it checks the issue's Done-when lines against the evidence the line names, and on its GO
 # doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings.
-# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round.
+# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round, but the first NO-GO of an ALREADY-DONE line sends the card back to its build once (alreadyfix(), lib/alreadyfix.sh).
 # The untouched worktree is first moved to main as it stands, so the reviewer reads today's main, not the one the
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless
 # every file the ALREADY-DONE line names is the same on the new main (issue 552: on a busy belt main moves during
@@ -715,6 +716,7 @@ nochange() { # <card> <issue> <worktree> <brief>
     NO-GO) t="main does not do what the issue asks"
       # The reviewer's findings, on the reason's first line: what the evidence of work outside the repository lacks.
       [ $k = fixed ] || t="the evidence does not show the issue's work done: $(grep -Ev "$NOTFINDING" "$wt.review" | tr '\n' ' ' | head -c 600)"
+      [ $k != fixed ] || [ -n "${adfix:-}" ] || { alreadyfix "$wt"; return; }
       ncblock "$c" "$n" "$wt" "the session made no change and $claim. The reviewer says that ${t% }." "$kept $said"; return ;;
     *) ncblock "$c" "$n" "$wt" "the session made no change and $claim. The review of that claim ended without one clear verdict." "$kept $said"; return ;;
   esac
