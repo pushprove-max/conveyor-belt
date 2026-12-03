@@ -244,11 +244,13 @@ test('Self-heals tiles: harm rows sort by their move up to harm, follow the sort
   const w = boot({ tab: 'selfheals' });
   const d = data();
   // A: listed first, moved up last, seen once, waits. B: listed after A, moved up before A, seen 3 times, runs again.
+  // B is sent before A (self-heals list h35d9e87aebe0): sent as A, B, the expected order, a sort that gave every harm row
+  // the same time kept it and passed; sent as B, A, only a sort by the move time puts A first.
   d.panels.declined.data.heals[0].dropped = [
-    entry('h00000000000dA', { time: iso(T0 - 9 * DAY), sightings: 1, effect: 'self-heals', why: 'w', heal: 'wait', finding: '[P2] a.js:1 listed first',
-      dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 820 } }),
     entry('h00000000000dB', { time: iso(T0 - 5 * DAY), sightings: 3, effect: 'self-heals', why: 'w', heal: 'again', finding: '[P2] b.js:1 listed second',
       dropped: { time: iso(T0 - 4 * DAY), why: 'harm', filed: 821 } }),
+    entry('h00000000000dA', { time: iso(T0 - 9 * DAY), sightings: 1, effect: 'self-heals', why: 'w', heal: 'wait', finding: '[P2] a.js:1 listed first',
+      dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 820 } }),
   ];
   d.panels.declined.data.heals[0].entries = ENTRIES.filter((e) => !/s3$/.test(e.id));
   deliver(w, d);

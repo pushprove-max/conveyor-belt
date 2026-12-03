@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""More of the snapshot's port (pylib/snapshot/) on fixtures: the benefit hold of the pick (BENEFIT, lib/pick.sh),
+"""More of the snapshot's port (pylib/snapshot/) on fixtures: the benefit hold of the pick (BENEFIT, lib/benefit.sh),
 the files a failed test case counts for (OWNERS, lib/testfiles.sh) and the dollars of a list of steps (lib/snapshot.sh),
 each against that jq run on the same fixtures; the cards folder's live records, claims and main-red titles; the loop's
 state; and the machine's processes and disk. Run by conveyor/unit/unit.sh when a module named below changes, or from
@@ -54,37 +54,65 @@ enc = importlib.import_module("pylib.snapshot.jqv").enc
 jq, quoted = snapfix.jq, snapfix.quoted
 
 
-# Issue texts the benefit hold reads: no live case and no measured gain, with no risk named (held); the same with a
-# risk it guards against (security); a risk named only to deny it (DENY3 and the other denials: the risk is not what
-# the change guards); an approval line with no benefitYes from GitHub (still held); the claims only inside a code
-# block or a quote; a measured gain; and none at all.
+# Issue texts the benefit hold reads: a `Benefit:` or `Guards:` claim (held); one with a named risk (still held);
+# prose with no claim line, a claim line with no unmeasured token, one with no space after the label or indented, and
+# an approval line (none held: only benefitYes releases a claim); the claims only inside a code fence (not held).
 BODIES = [
-    "## Benefit\nNo live case is known. The gain was not measured.",
-    "## Benefit\nNo live case is known. The gain was not measured. It guards against a security hole.",
-    "## Benefit\nNo live case is known. The gain was not measured. A security flaw that the change does not touch stays.",
-    "## Benefit\nNo live case is known. The gain was not measured. This is unrelated to security.",
-    "## Benefit\nNo live case is known. The gain was not measured. Data loss, which it can't cause, is not the point.",
-    "## Benefit\nNo live case is known. The gain was not measured.\nBenefit approved: yes",
-    "## Benefit\n```\nNo live case is known. The gain was not measured.\n```\n> No live case is known.",
-    "## Benefit\nA live case: #12 failed twice. Measured: 40% faster.",
-    # The port read `_` as a word edge or as the apostrophe of `n't` other than the jq does: a name such as
-    # `.metadata_never_index` or `region_t` is no denial, `__never__` emphasis is one, and `region_t` in a `that`
-    # clause is no `n't` either.
-    "## Benefit\nNo live case known. Handling .metadata_never_index prevents data loss.",
-    "## Benefit\nNo live case known. Checking each region_t prevents data loss.",
-    "## Benefit\nNo live case known. This change renames the option __never__ because security checks run.",
-    "## Benefit\nNo live case known. Data loss that region_t sees does not matter.",
+    "Speed up the cache.\nBenefit: Not measured.",
+    "Keep the log.\nGuards: compliance. NO LIVE CASE known.",
+    "Write first.\nBenefit: No live case known.\nGuards: data loss.",
+    "Speed up the cache.\nNo live case is known. The gain was not measured.",
+    "Speed up the cache.\nBenefit: Saves 2 s a run.",
+    "Speed up the cache.\nBenefit:Not measured.\n  Benefit: Not measured.",
+    "Speed up the cache.\nBenefit: Not measured.\nBenefit approved: yes",
+    "Fix the docs.\n```\nBenefit: Not measured.\n```\n> Benefit: Not measured.",
+    "Fix the docs.\r\n```\r\nBenefit: Saves 2 s.\r\n```\r\nBenefit: Not measured.\r\n",
+    "Fix the docs.\n\n- Example:\n\n  ***\n\n    ~~~\n    Benefit: Not measured.\n    ~~~",
+    # The fences as unfenced() reads them: a fence in a list item after a lazy line; control characters (the marks)
+    # and a NUL in the text; an empty block; a block left open with blank lines and line breaks at the end.
+    "Fix the docs.\n\n- Example of the text\nthe docs keep:\n    ~~~\n    Benefit: Not measured.\n    ~~~",
+    "Fix the docs.\n\u0002~~~\n\u0001Benefit: Not measured.\nGuards: No live case.\u0000\n~~~",
+    "Fix the docs.\nBenefit: No live\u0000 case known.\nGuards: not measured\u0000",
+    "Fix the docs.\n\n~~~\n~~~\nBenefit: Not measured.",
+    "Fix the docs.\n\n~~~\nBenefit: Not measured.\n\n\n",
     "", None,
 ]
 
 
 class Hold(unittest.TestCase):
     def test_benefitwait_is_jq(self):
-        # Whether the pick holds an issue for its benefit (BENEFIT, lib/pick.sh): a wrong answer either picks an issue
-        # the owner must approve first or holds one that is free to build.
+        # Whether the pick holds an issue for its benefit (BENEFIT, lib/benefit.sh): a wrong answer either picks an
+        # issue the owner must approve first or holds one that is free to build.
+        # The jq reads the issues as the pick gives them, through benefitmarked() (lib/benefit.sh), which marks the
+        # fences with unfenced(); the port runs unfenced() too. The last two claims have benefitYes, true and false.
         xs = [{"number": i, "body": b} for i, b in enumerate(BODIES)]
-        want = jq(quoted("lib/pick.sh", "BENEFIT") + " map(benefitwait)", xs)
-        self.assertEqual(enc([benefitwait.benefitwait(x) for x in xs]), want)
+        xs += [{"number": 98, "body": BODIES[0], "benefitYes": True}, {"number": 99, "body": BODIES[0], "benefitYes": False}]
+        prog = quoted("lib/benefit.sh", "BENEFIT")
+        r = subprocess.run(["bash", "-c", '. "$1" && benefitmarked "$(cat)"', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
+                           input=json.dumps(xs), capture_output=True, text=True, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr[:600])
+        want = jq(prog + " map(benefitwait)", json.loads(r.stdout))
+        got = [benefitwait.benefitwait(x) for x in xs]
+        self.assertEqual(enc(got), want)
+        # Bug it catches: a claim read from the wrong lines (prose, a fenced claim) or one a benefitYes did not release;
+        # #8, a text saved with \r\n, freed when its closing fence with \r after it did not close the block; #11 and #12,
+        # marks or NULs in the text that hid a claim.
+        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 99], enc(got))
+
+    def test_marked_keeps_the_body_out_of_arguments(self):
+        # Bug: marked() passed the issue body as an argument of bash, which any local account reads with ps; a private
+        # issue's body leaked. It goes on stdin.
+        body = "No live case known. A private body.\n~~~\nsecret line\n~~~"
+        real, seen = subprocess.run, []
+        def spy(args, **kw):
+            seen.append((args, kw.get("input")))
+            return real(args, **kw)
+        with mock.patch.object(benefitwait.subprocess, "run", spy):
+            got = benefitwait.marked(body)
+        self.assertEqual(got, "No live case known. A private body.\n\u0002~~~\n\u0001secret line\n~~~")
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(any("private" in a or "secret" in a for a in seen[0][0]), f"marked({body!r}) ran {seen[0][0]}")
+        self.assertEqual(seen[0][1], body, f"marked({body!r}) gave stdin {seen[0][1]!r}")
 
 
 class Owners(unittest.TestCase):
@@ -249,8 +277,22 @@ class Record(unittest.TestCase):
         self.assertEqual({k: v["col"] for k, v in r["cols"].items()}, {"4": "belt", "5": "held", "11": "held"})
         self.assertEqual(r["open"]["count"], 3)
         self.assertEqual(r["metrics"]["today"]["landed"], 1)
+        # No landing of the 7 days had a review: no share, and the whole GO count (the Board's percent is of it, as the
+        # share to 3 places is not exact) is 0, as lib/snapshot.sh gives it.
+        self.assertEqual([r["cost"][k] for k in ("firstGo", "firstGoCount", "firstGoOf")], [None, 0, 0])
         empty = snapmain.out(inputs([], []))
         self.assertEqual([empty["belt"], empty["landed"], empty["landedCount"]], [[], [], 0])
+
+    def test_first_go_counted(self):
+        """Bug caught: cost.firstGoCount left at 0 (or firstGoOf not counting the reviewed landings), so Cost shows 0%
+        GO on the first review for every Python snapshot with reviewed landings. Two landed today: g1 GO at its first
+        review, g2 NO-GO then GO; lib/snapshot.sh gives 1 GO of 2, a share of 0.5."""
+        rv = [{"step": "review", "result": r, "time": f"2026-11-10T0{n}:00:00Z"} for n, r in enumerate(("GO", "NO-GO", "GO"), 1)]
+        runs = [snapfix.card("g1", 7, "landed", "2026-11-10T00:30:00Z", "2026-11-10T02:00:00Z", steps=rv[:1]),
+                snapfix.card("g2", 8, "landed", "2026-11-10T01:30:00Z", "2026-11-10T04:00:00Z", steps=rv[1:])]
+        cs, ws = metrics.cardruns(runs, snapfix.NOW, [], 60, "needs yes:")
+        r = snapmain.out(inputs(cs, ws))
+        self.assertEqual([r["cost"][k] for k in ("firstGo", "firstGoCount", "firstGoOf")], [0.5, 1, 2])
 
 
 # Open issues that wait on each other (1 and 2; 3, 4 and 5 through 4's other repository line, open), one waiting on a

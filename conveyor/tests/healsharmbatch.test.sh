@@ -106,6 +106,22 @@ t_harmbatchloop() {
     || fail "with harmbatch on and no other work, the run filed no batch of h00000000b4 or ended before it picked #100102: picked: $(st 'select(.step == "picked") | .issue' | tr '\n' ' '), $(tail -n 20 "$T/$CASE/loop.out")"
 }
 
+# Bug (self-heals list entry h8f7ec9224eb3): the loop filed a harm batch at a turn whose pick took the last slot, so
+# its card was queued while no slot was free. With a cap of 1, the turn that picks #4 fills it: the batch is filed
+# only at a later turn, once #4's card has ended. Each filing notes #4's last step by then.
+t_harmbatchfull() {
+  setup "[$(issue 4 2000-01-01T00:00:00Z P2)]"; harmlist; touch "$STUB/list-filed"
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  loop control cap 1 > /dev/null || fail "control cap 1 was refused"
+  tune '.tunables.idle = 100 | .tunables.poll = 100'
+  echo 'n=$(grep -o "Issue #[0-9]*" "$STUB/brief" | head -n 1 | tr -dc 0-9); echo "$n" > "f$n.txt"' > "$STUB/build"
+  echo 'jq -r "select(.issue == 4) | .step" "$ST/cards.jsonl" | tail -n 1 >> "$STUB/step-at-filing"' > "$STUB/create-cmd"
+  loop run > "$T/$CASE/loop.out" 2>&1 || fail "run exited non-zero: $(tail -n 20 "$T/$CASE/loop.out")" # loop: only run()'s own turn shows whether the filing sits after a pick that filled the cap
+  [ "$(jq -r 'select(.id == "h00000000b1") | .batched' "$ST/selfheals.jsonl")" = 100101 ] && [ "$(wc -l < "$STUB/step-at-filing")" = 1 ] \
+    && ! grep -qxE 'picked|worktree|deps|build' "$STUB/step-at-filing" \
+    || fail "with harmbatch on and a cap of 1, the run filed the harm batch #100101 while #4's card held the only slot, or not once: #4's last step at each filing: $(cat "$STUB/step-at-filing" 2>&1), $(hbatched), $(tail -n 20 "$T/$CASE/loop.out")"
+}
+
 # Bugs: the loop filed harm batch cards nobody turned on (the rule is off at first), or a control record written before
 # the rule existed (no rules.harmbatch) read as on.
 t_harmbatchoff() {
@@ -133,4 +149,27 @@ t_harmbatchareas() {
     && [ "$(jq -rsc 'map(objects | select(.batched != null)) | group_by(.batched) | map([.[0].batched, length])' "$ST/selfheals.jsonl")" = '[[100101,1],[100102,10]]' ] \
     && [ "$(jq -r 'select(.id == "h000000000111") | .batched' "$ST/selfheals.jsonl")" = null ] \
     || fail "healsharmbatch with 11 harm entries of area:engine and 1 of no area did not file one card of no area and one of the first 10 (rc $RC): $(cat "$T/$CASE/run.out") $(jq -sc 'map(.title)' "$STUB/filed" 2>&1) $(hbatched)"
+}
+
+# Bugs: a [cleanup] finding parked in place of a follow-up (effect cleanup, P2BATCH or FUCAP at any cap) was never filed
+# by the loop, so with p2followups batch and harmbatch on it waited for a batch by hand; and a card holding only such
+# entries did not hold its area back, so a second card was filed while it was open. Odd data: a cleanup entry the judge
+# sorted (not parked) stays for a batch by hand. The card has no type label and its Cleanup: line, as healsbatch()
+# files a batch of cleanup entries alone.
+t_harmbatchclean() {
+  local out
+  setup '[]'
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'e() { jq -cn --arg i "$1" --arg f "$2" --arg w "$3" "{id: \$i, time: \"2026-11-01T00:00:00Z\", card: \"c5\", issue: 5, repo: \"main\", area: \"area:engine\", finding: \$f, why: \$w, effect: \"cleanup\", from: \"review\"}" >> "$SELFHEALS"; }
+    printf -v cap "$FUCAPAT" 5
+    e h00000000c1 "[P3][cleanup] lib/c1.sh:1 the comment is stale" "$P2BATCH"; e h00000000c2 "[P3][cleanup] lib/c2.sh:2 the name is old" "$cap"
+    e h00000000j1 "[P3] lib/j1.sh:1 a dead branch" "its fix changes no behaviour"
+    healsharmbatch; echo "rc $? type=$TYPE"
+    e h00000000c3 "[P2][cleanup] lib/c3.sh:3 the helper is copied" "$P2BATCH"; HEALSHARMED=$((SECONDS - 60)); healsharmbatch; echo "rc $?"'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -c '^rc ' <<<"$out")" = 2 ] && grep -q '^rc 0 type=.' <<<"$out" && grep -qx 'rc 1' <<<"$out" && [ "$(wc -l < "$STUB/filed")" = 1 ] \
+    && [ "$(hbatched)" = 'h00000000c1=100101 h00000000c2=100101 h00000000j1=null h00000000c3=null' ] \
+    && jq -r .body "$STUB/filed" | grep -q '^Cleanup: ' && ! jq -e --arg t "$(sed -n 's/^rc 0 type=//p' <<<"$out")" 'any(.labels[]?; .name == $t)' "$STUB/filed" > /dev/null \
+    || fail "healsharmbatch with harmbatch on and the parked cleanup entries c1 (P2BATCH) and c2 (FUCAP at cap 5) beside the judge's cleanup j1 did not file one card of c1 and c2 alone, with no type label and its Cleanup: line, then none for c3 while it was open: $out $(cat "$STUB/filed" 2>&1) $(hbatched)"
 }

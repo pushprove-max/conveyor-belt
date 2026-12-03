@@ -131,7 +131,7 @@
   // out, the rule whose change is out; step, the step shown (start: Step 0 is shown in its place); act, the control of the
   // box focused last, focused again when a redraw replaced it; from, the project picked on Step 0, Starting preset or
   // project; preset, the id of the preset picked there (from and preset: one at most); plain, a default button sends.
-  const ONB = 'onboard';
+  const ONB = 'onboard', BAR = 'undo-bar';  // BAR: the Undo bar (rules-studio.js) as S.from, whose own line says the answer
   const OB = { box: null, line: null, open: false, later: new Set(), repo: null, keys: [], set: new Set(), rule: null, out: null, step: 0, start: false, act: null, from: null, preset: null, plain: false };
   // cores: the machine's cores kept for the user as
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
@@ -256,7 +256,7 @@
   // S.said: the text and the Undo the line shows and its panel, which a refused change keeps (wait).
   function say(text, undo, where = S.from) {
     S.said = { text, undo: undo || null, where };
-    S.at.forEach(({ el }, id) => { const n = el.querySelector('.rules-note'); if (n && id !== where) n.replaceChildren(); });
+    [...S.at, [BAR, { el: document.getElementById('rules-undo-bar') }]].forEach(([id, { el }]) => { const n = el && el.querySelector('.rules-note'); if (n && id !== where) n.replaceChildren(); });
     const n = tabLine(where);
     if (n) n.replaceChildren(undo ? S.ctx.undoLine(text, undo) : text);
   }
@@ -588,7 +588,7 @@
   // An Undo on a note line armed by undoAsk whose arming ended (timed out, or another armed): the page's reload waits
   // on each [data-armed].
   function disarmOld() {
-    [...Array.from(S.at.values(), (p) => p.el), OB.box].forEach((el) => {
+    [...Array.from(S.at.values(), (p) => p.el), OB.box, document.getElementById('rules-undo-bar')].forEach((el) => {
       if (el) el.querySelectorAll('.rules-note [data-act="undo"][data-armed]').forEach((b) => {
         if (b.dataset.armed !== S.armed) { delete b.dataset.armed; b.classList.remove('board-danger'); b.textContent = 'Undo'; }
       });
@@ -653,7 +653,7 @@
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
   const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, SETS, partOf, ARM_MS,
-    KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
+    KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared));

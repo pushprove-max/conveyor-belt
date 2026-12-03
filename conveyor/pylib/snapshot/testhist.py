@@ -247,12 +247,25 @@ class Owners:
             return {**l, "failures": {k: v for k, v in rf.items() if k != "timeout"}, "tail": g(l, "rerun", "tail")}
         return None
 
+    def fverdicts(self, l, fl):
+        """FAILURE's fverdicts($f): the verdicts of one failed step's cases that count for the file fl."""
+        return [x["verdict"] for x in objs(arr(l.get("verdicts"))) if any(o == fl for o in (self.caseowners(x["case"]) if isinstance(x.get("case"), str) else []))
+                and isinstance(x.get("verdict"), str)]
+
+    def fverdict(self, l, fl):
+        """FAILURE's fverdict($f): the verdict of one failed step for the file fl: main, flaky, card or None."""
+        v = self.fverdicts(l, fl)
+        return next((w for w in ("main", "flaky", "card") if w in v), None)
+
+    def notown(self, l, fl):
+        """FAILURE's notown($f): the step failed in fl on main too or flaky, with no case of the card's own there."""
+        v = self.fverdicts(l, fl)
+        return any(w in ("main", "flaky") for w in v) and "card" not in v
+
     def failure(self, l, fl):
         """FAILURE's failure($f): one failed step as a failure of the file fl."""
         vs = objs(arr(l.get("verdicts")))
-        v = [x["verdict"] for x in vs if any(o == fl for o in (self.caseowners(x["case"]) if isinstance(x.get("case"), str) else []))
-             and isinstance(x.get("verdict"), str)]
-        verdict = next((w for w in ("main", "flaky", "card") if w in v), None)
+        verdict = self.fverdict(l, fl)
         cases = []
         for x in objs(arr(g(l, "failures", "files"))):
             if not isinstance(x.get("file"), str):

@@ -114,76 +114,12 @@ Each card builds, reviews, tests and lands as any card does. No size check split
 
 ## Build
 
-An issue that says no live case is known, or that the gain was not measured, does not start a card unless it names a
-risk it guards against: security, compliance, data loss, a silent fallback or fail-loud. The Board shows it as
-skipped by the rule `no live benefit`, a rule of Conveyor's own: you cannot queue it from the Board or change it in
-Rules. To release it, add a `Benefit approved:` line to the issue. Add it as the repository's owner, or with the
-GitHub account that Conveyor uses (the account gh is signed in as). Conveyor reads the edit history of the issue: the
-line releases the issue only when one of these two accounts added it. A line that another person added does not
-release the issue, also when the owner saves the text later. This is also true when the owner corrects that line: a
-new line counts as a correction of a line that another person wrote when each word differs by at most one letter
-or digit (added, removed or changed, or two that changed places), or by two removed letters. When two letters are
-removed, the word keeps more letters than it loses, or it loses only letters that are the same as the letter next to
-them, and it loses a first letter only when that letter is the same as the letter next to it. So `xowner`, `owenerr`,
-`aaowner` and `owner` are the same word, and so are `mmss` and `ms`, but `disapproved` and `approved` are not, and neither are
-`unmeasured` and `measured`, `No NNTP` and `NNTP`, `ms` and `hr`, `11` and `22` or `10000` and `100`. A
-word that is added or removed makes a new line, so a
-`Benefit not approved:` line that the owner changes to `Benefit approved:` releases the issue. If another person
-edits the text after the line is
-added, the issue is held again. A later edit by one of these two accounts, such as a typo fix, does not release it. To
-release it again, one of these two accounts adds a new `Benefit approved:` line. The old line can stay. If the edit history is not
-complete, for example when someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
-condition in that line does not count as a risk. A risk named in a sentence that denies it, such as `This change does
-not affect security.` or `This change is unrelated to security.`, does not count either. A `not`, `no`, `without`
-or `unrelated` before the risk in the same sentence also cancels it across an `or`, a `when` and an `if`. So `This
-change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
-run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. A
-sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
-a code fence, a rule or a line that starts with a label such as `Guards:` or `**Guards:**` starts a new one. The
-line under a heading also starts a new one. Bold text that goes on past its colon, such as `**Security: Check
-failed**`, is no label, so it stays in the sentence above. Inside a code fence, no line is a heading, a label or a
-list item, so the lines in the fence stay one text. When the fence has a blank line, Conveyor reads the
-fence text two ways: as one text, and as one text for each part between blank lines. A risk in the fence counts only
-when both ways name it, so a `not` before the blank line still keeps the issue held. A line that starts with
-emphasis, such as `*when security checks run*.`, does not. A quote or a code span can wrap onto the next line, also
-before a label, but it stops at a blank line, a list item, a heading, a line that starts with `>`, a table row, a code fence or a rule. In a quote or a
-code span, only a risk word counts, and none counts when the quote says no to it, as in `"No data loss"`. No other word or mark
-in it ends a sentence, stops or starts a denial, or gives a reason. So `This fix prevents data loss after the log says
-"Write failed. Do not retry."` names a risk, and a code span such as `data.loss` is no risk. An `and`, a `but`, a semicolon outside a quote or a code span or a word that starts a reason or a condition of its own (`because`, `unless`, `while`,
-`whereas`, `although`, `though`) stops the denial. So `This fix does not retry failed writes because retrying can
-cause data loss.`, `The new worker won't because retrying can cause data loss.` and `This fix does not restore the
-backup unless the primary copy is at risk of data loss.` name a risk. The denial does not stop in four cases. A `not`
-or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
-option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
-denial: `This change does not touch the cache even while security checks run.` names no risk. It does not when the
-`while` part names the risk as a harm: something causes, leads to or results in the risk, or the risk occurs,
-happens, recurs, arises, persists, exists or is possible or likely. So `The old worker does not lock the cache even
-while data loss during concurrent writes is possible.` names one, and `This change does not touch the cache even
-while security is being checked.` does not. A `because` part that a
-`but because` follows is the reason that the sentence denies, with or without commas: `This job does not run because a
-security check passes, but because the timer expires, as designed.` names no risk. The `but because` starts a new claim
-only when a clause with its own subject follows its reason: a comma and `it`, `they`, `we`, `he`, `she`, `I` or `you`,
-or such a word right after a short reason such as `it must`. So `This fix does not retry failed writes because
-retrying can cause data loss but because the timer is shared, it leaves the schedule alone.` and `This fix does not
-retry failed writes because retrying can cause data loss, but because it must it still logs failures.` name a risk. A
-clause in any other form, such as `but because the timer is shared, the job waits`, keeps the first reason denied: add
-a `Benefit approved:` line to release such an issue. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
-`This cache fix does not change the rule that keeps writes although the security check fails.` names no risk. A
-`because` after such a part still stops the denial: `This fix does not retry writes that
-fail because retrying can cause data loss.` names a risk. So a `because` inside a quote does not stop it: `This cache fix
-does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
-is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits
-(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. A backslash escapes the character after it, as in
-JSON text: `\\` is a backslash, and an escaped quote mark (`\"`) does not start or end a quote but counts as another
-quote mark. When any other quote mark is in the sentence, the `because`
-does not stop the denial, and the issue waits for `Benefit approved:`. An `and` in a list of the things the sentence denies does not stop it: `This
-change does not address latency and data loss caused by write errors.` names no risk. A comma stops it too, unless
-the comma is
-part of a list that ends in `or`: `This change does not affect security, introduce a compliance risk, or delay the
-build.` names no risk. A word after the risk that denies something else does not cancel it either. So `The old write
-order can cause data loss without a crash.`, `The old code runs without a lock and can cause data loss.` and `If the
-write is not synced, this change prevents data loss.` name a risk. So does `This fix prevents data loss and compliance
-risks caused by write errors without adding a new security risk.` An issue that does not use those words is not held.
+An issue with a `Benefit:` or `Guards:` line that says `Not measured` or `No live case` does not start a card until
+the owner approves it. The Board shows it as skipped by the rule `no live benefit`, a rule of Conveyor's own: you
+cannot queue it from the Board or change it in Rules. To release it, add a comment with a line such as
+`Benefit approved: 2026-12-02, approve and build` as the repository's owner, or add the label `benefit-approved`.
+[The benefit hold](configuration.md#the-benefit-hold) gives the lines that Conveyor reads, who the owner is, and when
+a line in the issue text counts.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
 (its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex
@@ -246,6 +182,14 @@ The review, the judge and the other sessions do not get it. A card with no Done-
 no section. The card records stay locked only while the section reads them, not while it sorts the findings. The build
 or fix line shows `willcheckLockSec`, the seconds it waited for that lock, and `willcheckSec`, the seconds it read and
 sorted the records. Each one shows only when it is 1 second or more.
+
+The section also warns of up to 2 active bug patterns that a pattern scan found (`conveyor.sh testaction
+pattern-scan`, [Commands](commands.md)). A pattern is active while it is proposed or filed. A dismissed or landed
+pattern does not show. A pattern shows when its target is a file that the issue names, or when its area is a folder
+of such a file. The most severe come first. Each one shows as `- Pattern [<id>]: <summary>`, at most 180 characters,
+after the fix's own findings and before the older findings, inside the same limit of 2,000 characters. With no
+`patterns.json` in the test actions folder, the section has no pattern. When `patterns.json` is there but does not
+read, the build or the fix stops with a block that names the patterns store.
 
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
@@ -439,6 +383,9 @@ slot and its worktree, and it waits for your answer with no time limit. `conveyo
 Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
 same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
 its build step again and leaves Needs you.
+An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
+as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
+not blocked, and the belt does not pick the issue again.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
@@ -640,7 +587,8 @@ it, and reads the code before it accepts a finding marked `differs` or `none`. T
 keeps the number of findings of each mark as `proofLines`.
 
 Each review's line also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
-the last review's findings, and `reused` when the last review stands and no new review runs.
+the last review's findings, and `reused` when the last review stands and no new review runs. The one review of a port,
+which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`.
 
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
 ([Setup](setup.md)), it can also run `cb-ast run -p '<pattern>' -l <language>`, an ast-grep search that cannot
@@ -687,7 +635,7 @@ the fix. When a fix could continue that session, and the session has had no requ
 and route as the session had, so that it uses the same prompt cache. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.
-It sends two at most in one review. Each request shows in the card's steps as a `warm` line. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
+It sends two at most in one review. Each request shows in the card's steps as a `warm` line, and its bar on the card's track ends when the request ended. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
 After an answer that reads the session's prompt cache, the time limit for a fix that continues the session starts
 again. A request that gets no answer, or whose answer reads none of that cache, shows `failed` with its reason, the
 time limit does not start again, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
@@ -858,7 +806,8 @@ whatever kind the judge gives it.
   instead. Below the follow-up depth cap, a `harm` finding that names one of the pack's `pipelineFiles` goes to the
   self-heals list too, unless the standing kind `review-followup` lets it through (Declined findings and follow-ups,
   below). At the cap, a P0 or P1 gets a card of its own, and a P2 or P3 goes to the self-heals list. Such a finding keeps the
-  kind `harm` on the list: the Self-heals page shows it under the Real bugs chip.
+  kind `harm` on the list: the Self-heals page shows it under the Real bugs chip. A P2 or P3 of these with the mark
+  `[cleanup]` (below) goes on the list as `cleanup`.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
@@ -907,7 +856,9 @@ the rule below is on. The Foreman's status gives the count and does not report t
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
 entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
 and no open harm batch card. The card holds up to 10 of the area's `harm` entries, and it goes to the queue, so you
-do not have to release it. When that card lands or closes, the next `harm` entries of the area get a new card. The
+do not have to release it. The loop also takes a `cleanup` entry that went on the list in place of a follow-up (a
+`[cleanup]` P2 or P3 of a follow-up card, of a card at the depth cap, or of the rule `rules.p2followups` set to
+`batch`), as it takes a `harm` entry. It does not take a `cleanup` entry that the judge sorted. When that card lands or closes, the next `harm` entries of the area get a new card. The
 rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.

@@ -216,6 +216,13 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .btn-cost[aria-pressed="true"] { background: var(--warn-bg); border-style: solid; }
 .btn-final[aria-pressed="true"], .board-danger[aria-pressed="true"] { background: var(--bad-bg); }
 .btn, .btn-undo { max-width: 100%; white-space: normal; text-align: left; }
+/* An option of a decision keeps its spaces: two options that differ only in them are two answers, which white-space:
+   normal draws the same. */
+.btn-option { white-space: pre-wrap; flex-wrap: wrap; }
+/* An option's sentences run on in one item of the button's row, so a long text wraps between its words on a phone. */
+.option-said { min-width: 0; overflow-wrap: anywhere; }
+.option-said .why-line { display: inline; }
+.option-space { color: var(--muted); }
 .btn-undo { min-height: 28px; padding: 0 var(--sp-2); }
 .undo-line { overflow-wrap: anywhere; }
 /* An action the host took, waiting for the loop: greyed in place, its buttons gone, until it leaves or is refused. */
@@ -274,11 +281,15 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .rules-tile { display: grid; justify-items: start; gap: 2px; text-align: left; white-space: normal; }
 .rules-tile-name { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
 .rules-tile-value { overflow-wrap: anywhere; }
-/* The Undo bar: the last change made here and its Undo, pinned to the bottom of the window while it has an Undo. */
-.rules-undo-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 var(--sp-5); background: var(--bg); color: var(--text); border-top: 1px solid var(--border); }
+/* The Undo bar: the last change made here and its Undo, pinned to the bottom of the window while it has an Undo. It is
+   never taller than the room the page leaves for it (--undo-room): a line that wraps more (a long preset name on a
+   phone) scrolls in the bar. */
+:root { --undo-room: 5rem; }
+.rules-undo-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 var(--sp-5); background: var(--bg); color: var(--text); border-top: 1px solid var(--border);
+  max-height: var(--undo-room); overflow-y: auto; }
 .rules-undo-bar[hidden] { display: none; }
 /* The page leaves room under the panels for the bar, so it covers no rule at the foot of the page. */
-#grid:has(+ .rules-undo-bar:not([hidden])) { padding-bottom: 5rem; }
+#grid:has(+ .rules-undo-bar:not([hidden])) { padding-bottom: var(--undo-room); }
 #grid[data-rules-view] > .panel[data-view-off],
 #onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"])) { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
@@ -974,6 +985,9 @@ strong.text-pill { font-weight: 700; }
 .panel[data-panel="release"][data-size="small"] .release-steps .row-main,
 .panel[data-panel="release"][data-size="small"] .release-go { flex-direction: column; align-items: stretch; }
 .panel[data-panel="release"][data-size="small"] .release-version { width: 100%; }
+/* The diff scan's warnings above the version and Release (parts/release-scan.js): a reason block with the warn rule. */
+.why-block.release-scan { --why: var(--warn); margin: var(--sp-2) 0; }
+.release-scan-items { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
 /* The release notes under step 1 (#release-notes, parts/release-notes.js): the notes as text at a reading width, Edit,
    and in their place the text box, as wide as the step, with Save and Cancel; the style check's findings under it.
    A desktop gives the box the most lines, a tablet fewer; a phone fewer again, in a font no phone zooms in on, with
@@ -1219,7 +1233,7 @@ strong.text-pill { font-weight: 700; }
 .pre-acts { padding-top: var(--sp-2); border-top: 1px solid var(--surface-2); }
 .pre-also { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); min-height: 32px; }
 .pre-diff .pre-check input, .pre-also input { width: 18px; height: 18px; }
-/* The box's whole cell is its label: a press anywhere in it sets the box (44px high on a phone). */
+/* The box's label (.pre-hit) fills its cell but for the cell's padding: a press on the label sets the box (44px high on a phone). */
 .pre-hit { display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .pre-usedby, .pre-none { margin: 0; }
 .pre-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
@@ -1256,8 +1270,8 @@ strong.text-pill { font-weight: 700; }
   .pre-diff .pre-hit { min-width: 44px; min-height: 44px; height: 100%; }
   .pre-diff .pre-rule { grid-column: 2 / -1; }
 }
-/* Phone (under 600px): Overwrite's menu and button take a line of their own, under the other buttons. */
-@media (max-width: 599px) { .pre-bar .pre-over { flex-basis: 100%; order: 1; } }
+/* Phone (under 600px): Overwrite's menu and button, last in the line (rules-presets.js), take a line of their own. */
+@media (max-width: 599px) { .pre-bar .pre-over { flex-basis: 100%; } }
 .rules-refused { flex-basis: 100%; font-size: var(--fs-sm); color: var(--bad); }
 .rules-suite, .rules-suite-kinds { flex-basis: 100%; display: grid; gap: var(--sp-1); }
 .rules-suite-kinds { grid-template-columns: repeat(auto-fit, minmax(18ch, 1fr)); }
@@ -1340,8 +1354,8 @@ strong.text-pill { font-weight: 700; }
   .tests:has(> .tests-map + .tests-speed) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tests:has(> .tests-map + .tests-speed) > :not(.tests-map):not(.tests-speed) { grid-column: 1 / -1; }
 }
-.tests-speed, .tests-speed-plan, .tests-speed-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
-.tests-speed-edit { margin-left: var(--sp-3); }
+.tests-speed, .tests-speed-plan, .tests-speed-cards, .tests-patterns, .tests-patterns-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-dismiss { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }
@@ -1372,8 +1386,15 @@ strong.text-pill { font-weight: 700; }
 /* The table's eleven columns need about 750px even with each head wrapped (File keeps 24ch), more than a Small panel
    has at 1440px (about 420px): the Status column stays at the right edge of .tests-scroll and the figures scroll under
    it, so Status is read with no sideways scroll. Each chip and each line in it wraps (a wholeOnly file's cost sentence
-   was one nowrap line wider than the panel), so the column is as narrow as its 16ch: File's 24ch and Status fit. */
+   was one nowrap line wider than the panel), and no part of it sets a width over 16ch: the least width the column
+   needs is its 16ch min-width, or its longest word when that is longer, plus its padding. With words of 16 characters
+   or fewer, File's 24ch and Status fit; the table may give the column more than that when the panel has room. */
 .tests-table .tests-status { position: sticky; right: 0; min-width: 16ch; background: var(--surface); box-shadow: -1px 0 0 var(--surface-2); }
+/* A sticky cell is a stacking context of its own: the Status heading's hint (.tests-hint, below it) stays at the
+   heading's level, so the heading stacks above the rows' Status cells, which would paint over the hint. */
+.tests-table th.tests-status { z-index: 1; }
+/* The Status column is pinned to the right edge of .tests-scroll: its hint opens to the left, or the box cuts it off. */
+.tests-table th.tests-status .tests-hint { left: auto; right: 0; }
 .tests-table .tests-status .chip { white-space: normal; border-radius: var(--radius-sm); }
 .tests-table .tests-status .tests-quiet { white-space: normal; overflow-wrap: anywhere; }
 .tests-untimed { color: var(--muted); }

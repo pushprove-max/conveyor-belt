@@ -52,7 +52,7 @@ git() { command git "$@" 8>&-; }
 # machine, perf, install, setup, requires, lint.
 . "$HERE/lib/paths.sh" || exit 1
 # A command started from an install older than the commit the project runs (#2018: an old copy's `shut` sent a shut
-# issue back to the queue, its older check.jq set records aside) runs on the project's install instead, before it
+# issue back to the queue, its older record check set records aside) runs on the project's install instead, before it
 # reads or writes the project's state; with that install missing, it changes nothing. The project's commit, each in
 # this order: packruns()'s (lib/packread.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
 # check), or, for a pack with no plugin key, the checkout's HEAD, whose code is the checkout's conveyor/conveyor.sh,
@@ -142,7 +142,7 @@ cmd precheck precheck.sh 'precheck [<issue> <reply file>]'
 cmd size size.sh 'size --list'
 cmd wording wording.sh 'wording adversarial | review'
 cmd auto auto.sh 'auto on | narrow | off | status | band | rules | decide | rulings | send | standing [<run> | <kind> on|off] | act <kind> <what> | reserved'
-cmd foreman foreman.sh 'foreman [status [<project>] | <claude argument>...]'
+cmd foreman foreman.sh 'foreman [status [<project>] | check-issue <body-file> [--kind fix|feat] | <claude argument>...]'
 cmd lane lane.sh 'lane research create | lane fast create | review | land | reset [--drop <sha>] | tell <message>'
 cmd flaky flaky.sh 'flaky add <case> <source> <note> | flaky off <case> <source> <note>'
 cmd full-test full-test.sh 'full-test [--no-cache] [push] | anyway <run id> [--by <who>]'
@@ -152,9 +152,10 @@ cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]
 cmd release release-prep.sh 'release <version> [--anyway] [--allow-commit <sha>]... [--by <who>]'
 cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --serial] [--machine local] | release-run anyway <version> --by <who> | release-run skip <version> --by <who> [--allow-commit <sha>]... | release-run stop [<version> | <since>] | release-run atonce [--machine local]'
 cmd suite-machine suite-machine.sh 'suite-machine check [--json]'
-cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction stop <id>'
+cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction stop <id>'
 cmd testissue testaction.sh 'testissue <test file> <title> <body>'
 cmd suite-plan testaction.sh 'suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... | suite-plan apply <id> <setting>...'
+cmd pattern-scan testaction.sh 'pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... | pattern-scan dismiss <id> <pattern id> --why <reason>'
 cmd cardissue testaction.sh 'cardissue <card id>'
 cmd cardyes testaction.sh 'cardyes <card id> <line>'
 cmd decide testaction.sh 'decide <card id> <decision | option number [--asked <time>]>'

@@ -130,7 +130,10 @@ t_busykernel() {
   awk -v c="$cpu" 'BEGIN { exit !(c ~ /^[0-9]+\.[0-9]$/ && c < 150) }' || fail "busy_table 0.2 gave the busy loop (pid $p) a CPU of '$cpu': the 0.6 s of slow I/O scans were counted in a look of 0.2 s (want under 150%): $out"
   awk -v m="$ram" -v r="$rss" 'BEGIN { d = m - r; exit !(m ~ /^[0-9]+\.[0-9]$/ && m > 0 && d < 0.5 && d > -0.5) }' \
     || fail "busy_table 0.2 gave the busy loop (pid $p) a RAM of '$ram' MB, not its VmRSS of $rss MB: $out"
-  [ "$io" = 10.0 ] || fail "busy_table 0.2 gave the busy loop (pid $p) a disk I/O of '$io' MB/s, not its 2 MB written over 0.2 s (10.0): $out"
+  # Bug caught too: the 2 MB the second scan reads were divided by the look of 0.2 s (10.0 MB/s), though the two scans
+  # are at least 0.5 s apart (0.3 s each, the look between): 4.0 MB/s at most. Under 0.5 would be over 4 s apart.
+  awk -v o="$io" 'BEGIN { exit !(o ~ /^[0-9]+\.[0-9]$/ && o <= 4.0 && o >= 0.5) }' \
+    || fail "busy_table 0.2 gave the busy loop (pid $p) a disk I/O of '$io' MB/s, not its 2 MB written between two I/O scans at least 0.5 s apart (4.0 at most): $out"
 }
 
 # Bug: the card's own engine process (card(), which works in the project's main folder, not the worktree) and what it

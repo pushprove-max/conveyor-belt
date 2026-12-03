@@ -29,6 +29,9 @@
     marks.forEach((b) => { if (b.dataset.armFor !== now) delete b.dataset.armed; });
     const armed = marks.filter((b) => b.hasAttribute('data-armed')).map((b) => [b.dataset.act, b.dataset.armEnd]);
     const fresh = sheetEl(S.m);
+    // A button armed before its label changed (a count came) loses its mark too, so its copy goes in and is armed again
+    // in the same window: kept, the end of its arming would put back the label it was made with (twice(), app.js).
+    marks.forEach((b) => { const f = fresh.querySelector(`[data-act="${b.dataset.act}"]`); if (f && f.dataset.label !== b.dataset.label) delete b.dataset.armed; });
     if (drawn && drawnFor === S.sheet && drawn.parentNode === S.el && S.el.childNodes.length === 1) patch(drawn, Array.from(fresh.childNodes));
     else { S.el.replaceChildren(fresh); drawn = fresh; drawnFor = S.sheet; }
     armed.map(([x, end]) => [S.el.querySelector(`.sh-sheet [data-act="${x}"]`), end]).filter(([b]) => b && !b.disabled && !b.hasAttribute('data-armed')).forEach(([b, end]) => { if (end) b.dataset.armEnd = end; b.click(); });
@@ -54,7 +57,7 @@
     const cancel = h('button', 'btn btn-quiet', 'Cancel'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', docs ? `File and queue · ${plural(v.kept.length, 'entry', 'entries')}` : `File ${n === null ? 'batch cards' : plural(n, 'batch card', 'batch cards')} and queue`);
     cancel.type = 'button'; cancel.dataset.act = 'sheet-cancel'; cancel.addEventListener('click', closeSheet);
     [[held, 'held', 'Click again to file it held'], [queue, 'queue', 'Click again to file and queue it']].forEach(([b, how, ask]) => {
-      b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.disabled = fileOff(v);
+      b.type = 'button'; b.dataset.act = `sheet-${how}`; b.dataset.focus = `sheet-${how}`; b.dataset.label = b.textContent; b.disabled = fileOff(v);
       S.ctx.twice(b, 'spend', ask, () => fileSheet(how === 'held'));
       b.addEventListener('click', () => { if (b.hasAttribute('data-armed')) b.dataset.armFor = keptOf(sheetModel(S.m)); });
     });
@@ -142,6 +145,7 @@
     const fl = h('ul', 'sh-files');
     Array.from(files).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).forEach(([f, n]) => {
       const li = h('li', null);
+      li.dataset.key = f;  // kept by its file (patch, heals-page.js), not by its place in the list
       li.append(h('code', 'sh-at', f), h('span', 'sh-files-n', plural(n, 'entry', 'entries')));
       fl.append(li);
     });

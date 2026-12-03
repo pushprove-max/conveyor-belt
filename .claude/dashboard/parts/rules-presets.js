@@ -52,13 +52,13 @@
   const FIXSEATS = ['fix', 'testFix'], ANYSEAT = SEATS.concat(FIXSEATS);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
   // Each rule: its key, name, what it does (null for a rule whose Rules row has them in ROWCOPY, panels/rules.js, filled from there when
-  // rules.js asks for the part), its group in the editor (a key of SETS, panels/rules.js), and its choices ([value, words], or
+  // rules.js asks for the part), its group in the editor (a key of SETS, read by groupOf() for a rule no row shows), and its choices ([value, words], or
   // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels), kinds (kinds),
   // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
   // or the daily dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
   // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab. The choices of
-  // Mutation checks and its minimum score are the Rules tab's own, filled when rules.js asks for the part.
+  // Mutation checks and its minimum score, and of the card and issue dollar limits (Off and USD_STEPS, rules-moves.js), are the Rules tab's own, filled when rules.js asks for the part.
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
@@ -84,8 +84,8 @@
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', 'Split large issues', 'On: a large issue becomes 2 or 3 slices. Shadow: the verdict is recorded, and the issue is built whole.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
-    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
+    ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
+    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []],
     ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug never leaves.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
@@ -118,19 +118,20 @@
     lanes: ['lanes', 'laneLend'], suite: ['suiteMachine'], mutation: ['mutwhen', 'mutmin'], never: ['never'], followupdepth: ['followupdepth'],
     'start-collaborator': ['startCollaborator'], flakyheld: ['flakyheld'], account: ['account'], 'review-account': ['reviewAccount'], serena: ['serena'],
     dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'] };
-  // The preset rule k in the editor's groups (SETS): [the part's heading (partOf, of the row that shows it), the row's
-  // place in SETS]; a rule no row shows (the Tests and fix seats, Blocked cards in a row) takes the first row of its
-  // group's first part.
+  // The preset rule k in the editor's groups (SETS): its row (rowOf); its group (groupOf), the one whose parts hold that
+  // row, or for a rule no row shows (the Tests and fix seats, Blocked cards in a row) its own in RULES, where it takes
+  // the first row of its group's first part; and placeOf, [the part's heading (partOf, of that row), the row's place in SETS].
+  const rowOf = (k) => Object.keys(ROWS).find((r) => ROWS[r].includes(k)) || null;
+  const groupOf = (k) => { const s = SETS.find((x) => x[3].some((p) => p.slice(2).includes(rowOf(k)))); return s ? s[0] : RULE.get(k)[3]; };
   function placeOf(k) {
-    const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === RULE.get(k)[3]);
-    const row = Object.keys(ROWS).find((r) => ROWS[r].includes(k)) || (set ? set[3][0][2] : null);
+    const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === groupOf(k)), row = rowOf(k) || (set ? set[3][0][2] : null);
     return row ? [partOf(row), rows.indexOf(row)] : [null, -1];
   }
   // The elements (el) of the rules of keys ks in group g, in the order of SETS, with a part's heading (head) before the
   // first rule of each part.
   function byPart(g, ks, el, head) {
     let part = null;
-    return ks.filter((k) => RULE.has(k) && RULE.get(k)[3] === g).sort((a, b) => placeOf(a)[1] - placeOf(b)[1]).flatMap((k) => {
+    return ks.filter((k) => RULE.has(k) && groupOf(k) === g).sort((a, b) => placeOf(a)[1] - placeOf(b)[1]).flatMap((k) => {
       const [name] = placeOf(k), sub = name && name !== part ? [head(name)] : [];
       part = name;
       return sub.concat([el(k)]);
@@ -144,8 +145,7 @@
     const all = Object.entries(s).filter(([k]) => k !== 'rules').concat(Object.entries(r)), rank = (k) => (RULE.has(k) ? RULES.indexOf(RULE.get(k)) : 999);
     return all.sort((a, b) => rank(a[0]) - rank(b[0])); };
   const toSet = (pairs) => pairs.reduce((s, [k, v]) => { if (UNDER.has(k)) { s.rules = s.rules || {}; s.rules[k] = v; } else s[k] = v; return s; }, {});
-  // The part of a set with no row in the editor (lanes, accounts, rules.dayusd: settings `preset save` keeps that RULES
-  // lacks), in the set's own shape; and a set with that part put back, so an edit or an import keeps each as it is.
+  // The part of a set with no row in the editor (settings `preset save` keeps that RULES lacks), in the set's own shape; and a set with that part put back, so an edit or an import keeps each as it is.
   const unshown = (set) => { const s = set && typeof set === 'object' ? set : {}, r = s.rules && typeof s.rules === 'object' ? s.rules : {};
     const top = Object.entries(s).filter(([k]) => k !== 'rules' && !RULE.has(k)), under = Object.entries(r).filter(([k]) => !RULE.has(k));
     return Object.assign(Object.fromEntries(top), under.length ? { rules: Object.fromEntries(under) } : {}); };
@@ -205,9 +205,9 @@
   }
   // The names of the host file's accounts; null when the snapshot does not say.
   const hostAccounts = () => (Array.isArray(S.d.accounts) ? S.d.accounts.filter((x) => typeof x === 'string') : null);
-  // The seats whose CLI Apply checks: the editor's (SEATS) and the fix and testFix seats, which have no row in it. A fix
+  // The seats whose CLI Apply checks: the Rules tab's (SEATS) and the fix and testFix seats, which have no Rules tab row. A fix
   // seat that names a model alone (no CLI) is the builder's CLI, so never kept.
-  const CLISEATS = SEATS.concat(['fix', 'testFix']);
+  const CLISEATS = ANYSEAT;
   // Why Apply keeps the change of rule k to v as it is, or null: a seat whose CLI is not installed (has) or an account the
   // host file does not list (names), as presetdiff() (lib/preset.sh) says. A null has or names keeps nothing.
   function keptWhy(k, v, has, names) {
@@ -311,8 +311,8 @@
       area: '', other: new Set(), usd: new Map(), laneHeld: null };
     P.skipped = opts.skipped || null;
     draw();
-    const el = document.querySelector(`#panel-${ID} .pre-detail`);
-    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+    const el = document.querySelector(`#panel-${ID} .pre-detail`);  // at its top: the draw keeps the pane and its scroll place (rules-place.js)
+    if (el) { el.scrollTop = 0; if (el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }
   }
   // This project's rules now, as a set of every rule a preset can hold (a seat only when its CLI is named; a fix seat as it is, a model alone too, as `preset save` copies it).
   function rulesNow(rec) {
@@ -421,6 +421,7 @@
   // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so), what this project has, Put back with rules changed since,
   // and the actions that start from the rules now or from nothing. Overwrite (overwrite(), with a preset of yours) saves the rules now over the one chosen (P.over)
   // as its next version: `preset save <name> --id <id> --version <n>`, no --set, which the host refuses after a save since. A built-in is not in its menu: the host refuses one.
+  // Overwrite's box is last, where a phone draws it on a line of its own (app.css), so the keyboard reaches it last too.
   function inUseLine(rec, f) {
     const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!f;
     b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(named(f), 'info') : S.ctx.chip('None', 'quiet'));
@@ -432,9 +433,8 @@
     const pick = h('input'), mine = ordered().filter((p) => !p.builtin); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
     pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
     b.append(button('Save its rules as a preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
-      ...(mine.length ? [overwrite(mine, repo)] : []), button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')),
-      button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
-      button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), pick);
+      button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')), button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
+      button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), ...(mine.length ? [overwrite(mine, repo)] : []), pick);
     return b;
   }
   function overwrite(mine, repo) {
@@ -455,7 +455,7 @@
   // A card's summary chips: what the preset sets of these rules, in this order, the first 4 that it sets. A value
   // that says nothing at a glance (no card limit, a dollar limit Off, the pack's setting) gives no chip.
   const HIGHLIGHT = [['cap', (v) => (typeof v === 'number' ? plural(v, 'card', 'cards') : null)], ['start', (v) => (v === 'held' || v === 'queue' ? `Start: ${fmt('start', v)}` : null)],
-    ['landAs', (v) => (v === 'pr' ? 'Target: PR' : v === 'main' ? 'Target: Main' : null)], ['cardusd', (v) => (typeof v === 'number' && v > 0 ? `$${v}/card` : null)], ['issueusd', (v) => (typeof v === 'number' && v > 0 ? `$${v}/issue` : null)],
+    ['landAs', (v) => (v === 'pr' ? 'Target: PR' : v === 'main' ? 'Target: Main' : null)], ['cardusd', (v) => (typeof v === 'number' && v > 0 ? `${usd(v)}/card` : null)], ['issueusd', (v) => (typeof v === 'number' && v > 0 ? `${usd(v)}/issue` : null)],
     ['push', (v) => (typeof v === 'boolean' ? `Auto-push ${v ? 'on' : 'off'}` : null)], ['testskip', (v) => (v === true ? 'No Test step' : null)], ['split', (v) => (v === 'on' || v === 'shadow' ? `Split: ${fmt('split', v)}` : null)]];
   const highlights = (set) => HIGHLIGHT.map(([k, said]) => said(at(set, k))).filter(Boolean).slice(0, 4);
   function presetList(rec) {
@@ -794,7 +794,7 @@
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
       LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl } = shared); SH = shared;
     [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
-    RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]);
+    RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights };  // the setup's Step 0 cards show the chips too
   });
 })();

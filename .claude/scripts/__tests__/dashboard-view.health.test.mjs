@@ -4,7 +4,7 @@
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, panel, pending, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -29,6 +29,12 @@ function failing() {
 }
 const failingRows = (w) => Array.from(panel(w, 'health').querySelectorAll('.panel-body > dl.checks > dt'), (dt) => dt.dataset.check);
 const dd = (w, label) => panel(w, 'health').querySelector(`dt[data-check="${label}"]`).nextElementSibling;
+// The page's read of alive.js answered as the Board's heartbeat writes it, with the live feed's stream-alive.json
+// heard at `at` (ms): the page counts the stream's age from it (issue 2672). In this file, not the helpers, as `guide`.
+const heard = (w, at) => {
+  w.DASH_ALIVE = { at: iso(w.clock), view: null, snapshotAgeSec: 5, cycleStartedAt: null, lastCycleSec: null, stream: { heardAt: iso(at), host: 'buildhost' } };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+};
 
 // Bugs (UX23): failing rows were not sorted up, so a warning sat below a dozen rows that were fine, and no row said
 // what to do. The failing rows lead, faults before warnings, each with one "Next:" line; every row that is fine is
@@ -262,7 +268,8 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   const w = page('health', { feed: true });
   const es = w.sources[0];
   const data = failing();
-  data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null, writtenAt: iso(T0) };
+  data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null };
+  heard(w, T0);
   es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
   deliver(w, data);
   es.readyState = 1; es.emit('open');
@@ -272,7 +279,7 @@ test('Health: an opened "Show output" and "checks fine" stay open when the live 
   panel(w, 'health').querySelector('details.checks-fine').open = true;
   const before = dd(w, 'Last push'), renders = panel(w, 'health').dataset.renders;
   const part = clone(data.panels.health);
-  part.data.stream.writtenAt = iso(T0 + 10000);
+  part.data.stream.heardAt = iso(T0 + 10000);
   es.emit('panel', { id: 'health', part, updatedAt: iso(T0 + 10000) });
   assert.notEqual(panel(w, 'health').dataset.renders, renders, 'the panel was drawn again');
   // Drawn in place (#1940): the row is the node it was.
@@ -290,7 +297,8 @@ test('Health: the Data row that turns stale on a tick leaves "checks fine" and l
   const w = page('health', { feed: true });
   const es = w.sources[0];
   const data = full();
-  data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null, writtenAt: iso(T0) };
+  data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null };
+  heard(w, T0);
   es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
   deliver(w, data);
   es.readyState = 1; es.emit('open');
@@ -310,8 +318,9 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   const w = page('health', { feed: true });
   const es = w.sources[0];
   const data = full();
-  const stream = { live: true, heardAt: iso(T0), since: null, error: null, writtenAt: iso(T0), rebuilding: [{ repo: 'bookstore', lag: 300 }, { repo: 'bakery', lag: 60 }] };
+  const stream = { live: true, heardAt: iso(T0), since: null, error: null, rebuilding: [{ repo: 'bookstore', lag: 300 }, { repo: 'bakery', lag: 60 }] };
   data.panels.health.data.stream = stream;
+  heard(w, T0);
   es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
   deliver(w, data);
   es.readyState = 1; es.emit('open');
@@ -513,8 +522,8 @@ test('Health: a card record line set aside names its line and the field the chec
   assert.equal(row.querySelector(':scope > .chip.chip-warn').textContent, '1 line');
   assert.match(row.textContent, /line 2518: list refused.*Next: .*quarantined\.jsonl/);
   // Bug (#1791): the next step said to remove every line, so a right record was deleted before the check, once
-  // fixed, could put it back. A right record is kept in place for that.
-  assert.match(row.textContent, /when the record is right, fix conveyor\/jq\/check\.jq and keep the line, as the next record check puts it back/);
+  // fixed, could put it back. A right record is kept in place for that. The record check's rules are in pylib/schema.py.
+  assert.match(row.textContent, /when the record is right, fix conveyor\/pylib\/schema\.py and keep the line, as the next record check puts it back/);
   assert.equal(panel(at([]), 'health').querySelector('dt[data-check="Records set aside"]'), null, 'nothing set aside shows no row');
 });
 

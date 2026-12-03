@@ -67,6 +67,23 @@ t_testcachepystalerow() {
     || fail "pyreaders \$wt 'M s.js' (line 2 edited), with v.test.sh's row of s.js (lines 1,3) from a tree of another h.sh and u.test.sh's from HEAD's tree: the readers are not v.test.sh alone, or the twin differs: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
 }
 
+# The fixture of t_testcachepystalerow, and the card adds a.txt, which no test read. The list adds v.test.sh as a
+# reader of s.js; its reason must say so. Bug it catches (listreasons()): the reason read every row of $TESTLINES, the
+# stale one of v.test.sh too, so found v.test.sh no reader of s.js and named the change's first file: reader:a.txt.
+t_testcachepystalereason() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 tb b
+  echo v > "$R/v.test.sh"; echo u > "$R/u.test.sh"; echo h > "$R/h.sh"; printf '%s\n' one two three > "$R/s.js"
+  cachelistsetup v.test.sh u.test.sh h.sh s.js
+  b=$(git -C "$R" rev-parse HEAD:s.js) && echo 'h, its other version' > "$w/h.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
+    && echo h > "$w/h.sh" && printf '%s\n' one TWO three > "$w/s.js" && echo a > "$w/a.txt" && git -C "$w" add -A || fail "the card's change could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\th.sh\nu.test.sh\ts.js\th.sh' \
+    cachelistrun 'printf "%s\ts.js\t%s\t1,3\t1,3\t%s\n" v.test.sh '"$b $tb"' u.test.sh '"$b"' "$(git -C "$wt" rev-parse "HEAD^{tree}")" > "$TESTLINES" || exit 1
+      listcmd "$wt" && jq -r ".reasons[\"v.test.sh\"]" "$wt.testlist" > "$T/$CASE/got"'
+  [ "$(cat "$T/$CASE/got" 2>&1)" = 'reader:s.js' ] \
+    || fail "listcmd \$wt with a.txt added and line 2 of s.js edited, v.test.sh's row of s.js from a tree of another h.sh: v.test.sh's reason is not reader:s.js: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+}
+
 # A $TESTCACHE line of a shape pylib.testsel readers does not know is refused: the list adds no reader, and the run
 # names the line. Bug it catches: such a line was read past with no word, and a pass it held was lost unseen.
 t_testcachepyrefused() {

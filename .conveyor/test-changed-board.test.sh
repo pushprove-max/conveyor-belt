@@ -114,9 +114,12 @@ git -C "$R" reset -q && git -C "$R" checkout -q -- . && rm -rf "$R/.conveyor/pro
 for t in "$D/dashboard-view.rules-index.test.mjs" "$D/dashboard-server-plugin.test.sh" docs-claims.test.sh; do
   grep -qxF "$t" <<<"$ran" || no "a card's list (listcmd()) for a change to docs/board.md alone leaves out $t, which reads it: $(tr '\n' ' ' <<<"$ran")"
 done
-# Bug: a card's run of docs/board.md ran only its links, none of the tests that name the page and are not linked.
-grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"$ran" | grep -q "^$D/" \
-  || no "a card's list (listcmd()) for a change to docs/board.md alone holds its links alone, none of its other tests: $(tr '\n' ' ' <<<"$ran")"
+# Bug: a card's run of docs/board.md ran only its links, none of the tests that read the page and are not linked. A
+# test that names the page only in a fixture (dashboard-view.declined-heals.test.mjs) does not count: a reader of
+# the page calls guide('board.md'), which reads docs/board.md.
+grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"$ran" | grep "^$D/" \
+  | (cd "$ROOT" && xargs -r grep -lF "guide('board.md')" --) | grep -q . \
+  || no "a card's list (listcmd()) for a change to docs/board.md alone holds no test that reads the page beyond its links: $(tr '\n' ' ' <<<"$ran")"
 
 # Bug: a retired word in dashboard-view.selfheals.test.mjs broke main, as dashboard-local.test.sh scans that file for
 # retired words; the link named conveyor/tests/healsact.test.sh instead, so a card that changed the selfheals test
@@ -148,19 +151,26 @@ has "$got" dashboard-view.belt3d-scene.test.mjs && grep -qxF "$D/dashboard-view.
 # does not list zz-new, and lists cards-needs, which has no lines on record; with every line on record as run, or
 # with the blob of its lines gone, zz-new is listed. Bug it catches: a change to one function of a panel listed each
 # test that draws the panel (about 40 of the Board's test files for a change to the undo of a move, which 2 run).
+# Each record is of a run on HEAD's tree (ht), as the engine keeps it; one of a run on a tree (ot) with another
+# zz-new.test.mjs, an input of its last pass, lists zz-new. Bug it catches: such a stale record, which ran other lines,
+# was read, and left zz-new off the list.
 P=.claude/dashboard/panels/landed.js
-mkdir -p "$R/conveyor/jq" "$T/state" && cp "$ROOT/conveyor/jq/ranlines.jq" "$R/conveyor/jq/" \
+mkdir -p "$R/conveyor/jq" "$T/state" && cp "$ROOT/conveyor/jq/ranlines.jq" "$R/conveyor/jq/" && cp "$ROOT/conveyor/lib/testlines.sh" "$R/conveyor/lib/" \
   && printf '#!/usr/bin/env bash\n[ "${1:-}" != state-dir ] || echo "%s"\n' "$T/state" > "$R/conveyor/conveyor.sh" \
   && git -C "$R" add -A && git -C "$R" commit -qm engine || no "the engine's stub could not be committed"
-b=$(git -C "$R" rev-parse "HEAD:$P"); pn=$(wc -l < "$R/$P")
+b=$(git -C "$R" rev-parse "HEAD:$P"); pn=$(wc -l < "$R/$P"); ht=$(git -C "$R" rev-parse "HEAD^{tree}")
+ot=$(cd "$R" && x=$(echo 'another zz-new' | git hash-object -w --stdin) && export GIT_INDEX_FILE=$T/other.index && git read-tree HEAD \
+  && git update-index --cacheinfo "100644,$x,$D/zz-new.test.mjs" && git write-tree) || no "the tree of another zz-new.test.mjs could not be made"
 printf 'h%s\tc0\t%s\t%s\n' 1 "$D/zz-new.test.mjs" "$P" 2 "$D/dashboard-view.cards-needs.test.mjs" "$P" > "$T/state/testpasses.tsv"
-printf '%s\t%s\t%s\t1\t1\n' "$D/zz-new.test.mjs" "$P" "$b" > "$T/state/testlines.tsv"
+printf '%s\t%s\t%s\t1\t1\t%s\n' "$D/zz-new.test.mjs" "$P" "$b" "$ht" > "$T/state/testlines.tsv"
 got=$(listed "$P")
 ! has "$got" zz-new.test.mjs && has "$got" dashboard-view.cards-needs.test.mjs \
   || no "a line added at the end of panels/landed.js, of which zz-new ran line 1 alone, did not list cards-needs without zz-new: $(tr '\n' ' ' <<<"$got")"
-printf '%s\t%s\t%s\t1-%s\t1-%s\n' "$D/zz-new.test.mjs" "$P" "$b" "$pn" "$pn" > "$T/state/testlines.tsv"
+printf '%s\t%s\t%s\t1\t1\t%s\n' "$D/zz-new.test.mjs" "$P" "$b" "$ot" > "$T/state/testlines.tsv"
+got=$(listed "$P"); has "$got" zz-new.test.mjs || no "with zz-new's record of line 1 alone from a run on another zz-new.test.mjs, a line added at the end of panels/landed.js did not list it: $(tr '\n' ' ' <<<"$got")"
+printf '%s\t%s\t%s\t1-%s\t1-%s\t%s\n' "$D/zz-new.test.mjs" "$P" "$b" "$pn" "$pn" "$ht" > "$T/state/testlines.tsv"
 got=$(listed "$P"); has "$got" zz-new.test.mjs || no "a line added where zz-new ran did not list it: $(tr '\n' ' ' <<<"$got")"
-printf '%s\t%s\t%040d\t1\t1\n' "$D/zz-new.test.mjs" "$P" 0 > "$T/state/testlines.tsv"
+printf '%s\t%s\t%040d\t1\t1\t%s\n' "$D/zz-new.test.mjs" "$P" 0 "$ht" > "$T/state/testlines.tsv"
 got=$(listed "$P"); has "$got" zz-new.test.mjs || no "with the blob of its lines gone, zz-new was not listed: $(tr '\n' ' ' <<<"$got")"
 # linesof: what two case workers wrote of a test file becomes its `TESTRUN lines` lines: the lines either ran, as
 # ranges, with the script's blob; a script one of them gives none of (null) has no line.

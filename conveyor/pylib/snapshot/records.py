@@ -631,9 +631,11 @@ def keepcopy(f, since):
 
 def copy(f, issues, err):
     """snapcopy(): the copy, after adopt's holds of the issues (when they are given); (copy, rc): rc 3 when the
-    copy was taken and the hold could not be saved. OSError or ValueError when the copy cannot be taken."""
+    copy was taken and the hold could not be saved. OSError or ValueError when the copy cannot be taken. An empty list
+    is a list: adopt reads the control record for it too, as snapcopy does for each list it is given, so a record that
+    does not read makes rc 3 there as well."""
     rc = 0
-    if issues:
+    if issues is not None:
         try:
             ok = adopt(f, issues, err)
         except core.Refused:

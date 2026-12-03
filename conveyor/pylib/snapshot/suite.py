@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's tests.settings.survey (surveystate(), lib/survey.sh), tests.suitePlan (spsnap() and spafter(),
-lib/suiteplan.sh) and tests.suiteNow (spnow(), lib/suiteplan.sh, with testtmpfs(), lib/testtmpfs.sh), each as the
-shell makes it from the same files; the comments there say what each field holds. Each is None where the shell's
-gives null."""
+lib/suiteplan.sh), tests.suiteNow (spnow(), lib/suiteplan.sh, with testtmpfs(), lib/testtmpfs.sh) and
+tests.patternScan (pssnap(), lib/patternscan.sh), each as the shell makes it from the same files; the comments there
+say what each field holds. Each is None where the shell's gives null."""
 import calendar
 import math
 import os
@@ -29,8 +29,9 @@ from .jqv import (
     unique,
 )
 from .metrics import r3
-from .parts import git
+from .parts import branch, git
 from .testhist import fromstart, jsonl
+from .testmap import kill0
 from .tests import globbed
 
 SHA = r"^[0-9a-f]{7,64}$"
@@ -268,6 +269,79 @@ def spnow(f, c, pool):
         "test.cache": {"value": cm or "off", "on": cm == "manifest"} if pk else {"value": None, "on": None}}}
 
 
+PSKEYS = ("id", "start", "end", "commit", "cli", "model", "effort", "mode", "since", "area", "diffSpec", "diffs")
+PSNONE = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "patterns": []}
+
+
+def psrecords(acts):
+    """The pattern scans' records of the test actions' folder acts, each file's objects in the order of the files'
+    names (each .json file but the store, patterns.json), as pssnap() reads them with jq -s: none when a file does not
+    read."""
+    try:
+        names = sorted(n for n in os.listdir(acts) if n.endswith(".json") and not n.startswith(".") and n != "patterns.json")
+    except OSError:
+        return []
+    a = []
+    for n in names:
+        if not os.path.exists(os.path.join(acts, n)):
+            continue  # a link to nothing, which the shell's [ -e ] leaves out
+        t = readtext(os.path.join(acts, n))
+        if t is None:
+            return []
+        try:
+            a += [v for v in values(t) if isinstance(v, dict)]
+        except Bad:
+            return []
+    return [x for x in a if x.get("action") == "pattern-scan"]
+
+
+def psnap(f):
+    """tests.patternScan (pssnap(), lib/patternscan.sh): {running: of all the pattern scans' records, the one running
+    now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
+    last (the greatest end), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
+    commits on main after it, None with no watermark or one main does not hold), lastScanId, lastScanAt and patterns,
+    and tracked (each landed pattern with a number in baselinePerWeek and afterPerWeek, with delta, the second less the
+    first). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
+    patterns are objects with an id), each of them None."""
+    acts = os.path.join(f.st, "testactions")
+    ps = psrecords(acts)
+    dead = [x["pid"] for x in ps if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
+    r = [x for x in ps if x.get("state") == "running" and not (isnum(x.get("pid")) and x["pid"] in dead)] \
+        + sort_by([x for x in ps if x.get("state") == "queued"], lambda x: x.get("asked"))
+    x = max_by([x for x in ps if x.get("state") == "done"], lambda x: x.get("end"))
+    s = None if x is None else {**{k: x.get(k) for k in PSKEYS}, **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped")}}
+
+    def one(name):
+        try:
+            vs = values(readtext(os.path.join(acts, name)) or "")
+        except Bad:
+            return None
+        return vs[0] if len(vs) == 1 and isinstance(vs[0], dict) else None
+
+    if not os.path.exists(os.path.join(acts, "patterns.json")):
+        w = PSNONE
+    else:
+        w = one("patterns.json")
+        if w is None or not isinstance(w.get("patterns"), list) \
+                or not all(isinstance(p, dict) and isinstance(p.get("id"), str) for p in w["patterns"]):
+            w = {**PSNONE, "patterns": None}
+    h, n = w.get("watermarkSha"), None
+    if isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40,64}", h):
+        m = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+        if m and git(f, "merge-base", "--is-ancestor", h, m) is not None:
+            c = (git(f, "rev-list", "--count", f"{h}..{m}") or "").strip()
+            n = int(c) if c.isdigit() else None
+    p = w.get("patterns")
+    return {"running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
+            "lastScanId": w.get("lastScanId"), "lastScanAt": w.get("lastScanAt"),
+            "patterns": p, "tracked": None if p is None else [
+                {"id": q["id"], "landedSha": q.get("landedSha"), "baselinePerWeek": q["baselinePerWeek"],
+                 "afterPerWeek": q["afterPerWeek"], "delta": q["afterPerWeek"] - q["baselinePerWeek"]}
+                for q in p if q.get("status") == "landed" and all(
+                    isinstance(q.get(k), (int, float)) and not isinstance(q.get(k), bool) for k in ("baselinePerWeek", "afterPerWeek"))]}
+
+
 def parts(f, k, c, pool):
-    """{survey, suitePlan, suiteNow} of the state folder now (k: the records' copy, c: the control record)."""
-    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool)}
+    """{survey, suitePlan, suiteNow, patternScan} of the state folder now (k: the records' copy, c: the control
+    record)."""
+    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool), "patternScan": psnap(f)}

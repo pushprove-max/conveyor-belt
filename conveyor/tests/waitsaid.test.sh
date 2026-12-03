@@ -53,3 +53,16 @@ t_waitsaidagy() {
     && [ "$(sed -n 3p "$T/$CASE/why")" = 'agy: the tool failed' ] \
     || fail "session1 <wt> brief build on agy, an error result after a change, its status lost by the shell: the reason is not \"agy session failed (exit 127)\", the shell's message, then agy's stderr (out: $(cat "$T/$CASE/run.out"); reason: $(cat "$T/$CASE/why"))"
 }
+# Bug it catches: an agy build that did a tool step, then an error result with no usage and no turn count, its status
+# lost by the shell (127), was taken by nostart() for "the antigravity CLI is not installed", with no shell message.
+t_waitsaidagynousage() {
+  agywarm
+  printf '%s\n' "echo '{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"list_dir\"}}'" \
+    "echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"the tool failed\"}}'; exit 0" > "$STUB/agy-1"
+  fx_in "$LOSTWAITDEF"'
+    session1 "$FXWT" brief build > "$T/$CASE/why"; echo "rc=$?"'
+  [ -e "$STUB/waitlost" ] || fail "the agy build's wait never lost its status, so the case proves nothing: $(cat "$T/$CASE/run.out")"
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(sed -n 1p "$T/$CASE/why")" = 'agy session failed (exit 127)' ] \
+    && [[ $(sed -n 2p "$T/$CASE/why") =~ ^the\ shell\ said:\ bash:\ wait:\ pid\ [0-9]+\ is\ not\ a\ child\ of\ this\ shell$ ]] \
+    || fail "session1 <wt> brief build on agy, a tool step then an error result of no usage or turns, its status lost by the shell: the reason is not \"agy session failed (exit 127)\" then the shell's message (out: $(cat "$T/$CASE/run.out"); reason: $(cat "$T/$CASE/why"))"
+}

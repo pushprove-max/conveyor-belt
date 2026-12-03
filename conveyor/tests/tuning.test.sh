@@ -196,11 +196,13 @@ t_tuningfine() {
   tnput "$r/sys/block/nvme0n1/queue/scheduler" '[none] mq-deadline'
   tnput "$h/.claude/hooks/c.py" 'import sys'
   tnput "$h/.claude/hooks/d.py" 'import yaml_not_in_the_standard_library'
+  # e.py is named only in a shell condition, never run: it needs no site-packages, so a scan that took it as run names it.
+  tnput "$h/.claude/hooks/e.py" 'import sys'
   tnput "$h/.claude/hooks/g.sh" $'#!/usr/bin/env bash\n# date\necho "$EPOCHSECONDS"'
   tnput "$h/.claude/settings.json" '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_METRICS_EXPORTER": "otlp",
     "NODE_COMPILE_CACHE": "/tmp/ncc"}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "python3 -S ~/.claude/hooks/c.py"},
       {"type": "command", "command": "python3 ~/.claude/hooks/d.py"}, {"type": "command", "command": "~/.claude/hooks/g.sh"},
-      {"type": "command", "command": "if [ -f ~/.claude/hooks/d.py ]; then python3 -S ~/.claude/hooks/c.py; fi"}]}]}}'
+      {"type": "command", "command": "if [ -f ~/.claude/hooks/e.py ]; then python3 -S ~/.claude/hooks/c.py; fi"}]}]}}'
   tnput "$h/.claude.json" '{"mcpServers": {"z": {"command": "node"}}}'
   tnrepo "$T/$CASE/main" 0
   git -C "$T/$CASE/main" commit-graph write --reachable || fail "the commit graph of the fixture repository"
@@ -267,11 +269,22 @@ t_tuningmacos() {
     and (.["macos-ac-sleep"].found | startswith("On power, the Mac sleeps after 1 minutes"))' \
     'each macOS item must name what it found: the startup files with a process and their lines, each work folder, the limit, the first Bash 5'
   # Each `git -C` step of the checkout at a path with a space, run as the agent would run it, must change that checkout.
-  while IFS= read -r c; do
-    bash -c "$c" > /dev/null 2>&1 || fail "the step \`$c\` failed on the checkout $m"
-  done < <(jq -r '.items[] | select(.id == "git-commit-graph") | .promptStep | scan("`(git -C [^`]*)`")[0]' "$T/$CASE/tn.json")
-  [ -e "$m/.git/objects/info/commit-graph" ] \
-    || fail "the git steps did not write the commit graph of $m: $(jq -r '.items[] | select(.id | test("git")) | .promptStep' "$T/$CASE/tn.json")"
+  # The commit-graph item's steps run and are checked before gc runs: gc writes a commit graph too (gc.writeCommitGraph).
+  local id
+  for id in git-commit-graph git-loose-objects; do
+    while IFS= read -r c; do
+      bash -c "$c" > /dev/null 2>&1 || fail "the step \`$c\` failed on the checkout $m"
+    done < <(jq -r --arg id "$id" '.items[] | select(.id == $id) | .promptStep | scan("`(git -C [^`]*)`")[0]' "$T/$CASE/tn.json")
+    # Bug it catches: a step of either git item (the commit graph, fetch.writeCommitGraph, gc) left out of the prompt,
+    # or broken by the space in the path, with the case still passing.
+    if [ "$id" = git-commit-graph ]; then
+      [ -e "$m/.git/objects/info/commit-graph" ] && [ "$(git -C "$m" config fetch.writeCommitGraph)" = true ] \
+        || fail "the commit-graph steps did not write the commit graph and set fetch.writeCommitGraph on $m: $(jq -r '.items[] | select(.id == "git-commit-graph") | .promptStep' "$T/$CASE/tn.json")"
+    else
+      compgen -G "$m/.git/objects/pack/*.pack" > /dev/null \
+        || fail "the loose-objects step did not run gc (a pack) on $m: $(jq -r '.items[] | select(.id == "git-loose-objects") | .promptStep' "$T/$CASE/tn.json")"
+    fi
+  done
   # Bug it catches: tuning tells the user to turn on core.fsmonitor; its monitor daemons hung a card's git write-tree.
   tnhas '[.items[].id, .fine[].id, (.items[].promptStep | strings) | select(test("fsmonitor"))] == []' \
     'the macOS scan must not check or recommend core.fsmonitor'
@@ -447,33 +460,68 @@ t_tuningcodexdoc() {
   tnbudget
   tnhas '.items[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 32768 bytes" and (.found | contains("config.toml line 2 is not a plain number"))' \
     'a project_doc_max_bytes that is not a number must name its line and fall back to the default'
+  # Bug it catches: the budget of a trusted project's own .codex/config.toml, which Codex reads over the home one, not
+  # read (the closest layer to the checkout wins), and the one of a project that is not trusted read.
+  tnput "$T/$CASE/top/.codex/config.toml" 'project_doc_max_bytes = 65536'
+  tnput "$h/.codex/config.toml" $'[projects."/elsewhere"]\ntrust_level = "trusted"'
+  tnbudget
+  tnhas '.items[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 32768 bytes"' \
+    'the .codex/config.toml of a project that is not trusted must not set the limit'
+  tnput "$h/.codex/config.toml" "$(printf '[projects."%s"]\ntrust_level = "trusted"' "${F_MAIN%/sub}")"
+  tnbudget
+  tnhas '([.items[].id] | index("codex-doc-bytes") | not) and (.fine[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 65536 bytes")' \
+    'the project_doc_max_bytes of 65536 in a trusted project'\''s .codex/config.toml must be the limit'
+  # Bug it catches: a trust value written as a TOML literal string ('trusted'), which Codex reads the same, not read.
+  tnput "$h/.codex/config.toml" "$(printf '[projects."%s"]\ntrust_level = '\''trusted'\''' "${F_MAIN%/sub}")"
+  tnbudget
+  tnhas '([.items[].id] | index("codex-doc-bytes") | not) and (.fine[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 65536 bytes")' \
+    'a trust_level written as the literal string '\''trusted'\'' must trust the project'
+  tnput "$F_MAIN/.codex/config.toml" 'project_doc_max_bytes = 1000'
+  tnbudget
+  tnhas '.items[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 1000 bytes" and (.promptStep | contains("/top/sub/.codex/config.toml"))' \
+    'the .codex/config.toml closest to the checkout must win, and the step must name it'
 }
 
 # Bugs it catches: an agy rule file held to 24000 bytes before its `@[label](path)` includes are put in (a small file
 # that includes a large one not named), a bare `@path` (a link agy does not put in) counted as an include, a file of
-# exactly 24000 bytes named, an include in a code fence counted, the rules read from .agent/rules in place of
-# .agents/rules, a global rule file (~/.gemini/config/rules) not read, an include that cannot be read (no such file, or
-# a loop) left out with no word, a loop of includes that never ends, a size with an unread include given as whole, and
-# the layers not added together left unsaid when no file is over the limit.
+# exactly 24000 bytes named, an include in a code fence counted, a rule location agy reads left out (.agents/AGENTS.md,
+# .agents/GEMINI.md, the legacy .agent/rules), a file of a rules folder that agy drops (no frontmatter, or a trigger it
+# does not know) counted, an include looked up at the workspace top when it is not beside its file (agy looks only
+# there), the YAML frontmatter that agy strips from an included file counted, a global rule file
+# (~/.gemini/config/rules) not read, an include that cannot be read (no such file, or a loop) left out with no word, a
+# loop of includes that never ends, a size with an unread include given as whole, and the layers not added together
+# left unsaid when no file is over the limit.
 t_tuningagyrules() {
-  local r=$T/$CASE/main/.agents/rules
+  local m=$T/$CASE/main r=$T/$CASE/main/.agents/rules fm=$'---\ntrigger: always_on\n---'
   mkdir -p "$T/$CASE/home" || fail 'the home folder'
-  tnput "$r/a.md" $'# rules\nSee @[Rules](parts/big.md) now\n@parts/big.md\n```\n@[Rules](parts/big.md)\n```'
+  tnput "$r/a.md" "$fm"$'\n# rules\nSee @[Rules](parts/big.md) now\n@parts/big.md\n```\n@[Rules](parts/big.md)\n```'
   tnbig "$r/parts/big.md" 23990
-  tnbig "$T/$CASE/main/GEMINI.md" 24000
-  tnbig "$T/$CASE/main/.agent/rules/old.md" 30000
-  tnbig "$T/$CASE/home/.gemini/config/rules/g.md" 24001
-  tnput "$r/b.md" $'@[x](missing.md)\n@[me](b.md)'
+  tnbig "$m/GEMINI.md" 24000
+  tnbig "$m/.agents/AGENTS.md" 24001; tnbig "$m/.agents/GEMINI.md" 24002
+  mkdir -p "$m/.agent/rules" && { printf '%s\n' "$fm" && head -c 29973 /dev/zero | tr '\0' x; } > "$m/.agent/rules/old.md" || fail 'the fixture old.md'
+  tnbig "$r/nofm.md" 30000
+  { printf '%s\n' '---' 'trigger: "sometimes"' '---' && head -c 30000 /dev/zero | tr '\0' x; } > "$r/badtrigger.md" || fail 'the fixture badtrigger.md'
+  mkdir -p "$T/$CASE/home/.gemini/config/rules" && { printf '%s\n' "$fm" && head -c 23974 /dev/zero | tr '\0' x; } > "$T/$CASE/home/.gemini/config/rules/g.md" \
+    || fail 'the fixture g.md'
+  # AGENTS.md includes a file of 24001 bytes, 60 of them its frontmatter, which agy strips: 23942 bytes in all.
+  tnput "$m/AGENTS.md" '@[t](t.md)'
+  { printf '%s\n' '---' 'trigger: manual' "description: $(printf 'y%.0s' {1..22})" '---' && head -c 23941 /dev/zero | tr '\0' x; } > "$m/t.md" \
+    || fail 'the fixture t.md'
+  tnput "$r/b.md" "$fm"$'\n@[x](missing.md)\n@[me](b.md)\n@[top](top.md)'
+  tnbig "$m/top.md" 10
   tnbudget
   [ "$RC" = 0 ] || fail "the agy check failed: exit $RC, $(cat "$T/$CASE/tn.err")"
   tnhas '.items[] | select(.id == "agy-rule-bytes") | .defaultChecked == false
-    and (.found | contains("/rules/a.md (24052 bytes), ") and contains("~/.gemini/config/rules/g.md (24001 bytes).")
-      and (contains("GEMINI.md") or contains("old.md") or contains("parts/big.md (") | not)
-      and contains("/rules/b.md line 1 (include missing.md: no such file), ") and (split("missing.md") | length) == 2
-      and contains("/rules/b.md line 2 (include b.md: more than 5 includes deep, or a loop).")
+    and (.found | contains("/rules/a.md (24079 bytes), ") and contains("~/.gemini/config/rules/g.md (24001 bytes).")
+      and contains("/.agents/AGENTS.md (24001 bytes), ") and contains("/.agents/GEMINI.md (24002 bytes), ")
+      and contains("/.agent/rules/old.md (30000 bytes), ")
+      and (contains("main/GEMINI.md") or contains("main/AGENTS.md") or contains("nofm.md") or contains("badtrigger.md") or contains("parts/big.md (") | not)
+      and contains("/rules/b.md line 4 (include missing.md: no such file), ") and (split("missing.md") | length) == 2
+      and contains("/rules/b.md line 5 (include b.md: more than 5 includes deep, or a loop), ")
+      and contains("/rules/b.md line 6 (include top.md: no such file).")
       and contains("the size of their files after the includes is not known") and contains("does not add them up"))' \
-    'a.md (84 bytes, its include of 22 bytes replaced by 23990; the bare @ link and the include in its fence not read) and the global g.md must be over 24000, GEMINI.md of 24000 and .agent/rules/old.md must not, and each unread include of b.md must be named once'
-  rm -f "$r/a.md" "$T/$CASE/home/.gemini/config/rules/g.md"
+    'a.md (111 bytes, its include of 22 bytes replaced by 23990; the bare @ link and the include in its fence not read), the global g.md, .agents/AGENTS.md, .agents/GEMINI.md and the legacy .agent/rules/old.md must be over 24000; GEMINI.md of 24000, AGENTS.md (23942 bytes once the included frontmatter is stripped) and the rules with no or an unknown trigger must not; each unread include of b.md must be named once, top.md too as it is not beside b.md'
+  rm -f "$r/a.md" "$T/$CASE/home/.gemini/config/rules/g.md" "$m/.agents/AGENTS.md" "$m/.agents/GEMINI.md" "$m/.agent/rules/old.md"
   tnbudget
   tnhas '.items[] | select(.id == "agy-rule-bytes") | (.found | contains("over 24000") | not) and (.promptStep | contains("/rules/b.md"))' \
     'a rule set under 24000 bytes with an unread include must still name that include, and no file as over the limit'
@@ -485,6 +533,7 @@ t_tuningagyrules() {
 
 # Bugs it catches: the card rules not reported apart (the core, the pack and the area files summed into one number or
 # left out), a missing area file counted as 0 bytes with no word, a pack that is not JSON read as one with no areas,
+# an area file that two areas map to counted (and its bytes added, or its absence named) once per area, not once,
 # the card rules held to a CLI's limit (a core file over 32768 bytes given as an item), and the assembled rules and
 # brief of the last card not reported as tn_briefsize() wrote them: their sizes counted in characters, not bytes, an
 # earlier card's sizes kept over the last one's, and a size file that is not one record read as sizes. That
@@ -493,12 +542,12 @@ t_tuningcardrules() {
   local m=$T/$CASE/main
   mkdir -p "$T/$CASE/home" "$T/$CASE/state" || fail 'the fixture folders'
   tnbig "$T/$CASE/core.md" 40000; tnbig "$m/.conveyor/card-rules.md" 100; tnbig "$m/rules/x.md" 300; tnbig "$m/rules/y.md" 200
-  tnput "$m/.conveyor/project.json" '{"areas": {"x/**": "rules/x.md", "y/**": "rules/y.md", "z/**": "rules/z.md"}}'
+  tnput "$m/.conveyor/project.json" '{"areas": {"x/**": "rules/x.md", "y/**": "rules/y.md", "z/**": "rules/z.md", "w/**": "rules/x.md", "v/**": "rules/z.md"}}'
   F_RULES=$T/$CASE/core.md tnbudget
   tnhas '[.items[].id] == [] and (.fine[] | select(.id == "conveyor-card-rules") | .metric
     == "last card none, core 40000 bytes, pack 100 bytes, area file rules/z.md not found, areas 500 bytes in 2 files, of which a card gets the ones its issue names")' \
     'the core, pack and area rules must each have their size, a missing area file named, no last card named before one ran, and no CLI limit applied'
-  # Two cards' rules and briefs: rules of 3 characters in 7 bytes (é and ü are 2 bytes each, ✓ 3), and a brief of 13
+  # Two cards' rules and briefs: rules of 3 characters in 7 bytes (é and ü are 2 bytes each, ✓ 3), and a brief of 17
   # characters in 21 bytes (é, ü and ✓, then 9 + 5 one-byte characters); the second card's sizes must be the ones kept.
   ( STATE=$T/$CASE/state/cards.jsonl; . "$SRC/lib/tuningdocs.sh" && tn_briefsize c1 'x' 'x and more' \
       && tn_briefsize c2 'éü✓' 'éü✓ and more'"$(printf '%5s' '')" ) || fail 'tn_briefsize failed'

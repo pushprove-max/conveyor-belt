@@ -385,7 +385,7 @@ t_replaytreeline() {
   [ "$RC" = 0 ] && [ -n "$l" ] && [ "$(jq -r .tree <<<"$l")" = "$(tail -n 1 "$T/$CASE/run.out")" ] \
     && [ "$(git -C "$R" diff --binary --no-renames -U0 "$(jq -r .main <<<"$l")" "$(jq -r .tree <<<"$l")" | diffid)" = "$(jq -r .patch <<<"$l")" ] \
     || fail "c7's review line does not keep the staged tree it read, whose change has its patch-id: $l $(cat "$T/$CASE/run.out")"
-  # Bug caught: the record check refused a review line with a tree (check.jq's known fields lacked it), so the Board's
+  # Bug caught: the record check refused a review line with a tree (its known fields lacked it), so the Board's
   # checked copy of the records dropped the review.
   jq -c 'select(.card == "c7" and .step == "review")' "$ST/cards.jsonl" > "$T/$CASE/line"
   [ -s "$T/$CASE/line" ] || fail "reviewlines() wrote no review line of c7: $(cat "$ST/cards.jsonl")"

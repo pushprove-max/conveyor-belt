@@ -168,6 +168,22 @@ t_partsbig() {
     || fail "with the open list over 128 KiB, the parent #10 whose parts are closed was not closed: $(cat "$STUB/closed" "$STUB/close-comments" 2>/dev/null) $(cat "$T/$CASE/run.out")"
 }
 
+# Bug: onlyreport() (lib/run.sh) gave jq the queue (upnext(), with the issues' bodies) as one argument (--argjson); a
+# queue over 128 KiB fails to start jq on Linux, so a run with --only said nothing of a listed issue it will not
+# build. Here --only names #31, #32 and #33, each with a 50 KiB body; #31 depends on #30, open and not listed.
+t_onlybig() {
+  setup "$(jq -cs . <(issue 30 2026-11-01) <(issue 31 2026-11-02) <(issue 32 2026-11-03) <(issue 33 2026-11-04))"
+  jq -c 'map(.body = ("x" * 51200) + (if .number == 31 then "\n\nDepends on: #30" else "" end))' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"
+  [ "$(wc -c < "$STUB/issues.json")" -gt 131072 ] || fail "the open list over 128 KiB was not made"
+  # A jq first on PATH that runs the jq file: the sh-accel jq builtin runs a call in-process, where no argument limit
+  # applies, and hands it to the first jq on PATH when that is not the system jq, so each call is a real exec.
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
+  fx_in 'ONLY="[31,32,33]"; onlyreport'
+  rm -f "$STUB/jq"
+  grep -qx 'conveyor: #31 depends on #30, outside this run: it waits until that issue closes' "$T/$CASE/run.out" \
+    || fail "a run with --only 31,32,33, each a 50 KiB body, did not say #31 waits on #30 (exit $RC): $(head -c 600 "$T/$CASE/run.out")"
+}
+
 # Release 1.12.0: a turn that asks GitHub runs umbrellas() (lib/slices.sh). With no open issue that has parts and no
 # split line in the records (#10 has no sub-issues, #11 has a landed line), no parent can be closed. Bug caught:
 # umbrellas() read main's commit with git and the landed commits with jq, git and grep first, so each turn of a batch

@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
 
 # The cases call snaprows() itself, as snapshot() calls it: a whole `loop snapshot` (3 a case) cost each case about 5 s
 # for the one function under test. The records are in $ST, each summary beside its file ($ST/<file>.rows, as
@@ -144,71 +145,84 @@ t_snapsumshort() {
     || fail "the rows of the rewritten file hold a moved card or miss a new one: $(jq -c 'map([.card, .step])' "$D/d/rows")"
 }
 
-# The whole-build cases run `loop snapshot`: what a direct call to snaprows(), as t_snapsum makes, cannot show is
-# what snapshot() keeps between two builds (its copy of the card records, $STATE.copy, the rows' summary, $STATE.rows,
-# and the check's and other summaries of the copy) and what each program it starts reads. Stubs of the programs that
-# read files note each call given the card records or the kept copy (an argument or stdin that is one of them) in
-# $D/<name>.reads; the python3 one also notes each run of the view rows (rows()) as `<lines it reads>:<states it is
-# given>` (`-` with none) in $D/<name>.rows, and the first such run after the case makes $STUB/hold waits there (it
-# renames hold to held, then waits for $STUB/go) with no lock held and the build's link to the kept copy made, and the
-# first line of each `since` answer the state database gives (state.py: from, end, mark and the bytes of the lines it
-# gave) in $D/<name>.since. Each runs the real program.
-# snapsum_build <log name>: one build. snapsum_kept: the summary's lines now; snapsum_rows: the rows in them.
+# The whole-build cases run a whole build: what a direct call to snaprows(), as t_snapsum makes, cannot show is what a
+# build keeps between two builds (its copy of the card records, $STATE.copy, the rows' summary, $STATE.rows, and the
+# check's and other summaries of the copy) and the bytes of the records it asks the state database for. A python3 stub
+# runs the real one and notes the first line of each `since` answer the state database gives (state.py: from, end,
+# mark and the bytes of the lines it gave) in $D/<name>.since: the answer of `stdb ask`, which the bash build runs, and
+# of state.since(), which the Python build (pylib.snapshot) calls in its own process (records.ask()) and the stub wraps
+# there. The first run of the view rows (rows(), lib/views.sh: pylib.views rows) after the case makes $STUB/hold waits
+# there (it renames hold to held, then waits for $STUB/go) with no lock held and the build's link to the kept copy made.
+# snapsum_build <log name>: one build by the case's build (snapfresh, helpers/snapboth.sh: SNAPBUILD, `conveyor.sh
+# snapshot` when not set). snapsum_whole <log name>: a whole build of the same records, with no copy or summary of them kept.
+# snapsum_kept: the summary's lines now; snapsum_rows: the rows in them.
 snapsum_builds() {
-  local p real
+  local py
   setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST"; D=$T/$CASE; snapsum_history80
-  for p in awk cat cksum cp cut grep head sed sort tail jq; do
-    real=$(type -P "$p") || fail "no $p to wrap"
-    # stub: a reader that notes a call given the records or the kept copy, then runs the real program
-    { printf '#!/usr/bin/env bash\nfor a in "$@" /dev/stdin; do if [ "$a" -ef %q ] || [ "$a" -ef %q ]; then echo "%s $*" >> %q; break; fi; done\n' \
-        "$ST/cards.jsonl" "$ST/cards.jsonl.copy" "$p" "$STUB/reads"
-      printf 'exec %q "$@"\n' "$real"; } > "$STUB/$p" && chmod +x "$STUB/$p" || fail "the $p stub could not be made"
-  done
-  # stub: a python3 that runs the real one, then logs the first line of the answer it wrote for a `since` question. A
-  # run of the view rows (rows(), lib/views.sh: pylib.views rows, its 7 args, then the states file when it is given one,
-  # the lines on stdin) is noted like the readers above, and as `<lines it reads>:<states it is given>`, and the first
-  # such run after the case makes $STUB/hold waits there.
+  # pylib.snapshot run with its state.since() wrapped: each answer's first line noted, the answer given on unchanged.
+  py='import os, runpy
+from pylib import state
+real = state.since
+def since(*a):
+    r = real(*a)
+    with open(os.environ["SNAPSUM_SINCE"], "a", encoding="utf-8") as o:
+        o.write(r[0] + "\n")
+    return r
+state.since = since
+runpy.run_module("pylib.snapshot", run_name="__main__", alter_sys=True)'
+  # stub: a python3 that runs the real one and logs the first line of each `since` answer (the bash build's `stdb ask`
+  # writes it to its -o file; the Python build gets it from state.since(), wrapped above), and holds the first run of
+  # the view rows when the case asks, its lines read first.
   { printf '#!/usr/bin/env bash\nr=; q=; for a in "$@"; do [ "$q" != pylib.views ] || [ "$a" != rows ] || r=1; q=$a; done\n'
-    printf 'if [ -n "$r" ]; then [ ! /dev/stdin -ef %q ] && [ ! /dev/stdin -ef %q ] || echo "python3 $*" >> %q\n' "$ST/cards.jsonl" "$ST/cards.jsonl.copy" "$STUB/reads"
-    printf '  i=%q.$$; tee "$i" > /dev/null; n=$(wc -l < "$i"); s=-; [ $# -lt 13 ] || s=$(wc -l < "${13}")\n' "$STUB/rowsin"
+    printf 'if [ -n "$r" ]; then i=%q.$$; tee "$i" > /dev/null\n' "$STUB/rowsin"
     printf '  if [ -e %q ] && mv %q %q 2>/dev/null; then k=0; while [ ! -e %q ] && [ $k -lt 1200 ]; do k=$((k + 1)); sleep 0.1; done; fi\n' \
       "$STUB/hold" "$STUB/hold" "$STUB/held" "$STUB/go"
-    printf '  echo "$n:$s" >> %q; exec < "$i"; rm -f "$i"\nfi\n' "$STUB/rowsruns"
+    printf '  exec < "$i"; rm -f "$i"\nfi\n'
+    # The build as snapfresh runs it (-S -m pylib.snapshot) and as `conveyor.sh snapshot` does (-S -c "$PYMOD" pylib.snapshot.__main__, snappy()).
+    printf '[ "$1 $2 $3" != "-S -m pylib.snapshot" ] || { shift 3; SNAPSUM_SINCE=%q exec %q -S -c %q "$@"; }\n' "$STUB/since" "$(command -v python3)" "$py"
+    printf '[ "$1 $2 $4" != "-S -c pylib.snapshot.__main__" ] || { shift 4; SNAPSUM_SINCE=%q exec %q -S -c %q "$@"; }\n' "$STUB/since" "$(command -v python3)" "$py"
     printf '%q "$@"; rc=$?; o=\nfor a in "$@"; do case $a in --) o= ;; since) [ -z "$o" ] || head -n 1 "$o" >> "$STUB/since" ;; esac; [ "$p" != -o ] || o=$a; p=$a; done\nexit $rc\n' \
       "$(command -v python3)"; } > "$STUB/python3" && chmod +x "$STUB/python3" || fail "the python3 stub could not be made"
 }
 # Bug (#1564 review): on macOS p_path puts Homebrew's programs (python3, jq, the GNU tools) ahead of $STUB on PATH, so
-# the stubs never ran there and the cases saw no `since` answer. Each stub is also an exported function of its name,
+# the stub never ran there and the cases saw no `since` answer. The stub is also an exported function of its name,
 # which the engine's bash runs before any program on PATH.
-snapsum_route() {
-  local p
-  for p in awk cat cksum cp cut grep head sed sort tail jq python3; do eval "$p() { $(printf %q "$STUB/$p") \"\$@\"; }; export -f $p" || return 1; done
-}
+snapsum_route() { eval "python3() { $(printf %q "$STUB/python3") \"\$@\"; }; export -f python3"; }
+# The Python build called directly keeps no snapshot: it writes its line counts of the cards (SNAPCOUNTS) where
+# `conveyor.sh snapshot` keeps its own build's (KEPTREAD, commands/snapshot.sh).
 snapsum_build() {
-  : > "$STUB/rowsruns"; : > "$STUB/since"; : > "$STUB/reads"; ( snapsum_route && loop snapshot --fresh > /dev/null ) || fail "the $1 build exited non-zero"
-  paste -sd' ' "$STUB/rowsruns" > "$D/$1.rows"; cp "$STUB/since" "$D/$1.since"; cp "$STUB/reads" "$D/$1.reads"
+  : > "$STUB/since"
+  ( snapsum_route && { [ "${SNAPBUILD:-sh}" = sh ] || export SNAPCOUNTS=$ST/snapshot.json.records; } && snapfresh > /dev/null ) \
+    || fail "the $1 build (${SNAPBUILD:-sh}) exited non-zero"
+  cp "$STUB/since" "$D/$1.since"
 }
+snapsum_whole() { rm -f "$ST/cards.jsonl.rows" "$ST/cards.jsonl.copy" "$ST/cards.jsonl.copy.at" "$ST/cards.jsonl.copy.counts" && snapsum_build "$1"; }
 snapsum_kept() { tail -n +2 "$ST/cards.jsonl.rows"; }
 snapsum_rows() { cut -f2 <<<"$1"; }
+# The first line of a build's `since` answer as `<from> <bytes>`: the byte it read the records from, and how many.
+snapsum_since() { cut -d' ' -f1,4 "$D/$1.since"; }
 
 # Bug (#1335, #1564): a snapshot build copied the whole card records from the state database each time, checksummed
 # the copy, counted each card's lines in the records, searched the copy for the older lines of each card a new line
 # names, and rows.jq read all of them: its time grew with every card ever run (31,612 lines, 34 MB, and the Board
-# minutes behind). The first build reads the 398 lines of the 80 cards; the second, after one more line of c80 (three
-# lines before it), reads that line alone: the database gives its bytes alone, no program reads the records or the
-# kept copy but from past the bytes read before, and the view rows is given that line and c80's state alone. Its rows, and
-# the line counts of the cards (snapshot.json.records), are the ones a whole build makes.
+# minutes behind). The first build asks the state database for the whole records; the second, after one more line of
+# c80 (three lines before it), asks from the byte the first read to and gets that line's bytes alone, and its rows'
+# summary reads on to the records' end. Its rows, and the line counts of the cards (snapshot.json.records), are the ones
+# a whole build makes.
 # Bugs (#1564 review): the new line is a landed one, as a card's end is: the drift watch, made again when a card starts
 # or ends, was given the whole copy. And `conveyor.sh history test` and `health` run between the builds, as the Board
 # and the owner run them: each wrote its summary of the records over the snapshot's, which then read the whole copy.
-t_snapbuilds() {
-  local size one two bad nl dk
+# Run with both builds (snapboth, helpers/snapboth.sh): the Python build reads the records in its own process, so the
+# case reads the offset each build asked for and the rows it kept, and counts no program run.
+t_snapbuilds() { snapboth snapsum_buildscase; }
+snapsum_buildscase() {
+  local size one two nl dk
   snapsum_builds; snapsum_build first; size=$(wc -c < "$ST/cards.jsonl")
   dk=$(head -n 1 "$ST/cards.jsonl.drift") || fail "the first build kept no drift watch: $(ls "$ST" | tr '\n' ' ')"
   rm -f "$ST/cards.jsonl.tests" "$ST/cards.jsonl.health"
   loop history test a.test.sh > /dev/null && loop health > /dev/null && [ -s "$ST/cards.jsonl.tests" ] && [ -s "$ST/cards.jsonl.health" ] \
     || fail "\`history test a.test.sh\` and \`health\` did not run or kept no summary of the records: $(ls "$ST" | tr '\n' ' ')"
-  # A landed line names its commit and whether it changed the product (jq/check.jq).
+  # A landed line names its commit and whether it changed the product (pylib/schema.py).
   nl=$(snapsum_line c80 80 landed 2026-03-01T14:00:00Z ok '' | jq -c '.sha = "abc80" | .product = false') && printf '%s\n' "$nl" >> "$ST/cards.jsonl" \
     || fail "the landed line could not be written"
   snapsum_build second; two=$(snapsum_kept)
@@ -217,19 +231,16 @@ t_snapbuilds() {
   [ "$(head -n 1 "$ST/cards.jsonl.drift")" != "$dk" ] || fail "the second build did not make the drift watch again after the landed line (key $dk)"
   [ "$(grep -cxF $'4\tc80' "$ST/snapshot.json.records")" = 1 ] && [ "$(grep -cxF $'5\tc1' "$ST/snapshot.json.records")" = 1 ] && [ "$(wc -l < "$ST/snapshot.json.records")" = 80 ] \
     || fail "the second build's line counts are not the records' (4 of c80, 5 of c1, 80 cards): $(sort -k2 "$ST/snapshot.json.records" | tail -n 3 | tr '\t\n' ': ')"
-  # A whole build of the same records: no summary kept.
-  rm -f "$ST/cards.jsonl.rows"; snapsum_build whole
-  [[ " $(cat "$D/first.rows") " == *" 398:0 "* ]] || fail "the first build did not read the whole records (each rows run's lines:states: $(cat "$D/first.rows"))"
-  # The stubs see a whole read: the first build checks the whole copy (a tail from its first byte).
-  grep -q '^tail -c +1 ' "$D/first.reads" || fail "the stubs did not see the first build read the whole copy: $(head -n 5 "$D/first.reads")"
-  [ "$(cat "$D/second.rows")" = 1:1 ] || fail "the second build gave the view rows other than the one new line and its card's state (each rows run's lines:states: $(cat "$D/second.rows"))"
+  [ "$(snapsum_since first)" = "0 $size" ] \
+    || fail "the first build did not ask the state database for the whole $size bytes of the records (its answer: $(cat "$D/first.since"))"
   one=$(printf '%s\n' "$nl" | wc -c)
-  [ "$(cut -d' ' -f1,4 "$D/second.since")" = "$size $one" ] \
+  [ "$(snapsum_since second)" = "$size $one" ] \
     || fail "the second build read other than the new line's $one bytes past byte $size of the records (the database's answer: $(cat "$D/second.since"))"
-  bad=$(grep -vE "^tail -c \+$((size + 1)) " "$D/second.reads")
-  [ -z "$bad" ] && [ -s "$D/second.reads" ] || fail "the second build read the records or the kept copy other than past byte $size: ${bad:-nothing read}"
-  [[ " $(cat "$D/whole.rows") " == *" 399:0 "* ]] || fail "the reference build was not a whole one (each rows run's lines:states: $(cat "$D/whole.rows"))"
+  [ "$(snapsum_offset "$ST/cards.jsonl")" = "$((size + one))" ] \
+    || fail "the second build's rows' summary did not read on to the records' end, byte $((size + one)): offset $(snapsum_offset "$ST/cards.jsonl")"
   [ "$(snapsum_rows "$two" | jq -r 'select(.card == "c80") | .step')" = landed ] || fail "the second build's rows do not show c80's new line: $(grep '"c80"' <<<"$two" | cut -f2)"
+  snapsum_whole whole
+  [ "$(snapsum_since whole)" = "0 $((size + one))" ] || fail "the reference build was not a whole one (the database's answer: $(cat "$D/whole.since"))"
   [ "$two" = "$(snapsum_kept)" ] || fail "the rows of the second build differ from a whole build's: $(diff <(echo "$two") <(snapsum_kept) | head -n 6)"
 }
 
@@ -237,19 +248,24 @@ t_snapbuilds() {
 # out, a bad line is set aside) are not the records' first bytes any more, and reading on past their end would keep
 # the moved card and lose or garble lines. In place, as the state database rewrites the file, with lines added past
 # the old end since: the next build reads the whole records, and its rows are a whole build's.
-t_snaprewrite() {
-  local size two t
+# Run with both builds (snapboth, helpers/snapboth.sh): the case reads the files the build writes (its kept copy,
+# cards.jsonl.copy, and its rows' summary, cards.jsonl.rows), and counts no program run.
+t_snaprewrite() { snapboth snapsum_rewritecase; }
+snapsum_rewritecase() {
+  local size two t whole
   snapsum_builds; snapsum_build first; size=$(wc -c < "$ST/cards.jsonl")
   grep -v '"card":"c1"' "$ST/cards.jsonl" > "$D/rest" && cat "$D/rest" > "$ST/cards.jsonl" || fail "the fixture's rewrite failed"
   for t in 0 1 2 3 4 5 6 7 8 9; do snapsum_line c90 90 picked "2026-03-01T15:0${t}:00Z" ok '' >> "$ST/cards.jsonl"; done
-  [ "$(wc -c < "$ST/cards.jsonl")" -gt "$size" ] || fail "the fixture is wrong: the rewritten records are not longer than the first build's"
+  whole=$(wc -c < "$ST/cards.jsonl")
+  [ "$whole" -gt "$size" ] || fail "the fixture is wrong: the rewritten records are not longer than the first build's"
   snapsum_build second; two=$(snapsum_kept)
   cmp -s "$ST/cards.jsonl.copy" "$ST/cards.jsonl" || fail "the kept copy is not the rewritten records: $(diff "$ST/cards.jsonl.copy" "$ST/cards.jsonl" | head -n 4)"
-  rm -f "$ST/cards.jsonl.rows"; snapsum_build whole
-  [ "$(cut -d' ' -f1,4 "$D/second.since")" = "0 $(wc -c < "$ST/cards.jsonl")" ] \
+  [ "$(snapsum_since second)" = "0 $whole" ] \
     || fail "the second build did not read the whole rewritten records (the database's answer: $(cat "$D/second.since"))"
-  [[ " $(cat "$D/second.rows") " == *" $(wc -l < "$ST/cards.jsonl"):0 "* ]] || fail "the view rows was not given the whole rewritten records (each rows run's lines:states: $(cat "$D/second.rows"))"
+  [ "$(snapsum_offset "$ST/cards.jsonl")" = "$whole" ] \
+    || fail "the rows' summary was not made anew to the rewritten records' end, byte $whole: offset $(snapsum_offset "$ST/cards.jsonl")"
   [ "$(snapsum_rows "$two" | jq -sc '[any(.card == "c1"), any(.card == "c90")]')" = '[false,true]' ] || fail "the second build's rows keep the moved card or miss the new one: $(snapsum_rows "$two" | jq -sc 'map(.card)')"
+  snapsum_whole whole
   [ "$two" = "$(snapsum_kept)" ] || fail "the rows after the rewrite differ from a whole build's: $(diff <(echo "$two") <(snapsum_kept) | head -n 6)"
 }
 

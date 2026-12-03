@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# filing-exceptions.sh: no_exceptions, the filing hook's check that a Done-when line which asks a doc or the brief for a
-# flat rule comes with its exceptions. filing-cause.sh sources this file (it is a file of its own as that file is at its
-# size limit); foreman.sh filing calls it after no_design. Its name selects its tests (filing-exceptions.test.sh) by its
+# filing-exceptions.sh: issue_no_exceptions, the filing hook's check that a Done-when line which asks a doc or the brief
+# for a flat rule comes with its exceptions. filing-cause.sh sources this file; foreman.sh filing calls it after
+# issue_no_design. Its name selects its tests (filing-exceptions.test.sh) by its
 # stem; a name that starts `filing-cause` would put one more test file before filing-cause.test.sh in a card's capped
 # list of linked tests (CARDLINKED), and push that one out of it.
-# NO_EXCEPTIONS: the refusal text of no_exceptions, with the first such Done-when line quoted (set by no_exceptions).
+# NO_EXCEPTIONS: the refusal text of issue_no_exceptions, with the first such Done-when line quoted (set by it).
 NO_EXCEPTIONS=''
-# no_exceptions: 0 when the command filing (read by filing_read) files an issue that issue_no_exceptions refuses.
-no_exceptions() { filing_each issue_no_exceptions; }
-# issue_no_exceptions: 0 when the command files an issue in a form that can be read (issue_files) whose body, as gh is
-# given it (FT_DW, the body no_donewhen reads: the last inline body or `body=` field, or the body file), with its
+# issue_no_exceptions: 0 when the issue filing_read read has a body, as gh is given it (FT_DW, the body
+# issue_no_donewhen reads: the body file, or testissue's body word), that, with its
 # fenced code left out (unfenced), has a line in its `## Done when` section with a doc word (`docs/`, `README`, `.md`,
 # `brief`, `guide`, `help text`, `say`, which `says` holds, read in any case, also inside a longer word) and a flat word
 # as a whole word in any case (`no`, `never`, `only`, `every`, `all`, `nothing`, `none`, `always`), and its `## Design`
@@ -21,7 +19,6 @@ no_exceptions() { filing_each issue_no_exceptions; }
 # A line with a flat word and no doc word ("no card starts") is a test of behaviour, and does not count; nor does an
 # issue with no `## Done when` section. NO_EXCEPTIONS then quotes the first such line, cut to 200 characters.
 issue_no_exceptions() {
-  issue_files || return 1
   local l lc sec='' hit='' ex=0
   local hd='^[ ]{0,3}##[[:space:]]+(.*[^[:space:]])[[:space:]]*$' end='^[ ]{0,3}##?([[:space:]]|$)'
   local dw='(docs/|readme|\.md|brief|guide|help text|say)'

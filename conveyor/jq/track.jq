@@ -216,7 +216,8 @@
                    elif $l.step == "test" and $l.result == "skipped" then "skipped" else "done" end),
                  sec: (if $l.step == "picked" then null elif $l.step | IN("judge", "warm") then $l.sec // null else $l.took // null end),
                  # A judge's step ends when its call ended (judgedAt), not when its line was written after the lists' locks.
-                 at: (if $l.step == "judge" then $l.judgedAt // $l.time else $l.time end)}
+                 # A keep-warm ping ends when the ping ended (pingedAt), not when warmstop() wrote its line after the judge.
+                 at: (if $l.step == "judge" then $l.judgedAt // $l.time elif $l.step == "warm" then $l.pingedAt // $l.time else $l.time end)}
                 # A filed line's outside: the findings the judge found outside the card's change, each {finding, issue}.
                 + (if $l.step == "filed" then {n: ($l.n // 0)} + (if $l.outside then {outside: $l.outside} else {} end) elif $l.step == "review" then {counts: ($l.counts // null), judge: ($l.judge // null)}
                    elif $l.step == "test" then (if $l.result == "pass" and $l.rerun != null then {rerun: true} else {} end)

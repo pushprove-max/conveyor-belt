@@ -1,0 +1,745 @@
+# SPDX-License-Identifier: Apache-2.0
+"""commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> [--head <sha>] | --diff <base>..<head> | --diff <sha>)
+[--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] [--dismissed <id>[,<id>...]]
+[--landed <file>] [--state <dir> [--source commits|selfheals|both]] --out <file>: the bug classes of a
+project's git history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary
+file beside it. It runs git only to read: it changes no repository and writes no file but <file> (and the --shas
+file). It uses Python's standard library only. It reads:
+  the commits of the range (`git log --no-merges`, at most MAXCOMMITS, newest first), up to --head (HEAD when it is
+      not given; --diff names its own): --since all, every commit of it; --since <sha|tag>, the commits after it, never it; --since <N>d, those of the last N days;
+      --diff <base>..<head>, those of that range, and --diff <sha> that commit alone. --area <path> keeps the commits
+      that touch <path>, and of those only the lines of <path>;
+  each commit's message: its findings, a single finding's subject (`fix(<scope>): [P<n>] <file>:<line> ...`) or each
+      `### F<n>` section's `Finding: [P<n>] ...` (and its `Where: <file>:<line>`) of a batched one (`Review
+      follow-ups`), with no section the subject's; its `Follow-up depth: <n>` (0 when it has none). A commit's
+      trailers and its `## Done when` section are never read as findings (strip()). A bug commit is a `fix` commit or
+      one with a finding;
+  their diffs, in one `git log -p -U0 --text` stream (events()), so the repository's own attributes (`-diff`) hide no
+      line: --diffs all, every file's; hotspots (the default), only the hotspot files' (found by a `--numstat` pass
+      first, whose line counts this pass replaces); none, no lines, so no diffSignatures, and the line counts of
+      --numstat alone, which counts none in a file git takes as binary;
+  the patterns: PATTERNS, and those of --patterns <file> (a JSON list of objects of the same keys, pattern()); only a
+      pattern's own files and exclude drop a hit, and raw-fsync's guarded fallback in flushed() (Matches);
+  the defenses: the core card rules (CONVEYOR_CARD_RULES, else ../rules/card-core.md, as lib/paths.sh RULES), the
+      byte limit tests/cardrules.test.sh holds them to, the pack's card rules (<repo>/.conveyor/card-rules.md), its area
+      rules (areas) and its lint commands (lint.commands) in <repo>/.conveyor/project.json.
+It writes {repo, headSha, mode (history or diff), range, scannedCommits (merges too), nonMergeCommits, bugCommits,
+unpackedFindings, severityCounts {P0..P3}, fixOnFixRate (the bug commits of depth 1 or more, of all bug commits),
+depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, defenses, hotspots, dismissed, landed}:
+  dismissed: the pattern ids of --dismissed (the owner's accepted limits, lib/patternscan.sh), sorted, which a scan
+      does not propose again;
+  landed [{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}]: for each entry of
+      --landed <file> (a JSON list of {id, landedSha, signature, area, and healIds if any}, landedlist()) whose
+      landedSha the head holds, the commits after it up to the head that its signature matches, and their rate a
+      week; each null for a signature of no pattern; and, with --state, the self-heals a week on the files of its
+      healIds before and after landedSha (null with none, healrates() of pylib/healaudit.py) (landed());
+  cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
+      it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
+      WINDOWFINDINGS findings or more within WINDOWDAYS days, or DEEPCOMMITS commits or more of depth DEEPDEPTH or
+      more that name it, most findings first, at most MAXCASCADES;
+  diffSignatures [{id, commits, recentCommits, p01Commits, sampleShas}]: each pattern that an added (or, for side
+      del, a removed) line of a commit matches; recent is within RECENTDAYS days of the head commit;
+  patternHits [{patternId, file, line, reason}]: in diff mode, each line of the whole diff of <base>..<head> that a
+      pattern matches, at its line in <head> (a removed line: in <base>); [] in history mode;
+  defenses {cardCoreWords, cardCoreLimit (bytes), cardRulesWords, areaRules [{glob, file, words}], lintScripts};
+  hotspots [{file, bugCommits, recentBugCommits, diffLines}]: the files the most bug commits changed, at most
+      MAXHOTSPOTS.
+With --state <dir> and --source selfheals or both (both is the default with --state; commits, with none), it reads the
+self-heals list, its dropped entries and the docs list of the state folder <dir> (a missing file as empty) and writes
+selfHeals too (selfheals(), pylib/healaudit.py), whose hotspots count the bug commits of the range above; --source
+selfheals with no --since or --diff reads the whole history (--since all). --source selfheals or both with no --state
+is a bad argument.
+sampleShas are newest first, at most MAXSAMPLES. When the JSON is over MAXBYTES, fit() cuts the sample lists, then
+the longest list, until it fits. With --shas <file>, the SHAs of the commits it read (the range's, as above: at most
+MAXCOMMITS, newest first) go to <file>, one a line, written as <file> is: lib/patternscan.sh checks a card's PROOF
+against them. A bad argument, a git failure or a patterns file it cannot read exits 1 with why.
+"""
+import argparse
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+# The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pylib.healaudit import healrates, healtimes, selfheals
+from pylib.snapshot.facts import writeatomic
+
+MAXCOMMITS = 20000
+MAXSAMPLES = 8
+MAXCASCADES = 20
+MAXHOTSPOTS = 30
+MAXBYTES = 131072
+WINDOWDAYS = 7
+WINDOWFINDINGS = 5
+DEEPDEPTH = 2
+DEEPCOMMITS = 3
+RECENTDAYS = 30
+DAY = 86400
+WEEKDAYS = 7
+LANDEDKEYS = ('id', 'landedSha', 'signature', 'area')
+HEALID = re.compile(r'[hd][0-9a-f]{12}')
+HEADER, FIELD = '\x1e', '\x1f'
+HERE = os.path.dirname(os.path.abspath(__file__))
+ENV = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C'}
+# --text: a file the change's own .gitattributes marks binary (`-diff`) still gives its lines, so it hides no trap.
+GITLOG = ['-c', 'core.quotePath=false', 'log', '--no-merges', '--no-renames', '--no-color', '--no-ext-diff',
+          '--no-textconv', '--text', f'--max-count={MAXCOMMITS}', f'--format={HEADER}%H{FIELD}%ct{FIELD}%B{FIELD}']
+GITDIFF = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
+           '--text']
+# The built-in diff traps: bugs this engine fixed more than once. The engine's portable helpers file is their one home,
+# and the records' flush (flushed(), with its F_FULLFSYNC) is os.fsync's: of that file, only its guarded fallback
+# (FALLBACK, at the end of `def flushed(fd):`) is no raw-fsync hit (fallback()); any other os.fsync there is.
+# CODE: a line that is not a comment (a `#` line of shell or Python).
+PORTABLE = 'conveyor/lib/portable.sh'
+FSYNC = 'conveyor/pylib/tables.py'
+FALLBACK = ['    full = getattr(fcntl, "F_FULLFSYNC", None)', '    if full is None:', '        os.fsync(fd)']
+CODE = r'^(?!\s*#)'
+PATTERNS = [
+    {'id': 'raw-fsync', 'regex': CODE + r'.*\bos\.fsync\(',
+     'reason': "os.fsync does not make a macOS drive flush its own cache, so a synced write can still be lost in a power cut"},
+    {'id': 'raw-realpath', 'regex': CODE + r'.*\brealpath\b', 'exclude': [PORTABLE],
+     'reason': 'realpath follows links out of the folder it checks, and stock macOS realpath has no -m: use p_realpath (lib/portable.sh)'},
+    {'id': 'gnu-only-call', 'regex': CODE + r'.*(\bdate\s+-d\b|\bstat\s+-c\b|-newermt\b)', 'files': ['*.sh'],
+     'exclude': [PORTABLE], 'reason': 'a GNU-only date, stat or find call outside lib/portable.sh fails on macOS'},
+    {'id': 'test-sleep', 'regex': CODE + r'(.*[\s;&|(])?sleep\s+[0-9]', 'files': ['*.test.sh'],
+     'reason': 'a sleep in a test waits its full time and fails under load: wait on an event barrier'},
+]
+PATTERNKEYS = ('id', 'regex', 'side', 'files', 'exclude', 'reason')
+SUBJECT = re.compile(r'(\w+)(?:\([^)]*\))?!?:\s*(.*)')
+TAG = re.compile(r'\[P([0-3])\]\s*(?:\[[A-Z]\d+\]\s*)*(\S*)')
+SECTION = re.compile(r'### F\d+\s*')
+DEPTH = re.compile(r'^Follow-up depth:\s*(\d+)\s*$', re.MULTILINE)
+TRAILER = re.compile(r'(Conveyor card \S+|Co-Authored-By:.*|Closes #\d+.*|Follow-up depth:.*|Depends on:.*'
+                     r'|Signed-off-by:.*|Rollout:.*)', re.IGNORECASE)
+STILL = re.compile(r'\bstill\b', re.IGNORECASE)
+HUNK = re.compile(r'@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+NUMSTAT = re.compile(r'(\d+|-)\t(\d+|-)\t(.+)')
+LIMIT = re.compile(r'wc -c < "\$f"\)" -le (\d+)')
+
+
+def pattern(entry, where):
+    """One pattern, checked: an object of PATTERNKEYS only, else a ValueError that names <where>."""
+    if not isinstance(entry, dict):
+        raise TypeError(f'{where}: not an object')
+    extra = sorted(set(entry) - set(PATTERNKEYS))
+    if extra:
+        raise ValueError(f'{where}: unknown key {extra[0]!r} (keys: {", ".join(PATTERNKEYS)})')
+    pid, reason = entry.get('id'), entry.get('reason')
+    if not isinstance(pid, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', pid):
+        raise ValueError(f'{where}: id must be a name of a-z, 0-9 and -, not {pid!r}')
+    compiled = regex(entry, 'regex', f'{where} ({pid})')
+    side = entry.get('side', 'add')
+    if side not in ('add', 'del'):
+        raise ValueError(f'{where} ({pid}): side must be "add" or "del", not {side!r}')
+    globs = {}
+    for k in ('files', 'exclude'):
+        v = entry.get(k, [])
+        if not isinstance(v, list) or not all(isinstance(g, str) and g for g in v):
+            raise ValueError(f'{where} ({pid}): {k} must be a list of non-empty strings')
+        globs[k] = v
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError(f'{where} ({pid}): reason must be a non-empty string')
+    return {'id': pid, 'rx': compiled, 'side': side, 'files': globs['files'], 'exclude': globs['exclude'],
+            'reason': reason}
+
+
+def regex(entry, key, where):
+    """The compiled regex of a pattern's <key>, a non-empty string; else a ValueError that names <where>."""
+    rx = entry.get(key)
+    if not isinstance(rx, str) or not rx:
+        raise ValueError(f'{where}: {key} must be a non-empty string')
+    try:
+        return re.compile(rx)
+    except re.error as e:
+        raise ValueError(f'{where}: {key} {rx!r} does not compile: {e}') from None
+
+
+class Matches:
+    """The patterns the changed lines of <rev> (a commit, or a diff's head) in <repo> match. Only a pattern's own file
+    scope (files, exclude) drops a hit, and of raw-fsync's, the guarded fallback of flushed() as <rev> has it
+    (fallback()): no other line of the change can, so a comment or a name added beside a trap never hides it."""
+
+    def __init__(self, pats, repo, rev):
+        self.pats, self.found, self.repo, self.rev, self.files = pats, [], repo, rev, {}
+
+    def line(self, side, path, no, text):
+        self.found += [(p, path, no) for p in self.pats if p['side'] == side and applies(p, path) and p['rx'].search(text)
+                       and not (p['id'] == 'raw-fsync' and path == FSYNC and self.fallback(path, no, text))]
+
+    def fallback(self, path, no, text):
+        """Whether line <no> of <path> at the revision is the hit's own <text> and ends FALLBACK, under
+        `def flushed(fd):` as the last line above it that starts in column 1; a file the revision does not have is no
+        fallback. Its lines are cut at '\\n' only, as git numbers them: splitlines() also cuts at U+2028 and the like,
+        so a docstring could move the fallback's text onto the line number of a raw os.fsync."""
+        if path not in self.files:
+            r = subprocess.run(['git', '-C', self.repo, 'cat-file', 'blob', f'{self.rev}:{path}'],
+                               capture_output=True, env=ENV, check=False)
+            self.files[path] = r.stdout.decode('utf-8', 'replace').split('\n') if r.returncode == 0 else []
+        lines = self.files[path]
+        if no < len(FALLBACK) or no > len(lines) or lines[no - 1] != text \
+                or lines[no - len(FALLBACK):no] != FALLBACK:
+            return False
+        return next((x for x in reversed(lines[:no]) if x[:1].strip()), None) == 'def flushed(fd):'
+
+
+def patterns(path):
+    """PATTERNS, then those of the patterns file <path> (a JSON list), each id once."""
+    out = [pattern(p, f'built-in pattern {i}') for i, p in enumerate(PATTERNS, 1)]
+    if path:
+        try:
+            with open(path, encoding='utf-8') as fh:
+                data = json.load(fh)
+        except OSError as e:
+            raise ValueError(f'the patterns file {path} cannot be read: {e.strerror}') from None
+        except json.JSONDecodeError as e:
+            raise ValueError(f'the patterns file {path} is not JSON at line {e.lineno}: {e.msg}') from None
+        if not isinstance(data, list):
+            raise ValueError(f'the patterns file {path} is not a JSON list of patterns')
+        out += [pattern(p, f'{path} entry {i}') for i, p in enumerate(data, 1)]
+    seen = set()
+    for p in out:
+        if p['id'] in seen:
+            raise ValueError(f'the pattern id {p["id"]} is given twice')
+        seen.add(p['id'])
+    return out
+
+
+def applies(p, path):
+    return (not p['files'] or any(fnmatch.fnmatchcase(path, g) for g in p['files'])) \
+        and not any(fnmatch.fnmatchcase(path, g) for g in p['exclude'])
+
+
+def strip(lines):
+    """A message's lines less Conveyor's boilerplate: its trailers and its `## Done when` section."""
+    out, skip = [], False
+    for line in lines:
+        if line.startswith('#'):
+            skip = line.strip() == '## Done when'
+        if not skip and not TRAILER.fullmatch(line.strip()):
+            out.append(line)
+    return out
+
+
+def filepart(token):
+    """The file of a finding's `<file>:<line>` token, or None for a token that names no file."""
+    t = re.sub(r'(:\d+)+(-\d+)?[.,;:]?$', '', (token or '').strip('`'))
+    return t if t and ('/' in t or '.' in t) and not t.startswith(('[', '(')) else None
+
+
+def finding(text, where=None):
+    """{sev, file, still} of a `[P<n>] <file>:<line> ...` text, or None for a text with no such tag at its start."""
+    m = TAG.match(text.strip())
+    if not m:
+        return None
+    w = (where or '').split()
+    return {'sev': f'P{m[1]}', 'file': filepart(w[0]) if w else filepart(m[2]), 'still': bool(STILL.search(text))}
+
+
+def findings(message):
+    """The findings of one commit message: its `### F<n>` sections' or, with none, its subject's."""
+    lines = message.split('\n')
+    out, cur = [], None
+    for line in strip(lines[1:]) + ['#']:
+        if line.startswith('#'):
+            if cur and cur['finding']:
+                f = finding(cur['finding'], cur['where'])
+                out += [f] if f else []
+            cur = {'finding': None, 'where': None} if SECTION.fullmatch(line) else None
+        elif cur is not None and line.startswith('Finding: '):
+            cur['finding'] = line[len('Finding: '):]
+        elif cur is not None and line.startswith('Where: '):
+            cur['where'] = line[len('Where: '):]
+    if out:
+        return out
+    m = SUBJECT.fullmatch(lines[0].strip())
+    f = finding(m[2] if m else lines[0])
+    return [f] if f else []
+
+
+def commit(header):
+    """A commit of a `git log` header: {sha, time, findings, depth, bug, files: {<path>: [added, removed]}, sigs}."""
+    sha, ct, message = header.split(FIELD, 3)[:3]
+    fs = findings(message.strip('\n'))
+    m = SUBJECT.fullmatch(message.split('\n', 1)[0].strip())
+    d = DEPTH.search(message)
+    return {'sha': sha, 'time': int(ct), 'findings': fs, 'depth': int(d[1]) if d else 0,
+            'bug': bool(fs) or bool(m and m[1].lower() == 'fix'), 'files': {}, 'sigs': set()}
+
+
+def diffpath(rest):
+    """The new path of a `diff --git a/<x> b/<y>` line's <rest>."""
+    if rest.endswith('"'):
+        return rest[rest.rfind(' "b/') + 4:-1]
+    return rest[rest.rfind(' b/') + 3:]
+
+
+class Stream:
+    """The reader of a git log or diff stream, a line at a time (feed()): its events are ('commit', header),
+    ('file', path), ('stat', path, added, removed) and ('add'|'del', path, line, text). A hunk's lines are read by
+    its counts, so an added line that looks like a header is still a line."""
+
+    def __init__(self):
+        self.head: list[str] | None = None
+        self.path = ''
+        self.left = [0, 0]
+        self.no = [0, 0]
+
+    def feed(self, line):
+        if self.head is not None:
+            return self.header(line)
+        if self.left[0] or self.left[1]:
+            ev = self.hunk(line)
+            if ev is not None:
+                return ev
+        if line.startswith(HEADER):
+            self.head, self.path = [], ''
+            return self.header(line[1:])
+        return self.meta(line)
+
+    def header(self, line):
+        assert self.head is not None
+        self.head.append(line)
+        text = '\n'.join(self.head)
+        if text.count(FIELD) < 3:
+            return []
+        self.head = None
+        return [('commit', text)]
+
+    def hunk(self, line):
+        """The event of a line of the hunk being read, [] for a `\\ No newline` line, None when the hunk is over."""
+        side = {'-': 0, '+': 1}.get(line[:1])
+        if side is not None and self.left[side]:
+            self.left[side] -= 1
+            self.no[side] += 1
+            return [('del' if side == 0 else 'add', self.path, self.no[side] - 1, line[1:])]
+        if line.startswith('\\'):
+            return []
+        self.left = [0, 0]
+        return None
+
+    def meta(self, line):
+        if line.startswith('diff --git '):
+            self.path = diffpath(line[len('diff --git '):])
+            return [('file', self.path)]
+        if line.startswith('+++ b/'):
+            self.path = line[len('+++ b/'):]
+        elif m := HUNK.match(line):
+            self.no = [int(m[1]), int(m[3])]
+            self.left = [1 if m[2] is None else int(m[2]), 1 if m[4] is None else int(m[4])]
+        elif m := NUMSTAT.fullmatch(line):
+            return [('stat', m[3], 0 if m[1] == '-' else int(m[1]), 0 if m[2] == '-' else int(m[2]))]
+        return []
+
+
+def events(lines):
+    """The events (Stream) of the byte lines of a git log or diff stream."""
+    s = Stream()
+    for raw in lines:
+        yield from s.feed(raw.decode('utf-8', 'replace').rstrip('\n'))
+
+
+def gitlines(repo, args):
+    """The lines of `git <args>` in <repo>, as they come; a ValueError with git's error when it fails."""
+    with tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(['git', '-C', repo, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=err, env=ENV)
+        assert p.stdout is not None
+        try:
+            yield from p.stdout
+        finally:
+            p.stdout.close()
+            rc = p.wait()
+        if rc:
+            err.seek(0)
+            raise ValueError(f'git {args[2] if args[0] == "-c" else args[0]} failed: '
+                             f'{err.read().decode("utf-8", "replace").strip()}')
+
+
+def git(repo, *args, data=None):
+    r = subprocess.run(['git', '-C', repo, *args], input=data, capture_output=True, env=ENV, check=False)
+    if r.returncode:
+        raise ValueError(f'git {args[0]} {" ".join(args[1:2])} failed: {r.stderr.decode("utf-8", "replace").strip()}')
+    return r.stdout.decode('utf-8', 'replace').strip()
+
+
+def scan(repo, revs, paths, diffs, pats):
+    """The commits of `git log <revs> -- <paths>`, newest first, with their files and the patterns they match."""
+    commits, cur = [], None
+    for ev in events(gitlines(repo, GITLOG + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
+        if ev[0] == 'commit':
+            cur = commit(ev[1])
+            cur['m'] = Matches(pats, repo, cur['sha'])
+            commits.append(cur)
+        elif cur is None:
+            continue
+        elif ev[0] == 'file':
+            cur['files'].setdefault(ev[1], [0, 0])
+        elif ev[0] == 'stat':
+            f = cur['files'].setdefault(ev[1], [0, 0])
+            f[0] += ev[2]
+            f[1] += ev[3]
+        else:
+            f = cur['files'].setdefault(ev[1], [0, 0])
+            f[0 if ev[0] == 'add' else 1] += 1
+            cur['m'].line(*ev)
+    for c in commits:
+        c['sigs'] = {p['id'] for p, _, _ in c.pop('m').found}
+    return commits
+
+
+def samples(commits):
+    return [c['sha'] for c in sorted(commits, key=lambda c: -c['time'])][:MAXSAMPLES]
+
+
+def windowed(times):
+    times = sorted(times)
+    return any(times[i + WINDOWFINDINGS - 1] - times[i] <= WINDOWDAYS * DAY for i in range(len(times) - WINDOWFINDINGS + 1))
+
+
+def cascades(commits):
+    byfile = {}
+    for c in commits:
+        for f in c['findings']:
+            if f['file']:
+                byfile.setdefault(f['file'], []).append((c, f))
+    out = []
+    for file, fs in byfile.items():
+        times = [c['time'] for c, _ in fs]
+        own = list({c['sha']: c for c, _ in fs}.values())
+        if not windowed(times) and sum(c['depth'] >= DEEPDEPTH for c in own) < DEEPCOMMITS:
+            continue
+        sevs = [f['sev'] for _, f in fs]
+        out.append({'file': file, 'findings': len(fs), 'p0': sevs.count('P0'), 'p1': sevs.count('P1'),
+                    'days': round((max(times) - min(times)) / DAY, 1),
+                    'diffChurn': sum(sum(c['files'].get(file, [0, 0])) for c in own),
+                    'stillRate': round(sum(f['still'] for _, f in fs) / len(fs), 2), 'sampleShas': samples(own)})
+    out.sort(key=lambda x: (-x['findings'], -(x['p0'] + x['p1']), x['file']))
+    return out[:MAXCASCADES]
+
+
+def hotspots(commits, recent):
+    by = {}
+    for c in commits:
+        if c['bug']:
+            for file, (a, d) in c['files'].items():
+                h = by.setdefault(file, {'file': file, 'bugCommits': 0, 'recentBugCommits': 0, 'diffLines': 0})
+                h['bugCommits'] += 1
+                h['recentBugCommits'] += c['time'] >= recent
+                h['diffLines'] += a + d
+    return sorted(by.values(), key=lambda h: (-h['bugCommits'], -h['diffLines'], h['file']))[:MAXHOTSPOTS]
+
+
+def signatures(commits, recent):
+    by = {}
+    for c in commits:
+        for s in c['sigs']:
+            by.setdefault(s, []).append(c)
+    out = [{'id': s, 'commits': len(cs), 'recentCommits': sum(c['time'] >= recent for c in cs),
+            'p01Commits': sum(any(f['sev'] in ('P0', 'P1') for f in c['findings']) for c in cs),
+            'sampleShas': samples(cs)} for s, cs in by.items()]
+    return sorted(out, key=lambda x: (-x['commits'], x['id']))
+
+
+def history(commits, headtime):
+    recent = headtime - RECENTDAYS * DAY
+    bug = [c for c in commits if c['bug']]
+    fs = [f for c in commits for f in c['findings']]
+    depths = {}
+    for c in bug:
+        depths[c['depth']] = depths.get(c['depth'], 0) + 1
+    return {'nonMergeCommits': len(commits), 'bugCommits': len(bug), 'unpackedFindings': len(fs),
+            'severityCounts': {f'P{i}': sum(f['sev'] == f'P{i}' for f in fs) for i in range(4)},
+            'fixOnFixRate': round(sum(c['depth'] >= 1 for c in bug) / len(bug), 3) if bug else 0.0,
+            'depthCounts': {str(k): depths[k] for k in sorted(depths)}, 'cascades': cascades(commits),
+            'diffSignatures': signatures(commits, recent), 'hotspots': hotspots(commits, recent)}
+
+
+def words(path):
+    try:
+        with open(path, encoding='utf-8') as fh:
+            return len(fh.read().split())
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def defenses(repo):
+    """The rules and lint commands a card works under; a pack of a shape it does not know is a ValueError."""
+    limit = None
+    try:
+        with open(os.path.join(HERE, '..', 'tests', 'cardrules.test.sh'), encoding='utf-8') as fh:
+            m = LIMIT.search(fh.read())
+            limit = int(m[1]) if m else None
+    except OSError:
+        pass
+    packfile = os.path.join(repo, '.conveyor', 'project.json')
+    try:
+        with open(packfile, encoding='utf-8') as fh:
+            pack = json.load(fh)
+    except FileNotFoundError:
+        pack = {}
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f'the pack {packfile} cannot be read: {e}') from None
+    areas, lint = (pack.get('areas') or {}, pack.get('lint') or {}) if isinstance(pack, dict) else (None, None)
+    if not isinstance(areas, dict) or not all(isinstance(v, str) for v in areas.values()):
+        raise ValueError(f'the pack {packfile}: areas is not an object of <glob>: <rule file>')
+    cmds = lint.get('commands', []) if isinstance(lint, dict) else None
+    if not isinstance(cmds, list):
+        raise TypeError(f'the pack {packfile}: lint.commands is not a list')
+    scripts = []
+    for i, c in enumerate(cmds, 1):
+        # The two kinds of lint command lib/lint.sh runs: a run command, or the size check (its LINTRUN label).
+        if isinstance(c, dict) and isinstance(c.get('run'), str):
+            scripts.append(c['run'])
+        elif isinstance(c, dict) and isinstance(c.get('size'), dict) and isinstance(c['size'].get('file'), int):
+            scripts.append(f'size, limit {c["size"]["file"]} lines')
+        else:
+            raise TypeError(f'the pack {packfile}: lint command {i} has neither a run command nor a size limit')
+    return {'cardCoreWords': words(os.environ.get('CONVEYOR_CARD_RULES') or os.path.join(HERE, '..', 'rules', 'card-core.md')),
+            'cardCoreLimit': limit, 'cardRulesWords': words(os.path.join(repo, '.conveyor', 'card-rules.md')),
+            'areaRules': [{'glob': g, 'file': f, 'words': words(os.path.join(repo, f))} for g, f in areas.items()],
+            'lintScripts': scripts}
+
+
+def revision(repo, rev, what):
+    if not rev or rev.startswith('-'):
+        raise ValueError(f'{what} {rev!r} is not a commit')
+    try:
+        return git(repo, 'rev-parse', '--verify', '--quiet', f'{rev}^{{commit}}')
+    except ValueError:
+        raise ValueError(f'{what} {rev!r} is not a commit of {repo}') from None
+
+
+def hits(repo, base, head, paths, pats):
+    m = Matches(pats, repo, head)
+    for ev in events(gitlines(repo, GITDIFF + [base, head, '--', *paths])):
+        if ev[0] in ('add', 'del'):
+            m.line(*ev)
+    return [{'patternId': p['id'], 'file': path, 'line': no, 'reason': p['reason']} for p, path, no in m.found]
+
+
+def fit(doc):
+    """<doc> as JSON of at most MAXBYTES bytes: shorter sample lists first, then half of the longest list, in turn."""
+    def text():
+        return json.dumps(doc, separators=(',', ':')) + '\n'
+    t = text()
+    for n in (4, 2, 1):
+        if len(t.encode()) <= MAXBYTES:
+            return t
+        for x in doc['cascades'] + doc['diffSignatures']:
+            x['sampleShas'] = x['sampleShas'][:n]
+        for x in doc['selfHeals']['clusters'] if 'selfHeals' in doc else []:
+            x['sampleIds'] = x['sampleIds'][:n]
+        t = text()
+    lists = [(doc, 'patternHits'), (doc, 'hotspots'), (doc, 'diffSignatures'), (doc, 'cascades'),
+             (doc['defenses'], 'areaRules'), (doc['defenses'], 'lintScripts')]
+    if 'selfHeals' in doc:
+        sh, radar = doc['selfHeals'], doc['selfHeals']['escalationRadar']
+        lists += [(sh, 'hotspots'), (sh, 'promoteHarm'), (sh, 'dropStale'), (sh, 'clusters'), (radar, 'areas'),
+                  (radar, 'files'), (radar, 'families')]
+    while len(t.encode()) > MAXBYTES:
+        full = [(d, k) for d, k in lists if d[k]]
+        if not full:
+            raise ValueError(f'the dossier is over {MAXBYTES} bytes with every list empty')
+        d, k = max(full, key=lambda x: len(json.dumps(x[0][x[1]])))
+        d[k] = d[k][:len(d[k]) // 2]
+        t = text()
+    return t
+
+
+def revrange(repo, a):
+    """(mode, base, head, revs, range text) of --diff or --since; base is None in history mode."""
+    base = None
+    if a.diff:
+        mode = 'diff'
+        if '..' in a.diff:
+            b, h = a.diff.split('..', 1)
+            if h.startswith('.'):
+                raise ValueError(f'--diff {a.diff!r}: give <base>..<head>, not a ... range')
+            base, head = revision(repo, b, '--diff base'), revision(repo, h, '--diff head')
+            revs, rng = [f'{base}..{head}'], f'{base}..{head}'
+        else:
+            head = revision(repo, a.diff, '--diff')
+            try:
+                base = git(repo, 'rev-parse', '--verify', '--quiet', f'{head}^1')
+                revs = [f'{head}^!']
+            except ValueError:
+                base = git(repo, 'hash-object', '-t', 'tree', '--stdin', data=b'')
+                revs = [head, '--max-count=1']
+            rng = f'{head}^!'
+    else:
+        mode, head = 'history', revision(repo, a.head or 'HEAD', '--head')
+        if a.since == 'all':
+            revs, rng = [head], 'all'
+        elif re.fullmatch(r'\d+d', a.since):
+            revs, rng = [head, f'--since={a.since[:-1]} days ago'], f'last {a.since[:-1]} days'
+        else:
+            s = revision(repo, a.since, '--since')
+            revs, rng = [f'{s}..{head}'], f'{s}..{head}'
+    return mode, base, head, revs, rng
+
+
+def dismissed(text):
+    """The pattern ids of --dismissed <id>[,<id>...], sorted; a ValueError that names an id that is not one."""
+    ids = text.split(',') if text else []
+    for i, x in enumerate(ids, 1):
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', x):
+            raise ValueError(f'--dismissed id {i} {x!r} is not a pattern id of a-z, 0-9 and -')
+    return sorted(set(ids))
+
+
+def landedlist(path):
+    """The entries of --landed <file>: a JSON list of {id, landedSha, signature, area} (LANDEDKEYS, each given), an id
+    and a full SHA, a signature and an area each a string or null, and healIds, a list of self-heal ids (HEALID), if
+    given; a ValueError that names the first entry of another
+    shape."""
+    try:
+        with open(path, encoding='utf-8') as fh:
+            data = json.load(fh)
+    except OSError as e:
+        raise ValueError(f'the landed file {path} cannot be read: {e.strerror}') from None
+    except json.JSONDecodeError as e:
+        raise ValueError(f'the landed file {path} is not JSON at line {e.lineno}: {e.msg}') from None
+    if not isinstance(data, list):
+        raise TypeError(f'the landed file {path} is not a JSON list')
+    for i, e in enumerate(data, 1):
+        landedentry(f'the landed file {path} entry {i}', e)
+    return data
+
+
+def landedentry(where, e):
+    """None when e is one entry of the shape landedlist() takes; a ValueError that starts with where otherwise."""
+    if not isinstance(e, dict) or set(e) - {'healIds'} != set(LANDEDKEYS):
+        raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)} (and healIds)')
+    if not isinstance(e.get('healIds', []), list) or not all(isinstance(x, str) and HEALID.fullmatch(x) for x in e.get('healIds', [])):
+        raise ValueError(f'{where}: healIds {e["healIds"]!r} is not a list of self-heal ids')
+    if not isinstance(e['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', e['id']):
+        raise ValueError(f'{where}: id {e["id"]!r} is not a pattern id')
+    if not isinstance(e['landedSha'], str) or not re.fullmatch(r'[0-9a-f]{40,64}', e['landedSha']):
+        raise ValueError(f'{where}: landedSha {e["landedSha"]!r} is not a full SHA')
+    for k in ('signature', 'area'):
+        if e[k] is not None and (not isinstance(e[k], str) or not e[k] or e[k].startswith(('-', '/'))
+                                 or '..' in e[k].split('/')):
+            raise ValueError(f'{where}: {k} {e[k]!r} is not a string of a name or path, or null')
+
+
+def landed(repo, head, headtime, pats, entries, heals):
+    """[{id, landedSha, commits, weeks, afterPerWeek, baselineHealsPerWeek, afterHealsPerWeek}] of each entry whose
+    landedSha is a commit that head holds: the commits after landedSha up to head (in its area) whose diff its signature
+    matches, as diffSignatures counts them, a week (WEEKDAYS days, at least 1 week, so a pattern landed an hour ago is not
+    given 168 times its count). An entry whose landedSha head does not hold is not measured: it is left out. One with no
+    signature or a signature of no pattern has no measure (all bug commits are not a count of its baselinePerWeek, so
+    its delta would compare two different counts): it is given with commits, weeks and afterPerWeek null, so that
+    psstore() clears a rate kept from before. The heal rates are those of the self-heals heals (healtimes()) on the
+    files of its healIds, in as many weeks before landedSha as after it (healrates()); null with none."""
+    ids, out = {p['id'] for p in pats}, []
+    for e in entries:
+        sha, sig = e['landedSha'], e['signature']
+        if subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', sha, head],
+                          capture_output=True, env=ENV, check=False).returncode:
+            continue
+        at = int(git(repo, 'log', '-1', '--format=%ct', sha))
+        weeks = max((headtime - at) / (WEEKDAYS * DAY), 1)
+        b, f = healrates(heals, set(e.get('healIds', [])), at, weeks, WEEKDAYS * DAY)
+        rates = {'baselineHealsPerWeek': b, 'afterHealsPerWeek': f}
+        if sig not in ids:
+            out.append({'id': e['id'], 'landedSha': sha, 'commits': None, 'weeks': None, 'afterPerWeek': None, **rates})
+            continue
+        paths = [f':(top,literal){e["area"].rstrip("/")}'] if e['area'] else []
+        cs = scan(repo, [f'{sha}..{head}'], paths, True, pats)
+        n = sum(sig in c['sigs'] for c in cs)
+        out.append({'id': e['id'], 'landedSha': sha, 'commits': n, 'weeks': round(weeks, 2),
+                    'afterPerWeek': round(n / weeks, 2), **rates})
+    return out
+
+
+def run(a):
+    repo = git(a.repo, 'rev-parse', '--show-toplevel')
+    paths = [f':(top,literal){a.area}'] if a.area else []
+    pats = patterns(a.patterns)
+    gone, entries = dismissed(a.dismissed), landedlist(a.landed) if a.landed else []
+    mode, base, head, revs, rng = revrange(repo, a)
+    headtime = int(git(repo, 'log', '-1', '--format=%ct', head))
+    commits = scan(repo, revs, paths, a.diffs == 'all', pats)
+    if a.shas and not writeatomic(a.shas, ''.join(c['sha'] + '\n' for c in commits)):
+        raise ValueError(f'{a.shas} could not be written')
+    if a.diffs == 'hotspots':
+        hot = [h['file'] for h in hotspots(commits, 0)]
+        if hot:
+            # The hotspot pass's own line counts replace --numstat's: --text reaches -p, never --numstat, which
+            # counts no lines of a file the repository's attributes mark binary.
+            seen = {c['sha']: c for c in scan(repo, revs, [f':(top,literal){f}' for f in hot], True, pats)}
+            for c in commits:
+                c['sigs'] = seen[c['sha']]['sigs'] if c['sha'] in seen else set()
+                c['files'].update(seen[c['sha']]['files'] if c['sha'] in seen else {})
+    scanned = int(git(repo, 'rev-list', '--count', f'--max-count={MAXCOMMITS}', *revs, '--', *paths))
+    doc = {'repo': repo, 'headSha': head, 'mode': mode, 'range': rng, 'scannedCommits': scanned}
+    doc.update(history(commits, headtime))
+    doc['patternHits'] = hits(repo, base, head, paths, pats) if mode == 'diff' else []
+    doc['defenses'] = defenses(repo)
+    heals = healtimes(a.state, TAG) if a.state and any(e.get('healIds') for e in entries) else []
+    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, entries, heals)
+    keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
+            'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
+            'hotspots', 'dismissed', 'landed')
+    if a.source != 'commits':
+        doc['selfHeals'], keys = healsof(repo, a.state, commits), keys + ('selfHeals',)
+    return fit({k: doc[k] for k in keys})
+
+
+def healsof(repo, state, commits):
+    """selfHeals of the state folder state, its files and quoted lines read on the repository's HEAD."""
+    head = revision(repo, 'HEAD', 'HEAD')
+    tree = {p for p in git(repo, 'ls-tree', '-r', '--name-only', '-z', head).split('\0') if p}
+    churn = {}
+    for c in commits:
+        for f in c['files'] if c['bug'] else ():
+            churn[f] = churn.get(f, 0) + 1
+    return selfheals(state, tree, lambda p: git(repo, 'cat-file', 'blob', f'{head}:{p}'), churn, TAG, STILL)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog='commitaudit.py', description=__doc__.split('\n', 1)[0])
+    p.add_argument('--repo', default='.')
+    g = p.add_mutually_exclusive_group()
+    g.add_argument('--since')
+    g.add_argument('--diff')
+    p.add_argument('--area')
+    p.add_argument('--diffs', choices=('none', 'hotspots', 'all'), default='hotspots')
+    p.add_argument('--patterns')
+    p.add_argument('--shas')
+    p.add_argument('--dismissed', default='')
+    p.add_argument('--landed')
+    p.add_argument('--head')
+    p.add_argument('--state')
+    p.add_argument('--source', choices=('commits', 'selfheals', 'both'))
+    p.add_argument('--out', required=True)
+    a = p.parse_args(argv)
+    a.source = a.source or ('both' if a.state is not None else 'commits')
+    if a.source != 'commits' and (a.state is None or not os.path.isdir(a.state)):
+        p.error(f'--source {a.source} needs --state <dir>, the state folder' + (f': {a.state!r} is no folder' if a.state else ''))
+    if a.since is None and a.diff is None:
+        if a.source != 'selfheals':
+            p.error('one of the arguments --since --diff is required')
+        a.since = 'all'
+    if a.head is not None and a.diff:
+        p.error('--head is for --since; --diff names its own head')
+    if a.area is not None and (not a.area.strip('/') or a.area.startswith(('-', '/')) or '..' in a.area.split('/')):
+        p.error(f'--area {a.area!r} is not a path in the repository')
+    if a.area:
+        a.area = a.area.rstrip('/')
+    try:
+        text = run(a)
+        if not writeatomic(a.out, text):
+            raise ValueError(f'{a.out} could not be written')
+    except (ValueError, TypeError, OSError) as e:
+        print(f'commitaudit.py: {e}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -319,7 +319,7 @@ restartcancel() {
 # `retry <card>` does,
 # its work kept, in place of the block of a card that a crash stopped (revive(), lib/run.sh); a card not there is
 # blocked as before. Bug: the cards --now stopped were blocked, and stayed so until someone ran `retry` on each.
-RESTARTNOW=$MACH/restart-now.json
+RESTARTNOW=${HOST%/*}/machine/restart-now.json
 # The list, when it reads as one: a list of objects, each with a string repo and a string card and nothing else.
 restartnowread() { jq -ce 'if type == "array" and all(.[]; type == "object" and (keys == ["card", "repo"]) and (.card | type) == "string" and (.repo | type) == "string") then . else error("not a list of {repo, card}") end' "$RESTARTNOW" 2>/dev/null; }
 # <state folder>: each open card of its records, as revive() reads them, "<card>\t<pid>\t<started>" a line, the pid
@@ -424,16 +424,19 @@ restartnowtake() { # <cards, one a line>: under the machine's lock, this project
 # a restart that ends the loop in that gap left a mark that nothing starts again. What must stay true: a marked run is
 # started by a loop, and never twice. The other writers are release-run prep (relstart(), commands/release-prep.sh),
 # which replaces the record once it holds the release lock, and a new loop's relfixes(), which marks only under the
-# machine's lock, held here. So the mark is read and taken off only in a hold of the release lock: with the lock held,
-# or the record no longer marked, a run took the mark up and nothing is changed. A project whose cards folder cannot
-# be named, or with no record, is passed over.
+# machine's lock, held here. So the mark is read and taken off only in a hold of the release lock: with the lock held
+# past RELLOST_WAIT seconds, or the record no longer marked, a run took the mark up and nothing is changed. The wait:
+# a loop's look whether a release run is under way (relunder(), lib/pick.sh, as a new loop's turnopen() makes) holds
+# that lock for a moment and starts no run. Bug: a look that held it as this one tried kept the mark, and no run
+# started. A project whose cards folder cannot be named, or with no record, is passed over.
+RELLOST_WAIT=10
 relrelost() {
   local r m d lk
   while IFS=$'\t' read -r r m _; do
     [ -n "$r" ] && d=$(reccards "$m") || continue
     d=$d/release
     [ -f "$d/run.json" ] && { exec {lk}>>"$d/lock"; } 2>/dev/null || continue
-    if flock -n "$lk" && jq -e '.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
+    if flock -w "$RELLOST_WAIT" "$lk" && jq -e '.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
       and (.ended | type) == "string" and (.restarted | type) == "string"' "$d/run.json" > /dev/null 2>&1; then
       jq -c '.restarted = null' "$d/run.json" > "$d/run.json.new" 2>/dev/null && mv -f "$d/run.json.new" "$d/run.json" \
         || echo "conveyor: the restart ended the loop of $r before it started its release run again, and $d/run.json could not be written: the run does not start by itself; run conveyor.sh release-run prep <version> in $m" >&2

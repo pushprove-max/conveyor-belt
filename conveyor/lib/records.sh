@@ -164,9 +164,24 @@ turncards() { { if [ -n "${ASKED_K[lines cards ]:-}" ]; then printf '%s' "${ASKE
 # Read from the records themselves, the lines the last check refused only for a name it does not know are left out
 # (skipunknown(), lib/views.sh), as a copy drops them.
 recs() { if [ "$READ" = "$STATE" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines cards | skipunknown; else cat -- "$READ"; fi; }
+# The record check (check(), lib/views.sh): each card line on stdin that schema.check() (pylib/schema.py, run as
+# `pylib.state <folder> check -`) refuses, as `<line number> TAB <field> TAB <kind>`, kind unknown or bad. Fails only
+# when the check could not run.
+reccheck() {
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.state "${STATE%/*}" check -
+}
+# The sum of the record check's rules (pylib/schema.py and the types it reads them by, pylib/jsontype.py), as cksum
+# prints it: what checkpart() keeps in the checked file, so an engine copy of other rules checks the records again.
+# Fails, printing nothing, when either file cannot be read.
+checkver() {
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  local s
+  s=$(cat -- "$CODE/pylib/schema.py" "$CODE/pylib/jsontype.py") && printf '%s\n' "$s" | cksum
+}
 # The checked file's count, newest time and line numbers of the lines the check refused only for a name it does not
 # know (checkpart(), lib/views.sh), as `<count> <newest: a JSON text, or null> <lines: comma-separated, or nothing>`;
-# nothing when its second line is not one checkpart() writes with this check.jq (<sum>: its cksum).
+# nothing when its second line is not one checkpart() writes with this check's rules (<sum>: checkver()).
 CHECKEDMETA='^\{"check":"([0-9]+ [0-9]+)","unknown":\{"count":([0-9]+),"newest":(null|"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),"lines":\[([1-9][0-9]*(,[1-9][0-9]*)*)?\]\}\}$'
 checkedunknown() { # <checked file> <sum>
   local meta=''
@@ -180,12 +195,11 @@ checkedunknown() { # <checked file> <sum>
 # (turncards | head) gets no "Broken pipe" line in the log, as from stdb.
 skipunknown() {
   local m all pick nums drop
-  m=$({ { read -r _; read -r m; echo "$m"; } < "$STATE.checked"; } 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
-    && [ "$(cksum < "$CODE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat 2>/dev/null; return; }
+  m=$(checkedunknown "$STATE.checked" "$(checkver)") && m=${m##* } && [ -n "$m" ] || { cat 2>/dev/null; return; }
   all=$(cat; echo .) || return 1; all=${all%.}
   pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'
   nums=$(printf '%s' "$all" | awk -v l="$m" "$pick { print FNR }") \
-    && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | jq -Rrn -f "$CODE/jq/check.jq" \
+    && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | reccheck \
       | awk -F'\t' 'NR == FNR { n[FNR] = $1; next } $3 == "unknown" { print n[$1] }' <(printf '%s\n' "$nums") -) || return 1
   # Both writers stay silent when the reader stops early (stdb, above): the 2>/dev/null at the end is awk's only.
   { printf '%s' "$all"; } 2>/dev/null | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") - 2>/dev/null
@@ -535,6 +549,7 @@ stepsusd() {
 # own: no limit is checked on a null total (usdstop(), below). Both are rounded to the cent. SPENTMORE, when set, is
 # one step line of the card not yet in the records (a build session that asked the owner: askowner(), lib/decision.sh),
 # counted in both.
+# shellcheck disable=SC2034 # SPENTSTEPS is read by repeatcount() in lib/repeats.sh
 SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review" then .j[$x.card | tostring] else null end) | .j |= (del(.[$x.card | tostring]) | if $x.step == "judge" and $x.of == "review" then .[$x.card | tostring] = $x.time else . end); .t as $jt | $x | .time as $t
   | (if (.step | IN("seats", "build", "review", "fix", "rebase")) or (.step == "warm" and (.usage | type) == "object") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
   | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: ($jt // $t)}))]'
@@ -542,33 +557,12 @@ SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review
 # card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the
 # line and the field named on stderr; a field or step only a newer engine knows passes. With CONVEYOR_STDB_SOCK set
 # and CONVEYOR_STDB_DIRECT not, the daemon on that socket answers (its module views, as stdb() asks it), but for the
-# view day: the daemon has not the caller's TZ. With CONVEYOR_PY_VERIFY=1, each view is also run in its bash form
-# (viewjq()), and an answer that is not the same bytes is named on stderr, with both answers, and fails with 3.
+# view day: the daemon has not the caller's TZ.
 pyview() { # <view> [<arg>...]
-  local in py sh rc run=(python3 -S -c "$PYMOD" pylib.views)
+  local run=(python3 -S -c "$PYMOD" pylib.views)
   [ -d "${CODE:-}" ] || CODE=$HERE
   [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc views "$CONVEYOR_STDB_SOCK" "${STATE%/*}")
-  [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] || { PYTHONPATH="$CODE" "${run[@]}" "$@"; return; }
-  in=$(cat; echo .); in=${in%.}
-  py=$(printf '%s' "$in" | PYTHONPATH="$CODE" "${run[@]}" "$@" && echo .); rc=$?
-  sh=$(printf '%s' "$in" | viewjq "$@" 2>/dev/null && echo .) || sh=''
-  printf '%s' "${py%.}"
-  [ "$py" = "$sh" ] || { printf 'conveyor: CONVEYOR_PY_VERIFY: the view %s of pylib.views is not its bash form'"'"'s\npylib.views: %s\nbash: %s\n' "$*" "${py:-(failed)}" "${sh:-(failed)}" >&2; return 3; }
-  return "$rc"
-}
-# The bash form of each view of pylib.views (pyview()), which CONVEYOR_PY_VERIFY=1 holds its answer against.
-viewjq() { # <view> [<arg>...]
-  case $1 in
-    steps) jq -cs "$SPENTSTEPS" ;;
-    rows) jq -cs --argjson max "$2" --arg nodeps "$3" --arg yes "$4" --arg lintyes "$5" --arg shut "$6" --arg ownshut "$7" --arg engshut "$8" \
-      ${9:+--slurpfile} ${9:+states} ${9:+"$9"} -f "$CODE/jq/rows.jq" ;;
-    health) jq -cR "$HEALTHLINE" ;;
-    issue) jq -cs --arg repo "$2" "map(objects | select(.repo == \$repo)) | $SPENTSTEPS" ;;
-    day) CONVEYOR_NOW=$3 jq -cRn --arg repo "$2" '[inputs | fromjson? | objects | select(.repo == $repo)] | '"$SPENTSTEPS"'
-      | ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | localtime | strftime("%Y-%m-%d")) as $d
-      | map(select((.time | strings | fromdate? | localtime | strftime("%Y-%m-%d")) == $d))' ;;
-    *) return 2 ;;
-  esac
+  PYTHONPATH="$CODE" "${run[@]}" "$@"
 }
 cardsteps() { # <card>: the card's steps spent() counts, one JSON array (with SPENTMORE); fails when its lines could not be read
   local c; c=$(stdb ask card "$1" 2>/dev/null) && pyview steps <<<"$c${SPENTMORE:+$'\n'$SPENTMORE}"

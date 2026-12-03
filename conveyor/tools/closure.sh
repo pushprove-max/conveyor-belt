@@ -282,11 +282,13 @@ def refs(path):
                 p = norm(os.path.join(b, mod + ".py"))
                 if p in files:
                     out.add(p); break
-    # A relative import (from . import a, b; from .m import x; from .. import y): from the folder of the file, one folder up
-    # for each dot after the first; a name that is no file there (a name the package itself holds) is not followed.
-    for m in re.finditer(r"^\s*from\s+(\.+)([\w.]*)\s+import\s+\(?([\w, ]*)", text, re.M):
+    # A relative import (from . import a, b; from . import (a,<newline> b,); from .m import x; from .. import y): from the
+    # folder of the file, one folder up for each dot after the first; a name that is no file there (a name the package
+    # itself holds) is not followed.
+    for m in re.finditer(r"^\s*from\s+(\.+)([\w.]*)\s+import\s+(?:\(([\w,\s]*)\)|\(?([\w, ]*))", text, re.M):
         base = os.path.join(here, *[".."] * (len(m.group(1)) - 1))
-        mods = [m.group(2)] if m.group(2) else [n.strip().split(" ")[0] for n in m.group(3).split(",") if n.strip()]
+        names = m.group(3) if m.group(3) is not None else m.group(4)
+        mods = [m.group(2)] if m.group(2) else [n.strip().split()[0] for n in names.split(",") if n.strip()]
         for mod in mods:
             p = norm(os.path.join(base, *mod.split(".")) + ".py")
             if p in files:

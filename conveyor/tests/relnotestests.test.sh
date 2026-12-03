@@ -19,12 +19,18 @@
 # (its last 40 lines, not the 45 before them) in its stderr and in the record's reasons, which the Foreman's wake
 # message reads, and no notes card starts. Then a model that rewrites the line: the draft saved in the state folder is
 # one the test passes, and the run goes on to the suite (#2148: no card, no wait), with no question for the owner.
+# drafts_ran <log> <n>: the log ("<draft> <file>" a line) holds a.test.sh and docs/words.test.sh once for each of drafts 1 to n.
+drafts_ran() {
+  local i want=()
+  for ((i = 1; i <= $2; i++)); do want+=("$i a.test.sh" "$i docs/words.test.sh"); done
+  [ "$(sort "$1" 2>&1)" = "$(printf '%s\n' "${want[@]}")" ]
+}
 t_relnotestests() {
-  local out cards run s ran nc='[.cards[] | select(.title | contains("docs/releases/1.1.0.md"))]' bad='- You can hold a card on the Actions tab. [#5]'
+  local out cards run s nc='[.cards[] | select(.title | contains("docs/releases/1.1.0.md"))]' bad='- You can hold a card on the Actions tab. [#5]'
   relsetup true nonotes; cards=$ST/testactions/cards.json run=$T/$CASE/cards/release/run.json
   mkdir -p "$R/docs" && printf '%s\n' '#!/usr/bin/env bash' 'for i in $(seq 1 45); do echo "ok page $i"; done' \
     "! grep -rn --include='*.md' 'Actions tab' docs/ || { echo 'docs: a page names the Actions tab'; exit 1; }" > "$R/docs/words.test.sh" \
-    && echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/tests-ran"; bash "$CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"&& git -C "$R" add docs/words.test.sh \
+    && echo 'echo "$(cat "$STUB/notes-calls" 2>/dev/null || echo 0) $CONVEYOR_TEST_FILE" >> "$STUB/tests-ran"; bash "$CONVEYOR_TEST_FILE"' > "$STUB/test-cmd" && git -C "$R" add docs/words.test.sh \
     && linkset '{"a.txt": ["a.test.sh"], "docs/releases/1.1.0.md": ["a.test.sh", "docs/words.test.sh"]}' || fail "the fixture could not be made"
 
   s=$(jq -c "$nc" "$cards" 2>/dev/null)
@@ -32,8 +38,11 @@ t_relnotestests() {
   out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a draft its test fails on: $out"
   # Bug caught too: release-prep ran only some of the files the draft selects (a.test.sh, which passes, left out),
   # and the output alone, which names only the file that fails, did not show it: each of the 3 drafts ran both.
-  ran=$(sort "$STUB/tests-ran" 2>&1 | uniq -c | tr -s ' ')
-  [ "$ran" = $' 3 a.test.sh\n 3 docs/words.test.sh' ] || fail "release-prep did not run each test file the draft selects, once for each draft: $ran"
+  # Each run is logged with its draft (the notes call that wrote it), so a file left out of one draft and run twice on
+  # another fails too (review F1); that log, as the second run below could make it, is refused here first.
+  printf '%s\n' '1 docs/words.test.sh' '2 a.test.sh' '2 a.test.sh' '2 docs/words.test.sh' > "$T/$CASE/ran-bad"
+  ! drafts_ran "$T/$CASE/ran-bad" 2 || fail "a.test.sh left out of draft 1 and run twice on draft 2 passed as each draft running both"
+  drafts_ran "$STUB/tests-ran" 3 || fail "release-prep did not run each test file the draft selects, once for each draft: $(cat "$STUB/tests-ran" 2>&1)"
   rm -f "$STUB/tests-ran"
   [ "$(cat "$STUB/notes-calls" 2>&1)" = 3 ] || fail "the draft was not rewritten 2 times, and no more, from the test's output: $(cat "$STUB/notes-calls" 2>&1); $out"
   grep -qF 'the draft still fails the tests of docs/releases/1.1.0.md after 2 rewrites:' <<<"$out" \
@@ -47,8 +56,7 @@ t_relnotestests() {
 
   relmodels $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n'"$bad" $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card from the Board. [#5]'
   out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep with a rewritten draft its tests pass on did not run the suite and pass: $out"
-  ran=$(sort "$STUB/tests-ran" 2>&1 | uniq -c | tr -s ' ')
-  [ "$ran" = $' 2 a.test.sh\n 2 docs/words.test.sh' ] || fail "release-prep did not run each test file the two drafts select: $ran"
+  drafts_ran "$STUB/tests-ran" 2 || fail "release-prep did not run each test file the two drafts select, once for each draft: $(cat "$STUB/tests-ran" 2>&1)"
   [ "$(cat "$STUB/notes-calls" 2>&1)" = 2 ] && grep -qF "The project's tests fail on these release notes" "$STUB/notes-prompt.2" \
     && grep -qF 'docs/releases/1.1.0.md:7:- You can hold a card on the Actions tab.' "$STUB/notes-prompt.2" && grep -qxF -- "$bad" "$STUB/notes-prompt.2" \
     || fail "the rewrite was not given the test's output on the draft and the lines with their sources: $(cat "$STUB"/notes-prompt.* 2>&1)"

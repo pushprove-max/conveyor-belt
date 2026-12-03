@@ -253,3 +253,21 @@ t_controlnowclosed() {
   out=$(ctl now 5) || fail "control now 5 was refused while only closed issues were in now: $out"
   [ "$(jq -c .now "$C")" = '[5]' ] || fail "control now 5, with closed #10, #11 and #12 in now, left: $(jq -c .now "$C")"
 }
+
+# Bug it catches: nowrefuse() gave jq the queue (upnext(), with the issues' bodies) as one argument (--argjson); a
+# queue over 128 KiB fails to start jq on Linux, so control now could not check an issue. Three open issues with
+# 50 KiB bodies each: #3 depends on open #2 and is refused for that, and #2 is taken into now.
+t_controlnowbig() {
+  nowsetup "$(jq -cs . <(issue 1 2026-01-01) <(issue 2 2026-01-02) <(issue 3 2026-01-03))"
+  jq -c 'map(.body = ("x" * 51200) + (if .number == 3 then "\n\nDepends on: #2" else "" end))' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"
+  [ "$(wc -c < "$STUB/issues.json")" -gt 131072 ] || fail "the open list over 128 KiB was not made"
+  # A jq first on PATH that runs the jq file: the sh-accel jq builtin runs a call in-process, where no argument limit
+  # applies, and hands it to the first jq on PATH when that is not the system jq, so each call is a real exec.
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
+  rc=0; err=$(loop control now 3 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 2 ] && [ "$err" = 'conveyor: control now: #3 depends on open issues: #2; nothing changed' ] \
+    || fail "control now 3, with three 50 KiB bodies and #3 depending on open #2, exited $rc, not 2 with its dependency: $err"
+  out=$(ctl now 2) || fail "control now 2, with three 50 KiB bodies, was refused: $out"
+  rm -f "$STUB/jq"
+  [ "$(jq -c .now "$C")" = '[2]' ] || fail "control now 2, with three 50 KiB bodies, left now as: $(jq -c .now "$C")"
+}

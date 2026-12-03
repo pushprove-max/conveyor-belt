@@ -100,6 +100,8 @@ const HOLDS = {
   '.tests-speed': 'the Suite speed box: a running plan\'s .tests-box with its <pre>, and the plan\'s drawer',
   '.tests-speed-plan': 'the drawer of a plan: its settings and .tests-speed-cards',
   '.tests-speed-cards': 'the cards of a plan, each with its title and text fields',
+  '.tests-patterns': 'the Commit patterns box: a running scan\'s .tests-box with its <pre>, and the scan\'s drawer',
+  '.tests-patterns-drawer': 'the drawer of a scan: its patterns, each with its cards\' text, title and text fields',
 };
 // The panels a grid of HOLDS is drawn in, where not the Tests panel only: the panels' box (.tests, rootOf in
 // parts/tests-rows.js) and Auto-file (autofile in parts/tests-actions.js) are in Test settings. A phone override must

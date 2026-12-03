@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Foreman mode (foreman.sh, watch-conveyor.sh, watch-alerts.sh, waiter.sh): set up on a fresh host with two records,
-# the launcher starting a session that gets the live summary, and every wake naming every item. The other Foreman
-# cases are in foreman-session.test.sh, foreman-claims.test.sh and foreman-projects.test.sh.
+# Foreman mode (foreman.sh, watch-conveyor.sh, waiter.sh): set up on a fresh host with two records, the launcher
+# starting a session that gets the live summary, and every wake naming every item. The other Foreman cases are in
+# foreman-session.test.sh, foreman-claims.test.sh, foreman-projects.test.sh and watch-alerts.test.sh.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 . "$SRC/../tests/wait.sh"
@@ -80,10 +80,6 @@ health() { # <waiting issues> <blocked issues> [<reason>]
     blocked: [$b[] | {card: "c\(.)", issue: ., since: "2026-11-11T10:00:00Z", reason: $r}]}'
 }
 snap() { jq -cn --argjson h "$(health "$@")" '{health: $h, belt: [{card: "x"}], queue: {next: []}}'; }
-# The Board's data file with the 7-day limit at the share used given.
-board() { # <usedPct>
-  printf 'window.DASH = %s;\n' "$(jq -cn --argjson u "$1" '{updatedAt: "2026-11-11T12:00:00Z", panels: {health: {error: null, data: {limit: {usedPct: $u, goalPct: 50}}}}}')" > "$T/data.js"
-}
 
 # The cases setup, launch and archive run one after another: each goes on from the Foreman the one before it left.
 # runs <hooks.json> <event> <command end>: a hook of that event runs the command on every source or Bash call. A hook in
@@ -538,82 +534,9 @@ done
 [ "$(wc -l <<<"$w")" = 10 ] || fail "an entry already reported woke again: $w"
 }
 
-t_alerts() {
-CASE=alerts
-ready
-# The Board's data file in the shape dashboard.sh publishes it ({updatedAt, panels}, the 7-day limit in the Health
-# panel); a limit on pace to run out wakes once while it lasts, and again when it clears and comes back.
-jq '.foreman.board = $b' --arg b "$T/data.js" "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json"
-rm -f "$FD"/pending/*.wake
-board 80
-bash "$SRC/watch-alerts.sh" --once || fail "an alert in the Board's data file did not wake"
-[[ $(cat "$FD"/pending/*.wake) == 'Alert: Claude 7-day limit is on pace to run out before the reset: 80% used'* ]] || fail "the alert wake is wrong: $(cat "$FD"/pending/*.wake)"
-rm -f "$FD"/pending/*.wake
-bash "$SRC/watch-alerts.sh" --once && fail "an alert still active woke again"
-board 20; bash "$SRC/watch-alerts.sh" --once
-board 90
-bash "$SRC/watch-alerts.sh" --once || fail "an alert that cleared and came back did not wake"
-rm -f "$FD"/pending/*.wake
-# The cache-write alert names the card step of each session by the Board's Metrics steps. Bug caught: a watcher that
-# passed the rules the limit alone, so the wake named no card step.
-printf 'window.DASH = %s;\n' "$(jq -cn '((now | floor) - 60) as $t | {panels: {health: {data: {limit: {usedPct: 20, goalPct: 50, cacheWritePct24h: 8,
-    cacheWrites24h: {write: 3000, write1h: 1000, cards: [{card: "c7", model: "claude-opus-5-5", first: ($t - 300), last: ($t - 10), write: 3000, write1h: 1000}]}}}},
-  metrics: {data: {steps: [{repo: "alpha", card: "c7", issue: 7, steps: [{step: "build", time: ($t | todate)}]}]}}}}')" > "$T/data.js"
-bash "$SRC/watch-alerts.sh" --once || fail "the cache-write alert did not wake"
-grep -qF 'alpha#7 build claude-opus-5-5 3000+1000' "$FD"/pending/*.wake || fail "the cache-write wake names no card step: $(cat "$FD"/pending/*.wake)"
-rm -f "$FD"/pending/*.wake
-# A question the owner has left over an hour wakes too, read from the ledger of a project of this Foreman and named
-# for it; one in the Board's Needs panel does not: that is the one ledger of the Board's checkout, whichever project's
-# Foreman reads it.
-printf 'window.DASH = %s;\n' '{"panels":{"needs":{"data":{"decisions":[{"id":"d0","askedAt":"2026-01-01T00:00:00Z","question":"Elsewhere"}]}}}}' > "$T/data.js"
-bash "$SRC/watch-alerts.sh" --once && fail "a decision in the Board's Needs panel woke the Foreman: $(cat "$FD"/pending/*.wake)"
-mkdir -p "$T/beta/.claude/metrics"
-jq -cn '{id: "d1", question: "Approve", askedAt: "2026-01-01T00:00:00Z", answeredAt: null}' > "$T/beta/.claude/metrics/decisions.jsonl"
-bash "$SRC/watch-alerts.sh" --once || fail "an overdue owner decision in a project's ledger did not wake its Foreman"
-[[ $(cat "$FD"/pending/*.wake) == 'Alert: Question waiting on the owner over 1 h: beta: Approve.'* ]] || fail "the question wake is wrong: $(cat "$FD"/pending/*.wake)"
-# Bug: a ledger that did not read on one poll dropped its project's questions from the seen file, so the next poll,
-# with the ledger read again, woke a second time for the decision already reported.
-rm -f "$FD"/pending/*.wake; cp "$T/beta/.claude/metrics/decisions.jsonl" "$T/ledger.ok"
-echo '{broken' >> "$T/beta/.claude/metrics/decisions.jsonl"
-bash "$SRC/watch-alerts.sh" --once && fail "a ledger that does not read woke: $(cat "$FD"/pending/*.wake)"
-mv "$T/ledger.ok" "$T/beta/.claude/metrics/decisions.jsonl"
-bash "$SRC/watch-alerts.sh" --once && fail "a decision already reported woke again after its ledger failed to read once: $(cat "$FD"/pending/*.wake)"
-rm -f "$FD"/pending/*.wake "$T/beta/.claude/metrics/decisions.jsonl"
-# The decisions are the projects' own, so they wake with no Board at all; and a limit alert the Board raised stays
-# seen while the Board does not read, so it does not wake again when the Board comes back with it still active.
-board 80; bash "$SRC/watch-alerts.sh" --once; rm -f "$FD"/pending/*.wake "$T/data.js"
-jq -cn '{id: "d2", question: "Merge", askedAt: "2026-01-01T00:00:00Z", answeredAt: null}' > "$T/beta/.claude/metrics/decisions.jsonl"
-bash "$SRC/watch-alerts.sh" --once || fail "an overdue decision did not wake with the Board's data file unreadable"
-grep -qF 'beta: Merge' "$FD"/pending/*.wake || fail "the question wake with no Board is wrong: $(cat "$FD"/pending/*.wake)"
-rm -f "$FD"/pending/*.wake; board 80
-bash "$SRC/watch-alerts.sh" --once && fail "a limit alert still active woke again after the Board was unreadable: $(cat "$FD"/pending/*.wake)"
-jq 'del(.foreman.board)' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && cp "$T/h" "$T/h0" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json"
-rm -f "$FD/alerts-seen.txt"
-bash "$SRC/watch-alerts.sh" --once || fail "an overdue decision did not wake with no Board named"
-grep -qF 'beta: Merge' "$FD"/pending/*.wake || fail "the question wake with no Board named is wrong: $(cat "$FD"/pending/*.wake)"
-jq '.foreman.board = $b' --arg b "$T/data.js" "$T/h0" > "$XDG_CONFIG_HOME/conveyor/host.json"
-# A Board that is not JSON, or whose panels are not the shape it reads, holds up no decision either.
-for js in '{broken}' '{"panels": "x"}'; do
-  rm -f "$FD"/pending/*.wake "$FD/alerts-seen.txt"; printf 'window.DASH = %s;\n' "$js" > "$T/data.js"
-  bash "$SRC/watch-alerts.sh" --once || fail "an overdue decision did not wake with the Board's data $js"
-  grep -qF 'beta: Merge' "$FD"/pending/*.wake || fail "the question wake with the Board's data $js is wrong: $(cat "$FD"/pending/*.wake)"
-done
-# A limit the rules cannot read holds up no decision; and a Health panel that does not read forgets no limit alert,
-# so one still active when it reads again does not wake twice.
-rm -f "$FD"/pending/*.wake "$FD/alerts-seen.txt"
-printf 'window.DASH = %s;\n' '{"panels":{"health":{"data":{"limit":{"codex":"x"}}}}}' > "$T/data.js"
-bash "$SRC/watch-alerts.sh" --once || fail "an overdue decision did not wake with a malformed limit on the Board"
-grep -qF 'beta: Merge' "$FD"/pending/*.wake || fail "the question wake with a malformed limit is wrong: $(cat "$FD"/pending/*.wake)"
-rm -f "$FD"/pending/*.wake; board 80; bash "$SRC/watch-alerts.sh" --once || fail "the limit alert did not wake"
-rm -f "$FD"/pending/*.wake; printf 'window.DASH = %s;\n' '{"panels": "x"}' > "$T/data.js"
-bash "$SRC/watch-alerts.sh" --once && fail "an unreadable Health panel woke: $(cat "$FD"/pending/*.wake)"
-board 80; bash "$SRC/watch-alerts.sh" --once && fail "a limit alert still active woke again after an unreadable Health panel: $(cat "$FD"/pending/*.wake)"
-rm -f "$FD"/pending/*.wake "$T/h0" "$T/beta/.claude/metrics/decisions.jsonl"; board 20
-}
-
 # Every case at once, each in a subshell on its own fixture; each one's output is shown once all have ended, and the
 # test passes only when each case ran to its end.
-cases=(setup wake wake_relay wake_engine pushwake needs alerts)
+cases=(setup wake wake_relay wake_engine pushwake needs)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for one_case in $SEL; do case " ${cases[*]} " in *" $one_case "*) ;; *) echo "unknown case $one_case" >&2; exit 2 ;; esac; done

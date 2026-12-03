@@ -34,13 +34,17 @@ t_tastop() {
 # Bug this guards: a member stopped an admin's suite plan with testaction stop (the Board's Recent actions Stop), which
 # stopped any action whatever its kind. testaction stop refuses a plan; testaction suite-plan stop, the Board's
 # admin-only stop, stops a plan and refuses any other action. A queued record each: the kind check comes before the stop.
+# Also: a member stopped an admin's pattern scan the same way; testaction stop refuses a pattern scan too.
 t_tastopplan() {
-  setup '[]'; local p=0123456789ab j=ba9876543210 out
+  setup '[]'; local p=0123456789ab j=ba9876543210 s=00000000c0de out
   mkdir -p "$ST/testactions"
   printf '{"id":"%s","action":"suite-plan","file":null,"state":"queued"}\n' "$p" > "$ST/testactions/$p.json"
   printf '{"id":"%s","action":"judge","file":"tests/x.test.sh","state":"queued"}\n' "$j" > "$ST/testactions/$j.json"
+  printf '{"id":"%s","action":"pattern-scan","file":null,"state":"queued"}\n' "$s" > "$ST/testactions/$s.json"
   out=$(loop testaction stop "$p" 2>&1); [ $? = 2 ] || fail "testaction stop $p did not refuse a suite plan: $out"
   [ "$(tarec "$p" .state)" = queued ] || fail "testaction stop $p stopped a suite plan: $(cat "$ST/testactions/$p.json")"
+  out=$(loop testaction stop "$s" 2>&1); [ $? = 2 ] || fail "testaction stop $s did not refuse a pattern scan: $out"
+  [ "$(tarec "$s" .state)" = queued ] || fail "testaction stop $s stopped a pattern scan: $(cat "$ST/testactions/$s.json")"
   out=$(loop testaction suite-plan stop "$j" 2>&1); [ $? = 2 ] || fail "testaction suite-plan stop $j did not refuse a judge: $out"
   [ "$(tarec "$j" .state)" = queued ] || fail "testaction suite-plan stop $j stopped a judge: $(cat "$ST/testactions/$j.json")"
   out=$(loop testaction suite-plan stop "$p" 2>&1) || fail "testaction suite-plan stop $p failed: $out"

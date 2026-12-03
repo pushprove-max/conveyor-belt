@@ -188,7 +188,7 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 
 # The fields of a test record of a run (README.md, The test step): sec (all the step took), usage (none), tests
 # (testcounts()), wait and run (tests(): the seconds it waited for its slot and the seconds its command ran, null when
-# not known), slotWait (stepwait(), lib/testcache.sh: the step's wait for test slots over all its runs, part of sec), slotWaitAt (when those waits were: [[<from>, <to>], ...] in epoch seconds, left out with none, SLOTWAITAT), runEnd (when the step's runs ended, epoch seconds: TEST_STEPEND, stepwait(); left out when not known), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
+# not known), slotWait (stepwait(), lib/testcache.sh: the step's wait for test slots over all its runs, its mutation check's too, mutstep(), lib/mutate.sh, part of sec), slotWaitAt (when those waits were, and the records-lock wait before a mutation check that ran, which is in sec and not in slotWait: [[<from>, <to>], ...] in epoch seconds, left out with none, SLOTWAITAT), runEnd (when the step's runs ended, epoch seconds: TEST_STEPEND, stepwait(); left out when not known), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
 # its log lines `TESTRUN files=<n> of=<m>` and `TESTRUN cases=<n> of=<m>`, and the cases that passed in the last run
 # and were kept as passed, not run (`TESTRUN kept=<n>`), summed over its logs; files is testcounts()'s
 # when no log names it; a count nothing gives is null); caseTotal, the cases the run counted as it ran them: the sum of
@@ -662,7 +662,7 @@ filecmd() { # <the pack's test.fileCommand> [files [fast [the pack's test.poolCo
       '  [ "$k" = fail ] && [ -n "$f" ] || continue; [ ${#fs[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf "%s\n" "${fs[@]}")" || continue; fs+=("$f")' \
       'done < "${CONVEYOR_TEST_RERUN:-/dev/null}"'
   fi
-  printf '%s\n' "$(declare -f fileeach fe_begin fe_end fe_waited fe_clock fe_pool)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
+  printf '%s\n' "$(declare -f fileeach fe_begin fe_end fe_waited fe_clock fe_pool fe_kept)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
 }
 # The awk program that prints a test file's own time limit: the number of its `# timeout: <seconds>` line in the
 # comments the file starts with (as the engine's runner reads it for its cases), words after the number (a note) left

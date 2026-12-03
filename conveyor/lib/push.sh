@@ -170,7 +170,7 @@ pushone() { # <card> <issue> [<commit>]
     # The push's output goes to its log (plog) as it comes, and is kept in out for its push line.
     rc=0; sha=$(git rev-parse "$at" 2>&1) && pushing "$sha" ready && out=$(exec 8>&-; {
       git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt"; git worktree prune
-      packget push.env e && mapfile -d '' -t e < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$e") \
+      pushenv e \
         && git worktree add -q --detach "$wt" "$sha" && deps "$wt" && cd "$wt" \
         && slot_pool && { [ -n "$SLOT_HOME" ] || { slot_first && slot_mine; }; } && { pf=$(loadfactor); plim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || plim=$PUSH_TIMEOUT; echo "$plim" > "$wt.limit"; } \
         && pushing "$sha" "$([ -z "$nv" ] && echo hook || echo push)" && {
@@ -244,6 +244,18 @@ pushone() { # <card> <issue> [<commit>]
   done
 }
 . "$HERE/lib/pushrun.sh" || exit 1 # the run before a push (pushtests()) and a failed hook's files run alone (hookalone())
+# pushenv <array name>: the pack's push.env as NAME=value items for `env "${<array>[@]}"`, which the push, its hook
+# and each fetch and push check made as the push is made run under (pushone(), theirs(), prfetch(), landingat(),
+# pushgaterun() in lib/contract.sh), with core.fsmonitor=false after its own pairs (nofsmonitor(),
+# lib/nofsmonitor.sh). Fails (1) when push.env cannot be read or its GIT_CONFIG_COUNT is not a count.
+# shellcheck disable=SC2034 # pa: a name for the caller's array, which it fills
+pushenv() {
+  local pv
+  packget push.env pv || return 1
+  local -n pa=$1
+  pa=(); [ -z "$pv" ] || mapfile -d '' -t pa < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$pv")
+  nofsmonitor "$1"
+}
 # The remote's commits a refused push lacks, merged into main (remerge()). They are fetched as the push was made:
 # with the pack's push.env (what lets the push reach the remote lets the fetch too), from the push worktree (a
 # relative URL names the same repository from there only), and from where the push went: every URL the remote pushes
@@ -254,7 +266,7 @@ pushone() { # <card> <issue> [<commit>]
 # Prints why when a fetch or a merge fails, or no URL holds a commit main lacks.
 theirs() { # <the commit that was pushed> <the push worktree>
   local e u us m x kv k n=conveyor-pushed cfg c=() at=$1
-  packget push.env e && mapfile -d '' -t e < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$e") || return 1
+  pushenv e || return 1
   us=$(cd "$2" && env "${e[@]}" git remote get-url --push --all "$REMOTE" 2>&1) || { echo "$us"; return 1; }
   # git config -z: a key, a newline and its value; a key alone is a setting with no value (true).
   mapfile -d '' -t cfg < <(cd "$2" && env "${e[@]}" git config -z --get-regexp '^remote\.' 2>/dev/null)
@@ -583,7 +595,7 @@ idlegate() {
 # Origin's default branch, fetched with the pack's push.env: prints its commit, or why it could not be had.
 prfetch() {
   local e err
-  packget push.env e && mapfile -d '' -t e < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$e") || { echo "push.env could not be read"; return 1; }
+  pushenv e || { echo "push.env could not be read"; return 1; }
   err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 2>&1 < /dev/null 8>&-) \
     || { echo "the fetch of $REMOTE/$BRANCH failed: ${err:0:600}"; return 1; }
   git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" || { echo "no $REMOTE/$BRANCH was fetched"; return 1; }
@@ -592,7 +604,7 @@ prfetch() {
 # Land as pr just pushed (pushone()): the pull request is opened from there. Prints why when it is not, or cannot be read.
 landingat() { # <sha>
   local e err x
-  packget push.env e && mapfile -d '' -t e < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$e") || { echo "could not read $REMOTE/$LANDING after the push: push.env could not be read"; return 1; }
+  pushenv e || { echo "could not read $REMOTE/$LANDING after the push: push.env could not be read"; return 1; }
   err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$LANDING:refs/remotes/$REMOTE/$LANDING" 2>&1 < /dev/null 8>&-) \
     || { err=$(grep -m 1 . <<<"$err"); echo "could not read $REMOTE/$LANDING after the push: ${err:-git fetch failed with no output}"; return 1; }
   x=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$LANDING^{commit}") || { echo "could not read $REMOTE/$LANDING after the push: no $REMOTE/$LANDING was fetched"; return 1; }

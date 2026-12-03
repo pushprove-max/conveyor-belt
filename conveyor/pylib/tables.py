@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py, its only user.
+"""The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py; foreman/archive.py uses ondisk() alone.
 
 The history files of the state folder (cards.jsonl, retried.jsonl, declined.jsonl, samples.jsonl, limit.jsonl) are
 tables of one SQLite database there: one row per line, in the file's order, with the fields the engine asks by as

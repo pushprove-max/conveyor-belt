@@ -27,8 +27,11 @@
 #   once, as `file:line` and its first sentence. A fix session's own review findings
 #   (numbered() lines, lib/donewhen.sh) come first, all of them, whatever file they name; WILLCHECK_TOP counts the
 #   others only.
-# The findings keep the section under WILLCHECK_MAX characters: a finding that does not fit is left out, with the ones
-# after it. The findings part is left out when no finding is listed; with no item and no finding, willcheck() prints
+# - after them, before the older findings, the active bug patterns of the patterns store that a file the issue names
+#   matches (WILLCHECK_PATTERNS), as `- Pattern [<id>]: <summary>`: none when the store is missing; a store that does not
+#   read fails willcheck(), so the build or fix is blocked rather than given a section that leaves a pattern out.
+# The findings and patterns keep the section under WILLCHECK_MAX characters: a line that does not fit is left out, with
+# the ones after it. The findings part is left out when no finding or pattern is listed; with no item and none of them, willcheck() prints
 # no section: nothing, or, given times, its times line alone. REVIEWT and AREAJQ (repopath, lib/areas.sh) come from lib/prompts.sh, which the loader sources before this
 # file.
 . "${BASH_SOURCE[0]%/*}/slices.sh" || return 1 # SPLITSIZE
@@ -37,6 +40,25 @@ WILLCHECK_DAYS=30 WILLCHECK_TOP=5 WILLCHECK_MAX=2000
 WILLCHECK_HEAD='# What the review will check'
 # Each kind and the start of the REVIEWT bullet that is its rule (a leading `<label>:` of the bullet is not repeated).
 WILLCHECK_RULES='{"test": "every test the change adds", "docs": "tests and words:", "behaviour": "behaviour:"}'
+# The patterns store ($TESTACTS/patterns.json, psstore(), lib/patternscan.sh), read whole (jq -s) with $names: the
+# lines of up to WILLCHECK_PATTERNS_TOP active patterns (status proposed or filed) whose target is a named file, or whose
+# area is a named path or a folder of one, most severe first, each cut at 180 characters. It reads only one object
+# whose patterns are objects, each with a string id and a status of proposed, filed, landed or dismissed, and an active
+# one with a severity P0 to P3, a summary that is not blank, a target and an area that is a path or null; any other
+# shape fails, with an error that names the pattern (its id, or its place when it has none).
+WILLCHECK_PATTERNS_TOP=2
+WILLCHECK_PATTERNS='if length != 1 or (.[0] | type) != "object" or (.[0].patterns | type) != "array" then error("it is not one object with a list of patterns") else .[0].patterns end
+  | [to_entries[] | .key as $i | .value
+    | if type != "object" or (.id | type) != "string" then error("pattern \($i + 1) is not an object with a string id")
+      elif (.status | IN("proposed", "filed", "landed", "dismissed") | not) then error("pattern \(.id) has the status \(.status | tojson), not proposed, filed, landed or dismissed")
+      elif .status == "landed" or .status == "dismissed" then empty
+      elif (.severity | type) != "string" or (.severity | test("^P[0-3]$") | not) then error("pattern \(.id) has the severity \(.severity | tojson), not P0 to P3")
+      elif (.summary | type) != "string" or (.summary | test("\\S") | not) then error("pattern \(.id) has no summary")
+      elif (.target | type) != "string" or (.target | test("\\S") | not) then error("pattern \(.id) has no target")
+      elif (.area | type) != "string" and .area != null then error("pattern \(.id) has the area \(.area | tojson), not a path or null")
+      else select(.target as $t | (.area // "" | sub("/+$"; "")) as $a | any($names[]; . == $t or ($a != "" and (. == $a or startswith($a + "/")))))
+        | {severity, line: ("- Pattern [\(.id)]: \(.summary | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; ""))" | .[0:180])} end]
+  | sort_by(.severity) | .[:'"$WILLCHECK_PATTERNS_TOP"'] | map(.line)'
 # The REVIEWT bullet that starts with <start>, its wrapped lines joined, without its "- " and a <start> that ends with a
 # colon; fails when REVIEWT has no such bullet.
 reviewrule() { # <start>
@@ -44,13 +66,18 @@ reviewrule() { # <start>
     on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"$REVIEWT"
 }
 willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
-  local x r k s own rules='{}' l now m names files t0 t1 t2 out
+  local x r k s own rules='{}' l now m names files t0 t1 t2 out pf pats
   x=$(jq -c --arg area "${AREA:-}" "$SPLITSIZE"' | .doneWhen' <<<"$2") || return 1
   names=$(jq -c '[.title, .body | strings | scan("[A-Za-z0-9_./-]+") | sub("\\.+$"; "") | ltrimstr("./") | select(test("[./]"))] | unique' <<<"$2") || return 1
   files=$(git -C "$MAIN" ls-files) || { echo "willcheck: the files main tracks could not be listed" >&2; return 1; }
   names=$(jq -cRn --argjson n "$names" '[inputs | select(. != "")] as $f | ($f | INDEX(.)) as $t
     | [$n[] | ., (select($t[.] == null) | . as $x | [$f[] | select(endswith("/" + $x))] | select(length == 1) | .[0])] | unique' <<<"$files") || return 1
   own=$(printf '%s' "${3:-}" | jq -sc 'map(objects | .line | strings)') || return 1
+  pf=${TESTACTS:-${STATE%/*}/testactions}/patterns.json; pats='[]'
+  if [ -e "$pf" ]; then
+    pats=$(jq -sc --argjson names "$names" "$WILLCHECK_PATTERNS" "$pf" 2>&1) \
+      || { echo "willcheck: the patterns store $pf could not be read: $(sed 's/^jq: error (at [^)]*): //' <<<"${pats%%$'\n'*}")" >&2; return 1; }
+  fi
   for k in $(jq -r 'keys_unsorted[]' <<<"$WILLCHECK_RULES"); do
     s=$(jq -r --arg k "$k" '.[$k]' <<<"$WILLCHECK_RULES") && r=$(reviewrule "$s") \
       || { echo "willcheck: the review prompt has no bullet that starts with \"$s\"" >&2; return 1; }
@@ -64,7 +91,7 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
     || { echo "willcheck: the card records could not be read" >&2; return 1; }
   t1=${l%%$'\n'*}; [[ $l == *$'\n'* ]] && l=${l#*$'\n'} || l=''
   [[ $t1 =~ ^[0-9]+$ ]] || { echo "willcheck: the card records' read gave no lock clock" >&2; return 1; }
-  out=$(jq -rRn --argjson dw "$x" --argjson names "$names" --argjson own "$own" --argjson rules "$rules" --arg c "${CARDS:-}" --arg head "$WILLCHECK_HEAD" \
+  out=$(jq -rRn --argjson dw "$x" --argjson names "$names" --argjson own "$own" --argjson pats "$pats" --argjson rules "$rules" --arg c "${CARDS:-}" --arg head "$WILLCHECK_HEAD" \
     --argjson now "$now" --argjson days "$WILLCHECK_DAYS" --argjson top "$WILLCHECK_TOP" --argjson max "$WILLCHECK_MAX" \
     "$AREAJQ$LIMITCUT"'
     def kind: if test("\\btests?\\b"; "i") then "test" elif test("\\b(docs?|readme|comments?)\\b|docs/"; "i") then "docs" else "behaviour" end;
@@ -84,7 +111,7 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
            | [(.tail // .reason) | strings | splits("\n") | select(test("^\\s*\\[P[0-9]+\\]")) | select(. as $f | any($no[]; . == $f) | not)] end)[]
       | {time: $time, f: (try shown catch null)} | select(.f != null and (.f.p | IN($names[])))]
     | ([$own[] | try shown catch null | objects | .line] | uniq) as $o
-    | ($o + (sort_by(.time) | reverse | map(.f.line) | uniq | map(select(. as $f | any($o[]; . == $f) | not)) | .[:$top])) as $found
+    | ($o + $pats + (sort_by(.time) | reverse | map(.f.line) | uniq | map(select(. as $f | any($o[]; . == $f) | not)) | .[:$top])) as $found
     | ($dw | to_entries | map({n: (.key + 1), k: (.value | kind)})) as $dw
     | ([$dw[].k] | uniq) as $kinds
     | ([$head]
@@ -92,8 +119,10 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
            ["The review holds each line of the issue'"'"'s Done when (D1 is its first line) to the reviewer'"'"'s rule for its kind, as the review prompt words it:"]
            + [$kinds[] as $k | "- \([$dw[] | select(.k == $k) | "D\(.n)"] | join(", ")) (\($k)): \($rules[$k])"] end)) as $fixed
     | ($fixed | join("\n") | length) as $used
-    | (if $own == [] then "Review findings accepted in the last \($days) days on the files this issue names, newest first:"
-       else "This review'"'"'s findings first, then review findings accepted in the last \($days) days on the files this issue names, newest first:" end) as $fh
+    | (if $own == [] and $pats == [] then "Review findings accepted in the last \($days) days on the files this issue names, newest first:"
+       elif $pats == [] then "This review'"'"'s findings first, then review findings accepted in the last \($days) days on the files this issue names, newest first:"
+       elif $own == [] then "Active bug patterns of the files this issue names first, then review findings accepted in the last \($days) days on those files, newest first:"
+       else "This review'"'"'s findings first, then active bug patterns of the files this issue names, then review findings accepted in the last \($days) days on those files, newest first:" end) as $fh
     | (reduce $found[] as $f ({n: ($used + 1 + ($fh | length)), l: [], full: false};
         if .full or .n + 1 + ($f | length) >= $max then .full = true else .n += 1 + ($f | length) | .l += [$f] end) | .l) as $fl
     | if $dw == [] and $fl == [] then empty

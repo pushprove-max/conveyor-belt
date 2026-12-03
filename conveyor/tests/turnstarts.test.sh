@@ -124,6 +124,20 @@ t_turnstalepin() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && grep -qx "due \[/.*/$pin/conveyor/conveyor\.sh\]" "$T/$CASE/picks" \
     || fail "a serve from an install whose code went stale after the turn's first start, with the pinned commit installed and verified, did not start #3 in the same turn on the pin's conveyor.sh: started $(started), picks and due: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
 }
+# Bug caught: turnpicked()'s pick again after a stale answer had no wake check, so a release that woke the loop while
+# turndue() verified the pin let the retry start #3 from the turn's old issue list. As t_turnstalepin, with a wake
+# during turndue(): the turn starts #2 alone, and its line ends wake.
+t_turnstalewake() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 3
+  local pin=0123456789012345678901234567890123456789
+  turnrun "$turnline"'stale() { [ -e "$T/$CASE/stale" ]; }; FOLLOW=""; enginepin() { printf -v "$1" %s '"$pin"'; }
+    installed() { [ "$1" = '"$pin"' ] && [ "$2" = ro ]; }; machined() { [ "$1" = "$VERSIONS/'"$pin"'/conveyor/conveyor.sh" ]; }
+    eval "$(declare -f turndue | sed "1s/^turndue /realturndue /")"; turndue() { realturndue; nudged=${nudged:-0}1; }
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; realturnpick; r=$?; : > "$T/$CASE/stale"; return $r; }'
+  [ "$(started)" = "2 " ] && [ "$(turnend)" = "wake " ] \
+    || fail "a wake while turndue() verified the pin did not stop the turn's pick again after its stale answer: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+}
 # Bug (issue 2565): engine code that landed in the checkout of a `serve` loop run from it (FOLLOW) during a turn made
 # the turn's next pick answer stale and end the turn; the next turn then set due and picked on the same stale code
 # anyway, after its start-up (85 to 145 s more for the free slots). The checkout's HEAD moves to a commit that changes
@@ -491,6 +505,43 @@ t_turnendnone() {
   turnrun "$turnline"
   grep -qx 'status 1' "$T/$CASE/run.out" && [ ! -s "$T/$CASE/started" ] && [ "$(turnend)" = "none " ] \
     || fail "a paused turn with #2 ready did not write one turn line with end none: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: once the turn had started the last issue the same-file check judged (OVLN 0), a pick that then
+# found nothing for a pause read since was logged judged, with a card with no GitHub issue ready. The belt of
+# t_turnissuefirst; `control pause` runs once the pick that starts #2 ends, before the next pick reads the control
+# record: the turn starts #2 alone, and its line ends none.
+t_turnendpause() {
+  issuefirst
+  turnrun "$turnline"'
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; realturnpick; r=$?; [ "$r" != 0 ] || [ -n "${pausedonce:-}" ] || { pausedonce=1; loop control pause > /dev/null || exit 7; }; return $r; }'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] && [ "$(turnend)" = "none " ] \
+    || fail "a turn that started #2, the last issue it judged, then read a pause with a card with no GitHub issue ready did not write one turn line with end none: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+}
+# Lanes that take no "test" card (3 lanes of issue and followup, lend off), #1 in flight and no issue queued, two
+# Tests page cards queued and, given <follow-up>, a review follow-up after them; one turn's picks.
+unservedturn() { # [follow-up]
+  turnsetup "$(turnissues 'Change a() in a.sh')" 3
+  mkdir -p "$ST/testactions" && jq -cn --argjson f "$([ -n "${1:-}" ] && echo true || echo false)" '{cards: ([{file: "a.test.sh", title: "Split the test file a.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", id: "c20261101T000000-p-0", card: null},
+    {file: "b.test.sh", title: "Split the test file b.test.sh", body: "Split it.", time: "2026-11-01T00:00:01Z", id: "c20261101T000001-p-0", card: null}]
+    + if $f then [{title: "Review follow-up of #1", body: "Fix it.", label: "Review follow-up of #1", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z", id: "c20261101T000002-p-0", card: null}] else [] end)}' > "$ST/testactions/cards.json" \
+    && jq -c '.lanes = [range(3) | ["issue", "followup"]] | .laneLend = false' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" \
+    || fail "the Tests page cards or the lanes could not be written"
+  turnrun "$turnline"
+}
+# Bug it catches: the pick that follows a card with no GitHub issue (NOISSUE) said empty when no lane took the Tests
+# page cards left, as it read the GitHub issues alone: the turn starts the follow-up, and its line ends none.
+t_turnendunserved() {
+  unservedturn follow-up
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "0 " ] && [ "$(turnend)" = "none " ] \
+    || fail "a turn whose lanes take a review follow-up but not the two Tests page cards queued did not start the follow-up and write end none: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the same in the regular pick at a turn's start, with the two Tests page cards the only entries: the
+# turn starts nothing, and its line ends none.
+t_turnendunservedfirst() {
+  unservedturn
+  grep -qx 'status 1' "$T/$CASE/run.out" && [ ! -s "$T/$CASE/started" ] && [ "$(turnend)" = "none " ] \
+    || fail "a turn whose lanes take neither of the two Tests page cards queued, and no issue queued, did not write end none: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: a pick of the now list (NOWONLY) committed on the plan a regular pick of the turn kept (PICKTURN),
 # not on its own reads, or put its plan in that one's place. #3 in now; in one turn's folder, as turnpick() makes the

@@ -200,7 +200,7 @@ step 0.25 '{"input":100,"output":5,"reasoning":3,"cache":{"read":1000,"write":50
 echo '{"type":"step_start","timestamp":2,"sessionID":"s","part":{"type":"step-start"}}'
 [ -f "$STUB/review.$n" ] || { echo "stderr: no answer $n" >&2; exit 1; }
 jq -cn --rawfile r "$STUB/review.$n" '{type: "text", timestamp: 2, sessionID: "s", part: {type: "text", text: $r}}'
-[ ! -e "$STUB/oc-error" ] || { cat "$STUB/oc-error"; exit 1; } # the stream ends on the error event the case wrote, after the answer
+[ ! -e "$STUB/oc-error" ] || { cat "$STUB/oc-error"; cat "$STUB/oc-error" >&2; exit 1; } # the stream ends on the error event the case wrote, after the answer; stderr says it too
 [ ! -e "$STUB/oc-part" ] || { rm "$STUB/oc-part"; echo 'stderr: part usage' >&2; step 0.5 '{"input":20}'; exit 0; }
 step 0.5 '{"input":20,"output":7,"reasoning":0,"cache":{"read":500,"write":0}}'
 EOF
@@ -320,7 +320,8 @@ t_opencodenostart() {
 }
 # Bug: an OpenCode review that wrote its verdict and then ended on a provider's error event (an overload that echoed a
 # bearer credential) failed with that event's words in its reason; apitries() passes a review's reason on as it is,
-# and a blocked card's reason goes to a public issue comment (blockcomment(), lib/push.sh).
+# and a blocked card's reason goes to a public issue comment (blockcomment(), lib/push.sh). The stub writes the event
+# to stderr too, so a reason that takes the tail of the review's err file also fails here.
 t_opencodereviewsecret() {
   opencode_reviewer; : > "$STUB/go" # no live record to wait for
   echo "$GO" > "$STUB/review.1"; tune '.tunables.apiPause = 0.1'
@@ -328,7 +329,8 @@ t_opencodereviewsecret() {
   out=$(rvcall 15)
   [[ $out == *'review failed (exit 1); its events are kept in c15.review.events'* ]] && [[ $out != *ocsecret-example* ]] \
     || fail "an OpenCode review that ended on an error event echoing a credential put its words in the reason, or named no kept events file: $out"
-  grep -qF ocsecret-example-2 "$ST/kept/c15/c15.review.events" || fail "the failed OpenCode review's events were not kept: $(ls "$ST/kept/c15" 2>&1)"
+  grep -qF ocsecret-example-2 "$ST/kept/c15/c15.review.events" && grep -qF ocsecret-example-2 "$ST/kept/c15/c15.review.err" \
+    || fail "the failed OpenCode review's events and err were not kept, each with the credential the stub wrote: $(ls "$ST/kept/c15" 2>&1)"
 }
 # Bug: the review step's record() (lib/card.sh) drops or misplaces the cost OpenCode reported, so a landed card's
 # timeline shows its review unpriced. A whole card run: t_opencodereview writes the review lines itself, so only a

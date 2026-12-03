@@ -58,7 +58,7 @@
 AD=$ST/auto MODE=$ST/auto/mode.json LAST=$ST/auto/last.json DECISION=$HERE/../.claude/scripts/decision.sh
 die() { echo "conveyor: auto: $*" >&2; exit 1; }
 # The mode while on, as JSON: {scope, since, log}; fails while off.
-mode() { jq -ce 'select(type == "object" and (.scope == "full" or .scope == "narrow") and (.since | type == "string") and (.log | type == "string"))' "$MODE" 2>/dev/null; }
+mode() { automode "$MODE"; }
 m=$(mode) || m=''
 if [ -n "$m" ]; then IFS=$'\t' read -r scope since log < <(jq -r '[.scope, .since, .log] | @tsv' <<<"$m"); fi
 RL=$(rulingslog) || RL=''

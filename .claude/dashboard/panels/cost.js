@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cost: today and the last 7 days, per card and in total, at list prices. Its part: {cards | null, cardsError,
 // sessions | null, sessionsError}. cards is {todayUsd, weekUsd, perLandedUsd, landedAfter, firstGo (the share of the
-// reviewed landings of the 7 days whose first review was GO, null with none), firstGoOf (how many), unpricedSteps, perCard: [each
+// reviewed landings of the 7 days whose first review was GO, null with none), firstGoCount (how many of them were,
+// null with none), firstGoOf (how many), unpricedSteps, perCard: [each
 // card worked on in the 7 days, landed, blocked or still on the belt, with its todayUsd and weekUsd; a restarted card is
 // one row with runs, its dollars every run's] | null when the
 // host gave no such rows, todayLeftOut, weekLeftOut, perLandedLeftOut, todayEstimate, weekEstimate, perLandedEstimate
@@ -148,14 +149,14 @@ window.DASH_APP.panel({
       const after = Object.entries(c.landedAfter || {}).filter(([, n]) => n > 0)
         .map(([k, n]) => `${n} after ${k === 'more' ? 'more than 3' : k} ${k === '1' ? 'review' : 'reviews'}`);
       out.push(h('p', 'foot', after.length ? `Landed in the last 7 days: ${after.join(', ')}.` : 'No card landed in the last 7 days.'));
-      // firstGo: the share of the reviewed landings (firstGoOf of them) whose first review was GO; not shown with none.
-      // The snapshot rounds the share to 3 places (0.455 for 5 of 11), so the percent is from the count it stands for,
-      // not rounded a second time (46% for 5 of 11), and in whole numbers: 0.145 * 100 is below 14.5 in floating point,
+      // firstGoCount: how many of the reviewed landings (firstGoOf of them) had a first review of GO; not shown with none.
+      // The percent is from the whole count, never from the share firstGo, which is to 3 places (125 of 1004 is 0.125,
+      // which is 13%, not the 12% of the count), and in whole numbers: 0.145 * 100 is below 14.5 in floating point,
       // where 29 * 100 / 200 is 14.5.
-      if (typeof c.firstGo === 'number' && c.firstGoOf > 0) {
+      if (Number.isInteger(c.firstGoCount) && c.firstGoOf > 0) {
         const p = h('p', 'foot');
         p.dataset.figure = 'firstGo';
-        p.textContent = `First review GO: ${Math.round((Math.round(c.firstGo * c.firstGoOf) * 100) / c.firstGoOf)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`;
+        ctx.text.fill(p, `First review GO: ${Math.round((c.firstGoCount * 100) / c.firstGoOf)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`, null, new Set(), 'foot');
         out.push(p);
       }
       if (c.unpricedSteps && Array.isArray(c.unpriced)) {

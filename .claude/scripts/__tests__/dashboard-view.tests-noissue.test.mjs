@@ -132,3 +132,29 @@ test('Tests history: an Optimize card of no issue shows in its row\'s Timeline a
   assert.equal(rowOf(w, GONE), undefined, 'the deleted file is not in the table');
   assert.match(tp(w).querySelector('.tests-removed .tests-gone').textContent, new RegExp(`^${GONE} · .+ · No issue · deleted .+ · its cases are now in ${X}$`));
 });
+
+// Bug this guards: each Optimize card of no issue has issue null and name "No issue" (testfiles.sh), and that was its
+// key in the Timeline and in Recent actions, so a second card on the same file took the first card's row node and
+// the first card got a new one.
+test('Tests history: a second Optimize card of no issue on a file gets a row of its own, and the first keeps its row', () => {
+  const card = (n, o) => ({ issue: null, card: null, name: 'No issue', time: iso(T0 - n * 3600000), state: 'open', reason: null, sha: null, landed: null,
+    into: [], before: null, after: null, since: null, sinceRuns: 0, ...o });
+  const first = card(5, { card: 'c20261109T120000-sample-0', state: 'building' }), second = card(1);
+  const d = snap();
+  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).optimize = [first];
+  const w = boot({ tab: 'tests' });
+  deliver(w, d);
+  open(w, MERGE);
+  const rows = () => [Array.from(opened(w, MERGE).querySelectorAll('.tests-tl .tests-opt')), Array.from(tp(w).querySelectorAll('.tests-results-list li[data-item^="optimize|"]'))];
+  const [[tl], [ra]] = rows(), was = [tl.textContent, ra.textContent];
+  const d2 = snap();
+  d2.panels.tests.data.tests.files.find((f) => f.file === MERGE).optimize = [second, first];
+  next(w, d2);
+  const [tls, ras] = rows();
+  assert.equal(tls.length, 2, 'both cards show in the Timeline');
+  assert.equal(tls[1], tl, `the first card keeps its Timeline row: keys ${tls.map((x) => x.dataset.item)}`);
+  assert.equal(tl.textContent, was[0], 'the first card\'s Timeline row still shows the first card');
+  assert.equal(ras.length, 2, 'both cards show in Recent actions');
+  assert.equal(ras[1], ra, `the first card keeps its Recent actions row: keys ${ras.map((x) => x.dataset.item)}`);
+  assert.equal(ra.textContent, was[1], 'the first card\'s Recent actions row still shows the first card');
+});

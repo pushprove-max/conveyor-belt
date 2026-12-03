@@ -136,10 +136,10 @@
   // Single backticks paired alone split such a span: stray backticks showed and its words were drawn as text.
   const CODE = /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g;
   const unpad = (c) => (/^ [\s\S]* $/.test(c) && /\S/.test(c) ? c.slice(1, -1) : c);
-  // A text split into sentences, each a list of parts: {code} (a code span, drawn without its backticks) or {text}.
+  // A text split into sentences, each a list of parts: {code} (a code span, drawn without its backticks; pad: with its padding) or {text}.
   // A sentence ends at a . ! or ? before a space, outside code spans; the space stays at its end. A backtick that opens
   // no span is left as text.
-  function sentences(text) {
+  function sentences(text, pad) {
     const out = [[]];
     let at = 0;
     const plain = (s) => {
@@ -153,7 +153,7 @@
     };
     for (const m of text.matchAll(CODE)) {
       plain(text.slice(at, m.index));
-      out[out.length - 1].push({ code: unpad(m[2]) });
+      out[out.length - 1].push({ code: pad ? m[2] : unpad(m[2]) });
       at = m.index + m[0].length;
     }
     plain(text.slice(at));
@@ -227,9 +227,9 @@
     q.split(/(,\s*)/).forEach((p, i) => (i % 2 ? plain(p) : code(p)));
   }
   // Text s drawn into el: a span of class `${cls}-line` a sentence, its code spans (eachPlace) and bare file paths as
-  // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text.
-  function fill(el, s, repoUrl, known, cls) {
-    for (const parts of sentences(s)) el.append(sentenceEl(parts, repoUrl, known, cls));
+  // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text. pad: as sentences'.
+  function fill(el, s, repoUrl, known, cls, pad) {
+    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, known, cls));
     return el;
   }
   // One sentence of sentences() as fill draws it: a span of class `${cls}-line`.
@@ -502,17 +502,17 @@
     top.append(h('p', 'output-count', `${fails.length} ${fails.length === 1 ? 'failure' : 'failures'}`), list);
     det.append(top);
   }
-  // The Copy button of a text drawn as rows: the raw text is reachable only through it. It puts text (a string, or a function that gives it at the
-  // press) on the clipboard, and the note beside the button clicked says if it did (patch may keep an older button and note). label: its words.
+  // The Copy of a text drawn as rows (its raw text's only way out): puts text (a string, or a function that gives it at the press) on the clipboard, says
+  // if it did in the note beside the button clicked. Its onclick, as patch or put() keep an older button and note and copy only onclick. label: its words.
   function copyActs(text, label) {
     const acts = h('div', 'output-acts'), copy = h('button', 'btn btn-quiet output-copy', label), note = h('span', 'output-note');
     copy.type = 'button';
     note.setAttribute('aria-live', 'polite');
-    copy.addEventListener('click', (e) => {
+    copy.onclick = (e) => {
       const shown = e.currentTarget.parentNode, said = (shown && shown.querySelector('.output-note')) || note, s = typeof text === 'function' ? text() : text, clip = window.navigator.clipboard;
       (clip && clip.writeText ? clip.writeText(s) : Promise.reject(new Error('no clipboard')))
         .then(() => { said.textContent = 'Copied.'; }, () => { said.textContent = 'Not copied: the browser gave no clipboard.'; });
-    });
+    };
     acts.append(copy, note);
     return acts;
   }

@@ -67,14 +67,14 @@ t_slicesgrownrewordheading() {
     || fail "splitcheck c9 7, with the note of #100102 (filed by c8 in place of the held #100101) reworded and its file heading renamed: $(jq -r 'select(.number == 100102) | .body' "$STUB/filed"), did not hold it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
-# The record check (jq/check.jq) on a start line's replaces: an item marked open true (a slice the card saw open) and
+# The record check (pylib/schema.py) on a start line's replaces: an item marked open true (a slice the card saw open) and
 # an older one with no mark pass; open false, open "yes" or another key is refused and named by its line. Bug it
 # catches: a check that refused the marked line, so the loop lost the start line a recovery reads; or let a bad mark through.
 t_slicesgrownopencheck() {
   local base='{"card":"c8","issue":7,"step":"start","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","of":"file"}' got
   got=$(for r in '[{"n":101,"files":["a.sh"],"open":true}]' '[{"n":101,"files":["a.sh"]}]' '[{"n":101,"files":["a.sh"],"open":false}]' \
     '[{"n":101,"files":["a.sh"],"open":"yes"}]' '[{"n":101,"files":["a.sh"],"to":[102]}]'; do jq -c --argjson r "$r" '. + {replaces: $r}' <<<"$base"; done \
-    | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1-2 | tr '\t\n' ': ')
+    | checkrecs | cut -f1-2 | tr '\t\n' ': ')
   [ "$got" = "3:replaces 4:replaces 5:replaces " ] || fail "the record check, given replaces lines 1 (open true), 2 (no open), 3 (open false), 4 (open \"yes\") and 5 (a to key), refused: $got"
 }
 

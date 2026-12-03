@@ -133,11 +133,12 @@ t_state_stop_done_end() {
   [ "$(cat "$FD/state.md")" = "$open" ] || fail "the stop, input {\"stop_hook_active\": false}, left items ending ' - DONE' in state.md: $(grep -c ' - DONE' "$FD/state.md") left"
 }
 # Bug: the stop kept its own copy of the cap, so a change of CAP in foreman.sh left the stop on the old one. The stop runs
-# from a copy of the plugin with a changed CAP.
+# from a copy of the plugin with a changed CAP; the copy holds pylib, as archive.py syncs through pylib/tables.py.
 t_state_stop_cap() {
   local out
   ready
-  mkdir -p "$T/copy/conveyor" && cp -R "$SRC" "$T/copy/conveyor/foreman" && cp -R "$SRC/../lib" "$T/copy/conveyor/lib"
+  mkdir -p "$T/copy/conveyor" && cp -R "$SRC" "$T/copy/conveyor/foreman" && cp -R "$SRC/../lib" "$T/copy/conveyor/lib" \
+    && cp -R "$SRC/../pylib" "$T/copy/conveyor/pylib"
   sed -i.bak 's/^CAP=8000 /CAP=10000 /' "$T/copy/conveyor/foreman/foreman.sh"
   grep -q '^CAP=10000 ' "$T/copy/conveyor/foreman/foreman.sh" || fail "the copy of foreman.sh has no CAP=10000"
   lines 9000 '- open' > "$FD/state.md"
@@ -405,17 +406,26 @@ jq -e '.decision == "block"' <<<"$out" >/dev/null && [ "$(cat "$FD/reply-mark")"
 t_filing() {
 CASE=filing
 ready
-# An issue the Foreman files is held from its first sight: before the command runs, each record it files in starts new
-# issues held (beta by --repo and -R, alpha as the checkout it runs in, the hook input's cwd); after it, each issue
-# linked is held in its own record, and the records start new issues in the queue again.
+# An issue the Foreman files is held from its first sight: before the command runs, the record it files in starts new
+# issues held (beta by -R, alpha as the checkout it runs in, the hook input's cwd); after it, each issue linked is held
+# in its own record, and the records start new issues in the queue again. The filing hook reads one plain command, so
+# each record's issue is filed by a command of its own.
 : > "$T/calls"
-fileask; b="\$'Benefit: example\n## Done when\n- It shows.'" # b: a body, as written in the command, that the filing checks let through
-cmd="conveyor.sh gh-write issue create --repo example/beta --title example --body $b; gh issue create -R example/beta --title example --body $b; gh issue create --title example --body $b"
-out=$(jq -cn --arg c "$cmd" --arg d "$M" '{hook_event_name: "PreToolUse", cwd: $d, tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
-[ -z "$out" ] || fail "the filing command was refused (command: $cmd): $out"
+fileask; printf 'Benefit: example\n## Done when\n- It shows.\n' > "$T/body.md" || fail "the body file was not written"
+b=$T/body.md # b: a body file the filing checks let through
+# Each Bash call's filing is its own (tool_use_id): beta's call is fb, alpha's has none, as the filed hooks below.
+for cmd in "fb|gh issue create -R example/beta --title example --body-file $b" "|gh issue create --title example --body-file $b"; do
+  out=$(jq -cn --arg c "${cmd#*|}" --arg t "${cmd%%|*}" --arg d "$M" '{hook_event_name: "PreToolUse", cwd: $d, tool_input: {command: $c}} + (if $t == "" then {} else {tool_use_id: $t} end)' | bash "$SRC/foreman.sh" filing)
+  [ -z "$out" ] || fail "the filing command was refused (command: $cmd): $out"
+done
+cmd=${cmd#*|}
 grep -qx 'alpha control start held' "$T/calls" && grep -qx 'beta control start held' "$T/calls" \
-  || fail "a record the command files in does not start new issues held before it runs (command: $cmd): $(cat "$T/calls")"
+  || fail "a record a command files in does not start new issues held before it runs (command: $cmd): $(cat "$T/calls")"
 : > "$T/calls"
+# beta's call ends first, while alpha's runs on: its issues are held, and no record starts new issues in the queue yet.
+jq -cn --arg c "gh issue create -R example/beta --title example --body-file $b" '{hook_event_name: "PostToolUse", tool_use_id: "fb", tool_input: {command: $c},
+  tool_response: {stdout: "https://github.com/example/beta/issues/12\nhttps://github.com/example/beta/issues/15\n", stderr: ""}}' | bash "$SRC/foreman.sh" filed > /dev/null
+! grep -q 'control start queue' "$T/calls" || fail "a record started new issues in the queue while another filing ran: $(cat "$T/calls")"
 # Issue 330: three issues filed in one command are all held, and each by `control adopt`, which leaves one the owner
 # released before this hook ran released (startrule.test.sh t_startadopt), where `control hold` held it again.
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PostToolUse", tool_input: {command: $c},
@@ -451,7 +461,7 @@ echo go > "$T/turn"; wait "$turn"; wait "$filed"
 [ "$(cat "$T/calls")" = 'alpha control start queue filed' ] && [ ! -s "$FH" ] \
   || fail "the Foreman did not start new issues in the queue again once the filer's turn was free: $(cat "$T/calls" "$T/filed")"
 # A quoted subcommand files an issue just the same: it is held before and after.
-cmd="gh issue 'create' --repo example/alpha --title example --body $b"
+cmd="gh issue 'create' --repo example/alpha --title example --body-file $b"
 : > "$T/calls"
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
 grep -q 'control start held' "$T/calls" || fail "a quoted filing command was not seen before it ran: $(cat "$T/calls")"
@@ -468,13 +478,13 @@ grep -qx 'alpha control adopt 31' "$T/calls" || fail "a quoted filing command's 
 # URL (no body, no method) files nothing: bug caught (follow-up F3 of #2034), a `curl --netrc` read of the issues
 # list was held as a filing.
 bs='\'
-# A curl POST of a body written in the command to an issues list is refused before it runs (filing-cause-rest.test.sh
-# t_refused), so it is not in this list.
-for cmd in "sub=create; gh issue \"\$sub\" --title example --body $b" 'gh issue ${sub} --title example' 'gh issue $(echo create) --title example' 'gh issue `echo new` --title example' \
+# Each is no plain `gh issue create ... --body-file <path>`, so the Foreman's filing hook refuses it before it runs
+# (filing-cause.test.sh t_shapes).
+for cmd in "sub=create; gh issue \"\$sub\" --title example --body-file $b" 'gh issue ${sub} --title example' 'gh issue $(echo create) --title example' 'gh issue `echo new` --title example' \
   'sub=create; gh issue --repo example/alpha "$sub" --title example' 'gh issue -R example/alpha $sub' 'gh issue --repo=example/alpha $sub' \
-  "gh issue --repo example/alpha create --title example --body $b" "gh issue -R example/alpha new --body $b" \
-  "noun=issue; sub=create; gh \"\$noun\" \"\$sub\" --title example --body $b" 'gh -R example/alpha $noun $sub' 'conveyor.sh gh-write "$noun" create' \
-  'repo=example/alpha; gh issue --repo "$repo" "$sub"' "sub=create; gh issue -Rexample/alpha \"\$sub\" --title example --body $b" \
+  "gh issue --repo example/alpha create --title example --body-file $b" "gh issue -R example/alpha new --body-file $b" \
+  "noun=issue; sub=create; gh \"\$noun\" \"\$sub\" --title example --body-file $b" 'gh -R example/alpha $noun $sub' 'conveyor.sh gh-write "$noun" create' \
+  'repo=example/alpha; gh issue --repo "$repo" "$sub"' "sub=create; gh issue -Rexample/alpha \"\$sub\" --title example --body-file $b" \
   'gh -Rexample/alpha issue $sub' 'gh -Rexample/alpha $noun create' "gh api repos/example/alpha/issues -f title=example -f \$'body=Benefit: example\n## Done when\n- It shows.'" \
   "gh api graphql -f query='mutation { createIssue(input: {repositoryId: \"x\", title: \"example\"}) { issue { url } } }'" \
   'gh api graphql -F query=@reports/create.graphql' 'gh api graphql --input reports/create.json' 'gh api graphql -f query="$q"' \
@@ -488,11 +498,10 @@ for cmd in "sub=create; gh issue \"\$sub\" --title example --body $b" 'gh issue 
   "curl --netrc https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'"; do
   : > "$T/calls"; : > "$FH"
   out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
-  # alpha and beta are two records: a command whose project cannot be read (filing-target.sh) is refused before it
-  # runs and sets no record; one whose project is read is held there. Either way it never runs unheld.
-  { grep -q 'control start held' "$T/calls" \
-    || { jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("could not be read"))' <<<"$out" >/dev/null && [ ! -s "$T/calls" ]; }; } \
-    || fail "a filing command was not seen before it ran ($cmd): $out $(cat "$T/calls")"
+  # The Foreman's filing hook refuses a command it does not read (filing-cause.sh filing_read) before it runs, and it
+  # sets no record. Either way it never runs unheld.
+  { jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("reads only one plain filing command"))' <<<"$out" >/dev/null && [ ! -s "$T/calls" ]; } \
+    || fail "a filing command the hook does not read was not refused before it ran ($cmd): $out $(cat "$T/calls")"
 done
 for cmd in 'gh issue view 7 --json "$f"' 'gh issue -R example/alpha view 7 --json "$f"' 'repo=example/alpha; gh issue --repo "$repo" view 7' \
   'gh issue -R $repo view 7' 'gh issue --repo=$repo view 7' 'gh --repo "$repo" issue view 7' 'gh issue -Rexample/alpha view 7' \
@@ -503,7 +512,7 @@ for cmd in 'gh issue view 7 --json "$f"' 'gh issue -R example/alpha view 7 --jso
   out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
   [ ! -s "$T/calls" ] || fail "reading an issue was taken for filing ($cmd): $(cat "$T/calls")"
 done
-cmd="gh issue 'create' --repo example/alpha --title example --body $b"
+cmd="gh issue 'create' --repo example/alpha --title example --body-file $b"
 # Records that cannot be read hold nothing, so the filing command is refused, not run.
 jq '.records = []' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && cp "$XDG_CONFIG_HOME/conveyor/host.json" "$T/h0" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json"
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
@@ -620,7 +629,7 @@ p=$(bash "$SRC/foreman.sh" procedures)
 for r in 'Each issue you file has a line `Benefit: <the live case it fixes, or the gain as measured>`, or `Guards: <the risk>`' \
   'An issue skipped by the rule `no live benefit` waits for the owner'"'"'s yes. Ask the owner by the picker.' \
   'says plainly that no live case is known or the gain was never measured' \
-  '"Recommended" goes on closing the issue or measuring first' 'add a line `Benefit approved: <date>` to the issue'; do
+  '"Recommended" goes on closing the issue or measuring first' 'add a comment with a line `Benefit approved: <date>'; do
   grep -qF -- "$r" <<<"$p" || fail "foreman.sh procedures does not print \"$r\": ${p: -800}"
 done
 out=$(sess s2 startup | bash "$SRC/foreman.sh" start); [ -z "$out" ] || fail "another session got the Foreman's start: $out"

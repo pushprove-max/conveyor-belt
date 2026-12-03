@@ -99,6 +99,18 @@ t_fupretry() {
     || fail "after retry $c --fresh, with #8 and #9 closed, testpick did not take the follow-up as a new card: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: the snapshot asked GitHub again for the body of an open parent its open issues already hold, so a
+# failed second read showed the follow-up's parent as unread while the pick read its lines. #7 is open with
+# "Depends on: #8" and GitHub's answer for #7 fails: the snapshot still waits on #8 from #7.
+t_fupopenparent() {
+  fpsetup open $'Fix it.\n\nDepends on: #8'
+  : > "$STUB/body-fail.7"
+  local out
+  out=$(loop snapshot --fresh) || fail "no snapshot"
+  [ "$(jq -c --arg c "$FPID" '.queue.cards[] | select(.card == $c) | [.waitsFor, .fromParent]' <<<"$out")" = '[[8],{"parent":7,"waitsFor":[8]}]' ] \
+    || fail "the snapshot of the follow-up $FPID of the open #7 (Depends on: #8), with GitHub's read of #7 failing, does not wait on #8 from #7: $(jq -c .queue.cards <<<"$out")"
+}
+
 # Bug it catches (#2563): parentlines() works its answer out in one jq run, not about five for each parent, and could
 # drop or change a parent's answer or stderr line on the way: four parents, #7 open with "Depends on: #8", #10 closed
 # with its body from the GraphQL answer, #11 closed with a line that is not a list of #N, #12 that the answer lacks.

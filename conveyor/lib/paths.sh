@@ -84,10 +84,10 @@ if ! nohost; then
   mapfile -t hp < <(jq -r '(.stateDir // "" | strings), (.records | arrays | .[] | objects | .main | strings)' "$HOST" 2>/dev/null)
   # The host main's state folder (the stateDir, or its own conveyor/state when the host file names none), when that
   # checkout is there; the other checkouts are compared with each other either way.
-  declare -A whose=(); [ -z "$hm" ] || whose[$(realpath -m -- "${hp[0]:-$hm/conveyor/state}")]=$hm
+  declare -A whose=(); [ -z "$hm" ] || whose[$(p_realpath "${hp[0]:-$hm/conveyor/state}")]=$hm
   for m in "${hp[@]:1}" "$MAIN"; do
     p=$(cd "$m" 2>/dev/null && pwd -P) && [ "$p" != "$hm" ] || continue
-    q=$(realpath -m -- "$p/conveyor/state")
+    q=$(p_realpath "$p/conveyor/state")
     [ "${whose[$q]:-$p}" != "$p" ] || { whose[$q]=$p; continue; }
     [ "${1:-}" = doctor ] || { echo "conveyor: the host file $HOST gives the checkouts ${whose[$q]} and $p one state folder, $q: give each its own" >&2; exit 1; }
   done
@@ -156,7 +156,7 @@ HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
 SPLITHELD=${STATE%/*}/split-held.json
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
-# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum (rehold(), lib/pick.sh).
+# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum, unless a card split it (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 RELBODIES=${STATE%/*}/released-bodies
 # What the running loop makes of the control record: {pid, started (p_started: with pid, it names the loop's
@@ -199,10 +199,6 @@ HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.heal
 # a pass failed (no pass within the hour after its time); HEALSFIXEDLOCK its lock, so one pass runs at a time.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfheals.fixedtry HEALSFIXEDLOCK=${STATE%/*}/selfheals.fixed.lock
-# The ways a self-heals finding heals, as the judge is told them (JUDGE, lib/review.sh; healsrejudge()).
-# shellcheck disable=SC2034 # read by lib/review.sh and lib/healsrejudge.sh
-HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that
-the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)'
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. Kept, not erased: the same
@@ -418,6 +414,8 @@ MISSING='def bare: if .agent == "opencode" then .model | ltrimstr("opencode:") e
 SAMPLES=${STATE%/*}/samples.jsonl # the loop's and the host's samples, one a minute (README.md)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/archive.sh
 TURNLOG=${STATE%/*}/turns.jsonl   # the seconds of each part of each loop turn (lib/turns.sh), kept ARCHIVE_DAYS days
+# shellcheck disable=SC2034 # read by lib/turns.sh
+PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
 PUSHED=${STATE%/*}/pushed         # the last push that worked: "<commit> <remote> <branch>"
 # Any push's record (Push now's and Push landed's too), from its start to its end, with its stage and its log too:
 # push() and pushing(), lib/push.sh.
@@ -492,18 +490,33 @@ sliceparent() { # <issue json>
   jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up of #([1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p'
 }
 # Parent issue <n> of a slice, held to one fact: a part gets only text the owner approved, of an issue Conveyor split.
-# The opening line of a part is only a claim, so <n> is read only when the records (a retried card's too, and the ended
-# list, endedrecs() in lib/records.sh, where the archive moves a split line while its parts still wait) hold a split
-# or grown line of #<n> that split it (its own card's change split for its size, too): a card picked it, so the owner wrote or released it. It is then read as a card is built
-# from an issue: ghissue() (lib/ghlimit.sh), then relbody() (lib/pick.sh), so an edit after the owner's release that
-# the owner did not make never reaches the part. Fails when it is no such issue, cannot be read or is refused. A card
+# The opening line of a part is only a claim, so <n> is read only when wassplit() finds that a card split it: a card
+# picked it, so the owner wrote or released it. It is then read as a card is built
+# from an issue: ghissue() (lib/ghlimit.sh, asked of GitHub, never the pick's list), then relbody() (lib/pick.sh), so an
+# edit after the owner's release that the owner did not make never reaches the part. With no released sum (a `control
+# hold` took the entry out), relbody() refuses it while the text of the yes is kept (RELBODIES), which the pick keeps
+# for an issue that was split (rehold(), lib/pick.sh): no author's edit after the hold reaches a retried part. With no
+# sum and no kept text (one never released, or one split before the pick kept it), it is read only when its author is
+# not outside (openedby(), OPENEDBY): an outside author's issue is never picked without a yes. Fails when it is no such
+# issue, cannot be read or is refused, or who opened it cannot be read. A card
 # reads its slice's parent once (slicepre(), in cardopen(), lib/card.sh, which keeps SLICEP and SLICEJ local):
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
 sliceget() { # <parent number>
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
-  # jq reads to the end: one that stops at its match fails the pipe (pipefail) when more lines follow than it holds.
-  local v; { endedrecs; stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" 'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")) as $_ (false; true)' >/dev/null 2>&1 \
-    && v=$(ghissue "$1" 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && printf '%s\n' "$v"
+  local v c a; wassplit "$1" && v=$(ghissue "$1" fresh 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
+    && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
+      || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role != "outside"' <<<"$a" >/dev/null 2>&1; }; } \
+    && printf '%s\n' "$v"
+}
+# 0 when the records hold a split or grown line of #<n> that split it (its own card's change split for its size, too):
+# the card records, a retried card's and the ended list (endedrecs(), lib/records.sh, where the archive moves a split
+# line while its parts still wait). 1 when they hold none; 2 when they cannot be read. sliceget() reads a part's parent
+# only after it, and rehold() (lib/pick.sh) keeps the text of the owner's yes of such an issue.
+wassplit() { # <issue number>
+  local r
+  r=$({ endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null) || return 2
+  jq -Rne --argjson n "$1" 'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")) as $_ (false; true)' <<<"$r" >/dev/null 2>&1 \
+    || { [ $? = 1 ] && return 1; return 2; }
 }
 slicepre() { # <issue json>
   local p; SLICEP=''; SLICEJ=''; p=$(sliceparent "$1"); [ -n "$p" ] || return 0

@@ -22,7 +22,8 @@
 # released is when the owner last released each issue the record or a label held (`control release`, the Board's
 # Queue, its "Remove the label and queue it"), keyed
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
-# hold of the issue takes its entry out; a closed issue keeps it, so the release still shows if the issue is reopened.
+# hold of the issue takes its entry out, unless a split holds it as its umbrella (control hold, below); a closed issue
+# keeps it, so the release still shows if the issue is reopened.
 # The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
 # of its body then}, the body and its title then kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
 # body and its sum: relkeep(), lib/pick.sh); changed is added, the login of who changed the body after
@@ -857,6 +858,7 @@ routekeysh_() { # <route JSON> [service]
 keyfile() { # <path>
   local m
   KEY_V='' KEY_FROM="the key file $1"
+  # lint-traps: GNU stat, which p_tools puts first on macOS as p_stat needs; portable.sh has no mode and owner helper
   m=$(stat -L -c '%a %u' -- "$1" 2>/dev/null) && [ -f "$1" ] || { KEY_FROM="the key file $1 is not there"; return 1; }
   [ "${m#* }" = "$(id -u)" ] || { KEY_FROM="the key file $1 is not yours"; return 1; }
   (( (8#${m%% *} & 8#077) == 0 )) || { KEY_FROM="the key file $1 has mode ${m%% *}, which lets others read or write it: run chmod 600 on it"; return 1; }
@@ -1678,7 +1680,13 @@ control() { # [action [arguments]]
     # (CONVEYOR_HOLDBY=split: splitcheck(), lib/slices.sh, and revive(), lib/run.sh): the entry keeps the sum of the
     # text the owner said yes to, which its parts read (relbody(), lib/pick.sh). Bug: without it a part lost the
     # approved text, and after a later pick removed the kept body (rehold()), got the title and body edited after the yes.
-    hold) [ $# != 0 ] && nums "$@" || { bad; return; }; f='.held = (.held + ($v | map(tonumber)) | unique)'
+    # Any other hold (the owner's) leaves out each umbrella a split holds already (splitholds()): it is held, and its
+    # entry stays. Bug: the owner's `control hold` of such an umbrella took the entry out, with the same outcome.
+    hold) [ $# != 0 ] && nums "$@" || { bad; return; }
+      if [ "${CONVEYOR_HOLDBY:-}" != split ]; then x=$(splitholds "$c" "$@") || return 1
+        [ -z "$x" ] || { x=" $(cut -f1 <<<"$x" | tr '\n' ' ')"; for o in "$@"; do [[ $x == *" $o "* ]] || rl+=("$o"); done
+          [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
+      fi; f='.held = (.held + ($v | map(tonumber)) | unique)'
       [ "${CONVEYOR_HOLDBY:-}" = split ] || f+=' | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
     # adopt: the filing hooks' hold (foreman/foreman.sh filed) of the issues named: each one opened in a span of
     # startHeld, or after the filing mark (the owner may select Queue while a command files several), that

@@ -56,7 +56,8 @@
 # conveyor/tests/lib.sh). The run reads it as that file's failure, as it reads a file's failed exit: no further file
 # starts, and each other file still running is ended then, not once the failed file has ended. The file that made it
 # is not ended: it ends on its own, and its exit and output say what failed. A run so stopped fails, though that file
-# then passes, as files were not run.
+# then passes, as files were not run. A pool worker (fe_pool) is given one of its own (<log>.out/w<k>.red), which
+# its runner of cases makes for the file it runs: the run reads it as that file's mark (fp_one).
 # Each file's command is given CONVEYOR_TEST_STOP, a path of its own: the run makes that file before it ends the file
 # at its first failure or at the run's end (not at the file's own time limit), so a runner of cases does not name a
 # case so stopped as timed out (case_stopped, conveyor/tests/casemarks.sh), and removes it once the file has ended. One
@@ -95,10 +96,10 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     local q x k; local -A kept=()
     for q in "${!job[@]}"; do if [ -n "$red" ] && [ -e "$red/${job[$q]}.red" ]; then kept[$q]=1; else kill -TERM "$q" 2>/dev/null; fi; done
     for q in "${!job[@]}"; do
-      k=${job[$q]}; wait "$q"; x=$?
+      [ -z "$pc" ] || [ -z "${kept[$q]:-}" ] || continue; k=${job[$q]}; wait "$q"; x=$? # a pool worker's marked file: fe_kept
       [ -n "${kept[$q]:-}" ] || [ "$x" != 143 ] || x=N
       fe_ended "$q" "$x"; [ "${ex[k]}" != N ] || echo "-- notrun ${fs[k - 1]}" >> "$l" # a pool file's late end line is its end (fe_ended)
-    done
+    done; [ -z "$pc" ] || fe_kept "${!kept[@]}"
     for ((k = 1; k <= ${#fs[@]}; k++)); do
       [ -z "${fn[k]+x}" ] && [ -z "${ex[k]+x}" ] || continue
       ex[k]=S; echo "-- notrun ${fs[k - 1]}" >> "$l"
@@ -133,7 +134,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     local q x
     for q in "${!job[@]}"; do kill -TERM "$q" 2>/dev/null; done
     for q in "${!job[@]}"; do wait "$q"; x=$?; [ "$x" != 143 ] || x=K; fe_ended "$q" "$x"; done
-    fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait; rmdir "$o" 2>/dev/null; exit 143
+    fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait "$o"/w*.red; rmdir "$o" 2>/dev/null; exit 143
   }
   trap fe_stop TERM INT
   [ -z "$pc" ] || { fe_pool; fe_end; }
@@ -182,7 +183,7 @@ fe_begin() { # <n> <file>
 # The run's end: a fast run's stop (fe_halt), every file printed, the run's folders gone, and its exit.
 fe_end() {
   [ -z "$ff" ] || fe_halt
-  fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait; [ -z "$sl$pc" ] || rmdir "$o" 2>/dev/null
+  fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait "$o"/w*.red; [ -z "$sl$pc" ] || rmdir "$o" 2>/dev/null
   [ -z "$ff" ] || [ -n "$to" ] || r=1; exit "${to:-$r}" # a stopped run fails, though a marked file passed
 }
 # The seconds a file's runner of cases waited for test slots, in FE_W, read from <wait file> (the file's
@@ -225,7 +226,8 @@ fe_clock() { # <timeout's pid> <seconds> <wait file>
 # line goes to <log>. A file past its time limit (fe_begin) is logged `-- timeout <file>` as a file run alone is, and
 # its worker alone is ended, its group with it; a worker that ends before a file's end line fails that file, its
 # output says so. Either worker is gone, so the next file starts a new one. Once every file has ended, or the run
-# stops at its first failure (fe_halt ends each busy worker), each idle worker is ended.
+# stops at its first failure (fe_halt ends each busy worker but one whose file made its failed mark), each idle worker
+# is ended.
 fe_pool() {
   local k q e i=0 nw=0 max=${CONVEYOR_TEST_POOLMAX:-0}
   trap '' PIPE # a write to a worker that just ended fails, and the next read sees it ended
@@ -268,18 +270,24 @@ fe_pool() {
   # Each busy worker's file that ended, ran past its limit or lost its worker, then printed (fe_shown); an idle
   # worker that ended is forgotten.
   fp_read() {
-    local w e up
-    for w in "${!wp[@]}"; do
-      [ -n "${wi[$w]}" ] || { kill -0 "${wp[$w]}" 2>/dev/null || fp_drop "$w"; continue; }
-      # Asked before the read: a worker gone by then wrote all it will, so the read sees its end line if it wrote one.
-      up=1; kill -0 "${wp[$w]}" 2>/dev/null || up=''
-      e=$(fp_end "$w")
-      if [ "${e#* }" != "$e" ]; then fp_done "$w" "${e#* }" "${e% *}"
-      elif [ -z "$up" ]; then fp_done "$w" D "$e"; fp_drop "$w"
-      elif [ "${wt[$w]}" != 0 ] && fe_waited "$o/w$w.wait" && [ "$EPOCHSECONDS" -ge $((wt[$w] + FE_W)) ]; then fp_done "$w" 124 "$e"; fp_drop "$w" kill
-      fi
-    done
+    local w
+    for w in "${!wp[@]}"; do fp_one "$w"; done
     fe_shown
+  }
+  # Worker <k>, as fp_read reads it. A failed mark it made (CONVEYOR_TEST_RED, <log>.out/w<k>.red) becomes its file's
+  # (<n>.red), which fe_halt keeps running as it keeps a file run alone, and fails a fast run (ff); its input is closed,
+  # so it is sent no next file and ends after this one.
+  fp_one() { # <k>
+    local w=$1 e up
+    [ -n "${wi[$w]}" ] || { kill -0 "${wp[$w]}" 2>/dev/null || fp_drop "$w"; return 0; }
+    [ -z "$red" ] || [ ! -e "$red/w$w.red" ] || { mv -f "$red/w$w.red" "$red/${wi[$w]}.red"; eval "exec ${wd[$w]}>&-"; ff=1; }
+    # Asked before the read: a worker gone by then wrote all it will, so the read sees its end line if it wrote one.
+    up=1; kill -0 "${wp[$w]}" 2>/dev/null || up=''
+    e=$(fp_end "$w")
+    if [ "${e#* }" != "$e" ]; then fp_done "$w" "${e#* }" "${e% *}"
+    elif [ -z "$up" ]; then fp_done "$w" D "$e"; fp_drop "$w"
+    elif [ "${wt[$w]}" != 0 ] && fe_waited "$o/w$w.wait" && [ "$EPOCHSECONDS" -ge $((wt[$w] + FE_W)) ]; then fp_done "$w" 124 "$e"; fp_drop "$w" kill
+    fi
   }
   # True once a worker is free, or a fast run has failed (fe_red's part for slot_take, SLOT_STOP).
   fp_idle() { local w; fp_read; [ -z "$ff" ] || return 0; for w in "${!wp[@]}"; do [ -n "${wi[$w]}" ] || return 0; done; return 1; }
@@ -289,7 +297,8 @@ fe_pool() {
     local d
     nw=$((nw + 1)); k=$nw; mkfifo "$o/w$k.in" || { echo "conveyor: the pool worker's input $o/w$k.in could not be made" >&2; exit 1; }
     # trap - PIPE: the worker and its tests get SIGPIPE as any process does, not the run's own ignore of it.
-    ( trap - PIPE; for d in "${wd[@]}"; do eval "exec $d>&-"; done; [ -z "$sl" ] || slot_mine || exit 1; export CONVEYOR_TEST_SLOTWAIT=$o/w$k.wait
+    ( trap - PIPE; for d in "${wd[@]}"; do eval "exec $d>&-"; done; [ -z "$sl" ] || slot_mine || exit 1
+      export CONVEYOR_TEST_SLOTWAIT=$o/w$k.wait CONVEYOR_TEST_RED=${red:+$red/w$k.red}
       exec timeout --kill-after=10 0 bash -c "$pc" ) < "$o/w$k.in" > "$o/w$k.out" 2>&1 &
     wp[$k]=$!; exec {d}> "$o/w$k.in"; wd[$k]=$d; wl[$k]=0; wi[$k]=''
   }
@@ -309,4 +318,17 @@ fe_pool() {
     printf '%s\n' "$e" 1>&"${wd[$k]}" 2> /dev/null
   done
   for q in "${!wp[@]}"; do [ -n "${wi[$q]}" ] || fp_drop "$q" kill; done
+}
+
+# The pool workers <pid>... whose file made its failed mark, kept running by fe_halt (called by it alone: it reads and
+# sets fileeach()'s and fe_pool's variables): each read as fp_read reads it (fp_one), to its file's end line, its time
+# limit or its worker's end. Its worker is sent no next file, so a wait for its process would wait for no end.
+fe_kept() { # <pid>...
+  local q w
+  for q in "$@"; do
+    for w in "${!wp[@]}"; do
+      [ "${wp[$w]}" = "$q" ] || continue
+      while [ -n "${job[$q]+x}" ]; do fp_one "$w"; [ -z "${job[$q]+x}" ] || { sleep 0.2; } 2> /dev/null; done # sleep: an end line is read as it comes
+    done
+  done
 }

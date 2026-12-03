@@ -255,7 +255,7 @@ t_ratesorigin() {
   recok "$S/cards.jsonl" "the origins fixture"
   # The record check is an allowlist of the six origins: a picked line naming any other is refused, at its line.
   l=$(jq -c 'select(.card == "w1" and .step == "picked") | .origin = "elsewhere"' "$S/cards.jsonl")
-  [ "$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$l" | cut -f1-2)" = $'1\torigin' ] || fail "the record check took the origin elsewhere: $l"
+  [ "$(checkrecs <<<"$l" | cut -f1-2)" = $'1\torigin' ] || fail "the record check took the origin elsewhere: $l"
   out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the origins fixture exited non-zero"
   o='def row: [.cards, .landed, .blocked, .usd]; .byOrigin | [.["github-issue"], .["split-slice"], .["review-followup"], .["main-red"], .["release-fix"], .other] | map(row)'
   [ "$(rq ".metrics.rates.h24 | $o")" = '[[2,1,0,2],[2,0,1,4],[1,0,0,1],[1,1,0,2],[1,0,0,2],[0,0,0,0]]' ] \
@@ -294,7 +294,9 @@ t_ratesorigin() {
 #   review NO-GO with no finding: other; b10 (#10) build, blocked 9 days ago; l1 (#12) build, landed.
 #   s1 (#20) a $1 split call 10:00 into e1 (build, landed) and e2 (a build with no price, on the belt); s2 (#24) a $1
 #   split call 10:00 into the GitHub issue #25, whose card f1 built and landed; k1 (#21) kept, build, landed; k3 (#23)
-#   kept, its worktree could not be made (other), retried: k4 (#23, no split line) build, landed; k2 (#22) kept 9 days
+#   kept, its worktree could not be made (other), retried: k4 (#23, no split line) build, landed: it stays under kept,
+#   though k5 (#23, picked after k4 landed, on the belt) a forced check split 11:10 with no slice (bug: the issue's
+#   latest verdict, not the last before k4 started, put k4 under split); k2 (#22) kept 9 days
 #   ago, build. c1 (#26) kept 07:10, build, a failed session with no spent (other), retried; c2 (#26) a forced check
 #   split it 09:10 into the entry ga: c1 stays under kept. g1 (ga) blocked, retried as g2 (ga, a new card id, its entry
 #   gone from the queue) build, landed: both are children of c2.
@@ -344,6 +346,7 @@ t_ratesblockspend() {
     l("k1"; 21; "09:00"; "landed"; "ok"; {sha: "a3", product: false}),
     pk("k3"; 23), l("k3"; 23; "07:30"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}), bl("k3"; 23; "07:40"; "worktree: the worktree could not be made"),
     l("k4"; 23; "09:00"; "picked"; "ok"; {title: "k4"}), l("k4"; 23; "09:30"; "build"; "ok"; $B), l("k4"; 23; "10:30"; "landed"; "ok"; {sha: "a5", product: false}),
+    l("k5"; 23; "11:00"; "picked"; "ok"; {title: "k5"}), l("k5"; 23; "11:10"; "split"; "split"; {split: ($sp + {verdict: "split", cards: []})}),
     pk("c1"; 26), l("c1"; 26; "07:10"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}), l("c1"; 26; "08:00"; "build"; "ok"; $B),
     bl("c1"; 26; "08:30"; "build: session failed (exit 1)"),
     l("c2"; 26; "09:00"; "picked"; "ok"; {title: "c2"}), l("c2"; 26; "09:10"; "split"; "split"; {split: ($sp + {verdict: "split", slices: [{title: "G", doneWhen: ["g"]} + $cv], cards: ["ga"]})}),
@@ -360,7 +363,7 @@ t_ratesblockspend() {
   o='.blockedSpend | [.["owner-shut"], .askfile, .["cli-crash"], .timeout, .["no-change"], .["process-gone"], .other] | map([.blocked, .retried] | map([.cards, .usd, .leftOut]))'
   [ "$(rq ".metrics | $o")" = '[[[1,1,0],[1,3,0]],[[3,0,0],[0,0,0]],[[2,5,0],[0,0,0]],[[3,0,0],[0,0,0]],[[1,0,0],[0,0,0]],[[1,0,0],[1,2,0]],[[2,3,0],[3,2,0]]]' ] \
     || fail "the blocked cards' spend by why and retry: $(rq '.metrics.blockedSpend')"
-  [ "$(rq '.metrics.splitOutcome | [.split, .kept] | map([.cards, .children, .parentUsd, .childUsd, .usd, .leftOut])')" = '[[3,5,2,6,8,1],[4,0,6,0,6,0]]' ] \
+  [ "$(rq '.metrics.splitOutcome | [.split, .kept] | map([.cards, .children, .parentUsd, .childUsd, .usd, .leftOut])')" = '[[4,5,2,6,8,1],[4,0,6,0,6,0]]' ] \
     || fail "the split outcomes against their downstream spend: $(rq '.metrics.splitOutcome')"
   h=$(loop history) || fail "conveyor.sh history exited non-zero"
   [ "$(jq -c '.metrics | {blockedSpend, splitOutcome}' <<<"$h")" = "$(rq '.metrics | {blockedSpend, splitOutcome}')" ] \

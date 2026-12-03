@@ -4,7 +4,7 @@
 // card's title and level, and the filing (`heals batch|docs`) with the kept entries alone. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, tick, full, settle, P, css, cssAt, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, tick, full, settle, P, css, cssAt, cases, later as fire } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -208,6 +208,54 @@ test('Batch sheet: a count that comes between the two clicks keeps the button ar
   act(w, 'sheet-queue').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args.slice(0, 3)), [['batch', 'area:engine/review', '--queue']], 'the second click files');
+});
+
+// Bug it catches: a count that came while the filing button was armed left the armed node as it was, so when the
+// arming ended, twice() (app.js) put back the label the node was made with, which named no count.
+test('Batch sheet: when the arming ends after a count came, the filing button names the count', async () => {
+  const w = open(), late = [];
+  w.count = () => new Promise((ok) => late.push(ok));
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  act(w, 'sheet-queue').click();
+  late.shift()(2);
+  await settle();
+  assert.ok(act(w, 'sheet-queue').hasAttribute('data-armed'), 'the count\'s answer kept it armed');
+  fire(w);
+  assert.equal(act(w, 'sheet-queue').textContent, 'File 2 batch cards and queue', 'the label after the 5 s arming, with the count 2 that came while armed');
+  assert.ok(!act(w, 'sheet-queue').hasAttribute('data-armed'), 'the arming ended');
+});
+
+// Bug it catches: a Cancel or Self-heals list button with the focus lost it when the count's answer drew the sheet, so
+// Enter no longer cancelled. Neither has a data-focus for drawSheet() to give the focus back by.
+test('Batch sheet: a count that comes keeps the focus on Cancel and on Self-heals list', async () => {
+  const w = open(), late = [];
+  w.count = () => new Promise((ok) => late.push(ok));
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  for (const [name, el] of [['Cancel', () => act(w, 'sheet-cancel')], ['Self-heals list', () => q(w, '.sh-crumb-list')]]) {
+    el().focus();
+    keep(w, A2, name !== 'Cancel');  // a change of the ids kept asks the count again
+    el().focus();
+    late.splice(0).forEach((ok) => ok(1));
+    await settle();
+    assert.equal(w.document.activeElement, el(), `${name} keeps the focus through the count's answer`);
+  }
+});
+
+// Bug it catches: the Files it touches rows had no key, so when the entries of lib/a.sh left the list, the refresh
+// wrote the lib/a.sh row as lib/b.sh and took out the row lib/b.sh had.
+test('Batch sheet: a refresh in which a file\'s entries expire keeps the row of each other file', async () => {
+  const b5 = entry(A5, { time: iso(T0 - DAY), area: 'area:engine/review', effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] lib/b.sh:4 a late poll' });
+  const w = open();
+  next(w, later(ENTRIES.concat(b5)));
+  q(w, '.sh-area[data-area="area:engine/review"] [data-act="heals-batch"]').click();
+  await settle();
+  const files = () => qa(w, '.sh-files li');
+  assert.deepEqual(files().map((li) => li.textContent), ['lib/a.sh2 entries', 'lib/b.sh1 entry']);
+  const b = files()[1];
+  next(w, later(ENTRIES.filter((e) => e.id !== A1 && e.id !== A2).concat(b5)));
+  await settle();
+  assert.deepEqual(files().map((li) => li.textContent), ['lib/b.sh1 entry'], 'the lib/a.sh row left');
+  assert.equal(files()[0], b, 'the lib/b.sh row is the node it was');
 });
 
 // Bug it catches: a filing button armed by a first click stayed armed after the owner left an entry out, so the next

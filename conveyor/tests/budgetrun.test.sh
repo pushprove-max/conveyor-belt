@@ -58,7 +58,7 @@ t_budgetfixfail() {
     || fail "f.test did not fail before and after each of the 3 fixes: $(st 'select((.step == "test" and .before == null) or .step == "fix") | "\(.step) \(.result)"' | tr '\n' ,)"
   [ "$(st 'select(.step == "test" and .before == null) | .carried | tojson' | tr '\n' ' ')" = 'null ["s.test"] ["s.test"] ["s.test"] ' ] \
     || fail "a failed run after a fix does not name s.test as carried, not run: $(st 'select(.step == "test" and .before == null) | .carried | tojson' | tr '\n' ' ')"
-  [ -z "$(jq -Rn -f "$SRC/jq/check.jq" < "$ST/cards.jsonl")" ] || fail "the record check refuses a line"
+  [ -z "$(checkrecs < "$ST/cards.jsonl")" ] || fail "the record check refuses a line"
 }
 # Card 7 and its test command (budgetfix, budgetfixfail): s.test, which the build writes, passes and is timed unless
 # the run's list keeps it as passed; f.test fails, and is timed, until the build touches $STUB/fixed. Both are test

@@ -201,12 +201,15 @@ t_switchmoved() {
 # loads ($B), past the 20 newest here, after cardload() got their paths and before codediff() read them, so the card
 # ended before its first step. Here the sweep runs, in its own process, just after cardload() gets $B's copy: c-5 must
 # load on $B, and the next sweep, with no card reading, remove both copies.
+# Bug it catches too: cardload() took no shared lock (codeuse()), and the case still passed, as the sweep kept the
+# cache whole for c-5's fresh .code.pid (a card that may load with no lock). Here that .code.pid is made old before the
+# sweep, so only the lock keeps the copies.
 t_cardsweep() {
   local out c i
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
   out=$(serveeng "$D/conveyor" 'RAN=$A; eval "$(declare -f codecache | sed "1s/^codecache /realcache /")"
-    codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || ( codesweep ); }
+    codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || { touch -h -t 202001010000 "$CARDS/c-5.code.pid" && ( codesweep ); }; }
     ( cardload "$B" c-5 && echo "on $RAN" ); codesweep; ls "$ST/codecache" | grep -vc "^new" | sed "s/^/after /"' 2>&1)
   grep -qxF "on $B" <<<"$out" || fail "c-5 did not load on $B when a loop start swept the cache during its load: $out"
   grep -qxF "after 0" <<<"$out" || fail "the sweep after c-5's load did not remove the copies of $A and $B, past the 20 newest: $out"
@@ -217,20 +220,30 @@ t_cardsweep() {
 # (codesweep()) removed that copy, past the 20 newest here, and the card ended before its first step. Here c-6 is
 # such a card, live, with a new .code.pid and $A's path got as the old code got it: the sweep must keep $A's copy, and
 # the next sweep, once the .code.pid is past its load time, remove it while the card still runs.
+# Bug it catches too: a sweep that ran before such a card wrote its .code.pid (c-7, picked now, no worktree line yet)
+# missed it and removed the copy its old cardload() then got. Odd data: a pick of 700 s ago with no worktree line (c-8,
+# a card that died starting) holds the cache no longer, nor c-7 once its worktree line is written.
 t_oldcardsweep() {
   local out c i
   setup "[$(issue 6 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
-  out=$(serveeng "$D/conveyor" 'RAN=$A; me=$BASHPID; ln -s "$me"$'"'\t'"'"$(p_started "$me")" "$CARDS/c-6.code.pid" && mkdir "$CARDS/c-6.code" && a=$(codecache "$A") || exit 9
+  ocsline() { jq -cn --arg c "$1" --arg s "$2" --argjson a "$3" '{card: $c, issue: 7, step: $s, time: (now - $a | todate), tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}'; } # <card> <step> <seconds ago>
+  ocsline c-8 picked 700 > "$ST/cards.jsonl" || fail "the card records were not written"
+  # c-7's picked line, then its worktree line, by the engine's own writers, as pick() (lib/pick.sh) and the card write them.
+  out=$(serveeng "$D/conveyor" 'RAN=$A; l=$(line c-7 7 picked ok) && pickedput "$l" 7 c-7 || exit 9
+    a=$(codecache "$A") || exit 9; codesweep; [ -f "$a/lib/card.sh" ] && echo "starting kept"
+    append "$(line c-7 7 worktree ok)" || exit 9
+    me=$BASHPID; ln -s "$me"$'"'\t'"'"$(p_started "$me")" "$CARDS/c-6.code.pid" && mkdir "$CARDS/c-6.code" || exit 9
     codesweep; [ -f "$a/lib/card.sh" ] && echo "loading kept"
     touch -h -t 202001010000 "$CARDS/c-6.code.pid" || exit 9; codesweep; [ -e "$a" ] || echo "loaded swept"; [ -d "$CARDS/c-6.code" ] && echo "copy kept"' 2>&1)
+  grep -qxF "starting kept" <<<"$out" || fail "a loop start removed $A's shared copy while c-7, picked now with no worktree line or .code.pid, could still load it with no lock: $out"
   grep -qxF "loading kept" <<<"$out" || fail "a loop start removed $A's shared copy while c-6, live with a new .code.pid, loaded it with no lock: $out"
   grep -qxF "loaded swept" <<<"$out" && grep -qxF "copy kept" <<<"$out" || fail "the sweep once c-6's .code.pid was old did not remove $A's copy alone, or removed c-6's own copy: $out"
 }
 
 # Bug it catches: a loop from a checkout on $B, the checkout's HEAD, started its card with no copy of $B (turnpick(),
 # lib/run.sh: CARDNEW was set only for a commit past RAN), so CODE stayed on the checkout. Another card's landing then
-# moves pylib/state.py and jq/check.jq: stdb() looked for state.py in the checkout and the build line was not written.
+# moves pylib/state.py and pylib/schema.py: stdb() looked for state.py in the checkout and the build line was not written.
 # The loop is a `run` (no FOLLOW), which a fix for `serve` alone missed. The landing writes the checkout's files and
 # index (git mv, as claim.sh's git apply --index) just after cardon() names $B, before the card loads, and commits D
 # during its build step: a check of the checkout's files at the pick then found them changed and gave no copy. Here
@@ -243,7 +256,7 @@ t_cardcurrent() {
   # loop: run() itself must set the copy up before its first pick (a caller that sets RANCOPY for it hides a run() that does not)
   out=$(serveeng "$D/conveyor" 'RAN=$B FOLLOW="" issue=5 vrule=""; unset RANCOPY; nojobs
     eval "$(declare -f cardon | sed "1s/^cardon /realcardon /")"
-    cardon() { realcardon; git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/jq/check.jq conveyor/jq/moved.jq; }
+    cardon() { realcardon; git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/pylib/schema.py conveyor/pylib/movedschema.py; }
     card() { began "$1" "$2" build || exit 9; echo "code $CODE"; git -C "$D" commit -qm D || exit 9
       record "$1" "$2" build ok && recs | jq -r "select(.issue == 5) | .step" | paste -sd, | sed "s/^/steps /"
       git -C "$D" reset -q --hard "$B"; } # the checkout back on $B, the code of the loop, so that run() reads its records and ends
@@ -252,7 +265,7 @@ t_cardcurrent() {
     echo "own [$(OWN=$B copyon)]"; echo "noran [$(RAN="" copyon)]"; echo "clean [$(copyon)]"' 2>&1)
   grep -qxF "run: 0" <<<"$out" || fail "the run loop did not end well after #5's card: $out"
   grep -qE "^code $T/$CASE/cards/[^/]+\.code/$B/conveyor$" <<<"$out" && grep -qxF "steps picked,start,build" <<<"$out" \
-    || fail "#5's card, started by a run loop on $B with the checkout at $B, did not record its build step from its own copy once a landing moved state.py and check.jq: $out"
+    || fail "#5's card, started by a run loop on $B with the checkout at $B, did not record its build step from its own copy once a landing moved state.py and schema.py: $out"
   [ "$(grep -E '^(dirty|own|noran|clean) ' <<<"$out" | paste -sd' ')" = "dirty [] own [] noran [] clean [1]" ] \
     || fail "copyon() asked for a copy for a checkout whose engine files differ from RAN, an install or no RAN, or not for a clean checkout: $out"
 }

@@ -92,43 +92,145 @@ t_pickplanpicked() {
 # the cards with no GitHub issue (as `testcard` of another process adds one).
 ppnew() { echo 'jq -c ".cards += [{title: \"card '"$1"'\", body: \"Depends on: other/repo#'"$2"'\", time: \"2026-11-01T00:00:09Z\", id: \"'"$1"'\", card: null, label: \"Card\"}]" "'"$ST"'/testactions/cards.json" > "'"$ST"'/testactions/cards.new" && mv "'"$ST"'/testactions/cards.new" "'"$ST"'/testactions/cards.json"'; }
 
-# Bug it catches: the commit asked GitHub under the records' lock what the plan had not asked, or chose on without
-# the answer. Here the other process adds cG, which depends on other/repo#6, during the plan's read of #5: the commit
-# lacks #6's state, so it picks nothing and the pick plans once more (#5 and #6 read), then takes #7. Three reads in
-# all, none of them while the records' lock was held (each read that finds it held is noted in ghheld).
-t_pickplanreplan() {
+# Bug it catches: the commit read the cards with no GitHub issue again under the records' lock, and asked GitHub there
+# what the plan had not asked (or planned again for it). Here the other process adds cG, which depends on other/repo#6,
+# during the plan's read of #5: the commit takes the plan's candidates, not cG, so it takes #7 on that one plan. One
+# read in all, made while the records' lock was free (each read that finds it held is noted in ghheld).
+t_pickplannewcard() {
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
   ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _' '' '' 'flock -n "'"$ST"'/cards.jsonl" true || echo "$*" >> "$STUB/ghheld"'
   ppturn "$(ppnew cG 6)"
   local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
-  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] && [ "$(cat "$STUB/ghreads")" = 3 ] && [ ! -e "$STUB/ghheld" ] \
-    || fail "with cG added during the plan, the commit did not leave its read of other/repo#6 to a second plan and then take #7: started $(cat "$T/$CASE/started" 2>&1), GitHub read $(cat "$STUB/ghreads") times, under the lock: $(cat "$STUB/ghheld" 2>&1): $out"
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] && [ "$(cat "$STUB/ghreads")" = 1 ] && [ ! -e "$STUB/ghheld" ] \
+    || fail "with cG added during the plan, the commit did not take #7 from the plan's candidates with no other GitHub read: started $(cat "$T/$CASE/started" 2>&1), GitHub read $(cat "$STUB/ghreads") times, under the lock: $(cat "$STUB/ghheld" 2>&1): $out"
 }
 
-# Bug it catches: a pick whose plans never hold what its commit asks would plan on with no end. Here a new card that
-# depends on another issue of other/repo is added during each plan (cG by the other process, cH by the second plan's
-# first read): both commits lack a read, and the turn ends with nothing picked, #7 included.
+# ppstale <issue>...: a jq call that appends a picked line of each <issue> to the card records, as another process's
+# pick does; run by the gh stub, a process of its own, during a plan's read.
+ppstale() { local n s=''; for n in "$@"; do s+='{card: "c20260101T000000-x-'"$n"'", issue: '"$n"', time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", step: "picked", reason: "", title: "title '"$n"'"}, '; done
+  echo "jq -cn '${s%, }' >> \"$ST/cards.jsonl\""; }
+
+# Bug it catches: a pick whose plans go stale during each plan would plan on with no end. Here the first 3 planned
+# issues are picked by another process during each plan's read (#7, #8 and #9 during the first, #10, #11 and #12
+# during the second): both commits fail 3 candidates, and the turn ends with nothing picked, #13 included.
 t_pickplantwice() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03), $(issue 10 2026-01-04), $(issue 11 2026-01-05), $(issue 12 2026-01-06), $(issue 13 2026-01-07)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _' '' '' 'if [ "$n" = 1 ]; then '"$(ppstale 7 8 9)"'; else '"$(ppstale 10 11 12)"'; fi'
+  ppturn :
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 13)" = 0 ] && grep -q "found its plan stale twice" <<<"$out" && [ "$(cat "$STUB/ghreads")" = 2 ] \
+    || fail "with 3 planned issues picked during each plan, the pick did not end the turn after its second commit with nothing picked: started $(cat "$T/$CASE/started" 2>&1), GitHub read $(cat "$STUB/ghreads") times: $out"
+}
+
+# Bug it catches: the commit went past any number of candidates picked, held or shut since the plan, and took the
+# next one with no new plan. Here, during the plan's GitHub read, cA (the first candidate, a card with no GitHub issue)
+# is shut, #7 is picked by another process and #8 is held: the commit fails those 3 and the pick plans again (a second
+# read of other/repo#5), which takes #9. Without the rule the commit takes #9 on the first plan (one read).
+t_pickplanthree() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' 'cA 2026-11-01T00:00:01Z' | ppcards
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn '. "$SRC/lib/testcardact.sh" && testcardact shut cA > /dev/null 2>&1; echo "shut: $?"
+    lockedfor "another pick" append "$(line "c20260101T000000-$CTAG-7" 7 picked ok "{\"title\":\"title 7\"}")"; locked control hold 8 > /dev/null; echo "hold: $?"'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^shut: 0$' <<<"$out" && grep -q '^hold: 0$' <<<"$out" || fail "the shut of cA or the hold of #8 during the plan failed: $out"
+  [ "$(cat "$STUB/ghreads")" = 2 ] && grep -q "3 of the pick's planned candidates" <<<"$out" \
+    || fail "with cA shut, #7 picked and #8 held during the plan, the pick did not plan again: GitHub read $(cat "$STUB/ghreads") times: $out"
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 9 ] && [ "$(ppcount 7)" = 1 ] && [ "$(ppcount 8)" = 0 ] \
+    || fail "the new plan did not take #9 alone: started $(cat "$T/$CASE/started" 2>&1), picked lines of #7 $(ppcount 7), of #8 $(ppcount 8): $out"
+}
+
+# In the turn's shell: each call of upnext(), testpick(), tcparents() and farstates() adds "<name> <pass> <lock>" to
+# calls: its pass (PICKPASS, none outside the pick's passes) and whether the card records' lock was held then.
+PPWATCH='for f in upnext testpick tcparents farstates; do eval "$(declare -f "$f" | sed "1s/^$f /ppw_$f /")"
+    eval "$f() { local ppwl=free; flock -n \"\$STATE\" true || ppwl=held; echo \"$f \${PICKPASS:-none} \$ppwl\" >> \"\$T/\$CASE/calls\"; ppw_$f \"\$@\"; }"; done'
+
+# Bug it catches: the commit built the ordered candidate list again under the records' lock: with a Tests page card
+# that depends on an issue of another repository, upnext(), testpick(), tcparents() and farstates() ran again while
+# the lock was held, and every other writer waited for them. Here the plan calls them (the watch works), and the
+# commit, which takes #7, calls none of them, and none runs while the lock is held.
+t_pickplancommit() {
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
-  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _' '' '' '[ "$n" != 2 ] || '"$(ppnew cH 8)"
-  ppturn "$(ppnew cG 6)"
-  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
-  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] && grep -q "its plan had not made, twice" <<<"$out" && [ "$(cat "$STUB/ghreads")" = 3 ] \
-    || fail "with a new card added during each plan, the pick did not end the turn after its second commit with nothing picked: started $(cat "$T/$CASE/started" 2>&1), GitHub read $(cat "$STUB/ghreads") times: $out"
+  ppgh :
+  ppturn : "$PPWATCH"
+  local out calls; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1); calls=$(cat "$T/$CASE/calls" 2>&1)
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] || fail "the pick turn did not start #7: $out"
+  grep -q '^upnext plan free$' <<<"$calls" && grep -q '^testpick plan free$' <<<"$calls" && grep -q '^farstates plan free$' <<<"$calls" \
+    || fail "the plan's calls of upnext(), testpick() and farstates() were not seen, so the watch proves nothing: $calls"
+  ! grep -qE ' commit | held$' <<<"$calls" || fail "the pick's commit built the candidate list again, or a read of it ran under the records' lock: $calls"
+}
+
+# Bug it catches: each pick of a loop turn after the third on the turn's shared plan (PICKTURN) counted the
+# candidates the turn's own earlier commits took as failed, and planned again. Here 4 picks on one turn's plan take
+# #7, #8, #9 and #10, and the queue is read in a plan once (each plan's upnext() call adds a line to plans).
+t_pickplantook() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03), $(issue 10 2026-01-04)]"
+  fx_in 'eval "$(declare -f upnext | sed "1s/^upnext /ppupnext /")"; upnext() { [ "${PICKPASS:-}" != plan ] || echo plan >> "$T/$CASE/plans"; ppupnext "$@"; }
+    PICKTURN=$(mktemp -d); i=$(cat "$STUB/issues.json"); for p in 1 2 3 4; do pick "" "" "$i" | cut -d " " -f 2; done; rm -rf "$PICKTURN"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -x '[0-9][0-9]*' <<<"$out" | tr '\n' ' ')" = '7 8 9 10 ' ] || fail "4 picks on one turn's plan did not take #7, #8, #9 and #10: $out"
+  [ "$(wc -l < "$T/$CASE/plans")" = 1 ] || fail "the picks of one turn planned $(wc -l < "$T/$CASE/plans") times, not once, for the candidates the turn took itself: $out"
+}
+
+# Bug it catches: a pick on the turn's shared plan started an issue that the same-file check (overlap()) made wait
+# after the plan: the plan is kept by issue numbers alone, and listed #8 ready. Here the turn takes #7, then #8's body
+# gets `Depends on: #7`, as overlap() writes it: the next pick on the same plan passes #8 over and takes #9.
+t_pickplanbody() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
+  fx_in 'PICKTURN=$(mktemp -d); i=$(cat "$STUB/issues.json"); pick "" "" "$i" | cut -d " " -f 2
+    i=$(jq -c "map(if .number == 8 then .body = ((.body // \"\") + \"\nDepends on: #7\") else . end)" <<<"$i"); pick "" "" "$i" | cut -d " " -f 2; rm -rf "$PICKTURN"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -x '[0-9][0-9]*' <<<"$out" | tr '\n' ' ')" = '7 9 ' ] || fail "with #8 made to wait on #7 after the turn's plan, the next pick did not pass #8 over and take #9: $out"
+}
+
+# Bug it catches: the commit's check gave a card's entry to jq as an argument, so an entry over 128 KiB (Linux's limit
+# for one argument) failed as an entry changed since the plan, and the ready card was never picked. Here the plan's
+# entry and the record's are the same 140,000-character card: the check passes it (index 0).
+t_pickplanbig() {
+  setup '[]'
+  fx_in 'GHPLAN=$T/$CASE/plan; mkdir -p "$GHPLAN/reads"; c=$(ctl); printf "%s\n" "$c" > "$GHPLAN/reads/pick.ctl"; echo "{}" > "$GHPLAN/reads/pick.lines"
+    r=$(jq -cn "[{id: \"cB\", title: \"big\", body: (\"x\" * 140000), card: null, label: \"Card\"}]"); plancard "$r" 0 "$r" "$c"; echo "status: $?"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -v '^conveyor:' <<<"$out")" = $'0\nstatus: 0' ] || fail "the commit's check did not pass an unchanged card entry over 128 KiB: ${out:0:600}"
+}
+
+# Bug it catches: a commit that went another way than its plan (the plan kept no reading of the cards with no GitHub
+# issue) read them itself under the records' lock. Here the commit asks for that reading: it gets none, and the
+# pick's commit is marked as lacking a read (ghmissed()), so the pick plans again.
+t_pickplanunkept() {
+  setup '[]'
+  fx_in 'GHPLAN=$T/$CASE/plan; mkdir -p "$GHPLAN/reads"; PICKPASS=commit GHPLANMODE=replay planget tc; echo "status: $?"; GHPLANMODE=replay ghmissed && echo missed'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -q '^status: 1$' <<<"$out" && grep -q '^missed$' <<<"$out" && grep -q 'did not keep its reading tc' <<<"$out" \
+    || fail "the commit's read of a reading the plan did not keep did not fail and mark the pick to plan again: $out"
 }
 
 # Bug it catches: the commit took the project's cap as the turn read it, so a `control cap` during the plan's GitHub
-# read did not hold the pick. Here the cap goes from the seed's to 1 during the read: #7 is not picked.
+# read did not hold the pick. Here the cap goes from 2 to 1 during the read, with one card on the belt: #7 is not picked.
 t_pickplancap() {
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  loop control cap 2 > /dev/null || fail "control cap 2 was refused"
   ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
-  ppturn 'locked control cap 1 > /dev/null; echo "cap: $?"'
+  ppturn 'locked control cap 1 > /dev/null; echo "cap: $?"' 'cap=2 building=1'
   local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
   grep -q '^cap: 0$' <<<"$out" || fail "control cap 1 during the plan failed: $out"
-  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] || fail "the cap, lowered during the plan, did not hold the pick of #7: started $(cat "$T/$CASE/started" 2>&1): $out"
+  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] || fail "the cap, lowered during the plan to the one card on the belt, did not hold the pick of #7: started $(cat "$T/$CASE/started" 2>&1): $out"
+}
+# Bug it catches: the commit waited whenever the cap read under the lock was lower than the turn's, though a slot was
+# still free. Here the cap goes from 2 to 1 during the read, with no card on the belt: #7 is picked on this turn.
+t_pickplancapfree() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  loop control cap 2 > /dev/null || fail "control cap 2 was refused"
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn 'locked control cap 1 > /dev/null; echo "cap: $?"' 'cap=2'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^cap: 0$' <<<"$out" || fail "control cap 1 during the plan failed: $out"
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] && [ "$(ppcount 7)" = 1 ] || fail "the cap, lowered during the plan to 1 with no card on the belt, held the pick of #7: started $(cat "$T/$CASE/started" 2>&1): $out"
 }
 
 # Bug it catches: the commit priced the day from the turn's reading (DAYSPENT, run.sh turnpick()), so priced work a

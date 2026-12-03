@@ -346,8 +346,8 @@ gonewthung() {
   local g gs=$T/$CASE/gitstub c=c20260101T000000-t-7 wt
   setup "[$(issue 7 2026-01-01)]"; wt=$T/$CASE/cards/$c
   g=$(command -v git) && mkdir -p "$gs" || fail "no git to wrap"
-  # Every git call is the real git but the named subcommand, which never ends.
-  printf '#!/usr/bin/env bash\nfor a; do [ "$a" != %q ] || exec sleep 600; done\nexec %q "$@"\n' "$1" "$g" > "$gs/git" && chmod +x "$gs/git" # sleep: a git subcommand that hangs
+  # Every git call is the real git but the named subcommand, which never ends; each call's words go to calls, a line each.
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nfor a; do [ "$a" != %q ] || exec sleep 600; done\nexec %q "$@"\n' "$gs/calls" "$1" "$g" > "$gs/git" && chmod +x "$gs/git" # sleep: a git subcommand that hangs
   git -C "$R" worktree add -q --detach "$wt" && echo two >> "$wt/a.txt" && git -C "$wt" add -A \
     && git -C "$wt" diff --cached --binary --no-renames > "$wt.bpatch" && git -C "$wt" rev-parse HEAD > "$wt.lent" \
     && git -C "$wt" reset -q --hard && echo eight > "$wt/m.txt" && git -C "$wt" add -A || fail "no mid-batch worktree for #7"
@@ -360,6 +360,13 @@ gonewthung() {
   # A hung reset runs no apply: the batch's m.txt stays and a.txt has not its change back.
   [ "$1" != reset ] || { [ -e "$wt/m.txt" ] && ! grep -qx two "$wt/a.txt"; } \
     || fail "gonewt $c $wt test, git reset hung: a git command ran after it: $(git -C "$wt" status --short)"
+  # Bug: a git command that leaves the files as they were (write-tree) ran after the stopped one and was not seen above.
+  [[ $(tail -n 1 "$gs/calls" 2>/dev/null) == "-C $wt $1 "* ]] \
+    || fail "gonewt $c $wt test, git $1 hung: the last git call was not the hung $1, so a git command ran after it: $(cat "$gs/calls" 2>&1)"
+  # Bug: gonewt() ran the hung reset or apply again after its timeout; the retry timed out too, so it still returned 3
+  # and the last call still named $1, and the checks above passed.
+  [ "$(grep -c "^-C $wt $1 " "$gs/calls" 2>/dev/null)" = 1 ] \
+    || fail "gonewt $c $wt test, git $1 hung: it ran git $1 again after the timeout, not once: $(cat "$gs/calls" 2>&1)"
 }
 t_gonewtreset() { gonewthung reset; }
 t_gonewtapply() { gonewthung apply; }

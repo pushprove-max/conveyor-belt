@@ -105,6 +105,18 @@ test('Suite speed: Plan sends the target, and a running plan shows its bar, text
   await settle();
 });
 
+// Bug it guards: a plan queued behind another action said only "Queued.", not how many actions wait before it, as
+// the Tests page's other actions say (actNow(), parts/tests-mutation.js).
+test('Suite speed: a queued plan says how many actions wait before it', () => {
+  const w = boot({ tab: 'tests' });
+  const first = rec({ id: 'bbbbbbbbbbb1', state: 'queued', asked: '2026-11-21T00:00:00Z' });
+  const mine = rec({ action: 'suite-plan', file: null, state: 'queued', asked: '2026-11-21T00:01:00Z', text: '' });
+  deliver(w, withSuite({ acts: [first, mine] }, { plan: null }));
+  const live = box(w).querySelector('.tests-speed-live');
+  assert.equal(live.querySelector('progress').getAttribute('aria-label'), 'Waiting: Suite speed plan');
+  assert.equal(live.querySelector('.tests-box-head .board-from').textContent, 'Queued, 1 ahead');
+});
+
 // Bugs it guards: a box ticked or a text typed in the drawer changed a setting or filed a card; Apply sent a setting
 // not checked, or File a card not selected (card 4, unticked), one filed before, or the plan's text in place of the
 // one edited; the cards were not in their waves, or did not say what each saves; once the filed cards landed, the

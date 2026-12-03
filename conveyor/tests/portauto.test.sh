@@ -43,6 +43,15 @@ t_autoport() {
   [ "$(cat "$R/b.txt")" = b ] && [ "$(git -C "$R" log -1 --format=%P | wc -w)" = 1 ] && [ "$(git -C "$R" log -2 --format=%s | tail -n 1)" = "main adds b.txt" ] \
     || fail "#8 did not land alone on the main that moved: $(git -C "$R" log --oneline | head -3)"
   st 'select(.issue == 8 and .step == "rebase") | .reason' | grep -q '^rebase onto main conflicts: ' || fail "the port's step does not name the conflict"
+  # Bug: the port's one review, which reads only the port's difference from the kept patch, was recorded as scope whole
+  # (recok below holds its line to the record check too).
+  # Bug: it was recorded as scope port, a value the previous install's check refuses as bad, so a `conveyor.sh check`
+  # of that install set the review aside. Its mark is a name of its own: the previous check (this one without the
+  # name portDiff) reports the line unknown, which it leaves for a newer reader.
+  r=$(st 'select(.issue == 8 and .step == "review") | tojson' | tail -n 1)
+  [ "$(jq -c '[.portDiff, has("scope")]' <<<"$r")" = '[true,false]' ] \
+    && [ "$(PYTHONPATH="$SRC" python3 -S -c 'import sys; from pylib import schema; del schema.FIELDS["portDiff"]; print(*schema.check([sys.argv[1]])[0][2:])' "$r")" = unknown ] \
+    || fail "the port's review line is not marked portDiff with no scope, or the previous check does not leave it for a newer reader: $r"
   # Bug (#1385): nothing marked the port, so a retry counted the reviews before it as its rounds (t_resumeport3).
   [ "$(st 'select(.issue == 8 and .step == "rebase") | .port')" = true ] && recok "$ST/cards.jsonl" "an automatic port" \
     || fail "the port's rebase line does not mark it as the port: $(st 'select(.issue == 8 and .step == "rebase")')"

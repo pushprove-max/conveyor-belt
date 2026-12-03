@@ -223,7 +223,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 # the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md (Codex reads it by
 # itself), opened once and read from that open file, whose path must resolve in the worktree and which must itself be a regular file of the worktree (its device and inode, read from the open file itself with `stat -` as macOS's /dev/fd/N gives another device, found there by a walk that follows no link: a compare by path follows links again and can be raced). Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
 noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
-  local p a='' fd='' k
+  local p a='' fd='' k d
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
   p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   [ ! -e "$1.port" ] || { cp "$1.port" "$1.rv/port.diff" && p+=" The difference the review of a port reads (the file $1.port) is the file $1.rv/port.diff: read it there."; } \
@@ -231,7 +231,7 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).
   [[ $2 != *"$1.rounds/"* ]] || { cp -R "$1.rounds" "$1.rv/rounds" && p+=" The files of the folder $1.rounds this review names are in the folder $1.rv/rounds: read them there."; } \
     || { echo "the fix rounds could not be written for the review"; return 1; }; case ${5:-} in '' | noagents) ;; *) echo "noshell: unknown flag $5 (it takes noagents)"; return 1 ;; esac
-  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && k=$(stat -c '%d %i' - <&"$fd") && [ "${k% *}" = "$(stat -c %d "$1/")" ] && [ -n "$(find "$1/" -xdev -inum "${k#* }" -type f -print -quit 2>/dev/null)" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
+  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && k=$(p_devino - <&"$fd") && d=$(p_devino "$1/") && [ "${k% *}" = "${d% *}" ] && [ -n "$(find "$1/" -xdev -inum "${k#* }" -type f -print -quit 2>/dev/null)" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
 # One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
@@ -393,8 +393,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # <worktree>.effects ({finding, effect, reason} a line, with a self-heals ruling's heal, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
 # card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and it blocks a card at its last review as any harm finding
-# does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
-HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
+# does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
+HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)' HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
   nobody is told of; private text is published; a security hole.

@@ -269,15 +269,21 @@ t_shimnofsmonitor() {
   chmod +x "$mon" && git -C "$R" config core.fsmonitor "$mon" || fail "the hung monitor"
   SHIM_MONPIDS=$mon.pids; trap 'kill $(cat "$SHIM_MONPIDS" 2>/dev/null) 2>/dev/null' EXIT
   cmd="cp $d/a $d/b" in=$(jq -cn --arg c "$cmd" '{session_id: "s1", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c}}')
-  local -a unset=() kept=(); for v in $(compgen -e | grep '^GIT_CONFIG_'); do unset+=(-u "$v"); done
+  # The global git config a test run gives (GIT_CONFIG_GLOBAL, lib/testgit.sh), here the case's own: it sends git's
+  # trace2 events to $tr. Only the GIT_CONFIG_* pairs are taken off the guard's run. Bug it catches: the case took
+  # GIT_CONFIG_GLOBAL off too, so the guard's git read the host's ~/.gitconfig and wrote no trace.
+  local -x GIT_CONFIG_GLOBAL=$T/$CASE/gitconfig; local tr=$T/$CASE/trace2
+  git config -f "$GIT_CONFIG_GLOBAL" trace2.eventTarget "$tr" || fail "the case's global git config"
+  local -a unset=() kept=(); for v in $(compgen -e | grep -E '^GIT_CONFIG_(COUNT|KEY_[0-9]+|VALUE_[0-9]+|PARAMETERS)$'); do unset+=(-u "$v"); done
   for i in 0 1; do
     ((i == 0)) || kept=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor "GIT_CONFIG_VALUE_0=$mon")
-    : > "$mon.pids"
+    : > "$mon.pids"; rm -f "$tr"
     out=$(cd "$R" && exec env "${unset[@]}" -u CONVEYOR_MAIN -u CONVEYOR_PIN -u CONVEYOR_LANE CLAUDE_PROJECT_DIR="$R" CONVEYOR_HOOK=1 \
       CONVEYOR_TEST_SHM="$T/$CASE/shm" CONVEYOR_HOOK_FIRE_LOG="$T/$CASE/fire.jsonl" "${kept[@]}" \
       timeout "$(loadlimit 30)" bash "$SRC/../shim.sh" .claude/hooks/bash-guardrails.sh 2>&1 <<<"$in"); rc=$?
     [ ! -s "$mon.pids" ] || fail "the guard's git asked the monitor (pairs given: ${kept[*]:-none}), input $in: rc $rc, $out"
     [ "$rc" = 2 ] && [[ $out == *"BLOCKED: an in-place write to $d/b"* ]] \
       || fail "the guard did not refuse in its limit (pairs given: ${kept[*]:-none}), input $in: rc $rc (124: timed out), $out"
+    [ -s "$tr" ] || fail "the guard's git did not read the global config GIT_CONFIG_GLOBAL=$GIT_CONFIG_GLOBAL (pairs given: ${kept[*]:-none}), input $in: no trace at $tr"
   done
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# watch-conveyor.sh [--once | --status [<project>]] -- the Foreman's Conveyor watcher, run by waiter.sh. Once a minute it asks the
+# watch-conveyor.sh [--once | --status [<project>]] -- the Foreman's Conveyor watcher, run by waiter.sh. Once a minute (every 10 minutes while the Board is idle: waitpoll()) it asks the
 # Foreman's own record, or each record of its group (lib.sh mine), never another project's, for `conveyor.sh
 # snapshot` (lib.sh ask), or, when that read fails or is slow, `conveyor.sh health` for the blocked, waiting and
 # before entries (record()), and, on any NEW problem, puts one wake in pending and
@@ -71,11 +71,11 @@
 # --status prints the records' state for the Foreman to read, and reports nothing as seen (STATUS, below).
 # For tests: CONVEYOR_FOREMAN_ASK (lib.sh), CONVEYOR_FOREMAN_NOW (the clock, epoch seconds), --once (one poll: exit 0 with a wake put, 1 with nothing new).
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pushblock.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pushblock.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pollwait.sh" || exit 1
 SEEN=$FD/conveyor-reported.txt HELDF=$FD/conveyor-held.txt
 # The poll log, and this poll's outcome a record a line (record(), for the poll log): see the main loop, below.
 PLOG=$FD/conveyor-polls.log POLLF=$FD/conveyor-poll.now PLOG_MAX=1000
-POLL=60 DOWN_S=120 SLOW_S=150 PUSH_S=600
+POLL=60 DOWN_S=120 SLOW_S=150 PUSH_S=600 GAP=$POLL # GAP: the last wait between two polls (waitpoll(), pollwait.sh)
 # The kinds of the Board's Needs you, the list the Board reads too: one that does not read stops the watcher here,
 # never as a record read as unreachable.
 KINDS=$FHERE/../../.claude/scripts/dashboard_needs.json
@@ -332,7 +332,7 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
   def heldwhy($h): ($h.reasons | arrays | any(.[]; objects | .kind == "card" and .step == "closed")) as $closed | ((($h.sliceCards // []) | length > 0) and $closed) as $cards | ($cards or ((($h.umbrella // []) | length > 0) and $closed)) as $split
     | if .kind == "you" then (if $split then empty elif (.changed | type) == "string" then "changed by @\(.changed) after your yes: read it again, then control release" else "your hold: control release" end)
     elif .kind == "label" then "label \(.label): remove the label"
-    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of #\($h.issue)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner; on yes, add a \"Benefit approved:\" line to the issue"
+    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of #\($h.issue)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner; on yes, comment a \"Benefit approved: <reason>\" line on the issue"
     elif .kind == "waits" then "waits for \(.waitsFor | arrays | map(num) | join(" "))"
     elif .kind == "approve" then "waits for your yes"
     elif .kind == "card" and .step == "closed" and $split then (if $cards then ($h.sliceCards | map(select(.state | IN("landed", "ended") | not) | .card + (if .state == "shut" then " (shut)" else "" end)) | "held as the umbrella of a split: \(if . == [] then "each slice landed\(if any($h.sliceCards[]; .state == "ended") then " or was shut" else "" end); the loop closes it at its next turn" else "waits for \(join(" "))" end)") else "split: waits for its parts \($h.umbrella | map(num) | join(" "))" end)
@@ -418,8 +418,8 @@ if [ "${1:-}" = --status ]; then
       age=$(jq -r --argjson now "$now" "$SUITE"'[.health.time | strings | fromdate?][0] | if . == null then "at an unknown time"
         elif $now - . < 60 then "under a minute ago" else "\($now - . | took) ago" end' <<<"$rec" 2>/dev/null) && [ -n "$age" ] || age='at an unknown time'
       echo "$repo: the last snapshot, made $age (a new one failed: $why):"
-    else keepsnap "$repo" "$rec"; fi
-    rec=$(recheck "$repo" "$main" "$rec")
+    else keepsnap "$repo" "$rec"; awk -v r="$repo" 'NF { print r ": " $0 }' "$errf"; fi # and its notes: one said once (a set-aside record that stays: qsay(), lib/views.sh) dropped here is said by no later read
+    : > "$errf"; rec=$(recheck "$repo" "$main" "$rec" "$errf"); heard "$errf" | awk -v r="$repo" '{ print r ": " $0 }' # the notes its health read said (lib.sh)
     # The engine the snapshot names stopped (health engineStopped), read again now as ps shows it on the machine the
     # snapshot came from (#1107): a snapshot made before a SIGCONT, minutes old, still names it stopped. One that runs
     # or has ended is no longer a stopped engine, and a card it held is no longer held by it (one whose own process is
@@ -456,7 +456,7 @@ while IFS=$'\t' read -r r _; do touch "$FD/await-$r.txt" "$FD/await-done-$r.txt"
 record() { # <repo> <main> <now> <await>
   local repo=$1 main=$2 now=$3 await=$4 rec cur first last err held keep
   local down=$FD/conveyor-down-$repo.txt idle=$FD/conveyor-idle-$repo.txt ghreach=$FD/conveyor-ghreach-$repo.txt ghout=$FD/conveyor-ghout-$repo.txt stuckf=$FD/conveyor-stuck-$repo.txt errf=$FD/conveyor-watch-$repo.err
-  local histf=$FD/conveyor-history-$repo.json reading=$FD/conveyor-reading-$repo.txt owed
+  local histf=$FD/conveyor-history-$repo.json reading=$FD/conveyor-reading-$repo.txt owed notesf=$FD/conveyor-setaside-$repo.txt
   owed=$(owed_lines "$FD/state.md" "$repo" "$RECS") # this project's issues of owed-check lines (owed.sh)
   # The history is asked for only when an awaited issue, or an issue of an owed-check line, is not pushed by the snapshot
   # alone, or an awaited issue is pushed with no commit in it (below); one that does not read is left out (null), and the
@@ -464,9 +464,9 @@ record() { # <repo> <main> <now> <await>
   # (#544). kept: this record's held landings kept in conveyor-held.txt (holdlandings()), for PROBLEMS to make again those
   # the read no longer lists; none when the history was asked for and did not read, as a landing it would list then stays held.
   readsnap() { # <ask limit, seconds>: rec, the history file and cur, the problems; nonzero when the record does not read (the ask's exit when it failed)
-    local kept='[]'
-    rec=$(ASK_LIMIT=$1 ask "$repo" "$main" snapshot 2>"$errf") || return
-    ! jq -e objects <<<"$rec" >/dev/null 2>&1 || { keepsnap "$repo" "$rec"; rec=$(recheck "$repo" "$main" "$rec"); }
+    local kept='[]'; ! setasidekeep "$notesf" "$repo" "$(heard "$errf")" || : > "$errf" # emptied only once its set-aside notes not woken yet are kept (lib.sh): each is said once
+    rec=$(ASK_LIMIT=$1 ask "$repo" "$main" snapshot 2>>"$errf") || return
+    ! jq -e objects <<<"$rec" >/dev/null 2>&1 || { keepsnap "$repo" "$rec"; rec=$(recheck "$repo" "$main" "$rec" "$errf"); } # the notes its health read said too
     # So is it when an awaited issue pushed has no commit in the snapshot's landings (today's only), pushedCards or
     # metrics.cards (their newest only): its wake names the commit the history holds.
     if jq -e --argjson await "$await" --argjson owed "$owed" "${PUSHED}"'pushed(null) as $p | [.landed, .pushedCards, .metrics.cards | arrays | .[] | objects | select((.sha | strings | . != "") and (.state | IN(null, "landed"))) | .issue] as $l
@@ -545,7 +545,7 @@ record() { # <repo> <main> <now> <await>
   local fails
   read -r first last fails 2>/dev/null < "$down" || first=
   local goes=1
-  [[ $first =~ ^[0-9]+$ ]] && [[ $last =~ ^[0-9]+$ ]] && [ $((now - last)) -le $((POLL * 3)) ] || { first=$now goes='' fails=0; }
+  [[ $first =~ ^[0-9]+$ ]] && [[ $last =~ ^[0-9]+$ ]] && [ $((now - last)) -le $((GAP * 3)) ] || { first=$now goes='' fails=0; }
   [[ $fails =~ ^[0-9]+$ ]] || fails=0
   # A failed read that would make the record unreachable is read once more with the longer wait SLOW_S first (#241):
   # under a high machine load a live engine's snapshot can take longer than the first wait. An engine that fails
@@ -605,7 +605,7 @@ record() { # <repo> <main> <now> <await>
     thirdpoll() { # <key> <its file>: the key left in cur only on the third poll in a row that lists it
       local n t r
       grep -q "^$1"$'\t' <<<"$cur" || { rm -f "$2"; return; }
-      read -r n t r 2>/dev/null < "$2" && [[ $n =~ ^[0-9]+$ ]] && [[ $t =~ ^[0-9]+$ ]] && [ $((now - t)) -le $((POLL * 3)) ] || n=0
+      read -r n t r 2>/dev/null < "$2" && [[ $n =~ ^[0-9]+$ ]] && [[ $t =~ ^[0-9]+$ ]] && [ $((now - t)) -le $((GAP * 3)) ] || n=0
       { [ -n "$hread" ] && [ "$n" != 0 ] && [ "$r" = "$hread" ]; } || n=$((n + 1))
       [ "$n" -lt 3 ] || return 0
       printf '%s %s %s\n' "$n" "$now" "$hread" > "$2"; cur=$(grep -v "^$1"$'\t' <<<"$cur")
@@ -642,7 +642,7 @@ record() { # <repo> <main> <now> <await>
     [ -f "$KINDS" ] || err="the Conveyor install ${FHERE%/conveyor/foreman} the Foreman's watcher runs from is gone; run /conveyor-belt:setup in $2 to install the project's engine again"
     [ -z "$tried" ] || cur+=$'\n'"unreachable"$'\t'"unreachable"$'\t\t'"no snapshot for $(((now - first) / 60)) minutes${err:+ ($err)}"
   fi
-  awk -F'\t' -v r="$repo" '$1 != "" { print r "\t" $0 }' <<<"$cur"
+  { printf '%s\n' "$cur"; setasiderows "$(cat -- "$notesf" 2>/dev/null)"$'\n'"$(heard "$errf")"; } | awk -F'\t' -v r="$repo" '$1 != "" { print r "\t" $0 }' # the reads' set-aside notes and those kept from a poll stopped before its wake (lib.sh) wake once
 }
 
 # The wake for the new problems (<repo> TAB <key> TAB <kind> TAB <issues> TAB <text> lines): the first line names
@@ -735,7 +735,7 @@ poll() { # 0 when a wake was put in pending; 2 when one was due but the session'
     local r f a l c
     while IFS=$'\t' read -r r _; do
       for f in "$FD/conveyor-down-$r.txt" "$FD/conveyor-ghreach-$r.txt" "$FD/conveyor-ghout-$r.txt"; do
-        read -r a l c 2>/dev/null < "$f" && [[ $l =~ ^[0-9]+$ ]] && [ $((now - l)) -le $((POLL * 3)) ] \
+        read -r a l c 2>/dev/null < "$f" && [[ $l =~ ^[0-9]+$ ]] && [ $((now - l)) -le $((GAP * 3)) ] \
           && echo "$a $((now + EPOCHSECONDS - p0)) $c" > "$f"
       done
     done <<<"$RECS"
@@ -796,5 +796,5 @@ while :; do
     [ "$(wc -l < "$PLOG")" -le "$PLOG_MAX" ] || { tail -n $((PLOG_MAX / 2)) "$PLOG" > "$PLOG.tmp" && mv "$PLOG.tmp" "$PLOG"; }; } 2>/dev/null
   [ "$rc" != 0 ] && [ "$rc" != 2 ] || exit 0
   [ "${1:-}" != --once ] || exit 1
-  sleep "$POLL"
+  waitpoll
 done

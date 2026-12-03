@@ -115,7 +115,8 @@ t_watchlive() {
   rm "$CD/c1.live"
   till "the end of a running step" last 'select(.type == "live") | .cards' '{}'
   come '.type == "beat"' "a beat line in a quiet stream"
-  [ "$(jq -r .type "$W" | sort -u | tr '\n' ' ')" = "beat live retried snapshot " ] || fail "a line of another kind: $(jq -r .type "$W" | sort -u)"
+  # A same line (a refresh that read no change) comes only if this run is slow enough for one.
+  [ "$(jq -r '.type | select(. != "same")' "$W" | sort -u | tr '\n' ' ')" = "beat live retried snapshot " ] || fail "a line of another kind: $(jq -r .type "$W" | sort -u)"
   kill $pid; wait $pid 2>/dev/null; :
 }
 
@@ -223,6 +224,37 @@ sys.exit('\n'.join(bad) or None)
 PY
 }
 
+# Bug it catches: an edit of a closed parent's `Depends on:` lines changes only the GitHub folder's cardparents (no open
+# issue, no cardfar), and the stream's comparison of two GitHub reads did not read that file, so the Board kept the
+# review follow-up's old wait until its periodic refresh. A new, removed or added cardparents is a change; the same is not.
+t_watchcardparents() {
+  local d=$T/$CASE/cp
+  mkdir -p "$d/state" "$d/cards" "$d/main" || fail "the case's folders could not be made"
+  python3 -I - "$SRC" "$d" <<'PY' || fail "the stream's comparison of two GitHub reads missed a change of cardparents (above)"
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import pylib.watch as watch
+d = sys.argv[2]
+s = watch.Stream(os.path.join(d, 'state'), os.path.join(d, 'cards'), os.path.join(d, 'main'))
+def read(text):
+    p = os.path.join(s.github, 'cardparents')
+    if text is None:
+        if os.path.exists(p):
+            os.remove(p)
+    else:
+        with open(p, 'w') as f:
+            f.write(text)
+    return s.github_files()
+bad = []
+for before, after, changed in (('{"7":""}', '{"7":"Depends on: #8"}', True), ('{"7":"Depends on: #8"}', '{"7":"Depends on: #8"}', False),
+                               (None, '{}', True), ('{"7":null}', None, True), ('{}', '{"7":"Depends on: #8","10":null}', True)):
+    if (read(before) != read(after)) != changed:
+        bad.append('cardparents %r then %r: changed %s, not %s' % (before, after, not changed, changed))
+shutil.rmtree(s.github, ignore_errors=True)
+sys.exit('\n'.join(bad) or None)
+PY
+}
+
 # A stream that connects (or reconnects) while GitHub is slow: a record appended at once is not held up by the
 # wait for GitHub's first answer. That wait is longer than the stream lasts, so a record held up by it never comes;
 # and the record is written at the stream's first beat, which says the stream is looking for changes.
@@ -277,22 +309,23 @@ t_watchslowlive() {
   kill $pid; wait $pid 2>/dev/null; :
 }
 
-# The loop's process ends with no record line, control change or GitHub answer: a snapshot says so at once; and a
-# quiet stream still gets a snapshot every REFRESH seconds, so what counts on the clock moves on (a bug:
-# killing the loop left Health showing it running, and stuck cards and today's totals stood still).
+# The loop's process ends with no record line, control change or GitHub answer: a snapshot says so at once (a bug:
+# killing the loop left Health showing it running).
 # The loop is the process loop.json names by pid and start time, here one holding the run lock.
 t_watchloop() {
   watchstart
   ( exec 8>>"$S/cards.jsonl.run"; flock 8; exec sleep 60 ) & hpid=$! # sleep: a stand-in that holds the run lock until it is killed
   while kill -0 $hpid 2>/dev/null && flock -n "$S/cards.jsonl.run" true; do sleep 0.05; done # until it holds the lock
   ( . "$SRC/lib/portable.sh"; jq -cn --argjson p "$hpid" --arg t "$(p_started "$hpid")" '{pid: $p, started: $t, state: "running", reason: null}' ) > "$S/loop.json"
-  stream "$(loadlimit 60)" "$T/$CASE/watch4.out" CONVEYOR_WATCH_GITHUB=60 CONVEYOR_WATCH_REFRESH=3
+  # No refresh in the case's time: one built after the kill would send health.loop false first (why refresh), and the
+  # loop's own snapshot, the same content, would send no line.
+  stream "$(loadlimit 60)" "$T/$CASE/watch4.out" CONVEYOR_WATCH_GITHUB=60 CONVEYOR_WATCH_REFRESH=600
   trap 'kill $pid $hpid 2>/dev/null' EXIT
   come '.type == "snapshot" and .why == "start"' "the first snapshot, with the loop running,"
   [ "$(ev '.why == "start"' | jq -c .snap.health.loop)" = true ] || fail "the loop's run lock was not seen: $(ev '.why == "start"' | jq -c .snap.health)"
   kill $hpid; wait $hpid 2>/dev/null
   come '.type == "snapshot" and .why == "loop" and .snap.health.loop == false' "the end of the loop's process"
-  come '.type == "snapshot" and .why == "refresh"' "a snapshot in a quiet stream"
+  # The refresh's clock and the change-only send are cases of conveyor/pylib/tests/test_watch.py.
   kill $pid; wait $pid 2>/dev/null; :
 }
 
@@ -314,7 +347,9 @@ d, limit = sys.argv[2], float(sys.argv[3])
 log, state = os.path.join(d, 'sh.log'), os.path.join(d, 'state')
 watch.SH = os.path.join(d, 'conveyor.sh')
 with open(watch.SH, 'w') as f:
-    f.write('printf "%%s\\n" "$*" >> %s\n[ "$1" != snapshot ] || echo \'{"snapshotAge":0,"belt":[]}\'\n' % shlex.quote(log))
+    # Each snapshot names its call (call): one the same as the last sends no snapshot line, and each call here must send one.
+    f.write('printf "%%s\\n" "$*" >> %s\n[ "$1" != snapshot ] || echo "{\\"snapshotAge\\":0,\\"belt\\":[],\\"call\\":$(grep -c ^snapshot %s)}"\n'
+            % (shlex.quote(log), shlex.quote(log)))
 out = io.StringIO()
 sys.stdout = out
 def calls():

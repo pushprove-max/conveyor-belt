@@ -8,7 +8,7 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/tuning.sh" || exit 1
 . "$HERE/lib/slots.sh" || exit 1 # slot_pool and slot_used, the test slots of perf_rangejson
-. "$HERE/lib/session.sh" || exit 1 # rollout(), the Codex session file of a session's output, and APISTATUS and APIERROR (perf_streamread)
+. "$HERE/lib/session.sh" || exit 1 # rollout(), the Codex session file of a session's output, and APISTATUS, APIERROR and CPDEFS (perf_streamread)
 . "$HERE/lib/testfiles.sh" || exit 1 # HISTFROM, the test lines' runs of the range (perf_pipe)
 . "$HERE/lib/perf.sh" || exit 1
 case $#:${2:-}:${3:-}:${4:-} in

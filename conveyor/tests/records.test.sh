@@ -558,11 +558,11 @@ t_waits() {
   [ "$w" = '[{"card":"c1","step":"start"},{"card":"c1","step":"test","waits":[{"name":"claim","sec":7.5},{"name":"slot","sec":12},{"name":"turn","sec":2}]},{"card":"c1","step":"review","waits":[{"name":"judge","sec":9}]},{"card":"c2","step":"build"},{"card":"c2","step":"test"},{"card":"c2","step":"review"}]' ] \
     || fail "waitnote c1 claim 3, claim 4.5, turn 2, then a start line, a test line with wait 12 and a review line with judge.sec 9; card c2 with no wait: the lines' waits are $w"
   recok "$ST/cards.jsonl" "lines with waits"
-  # Bug it catches: the record check (jq/check.jq) took `"waits": null`, or `"waits": []` on a test line, or waits on a
+  # Bug it catches: the record check (pylib/schema.py) took `"waits": null`, or `"waits": []` on a test line, or waits on a
   # start line, as a line with no waits. Each bad line is c1's test line (or its start line) with only waits changed.
   jq -c 'select(.card == "c1" and .step == "test") | (.waits = null), (.waits = []), (.waits = [{name: "claim"}])' "$ST/cards.jsonl" > "$T/$CASE/bad.jsonl"
   jq -c 'select(.card == "c1" and .step == "start") | .waits = [{name: "claim", sec: 1}]' "$ST/cards.jsonl" >> "$T/$CASE/bad.jsonl"
-  w=$(jq -Rrn -f "$SRC/jq/check.jq" < "$T/$CASE/bad.jsonl" | awk -F'\t' '$2 == "waits" { print $1 }' | sort -un | tr '\n' ' ')
+  w=$(checkrecs < "$T/$CASE/bad.jsonl" | awk -F'\t' '$2 == "waits" { print $1 }' | sort -un | tr '\n' ' ')
   [ "$w" = '1 2 3 4 ' ] || fail "the record check did not refuse each line of waits null, [], a wait with no sec, and waits on a start line (lines $(tr '\n' ' ' < "$T/$CASE/bad.jsonl")): it refused lines '$w'"
 }
 # Bugs (D2): a card queued for the landing turn (turnq()) that a batch then lands has no turn in the waits of its

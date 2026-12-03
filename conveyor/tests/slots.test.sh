@@ -200,7 +200,7 @@ t_slotclock() {
   jq -e '(.wait | type) == "number" and .wait >= 4 and (.run | type) == "number"
       and .wait + .run <= .sec + 1 and .selected == {files: 1, filesOf: null, cases: 3, casesOf: 9, kept: null} and .ended == "passed" and .slotsFree == 0' <<<"$l" >/dev/null \
     || fail "the test line does not hold the wait and the run apart, what was selected, how it ended and the slots free: $l"
-  [ -z "$(jq -Rn -f "$SRC/jq/check.jq" <<<"$l")" ] || fail "the record check refuses the test line: $l"
+  [ -z "$(checkrecs <<<"$l")" ] || fail "the record check refuses the test line: $l"
 }
 
 # No time limit changes with the turns (the owner, 2026-11-13): a card's test step whose runner waits for a whole-suite

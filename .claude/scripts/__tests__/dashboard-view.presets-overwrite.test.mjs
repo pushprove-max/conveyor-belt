@@ -64,8 +64,10 @@ test('Overwrite: with only built-in presets the control is not shown', () => {
 
 // jsdom lays nothing out, so the styles a window of each width uses (cssAt) are read off the control.
 // Bug this guards: on a phone (under 600px) the menu and Overwrite squeezed into the row of the other buttons, or sat
-// between them; they take a line of their own (flex-basis 100% in the wrapping line) after the other buttons (order),
-// and on a tablet (650px) and a desktop they stay in that row.
+// between them; they take a line of their own (flex-basis 100% in the wrapping line) after the other buttons, and on a
+// tablet (650px) and a desktop they stay in that row. Bug too: CSS order put the box after the buttons on screen but
+// not in the page, so Tab went from Save its rules as a preset down to the menu, then back up to Export these rules;
+// the box is last in the page, and no order moves a control of the line.
 test('Overwrite: at 375px the menu and button sit on their own line after the buttons, at 650px and 1200px in the row', () => {
   const w = open([NIGHT]);
   const style = w.document.createElement('style'); w.document.head.append(style);
@@ -74,8 +76,9 @@ test('Overwrite: at 375px the menu and button sit on their own line after the bu
   style.textContent = cssAt(375);
   assert.equal(w.getComputedStyle(box.parentElement).flexWrap, 'wrap', 'the line Preset in use wraps at 375px');
   assert.equal(w.getComputedStyle(box).flexBasis, '100%', 'at 375px the Overwrite box takes a whole line');
-  const later = Array.from(box.parentElement.querySelectorAll(':scope > .btn'), (b) => w.getComputedStyle(b).order || '0');
-  assert.ok(later.every((o) => Number(o) < Number(w.getComputedStyle(box).order)), `at 375px the Overwrite box comes after every button of the line (orders ${later}, box ${w.getComputedStyle(box).order})`);
+  const line = Array.from(box.parentElement.children).filter((c) => c.matches('.btn, .pre-over'));
+  assert.equal(line[line.length - 1], box, `the Overwrite box is after every button of the line in the page, the order Tab takes (${line.map((c) => c.dataset.act || c.className)})`);
+  assert.deepEqual(line.map((c) => w.getComputedStyle(c).order || '0').filter((o) => o !== '0'), [], 'at 375px no control of the line is moved on screen away from its place in the page');
   for (const px of [650, 1200]) {
     style.textContent = cssAt(px);
     assert.notEqual(w.getComputedStyle(box).flexBasis, '100%', `at ${px}px the Overwrite box stays in the row`);

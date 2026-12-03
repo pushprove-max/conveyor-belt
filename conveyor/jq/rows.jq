@@ -1,5 +1,5 @@
 # Every card as one row: the bash form of the view rows of pylib.views (pylib/rowsview.py makes the same bytes; rows(),
-# lib/views.sh, runs that view, and CONVEYOR_PY_VERIFY=1 holds its answer against this one). Arguments: $max (reviews a card), $nodeps, $yes and $lintyes (how those reasons begin),
+# lib/views.sh, runs that view; snaprows(), lib/snapshot.sh, keys its kept rows by this file's sum). Arguments: $max (reviews a card), $nodeps, $yes and $lintyes (how those reasons begin),
 # $shut (the reason of the closed line of a card whose issue was closed while it was blocked), $ownshut (that of a card the owner shut) and $engshut (that of a card the engine shut).
 # A card's row is made from its lines in record order (push lines left out), each folded into the card's state (fold),
 # and the state then made a row (row). The state is what the row needs of the lines read so far, so a card's row after
@@ -83,7 +83,7 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              pick: $s.pk,
              log: $s.log}};
 # The log entry of a line: $i its place in the card's lines, $pt the time of the line before it.
-def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step | IN("pushed", "judge", "warm") then .sec else null end), judgedAt: (if .step == "judge" then .judgedAt else null end), pr: (if .step == "pushed" then .pr else null end), flaky: (if .step == "pushed" then .flaky else null end), failed: (if .step == "blocked" then .spent.step else null end), n: (if .step == "filed" then .followups | length else null end),
+def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step | IN("pushed", "judge", "warm") then .sec else null end), judgedAt: (if .step == "judge" then .judgedAt else null end), pingedAt: (if .step == "warm" then .pingedAt else null end),pr: (if .step == "pushed" then .pr else null end), flaky: (if .step == "pushed" then .flaky else null end), failed: (if .step == "blocked" then .spent.step else null end), n: (if .step == "filed" then .followups | length else null end),
                # An issue line, a test line and a review that failed, a blocked line (its sentence), a fix line (what started it), a worktree line (how it took up a kept patch) and a lint line (its commands' results) keep their reason; a blocked line and a failed test line their output and a NO-GO review its findings (tail); a failed test line its failing files (failures).
                reason: (if (.step == "issue" and .result != "ok") or (.step == "test" and .result != "pass") or (.step == "review" and (.result | IN("fail", "stopped"))) or (.step == "judge" and .result == "failed")
                  or .step == "blocked" or .step == "fix" or .step == "worktree" or .step == "lint" then .reason else null end),

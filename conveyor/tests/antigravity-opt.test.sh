@@ -154,6 +154,24 @@ EOF
   done
 }
 
+# Bug: agyexec() gave agy -p a prompt of words with stream-JSON input, which agy 1.5.22 refuses (exit 2), so every agy
+# session (a build, a fix, a review, doctor's sign-in check) failed. agyexec must give -p an empty prompt and the task
+# as the one user message on stdin.
+t_agyexecempty() {
+  setup '[]'
+  # stub: agy is not installed where the tests run; this one refuses a -p prompt that is not empty, as agy 1.5.22 does
+  cat > "$STUB/agy" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = -p ] && [ -z "\$2" ] || { echo 'Error: --input-format stream-json reads prompts from stdin, so a prompt given on the command line would be ignored' >&2; exit 2; }
+cat > '$STUB/agy-in'; echo '{"event":"result","result":{"status":"SUCCESS"}}'
+EOF
+  chmod +x "$STUB/agy"
+  fx_in '(agyexec 60 gem-1 "" <<<"Build the issue."); echo "rc=$?"'
+  grep -qx 'rc=0' "$T/$CASE/run.out" && grep -qF '"status":"SUCCESS"' "$T/$CASE/run.out" \
+    && [ "$(jq -r .message.content "$STUB/agy-in")" = 'Build the issue.' ] \
+    || fail "agyexec 60 gem-1 on the prompt 'Build the issue.', with an agy that refuses a -p prompt that is not empty: not a pass with the prompt as the stdin message: $(cat "$T/$CASE/run.out" "$STUB/agy-in" 2>&1)"
+}
+
 # Bug: an agy review or judge got no Serena (serenaargs() gave antigravity none), so it found code by text search
 # alone. With the rule on review and judge, each gets <worktree>/.agents/mcp_config.json: the one server serena, its
 # tools SERENAREAD alone, and git's exclude file keeps the file out of the change. Its prompt line names Serena's tools.
@@ -393,7 +411,7 @@ EOF
 agywatched() {
   local p o; p=$(cat); W=$T/$CASE/wt; mkdir -p "$W" || fail "the case's worktree folder could not be made"
   printf '%s\n' "$p" > "$T/$CASE/step.sh"
-  o=$( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^rollout() {/,/^}/p; /^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout()'s cxthread() and cxroll()
+  o=$( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout() and its cxthread() and cxroll()
     # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
     LIVE=0.2 STUCK=1 SESSION_STUCK=600; bash "$T/$CASE/step.sh" > "$W.out" 2> /dev/null < /dev/null &
     watch $! "$W.out" "$W.live" build gem-1 antigravity > /dev/null 2>&1; echo "$?"; printf '%s\n' "$WATCHED" )

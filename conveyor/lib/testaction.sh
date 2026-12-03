@@ -22,7 +22,7 @@
 # tacauses()), waits (judge: the waits its WAIT lines name, tawaits()), direct (judge: the proxy parts its DIRECT lines name, with the cases the file does not define in dropped, tadirectin()), pid (the process to stop while it runs) and reason (failed: why)}; <id>.txt, the
 # session's text, written as the session writes it; <id>.events and <id>.err, the CLI's output and its errors. All of
 # it stays after the session ends. `conveyor.sh testaction stop <id>` ends that one session and no other, or takes a
-# queued one off, unstarted. `testaction debug <test file> <case> <debugger>...`: lib/testdebug.sh (tadebug()); `testaction suite-plan [--target <min>]`, a session about the whole suite: lib/suiteplan.sh (suiteplan()).
+# queued one off, unstarted. `testaction debug <test file> <case> <debugger>...`: lib/testdebug.sh (tadebug()); `testaction suite-plan [--target <min>]`, a session about the whole suite: lib/suiteplan.sh (suiteplan()); `testaction pattern-scan [<flag> <value>]...`, a session about the bug classes of the git history: lib/patternscan.sh (patternscan()).
 # `conveyor.sh testaction run <test file>` is no session: it runs the file alone, now, on a test slot (tafile()).
 TESTACTS=${STATE%/*}/testactions; . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # grow.sh: testpick() reads the slices a recovered filing handed on (GROWTO), as lib/slices.sh does not load with every command
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
@@ -254,13 +254,13 @@ tcfree() { # <the record's cards json>
 # to was, so the new card starts from its kept work (resumeplan(), lib/card.sh). First, a card blocked the first time
 # is given back so, with no one asked (TCRETRY, lib/partwait.sh, on its blocked line; TACARDSHELD tells retry() this holds TACARDS.lock); blocked again, it stays blocked, for the owner in
 # Needs you (a card blocked only waiting on a shut sibling, in its entry's depBlocks, lib/partwait.sh, was no try). Not one stopped for the owner's yes, nor one whose session asks the owner or waits for the owner's decision (ASKSOWNER, NEEDSOWNER: ownerwait(), lib/donewhen.sh): each waits on the owner, not on a second try. With the records of
-# issue 0 unread, nothing is retried, nor outside the records' lock (LOCKHELD unset), as retry() rewrites the card records and a line another card adds meanwhile would be lost: a look (TCPROBE: overlap(), lib/pick.sh) reads each card due for its retry as given back, as the pick under the lock gives it back, so the same-file check judges the queue that pick reads; the pick's plan and its commit under the lock (PICKPASS, lib/pickplan.sh) read it so too, the commit may pick it again, and tcback() moves its lines out after that commit; and only a card not picked yet is picked. A commit that lacked a GitHub read (ghmissed()) picks nothing: its answer is `again`, and the pick plans once more. A ready card's place in the control record's order (`control order`) is the first position that holds its id (its entry's id, card or a card given back, was), the issue it follows up (parent) or that issue's umbrella (its GitHub parent, or the umbrella it names); the ready cards with a place go first, lowest first, then the others, oldest first. Given the first ready issue (pick()) and that issue in the order as this reads it, only a card placed before the issue is picked. With NOWCARDS (the control record's now list, given by the now pick: pick(), lib/pick.sh), only a ready card whose entry it names (its id, card or a card given back) is picked. A picked card's names leave now, whichever pick took it (nowpicked(), lib/control.sh).
+# issue 0 unread, nothing is retried, nor outside the records' lock (LOCKHELD unset), as retry() rewrites the card records and a line another card adds meanwhile would be lost: a look (TCPROBE: overlap(), lib/pick.sh) reads each card due for its retry as given back, as the pick under the lock gives it back, so the same-file check judges the queue that pick reads; the pick's plan (PICKPASS, lib/pickplan.sh) reads it so too, its commit under the lock, which does not call this but takes the plan's reading (tcplanned(), lib/pickplan.sh), may pick it again, and tcback() moves its lines out after that commit; and only a card not picked yet is picked. A commit that lacked a GitHub read (ghmissed()) picks nothing: its answer is `again`, and the pick plans once more. A ready card's place in the control record's order (`control order`) is the first position that holds its id (its entry's id, card or a card given back, was), the issue it follows up (parent) or that issue's umbrella (its GitHub parent, or the umbrella it names); the ready cards with a place go first, lowest first, then the others, oldest first. Given the first ready issue (pick()) and that issue in the order as this reads it, only a card placed before the issue is picked. With NOWCARDS (the control record's now list, given by the now pick: pick(), lib/pick.sh), only a ready card whose entry it names (its id, card or a card given back) is picked. A picked card's names leave now, whichever pick took it (nowpicked(), lib/control.sh).
 # A run limited by --only (ONLY, a json list of issues) takes only the cards that follow up one of them (parent: a review follow-up
 # or a split part), as it takes their issues': an issue it names grows to its GitHub parts (an open parent's, and each open issue whose umbrella it is) and the follow-ups of its cards, as
 # upnext() grows it (jq/upnext.jq), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part
 # is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. Under a pause (PAUSEONLY: pausepick(), lib/relfix.sh) it gives back only the cards of its release limit (the notes card, blocked on its first build) and blocks no part: the other cards wait. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (jq/upnext.jq), and from each slice a grown line of that parent filed that takes one of its files, or that a recovered filing's start line handed it on to (to, growresume(); a line written before to was recorded names none, so the open slices filed in its place count: growto(), lib/grow.sh) ($nw): a card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw), as growwait() and growafter() move the waits of GitHub issues only. Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open. The queue is read once a pick (pick(), lib/pick.sh): with TCKEEP set, this prints its reading (a key, the order, the record and the cards it can take, before the order's first ready issue and the lanes are applied), which pick() keeps in TCKEPT; a later call with the same key (upkey() of the issues, PAUSEONLY, the record and the control record as read then) reads TCKEPT, not the queue. TCKEPT ends with the pick.
 testpick() { # <the open issues json> [the first ready issue]
-  local lock rec i k l card have h=1 old fuoff never open iss cards gone c far parts ord rl keep key='' rows pl below dl look=''
+  local lock rec i k card have h=1 old fuoff never open iss cards gone c far parts ord rl keep key='' rows dl look=''
   [ -s "$TACARDS" ] || return 0
   if [ "${PICKPASS:-}" = commit ] || { [ -z "${LOCKHELD:-}" ] && [ -n "${TCPROBE:-}${TCKEEP:-}" ]; }; then look=1; fi; pickbackf || return 1 # a look, and the pick's plan and commit: each card due to be given back is read as given back; the commit asks for its give-backs after it (pickbackf(), lib/pickplan.sh)
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && { { [ -n "${TCKEEP:-}" ] && [ -z "${LOCKHELD:-}${TCPROBE:-}" ]; } || flock "$lock"; } || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; } # the pick's plan writes nothing and takes no lock: its commit reads the record again
@@ -304,17 +304,23 @@ testpick() { # <the open issues json> [the first ready issue]
       and (.value.punread | not) and (.value | .body = (.body // "") + "\n" + (.pdeps // "") | [ups($fw; needs)[] | select(IN($open[]) and (IN($idone[]) | not))] == [])
       and (.value | .body = (.body // "") + "\n" + (.pdeps // "") | [farneeds[] as $x | select(.far[$x].open != false) | $x] == []) and (.value | cardbaddeps == [])
       and all(.value | carddeps[]; cardlanded(.)))] | map(.place = (.value as $e | [($e.id, $e.card, ($e.was // [])[] | strings), ($e.parent | numbers | . as $p | ., ($parts | to_entries[] | select(.value | index([$p])) | .key | tonumber)) | . as $x | $ord | index($x) | numbers] | min)) | sort_by([.place == null, .place]) | .[] | "\(.key) \(.place) \(.value | cardkind($fu))"')
-  fi; [ -z "${TCKEEP:-}" ] || { [ -z "$key" ] || printf '%s\n' "$key" "$ord" "$rec" "$rows"; exec {lock}>&-; return 0; }; below=null; [ -z "${2:-}" ] || below=$(jq -n --argjson o "$ord" --argjson f "$2" '$o | index($f)') || { exec {lock}>&-; return 0; } # with the order's first ready issue, only a card placed before it
-  while read -r i pl k; do
-    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$rec" >/dev/null || continue; [ -z "${TCPROBE:-}" ] || { echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue
-    ! ghmissed || { exec {lock}>&-; echo again; return 0; }; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; } # the pick's commit lacked a GitHub read (lib/pickplan.sh): it picks nothing
-    card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
-    if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; then card=$(tcfree "$rec"); fi
-    jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
-      && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$(lockstamp "$l")" \
-      || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
-    exec {lock}>&-; nowpicked "$(jq -c --argjson i "$i" --arg c "$card" '.[$i] | [.id, .card, (.was // [])[], $c] | map(strings)' <<<"$rec")" "$card"; echo "$card 0 false"; return 0
+  fi; [ -z "${TCKEEP:-}" ] || { [ -z "$key" ] || printf '%s\n' "$key" "$ord" "$rec" "$rows"; exec {lock}>&-; return 0; }
+  rows=$(tcready "$rows" "$rec" "$ord" "${2:-}") || { exec {lock}>&-; return 0; }
+  while read -r i k; do
+    [ -n "$i" ] || continue; [ -z "${TCPROBE:-}" ] || { [ "$TCPROBE" != id ] || printf 'c:%s ' "$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$rec")"; echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue # TCPROBE id: "c:<entry id> <kind>" (lanequeue(), lib/cardlanes.sh)
+    tctake "$rec" "$i" "$k" "$lock"; return # lib/pickplan.sh
   done <<<"$rows"; exec {lock}>&-
+}
+# The rows of testpick()'s reading ("<index> <place in the order, or null> <kind>", of <the record's cards json>) that
+# may be picked, as "<index> <kind>" lines: given the order's first ready issue, only a card placed before it in <the
+# order>; with NOWCARDS, only a card whose entry it names. False when the issue's place cannot be read.
+tcready() { # <rows> <the record's cards json> <the order> [the first ready issue]
+  local below=null i pl k
+  [ -z "${4:-}" ] || below=$(jq -n --argjson o "$3" --argjson f "$4" '$o | index($f)') || return 1
+  while read -r i pl k; do
+    [ -n "$i" ] && { [ "$below" = null ] || { [ "$pl" != null ] && [ "$pl" -lt "$below" ]; }; } || continue; [ -z "${NOWCARDS:-}" ] || jq -e --argjson i "$i" --argjson w "$NOWCARDS" '.[$i] | [.id, .card, (.was // [])[]] | any(.[]; strings | IN($w[]))' <<<"$2" >/dev/null || continue
+    echo "$i $k"
+  done <<<"$1"
 }
 # The cards given back of a card with no GitHub issue (its entry's was, testpick()), oldest first, one a line, whose
 # kept work it starts from (resumeplan(), lib/card.sh); nothing for another card.
@@ -364,7 +370,7 @@ taput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.ne
 # A Tests action's run (TALIMIT, its record, which tarunfile() alone writes while it runs) given the limit its run has
 # once testonce() scaled it, so the Board's Running line gives that limit, not the one asked. A record it cannot read is left.
 talimit() { local r; r=$(jq -ce --argjson l "$1" 'objects | .limit = $l' "$TALIMIT" 2>/dev/null) && taput "$TALIMIT" "$r"; } # <seconds>
-testaction() { # <judge | explain | run> <test file> | debug <test file> <case> <debugger>... | suite-plan [--target <min>] | stop <id>
+testaction() { # <judge | explain | run> <test file> | debug <test file> <case> <debugger>... | suite-plan [--target <min>] | pattern-scan [<flag> <value>]... | stop <id>
   # An explain's --time: the time zone and Time setting of the Board that asked, which its facts' times are given in (tawhen()); with none, this machine's zone and a 12-hour clock.
   local zone="" hours=12-hour
   if [ "${1:-}:${2:-}:$#" = explain:--time:5 ]; then
@@ -373,20 +379,15 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     zone=$3 hours=$4; set -- explain "$5"
   fi
   case ${1:-}:$# in
-    stop:2) spstopok "$2" other && tastop "$2"; return ;; # spstopok(), lib/suiteplan.sh: a suite plan is refused
+    stop:2) spstopok "$2" other && tastop "$2"; return ;; # spstopok(), lib/suiteplan.sh: a suite plan or pattern scan is refused
     run:2) tafile "$2"; return ;;
     debug:*) shift; tadebug "$@"; return ;;
+    pattern-scan:*) shift; patternscan "$@"; return ;; # lib/patternscan.sh: the Tests seat (taseat()) unless --model
     judge:2 | explain:2 | suite-plan:*) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction stop <id>" >&2; return 2 ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction stop <id>" >&2; return 2 ;;
   esac
-  local how=$1 f=${2:-} c s cli model effort id out sha
-  c=$(ctl) || return 1
-  s=$(jq -ce '.tests | objects' <<<"$c") \
-    || { echo "conveyor: no Tests seat is set (conveyor.sh control tests <cli> <model> [effort], or the Board's Rules tab); no session started" >&2; return 2; }
-  jqget "$s" cli cli model model effort effort || return 1
-  [ "$effort" != null ] || { effort=medium; [ "$cli" != antigravity ] || effort=''; } # agy with none: its default for the model (agyexec())
-  out=$(seatready "Tests seat" "$(jq -c '{model, agent: .cli}' <<<"$s")") || { echo "conveyor: $out; no session started" >&2; return 2; }
-  [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
+  local how=$1 f=${2:-} cli model effort id out sha
+  taseat || return # lib/testdebug.sh
   [ "$how" != suite-plan ] || { shift; suiteplan "$cli" "$model" "$effort" "$@"; return; } # lib/suiteplan.sh, on the seat read here
   # A path of the repo as main has it now (sha, the commit the session reads, even when it is queued): no absolute
   # path, no . or .. part, a file.
@@ -442,7 +443,7 @@ tastart() { # <id>
   elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
   elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
   else
-    if [ "$how" = suite-plan ]; then facts=''; spfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spfacts(), lib/suiteplan.sh: its r and p
+    if [ "$how" = suite-plan ]; then facts=''; spfacts "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spfacts(), lib/suiteplan.sh: its r and p
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
     # its zone: TZ, read by jq's strflocaltime).
     shown=$facts
@@ -451,7 +452,7 @@ tastart() { # <id>
     out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
     if [ "$how" = judge ]; then p=$TAJUDGE; elif [ "$how" = explain ]; then p=$TAEXPLAIN; fi
-    [ "$how" = suite-plan ] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
+    [ "$how" = suite-plan ] || [ "$how" = pattern-scan ] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
       + (if .newest == null then "none recorded" else "\(.newest.run), \(.newest.time): \(.newest.result). When you say how its newest run ended, say it of this run and name it" end)
       + ".\n\nIts recorded times, from the test lines of the card records, the whole-suite runs and the test-speed survey, oldest first (times: its CPU seconds in a card run; clocks: its seconds on the clock in that run; timed: its seconds and CPU seconds in a run of a card that changed it; carried: true, that card step kept it as passed and did not run it, its times are those of an earlier step of that card; whole: true, a whole-suite run, with its CPU seconds (cpu), seconds on the clock (sec) and result; survey: true, the time the test-speed survey saved for it, with its cpu and sec and no result):\n"
       + (if .runs == [] then "none recorded" else .runs | map(tojson) | join("\n") end)
@@ -650,7 +651,9 @@ tarun() { # <the record> <worktree> <prompt>
   elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"
   elif [ $rc = 0 ]; then state=done
   else state=failed; why=$(jq -cn --arg r "exit $rc: $(tail -n 5 "$f.err" 2>/dev/null)" '$r[0:600]'); fi
-  if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = judge ]; then # spparse(): lib/suiteplan.sh
+  if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = pattern-scan ]; then # spparse(): lib/suiteplan.sh
+    hv=$(psend "$f.txt" "$r" "$state") || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # psend(): lib/patternscan.sh, which keeps a done one's patterns
+  elif [ "$how" = judge ]; then
     hv=$(tajudged "$f.txt" "$wt" "$(jq -r .file <<<"$r")") || hv='{"verdict": "no verdict"}'
   elif [ "$how" = debug ] && ! k=$(tadebugkeep "$wt" "$f" "$(jq -r .commit <<<"$r")"); then state=failed why=${k:-null} keep=1; fi # its fix in the worktree alone
   taput "$f.json" "$(jq -c --arg t "$(clock)" --arg s "$state" --argjson v "$v" --argjson w "$why" --slurpfile hv <(printf '%s' "$hv") '$hv[0] as $hv | . + {end: $t, state: $s, verdict: $v} + $hv + (if $w == null then {} else {reason: $w} end) | del(.pid)' <<<"$r")"

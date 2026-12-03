@@ -573,12 +573,10 @@ t_testcachereads() {
     || fail "given the log line 'TESTRUN reads d.test.sh e.txt pkg/package.json', the cache keeps d.test.sh off, though it read a path no input names"
 }
 
-# Card 1798: the lines on record. v.test.sh and w.test.sh passed whole and read s.js; the run's log names the lines
-# v.test.sh ran of it (1 and 2, and the ends of 1 to 3), and none for w.test.sh. The pass keeps them ($TESTLINES) on
-# main's tree (pyreaders() reads rows of HEAD's tree alone), and a card's list holds v.test.sh only for a change that
-# touches them: a ran line changed, or lines added where it ran; w.test.sh, with no lines on record, is listed for each
-# change, as is v.test.sh when its blob is gone. Bug it catches: each test file whose last pass read a changed file was
-# listed, whatever lines of it the test ran (the 96 page tests of the Board for a change to one function of one script).
+# Card 1798: v.test.sh and w.test.sh passed whole and read s.js; the log names the lines v.test.sh ran of it (1 and 2,
+# ends of 1 to 3). The pass keeps them ($TESTLINES) on main's tree; a card lists v.test.sh only for a ran line changed,
+# lines added where it ran, or its blob gone; w.test.sh, with no lines on record, for each change. Bug it catches: each
+# reader of a changed file was listed, whatever lines it ran (the 96 Board page tests for one function of one script).
 t_testcachelines() {
   setup '[]'
   local wt=$T/$CASE/cards/c7 b lp=$'v.test.sh\ts.js\nw.test.sh\ts.js' both=$'v.test.sh\nw.test.sh'
@@ -596,6 +594,7 @@ t_testcachelines() {
   [ "$(listed '' one TWO three four five six)" = "$both" ] || fail "a change to line 2, which v.test.sh ran, did not list both: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
   [ "$(listed '' one two three new four five six)" = "$both" ] || fail "a line added after line 3, whose end v.test.sh ran, did not list both: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
   [ "$(listed '' one two three four five six seven)" = w.test.sh ] || fail "a line added after line 6, which v.test.sh did not run, did not list w.test.sh alone: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
-  [ "$(listed 'printf "v.test.sh\ts.js\t%040d\t1-2\t1-3\n" 0 > "$TESTLINES";' one two three four FIVE six)" = "$both" ] \
-    || fail "with the blob of its lines gone, v.test.sh was not listed for a change to s.js: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+  # Gone blob, with no tree (cardlist.sh's cachereaders()), so no tree mismatch lists it first. Bug: a gone blob read as no hunks.
+  listed 'for x in "$b" "$(printf %040d 0)"; do lineshit "$wt" "$(printf "v.test.sh\ts.js\t%s\t1-2\t1-3" "$x")"; echo "|"; done > "$T/$CASE/hit";' one two three four FIVE six > /dev/null
+  [ "$(cat "$T/$CASE/hit")" = $'|\nv.test.sh\n|' ] || fail "with no tree, a change to line 5 of s.js: want v.test.sh listed for its row of a gone blob, not of s.js's own blob, got $(cat "$T/$CASE/hit" "$T/$CASE/run.out" 2>&1)"
 }

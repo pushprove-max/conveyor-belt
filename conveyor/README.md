@@ -288,17 +288,25 @@ goes turn after turn. Each turn calls these functions in this order:
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
   loop after the turn read its list of issues. With no wake, the turn fills every free slot, however old that list is. The next turn then starts at once
   and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
+  In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
+  the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
+  GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
+  no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
+  300 seconds, and at the first turn after one of the inputs changes.
 
-A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, and it asks
-GitHub what the queue needs. Then it takes the lock and chooses again from the records, the control record and the
-release run as they are then, with the answers GitHub gave to the plan. It does not ask GitHub again. While a pick
-holds the lock, no card can write its records, but no card waits for a GitHub read. So the pick does not take an issue
-or a card that was held, shut or picked by another process during the plan, and it obeys a cap, a rule, a pause or a
-release run that changed during the plan. If the second choice needs a GitHub answer that the plan did not get, the
-pick takes nothing and makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends.
-The picks of one turn share the plan of the first pick: a further pick makes a new plan only when its second choice
-needs a GitHub answer that the plan did not get. A pick of the `control now` list, and each pick of a turn that starts
-while a release run is under way, makes its own plan.
+A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, it asks GitHub
+what the queue needs, and it keeps the list of candidates in their order. Then it takes the lock and goes down that
+list. It does not read the queue again, and it does not ask GitHub again. It checks each candidate against the
+records, the control record and the release run as they are then. While a pick holds the lock, no card can write its
+records, but no card waits for a GitHub read or for a read of the queue. So the pick does not take an issue or a card
+that was held, shut or picked by another process during the plan, nor an issue whose text changed after the plan
+(for example, a `Depends on` line from the same-file check), and it obeys a cap, a rule, a pause or a release
+run that changed during the plan. A card or an issue that comes during the plan waits for the next plan. When 3
+candidates fail the check, or the second step needs an answer that the plan did not get, the pick takes nothing and
+makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends. The picks of one turn
+share the plan of the first pick: a candidate that the turn took is not a failed candidate, and a further pick makes a
+new plan only for the causes above. A pick of the `control now` list, and each pick of a turn that starts while a
+release run is under way, makes its own plan.
 The pick counts a card with no GitHub issue that is due to be tried again as given back, so it can take that card at
 once. The card's old records move to the retried file after the pick. A pick while the loop is paused, and a pick for
 the slot past the cap, make a plan in the same way. A pick can hold the
@@ -336,7 +344,7 @@ card's test runs. The same run moves each line of `turns.jsonl` that is more tha
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
 
-The record check (`conveyor/jq/check.jq`) reads each new line of the card records before a reader uses it. A line
+The record check (`conveyor/pylib/schema.py`) reads each new line of the card records before a reader uses it. A line
 that is not a whole record goes to `quarantined.jsonl` in the state folder, and Health names it. This is a line that
 is not JSON, has a required field missing or has a value of the wrong type. A line that the check refuses only for a
 field or a step it does not know stays in `cards.jsonl`, because a newer copy of the engine wrote it. The loop's
@@ -348,8 +356,7 @@ know and a known field of the wrong type, such as `"sec": "9"`, is broken, so it
 The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
 check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
 names the line and the field, and the card is blocked with `the engine could not write the <step> line of this card
-to the card records`. `conveyor/pylib/schema.py` holds the same rules as `conveyor/jq/check.jq`: a change to one is a
-change to the other. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
+to the card records`. This check and the record check use the same rules, in `conveyor/pylib/schema.py`. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
 the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
 line is `bad`.
 
@@ -372,6 +379,32 @@ not waiting to be picked, or a word that is neither an issue number nor a card i
 A release that names the umbrella of a split, while the split holds it, changes nothing too: queue its slices instead.
 A `retry` of an umbrella whose slices are GitHub issues also changes nothing.
 A card the loop has picked is stopped with `conveyor.sh shut <card id>` as before.
+
+## The benefit hold
+
+`lib/benefit.sh` holds the benefit check that the pick reads (`BENEFIT`, jq: `benefitwait`). The pick gives the hold
+the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed shapes only:
+
+- A claim is a line that starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`
+  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`foreman/filing-cause.sh`), and a claim in
+  a fence does not count. An issue with a claim is held until it gets `benefitYes`.
+- `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its
+  newest 100 comments and its newest 100 label changes. The owner is the account gh is signed in as, the
+  repository's owner and each login of the pack's `owners` list. An approval line starts with `Benefit approved:`
+  and a space, has text after that, and has at most 500 characters. An approval line in a code fence does not count:
+  `benefitfences()` marks the fences of each comment and each version of the text that has an approval line with
+  `unfenced()`. The question goes to gh on stdin, so a long list of issues with a claim does not stop gh.
+- `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
+  `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
+  account saved has a line whose letters start with `benefit` (other than a `Benefit:` line) and an owner's version
+  added an approval line outside a code fence that each later version kept, added no line other than approval
+  lines and empty lines, and kept every other line of the version before it, in or out of its code fence
+  (`ownadd`, `benefitadded`). So an edit of a fence that shows an example line gives no yes. A later owner edit that keeps the line does not take that yes back; one that takes it out does, and
+  the same line made again by a typo fix gives no yes. So the owner's typo fix of
+  another person's approval line gives no yes, also when the typo is in `Benefit`. An edit history that cannot be read whole gives no yes from the
+  text.
+
+[The benefit hold](../docs/configuration.md#the-benefit-hold) says the same for the user.
 
 ## The judge
 
@@ -568,7 +601,7 @@ commands the session runs still find their own config. Your MCP servers, plugins
 `AGENTS.md` stay out of the session, and so do `~/.claude`'s (`OPENCODE_DISABLE_CLAUDE_CODE`). The card's config
 file denies every skill, and holds the `provider` and `providers` of your `config.json`, `opencode.json` and
 `opencode.jsonc`, so a model on a provider you defined there still runs. These files can have comments and trailing
-commas. A `{file:<path>}` value in a provider can be relative to its file. Only you can read the card's config file.
+commas. A `{file:<path>}` value in a provider can be relative to its file, and its path can come from `{env:<name>}`. Only you can read the card's config file.
 If one of these files names a provider and is not valid JSON, the session does not start, and the card blocks saying
 why. The variables `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT`, `OPENCODE_CLI_CONFIG_CONTENT` and
 `OPENCODE_PERMISSION` are removed from the session's environment.
@@ -913,8 +946,8 @@ machine, and the card worktrees and card records of every project in the host fi
   card and step come first, as a group, the heaviest group first. Then come the busy processes that no card owns. A
   group of a closed card says "closed: left over" and gives the command that stops all of the card's processes.
   The Board's Health panel shows the same list under **Work now** (docs/board.md). With `--json`, each process
-  also has `ramMB` (its resident memory in MB) and `ioMBps` (the MB a second that it read from and wrote to disk over
-  the same second). Each group has the sums of its processes' readings and `context`: the open card's `tokens` of its
+  also has `ramMB` (its resident memory in MB) and `ioMBps` (the MB a second that it read from and wrote to disk
+  between its two disk readings, which take in that second). Each group has the sums of its processes' readings and `context`: the open card's `tokens` of its
   session's last request and their `cacheHitPct` (the percent read from the cache). A reading that the machine does
   not give is null. On Linux, the disk I/O of a process is only there when the user can read its counters: the
   user's own processes, or all of them as root. macOS gives no disk I/O of a process.
@@ -1011,8 +1044,9 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 
 - `sec`: all the step took, and apart from it `wait`, the seconds it waited for a test slot, and `run`, the seconds
   its command ran (null when not known: a batch run another card made).
-- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. The running hours of
-  `conveyor.sh snapshot` leave this time out.
+- `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. When a mutation check ran
+  after the runs, it also has the wait between the runs and the check. The running hours of `conveyor.sh snapshot`
+  leave this time out.
 - `slotWaitAt`: when those waits were, `[[<from>, <to>], ...]` in seconds since 1970. Left out when the step did not
   wait. The running hours leave out the hours that the step only waited.
 - `runEnd`: when the step's runs ended, in seconds since 1970. The running hours put the step's time before it, not
@@ -1579,6 +1613,31 @@ pool to use when `test.poolCommand` is not set and a card runs 20 or more files 
 runs from the checkout's root, it gives the built-in worker as a `test.poolCommand` toggle
 ([configuration.md](../docs/configuration.md#which-tests-a-card-runs)). For Vitest, Jest, Go and Rust, it gives a card
 to write instead.
+
+**The bug history.** `python3 conveyor/tools/commitaudit.py --since <all|sha|tag|Nd> --out <file>`, run in the
+checkout, writes a JSON summary of the review findings in the git history to `<file>`. It changes no file but
+`<file>`, and the file of `--shas <file>`, which lists the SHAs of the commits it read, newest first, one a line. `--since <sha>` reads only the commits after that commit. `--since 30d` reads the commits of the last 30
+days. `--area <folder>` reads only the commits that change that folder. The summary counts the findings by
+severity and by follow-up depth. `cascades` names the files that got many findings in a week or many deep follow-ups.
+`hotspots` names the files that the most fix commits changed. `diffSignatures` counts the commits that added a known
+trap, such as a raw `os.fsync` or `realpath` call. `defenses` gives the size of the card rules and the lint commands.
+`--diffs none` skips the diff lines, and `--diffs all` reads all of them, not only the hotspots' lines. To check one
+change, give `--diff <base>..<head>` or `--diff <sha>`: `patternHits` names each trap line of that diff, with its
+file and line. Add your own traps in a JSON file with `--patterns <file>`: a list of `{"id", "regex", "reason"}`
+objects, with `side` (`add` or `del`), `files` and `exclude` (lists of globs) when you need them. Only a trap's `files`
+and `exclude` drop its hits: other text in the change never does. The built-in `raw-fsync` trap skips only the guarded
+`os.fsync` fallback of `flushed()` in `conveyor/pylib/tables.py`. The summary is at most 128 KiB: longer lists are cut.
+
+**The self-heals in the summary.** Give `--state <folder>`, the folder that holds `selfheals.jsonl`, and the summary
+also has `selfHeals`. It reads `selfheals.jsonl`, `healsdropped.jsonl` and `docsdrift.jsonl` of that folder and
+changes none of them. A missing file counts as empty. `--source` sets what the summary reads: `commits`, `selfheals` or
+`both`. With `--state`, the default is `both`. With `--source selfheals` and no `--since` or `--diff`, it reads the
+whole history. `selfHeals` counts the open entries by effect, severity, way of healing and area, and the dropped
+entries by reason. `hotspots` names the files of open entries, with the fix commits that changed each. `promoteHarm`
+names open P0 and P1 harm entries, and open entries on a file or of a kind that was moved up to harm two times or
+more. `dropStale` names open entries whose file is gone, whose quoted line is gone from its file, or that name the same
+file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
+kind. `clusters` groups the open entries by kind, with sample ids.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
@@ -2614,6 +2673,120 @@ It refuses (exit 2) and sets nothing when a setting is not one of these or is na
 `TOGGLE` line for it, or when its value is not one that the setting takes. It prints one line for each setting that
 it sets. When a write fails, it stops (exit 1), and the settings that it set before stay set.
 
+`conveyor.sh testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs
+<none|hotspots|all>] [--model <cli>:<model>:<effort>]` asks a model which classes of bugs come back in the git
+history, and how to stop each one. The model is the Tests seat. `--model` sets another one for this scan only: a CLI
+that the test actions run (`claude`, `codex`, `opencode` or `antigravity`), an effort that CLI takes and a model this
+machine can start. With `--model`, the scan needs no Tests seat. It runs as a suite plan does: the same tools,
+read-only copy of main, queue, time limit and text file. `testaction pattern-scan stop <id>` stops a pattern scan, and
+no other action (exit 2). `conveyor.sh testaction stop <id>` does not stop a pattern scan (exit 2). On the Board, only
+an admin can stop a pattern scan.
+
+The command checks each flag before anything starts. It refuses (exit 2), and starts nothing, when a flag is given
+twice or has no value, or when a value is not one of these:
+
+- `--since`: `all`, `<N>d` (the last N days, N from 1 to 3650), or a SHA or tag of a commit. A branch name is
+  refused. The record keeps the SHA that a tag or a `--diff` side names when you ask, and the scan reads main as it
+  was then, also when it waits in the queue. With no `--since` and no
+  `--diff`, the scan starts at the `watermarkSha` of the patterns store, below, or at `all` when it has none.
+- `--diff`: `<base>..<head>`, or one `<sha>`, of the characters `A-Z a-z 0-9 _ . / ^ ~ : -`, not starting with `-`,
+  each side a commit. It cannot go with `--since`.
+- `--area`: a path of main. The scan reads only the commits and lines of that path.
+- `--diffs`: `none`, `hotspots` (the default) or `all`: whose diff lines the dossier reads.
+- `--source`: `commits`, `selfheals` or `both`: what the dossier reads. `both` is the default, and `commits` is the
+  default with `--diff`. With `selfheals` or `both`, the dossier also reads the self-heals lists of the state folder
+  (`selfHeals`). The scan only reads these lists. It never changes them.
+
+When it starts, `conveyor/tools/commitaudit.py` writes the dossier of the range to `<id>.facts` in `testactions/`, and
+the commits that the dossier read go to `<id>.shas`. The session gets the dossier and gives its answer in two parts.
+First, a line for each pattern:
+`PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <summary>`. The tier is one of `LINT`,
+`AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`, `REFACTOR` and `RULE-AUDIT`. No field holds a `|`. The target is a path
+of the repository with no `.` or `..` part, no `//` and no `/` at its end. Then a block for each card: a
+`CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
+
+A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the
+patterns of those areas, files and families before P3 cleanup. A `PROOF` line can also cite self-heal ids. A self-heal
+id is `h` or `d` and 12 hexadecimal digits, and the dossier's `selfHeals` must give it. The model can then give these
+lines, outside a card:
+
+- `PROMOTE-HARM: <id> | <severity> | <reason>`: a self-heal to move up to harm. The severity is `P0` to `P3`.
+- `DROP-STALE: <id> | <kind> | <reason>`: a self-heal to drop. The kind is `missing-file`, `line-gone` or
+  `duplicate`.
+- `CLUSTER-BATCH: <cluster id> | <area or multi> | <count> | <ids> | <root cause>`: the self-heals of one root
+  cause, with 1 to 25 ids, comma-separated.
+
+A line with a self-heal id that the dossier does not give goes in `skipped`, and so does a card whose `PROOF` cites
+one.
+
+When the session ends, its record (`action` pattern-scan, `file` null) holds `mode` (`history`, or `diff` with
+`--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, target,
+proof, body}]`), `skipped` (`[{line, why}]`), `promoteHarm` (`[{id, severity, reason}]`), `dropStale` (`[{id, kind,
+reason}]`) and `clusterBatches` (`[{id, area, count, ids, cause}]`). Each pattern has `healIds`: the self-heal ids
+that its cards cite. A line or block that cannot be read goes in `skipped`, with its line in the
+text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is not kept when:
+
+- its text has no `## Done when` section with a `- <item>` line;
+- its title or text names a person, an email, a link or a handle, or holds a home path, a token or another item that
+  the privacy check refuses;
+- its `PROOF` names fewer than 2 commits of the scanned range and self-heals of the dossier (1 when `--diff` names one
+  commit), or a self-heal id that the dossier does not give;
+- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 1600 words or more in that
+  file;
+- its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
+
+A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
+`lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
+dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, afterPerWeek, healIds, baselineHealsPerWeek,
+afterHealsPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
+dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
+`--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
+commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
+leaves it. When the store cannot be written, the scan ends failed.
+
+The snapshot gives the scans in `tests.patternScan`:
+- `running`: the pattern scan that runs now, or else the queued one that was asked first. It is `null` when there is
+  none.
+- `latest`: the scan that ended done last, with its `patterns`, `cards`, `skipped` and `commit`, or `null`.
+- `watermarkSha`, `lastScanId`, `lastScanAt` and `patterns`: as in the store.
+- `commitsSinceWatermark`: the number of commits on main after `watermarkSha`. It is `null` when the store has no
+  watermark or main does not hold it.
+- `tracked`: the rates of the landed patterns (see below).
+
+With no store, `patterns` and `tracked` are empty lists, and `latest`, `watermarkSha`, `lastScanId`, `lastScanAt`
+and `commitsSinceWatermark` are `null`. When the store does not read, each key but `running` is `null`.
+
+The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
+again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
+`skipped`. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
+of that landing. A scan with no `--diff` also measures each `landed` pattern: it counts the commits after `landedSha`
+that the signature finds, for each week since then (one week at the least). When the scan ends done, `afterPerWeek`
+holds that rate. A pattern whose `landedSha` is not on main is not measured. A pattern whose signature is `none`, or
+names no known signature, is not measured either: the count of all bug commits is not a count of that pattern. Its
+`afterPerWeek` is set back to null, so it has no `delta`. The scan also counts the self-heals on the files of the
+pattern's `healIds`, for each week before `landedSha` and for as many weeks after it. `baselineHealsPerWeek` and
+`afterHealsPerWeek` hold those rates. They are null for a pattern with no `healIds`. The snapshot's `tests.patternScan.tracked` gives each landed pattern that has both rates:
+`{id, landedSha, baselinePerWeek, afterPerWeek, delta}`, where `delta` is `afterPerWeek` less `baselinePerWeek`. A
+negative `delta` means the pattern comes back less often since its prevention landed.
+
+`conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of the
+pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with the same rule, records, refusals and
+`--edit`. The wave of a card is the place of its tier in the list `LINT`, `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`,
+`REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
+files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
+card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
+`landed` when any of them lands. `filedEvidence` keeps the `signature`, `baselinePerWeek` and `healIds` of the scan
+of each filed card. When a card lands, the pattern takes the values of that card, and its rates measure that card. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
+pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
+issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
+pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
+privacy check refuses.
+
+`conveyor.sh pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of the scan `<id>` as an accepted
+limit: its `status` in `patterns.json` is `dismissed`, and `dismissReason` is the reason. Later scans do not propose
+it or set it back to `proposed`, and `pattern-scan file` does not file its card. The command refuses (exit 2), and sets nothing, when the reason is empty or has more than one
+line, or when the scan has no such pattern. When the store cannot be written, it stops (exit 1).
+
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
 `test.fileCommand`, on main as it is at the ask, in a worktree of that commit (removed when the run ends), on one of the
@@ -3092,8 +3265,9 @@ a step that failed and blocked the card. `conveyor.sh history misses` with no ca
 the steps of the last 7 days, and the number of cards (`cards`). The cost is the cache write price of the model that
 ran the step, from the built-in prices and the pack's `prices`, at the 5-minute or the 1-hour price when all of the
 step's cache writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens gets `usd` null
-when the step wrote at both cache times, when its model has no price or when more than one model ran the step. A sum
-for a cause is null when one of its costs is null.
+when the step wrote at both cache times, when its model has no price, when more than one model ran the step or when
+its misses come from tries on more than one model (`missModels`, for example after `control model` between two tries).
+A sum for a cause is null when one of its costs is null.
 
 Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked, end}`. `time` is the
 start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `end`
@@ -3167,8 +3341,7 @@ The engine's Python files are in the package `conveyor/pylib/`: the state databa
 in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
-the wrong type stops the view, which names the line and the field; with `CONVEYOR_PY_VERIFY=1`, each view is also
-read the old way, and an answer that is not the same fails), the typed schemas of the card records and the control record (`schema.py`, and
+the wrong type stops the view, which names the line and the field), the typed schemas of the card records and the control record (`schema.py`, and
 `controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`), the copy of main's test files that follows no
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,
@@ -3186,8 +3359,11 @@ PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module> <argument>...
 `PYMOD` (in `conveyor/lib/records.sh`) runs the module as `python3 -m` does, but it never loads a module from the
 folder where the command runs. A `pylib` folder in your checkout is never run in place of the engine's own.
 
-When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` ask that daemon,
-as the state database's calls do, and start no Python of their own. When no daemon listens on that socket (the daemon
+The snapshot that `conveyor.sh snapshot` gives the Board and `watch` is built by the package `snapshot/`. Its notices
+(such as that it is made anew from the whole card records) come as the build writes them, also when the daemon builds it.
+
+When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` and the snapshot
+build ask that daemon, as the state database's calls do, and start no Python of their own. When no daemon listens on that socket (the daemon
 was stopped and left its socket file, or the file is gone), these calls run in a Python of their own, as with no
 socket named.
 
@@ -3203,6 +3379,17 @@ how they differ and exits 1. The shell's change stays, and the action ends as it
 `CONVEYOR_PY_VERIFY=1` in the engine's environment, each seat, route, key and account a session asks for is also
 worked out both ways. When the two are not the same, stderr says which one differs, but not its value (a key can be
 in it), and the session gets no answer for it.
+
+To compare the snapshot with the shell's own build, set `CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh snapshot`
+(or in the environment of `conveyor.sh watch`). Each build of the snapshot then runs both ways, at one clock
+(`CONVEYOR_NOW` when you set it). Two
+readings of the machine can change between the two builds, so they can differ by a small amount: `health.diskFreeKb`
+by 1,048,576 KB (1 GiB) or less, and `testSlots.used` by 2 or less. When any other field is not the same, stderr
+names each field that differs (the first 20) with both values. The build is then not kept, and the snapshot exits 3.
+The Board shows the last snapshot that was kept, with the first line of that message as the reason the snapshot
+could not be made. An input of the snapshot (such as the card records) can change while the builds run. So the
+Python build runs once before the shell's build and once after it, and a field passes when the shell's build has it
+as one of the two Python builds has it. The snapshot you get is the second Python build.
 
 The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conveyor/unit/unit.sh` runs them with
 `unittest` when the module changes, and all of them when `unit.sh` changes. A failed case makes `unit.sh` exit 1.

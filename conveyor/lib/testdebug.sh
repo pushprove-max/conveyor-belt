@@ -25,8 +25,34 @@ Evidence: one path:line a line, each with what that line shows.
 Fault: test or engine.
 Runs: before: <n> of <m> failed; after: <n> of 10 passed.
 Fix: your change, as a diff."
+# The model of a test action, as its session starts. taseat(): the Tests seat (the control record's tests), with
+# effort medium when it names none (antigravity: none, its own default for the model, agyexec()). tamodel(): one asked
+# as <cli>:<model>:<effort> (a debugger; a pattern scan's --model, lib/patternscan.sh), of a CLI of <CLIs>. Each takes
+# an effort the CLI takes (EFFORTS) and a model this host can start (seatready(); codex's as codexmodel() names it),
+# sets the caller's cli, model and effort, and when one of these does not hold says why and refuses (exit 2).
+taseat() {
+  local s out
+  s=$(ctl) || return 1
+  s=$(jq -ce '.tests | objects' <<<"$s") \
+    || { echo "conveyor: no Tests seat is set (conveyor.sh control tests <cli> <model> [effort], or the Board's Rules tab); no session started" >&2; return 2; }
+  jqget "$s" cli cli model model effort effort || return 1
+  [ "$effort" != null ] || { effort=medium; [ "$cli" != antigravity ] || effort=''; }
+  out=$(seatready "Tests seat" "$(jq -c '{model, agent: .cli}' <<<"$s")") || { echo "conveyor: $out; no session started" >&2; return 2; }
+  [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
+}
+tamodel() { # <what it is, in the messages> <CLIs, space-separated> <cli>:<model>:<effort>
+  local l=${2// /, } out
+  [[ $l != *", "* ]] || l="${l%, *} or ${l##*, }"
+  [[ $3 =~ ^([a-z]+):([^[:space:]]+):([a-z]+)$ ]] || { echo "conveyor: \"$3\" is no $1: give it as <cli>:<model>:<effort>; no session started" >&2; return 2; }
+  cli=${BASH_REMATCH[1]} model=${BASH_REMATCH[2]} effort=${BASH_REMATCH[3]}
+  [[ " $2 " == *" $cli "* ]] || { echo "conveyor: a $1 runs on $l, not $cli; no session started" >&2; return 2; }
+  jq -e --arg c "$cli" --arg e "$effort" '.[$c] | index($e)' <<<"$EFFORTS" > /dev/null \
+    || { echo "conveyor: $cli takes the effort $(jq -r --arg c "$cli" '.[$c] | join(", ")' <<<"$EFFORTS"), not $effort; no session started" >&2; return 2; }
+  out=$(seatready "$1" "$(jq -cn --arg m "$model" --arg a "$cli" '{model: $m, agent: $a}')") || { echo "conveyor: $out; no session started" >&2; return 2; }
+  [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
+}
 tadebug() { # <test file> <case> <cli>:<model>:<effort>...
-  local f=${1:-} c=${2:-} sha b g p x s cli model effort out id round='' rs=() ids=() rc=0
+  local f=${1:-} c=${2:-} sha b g p x s cli model effort id round='' rs=() ids=() rc=0
   [ $# -ge 3 ] || { echo "usage: conveyor.sh testaction debug <test file> <case> <cli>:<model>:<effort> [...], 1 to $TADEBUGMAX debuggers" >&2; return 2; }
   shift 2
   [ $# -le "$TADEBUGMAX" ] || { echo "conveyor: a debug run has 1 to $TADEBUGMAX debuggers, not $#; no session started" >&2; return 2; }
@@ -57,13 +83,7 @@ tadebug() { # <test file> <case> <cli>:<model>:<effort>...
     echo "conveyor: $f has no case \"$c\" on $BRANCH; no session started" >&2; return 2
   fi
   for s; do
-    [[ $s =~ ^([a-z]+):([^[:space:]]+):([a-z]+)$ ]] || { echo "conveyor: \"$s\" is no debugger: give each as <cli>:<model>:<effort>; no session started" >&2; return 2; }
-    cli=${BASH_REMATCH[1]} model=${BASH_REMATCH[2]} effort=${BASH_REMATCH[3]}
-    [[ $cli = claude || $cli = codex ]] || { echo "conveyor: a debugger runs on claude or codex, not $cli; no session started" >&2; return 2; }
-    jq -e --arg c "$cli" --arg e "$effort" '.[$c] | index($e)' <<<"$EFFORTS" > /dev/null \
-      || { echo "conveyor: $cli takes the effort $(jq -r --arg c "$cli" '.[$c] | join(", ")' <<<"$EFFORTS"), not $effort; no session started" >&2; return 2; }
-    out=$(seatready debugger "$(jq -cn --arg m "$model" --arg a "$cli" '{model: $m, agent: $a}')") || { echo "conveyor: $out; no session started" >&2; return 2; }
-    [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
+    tamodel debugger 'claude codex' "$s" || return
     rs+=("$(jq -cn --arg c "$cli" --arg m "$model" --arg e "$effort" '{cli: $c, model: $m, effort: $e}')")
   done
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }

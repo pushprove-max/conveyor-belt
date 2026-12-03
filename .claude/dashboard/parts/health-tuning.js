@@ -53,6 +53,11 @@
   }
   // Opens the target's reading when it has none yet.
   const want = (target, ctx) => { const r = R[target]; if (!r.data && !r.error) read(target, ctx); };
+  // Gives the keyboard focus to tab `to` of the bar box, after a redraw removed the element that had it.
+  const focusTab = (box, to) => {
+    const again = box && Array.from(box.querySelectorAll('.metrics-tab')).find((x) => x.dataset.tab === to);
+    if (again) again.focus();
+  };
   // A bar of tabs as the Metrics panel's (.metrics-tabs): pick(id) is called on a click, or an arrow key, Home or End.
   function bar(ctx, label, list, now, pick) {
     const box = ctx.h('div', 'metrics-tabs');
@@ -68,8 +73,7 @@
       const go = (to, e) => {
         const tabs = e.currentTarget.closest('.metrics-tabs');
         pick(to);
-        const again = tabs && Array.from(tabs.querySelectorAll('.metrics-tab')).find((x) => x.dataset.tab === to);
-        if (again) again.focus();
+        focusTab(tabs, to);
       };
       b.addEventListener('click', (e) => go(id, e));
       b.addEventListener('keydown', (e) => {
@@ -86,8 +90,12 @@
   // The panel's parts under its tab bar: status (the Status tab's parts), the Performance view (parts/health-perf.js,
   // which el, the panel's element, tells whether the panel is in view) or the Machine tuning view. Leaving Performance
   // stops its live reads at once, before the panel is drawn again. Performance's machine switcher has the same targets;
-  // its local bottleneck callout opens Machine tuning on the machine it read (tune).
-  const perf = () => window.DASH_APP.use('health-perf', { bar, button, targets: TARGETS, tune: (ctx, target) => open(ctx, 'tuning', target) });
+  // its local bottleneck callout opens Machine tuning on the machine it read (tune), and the focus goes to the Machine
+  // tuning tab of the panel (S.el), as a click on that tab gives it: the redraw removes the callout's button.
+  const perf = () => window.DASH_APP.use('health-perf', { bar, button, targets: TARGETS, tune: (ctx, target) => {
+    open(ctx, 'tuning', target);
+    focusTab(S.el && S.el.querySelector('.metrics-tabs[aria-label="Health"]'), 'tuning');
+  } });
   // Opens a tab (on Machine tuning, of the target given, else of the one picked last) and draws the panel again.
   function open(ctx, id, target = S.target) {
     S.tab = id;
@@ -96,6 +104,7 @@
     ctx.redraw();
   }
   function tabbed(ctx, status, el) {
+    S.el = el;
     const tabs = bar(ctx, 'Health', TABS, S.tab, (id) => open(ctx, id));
     const shown = { tuning: () => [keyed(view(ctx), 'tuning')], perf: () => [keyed(perf().view(ctx, el), 'perf')] }[S.tab];
     return [keyed(tabs, 'tabs'), ...(shown ? shown() : status)];

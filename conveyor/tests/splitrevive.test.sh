@@ -76,6 +76,19 @@ t_splitreviverelkept() {
     || fail "revive \"\" of c7-7, which split #7 released with a sum, did not hold #7 with its released entry kept (exit $RC): $(jq -c '[.held, .released]' "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }
 
+# Bug caught: the owner's `control hold 7` of #7, the umbrella c7-7's split holds, took its released entry out, so a
+# retried slice of #7 later read the text edited after the yes. That hold keeps #7's entry; #8 in the same command, no
+# umbrella, is held and loses its own.
+t_splitholdownerrel() {
+  splitgone
+  jq -c '.released = {"7": {at: "2026-11-01T00:00:00Z", sum: ("a" * 64)}, "8": "2026-11-01T00:00:00Z"}' "$ST/control.json" > "$STUB/c.new" \
+    && mv "$STUB/c.new" "$ST/control.json" || fail "the released entries of #7 and #8 could not be written"
+  fx_in 'revive "" && control hold 7 >/dev/null && cp "$ST/control.json" "$STUB/one.json" && control hold 7 8 >/dev/null'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held, .released["7"].sum == ("a" * 64)]' "$STUB/one.json")" = '[[7],true]' ] \
+    && [ "$(jq -c '[.held, (.released | keys), .released["7"].sum == ("a" * 64)]' "$ST/control.json")" = '[[7,8],["7"],true]' ] \
+    || fail "control hold 7, then control hold 7 8, with #7 the umbrella of c7-7's split, did not keep #7's released entry or did not hold #8 (exit $RC): $(jq -c '[.held, .released]' "$STUB/one.json" "$ST/control.json" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
 # Card c7-7 recorded its split line, slices filed, and its process is gone; revive() cannot hold #7, and the owner then
 # presses Retry on c7-7 (retry 7). Bug caught (review of the split retry): a hold that failed was not read, and #7 went
 # back to the pick unheld, built whole beside its slices. c7-7 is blocked, #7 is not given back, and the line names the

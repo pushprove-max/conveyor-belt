@@ -528,7 +528,8 @@ def records(log, label, after, dec, last, why):
         if st == "start" and ln.get("of") != "rebase":
             continue
         sec = None if st == "picked" else alt(ln.get("sec"), None) if st in ("judge", "warm") else alt(ln.get("took"), None)
-        at = alt(ln.get("judgedAt"), ln.get("time")) if st == "judge" else ln.get("time")  # a judge's step ends when its call ended
+        # A judge's step ends when its call ended, a keep-warm ping's when the ping ended: not when their lines were written.
+        at = alt(ln.get("judgedAt"), ln.get("time")) if st == "judge" else alt(ln.get("pingedAt"), ln.get("time")) if st == "warm" else ln.get("time")
         out.append({"name": lname(ln, nth), "state": lstate(ln), "sec": sec, "at": at, **lextra(ln), **lmore(ln)})
     if label != "" and after != "wait":
         if after in FAILS:

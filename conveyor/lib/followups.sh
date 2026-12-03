@@ -319,13 +319,19 @@ fushut() { # <issue>: unfile() closes it, once (its shut and n)
 # a rule not read, files as queue does. followups() holds such follow-ups, or puts their findings on the self-heals list (P2BATCH) for a harm batch card (lib/healsharmbatch.sh).
 p2rule() { local r f; r=$(ctl 2>/dev/null | jq -r '.rules.p2followups // empty' 2>/dev/null) && [[ $r =~ ^(hold|batch)$ ]] || return 0
   for f; do [[ $f =~ \[P([0-3])\] ]] && [[ ${BASH_REMATCH[1]} == [23] ]] || return 0; done; echo "$r"; }
+# Whether <finding> is marked [cleanup] (REVIEWT: its fix changes no behaviour), among the marks before its text. A
+# finding followups() parks on the self-heals list in place of a follow-up (FULOW, P2BATCH; FUCAP: healscap(),
+# lib/heals.sh) is harm, or cleanup when marked so: a batch of cleanup findings alone then has no type label and keeps
+# its Cleanup: line (healsbatch(), lib/heals.sh). Bug: each was harm, so such a batch was built as a bug and blocked
+# for having no failing test.
+cleanmark() { grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' <<<"$1"; } # <finding>
 rlpick() {
   [ -n "${rlfind:-}" ] && [[ $1 == "$rlfind"* ]] || return 0
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
 followups() { # <card> <issue json> <review file>
   local f mark where n pn p2 nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
-  local why ofc=${3%.review}.outfiled ek healed=0 lw from lv k kept=() go=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
+  local why ofc=${3%.review}.outfiled ek pk healed=0 lw from lv k kept=() go=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
   packget privacy.mode pm || { echo "cannot read the pack's privacy mode"; return 1; }
@@ -356,7 +362,7 @@ followups() { # <card> <issue json> <review file>
       lw=$(healscap "$1" "$(jq -r .number <<<"$2")" "$area" "$f"); k=$?; [ -z "$lw" ] || printf '%s\t%s\n' "$lw" "$f" >> "$fc"
       [ "$k" != 0 ] || { printf '%s\n' "$f" >> "${3%.review}.fulow"; continue; }; unfile "$n" "$3" "${nums[@]}"; echo "a finding at the follow-up depth cap could not be written to $SELFHEALS, or filed as its own card, so nothing landed (finding: ${f:0:200})"; return 1
     fi
-    lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: that one goes there with PIPEHEAL (below)
+    pk=harm; ! cleanmark "$f" || pk=cleanup; lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review "$pk" >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: that one goes there with PIPEHEAL (below)
     # A finding that holds a word or phrase of auto.reserved (in any case, as auto decide reads it) is never let
     # through: it waits for the owner. Bug: a follow-up on the card's own file about security went unheld.
     free='' rsv=''; if [ -n "$cost" ] && [ -n "$own" ]; then
@@ -374,7 +380,7 @@ followups() { # <card> <issue json> <review file>
     fi
     # p2followups batch (p2rule()): one to be filed unheld, not rl's, goes on the self-heals list. One not written lands nothing.
     if [ "$p2" = batch ] && [ -z "$rl" ] && { [ -z "$cost" ] || [ -n "$free" ]; }; then
-      healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$P2BATCH" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue
+      healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$P2BATCH" "$f" review "$pk" >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue
       unfile "$n" "$3" "${nums[@]}"; echo "a finding of a review with no P0 or P1 finding could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1
     fi
     [ "$rl" != hold ] || free=''; [ "$rl" = rl ] || rl=''
@@ -397,7 +403,7 @@ followups() { # <card> <issue json> <review file>
     # redundant check) needs no type label: a card of such findings alone has none, so it skips the bug-card check
     # (card.sh): no test can fail on main for them. Its body says so (Cleanup:), and its review judges that the change
     # keeps behaviour. A finding with no such mark is a bug: its card has the type label (fufile()). Bug: such a follow-up was built as a bug and blocked for having no failing test.
-    kind=$TYPE; ! grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' <<<"$f" || kind=''
+    kind=$TYPE; [ "$pk" != cleanup ] || kind=''
     # An outside finding (<worktree>.outside) that the review does not hold as a finding: the judge's reason is its why.
     why=''; leftovers "$3" | grep -Fxq -- "$f" || why=$(jq -r --arg f "$f" 'select(.finding == $f) | .reason' "${3%.review}.outside" 2>/dev/null | head -n 1)
     # Its kind (judged(): the last ruling kept in <worktree>.effects or .outside) and the judge's reason; with none, harm.
@@ -460,7 +466,8 @@ GUARDLESS=' (it names no check found at a file:line of the code that stops the o
 # and one a batch card holds stays as it is. On the self-heals list the same finding of a later card is that entry too,
 # and one found again after it expired takes its line back from HEALSDROPPED; either way the entry is seen now, and
 # the id printed is the entry's own. The finding and the reason are each one line; effect is its kind (self-heals when not given), or harm
-# for a finding parked on the self-heals list by FUCAP, FULOW, PIPEHEAL or PIPERES (capheals(), followups()). Prints the
+# for a finding parked on the self-heals list by FUCAP, FULOW, P2BATCH, PIPEHEAL or PIPERES (capheals(), followups()), cleanup
+# for one of FUCAP, FULOW or P2BATCH marked [cleanup] (cleanmark()). Prints the
 # entry's id. Its area is that of the file the finding names, else <area> (areapick(), lib/areas.sh). <heal> (healways()) is kept as heal on an entry of effect self-heals only:
 # one not of healways(), or with another effect, is dropped and the entry written without it. A sighting with a kind sets the heal it gives, or takes it off, on an entry no batch card holds (HEALSSAME again).
 # Callers: judged() (lib/review.sh, from: review, by healsput()), followups() (a finding left at a first card's last review) and healssort() (lib/heals.sh, from: sort).
@@ -549,7 +556,7 @@ declinedbuild() { # <id>
     state=$(timeout 20 gh issue view "$src" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''; a=$(filearea "" "$(jq -r .finding <<<"$l")") || a=''
     # Its Done-when item (gh_write files no issue without one): a [cleanup] finding, as followups() reads the mark, has no fault to test.
     dw="The finding's proof input no longer shows the problem, and a test runs that input."
-    ! jq -r .finding <<<"$l" | grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' || dw='The finding no longer holds, and the code does what it did before.'
+    ! cleanmark "$(jq -r .finding <<<"$l")" || dw='The finding no longer holds, and the code does what it did before.'
     out=$(gh_write issue create --title "$(jq -r '.finding[0:200]' <<<"$l")" ${a:+--label "$a"} --body "$(jq -r --arg dep "$([ "$state" = CLOSED ] || echo "Depends on: #$src")" --arg dw "$dw" \
       '"Conveyor declined this review finding. Then the owner asked on the Board to build it.\n\nFinding: \(.finding)\nFrom: Conveyor card \(.card), issue #\(.issue)\nWho declined it: \(.by)\nThe reason to decline it: \(.why)\n\n## Done when\n- \($dw)" + if $dep == "" then "" else "\n\n" + $dep end' <<<"$l")" 2>&1) \
       && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: the issue was not filed: ${out:0:400}" >&2; exit 1; }
@@ -662,7 +669,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # did its work outside the repository: records in the state folder, issues filed) goes to one review the same way
 # (OUTSIDE): it checks the issue's Done-when lines against the evidence the line names, and on its GO
 # doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings.
-# Anything else blocks the card with the reason; there is no fix round.
+# The owner's answer that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round.
 # The untouched worktree is first moved to main as it stands, so the reviewer reads today's main, not the one the
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless
 # every file the ALREADY-DONE line names is the same on the new main (issue 552: on a busy belt main moves during
@@ -684,6 +691,7 @@ nochange() { # <card> <issue> <worktree> <brief>
     if [ -n "$t" ]; then why+=" The build session ended with exit 0 and no reply after $t turns, twice (resumed once)."; else why+=" The session ended well (exit 0) but left no reply."; fi
     why+=$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
   ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return
+  ! wontfix "$c" "$n" "$wt" || return # the owner chose to end the card with no change (lib/decision.sh): it closes, with no review
   r=$(lastreply "$wt.out" whole)
   said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac

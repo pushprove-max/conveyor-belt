@@ -133,13 +133,14 @@ mutskipped() { ! mutin test || printf '%s' '; the rule Mutation checks is at Tes
 # with no result left out. A file with no source of a kind the rules read, no mutant, a run with no mutant that does
 # not pass, or no mutant with a result has no score (null, and why says why) and passes.
 # Sets MUTLINE, the test line's mutation field ([{file, seed, tried, killed, survived (each as mutants has it),
-# noresult, score, why when score is null}], [] when no file was checked), and MUTWHY. 0: the rule runs no check at
+# noresult, score, why when score is null}], [] when no file was checked), MUTWHY, and MUTOFF (1 when the rule runs no
+# check at <step>, else empty; mutstep() then counts no seconds for the check). 0: the rule runs no check at
 # <step>, no test file changed, or each file passed; 1: a file scored under rules.mutmin (MUTWHY names each such file,
 # its score and each mutant it did not catch: source:line, before -> after); 2: the check could not run (MUTWHY says why).
 mutgate() { # <the card's worktree> [step: test or build]
   local wt=$1.mut min sha out f s k x i n m t=() fl=() src=() sv tried killed noresult why rc=0
-  MUTLINE='[]' MUTWHY=''
-  mutin "${2:-test}" || return 0
+  MUTLINE='[]' MUTWHY='' MUTOFF=''
+  mutin "${2:-test}" || { MUTOFF=1; return 0; }
   min=$(jq -r '.rules.mutmin' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)
   [[ $min =~ ^([1-9][0-9]?|100)$ ]] || { MUTWHY="its minimum score (rules.mutmin) is not a whole number from 1 to 100: ${min:0:40}"; return 2; }
   sha=$(git -C "$1" rev-parse -q --verify HEAD 2>&1) && sha=$(cd "$1" && git commit-tree "$(git write-tree)" -p "$sha" -m "conveyor mutation check" 2>&1) \
@@ -191,11 +192,25 @@ mutgate() { # <the card's worktree> [step: test or build]
 # check's), 2 the check could not run (MUTWHY says why). Its seconds, its waits for a slot too, are added to card()'s
 # sec, the step's time on its test line (bash's dynamic scope), and its waits for a slot (the growth of TEST_SLOTS) to
 # the step's slot wait (TEST_STEPWAIT, which stepwait() ended before the check), and when they were (the growth of
-# TEST_SLOTSAT) to TEST_STEPWAITAT, so they are not counted as running time; the step's runs end with it (TEST_STEPEND).
+# TEST_SLOTSAT) to TEST_STEPWAITAT, so they are not counted as running time; the end of the step's runs (TEST_STEPEND) moves to the check's end, with the wait before the check in sec and TEST_STEPWAITAT, not in the slot wait.
 mutstep() { # <worktree>
-  local x s=$SECONDS w=${TEST_SLOTS:-0} a=${#TEST_SLOTSAT}; mutgate "$1"; x=$?; sec=$((sec + SECONDS - s))
+  local x s=$SECONDS c=$EPOCHSECONDS g=0 w=${TEST_SLOTS:-0} a=${#TEST_SLOTSAT}; mutgate "$1"; x=$?; s=$((SECONDS - s))
+  # A check the rule Mutation checks did not run (MUTOFF) took no time: its seconds are 0, as bash's clock can tick
+  # during its rule lookup. A check the rule ran keeps its seconds, its search for changed test files too.
+  [ -z "${MUTOFF:-}" ] || s=0
+  sec=$((sec + s))
+  # A check that took seconds ends the step's runs (TEST_STEPEND) when it ended. A wait between stepwait end and its
+  # start (g, settle()'s records lock) is added to sec, and when it was to TEST_STEPWAITAT, so the running hours place
+  # the runs before it and the check after it. It is not added to the slot wait (TEST_STEPWAIT, the test line's
+  # slotWait): no test slot was waited for, and the Board's Health reads that field as test-slot waits. A check that
+  # took none (Mutation checks off) leaves the end and sec alone: an end moved by that wait placed the step's runs that
+  # much later.
   # shellcheck disable=SC2034 # TEST_STEPEND is read by testrec() (lib/testrun.sh) and reusedrec() (lib/testcache.sh)
-  [ -z "${TEST_STEPWAIT:-}" ] || { TEST_STEPWAIT=$((TEST_STEPWAIT + ${TEST_SLOTS:-0} - w)); TEST_STEPWAITAT+=${TEST_SLOTSAT:a}; TEST_STEPEND=$EPOCHSECONDS; }
+  [ -z "${TEST_STEPWAIT:-}" ] || {
+    [ "$s" = 0 ] || [[ ! ${TEST_STEPEND:-} =~ ^[0-9]+$ ]] || {
+      [ "$c" -le "$TEST_STEPEND" ] || { g=$((c - TEST_STEPEND)); TEST_STEPWAITAT+="$TEST_STEPEND:$c "; sec=$((sec + g)); }
+      TEST_STEPEND=$((TEST_STEPEND + g + s)); }
+    TEST_STEPWAIT=$((TEST_STEPWAIT + ${TEST_SLOTS:-0} - w)); TEST_STEPWAITAT+=${TEST_SLOTSAT:a}; }
   [ $x != 1 ] || printf 'conveyor: %s\n' "$MUTWHY" >> "$1.test"
   return $x
 }

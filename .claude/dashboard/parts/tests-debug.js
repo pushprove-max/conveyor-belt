@@ -286,6 +286,6 @@
     ({ S, list, obj, num, button, field, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
       ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw } = shared);
     Object.assign(S, { debugAsk: null, debugPick: new Map(), debugReads: new Map(), debugFull: new Set(), debugFix: new Set(), debugFiled: new Map() });
-    return { COUNT, debugBtn, debugBox, debugRun };
+    return { COUNT, debugBtn, debugBox, debugRun, modelsOf, effortsOf, effortFor };  // the lists, the Commit patterns box's too
   });
 })();

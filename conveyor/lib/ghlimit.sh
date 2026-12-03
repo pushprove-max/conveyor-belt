@@ -32,9 +32,11 @@ ghlimitput() { local f=$GHLIMIT.$BASHPID; jq -cn --arg u "$1" '{until: $u}' > "$
 # The issue a card's brief is built from (cardissueof(), lib/card.sh), as gh issue view prints it: from the open issues
 # the pick read (ISSUES, asked() in lib/issues.sh) when that list holds its body, else asked of GitHub, gh's error on
 # stderr. Fails with 3 when GitHub's limit refused that read. Bug: each card asked GitHub again for the issue it was picked from.
-ghissue() { # <issue>
+# With fresh, always asked of GitHub: a slice's parent (sliceget(), lib/paths.sh) is not the issue the pick read, and the
+# list can be older than the owner's last edit of it (land-branch reads no list). Bug: a part missed a ruling saved since.
+ghissue() { # <issue> [fresh]
   local v f rc
-  v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone}' "$ISSUES" 2>/dev/null) \
+  [ "${2:-}" != fresh ] && v=$(jq -ce --argjson n "$1" 'first(.[]? | objects | select(.number == $n and (.body | type) == "string")) | {number, title, body, labels, milestone}' "$ISSUES" 2>/dev/null) \
     && { printf '%s\n' "$v"; return 0; }
   f=$(mktemp) || return 1
   v=$(gh issue view "$1" --json number,title,body,labels,milestone 2>"$f"); rc=$?

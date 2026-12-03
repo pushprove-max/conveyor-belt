@@ -219,7 +219,8 @@ test('Tests in place: a refresh leaves the focus on the control that had it, not
   results(w).open = true;
   const waits = () => tp(w).querySelector('.tests-filters [data-act="filter"][data-filter="waits"]');
   assert.ok(waits() && waits() !== tp(w).querySelector('.tests-filters [data-act="filter"]') && results(w).querySelectorAll('[data-act="goto"]').length === 2, 'the Waits filter chip, not the first chip, and two action rows with a file button show');
-  // The rule's field is drawn anew at each refresh, so it is found again by its rule; the chip and the button are kept.
+  // The rule's field is drawn anew at a refresh unless it has the focus and is drawn the same, so it is found again by
+  // its rule; the chip and the button are kept.
   [['the Waits filter chip', waits],
     ['the second action row\'s file button', () => act(resultRow(w, 'fedcba987654'), 'goto')],
     ['the second rule\'s limit field', () => auto(w).querySelector('.tests-rule[data-rule="flaky often"] [data-act="rule-limit-field"]')]].forEach(([name, find], i) => {

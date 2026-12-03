@@ -129,14 +129,16 @@ test('follow-ups: with no issue queued, Queue does not say "Nothing queued" over
 });
 
 // Bug it catches (E10): with no issue queued and the filter hiding every follow-up card Queue lists, Queue said
-// "Nothing queued", while its head still counts those cards.
-test('follow-ups: with no issue queued, a filter that hides every follow-up card says nothing queued matches it', () => {
+// "Nothing queued", while its head still counts those cards. One case a group: with cards in both, a count that left
+// out fu.next or fu.held alone (board.js, listed) still passed, as the other group kept it above zero.
+const filterHides = (group, held) => test(`follow-ups: with no issue queued and only ${group} cards, a filter that hides them says nothing queued matches it`, () => {
   const w = boot({ tab: 'overview' }), d = snapshot();
-  // No test fix c9-t: it alone made the filter-empty count nonzero, so a count without fu.next and fu.held passed.
-  d.panels.board.data.cards = d.panels.board.data.cards.filter((x) => x.cardKind !== 'test');
+  // No test fix c9-t: it alone made the filter-empty count nonzero. No follow-up card of the other group.
+  d.panels.board.data.cards = d.panels.board.data.cards.filter((x) => x.cardKind !== 'test' && x.held === held);
   d.panels.board.data.queue = [];
   d.panels.board.data.control.order = [];
   deliver(w, d);
+  assert.deepEqual(groups(w).map((g) => g.dataset.group), [group], `with no filter, Queue lists the ${group} group alone`);
   const text = board(w).querySelector('.board-viewbar [data-filter="text"]');
   text.value = 'nomatchanywhere'; text.dispatchEvent(new w.Event('input'));
   const col = column(w, 'queue');
@@ -144,6 +146,8 @@ test('follow-ups: with no issue queued, a filter that hides every follow-up card
   assert.equal(col.querySelector('.board-queue-empty'), null, `no "Nothing queued", with the filter "nomatchanywhere" and the queue []: ${col.textContent}`);
   assert.match(col.querySelector('.board-unmatched').textContent, /^Nothing queued matches the filter/, 'the line of a filter that hides what Queue lists');
 });
+filterHides('followups-next', false);
+filterHides('followups-held', true);
 
 // Bug it catches: a follow-up chip, group or line drawn (as "0 follow-ups") for a snapshot with no follow-up card.
 test('follow-ups: with none open, no chip, group or split line', () => {

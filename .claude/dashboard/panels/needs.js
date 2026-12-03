@@ -696,12 +696,12 @@ window.DASH_APP.panel({
       let options = Array.isArray(x.options) ? x.options : [];
       if (!options.length && x.proposedDefault) options = [x.proposedDefault];
       const typed = h('button', 'btn btn-primary', 'Answer'), controls = [field, typed];
-      options.forEach((o) => {
-        const b = h('button', 'btn', o === x.proposedDefault ? `${o} (default)` : o);
-        b.type = 'button';
-        b.addEventListener('click', () => send(x, o, note, controls));
-        form.append(b);
-        controls.push(b);
+      // An option's text is one span (its sentences run on and wrap). Two answers that differ only in spaces must look apart: a code span keeps its padding, and a space at an end, which a button does not show, is drawn as ␣.
+      const ends = (s) => (s ? [h('span', 'option-space', s.replace(/\s/g, '␣'))] : []), part = (o) => /^(\s*)([\s\S]*?)(\s*)$/.exec(o);
+      options.forEach((o, i) => { // The default has a chip: a text mark can be another option's own text.
+        const b = h('button', 'btn btn-option'), mine = o === x.proposedDefault, [, lead, mid, tail] = part(o), said = h('span', 'option-said');
+        said.append(...ends(lead)); ctx.text.fill(said, mid, null, new Set(), 'why', true); said.append(...ends(tail)); b.append(said); b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
+        b.addEventListener('click', () => send(x, o, note, controls)); form.append(b); controls.push(b);
       });
       typed.type = 'button';
       typed.addEventListener('click', () => send(x, field.value.trim(), note, controls));

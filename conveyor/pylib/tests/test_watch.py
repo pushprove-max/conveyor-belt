@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: Apache-2.0
+"""watch.Stream (`conveyor.sh watch`): a snapshot line goes only on a change of content, and the refresh comes every
+REFRESH seconds while a card is in flight, IDLE_REFRESH while none is (the idle mode: an empty belt sent the whole
+snapshot every 30 s). Run by conveyor/unit/unit.sh when pylib/watch.py changes:
+PYTHONPATH=conveyor python3 -S -m unittest."""
+import importlib
+import os
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from pylib import watch
+
+ENV = 'CONVEYOR_WATCH_REFRESH'
+
+
+def load(value):
+    """watch imported again with CONVEYOR_WATCH_REFRESH=<value> (None: unset); the env is put back as it was."""
+    old = os.environ.pop(ENV, None)
+    try:
+        if value is not None:
+            os.environ[ENV] = value
+        return importlib.reload(watch)
+    finally:
+        os.environ.pop(ENV, None)
+        if old is not None:
+            os.environ[ENV] = old
+
+
+def snap(at, age, *cards):
+    """A snapshot as `conveyor.sh snapshot` prints it, its belt each (card, step, landed)."""
+    return {'snapshotAt': at, 'snapshotAge': age, 'health': {'models': {}},
+            'belt': [{'card': c, 'step': step, 'landed': landed, 'done': {}} for c, step, landed in cards]}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        load(None)
+        self.addCleanup(importlib.reload, watch)  # the module as the env has it, for the next test
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state, self.cards, self.main = (os.path.join(tmp.name, n) for n in ('state', 'cards', 'main'))
+        for d in (self.state, self.cards, self.main):
+            os.makedirs(d)
+        send = mock.patch.object(watch.Out, 'send')
+        self.send = send.start()
+        self.addCleanup(send.stop)
+
+    def stream(self):
+        s = watch.Stream(self.state, self.cards, self.main)
+        self.addCleanup(shutil.rmtree, s.github, True)
+        return s
+
+    def lines(self):
+        """The snapshot lines sent: (why, the card steps of its belt)."""
+        return [(c.kwargs['why'], [b['step'] for b in c.kwargs['snap']['belt']])
+                for c in self.send.call_args_list if c.args == ('snapshot',)]
+
+
+class ChangeOnly(Base):
+    # Bug it catches: the host sent the whole snapshot (16 MB on a long history) at every refresh, though only its
+    # snapshotAt and snapshotAge were new; and a hash that took those in, or that dropped a real change, fails here.
+    def test_a_snapshot_new_only_in_its_date_and_age_sends_no_line_and_a_changed_card_does(self):
+        s, began = self.stream(), time.monotonic()
+        s.send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0.5, ('c1', 'build', False)))
+        s.send_snapshot('refresh', began, snap('2026-12-01T00:05:00Z', 2.25, ('c1', 'build', False)))
+        self.assertEqual(self.lines(), [('start', ['build'])],
+                         f'two snapshots new only in snapshotAt and snapshotAge sent {self.lines()}, not one line')
+        s.send_snapshot('record', began, snap('2026-12-01T00:06:00Z', 0.1, ('c1', 'review', False)))
+        self.assertEqual(self.lines(), [('start', ['build']), ('record', ['review'])],
+                         f'c1 moved from build to review and the lines sent were {self.lines()}')
+
+    # Bug it catches: an unchanged read was dropped whole, so its new snapshotAt never reached the reader: the Board
+    # showed a current snapshot as Old after 60 s, and as rebuilding for ever after a lag line. It also catches a
+    # lag line counted from the last full snapshot, not the last dated one.
+    def test_an_unchanged_read_sends_a_same_line_with_its_new_date(self):
+        s, began = self.stream(), time.monotonic()
+        s.send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0, ('c1', 'build', False)))
+        s.sent_at -= 600  # the full snapshot was sent 10 minutes ago
+        for at in ('2026-12-01T00:05:00Z', '2026-12-01T00:10:00Z'):
+            s.send_snapshot('refresh', time.monotonic(), snap(at, 0, ('c1', 'build', False)))
+        same = [c.kwargs for c in self.send.call_args_list if c.args == ('same',)]
+        self.assertEqual([(k['why'], k['snapshotAt'], 'snap' in k, k['every']) for k in same],
+                         [('refresh', '2026-12-01T00:05:00Z', False, watch.REFRESH), ('refresh', '2026-12-01T00:10:00Z', False, watch.REFRESH)],
+                         f'two unchanged reads after the first snapshot, c1 in its build, sent the same lines {same}')
+        self.assertEqual(s.kept_lag(), 0, 'the lag after a same line read just now, 10 minutes after the full one')
+
+    # Bug it catches: with an empty belt the next read comes only after IDLE_REFRESH, and the reader showed the
+    # snapshot as Old a minute after each read. Each snapshot and same line says when the next read comes (every),
+    # as refresh_every() says after this read: IDLE_REFRESH once the belt is empty, not the REFRESH of the last belt.
+    def test_each_line_names_when_its_next_read_comes(self):
+        s = self.stream()
+        s.send_snapshot('start', time.monotonic(), snap('2026-12-01T00:00:00Z', 0, ('c1', 'build', False)))
+        s.send_snapshot('record', time.monotonic(), snap('2026-12-01T00:01:00Z', 0))
+        s.send_snapshot('refresh', time.monotonic(), snap('2026-12-01T00:06:00Z', 0))
+        sent = [(c.args[0], c.kwargs['every']) for c in self.send.call_args_list if c.args[0] in ('snapshot', 'same')]
+        self.assertEqual(sent, [('snapshot', watch.REFRESH), ('snapshot', watch.IDLE_REFRESH), ('same', watch.IDLE_REFRESH)],
+                         f'c1 in its build, then an empty belt read twice: the lines sent were {sent}')
+        self.assertNotEqual(watch.REFRESH, watch.IDLE_REFRESH, 'the two intervals must differ for this test to tell them apart')
+
+    # Bug it catches: a hash kept past its stream (on the class or the module) leaves a reader that connects again
+    # with no snapshot at all, as the one it would get is the last one the old stream sent.
+    def test_the_first_snapshot_of_a_new_stream_is_sent_though_the_last_stream_sent_the_same(self):
+        began = time.monotonic()
+        self.stream().send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0, ('c1', 'build', False)))
+        self.stream().send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0, ('c1', 'build', False)))
+        self.assertEqual(self.lines(), [('start', ['build'])] * 2, f'a second stream with the same snapshot sent {self.lines()}')
+
+    # Bug it catches: a push changes lastPushAt, a field of the line and not of the snapshot; a hash of the snapshot
+    # alone dropped the line, and the Board kept the push's old time.
+    def test_a_new_push_time_alone_sends_a_line(self):
+        s, began = self.stream(), time.monotonic()
+        s.send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0))
+        with open(os.path.join(self.state, 'pushed'), 'w'):
+            pass
+        s.send_snapshot('record', began, snap('2026-12-01T00:00:00Z', 0))
+        self.assertEqual([w for w, _ in self.lines()], ['start', 'record'], f'the pushed file made and the lines sent were {self.lines()}')
+
+
+class Refresh(Base):
+    # Bug it catches: the host read and sent the snapshot every 30 s with an empty belt; and a card in flight must
+    # still get its clock-only changes (a step stuck for want of output) every 30 s.
+    def test_the_refresh_is_300_s_with_no_card_in_flight_and_30_s_with_one(self):
+        s, began = self.stream(), time.monotonic()
+        self.assertEqual(s.refresh_every(), 30, 'before any snapshot was sent (no belt known yet)')
+        s.send_snapshot('start', began, snap('t', 0))
+        self.assertEqual(s.refresh_every(), 300, 'with an empty belt')
+        s.send_snapshot('record', began, snap('t', 0, ('c1', 'build', False)))
+        self.assertEqual(s.refresh_every(), 30, 'with c1 in its build')
+        s.send_snapshot('record', began, snap('t', 0, ('c1', 'push', True)))
+        self.assertEqual(s.refresh_every(), 300, 'with c1 landed, waiting for its push only')
+        s.send_snapshot('record', began, snap('t', 0, ('c1', 'push', True), ('c2', 'review', False)))
+        self.assertEqual(s.refresh_every(), 30, 'with c1 landed and c2 in its review')
+
+    # Bug it catches: a test or an operator that sets the refresh gets it only while a card is in flight.
+    def test_conveyor_watch_refresh_sets_both(self):
+        load('7')
+        send = mock.patch.object(watch.Out, 'send')  # the module was loaded again: its Out is a new class
+        send.start()
+        self.addCleanup(send.stop)
+        s, began = self.stream(), time.monotonic()
+        s.send_snapshot('start', began, snap('t', 0))
+        self.assertEqual(s.refresh_every(), 7, f'with {ENV}=7 and an empty belt')
+        s.send_snapshot('record', began, snap('t', 0, ('c1', 'build', False)))
+        self.assertEqual(s.refresh_every(), 7, f'with {ENV}=7 and c1 in its build')
+
+
+class Stop(BaseException):
+    """Ends Stream.run, which loops for ever, from the ask it was waited for."""
+
+
+class RunAsks(Base):
+    # Bug it catches: run() kept its own REFRESH and never asked refresh_every, so a quiet watch with an empty belt
+    # still asked for a snapshot every 30 s (or a busy one only every 300 s). The real run() loop runs here, in a
+    # thread, to its first refresh: a direct call of refresh_every cannot show that run() waits on it.
+    def run_to_refresh(self, belt):
+        s = self.stream()
+        s.snapshots = lambda: None  # no snapshot is built: the belt below stands as the last one sent
+        s.githubs = s.first_github.set  # GitHub's first answer is in: the stream starts at once
+        s.belt, s.models = belt, {}
+        asked, refresh = [], threading.Event()
+
+        def ask(why):
+            asked.append(why)
+            if why == 'refresh':
+                refresh.set()
+                raise Stop
+
+        def run():
+            try:
+                s.run()
+            except Stop:
+                pass
+        s.ask = ask
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        got = refresh.wait(10)
+        t.join(10)
+        return got, asked
+
+    def test_run_asks_the_idle_refresh_with_no_card_in_flight(self):
+        with mock.patch.object(watch, 'REFRESH', 600), mock.patch.object(watch, 'IDLE_REFRESH', 0.2):
+            got, asked = self.run_to_refresh({})
+        self.assertTrue(got, f'an empty belt, IDLE_REFRESH 0.2 s and REFRESH 600 s: run() asked {asked} in 10 s, no refresh')
+
+    def test_run_asks_the_busy_refresh_with_a_card_in_flight(self):
+        with mock.patch.object(watch, 'REFRESH', 0.2), mock.patch.object(watch, 'IDLE_REFRESH', 600):
+            got, asked = self.run_to_refresh({'c1': {'card': 'c1', 'step': 'build'}})
+        self.assertTrue(got, f'c1 in its build, REFRESH 0.2 s and IDLE_REFRESH 600 s: run() asked {asked} in 10 s, no refresh')
+
+
+if __name__ == '__main__':
+    unittest.main()

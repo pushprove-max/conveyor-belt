@@ -308,6 +308,8 @@ CONVEYOR_STUB = r'''#!/usr/bin/env bash
 printf '%s %s\n' "CONVEYOR_MAIN=$CONVEYOR_MAIN" "$*" >> "F/conveyor-calls"
 # The last call's arguments one a line: conveyor-calls joins them with spaces, so an argument split in two reads the same there.
 printf '%s\n' "$@" > "F/conveyor-args"
+# The same, each ended by a NUL: an argument that holds a newline reads as one argument here, never as two.
+printf '%s\0' "$@" > "F/conveyor-argv"
 # A call with the Board's mark of a release after the label came off (unlabel), which control release reads.
 [ -z "${CONVEYOR_UNLABELED:-}" ] || printf '%s\n' "$*" >> "F/unlabeled-calls"
 # A call with the Board's mark of a member (not an admin), which preset reads.
@@ -349,7 +351,7 @@ sh -c "${@: -1}"
 '''
 FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'member-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
                  'conveyor-refuse', 'waiting', 'waiting-card', 'before', 'ssh-down', 'shut-none', 'shut-fails', 'shut-unlocked',
-                 'flaky-saw', 'flaky-pwd')
+                 'flaky-saw', 'flaky-pwd', 'conveyor-argv')
 
 
 def host_file(records):

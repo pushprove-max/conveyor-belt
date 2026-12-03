@@ -28,7 +28,9 @@ The keys, each <key>=<value>, as the shell has them:
   presets0, presets, presettop, presetrules, suitetag
                               PRESETS0, PRESETS, PRESETTOP and PRESETRULES (lib/preset.sh) and this project's devbox
                               tag (suitetag(), lib/control.sh) for the Rules presets (presetlist(), parts.py); presets0
-                              empty: no presets (null); presets0 given: each of the others needed"""
+                              empty: no presets (null); presets0 given: each of the others needed
+  snaphook                    CONVEYOR_SNAP_HOOK, the program the build's pause points run (procs.snaphook()), empty
+                              for none: a fact, as the daemon's build has not the caller's environment"""
 import json
 import os
 import re
@@ -42,7 +44,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag")
+        "suitetag", "snaphook")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",

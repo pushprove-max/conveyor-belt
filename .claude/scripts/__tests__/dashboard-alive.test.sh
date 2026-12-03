@@ -43,4 +43,24 @@ copy_view; alive
 before=$(stat -c '%i %Y' "$OUT/.view")
 copy_view
 [ "$(stat -c '%i %Y' "$OUT/.view")" = "$before" ] || fail "copy_view_unchanged_writes_nothing: .view was rewritten"
+
+# Issue 2672: data.js is built only on a change, so the page counts the stream's age from alive.js's `stream`, the live
+# feed's stream-alive.json copied while the feed writes it. Bug caught: alive.js had no stream, so a quiet live feed
+# went from Live to "the live feed stopped" with nothing wrong; or it copied a file the stopped feed left, or one of
+# another shape, and the page took it for a live stream.
+eval "$(grep '^STREAM_FRESH=' "$SOURCE/.claude/scripts/dashboard_panels.sh")"
+stream() { sed -e '1s/^window\.DASH_ALIVE = //' -e '$s/;$//' "$OUT/alive.js" | jq -c .stream; }
+alive
+[ "$(stream)" = null ] || fail "alive_with_no_feed_file_has_no_stream: $(cat "$OUT/alive.js")"
+for f in '{"heardAt":"2026-12-03T02:31:44Z","host":"buildhost"}' '{"heardAt":null,"host":null}'; do
+  printf '%s\n' "$f" > "$OUT/stream-alive.json"; alive
+  [ "$(stream)" = "$f" ] || fail "alive_copies_the_feed_file: given $f, alive.js is $(cat "$OUT/alive.js")"
+done
+touch -d "$((STREAM_FRESH + 30)) seconds ago" "$OUT/stream-alive.json"; alive
+[ "$(stream)" = null ] || fail "alive_drops_a_stale_feed_file: given one $((STREAM_FRESH + 30)) s old, alive.js is $(cat "$OUT/alive.js")"
+for f in '' 'not json' '[1]' '{"heardAt":5,"host":"h"}' '{"heardAt":null,"host":null,"live":true}' \
+  '{"heardAt":null,"host":null}{"heardAt":null,"host":null}'; do
+  printf '%s' "$f" > "$OUT/stream-alive.json"; alive
+  [ "$(stream)" = null ] || fail "alive_refuses_an_odd_feed_file: given '$f', alive.js is $(cat "$OUT/alive.js")"
+done
 echo "PASS: dashboard-alive"

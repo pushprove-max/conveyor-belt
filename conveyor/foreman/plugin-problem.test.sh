@@ -74,18 +74,41 @@ t_home() {
 
 # Bug (2026-11-29, 28 of 45 refusals in a day only led to a reworded reply): the unfinished-work check refused a
 # sentence that says what was not checked (a disclosure the reply owes), a sentence that already gives its reason,
-# and a phrase quoted in a reply about the check itself.
+# and a phrase quoted in a reply about the check itself. Bug caught too: a quoted phrase with a sentence end inside
+# ("Stop. Want me to file it?") was split before its quotes came out, and a single quote round "haven't" ended at its
+# apostrophe, so either phrase was refused. Review E2: a single quote right after another ('not yet' 'I haven't
+# filed it') found its opening space taken by the first match, so it was refused. Review follow-up: a quote opened
+# after a sentence end (status"Done." I haven't filed it. See "#7".) and closed before "#", so the pair hid the
+# middle sentence and its deferral passed; so did one after "**" after a sentence end (status"**Done.**" ...
+# See "**#7**".). A quote in square brackets (["because the queue is held"]) stayed in, and gave its sentence a reason.
+# A reason clause whose quote ("no follow-ups") comes out still gives its reason: only a quote left in takes it away.
+# Follow-up E2: a possessive later on the line (the maintainers' notes) kept a whole quote ('shall I') in. E4: a
+# quote closed after ":" ('want me to file it:') stayed in. E6: one closed after "s" ('want me to list files') was
+# read as a possessive and stayed in. E7: one closed after a space ('should I ') stayed in.
 t_unfinishedscope() {
   fixture unfinishedscope "git@github.com:${OWN#https://github.com/}.git"
   local r
+  # Review E3, E5: two quoted offers before a plural possessive, or after one ending in " " or ":", were refused.
   for r in "I haven't checked which model each session ran." \
     "I didn't file it, because the rules say no follow-ups for rare cases." \
     'The hook matches phrases like "want me to" and `not yet sent`.' \
     $'The hook matches \xe2\x80\x9cwant me to\xe2\x80\x9d and \xe2\x80\x98not filed yet\xe2\x80\x99.' \
     "The hook matches 'shall I'." \
+    "The hook matches 'shall I' in the maintainers' notes." \
+    "The hook matches 'shall I' and 'want me to' in the maintainers' notes." \
+    "The hook matches 'should I ' and 'not yet sent'." \
+    "The hook matches 'want me to file it:' and 'not yet sent'." \
+    "The hook matches 'want me to file it:'." \
+    "The hook matches 'want me to list files' in this reply." \
+    "The hook matches 'should I ' before a verb." \
+    'The hook matches "Stop. Want me to file it?"' \
+    "The hook matches 'I haven't filed it'." \
+    "The hook matches 'not yet' 'I haven't filed it'." \
+    $'The hook matches \xe2\x80\x98I haven\xe2\x80\x99t filed it\xe2\x80\x99.' \
     "I haven't sent the release notice since only you can approve the release." \
     "I haven't sent it since the owner must approve it." \
-    "I haven't filed the follow-up, and it waits for your yes."; do
+    "I haven't filed the follow-up, and it waits for your yes." \
+    'I didn'"'"'t file it, because the rules say "no follow-ups" for rare cases.'; do
     rm -f "$FD/reply-mark"
     out=$(turn u2 "$r")
     ! jq -e '(.reason // "") | contains("Unfinished work")' <<<"$out" >/dev/null \
@@ -99,6 +122,22 @@ t_unfinishedscope() {
   # E4: the same after ", and": a wait on the owner whose subject is another card is no reason for this deferral.
   # E4 again: a ", which" aside about #7 ("#7, which waits for your yes,") hid the deferral as if "which" were it.
   # E3: bold round a backticked text ("**`No action.`**") kept the split from ending the "Because" sentence.
+  # Last: an inch mark (5") is no opening quote, so it does not pair with a later quote and hide the deferral between.
+  # Review E1: a closing quote before a letter (See "notes") closed a quote opened after "Done." and hid the deferral.
+  # Review F1: the closing quote of status"Waiting [" opened a pair (after "[") with the opening quote of ".github"
+  # and hid the deferral between. In single quotes status'W is a word's apostrophe, so the quote after "[" opens;
+  # the quote after "See " must not close it. Review E1: nor may the quote after "[" (See ['.github']) close it.
+  # Review E2: an inch mark (5") made a count of quotes keep ["because ..."] in, where it read as the reason.
+  # Review E3: the quote of status"Waiting ["/ opened before "/" and closed after "=" (path=".github"), hiding the
+  # deferral between. E4: a quote whose text starts with "." stayed in, and its "because" excused the deferral.
+  # Follow-up F1: the quote after "=" (path='.github') opens before a word, so it must not close the quote after "["
+  # and hide the ";" clause between. F2: a quote left in after an inch mark (["when ..."]) read as the later event
+  # that ties "I'll file it" to the future. Follow-up E1: with a space after it (path=' .github'), that quote looked
+  # like a closing one, so the quote after "[" paired with it and hid the ";" clause between. Follow-up E1: a quote
+  # after a space ('/retry ') closed a pair, or opened one up to a possessive (maintainers'), and hid the same clause.
+  # E3: a quote after "**" (**' .github'), or a possessive, closed the quote after "[" and hid the same clause.
+  # E5: the same with a closing quote after "s" (.github/settings') read as a possessive.
+  # F1, E2, E4: status'Waiting read as an apostrophe let the quote after "[" open and hide the "but" clause.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
     "I haven't filed it since yesterday." \
@@ -110,7 +149,36 @@ t_unfinishedscope() {
     "I haven't filed the follow-up, and #7, which waits for your yes, is still open." \
     "I haven't filed the follow-up, and #7, which is your call, is still open." \
     "I haven't filed the follow-up since your last message." \
-    'Because the queue is held, I logged **`No action.`** I haven'"'"'t filed the follow-up.'; do
+    'Because the queue is held, I logged **`No action.`** I haven'"'"'t filed the follow-up.' \
+    'The pipe is 5" long. I haven'"'"'t filed the follow-up. See "x".' \
+    'The label reads status"Done." I haven'"'"'t filed it. See "notes".' \
+    'The label reads status"Done." I haven'"'"'t filed it. See "#7".' \
+    "The label reads status'Done.' I haven't filed it. See '#7'." \
+    'The label reads status"**Done.**" I haven'"'"'t filed it. See "**#7**".' \
+    "The label reads status'**Done.**' I haven't filed it. See '**#7**'." \
+    'The label reads status"Waiting [". I haven'"'"'t filed it. See ".github".' \
+    "The label reads status'Waiting ['. I haven't filed it. See '.github'." \
+    "The label reads status'Waiting ['. I haven't filed it. See ['.github']." \
+    'The label reads status"Waiting [". I haven'"'"'t filed it. See [".github"].' \
+    'The pipe is 5" long. I haven'"'"'t filed it, and the log says ["because the queue is held"].' \
+    "The pipe is 5' long. I haven't filed it, and the log says ['because the queue is held']." \
+    'The label reads status"Waiting ["/retry. I haven'"'"'t filed it. See path=".github".' \
+    "The label reads status'Waiting ['/retry. I haven't filed it. See path='.github'." \
+    'I haven'"'"'t filed it, and the log says [".github is locked because the queue is held"].' \
+    "I haven't filed it, and the log says ['.github is locked because the queue is held']." \
+    'I haven'"'"'t filed it, and the log says ["because the queue is held"].' \
+    "I haven't filed it, and the log says ['because the queue is held']." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see path='.github'." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see path=' .github'." \
+    "The label reads status'Waiting ['/retry, I haven't filed it, see path=' .github'." \
+    "The log says '/retry '; I haven't filed it; see the maintainers' notes." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see **' .github'**." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see the maintainers' notes." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see path=' .github/settings' for details." \
+    "The label reads status'Waiting ['/retry but I haven't filed it (see path=' .github')." \
+    "The label reads status'Waiting ['/retry but I haven't filed it (see **' .github/settings' for details)." \
+    "The label reads status'Waiting ['/retry but I haven't filed it (see the maintainers' notes on 'retries')." \
+    'The pipe is 5" long. I'"'"'ll file it, and the log says ["when the queue clears"].'; do
     rm -f "$FD/reply-mark"
     out=$(turn u3 "$r")
     jq -e '.decision == "block" and (.reason | contains("Unfinished work"))' <<<"$out" >/dev/null \

@@ -50,7 +50,7 @@ from .upnext import upnext
 USAGE = "usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>..."
 # The keys that name a path: in the daemon each is checked with its mine().
 PATHS = ("main", "cards", "host", "home", "github", "notes", "counts", "versions", "claudesettings", "codexhome", "cache", "presets0",
-         "presets")
+         "presets", "snaphook")
 # One snapshot at a time in a process: TZ (the tz key) is the process's own.
 LOCK = threading.Lock()
 
@@ -264,7 +264,7 @@ def copied(f, err):
     except (OSError, ValueError):
         print("conveyor: cannot copy the card records", file=err)
         return None
-    procs.snaphook("copied")
+    procs.snaphook(f, "copied")
     if rc == 3:
         iss = None
     # The control record as the copy read it, before the card records (records.copy()), never the live file: a split's
@@ -286,7 +286,7 @@ def inputs(f, err):
     iss, k, c = got
     _, yes, lintyes = f.names()
     cst = rowsio.consts(f, yes, lintyes)
-    procs.snaphook("rows")
+    procs.snaphook(f, "rows")
     rows = rowsio.keptrows(f, k, cst, err)
     host = hostcli.Host(f, c)
     pool, ts = machine(f)
@@ -320,7 +320,7 @@ def inputs(f, err):
     if not isnum(every) or not isnum(wait):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
         return None
-    procs.snaphook("cardruns")
+    procs.snaphook(f, "cardruns")
     cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
     return ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,

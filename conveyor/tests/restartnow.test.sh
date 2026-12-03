@@ -133,10 +133,19 @@ t_restartnowpicked() {
   # A review follow-up (its picked line's noIssue, as testaction.sh writes it), the kind of card #2644 left blocked.
   jq -cn --arg c "$crashed" --argjson p "$ended" --arg s "$(date)" '{card:$c,issue:0,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
     | (. + {step:"picked",noIssue:"Review follow-up of #7"}), (. + {step:"worktree",pid:$p,started:$s}), (. + {step:"start",of:"build"})' >> "$ST/cards.jsonl"
-  fx_in 'systemctl() {
+  # The stub returns, and --now writes the list again (restartnowafter()), only once the look has tried the machine's
+  # lock for its read of the list (its first flock), or has read the list when it takes no lock: so the look always
+  # tries its read first, and only that lock holds the read back until the list is written. Bug it catches: a look
+  # that read the list with no lock missed the card picked during --now; look.lock only waits for the look to end.
+  fx_in "$(declare -f ev_pipe ev_signal ev_wait); declare -gA EV_FD=()"'
+    looktried() { [ -e "$STUB/tried" ] || { : > "$STUB/tried" && ev_signal looktried; }; } # once: the stub waits for one
+    systemctl() {
       jq -cn --arg c "$RSTNOWC" --argjson p "$ended" --arg s "$(date)" "{card:\$c,issue:0,time:\"2026-01-01T00:00:01Z\",tokens:{claude:0,codex:0},result:\"ok\",sha:\"\",reason:\"\"}
         | (. + {step:\"picked\",noIssue:\"Split part of #7\"}), (. + {step:\"worktree\",pid:\$p,started:\$s})" >> "$ST/cards.jsonl"
-      exec 7> "$STUB/look.lock" && flock 7 && { ( revive "" > "$STUB/look.out" 2>&1 ) 4>&- & } && exec 7>&-; } # the look holds look.lock to its end
+      exec 7> "$STUB/look.lock" && flock 7 && { (
+          flock() { looktried; command flock "$@"; }
+          src=$(declare -f restartnowget) && eval "rnget0${src#restartnowget}" && restartnowget() { rnget0; local rc=$?; looktried; return "$rc"; }
+          revive "" > "$STUB/look.out" 2>&1 ) 4>&- & } && exec 7>&- && ev_wait looktried; } # the look holds look.lock to its end
     launchctl() { systemctl "$@"; }
     machinerestart --now || exit 3
     flock "$STUB/look.lock" true'

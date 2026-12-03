@@ -189,7 +189,7 @@ test('Setup B: the steps are the Rules groups in order, each drawing rows of its
 // setup's own list did not name it, so it went to Other rules. The test adds a row, newrule, to the Models group.
 const NEW = "el.append(row('newrule', 'New rule', 'a rule in the Models group', seg('New rule', choice('On', 'newrule-on', 'New rule: on', true, () => send('rules', ['newrule=on'])))));";
 const IN_MODELS = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`)
-  .replace('return { rules, index, pickModels };', "SETS.find(([k]) => k === 'models')[3][0].push('newrule'); return { rules, index, pickModels };") };
+  .replace('return { rules, index, pickModels,', "SETS.find(([k]) => k === 'models')[3][0].push('newrule'); return { rules, index, pickModels,") };
 test('Setup B: a rule key added to a group of SETS shows in that group\'s step', async () => {
   const w = boot({ tab: 'rules', patch: IN_MODELS });
   deliver(w, snap(null));

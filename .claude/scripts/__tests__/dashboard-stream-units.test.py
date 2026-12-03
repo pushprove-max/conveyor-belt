@@ -143,6 +143,71 @@ class ReadAt(unittest.TestCase):
             self.assertAlmostEqual(self.take(snap, 0.15, self.T + 0.25), self.T + 0.10, msg=f'snap {snap!r} was not dated by took')
 
 
+class SameLine(unittest.TestCase):
+    """Bug: watch.py dropped an unchanged read whole, so the Board kept the first snapshotAt of an idle record and
+    showed it as Old after 60 s, and a lag line's keptAt stayed (rebuilding) until the content changed. A same line
+    gives the new date and clears keptAt; one it cannot read is refused with the line named."""
+    T = 1700000000  # a whole second: snapshotAt has no fraction
+
+    def setUp(self):
+        out = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(out, True))
+        self.feed = ds.Feed(out, '/nonexistent/dashboard.sh', out, 'h', '/h', [('r', '/m')], 'h')
+        self.rec = self.feed.recs[0]
+
+    def take(self, *lines):
+        for ev in lines:
+            self.feed.take(self.rec, ev)
+        return self.feed.doc()
+
+    def first(self):
+        return {'type': 'snapshot', 'snap': {'snapshotAt': ds.iso(self.T), 'belt': [{'card': 'c1'}]}, 'took': 0}
+
+    def test_the_proof_a_same_line_after_a_lag_line_dates_the_board_and_ends_rebuilding(self):
+        live = {'type': 'live', 'cards': {'c1': {'live': {'action': 'Bash: npm test'}}}}
+        lines = [self.first(), live, {'type': 'snapshot', 'lag': 90},
+                 {'type': 'same', 'why': 'refresh', 'took': 0.2, 'snapshotAt': ds.iso(self.T + 300)},
+                 {'type': 'same', 'why': 'refresh', 'took': 0.2, 'snapshotAt': ds.iso(self.T + 600)}]
+        doc = self.take(*lines)
+        snap = doc['records'][0]['snap']
+        self.assertEqual([snap['snapshotAt'], doc['records'][0]['readAt'], doc['stream']['rebuilding'], self.rec['keptAt']],
+                         [ds.iso(self.T + 600), ds.iso(self.T + 600), [], None], f'after the lines {lines}')
+        self.assertEqual(snap['belt'][0]['live'], {'action': 'Bash: npm test'}, f'the live fields were lost after the lines {lines}')
+
+    def test_a_same_line_it_cannot_read_is_refused_with_the_line_named(self):
+        for bad in ({'type': 'same'}, {'type': 'same', 'snapshotAt': '2026-12-01'}, {'type': 'same', 'snapshotAt': 5}):
+            with self.subTest(bad=bad):
+                doc = self.take(self.first(), bad)
+                self.assertIn(f'a same line it cannot take: {json.dumps(bad, sort_keys=True)}', doc['stream']['error'], f'after {bad}')
+                self.assertEqual(doc['records'][0]['snap']['snapshotAt'], ds.iso(self.T), f'{bad} changed the date')
+
+    # Bug it catches: the host reads an unchanged project only every `every` seconds (300 with an empty belt), and
+    # Health showed the snapshot as Old 60 s after each read. The record's snapshot keeps the last line's every as
+    # snapshotEvery, which Health waits for; a value that is not seconds over 0 and under a day is None (a minute).
+    def test_each_snapshot_and_same_line_gives_the_snapshot_its_every(self):
+        lines = [dict(self.first(), every=30), {'type': 'same', 'took': 0, 'snapshotAt': ds.iso(self.T + 300), 'every': 300}]
+        doc = self.take(lines[0])
+        self.assertEqual(doc['records'][0]['snap']['snapshotEvery'], 30, f'after the line {lines[0]}')
+        doc = self.take(lines[1])
+        self.assertEqual(doc['records'][0]['snap']['snapshotEvery'], 300, f'after the lines {lines}')
+
+    def test_an_every_that_is_not_seconds_over_0_and_under_a_day_is_none(self):
+        for bad in ({}, {'every': '300'}, {'every': 0}, {'every': -300}, {'every': True}, {'every': 86400}):
+            with self.subTest(bad=bad):
+                ev = dict({'type': 'same', 'took': 0, 'snapshotAt': ds.iso(self.T + 300)}, **bad)
+                doc = self.take(dict(self.first(), every=30), ev)
+                self.assertIsNone(doc['records'][0]['snap']['snapshotEvery'], f'after {ev}')
+                full = dict(self.first(), **bad)
+                doc = self.take(dict(self.first(), every=30), full)
+                self.assertIsNone(doc['records'][0]['snap'].get('snapshotEvery'), f'after {full}')
+
+    def test_a_same_line_before_any_snapshot_is_refused(self):
+        ev = {'type': 'same', 'snapshotAt': ds.iso(self.T)}
+        doc = self.take(ev)
+        self.assertEqual(doc['records'], None, f'{ev} made a board with no snapshot')
+        self.assertIn('a same line it cannot take', doc['stream']['error'], f'after {ev}')
+
+
 class Pipe(io.BytesIO):
     """A stream's stdin that keeps what was written to it once it is closed."""
     def close(self):

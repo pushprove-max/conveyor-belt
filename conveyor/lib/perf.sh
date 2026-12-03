@@ -50,8 +50,11 @@ perf_json() {
   t=$(busy_table "$PERF_LOOK" | busy_work --json 2>/dev/null) && jq -e 'type == "object"' <<<"$t" > /dev/null 2>&1 || t=null
   h=$(cat <&"$fd"); exec {fd}<&-
   p_darwin && os=macOS
-  jq -cn --argjson h "${h:-null}" --argjson t "$t" --arg os "$os" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson look "$PERF_LOOK" \
-    '{time: $at, os: $os, lookSec: $look} + ($h // {}) + (if $t then {top: $t} else {} end)'
+  # The readings go to jq as files, not arguments: Linux refuses one argument over 128 KiB, and top keeps each busy
+  # process's command line whole (busy_table).
+  jq -cn --slurpfile h <(printf '%s\n' "${h:-null}") --slurpfile t <(printf '%s\n' "$t") --arg os "$os" \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson look "$PERF_LOOK" \
+    '{time: $at, os: $os, lookSec: $look} + ($h[0] // {}) + (if $t[0] then {top: $t[0]} else {} end)'
 }
 
 # The ring of 1-minute samples (`conveyor.sh perf --sample`), a JSONL file in the state folder: a sample that leaves it
@@ -180,7 +183,8 @@ perf_trend() { # <file> <since> <now> <step>
 # - peak: the most context tokens that one request sent (Claude: an answer's input, cache reads and cache writes;
 #   Codex: the input of a token count's last request), null with none.
 # - compactions: the context compactions that the CLI made on its own: Claude's compact_boundary events with trigger
-#   auto, and Codex's compacted lines (null when its session file is not found).
+#   auto, and Codex's compacted lines (null when its session file is not found): cpclaude and cpcodex (CPDEFS,
+#   lib/claudelast.sh).
 PERF_STREAM='def n: numbers // 0;
   def ts: strings | capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<f>\\.[0-9]+)?Z$")
     | (.s + "Z" | fromdate) + ("0" + (.f // "") | tonumber);
@@ -201,7 +205,7 @@ PERF_STREAM='def n: numbers // 0;
        retries: [$in[] | select(.type == "system" and .subtype == "api_retry") | .error_status] | codes,
        peak: [$main[] | select(.type == "assistant") | .message.usage? | objects
          | (.input_tokens | n) + (.cache_read_input_tokens | n) + (.cache_creation_input_tokens | n)] | max,
-       compactions: [$in[] | select(.type == "system" and .subtype == "compact_boundary" and .compact_metadata.trigger? == "auto")] | length}
+       compactions: [$in[] | select(cpclaude and .compact_metadata.trigger? == "auto")] | length}
     else [$roll | split("\n")[] | fromjson? | objects | ((.timestamp | ts) // null) as $t | select($t != null) | . + {_at: $t}] as $rall
     | [$rall[] | select(._at >= $since)] as $r
     | def said: (.type == "message" and .role == "assistant") or .type == "reasoning" or (.type | tostring | endswith("_call"));
@@ -218,7 +222,7 @@ PERF_STREAM='def n: numbers // 0;
          | select((if $c == 0 then null else $said[$c - 1] end // $rall[0]._at) >= $since)
          | (.message // .error.message?) | strings | apistatus(true) end] | codes,
        peak: [$r[] | select(.type == "event_msg" and .payload.type? == "token_count") | .payload.info?.last_token_usage?.input_tokens? | numbers] | max,
-       compactions: (if $found then [$r[] | select(.type == "compacted")] | length else null end)}
+       compactions: (if $found then [$r[] | select(cpcodex)] | length else null end)}
     end'
 # The stderr file of a session output <file>, or /dev/null with none: <x>.err beside <x>.out or <x>.events, <x>.err.first
 # beside <x>.events.first, and the copy that outfirst() (lib/records.sh) makes of a Codex try's stderr, <x>.outerr.first
@@ -248,7 +252,7 @@ perf_streamread() { # <file> <since> <mtime>
   [ -n "$end" ] || [ $cx = false ] || end=$(jq -rRn --argjson codex true --rawfile e "$e" "$APIERROR" "$e" 2>/dev/null)
   [ $cx = false ] || ! grep -q '"turn.completed"' "$1" || end=''
   jq -cRn --arg cli "$cli" --arg card "${b%%.*}" --arg kind "$kind" --arg end "${end%%$'\n'*}" --rawfile roll "${r:-/dev/null}" \
-    --argjson found "$found" --argjson since "$2" --argjson mt "$3" "$APISTATUS$PERF_STREAM" < "$1" 2>/dev/null || :
+    --argjson found "$found" --argjson since "$2" --argjson mt "$3" "$APISTATUS$CPDEFS$PERF_STREAM" < "$1" 2>/dev/null || :
 }
 # perf_streamread's line of each session output last written at <since> (seconds since 1970) or later, oldest first:
 # in the cards folder (<card>.out and <card>.events, and the tries before them that a step run again keeps beside them,
@@ -416,6 +420,7 @@ perf_rangejson() { # <range> <ring>
     && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") \
     || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
   rm -rf "$d"
-  jq -cn --argjson h "$h" --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" \
-    '$h + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se}'
+  # perf_json's object (its top can be over Linux's 128 KiB limit of one argument) goes to jq on stdin.
+  jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" \
+    '. + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se}' <<<"$h"
 }

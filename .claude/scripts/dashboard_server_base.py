@@ -20,7 +20,7 @@ NOTES_LIMIT = 60       # GET and POST /release-notes: the one command on the hos
 GH_LIMIT = 90          # POST /plugin-file: its one conveyor.sh gh-write, whose gh call gh_write stops at 60 s (lib/issues.sh)
 RESTART_COOLDOWN = 60  # seconds between restarts; the stamp is a file because the restart kills this server
 HISTORY_TTL = 60       # GET /history with no live feed gives the kept copy while it is this young (dashboard.sh's HISTORY_TTL)
-STREAM_FRESH = 60      # stream.json older than this: no live feed, so no ledger key (dashboard_panels.sh's STREAM_FRESH)
+STREAM_FRESH = 60      # stream.json and stream-alive.json older than this: no live feed, so no ledger key (dashboard_panels.sh's STREAM_FRESH)
 HISTORY_LIMIT = 90    # GET /history: dashboard.sh --history's one ssh command (its SSH_LIMIT, 60 s) and the build
 WORK_LIMIT = 90        # GET /work: dashboard.sh --work's one ssh command (its SSH_LIMIT, 60 s) and the merge
 TUNING_LIMIT = 90      # GET /tuning: dashboard.sh --tuning's one command (its SSH_LIMIT, 60 s) and the cut
@@ -137,7 +137,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # such as an Optimize issue, "Optimize the test file <file>"); testaction judge, explain or run and test-issue also take a list of
 # files (test-issue: a file, title and body each), one action or issue a file, and answer JSON {results: [{file, id} or
 # {file, refused}]}, one a file in the list's order; suite-plan, suite-plan-apply and suite-plan-file (the suite plan,
-# an admin's alone: suite_plan_ok(), below),
+# an admin's alone: suite_plan_ok(), below), pattern-scan, pattern-scan-file and pattern-scan-dismiss (the Commit Pattern Scan, an admin's alone: dashboard_server_patterns.py),
 # with its arguments as strings, each checked here before any command is built from it. Every action carries repo:
 # the record of conveyor/host.json it is for (the Board and the Rules tab steer every record on the host, and Needs you
 # lists every record's cards); the command then runs on that record's checkout, so an issue number is never read as
@@ -356,8 +356,8 @@ HEALS_HARM_MAX = 10  # the most entries one heals harm files (one card each, wit
 # depends reads the open issues and writes the issue's body, each through gh (the write under gh-write's 60 s timeout).
 CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, 'close': 60,'start': 90, 'build': 60, 'heals': 60, 'depends': 120,
                    'testaction': 60, 'testmap': 60, 'test-close': 60, 'test-issue': 60, 'card-issue': 150,  # card-issue files and closes, each under gh-write's 60 s; testaction and testmap stop wait up to 40 s for the end
-                   'suite-plan': 60, 'suite-plan-apply': 60,  # suite-plan stop waits as testaction stop; apply waits for the control lock
-                   'suite-plan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
+                   'suite-plan': 60, 'suite-plan-apply': 60, 'pattern-scan': 60,  # suite-plan and pattern-scan stop wait as testaction stop; apply waits for the control lock
+                   'suite-plan-file': 600, 'pattern-scan-file': 600,  # one gh-write of up to 60 s a card filed, one after another in wave order
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
                    'replay': 60,  # the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
@@ -658,10 +658,10 @@ def drop_history_key(directory):
 
 def ledger_key(directory):
     """dashboard.sh's ledger_key of the live feed (stream.json in the served folder), as a list: each record's repo,
-    snapshot historySum and day. None when the feed is not fresh (its stream_conv) or a record has no historySum."""
+    snapshot historySum and day. None when the feed is not fresh (its stream_conv: the newer of stream.json and stream-alive.json is past STREAM_FRESH) or a record has no historySum."""
     path = os.path.join(directory, 'stream.json')
     try:
-        if time.time() - os.stat(path).st_mtime > STREAM_FRESH:
+        if time.time() - max([os.stat(p).st_mtime for p in (path, os.path.join(directory, 'stream-alive.json')) if os.path.exists(p)] or [0]) > STREAM_FRESH:
             return None
         with open(path, 'rb') as f:
             feed = json.load(f)
@@ -746,8 +746,8 @@ def part_script(args, conv):
 # a member's, refuses a plan); suite-plan-apply <id> <setting>... sets the
 # plan's TOGGLE values of the settings checked (`suite-plan apply`: the values are the record's, never sent);
 # suite-plan-file <id> [--cards <n>,...] [--edit <n> <title> <body>]... files the cards selected, each edited one with
-# the title and text sent (`suite-plan file`). Its edited texts may pass MAX_CONTROL_BODY, up to SUITE_FILE_BODY, which
-# still fits one argument of the host's command (Linux takes 128 KiB).
+# the title and text sent (`suite-plan file`). Its edited texts may pass MAX_CONTROL_BODY, up to SUITE_FILE_BODY; the
+# host reads them on stdin (file_stdin(), the patterns part).
 SUITE_FILE_BODY = 4 * MAX_CONTROL_BODY
 SUITE_CARDS = re.compile(r'[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*')  # the card numbers of a plan, as spfile() takes them
 SUITE_SETTING = re.compile(r'[A-Za-z][A-Za-z.]{0,39}')  # a setting's name; the host takes only the ones a plan can set
@@ -780,7 +780,7 @@ def suite_file_rest_ok(v):
 
 
 def suite_plan_script(action, args, conv, home):
-    """The command of one checked suite plan action. Filing runs in the record's checkout <home> (gh finds its
+    """The command of one checked suite plan action, or of a pattern scan's filing. Filing runs in the record's checkout <home> (gh finds its
     repository there), with no Foreman mark, as test-issue's: the owner pressed the button."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
     words = ' '.join(q(x) for x in args)
@@ -788,7 +788,7 @@ def suite_plan_script(action, args, conv, home):
         return f'{conv} testaction suite-plan stop {q(args[1])}' if args[:1] == ['stop'] else f'{conv} testaction suite-plan {words}'.rstrip()
     if action == 'suite-plan-apply':
         return f'{conv} suite-plan apply {words}'
-    return f'cd {q(home)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} suite-plan file {words}'
+    return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {action.removesuffix("-file")} file "${{a[@]}}"'  # suite-plan-file, or pattern-scan-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 
 def preset_script(args, conv):

@@ -73,7 +73,7 @@ t_failfastcard() {
   l=$(jq -c '{card: "c7", issue: 7, step: "test", result: "fail", reason: "", sha: "", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0},
     failures: .failures, rerun: .}' "$w.first") && jq -e '.failures.notRun == ["b.test.sh"]' <<<"$l" > /dev/null \
     || fail "the first run's record does not name b.test.sh as not run: $(cat "$w.first" 2>&1)"
-  [ -z "$(jq -Rn -f "$SRC/jq/check.jq" <<<"$l")" ] || fail "the record check refuses a test line whose failures name files not run: $l"
+  [ -z "$(checkrecs <<<"$l")" ] || fail "the record check refuses a test line whose failures name files not run: $l"
 }
 
 # Bug it catches (#1616): the rule could not be turned off, so a card could not run every selected case. With

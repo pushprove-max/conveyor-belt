@@ -10,6 +10,54 @@
 # (archturns(), lib/archive.sh). `conveyor.sh history turns` reads it (turnstats()).
 # shellcheck disable=SC2154 # started: run()'s own count of the cards it started (lib/run.sh)
 TURNPARTS='open ended side count ask restart picks overlap wait'
+# Idle mode: an empty turn of a `serve` (the loop running, the issues asked this turn, no card of the loop's in
+# progress) whose pick inputs are the kept line's (PICKINPUTS) makes no pick while that line's full pick is under
+# PICKFULL seconds old: the pick would read what the last one read, which found nothing ready. In run()'s own
+# variables; sets PICKIN, the turn's inputs, which pickkept() keeps after the full pick (empty in a turn that is not
+# empty, which keeps nothing).
+pickidle() {
+  PICKIN=''
+  [ -n "$serve" ] && [ "$asking" = 1 ] && [ "$now" = running ] && [ "$running" = 0 ] && [ -z "${!mine[*]}" ] || return 1
+  PICKIN=$(pickinputs "${issues:-}") || { PICKIN=''; return 1; }
+  pickfresh "$PICKIN"
+}
+# The pick inputs, one sha256: GitHub's answer for the open issues (the one the pick reads) less each issue's readAt,
+# then the size and the modification time (to the nanosecond, p_filekey()) of the card records, the control record and
+# the record of the cards with no GitHub issue, `none` for one that is not there. readAt (when the read began,
+# openissues(), lib/issues.sh) is new at each read of the same answer, so it stays out of the hash. A pick weighs it
+# only against the card records' lines (jq/upnext.jq holds a split slice until a read in a later second than its split
+# line), so a read that is not in a later second than the card records' last write fails here: the turn makes a full
+# pick and keeps nothing. An answer that is not a list of issues fails too.
+pickinputs() { # <open issues json>
+  local f l m
+  m=$(p_stat "$STATE") && [ -n "$m" ] && m=${m#* } || m=0
+  l=$(jq -ce --argjson m "$m" 'if type != "array" or any(.[]; type != "object") then error("not a list of issues")
+      elif any(.[]; .readAt | type == "string" and fromdateiso8601 <= $m) then error("read in the second of the card records last write")
+      else map(del(.readAt)) end' <<<"$1" 2>/dev/null) || return 1
+  { printf '%s\n' "$l"; for f in "$STATE" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done; } | p_sha256
+}
+# 0 when the kept line is `<epoch seconds> <sha256>` with these inputs, written under PICKFULL seconds ago. Any other
+# file (empty, two lines, another shape) is refused with its first line named, and the turn makes a full pick.
+pickfresh() { # <pick inputs>
+  local l=() a
+  [ -e "$PICKINPUTS" ] || return 1
+  mapfile -t l < "$PICKINPUTS" 2>/dev/null || l=()
+  if [ "${#l[@]}" != 1 ] || ! [[ ${l[0]} =~ ^([0-9]{1,12})\ ([0-9a-f]{64})$ ]]; then
+    echo "conveyor: $PICKINPUTS is not one line \"<epoch seconds> <sha256>\" (line 1: \"${l[0]:0:100}\", ${#l[@]} line(s)): this turn makes a full pick" >&2
+    return 1
+  fi
+  a=$((EPOCHSECONDS - 10#${BASH_REMATCH[1]}))
+  [ "${BASH_REMATCH[2]}" = "$1" ] && [ "$a" -ge 0 ] && [ "$a" -lt "$PICKFULL" ]
+}
+# After the full pick of an empty turn (PICKIN, pickidle()): one that found nothing ready (TURNEND empty, turnpicks(),
+# lib/pick.sh) keeps its inputs with its time; any other (it started a card, failed or was cut short) drops the kept
+# line, so the next empty turn picks again.
+pickkept() { # <the status of turnpicks()>
+  [ -n "${PICKIN:-}" ] || return 0
+  if [ "$1" = 1 ] && [ "${TURNEND:-}" = empty ]; then
+    { printf '%s %s\n' "$EPOCHSECONDS" "$PICKIN" > "$PICKINPUTS.new" && mv -f "$PICKINPUTS.new" "$PICKINPUTS"; } 2>/dev/null || rm -f "$PICKINPUTS.new"
+  else rm -f "$PICKINPUTS"; fi
+}
 # The part of the turn that begins now, in run()'s own variables (started); open begins a turn, after the line of the last.
 turnmark() { # <part>
   local t=${EPOCHREALTIME/[.,]/}

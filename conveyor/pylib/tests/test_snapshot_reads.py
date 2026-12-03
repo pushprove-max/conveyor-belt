@@ -18,6 +18,7 @@ import importlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -40,47 +41,146 @@ enc = importlib.import_module("pylib.snapshot.jqv").enc
 
 
 snapfix = importlib.import_module("pylib.tests.snapfix")
-jq, source, NOW = snapfix.jq, snapfix.source, snapfix.NOW
+jq, source, quoted, NOW = snapfix.jq, snapfix.source, snapfix.quoted, snapfix.NOW
 
 
 def edit(by, text, at, deleted=None):
     return {"editor": {"login": by}, "diff": text, "editedAt": at, "deletedAt": deleted}
 
 
-A = "Some text.\nBenefit approved: the owner"
-# GitHub's answer for five issues: an approval in a text never edited, by the owner; one the owner added to a
-# collaborator's text; one a stranger added; one whose edit was deleted; and one whose approval the owner's later edit
-# moved by a word, so it is still the owner's.
-ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"},
-    "i1": {"number": 1, "body": A, "author": {"login": "boss"}, "userContentEdits": {"totalCount": 0, "nodes": []}},
-    "i2": {"number": 2, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
-        edit("me", A, "2026-11-02T00:00:00Z"), edit("col", "Some text.", "2026-11-01T00:00:00Z")]}},
-    "i3": {"number": 3, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
-        edit("col", "Some text.", "2026-11-01T00:00:00Z"), edit("eve", A, "2026-11-02T00:00:00Z")]}},
-    "i4": {"number": 4, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
-        edit("col", "Some text.", "2026-11-01T00:00:00Z"), edit("me", A, "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z")]}},
-    "i5": {"number": 5, "body": "Benefit approved: by the owner\nMore.", "author": {"login": "col"}, "userContentEdits": {
-        "totalCount": 3, "nodes": [edit("col", "More.", "2026-11-01T00:00:00Z"),
-                                   edit("boss", "Benefit approved: the owner\nMore.", "2026-11-02T00:00:00Z"),
-                                   edit("col", "Benefit approved: by the owner\nMore.", "2026-11-03T00:00:00Z")]}}}}}
-OPEN = [{"number": n, "title": f"t{n}", "body": A} for n in range(1, 6)] + [{"number": 6, "title": "t6", "body": "none"}]
+A = "Some text.\nBenefit: Not measured."
+B = A + "\nBenefit approved: 2026-12-02"
+T = [A + "\nBenefit approved: cachee e timings measured.", A + "\nBenefit approved: cache timings measured."]
+
+
+def issue(n, body=B, author="col", edits=(), total=None, comments=(), labels=()):
+    return {"number": n, "body": body, "author": {"login": author} if author else None,
+            "userContentEdits": {"totalCount": len(edits) if total is None else total, "nodes": list(edits)},
+            "comments": {"nodes": list(comments)}, "timelineItems": {"nodes": list(labels)}}
+
+
+def say(by, body, edited=None):
+    return {"author": {"login": by}, "body": body, "lastEditedAt": edited}
+
+
+def tag(by, kind="LabeledEvent", name="benefit-approved"):
+    return {"__typename": kind, "actor": {"login": by}, "label": {"name": name}}
+
+
+# GitHub's answer for the held issues, one shape each (viewer me, repository owner boss, pack owner pk, collaborator
+# col): the owner's own text (#1); the owner's line added to a collaborator's text (#2); a line a stranger added (#3);
+# a history with a deleted version (#4) or not read whole (#5); the owner's typo fix of a collaborator's approval line
+# (#6); a collaborator's save after the owner's line (#7); comments of the owner, the viewer, the pack owner, a
+# collaborator, an edited one, an empty line and one over 500 characters (#8 to #14); the label by the owner, by a
+# collaborator, taken off and of another name (#15 to #18); no author and no history (#19); the owner's fix of a
+# collaborator's line whose letters do not start `benefit` (`Benfeit approved:`, #21); a later owner edit that changes
+# a line and adds a second approval line, which must not cancel the first owner line (#22); an owner line taken out
+# that comes back by the owner's typo fix of a collaborator's `Benfeit approved:` line, which must stay held (#23).
+ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"}, **{f"i{x['number']}": x for x in [
+    issue(1, author="boss"),
+    issue(2, edits=[edit("me", B, "2026-11-02T00:00:00Z"), edit("col", A, "2026-11-01T00:00:00Z")]),
+    issue(3, edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("eve", B, "2026-11-02T00:00:00Z")]),
+    issue(4, edits=[edit("col", A, "2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z")]),
+    issue(5, edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z")], total=3),
+    issue(6, body=T[1], edits=[edit("col", T[0], "2026-11-01T00:00:00Z"), edit("boss", T[1], "2026-11-02T00:00:00Z")]),
+    issue(7, body=B + "\nMore.", edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z"),
+                                        edit("col", B + "\nMore.", "2026-11-03T00:00:00Z")]),
+    issue(8, body=A, comments=[say("boss", "Approve.\nBenefit approved: 2026-12-02")]),
+    issue(9, body=A, comments=[say("me", "Benefit approved: 2026-12-02")]),
+    issue(10, body=A, comments=[say("pk", "Benefit approved: 2026-12-02")]),
+    issue(11, body=A, comments=[say("col", "Benefit approved: 2026-12-02")]),
+    issue(12, body=A, comments=[say("boss", "Benefit approved: 2026-12-02", "2026-12-03T00:00:00Z")]),
+    issue(13, body=A, comments=[say("boss", "Benefit approved:  ")]),
+    issue(14, body=A, comments=[say("boss", "Benefit approved: " + "x" * 483)]),
+    issue(15, body=A, labels=[tag("boss")]),
+    issue(16, body=A, labels=[tag("col")]),
+    issue(17, body=A, labels=[tag("boss"), tag("col", "UnlabeledEvent")]),
+    issue(18, body=A, labels=[tag("boss", name="approved")]),
+    issue(19, body=A, author=None, edits=[]),
+    issue(21, body=A + "\nBenefit approved: cache timings measured.",
+          edits=[edit("col", A + "\nBenfeit approved: cache timings measured.", "2026-11-01T00:00:00Z"),
+                 edit("boss", A + "\nBenefit approved: cache timings measured.", "2026-11-02T00:00:00Z")]),
+    issue(22, body="Keys.\n" + B + "\nBenefit approved: verified.",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z"),
+                 edit("boss", "Keys.\n" + B + "\nBenefit approved: verified.", "2026-11-03T00:00:00Z")]),
+    issue(23, body=B, edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z"),
+                             edit("boss", A, "2026-11-03T00:00:00Z"),
+                             edit("col", B.replace("Benefit approved", "Benfeit approved"), "2026-11-04T00:00:00Z"),
+                             edit("boss", B, "2026-11-05T00:00:00Z")]),
+    issue(24, body=A, comments=[say("boss", "The form:\n```\nBenefit approved: example reason\n```")]),
+    issue(25, body=A + "\n```\nBenefit approved: example reason\n```",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z")]),
+    issue(26, body=A, comments=[say("boss", "```\nBenefit approved: example reason\n```\nBenefit approved: 2026-12-02")]),
+    issue(27, body=T[1] + "\n```\n" + T[1].split("\n")[-1] + "\n```",
+          edits=[edit("col", A + "\nBenfeit approved: cache timings measured.", "2026-11-01T00:00:00Z"), edit("boss", T[1], "2026-11-02T00:00:00Z"),
+                 edit("boss", T[1] + "\n```\n" + T[1].split("\n")[-1] + "\n```", "2026-11-03T00:00:00Z")]),
+    issue(28, body=A + "\n```\n```\nBenefit approved: example reason\n```\n```",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z"),
+                 edit("boss", A + "\n```\n```\nBenefit approved: example reason\n```\n```", "2026-11-03T00:00:00Z")]),
+    issue(29, body=A + "\n```\nBenefit approved: example reason\n```\n\nBenefit approved: 2026-12-02",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z"),
+                 edit("boss", A + "\n```\nBenefit approved: example reason\n```\n\nBenefit approved: 2026-12-02", "2026-11-03T00:00:00Z")]),
+    issue(30, body=A + "\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z"),
+                 edit("boss", A + "\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02", "2026-11-03T00:00:00Z")]),
+]}}}}
+OPEN = ([{"number": n, "title": f"t{n}", "body": A} for n in range(1, 20)] + [{"number": 20, "title": "t20", "body": "Benefit: Saves 2 s."}]
+        + [{"number": n, "title": f"t{n}", "body": A} for n in range(21, 31)])
+YES = [1, 2, 8, 9, 10, 15, 22, 26, 29, 30]
+# The owner's example of the approval line in a code fence, of a comment (#24) or added to the text (#25), is no yes;
+# a comment with such an example and an approval line outside the fence is one (#26); after the owner's typo fix of a
+# collaborator's `Benfeit approved:` line, an owner edit that adds a fenced copy of the line is none (#27: the copy
+# raised the line's count, though no line outside a fence was added); an owner edit that splits the fence of #25
+# round the example is none (#28: the line shows outside a fence, but the edit put in fence lines and no approval
+# line); after such an example, an owner edit that adds an approval line outside the fence is one (#29), also when
+# it adds an empty line in the fence too (#30: the empty line's fence mark made it read as a changed line).
 
 
 class Benefit(unittest.TestCase):
     def test_benefityes_is_jq(self):
-        # Whether an issue's `Benefit approved:` line is the owner's (benefityes(), lib/benefit.sh): a line a stranger
-        # put there must not release the benefit hold of the pick.
-        m = re.search(r"--slurpfile r <\(printf '%s\\n' \"\$r\"\) '([^']*)'", source("lib/benefit.sh"))
+        # Whether the owner gave a held issue a yes (benefityes(), lib/benefit.sh): a yes a stranger gave must not
+        # release the benefit hold of the pick, and the owner's must.
+        m = re.search(r"--slurpfile r <\(printf '%s\\n' \"\$r\"\) \"\$BENEFIT\"'([^']*)'", source("lib/benefit.sh"))
         if m is None:
             self.fail("no jq of benefityes() in lib/benefit.sh")
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        # $fe, the approval lines outside a code fence, as benefitfences() of lib/benefit.sh reads them from the answer.
+        fe = subprocess.run(["bash", "-c", '. "$1" && benefitfences', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
+                            input=json.dumps(ANSWER), capture_output=True, text=True, check=True).stdout
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f, \
+                tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as g:
             json.dump(ANSWER, f)
+            g.write(fe)
         try:
-            want = jq(m[1], OPEN, "--slurpfile", "r", f.name)
+            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--slurpfile", "fe", g.name,
+                      "--slurpfile", "r", f.name)
         finally:
             os.unlink(f.name)
-        self.assertEqual(enc(benefit.benefityes(OPEN, ANSWER)), want)
-        self.assertEqual(benefit.wanted(OPEN), [1, 2, 3, 4, 5])
+            os.unlink(g.name)
+        got = benefit.benefityes(OPEN, ANSWER, ["pk"])
+        self.assertEqual(enc(got), want)
+        # Bug it catches: a yes read from the wrong account, a typo fix (in any word of the line: #21), an edited
+        # comment, a removed label or an owner's example in a code fence (#24, #25).
+        self.assertEqual([i["number"] for i in got if i.get("benefitYes")], YES, enc(got))
+        # Only the issues with a claim are asked about: #20 has a Benefit: line with no unmeasured token.
+        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + list(range(21, 31)))
+
+    def test_benefityes_asks_400(self):
+        # Bug: the approval question went to gh as one argument, about 450 characters an issue with a claim; with 400
+        # such issues it passed Linux's limit for one argument (128 KiB), gh could not start (execve: E2BIG) and the
+        # open issues could not be read. This gh fails as execve does there, and answers the question gh reads.
+        def gh(f, args, timeout=None, failed_out=False, stdin=None):
+            if any(len(a) > 131072 for a in args):
+                raise issues.GhFailed("[Errno 7] Argument list too long: 'gh'")
+            # As gh: only a typed field (-F) of `@-` is read from stdin; a raw one (-f) sends `@-` itself.
+            q = " ".join((stdin or "") if a == "query=@-" and k and args[k - 1] in ("-F", "--field") else a for k, a in enumerate(args))
+            ns = [int(n) for n in re.findall(r"issue\(number: (\d+)", q)]
+            return json.dumps({"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"}, **{
+                f"i{n}": issue(n, body=A, comments=[say("boss", "Benefit approved: 2026-12-02")] if n == 400 else []) for n in ns}}}})
+        many = [{"number": n, "title": f"t{n}", "body": A} for n in range(1, 401)]
+        with mock.patch.object(issues, "gh", gh):
+            got = issues.benefityes({"owners": []}, many)
+        self.assertEqual([i["number"] for i in got if i.get("benefitYes") is not None], list(range(1, 401)), "an issue was not asked about")
+        self.assertEqual([i["number"] for i in got if i["benefitYes"]], [400], "the owner's comment on #400 was not read")
 
 
 class ReleaseFix(unittest.TestCase):

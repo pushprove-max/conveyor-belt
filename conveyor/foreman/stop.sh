@@ -38,7 +38,8 @@
 #   `foreman status` names a card of this Foreman's projects "not yet reported: blocked", and while a card of them has
 #   waited 2 minutes or more on the decision its build session asked the owner ("not yet reported: asks"), until it
 #   leaves that step, the turn asks the owner about it, or the owner's live answer (a ruling not void) to a question naming
-#   it was logged since it asked (a standing act does not count).
+#   it was logged since it asked (a standing act does not count), or, with auto on in full, `auto decide` listed its
+#   question under "## Waiting for the owner" in the auto log.
 # Each refused stop is noted in $FD/refused-stops (lib.sh refused_put), which waiter.sh reads.
 set -uo pipefail
 INPUT=$(cat)
@@ -417,6 +418,8 @@ fi
 # "not yet reported: asks <ref> (card <id>)" whatever the watcher reported: no wake names such a card, so it waited
 # unseen until the owner looked at the Board. Only the owner's answer clears it: this turn's AskUserQuestion that names
 # it, or an owner's ruling (source "ask", not void: OWN below) since it asked whose question names it; a standing act does not.
+# With auto on in full the owner is away and the picker is refused, so its question listed for the owner in the auto
+# log (AUTOWAIT below) clears it too (bug, issue 2675: a reserved question could clear no way, so the Foreman decided it).
 # Its age is read on the clock filing_now gives (CONVEYOR_NOW when set).
 # A record whose health does not read (its build host down) gives the blocked cards of the watcher's kept snapshot, as
 # `foreman status` then lists them (lib.sh keptblocked). Only health read now (NOWH) tells FRESH below that a card is no
@@ -463,7 +466,7 @@ if [ -n "$LEFT" ]; then
   OWN=$(jq -cRs '[split("\n")[] | fromjson? | objects
     | select(.source == "ask" and (.void | not) and (.answer | type == "string" and . != "") and (.question | type == "string"))
     | {utc, answer: .question}]' "$FD/rulings.jsonl" 2>/dev/null) || OWN='[]'
-  declare -A ACTS=() SLUG=()
+  declare -A ACTS=() SLUG=() HOSTWAIT=()
   # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
   WT=$(p_mtimes "$FD/last-wake.txt" | jq -Rr 'split(" ")[0] | tonumber | todate' 2>/dev/null) || WT=''
   KEEP=''
@@ -482,9 +485,10 @@ if [ -n "$LEFT" ]; then
     # alone: a snapshot kept before the card was retried names the card before it (each retry is a new card), whose
     # block time is older and whose act is no step on this one. The fields are split on a unit separator, as a tab is
     # white space to read.
-    IFS=$'\x1f' read -r since hc < <(jq -r --arg r "$r" --arg ref "$ref" --arg c "$c" --argjson k "$KEPT" 'first((.[$r] // (if $c == "" then null else $k[$r] end))[]?
-      | select(.ref == $ref and ($c == "" or .card == $c)))
-      | [(.since | strings) // "", (.card | strings) // ""] | join("\u001f")' <<<"$now" 2>/dev/null)
+    # An asks line takes the entry of the card's asking, and its why (hw), which holds the question.
+    IFS=$'\x1f' read -r since hc hw < <(jq -r --arg r "$r" --arg ref "$ref" --arg c "$c" --arg kind "$kind" --argjson k "$KEPT" 'first((.[$r] // (if $c == "" then null else $k[$r] end))[]?
+      | select(.ref == $ref and ($c == "" or .card == $c)) | select($kind != "asks" or ((.why | strings) // "" | startswith("asks: "))))
+      | [(.since | strings) // "", (.card | strings) // "", (.why | strings) // ""] | join("\u001f")' <<<"$now" 2>/dev/null)
     since=${since:-$WT}
     # A line that names no card id takes health's.
     c=${c:-${hc:-}}
@@ -492,6 +496,30 @@ if [ -n "$LEFT" ]; then
     jq -e "${a[@]}" "$NAMES" <<<"$ASKS" > /dev/null 2>&1 && continue
     if [ "$kind" = asks ]; then
       [ -z "${since:-}" ] || ! jq -e "${a[@]}" --arg s "$since" "[.[] | select((.utc | strings) >= \$s) | .answer] | $NAMES" <<<"$OWN" > /dev/null 2>&1 || continue
+      # With auto on in full in this session's project (its state folder's auto/mode.json, as `auto band` reads it for
+      # the picker hook), the picker is refused and the owner is away: a question `auto decide` listed under "## Waiting
+      # for the owner" in the mode's log ("- ask-<card id>: Card <card id> (#<issue>) asks: <question> (<why>)": the
+      # ledger's question, lib/needsask.sh askcards, as commands/auto.sh hold writes it) is left for the owner, so it
+      # clears the card. A line without that label is not the engine's and clears nothing. The listed question must be
+      # the one the card asks now (health's, cut to 200 characters; the ledger's may be cut shorter, ending "…"),
+      # compared on the length both have: a line left from an older asking of the card clears nothing. Read once (the
+      # mode by lib/standing.sh automode, the lines by lib.sh AUTOWAITAWK); empty when auto is not on in full or the log
+      # does not read. With an ssh build host, the record's card decisions are in the host's ledger and the engine there
+      # runs auto decide into the host's own log (commands/auto.sh tohosts), so that log's lines count too (lib.sh
+      # hostautowait, read once a record).
+      if [ -z "${AUTOFULL+x}" ]; then
+        AUTOFULL='' AUTOWAIT='' t=$(bash "$ENGINE" state-dir 2> /dev/null) && t=$(automode "$t/auto/mode.json" | jq -re 'select(.scope == "full") | .log') \
+          && AUTOFULL=1 && AUTOWAIT=$(awk "$AUTOWAITAWK" "$t" 2> /dev/null)
+      fi
+      if [ -n "$AUTOFULL" ] && [ -n "$c" ] && [ -z "${HOSTWAIT[$r]+x}" ]; then
+        HOSTWAIT[$r]=''; [ -z "$(host_ssh)" ] || { m=$(recmain "$r") && HOSTWAIT[$r]=$(hostautowait "$m" 2> /dev/null); } || :
+      fi
+      w=$AUTOWAIT${HOSTWAIT[$r]:+$'\n'${HOSTWAIT[$r]}}
+      [ -z "$AUTOFULL" ] || [ -z "$w" ] || [ -z "$c" ] || [[ $hw != "asks: "* ]] || ! jq -en --arg w "$w" --arg p "- ask-$c: Card $c (#" --arg q "${hw#asks: }" '
+        def norm: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+        ($q | norm) as $q | any($w | split("\n")[] | select(startswith($p)) | .[($p | length):] | select(test("^[^)]*\\) asks: "))
+          | sub("^[^)]*\\) asks: "; "") | sub(" \\([^()]*\\)$"; "") | sub("…$"; "") | norm;
+          . as $l | ([($l | length), ($q | length)] | min) as $n | $n > 0 and $l[0:$n] == $q[0:$n])' > /dev/null 2>&1 || continue
     elif [ -n "${since:-}" ]; then
       [ -n "${ACTS[$r]+x}" ] || { m=$(recmain "$r") && ACTS[$r]=$(hostacts "$m" 2>/dev/null | jq -cs .); } || ACTS[$r]='[]'
       jq -e "${a[@]}" --arg s "$since" -s "[add[] | select((.utc | strings) >= \$s) | .answer] | $NAMES" <<<"$MINE${ACTS[$r]}" > /dev/null 2>&1 && continue
@@ -500,7 +528,7 @@ if [ -n "$LEFT" ]; then
   done <<<"$LEFT"
   KEEP=${KEEP%$'\n'} KB=$(grep -F ': not yet reported: blocked ' <<<"$KEEP") KA=$(grep -F ': not yet reported: asks ' <<<"$KEEP") t=''
   [ -z "$KB" ] || t="A blocked card is not yet reported: ${KB//$'\n'/; }. Before the turn ends, take a step on each one: retry or shut it, or take a standing kind and log it with \`auto act <kind> \"<what you did>\"\`, or ask the owner with AskUserQuestion. Name the card in the act or the question by its card id, or, for a card named here by its issue, by its project with its issue written together, as \`<project> #<n>\`. A plan to do it later is not a step."
-  [ -z "$KA" ] || t+="${t:+ }A card that asks the owner a decision is not yet reported: ${KA//$'\n'/; }. Before the turn ends, ask the owner its question with AskUserQuestion, or answer its decision so that the card leaves its decision step. Name the card in the question by its card id."
+  [ -z "$KA" ] || t+="${t:+ }A card that asks the owner a decision is not yet reported: ${KA//$'\n'/; }. Before the turn ends, ask the owner its question with AskUserQuestion, or answer its decision so that the card leaves its decision step. Name the card in the question by its card id. With auto on in full, run \`auto decide\`: a question it lists under \"## Waiting for the owner\" in the auto log waits for the owner, and the turn can end."
   [ -z "$t" ] || block "$t"
 fi
 MARK=$FD/reply-mark
@@ -518,15 +546,50 @@ if [ -n "$W" ] && jq -e --arg w "$W" '(.opening | contains($w)) and (.owner | no
 fi
 # The unfinished-work check reads SENT: the reply's sentences, one a line (a closing quote stays with its sentence),
 # each with its quoted text taken out (straight, curly and single quotes, and backticks): a reply about a phrase names it without
-# leaving work undone. The split comes first, so a quote never joins two sentences. An offer ("want me to", "shall
-# I") is refused in any sentence. A deferral is read from UNDONE: SENT without each clause that gives its reason
+# leaving work undone. The quotes come out before the split, so a sentence end inside a quote ("Stop. Want me to file
+# it?") does not leave half of it outside; a quote whose text ends a sentence ("No action.") leaves that end mark, so
+# the split still ends its sentence there. Quoted text whose reading is unsure is never taken out (and gives no
+# reason, see bare). A straight quote opens only when no quote of its kind is left before it on the line (each pair
+# comes out from the left), and only at a line's start or after a space, "(" or "["; it closes at the next quote of
+# its kind, only at a line's end or before a space, or before a run of ")", "]", ",", ".", ";", ":", "!", "?", "*" or
+# "_" that a space or the line's end follows (**"x"**.); a quote before a word (path='.github') opens and never
+# closes. So a quote that cannot open (status"Done., an inch mark 5") stops each later removal on
+# its line, and no quote's closing mark ever opens a pair (status"Waiting [". I haven't filed it. See ".github".
+# keeps its middle sentence). An apostrophe is a quote between a letter or digit and a word end "s", "t", "d", "m",
+# "ll", "re" or "ve" ('I haven't filed it', it's, we'll); it is no quote at all. Any other quote in a word is a quote
+# that cannot open (status'Waiting ['/retry but I haven't filed it. keeps its "but" clause), which leaves a
+# single quote unsure (a possessive, the maintainers' notes, or a stray quote, path=' .github', can look like its
+# closing mark), so a single quote's text is one clause: it never holds a sentence end (".", "!", "?") or a clause end
+# (";", ":", ",") before a space (status'Waiting ['. I haven't filed it. See ['.github']. keeps its middle sentence,
+# and status'Waiting ['/retry; I haven't filed it; see the maintainers' notes. keeps its ";" clause). Each
+# straight-quote removal runs again until none is left, as a match takes the space after it that the next quote
+# opens after ('not yet' 'I haven't filed it'). An offer ("want me to", "shall I") is refused in any sentence. A deferral is read from UNDONE: SENT without each clause that gives its reason
 # ("because", "needs your yes", "it's the owner's call"): the refusal asks for that reason, so a clause that has
 # it is not work left. A closing backtick, "*" or "_" ends a sentence too, so "I logged **`No action.`** I haven't
 # filed it." is two. A sentence on what was or was not checked is a disclosure the reply owes, not work left: "checked" is no
 # undone word.
 LQ=$'\xe2\x80\x9c' RQ=$'\xe2\x80\x9d' LS=$'\xe2\x80\x98' RS=$'\xe2\x80\x99'
-SENT=$(sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
-/g" <<<"$REST" | sed -E "s/\`[^\`]*\`//g; s/\"[^\"]*\"//g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}[^$LS$RS]*$RS//g; s/(^|[^[:alnum:]])'[^']*'([^[:alnum:]]|$)/\\1\\2/g")
+SQ="[^$LS$RS]|[[:alnum:]]${RS}[[:alnum:]]" AP=$'\x01' # a single quote's text: an apostrophe in a word stays in it (as AP while quotes come out)
+# OQ: the line up to a straight double quote that opens (no such quote before it); SO: the same for a single quote;
+# SC: a single quote's text (no sentence or clause end before a space); CQ: what may come after a straight quote that closes.
+OQ='^(([^"]*[[:space:]([])?[*_]*)' CQ='([]),.;:!?*_]*([[:space:]]|$))'
+SO=${OQ//\"/\'} SC="([^'.!?;:,]|[.!?;:,][^'[:space:]])*[;:,]?"
+SENT=$(sed -E "s/([[:alnum:]])'([sStTdDmM]|[lL][lL]|[rRvV][eE])([^[:alnum:]]|$)/\\1$AP\\2\\3/g
+  s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
+  s/${LQ}[^$LQ$RQ]*([.!?])$RQ/\\1/g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}($SQ)*([.!?])$RS/\\2/g; s/${LS}($SQ)*$RS//g
+  :e
+  s/${OQ}\"[^\"]*([.!?])\"$CQ/\\1\\3\\4/
+  te
+  s/${OQ}\"[^\"]*\"$CQ/\\1\\3/
+  te
+  :s
+  s/${SO}'${SC}([.!?])'$CQ/\\1\\4\\5/
+  ts
+  s/${SO}'${SC}'$CQ/\\1\\4/
+  ts
+  s/$AP/'/g" <<<"$REST" \
+  | sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
+/g")
 # bare: the clauses on stdin that give no reason. A reason counts only in its own clause (";", "but", "however",
 # "although" and "whereas" start a new one), so "I haven't filed it, but #7 waits for your yes" and "I haven't
 # filed it; #7 waits for your yes" keep their deferral. A wait on the owner is a reason only when its subject is
@@ -534,10 +597,15 @@ SENT=$(sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
 # "I haven't filed it, and #7 waits for your yes" keeps its deferral too. "which" is never such a subject: it can
 # point at any noun before it ("and #7, which waits for your yes, is open"). A "since" is a reason only in the form
 # "since (only) you or the owner <can, must, ...>" ("since only you can approve it"), never a time ("since your
-# last message").
+# last message"). A clause with a straight quote left in (its reading was unsure, so it did not come out) gives no
+# reason: a quoted "because" never excuses a deferral (5" long. I haven't filed it, and the log says ["because ..."]).
+QLEFT="\"|(^|[^[:alnum:]])'|'([^[:alnum:]]|\$)" # a straight quote left in (not an apostrophe between letters)
 bare() {
-  sed -E "s/[[:space:]]*;[[:space:]]*|,?[[:space:]]+([Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)([[:space:],]+|$)/\\
-/g" | grep -viE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b"
+  local c
+  c=$(sed -E "s/[[:space:]]*;[[:space:]]*|,?[[:space:]]+([Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)([[:space:],]+|$)/\\
+/g")
+  { grep -nE "$QLEFT" <<<"$c"; grep -nviE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b" <<<"$c"; } \
+    | sort -t: -k1,1n -u | cut -d: -f2-
 }
 UNDONE=$(bare <<<"$SENT")
 HIT=$({ grep -oiE "want me to|shall i|should i |if you'?d like|i can (also )?(file|fix|send|check|do|open|run)|let me know if" <<<"$SENT"
@@ -545,8 +613,11 @@ HIT=$({ grep -oiE "want me to|shall i|should i |if you'?d like|i can (also )?(fi
   # An "I'll <verb>" is undone work only in a sentence that ties it to no later event or standing rule ("When the
   # queue empties, I'll release", "Until #361 lands, I'll check ... on every wake" leave nothing undone now). Each line
   # (a list item) and each sentence in it is judged alone, so a later event in one never hides a deferral in another.
-  # The later event is read in the whole sentence, the reason in its own clause (bare).
-  grep -viE '\b(when|whenever|once|after|until|as soon as|each|every|at the next|if)\b' <<<"$SENT" | bare \
+  # The later event is read in the whole sentence, the reason in its own clause (bare). A sentence with a straight
+  # quote left in gives no later event, as its "when" may be quoted text (5" long. I'll file it, and the log says
+  # ["when the queue clears"]).
+  { grep -nE "$QLEFT" <<<"$SENT"; grep -nviE '\b(when|whenever|once|after|until|as soon as|each|every|at the next|if)\b' <<<"$SENT"; } \
+    | sort -t: -k1,1n -u | cut -d: -f2- | bare \
     | grep -oiE "\bi('ll| will) (file|fix|send|check|retry|open|run|hold|release)"; } | head -3 | paste -sd'|' -)
 [ -z "$HIT" ] || refuse "Unfinished work in your reply ($HIT). If it is yours to do (file, check, retry, fix), do it now and say it is done. Keep the line only when it truly needs the owner, and say why in the same sentence."
 exit 0

@@ -159,17 +159,18 @@ stream | jq -e '.stream.live == false and (.records | length) == 1' >/dev/null |
 [ "$(cat "$T/conns")" -ge 2 ] || fail "a quiet stream was not closed and tried again: $(cat "$T/conns") connections"
 pass=$((pass + 5))
 
-# It keeps trying, further apart each time, and stream.json is kept fresh while it does, so its age says the feed runs.
+# It keeps trying, further apart each time, and stream-alive.json is kept fresh while it does, so its age says the
+# feed runs (stream.json is written only on a change, issue 2672).
 # Connection 2 is the first the host refuses. Each try begins once the one before has ended and the wait after it is
 # over (CONVEYOR_STREAM_BACKOFF, 0.25 s, twice as long each time), so the times between them have a floor each; a
 # busy machine makes them longer, never shorter. A wait that did not grow (0.25 s each time) stays under the last
 # floor by 0.75 s of a try's own time.
-at=$(stat -c %Y "$OUT/stream.json")
+at=$(stat -c %Y "$OUT/stream-alive.json")
 wait_until '[ -s "$T/conn-at.5" ]' || fail "the stream that is down is not tried again: $(cat "$T/conns") connections"
 apart() { echo $(( $(cat "$T/conn-at.$2") - $(cat "$T/conn-at.$1") )); }
 [ "$(apart 2 3)" -ge 250000 ] && [ "$(apart 3 4)" -ge 500000 ] && [ "$(apart 4 5)" -ge 1000000 ] \
   || fail "the retries do not come further apart: $(apart 2 3), $(apart 3 4) and $(apart 4 5) microseconds between tries 2 to 5"
-wait_until '[ "$(stat -c %Y "$OUT/stream.json")" -gt "$at" ]' || fail "stream.json is not rewritten while the stream is down"
+wait_until '[ "$(stat -c %Y "$OUT/stream-alive.json")" -gt "$at" ]' || fail "stream-alive.json is not rewritten while the stream is down"
 pass=$((pass + 2))
 
 # The host is back; then the feed is stopped (the loop's exit): the stream it holds open ends with it.
@@ -282,9 +283,9 @@ echo 1 > "$T/pass"
 ) & started onemachine
 
 ( fresh quiet
-# No line changes anything for 30 s (only beats): no build of data.js. With none for 45 s data.js is built once more,
-# so the page's Live (health.js STREAM_EXPIRE_MS) does not expire on a quiet feed. The feed's clock is a fake one, so
-# its 30 s take no time. Bug caught: the feed built data.js every 10 s whether or not a line changed.
+# No line changes anything for ten minutes (only beats): no build of data.js at all; the page's Live comes from
+# alive.js (issue 2672). The feed's clock is a fake one, so its minutes take no time. Bug caught: the feed built data.js
+# every 10 s whether or not a line changed, then every 45 s (its keep-alive publish) on a quiet belt.
 python3 - "$FEED" "$OUT" "$MAIN" "$T/home" <<'PY' || fail "a quiet feed: see above"
 import importlib.util, os, sys
 os.environ['XDG_CONFIG_HOME'] = sys.argv[4]  # no host file of this machine: main's
@@ -316,10 +317,8 @@ def ticks(n):
     clock.until = clock.t + n
     try: f.ticker()
     except Stop: pass
-ticks(30)
-assert not f.dirty.is_set() and builds == [1000.0], 'a build was asked for with no changed line in 30 s'
-ticks(20)
-assert f.dirty.is_set(), 'no build in 50 s with no change: the page would take the quiet feed for a stopped one'
+ticks(600)
+assert not f.dirty.is_set() and builds == [1000.0], 'a build was asked for with no changed line in ten minutes'
 PY
 pass=$((pass + 2))
 echo "$pass" > "$T/pass"

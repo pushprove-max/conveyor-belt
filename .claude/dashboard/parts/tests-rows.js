@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, draw, placed;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, draw, placed;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -166,9 +166,9 @@
   // Weakened marked. A judge run: how it ended and its verdict. full: on the Timeline (its kind's class and data).
   // An event's key in its list (PLACE): its kind and what stays the same while it changes (a run its time, an
   // Optimize its issue, an edit its card, a judge its action), never its time shown: an Optimize that lands shows
-  // its landing time in the row it had.
+  // its landing time in the row it had. An Optimize card of no issue by the time it was filed (each is named "No issue", its card null until picked).
   function eventKey(x) {
-    const id = x.kind === 'runs' ? x.r.time : x.kind === 'optimize' ? x.o.issue ?? x.o.name : x.kind === 'edits' ? x.e.card ?? x.e.issue ?? x.e.time : x.a.id;
+    const id = x.kind === 'runs' ? x.r.time : x.kind === 'optimize' ? x.o.issue ?? x.o.time : x.kind === 'edits' ? x.e.card ?? x.e.issue ?? x.e.time : x.a.id;
     return `${x.kind}|${id}`;
   }
   function eventLine(x, opt, any, full) {
@@ -701,7 +701,8 @@
   // which reads the new snapshot; the search, a row's checkbox, a figure, a link and a fold read only the page and S.
   // So a button whose count changed (a filter chip, a tab) and a group that holds buttons (Failures with Debug, a
   // judge's line with Full report) keep their nodes. Another control (a setting's field, a pick), and its part, is put
-  // in as its new copy at each draw: its handler reads the snapshot and the parts beside it in its copy. A fold
+  // in as its new copy at each draw: its handler reads the snapshot and the parts beside it in its copy. The field
+  // the user is in is the one kept, when it is drawn the same (graft, rules-place.js): it takes its copy's handlers. A fold
   // (details: Recent actions, the files not mapped, an answer's text) and a group of rows (an opened file's tabs, its
   // Failures and actions, the Auto-file guards and rules) is a box of rows: it keeps its node, so it stays open, and
   // its rows are put in place in it (an open Debug a case box under them is put in as its new copy). A row's key is the data it shows (item: an edit by its card and file, an event, a failure, a match, a log
@@ -755,7 +756,7 @@
     const make = () => {
       const parts = [];
       if (obj(S.d.testMap)) parts.push(mapPart(S.d.testMap));
-      parts.push(suitePart());  // the Suite speed box, beside the Test map (app.css), parts/tests-suite.js
+      parts.push(suitePart(), patternsPart());  // the Suite speed box, beside the Test map (app.css), and Commit patterns: parts/tests-suite.js, tests-patterns.js
       if (!t) {
         parts.push(h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
         return parts;
@@ -792,7 +793,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, draw } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, patternsPart, draw } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

@@ -1,7 +1,26 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# A part of dashboard.sh, sourced by it, never run: the user service (--install, --restart, --update, --uninstall)
-# and the page server's certificate.
+# A part of dashboard.sh, sourced by it, never run: the user service (--install, --restart, --update, --uninstall),
+# the wait of its --loop between two cycles (pause) and the page server's certificate. The Foreman's watcher
+# (conveyor/foreman/pollwait.sh) sources it too, for idle and pause, with OUT the Board's folder.
+
+# The idle flag: idle.json beside data.js, {idle, since}, which dashboard_stream.py writes at least every 10 s. One
+# older than IDLE_FRESH s (no feed writes it), or of any other shape, reads as not idle.
+IDLE_FRESH=30
+IDLE_CYCLE=600  # s --loop waits between two cycles while idle (60 s while not)
+idle() {
+  local at
+  at=$(stat -c %Y "$OUT/idle.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$IDLE_FRESH" ] \
+    && jq -es 'length == 1 and (.[0] | type == "object" and keys == ["idle", "since"] and .idle == true and (.since | type == "string"))' "$OUT/idle.json" >/dev/null 2>&1
+}
+# pause -- --loop's wait between two cycles: one 60 s tick, then more while idle, up to IDLE_CYCLE s in all; the first
+# tick after the flag clears ends it. Each sleep is waited for in the background: a foreground sleep would hold off the
+# TERM trap that stops the server. A command given runs at each tick that goes on waiting (the Foreman's watcher renews
+# its notes there: pollwait.sh); the Board gives none.
+pause() { # [<command> [args]]
+  local w=0
+  while sleep 60 & wait $!; w=$((w + 60)); [ "$w" -lt "$IDLE_CYCLE" ] && idle; do "$@"; done
+}
 
 # The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX): --restart and --uninstall find the job by it.
 LABEL_PREFIX=com.conveyor.
@@ -95,7 +114,7 @@ restart() {
 RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh .claude/scripts/dashboard_service.sh
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_auth.py .claude/scripts/dashboard_server_history.py .claude/scripts/dashboard_server_pages.py
-  .claude/scripts/dashboard_server_handler.py
+  .claude/scripts/dashboard_server_handler.py .claude/scripts/dashboard_server_patterns.py
   .claude/scripts/dashboard_stream.py conveyor/host.json)
 # update -- brings the main checkout forward to origin/main (fetched at most every FETCH_EVERY seconds: fetch_main),
 # by a fast-forward only, and restarts the service

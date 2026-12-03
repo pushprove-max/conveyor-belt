@@ -83,17 +83,29 @@ test('switching to another project makes one part request for it and draws its p
 
 // Bugs it catches: the Self-heals tab drawn from a snapshot with no list says the list is empty; and (review of #2640)
 // a fresh feed on Overview asked for no list, so its Self-heals tab had no count where the account page showed "· 1".
+// The reply comes while Overview is in view (self-heals list h3bc6e9b53fee): with the tab opened first, a reply that
+// drew the count only on the Self-heals tab passed. The tab's loading state is checked in the server-started-again case.
 test('a snapshot asks for the Self-heals list once, on any tab: the tab counts it and draws its entries', async () => {
   const w = await live(two());
   assert.deepEqual(healAsks(w), ['part?repo=sample&tab=heals'], 'one ask, from Overview, for the Self-heals list');
-  tabBtn(w, 'selfheals').click();
-  assert.equal(state(w, 'selfheals'), 'loading');
   await settle(); await settle();
-  assert.ok(text(w, 'selfheals').includes('a heal finding'), `the entry shows: ${text(w, 'selfheals').slice(0, 200)}`);
-  tabBtn(w, 'overview').click();
-  assert.equal(tabBtn(w, 'selfheals').querySelector('.tab-count').textContent, '· 1', 'Overview counts the entry');
+  assert.equal(tabBtn(w, 'selfheals').querySelector('.tab-count')?.textContent, '· 1', 'the reply on Overview counts the entry on the Self-heals tab');
   tabBtn(w, 'selfheals').click();
-  assert.equal(healAsks(w).length, 1, 'the list kept: opening the tab again asks nothing');
+  assert.ok(text(w, 'selfheals').includes('a heal finding'), `the entry shows: ${text(w, 'selfheals').slice(0, 200)}`);
+  assert.equal(healAsks(w).length, 1, 'the list kept: opening the tab asks nothing');
+});
+
+// Bug it catches: the Self-heals answer drew every panel of the tab whole (redrawAll), so the Belt, whose part had not
+// changed, replaced the issue link that held the keyboard focus.
+test('the Self-heals answer leaves an unchanged Belt card\'s focused issue link in place', async () => {
+  const w = await live(two()), link = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] a');
+  const was = link();
+  was.focus();
+  assert.deepEqual(healAsks(w), ['part?repo=sample&tab=heals'], 'the list is asked for while the link has the focus');
+  await settle(); await settle();
+  assert.equal(tabBtn(w, 'selfheals').querySelector('.tab-count').textContent, '· 1', 'the answer came: the tab counts it');
+  assert.ok(link() === was, 'the Belt keeps its issue link node');
+  assert.equal(w.document.activeElement, was, `the focus stays on the link, not on ${w.document.activeElement.tagName}`);
 });
 
 // Bug it catches: Presets' "Also apply to" and Set up a project's copy list each project of the Rules part's others;

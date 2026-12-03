@@ -20,6 +20,9 @@ sdline() {
     '{card: $c, issue: 0, step: $s, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"} + $x'
 }
 
+# sdgone: GONECLOSE, the reason goneclose() (lib/dwgone.sh) closes a card with, read from its one source.
+sdgone() { (. "$SRC/lib/dwgone.sh" && printf '%s' "$GONECLOSE"); }
+
 # sdclose <B's last line> [<C's blocked reason>]: the open umbrella #7, held, split into the slice cards A, B and C: A
 # landed at main's commit, B ended with <B's last line> and C, its first card, is blocked (not shut yet).
 sdclose() {
@@ -85,6 +88,40 @@ t_slicesdoneshut() {
     || fail "the snapshot still holds #7 after umbrellas() closed it, so foreman status shows it held as the umbrella of a split: $(loop snapshot --fresh | jq -c '.open.held')"
 }
 
+# Bug it catches (self-heals list): a slice closed before its build because the rule Mutation checks withdrew each of
+# its items (goneclose(), lib/dwgone.sh) counts as done, and the umbrella's close comment then said each Done-when item
+# was built. A landed, B closed so and C (shut --done): #7 closes, and the comment names B as not built.
+t_slicesdonegone() {
+  local out gone
+  gone=$(sdgone) && [ -n "$gone" ] || fail "GONECLOSE could not be read from lib/dwgone.sh"
+  sdclose "$(jq -cn --arg r "$gone" '{reason: $r}')"
+  out=$(loop shut "$SDC" --done 2>&1) || fail "shut $SDC --done failed: $out"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    && grep -qF "each follow-up of this issue ended ($SDA, $SDB, $SDC), so this issue is closed. These were closed before their build because $gone, so their Done-when items are not built: $SDB." "$STUB/close-comments" \
+    && ! grep -qF 'each of its Done-when items is built' "$STUB/close-comments" \
+    || fail "umbrellas() with A landed, B closed as '$gone' and C shut --done did not close #7 with a comment naming B as not built (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (review E2): gonein() (lib/dwgone.sh) matched only the closing card's id, but the umbrella names a
+# retried slice by its entry (its first card's id). B's first card was blocked and retried (its lines in the retried
+# file); its new card L, picked for entry B, closed as GONECLOSE says. The comment named no slice as not built.
+t_slicesdonegoneretry() {
+  local out gone l=c20261101T000008-main-0
+  gone=$(sdgone) && [ -n "$gone" ] || fail "GONECLOSE could not be read from lib/dwgone.sh"
+  sdclose '{}'
+  { jq -c --arg b "$SDB" 'select(.card != $b)' "$ST/cards.jsonl"
+    sdline "$l" picked "$(jq -cn --arg b "$SDB" '{entry: $b, noIssue: "Split part of #7"}')"
+    sdline "$l" closed "$(jq -cn --arg r "$gone" '{reason: $r}')"; } > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/cards.jsonl"
+  { sdline "$SDB" picked '{"noIssue": "Split part of #7"}'; sdline "$SDB" blocked '{"reason": "the build failed", "retriedAt": "2026-11-01T00:02:00Z"}'; } > "$ST/retried.jsonl"
+  out=$(loop shut "$SDC" --done 2>&1) || fail "shut $SDC --done failed: $out"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    && grep -qF "These were closed before their build because $gone, so their Done-when items are not built: $SDB." "$STUB/close-comments" \
+    && ! grep -qF 'each of its Done-when items is built' "$STUB/close-comments" \
+    || fail "umbrellas() with B retried as card $l and $l closed as '$gone' did not close #7 with a comment naming B as not built (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
 # Review E6 (#2040). Bug it catches: umbrellas() read only SHUT, the shut of a blocked card, as a plain shut, so a
 # slice card the owner stopped while it was open (shutopen() blocks it with OWNSHUT, and `shut` then closes it with
 # OWNSHUT) kept #7 open for good. B ended with a plain shut of its blocked card (SHUT); once C is shut so, the next turn
@@ -132,6 +169,46 @@ t_slicesdoneretrygate() {
   [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
     && grep -qF "#7 is an umbrella whose follow-ups have all landed, are already done on main or were shut, and it could not be closed (conveyor: a slice card it names as shut ($SDC) was given back" "$T/$CASE/run.out" \
     || fail "umbrellas() closed or released #7, or did not say why not, after retry 7 queued slice C again between its read and the close (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: umbrellagate() read only that C still had a plain shut line, so `land-branch C` after umbrellas() read
+# the records (pickbranch() under the lock, which makes a new card C's current card: slicetake()) still let #7 close
+# while that card was open. The case runs land-branch's own locked pickbranch inside the turn's gh_write(), after the
+# read and before the gate: the whole land-branch command also builds and reviews the card, which proves nothing here.
+t_slicesdonetakegate() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  fx_in 'eval "sd_$(declare -f gh_write)"; gh_write() { locked pickbranch "$SDC" 0 "Part 3" "$(git rev-parse HEAD)" "$SDC" > "$STUB/take.out" || exit 8; sd_gh_write "$@"; }; umbrellas "$(asked)"'
+  [ "$(jq -r --arg c "$SDC" '.cards[] | select(.id == $c) | .was' "$ST/testactions/cards.json" 2>/dev/null | jq -c .)" = "[\"$SDC\"]" ] \
+    || fail "pickbranch inside the close of #7 did not make a new card current for slice C: $(cat "$ST/testactions/cards.json" "$STUB/take.out" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    && grep -qF "(conveyor: a slice card it names as shut ($SDC) was given back, taken over by another card or ended otherwise" "$T/$CASE/run.out" \
+    || fail "umbrellas() closed #7, or did not say why not, after pickbranch made $(cat "$STUB/take.out") slice C's current card between its read and the close (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: umbrellagate() read only that C still had a plain shut line, so `shut C --done` after umbrellas() read
+# the records left that line, and #7 closed with a comment that said C was shut without landing, so not built.
+t_slicesdonedonegate() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  fx_in 'eval "sd_$(declare -f gh_write)"; gh_write() { loop shut "$SDC" --done > "$STUB/done.out" 2>&1 || exit 8; sd_gh_write "$@"; }; umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] \
+    && grep -qF "(conveyor: a slice card it names as shut ($SDC) was given back, taken over by another card or ended otherwise" "$T/$CASE/run.out" \
+    || fail "umbrellas() closed #7 as with C shut without landing, or did not say why not, after shut $SDC --done between its read and the close (exit $RC): $(cat "$STUB/done.out" "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: umbrellagate() gave jq the Tests page card record as an argument, so once split entries and their
+# bodies grew it past Linux's 128 KiB argument limit, jq did not start and #7 never closed with C plainly shut.
+t_slicesdonebiggate() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  jq -c '.cards[0].body = ("Do it. " * 30000)' "$ST/testactions/cards.json" > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/testactions/cards.json"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    || fail "umbrellas() did not close #7 with C plainly shut and a cards record of $(wc -c < "$ST/testactions/cards.json") bytes (exit $RC): $(cat "$STUB/closed" 2>&1) $(cut -c1-600 "$T/$CASE/run.out")"
 }
 
 # Bug it catches: umbrellagate() let the card records lock go before gh had ended, so a `retry 7` (which takes that
@@ -354,4 +431,21 @@ t_slicesdoneparts() {
   fx_in 'umbrellas "$(asked)"'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
     || fail "umbrellas() did not close and release #7 once its part #8 landed and its last slice C ended (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
+# #2674. Bug it catches: the parts branch of umbrellas() closed a parent once its GitHub sub-issues were each closed,
+# without reading its split line, so a slice card with no GitHub issue and no landed line did not hold it, and an
+# issue that depends on the parent read it as met. sdclose's umbrella #7 (C blocked) with the part #8, closed on
+# GitHub (not in the open list): #7 stays open and held; once C lands on main, the next turn closes it.
+t_slicesdonepartsclosed() {
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  echo '7 8' > "$STUB/subs"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    || fail "umbrellas() closed or released #7, whose part #8 is closed, while its slice C had no landed line (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+  sdline "$SDC" landed "$(jq -cn --arg h "$(git -C "$R" rev-parse HEAD)" '{sha: $h, product: false}')" >> "$ST/cards.jsonl"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && grep -qF 'each part of this issue is closed or landed (#8), so this issue is closed too.' "$STUB/close-comments" \
+    && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
+    || fail "umbrellas() did not close and release #7 once its part #8 was closed and its last slice C landed on main (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }

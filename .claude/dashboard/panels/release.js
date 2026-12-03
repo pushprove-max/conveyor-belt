@@ -10,7 +10,8 @@
 // the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
 // label follows the state, and Release <version>, disabled with what it waits for in its text until the version has
 // notes (its draft in the state folder, or notes on main) and the suite passed on main's head (a full test run that passed there counts), and for a version released
-// already; and the changes since the tag, closed until opened. Each button acts on a
+// already; above them, release-prep's diff scan warnings (parts/release-scan.js), which disable nothing; and the
+// changes since the tag, closed until opened. Each button acts on a
 // second click. Draft notes, Run the full test suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
 // <version>`: release-prep alone, which, when the version has no notes, writes a notes draft to the state folder, then
 // runs the whole suite, and releases nothing. Release <version> sends `release-run <version>`: release alone when the suite
@@ -295,8 +296,9 @@
     const stoppable = !!stopOf;
     const chip = chipOf({ going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting }, run, cur, notes, green);
     // Release reuses a passed release-prep of v on main's head, main not moved since (release-run); else it runs the
-    // suite first.
-    const reuse = passed && !moved && cur.step === 'release-prep' && cur.state === 'passed';
+    // suite first. It reads the state the run's end holds (endState while the map runs, relend() in release-prep.sh), as
+    // release-run does (relstart()): a passed suite whose status post failed ends refused, and Release runs it again.
+    const reuse = passed && !moved && cur.step === 'release-prep' && (cur.endState ?? cur.state) === 'passed';
     return { cur, going, mapping, mapFailed, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
   }
 
@@ -740,7 +742,9 @@
       go.append(box);
     }
     if (said.has(rec.repo)) { const t = h('span', 'undo-line', said.get(rec.repo)); t.setAttribute('role', 'status'); go.append(t); }
-    card.append(head, steps, go);
+    // The diff scan's warnings above the version and Release, which they never disable (parts/release-scan.js).
+    const scan = window.DASH_APP.use('release-scan', {}).scanPart(ctx, m.patternWarnings);
+    card.append(head, steps, ...(scan ? [scan] : []), go);
     // The question shows while it is of the version in the field and the button pressed can still run: no run under
     // way, and Release waiting for nothing.
     const a = asking.get(rec.repo);

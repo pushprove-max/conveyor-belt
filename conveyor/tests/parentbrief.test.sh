@@ -85,6 +85,64 @@ t_parentreleased() {
   [[ $b == *'The parent issue #5 could not be read.'* && $b != *'keep X'* && $b != *'drop X'* ]] || fail "with the released text of #5 not kept, the slice's brief gave #5's text or did not say it could not be read: $b"
 }
 
+# Bug it catches (self-heals list): the part read its parent from the open issues the pick read (ISSUES), which
+# land-branch does not read again, so a ruling the owner saved on GitHub after that read never reached the part.
+t_parentfresh() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep Y"'))"
+  jq -c 'map(.body = "Owner ruling: keep X")' "$STUB/issues.json" > "$ST/issues.json" || fail "the pick's list of #5 could not be written"
+  slice_parentbrief 5
+  brief_parentbrief slice.5.json
+  local b; b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *'Owner ruling: keep Y'* && $b != *'keep X'* ]] || fail "the part's brief holds #5 as the pick's list had it ('keep X'), not as GitHub has it now ('keep Y'): $b"
+}
+
+# Bug it catches (self-heals list, P0): an owner's `control hold` of an umbrella took its released entry out (a later
+# pick then its kept text), and relbody() gave the text GitHub shows now, so a retried part got the title and body an
+# outside author wrote after the owner's yes. With no released sum, an outside author's parent is not read.
+t_parentheld() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.title = "edited title" | .body = "Owner ruling: drop X" | .authorAssociation = "NONE" | .author = {login: "x"}'))"
+  jq -c '.held = [5]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "#5 could not be held"
+  slice_parentbrief 5
+  brief_parentbrief slice.5.json
+  local b; b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *'The parent issue #5 could not be read.'* && $b != *'drop X'* && $b != *'edited title'* ]] \
+    || fail "the slice of #5, an outside author's issue held with no released entry, got its text now or did not say it could not be read: $b"
+}
+
+# Bug it catches (review E1): with no released sum, the parent was read only when heldnew() (OPENEDBY, lib/paths.sh)
+# was false, so `control start collaborator held` after a collaborator's issue started in Queue and split took the
+# parent's text from its queued slices. The setting says where a new issue starts; the parent is still read.
+t_parentcollab() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Owner ruling: keep Y" | .authorAssociation = "COLLABORATOR" | .author = {login: "x"}'))"
+  jq -c '.startCollaborator = "held"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "startCollaborator could not be set"
+  slice_parentbrief 5
+  brief_parentbrief slice.5.json
+  local b; b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *'Owner ruling: keep Y'* && $b != *'could not be read'* ]] \
+    || fail "the slice of #5, a collaborator's issue with no released entry, did not get #5's text once startCollaborator was held: $b"
+}
+
+# Bug it catches (review E6, P0): the owner released a collaborator's #5 and a card split it and closed; `control
+# hold 5` took the released entry out, and a later pick's cleanup (rehold(), lib/pick.sh) removed the kept text of the
+# yes, as #5 was closed with no open card. relbody() then gave the text now, so a retried part got the title and body
+# the collaborator wrote after the yes. The cleanup keeps the text of a split issue, and the part is refused.
+t_parentheldcollab() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.title = "edited title" | .body = "Owner ruling: drop X" | .authorAssociation = "COLLABORATOR" | .author = {login: "x"}'))"
+  mkdir -p "$ST/released-bodies" && printf 'Owner ruling: keep X' > "$ST/released-bodies/5.md" && printf 'big 5' > "$ST/released-bodies/5.title" \
+    && jq -c --arg s "$(printf 'Owner ruling: keep X' | p_sha256)" '.startCollaborator = "held" | .released["5"] = {at: "2026-11-01T00:00:00Z", sum: $s}' "$ST/control.json" > "$STUB/c.new" \
+    && mv "$STUB/c.new" "$ST/control.json" || fail "the release of #5 could not be written"
+  slice_parentbrief 5
+  jq -cn '{card: "c1", issue: 5, step: "closed", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "split into two parts"}' >> "$ST/cards.jsonl" \
+    || fail "the closed line of #5's card could not be written"
+  local out b; out=$(loop control hold 5 2>&1) && ! jq -e '.released["5"]' "$ST/control.json" >/dev/null || fail "control hold 5 did not take #5's released entry out: $out"
+  fx_in 'rehold "[]"'
+  [ "$RC" = 0 ] && [ -e "$ST/released-bodies/5.md" ] || fail "rehold '[]' (#5 closed) removed the kept text of #5, which a card split (exit $RC): $(cat "$T/$CASE/run.out")"
+  brief_parentbrief slice.5.json
+  b=$(<"$T/$CASE/slice.5.json.brief")
+  [[ $b == *'The parent issue #5 could not be read.'* && $b != *'drop X'* && $b != *'edited title'* ]] \
+    || fail "the slice of #5, a collaborator's split issue held after its yes and cleaned up by a pick, got the text edited after the yes or did not say it could not be read: $b"
+}
+
 # Bug it catches (review of #2605): the release kept only the body, so a title the author changed after the owner
 # released #5 reached the part's brief and the card's own issue (relbody(), lib/pick.sh) as the request. The release
 # (relsums(), lib/control.sh) keeps the title too; the part and the card get that title. A release that kept no title

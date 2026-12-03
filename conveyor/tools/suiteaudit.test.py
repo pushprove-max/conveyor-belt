@@ -337,6 +337,43 @@ class Audit(unittest.TestCase):
                     mock.patch('sys.stderr'):
                 self.assertEqual(A.main(argv), 1)
 
+    def test_snapshot_control_newer(self):
+        # Bug caught: a kept snapshot whose control record changed after its build began (controlNewer) was read as it
+        # was, so the profiler gave the suite mode before the owner's change; it is built fresh and that one is read.
+        # Review E3: checked through main(), the command users run, so main() reading the kept snapshot fails it too.
+        def done(out):
+            return subprocess.CompletedProcess([], 0, out, '')
+        kept = json.dumps({'controlNewer': True, 'control': {'suiteMode': 'serial'}, 'tests': {'files': []}})
+        fresh = json.dumps({'controlNewer': False, 'control': {'suiteMode': 'parallel'}, 'tests': {'files': []}})
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(A.subprocess, 'run', side_effect=[done(kept), done(fresh)]) as run, \
+                mock.patch.object(A, 'machine', return_value={}), \
+                mock.patch.object(A, 'audit', return_value={}) as audit:
+            self.assertEqual(A.main(['--repo', '/r', '--state', d, '--out', os.path.join(d, 'out.json')]), 0)
+        self.assertEqual(audit.call_args.args[6], {'suiteMode': 'parallel'})
+        self.assertEqual([c.args[0][2:] for c in run.call_args_list], [['snapshot'], ['snapshot', '--fresh']])
+        # A kept one with no newer record (false, none, not true), or one that is no JSON object, is read once, as is:
+        # fromsnapshot() names what is wrong with it.
+        for text in (json.dumps({'controlNewer': False}), '{}', json.dumps({'controlNewer': 'yes'}), 'not json', '[1]'):
+            with mock.patch.object(A.subprocess, 'run', return_value=done(text)) as run:
+                self.assertEqual(A.snapshot('/r'), text, msg=text)
+            self.assertEqual(run.call_count, 1, msg=text)
+
+    def test_card_timing_newest(self):
+        # Bug caught: the card line read last won, whatever its time, so a live card's older timing (cards.jsonl, read
+        # last) replaced an archived card's newer one. The newest by time is kept; a line with no time is the oldest.
+        with tempfile.TemporaryDirectory() as d:
+            def line(t, wall, cpu):
+                return json.dumps({'step': 'test', **({'time': t} if t else {}),
+                                   'clocks': {'x.test.sh': wall}, 'times': {'x.test.sh': cpu}}) + '\n'
+            write(os.path.join(d, 'archive', 'ended.jsonl'),
+                  line('2026-12-02T00:00:00Z', 5, 2) + line('2026-11-02T00:00:00Z', 7, 3))
+            write(os.path.join(d, 'cards.jsonl'), line('2026-11-01T00:00:00Z', 50, 20) + line(None, 9, 9))
+            write(os.path.join(d, 'retried.jsonl'), '')
+            out, counts = A.timings(d, [])
+        self.assertEqual(out['x.test.sh'], {'wall': 5, 'cpu': 2, 'source': 'card'})
+        self.assertEqual(counts['cardLines'], 4)
+
 
 def advice(d, names, files=None, tst=None, poolon=False):
     """pooladvice() on the checkout <d> with the test files <names> (written, empty) and the files {name: text}

@@ -478,10 +478,10 @@
   function status() {
     const el = byId('status'), up = byId('updated');
     let word = 'Loading', tone = 'quiet';
-    const age = app.updatedAt === null ? null : now() - app.updatedAt;
+    const age = app.updatedAt === null ? null : now() - app.updatedAt, idleMs = app.alive && Number.isInteger(app.alive.idleSec) && app.alive.idleSec > 0 ? app.alive.idleSec * 1000 : 0;  // the slow idle cycle is not Stale (alive.js idleSec)
     if (app.alive !== null && !app.aliveOld && now() - app.aliveSeenAt > ALIVE_MS) { word = 'Feed stopped'; tone = 'bad'; }
     else if (!app.loaded) { if (app.failedLoads) { word = 'No data'; tone = 'bad'; } }
-    else if (age === null || age > STALE_MS || app.failedLoads > 1) { word = 'Stale'; tone = 'warn'; }
+    else if (age === null || age > STALE_MS + idleMs || app.failedLoads > 1) { word = 'Stale'; tone = 'warn'; }
     // Live only while the feed sends each change; fresh data read from data.js at each refresh is Polling.
     else if (app.feedOpen) { word = 'Live'; tone = 'ok'; }
     else { word = 'Polling'; tone = 'ok'; }

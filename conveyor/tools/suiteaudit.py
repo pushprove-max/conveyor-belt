@@ -4,7 +4,8 @@
 <min> minutes (default 10). It runs no test, writes no file but <file> (standard output when not given) and calls no
 service of its own. It reads:
   the engine (conveyor.sh beside this folder, run in <repo>): the state folder (`conveyor.sh state-dir`, when --state
-      is not given), and from the Board's snapshot (`conveyor.sh snapshot`) the project's test files (tests.files, those
+      is not given), and from the Board's snapshot (`conveyor.sh snapshot`; `snapshot --fresh` when the kept one
+      says its control record changed since, controlNewer) the project's test files (tests.files, those
       not removed), the cases of each (cases: as lib/testfiles.sh testspart() finds them, a shell file's by the case
       scan CASESCAN; null for a file of a runner the engine reads no cases of) and the control record (control: suiteMode and suiteAtOnce, a release suite's files at once);
   the machine: its cores (less the host file's reserveCores, as lib/slots.sh slot_reserved() keeps them: only where
@@ -182,10 +183,14 @@ def timings(state, skipped):
             if isinstance(t, dict) and num(t.get('sec')) is not None:
                 out[f] = {'wall': num(t['sec']), 'cpu': num(t.get('cpu')), 'source': 'suite'}
     cards, lines = {}, 0
-    # Oldest first, as testlines() reads them, so the newest line's time is kept.
+    # Oldest first by each line's time, as the Tests part sorts them (lib/testfiles.sh, sort_by(.time)), so the newest
+    # line's time is kept: a card still live (cards.jsonl) can be older than an archived one. A line with no time sorts
+    # first, as jq sorts a null before a string.
     logs = (os.path.join(state, 'retried.jsonl'), os.path.join(state, 'archive', 'ended.jsonl'),
             os.path.join(state, 'cards.jsonl'))
-    for rec in (r for p in logs for r in jsonlines(p, skipped)):
+    recs = sorted((r for p in logs for r in jsonlines(p, skipped)),
+                  key=lambda r: r['time'] if isinstance(r.get('time'), str) else '')
+    for rec in recs:
         if rec.get('step') != 'test' or not (isinstance(rec.get('times'), dict) or isinstance(rec.get('clocks'), dict)):
             continue
         lines += 1
@@ -321,8 +326,9 @@ def cmdkind(words):
 def cmdrunners(repo, cmd):
     """The runners the test command <cmd> of <repo> runs, as `conveyor.sh setup` reads them to give it case progress
     (lib/setup.sh progresstexts(): past environment values, env and wrapper scripts, into package.json scripts and
-    the shell scripts it names): a list of (runner, folder) for node, pytest, vitest and jest, the folder the runner
-    runs in as a path from the checkout ('.' for the checkout itself); then (kind, None) for each part of <cmd> that
+    the shell scripts it names): a list of (runner, folder) for node, pytest, vitest and jest, the folder as the path
+    from the folder the runner runs in back to the checkout (lib/setup.sh progressrel(): '../' for `cd svc && pytest`,
+    '.' when it runs in the checkout itself); then (kind, None) for each part of <cmd> that
     runs go test or cargo test (cmdkind()). None when the reader fails."""
     try:
         p = subprocess.run(['bash', '-c', CMDRUNNERS, 'cmdrunners', os.path.dirname(FILERUN), cmd], cwd=repo,
@@ -356,11 +362,12 @@ while IFS= read -r p; do printf 'part\t%s\n' "$(progresslead "$p")"; done < <(pr
 
 
 def filekind(repo, tst, f):
-    """The runner a card runs the test file <f> of <repo> with, and the folder it runs in (a path from the checkout,
-    '.' for the checkout itself, None when not known): (kind, folder), the kind as cmdkind() names it. From the
-    pack's test.fileCommand when it is set (cmdrunners(): a card runs it in the checkout with the path at its end;
-    one runner only), else from the command that lib/filerun.sh --which gives, which a card runs when the pack sets
-    none (lib/testlist.sh ownrunner()). (None, None) when neither can be read."""
+    """The runner a card runs the test file <f> of <repo> with, and where it runs ('.' for the checkout itself, None
+    when not known): (kind, folder), the kind as cmdkind() names it. From the pack's test.fileCommand when it is set
+    (cmdrunners(): a card runs it in the checkout with the path at its end; one runner only), the folder as the path
+    from the runner's folder back to the checkout ('../' for `cd svc && pytest`); else from the command that
+    lib/filerun.sh --which gives, which a card runs when the pack sets none (lib/testlist.sh ownrunner()), the folder
+    as the path from the checkout to the runner's folder ('svc'). (None, None) when neither can be read."""
     cmd = tst.get('fileCommand')
     if cmd is not None:
         try:
@@ -443,6 +450,18 @@ def statefolder(repo):
     if not out.startswith('/') or '\n' in out:
         raise ValueError(f'conveyor.sh state-dir printed no one folder: {out[:200]!r}')
     return out
+
+
+def snapshot(repo):
+    """The Board's snapshot of checkout <repo> (`conveyor.sh snapshot`), as text. A kept snapshot whose control record
+    changed after its build began (controlNewer) holds the record before that change (the suite mode the owner just
+    set, say), so a fresh one is built and read in its place (`snapshot --fresh`)."""
+    text = engine(repo, 'snapshot')
+    try:
+        newer = json.loads(text).get('controlNewer') is True
+    except (ValueError, AttributeError):
+        return text  # fromsnapshot() names what is wrong with it
+    return engine(repo, 'snapshot', '--fresh') if newer else text
 
 
 def fromsnapshot(text):
@@ -566,7 +585,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         state = a.state or statefolder(a.repo)
-        suite, control = fromsnapshot(engine(a.repo, 'snapshot'))
+        suite, control = fromsnapshot(snapshot(a.repo))
         facts = audit(a.repo, state, a.host, a.target, machine(a.shm), suite, control)
     except (ValueError, TypeError) as e:
         print(f'suiteaudit.py: {e}', file=sys.stderr)

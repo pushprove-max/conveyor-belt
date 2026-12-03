@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
 
 # Board 3D's deck shows the machine's free test slots (issue 393): the snapshot's testSlots must be the pool's own
 # count, read as a test run reads it (the host file's testSlots and testSlotsDir), and change as a slot is taken and
@@ -46,51 +47,39 @@ t_snaptestskip() {
 # process group. When it comes as the snapshot's shell starts cardruns.py, the shell takes it only once the fork is
 # made, and the new cardruns.py never gets it. With no TERM trap of its own, the shell then runs its EXIT trap at once
 # and removes the scratch folder under cardruns.py, which fails on its first file, as reported. Here two snapshots run
-# at once, each under `timeout` (its own process group, as the ask's); the first whose cardruns.py starts sends that
-# TERM to its own group, from a sitecustomize, as from a cardruns.py that never got it. The engine runs it as
-# `python3 -S -c "$PYMOD" pylib.cardruns` on its own PYTHONPATH, which loads no sitecustomize: an exported python3 function (a
-# python3 on PATH would not do: on macOS p_path puts Homebrew's first) runs that one call with the site start-up on and
-# the hook's folder on its path. Bug it catches: a stopped snapshot that removes its folder while cardruns.py still
-# reads it, or a stop that ends the snapshot made beside it.
-t_snapstop() {
-  local py=$T/$CASE/py tmp=$T/$CASE/tmp i n=0 stopped='' made=''
+# at once, each a job of its own process group (set -m), as the ask's `timeout` makes one; the first to reach the
+# build's pause point cardruns (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh), just before the card runs are read,
+# sends that TERM to its own group from the hook, which ignores it, as a step started after the TERM was sent: it never
+# gets it. The hook stands for that step for 1 s and notes whether the snapshot's scratch folder (in its own TMPDIR)
+# was still there all that time. Run with both builds (snapboth, helpers/snapboth.sh). Bug it catches: a stopped
+# snapshot that removes its folder while the step it runs still reads it, or a stop that ends the snapshot made
+# beside it.
+t_snapstop() { snapboth snapstopcase; }
+snapstopcase() {
+  local i stopped='' made='' hook=$T/$CASE/hook
   setup "[]"
-  mkdir -p "$py" "$tmp"
-  cat > "$py/sitecustomize.py" <<'PY'
-import atexit, os, signal, sys, time
-if sys.argv[:2] == ["-c", "pylib.cardruns"]:  # python3 -c "$PYMOD" pylib.cardruns, as the site start-up sees it
-    try:
-        os.close(os.open(os.environ["SNAPSTOP"], os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-    except FileExistsError:
-        pass
-    else:
-        failed = []
-        hook = sys.excepthook
-        sys.excepthook = lambda *e: (failed.append(1), hook(*e))
-        atexit.register(lambda: open(os.environ["SNAPSTOP"] + ".rc", "w").write("1" if failed else "0"))
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # as one started after the TERM was sent: it never gets it
-        os.killpg(0, signal.SIGTERM)
-        time.sleep(1)
-        signal.signal(signal.SIGTERM, signal.SIG_DFL)
-PY
+  mkdir -p "$T/$CASE/tmp1" "$T/$CASE/tmp2" || fail "the scratch folders could not be made"
+  # The first hook at cardruns (the mkdir of stop) stops its group; each later one, and each other point, does nothing.
+  # shellcheck disable=SC2016 # the hook's own variables
+  local held='a=$(ls -A "$TMPDIR"); kill -TERM 0; sleep 1; b=$(ls -A "$TMPDIR")' # sleep: the hook is the step that runs on for 1 s after the stop
+  # shellcheck disable=SC2016 # the hook's own variables
+  printf '#!/usr/bin/env bash\n[ "$1" = cardruns ] && mkdir %q 2> /dev/null || exit 0\ntrap "" TERM\n%s\n[ "$a" = "$b" ] && echo 0 > %q || echo "1 (${a:-nothing}, then ${b:-nothing})" > %q\n' \
+    "$T/$CASE/stop" "$held" "$T/$CASE/stop.rc" "$T/$CASE/stop.rc" > "$hook" && chmod +x "$hook" || fail "the hook could not be written"
   for i in 1 2; do
-    ( python3() { if [ "${4:-}" = pylib.cardruns ]; then PYTHONPATH=$PYTHONPATH:$SNAPHOOK command python3 "${@:2}"; else command python3 "$@"; fi; }
-      export -f python3
-      SNAPSTOP=$T/$CASE/stop SNAPHOOK=$py TMPDIR=$tmp CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards \
-        timeout -k 2 "$(loadlimit 60)" bash "$SRC/conveyor.sh" snapshot > "$T/$CASE/out$i" 2>&1; echo $? > "$T/$CASE/rc$i" ) &
+    ( set -m; CONVEYOR_SNAP_HOOK=$hook TMPDIR=$T/$CASE/tmp$i snapfresh > "$T/$CASE/out$i" 2>&1 & wait $!; echo $? > "$T/$CASE/rc$i" ) &
   done 2>/dev/null
   wait
-  # The stopped snapshot's shell and its cardruns.py outlive the timeout (its top shell ended at the TERM): wait for them.
-  while { [ ! -e "$T/$CASE/stop.rc" ] || [ -n "$(ls -A "$tmp")" ]; } && [ $((n++)) -lt "$(loadlimit 100)" ]; do sleep 0.1; done
+  # wait: the stopped snapshot's shell outlives its group's TERM (it ends once the hook it runs ends) and no process of
+  # the case is its parent, so the case polls for its end: the hook's note and both scratch folders empty.
+  wait_until "[ -e '$T/$CASE/stop.rc' ] && [ -z \"\$(ls -A '$T/$CASE/tmp1')\" ] && [ -z \"\$(ls -A '$T/$CASE/tmp2')\" ]" \
+    || fail "the stopped snapshot did not end, or left its scratch folder: $(ls -AR "$T/$CASE/tmp1" "$T/$CASE/tmp2")"
   for i in 1 2; do
     if [ "$(cat "$T/$CASE/rc$i")" = 143 ]; then stopped+="$i"
     elif [ "$(cat "$T/$CASE/rc$i")" = 0 ] && jq -e '.belt | arrays' "$T/$CASE/out$i" >/dev/null 2>&1; then made+="$i"; fi
   done
   [ ${#stopped} = 1 ] && [ ${#made} = 1 ] \
     || fail "not one snapshot stopped and one made (exits $(cat "$T/$CASE/rc1") and $(cat "$T/$CASE/rc2")): $(cat "$T/$CASE/out1" "$T/$CASE/out2")"
-  [ "$(cat "$T/$CASE/stop.rc" 2>/dev/null)" = 0 ] && ! grep -q Traceback "$T/$CASE/out$stopped" \
-    || fail "cardruns.py lost its scratch folder as the snapshot was stopped: $(cat "$T/$CASE/out$stopped")"
-  [ -z "$(ls -A "$tmp")" ] || fail "a snapshot left its scratch folder: $(ls -A "$tmp")"
+  [ "$(cat "$T/$CASE/stop.rc")" = 0 ] || fail "the stopped snapshot changed its scratch folder while its step ran: $(cat "$T/$CASE/stop.rc")"
 }
 
 # Bug (#281): while a bug card's new tests ran on main's code without its fix (bugproof.sh bugproof(), its live record

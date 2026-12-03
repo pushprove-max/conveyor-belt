@@ -254,10 +254,14 @@ The loop:
   It also checks the size of the instruction files in the main checkout, as advice that is never checked by default: a
   `CLAUDE.md` of 200 lines or more, project `AGENTS.md` files that together are near `project_doc_max_bytes` in the
   Codex `config.toml` (the global `~/.codex/AGENTS.md` is not counted), and an Antigravity rule file over 24000 bytes
-  after its `@[label](path)` includes are put in. A plain `@path` link is not counted. The Antigravity check reads
-  `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` from the repository top down to the checkout, and the global rule
-  files under `~/.gemini`. It names an include that it cannot read, and it says that it does not add the rule files
-  together. With the checks that found nothing to change, it shows the card rules and the brief of the last card in
+  after its `@[label](path)` includes are put in. For a trusted project, the Codex check also reads
+  `project_doc_max_bytes` from each `.codex/config.toml` of the project, and the one nearest the checkout wins. A plain
+  `@path` link is not counted. The Antigravity check reads `AGENTS.md`, `GEMINI.md`, `.agents/AGENTS.md`,
+  `.agents/GEMINI.md`, `.agents/rules/*.md` and `.agent/rules/*.md` from the repository top down to the checkout, and
+  the global rule files under `~/.gemini`. It counts a file in a `rules` folder only when its frontmatter has a
+  `trigger` that Antigravity knows, as Antigravity drops any other. It looks for an include only beside the file that
+  includes it, and it does not count the frontmatter of an included file. It names an include that it cannot read,
+  and it says that it does not add the rule files together. With the checks that found nothing to change, it shows the card rules and the brief of the last card in
   bytes, each one apart. It also shows the files that make the card rules: the core rules, the pack's
   `card-rules.md` and the area rule files.
 - `bench drift [<engine commit>]` compares the cards that ran on an engine commit with the cards that ran on the
@@ -370,6 +374,14 @@ Tests:
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
   `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
+  `testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>]
+  [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of
+  `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
+  them. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
+  `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
+  It never changes the self-heals lists.
+  `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
+  one.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
@@ -377,6 +389,11 @@ Tests:
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
   that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own
   (`conveyor/README.md`, Test actions).
+- `pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a pattern scan
+  that ended done, all of them or the numbers you give, cheapest tier first. It sets the pattern of each card it
+  files to `filed` in `patterns.json`, and files no card of a dismissed pattern (`conveyor/README.md`, Test actions).
+- `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
+  Later scans do not propose it again (`conveyor/README.md`, Test actions).
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
   `suiteAtOnce` (`conveyor/README.md`, Test actions).
@@ -569,7 +586,8 @@ Reading the belt:
   id, it prints the sum for each cause over the steps of the last 7 days, and the number of cards. The cost uses the
   price of the model that ran the step, at the 5-minute or the 1-hour cache write price when all of the step's cache
   writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
-  wrote at both cache times, when its model has no price or when more than one model ran the step, and the sum for
+  wrote at both cache times, when its model has no price, when more than one model ran the step or when its misses
+  come from tries on more than one model (`control model` between two tries), and the sum for
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
   loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
   an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side

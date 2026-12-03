@@ -21,7 +21,7 @@ t_relrecord() {
   local O pid s
   relsetup "$(wait_fn)"'; mkdir -p "$CONVEYOR_TEST_LOG/cases/ok" && printf "%s\n" "TESTRUN cases=3" "TESTRUN files=2" "-- FAIL a.test" > "$CONVEYOR_TEST_LOG/run.log" && : > "$CONVEYOR_TEST_LOG/cases/ok/one" && : > "$STUB/at1"
 wait_poll [ -e "$STUB/go" ]; : > "$CONVEYOR_TEST_LOG/cases/ok/two"; : > "$STUB/at2"
-wait_poll [ -e "$STUB/go2" ]'
+wait_poll [ -e "$STUB/go2" ]; sleep 1' # sleep: the run takes a second at least, so its wall time is not 0
   loop release-prep 1.1.0 > "$T/$CASE.prep" 2>&1 & pid=$!
   wait_until '[ -e "$STUB/at1" ]' || fail "the suite did not start: $(cat "$T/$CASE.prep")"
   relsnap "the snapshot does not show the run on $O, 1 case done" --arg o "$O" '.state == "running" and .sha == $o and .version == "1.1.0" and .done == 1 and .of == 3 and .ended == null'
@@ -35,8 +35,9 @@ wait_poll [ -e "$STUB/go2" ]'
   jq -e --arg o "$O" '.suites[] | select(.kind == "release") | .state == "passed" and .sha == $o and .done == 2 and .failed == 0 and .ended != null' <<<"$s" > /dev/null \
     || fail "the snapshot does not show the passed run on $O once it ended: $(jq -c .suites <<<"$s")"
   # Bug (issue 34): a release's suite kept no file's result, so the Tests page never showed a whole-suite run.
-  # Its wall (the Suite speed box's full-suite wall time) is the whole run's own seconds, a number.
-  [ "$(jq -sc --arg o "$O" 'map([.how, .sha == $o, (.wall | type), .files])' "$ST/suiteruns.jsonl" 2>&1)" = '[["release",true,"number",{"a.test":{"result":"fail","sec":null,"cpu":null}}]]' ] \
+  # Its wall (the Suite speed box's full-suite wall time) is the whole run's own seconds. Bug caught: a writer that kept
+  # 0, or its files' seconds summed (none here), for a run of a second at least.
+  [ "$(jq -sc --arg o "$O" 'map([.how, .sha == $o, (.wall | numbers >= 1), .files])' "$ST/suiteruns.jsonl" 2>&1)" = '[["release",true,true,{"a.test":{"result":"fail","sec":null,"cpu":null}}]]' ] \
     || fail "the release's suite run is not kept for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
   # Bug: the Release panel cannot say what a release would hold: main's newest tag (the one release-prep fetched), the
   # commits since it, the next version and whether main holds its notes.

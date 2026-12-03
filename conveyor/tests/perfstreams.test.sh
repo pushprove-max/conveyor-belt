@@ -110,9 +110,13 @@ t_perfslotonce() {
 # cB has no session file (0); cC's session began 2 minutes ago, with no item before its retry (1).
 # Bug: a tool item was dated by its call, though the stream completes it when its result comes: cE's review began
 # 6 minutes ago, called tool k0 355 s ago (its result 352 s ago) and k1 350 s ago, had k1's result 70 s ago and then its
-# retry (1). Bug, too, if a call is dated by a result that is not its own (by call_id): cG's two calls, k1 of 350 s
-# ago and k2 of 345 s ago, have their results 70 s and 340 s ago, and its retry follows the first done, k2 (0); taken
-# in cE by the first result and in cG by the last, each reads wrong. Bug: Codex's hook warning (an
+# retry (1). Bug, too, if every call is dated by one result: cG's two calls, k1 of 350 s ago and k2 of 345 s ago, have
+# their results 70 s and 340 s ago, and its retry follows the first done, k2 (0); taken in cE by the first result and
+# in cG by the last, each reads wrong. A swap of two calls' results leaves the same times, so cE and cG cannot see it:
+# bug if a call is dated by a result that is not its own (by call_id), as results taken in order are: cH's call k1 of
+# 350 s ago has no result yet, its call k2 of 290 s ago has its result 70 s ago, and its retry follows one item done,
+# the earliest k1's call (0); k2's result given to k1, the first call, leaves k2 dated by its call, 290 s ago (1).
+# Bug: Codex's hook warning (an
 # error item, cxstart() in helpers/codex.sh) was counted as a model item: cF's build began 320 s ago and its retry
 # follows that warning alone, before its first answer of 60 s ago (0).
 t_perfcodexdate() {
@@ -124,6 +128,8 @@ t_perfcodexdate() {
   put "$s/rollout-e-t-e.jsonl" "$(rollline 360)$(rollline 355 function_call k0)$(rollline 352 function_call_output k0)$(rollline 350 function_call k1)$(rollline 70 function_call_output k1)"
   put "$c/cG.events" '{"type":"thread.started","thread_id":"t-g"}\n{"type":"turn.started"}\n'"$x$e$x"'{"type":"turn.completed"}\n'
   put "$s/rollout-g-t-g.jsonl" "$(rollline 360)$(rollline 350 function_call k1)$(rollline 345 function_call k2)$(rollline 340 function_call_output k2)$(rollline 70 function_call_output k1)"
+  put "$c/cH.events" '{"type":"thread.started","thread_id":"t-h"}\n{"type":"turn.started"}\n'"$x"'{"type":"item.started","item":{"type":"command_execution"}}\n'"$e"'{"type":"turn.completed"}\n'
+  put "$s/rollout-h-t-h.jsonl" "$(rollline 360)$(rollline 350 function_call k1)$(rollline 290 function_call k2)$(rollline 70 function_call_output k2)"
   put "$c/cF.out" '{"type":"thread.started","thread_id":"t-f"}\n{"type":"item.completed","item":{"type":"error","message":"hook trust bypassed"}}\n{"type":"turn.started"}\n'"$e$i"'{"type":"turn.completed"}\n'
   put "$s/rollout-f-t-f.jsonl" "$(rollline 320)$(rollline 60 reasoning)"
   put "$c/cA.events" '{"type":"thread.started","thread_id":"t-a"}\n{"type":"turn.started"}\n'"$i$i$e"'{"type":"turn.completed"}\n'
@@ -134,6 +140,6 @@ t_perfcodexdate() {
   put "$c/cC.events" '{"type":"thread.started","thread_id":"t-c"}\n{"type":"turn.started"}\n'"$e"'{"type":"turn.completed"}\n'
   put "$s/rollout-c-t-c.jsonl" "$(rollline 120)"
   out=$(perffn Linux "$T/$CASE" rangefix perf_streams "$((EPOCHSECONDS - 300))" 2>&1)
-  jq -se 'map({key: .card, value: .retries."429"}) | from_entries == {"cA": 1, "cB": 0, "cC": 1, "cD": 0, "cE": 1, "cF": 0, "cG": 0}' <<<"$out" > /dev/null \
-    || fail "perf_streams of the last 5 minutes (cA: retry after an item of 90 s ago, cD: after one of 350 s ago, cB: no session file, cC: session from 2 minutes ago, cE: after tools k0 (result 352 s ago) and k1 (called 350 s ago, result 70 s ago), cF: after the hook warning alone, session from 320 s ago, cG: after the first of calls k1 (result 70 s ago) and k2 (result 340 s ago)): want 1, 0, 1, 0, 1, 0 and 0 retries on 429, got $out"
+  jq -se 'map({key: .card, value: .retries."429"}) | from_entries == {"cA": 1, "cB": 0, "cC": 1, "cD": 0, "cE": 1, "cF": 0, "cG": 0, "cH": 0}' <<<"$out" > /dev/null \
+    || fail "perf_streams of the last 5 minutes (cA: retry after an item of 90 s ago, cD: after one of 350 s ago, cB: no session file, cC: session from 2 minutes ago, cE: after tools k0 (result 352 s ago) and k1 (called 350 s ago, result 70 s ago), cF: after the hook warning alone, session from 320 s ago, cG: after the first of calls k1 (result 70 s ago) and k2 (result 340 s ago), cH: after one item done, call k1 of 350 s ago unanswered and call k2 of 290 s ago with its result 70 s ago): want 1, 0, 1, 0, 1, 0, 0 and 0 retries on 429, got $out"
 }

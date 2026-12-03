@@ -286,7 +286,9 @@
 #   filing and next date (lib/survey.sh surveystate()), and suitePlan, the newest suite plan that ended done, its
 #   toggles, cards, the accelerators' status, its filed cards, the newest timed full-suite run at its start, when its
 #   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
-#   (lib/suiteplan.sh spnow()); null when the pack cannot be read.
+#   (lib/suiteplan.sh spnow()), and patternScan, the pattern scan running now (else the first queued one), the
+#   newest that ended done, the patterns store and its watermark, the commits since it and the rates of the landed
+#   patterns (lib/patternscan.sh pssnap()); null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
 #   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
@@ -303,8 +305,8 @@
 #   to the retried file among them (the money was spent; such a card is in no other part of the record); over the
 #   cards that landed in those 7 days, perLanded (their average usd, each the dollars of every run of its issue) and
 #   landedAfter (how many landed after 1, 2, 3 and more reviews of their own run), firstGo (the share of them whose
-#   first review of their own run was GO, as firstReview below; null when none had a review) and firstGoOf (how many
-#   had one). today, week and perLanded are the dollars of the steps that are priced: todayLeftOut,
+#   first review of their own run was GO, as firstReview below; null when none had a review), firstGoCount (how many
+#   of them, whole) and firstGoOf (how many had one). today, week and perLanded are the dollars of the steps that are priced: todayLeftOut,
 #   weekLeftOut and perLandedLeftOut count the steps each leaves out for having no price, todayEstimate,
 #   weekEstimate and perLandedEstimate the steps of each priced as an estimate, unpricedSteps is
 #   the 7 days' count and unpriced lists those steps ({card, issue, step, time, why}); all three figures are null
@@ -531,6 +533,7 @@ suites() {
 # version after the newest release). plugin.json's version is not read: it can name a version with no notes.
 # It is kept in $STATE.release beside its key (main's head, the newest tag's name and object, main's docs/releases/
 # tree) and made again only when the key changed: no git log, rev-list or jq on each snapshot of an unchanged main.
+# The snapshot adds patternWarnings to it: the release run record's (release-prep's diff scan, lib/relscan.sh), else null.
 relhigher() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; } # <X.Y.Z> <X.Y.Z>
 # releasemain()'s JSON with drafts: each X.Y.Z whose release notes are saved in the state folder (<state>/release/
 # <X.Y.Z>.md, not empty: relnotesfile(), lib/relskip.sh, which the snapshot loads), which `release` writes into its
@@ -1064,12 +1067,13 @@ queuedfar() { # [the parents' lines json]
     && rec=$(farstates "$rec") && jq -c '[.[].far // {}] | add // {}' <<<"$rec"
 }
 # The `Depends on:` lines of the parent issue of each waiting review follow-up, as testpick() reads them (parentlines(),
-# lib/partwait.sh), each parent asked of GitHub: {"<parent>": its lines, or null when they cannot be read}. Fails when
+# lib/partwait.sh): {"<parent>": its lines, or null when they cannot be read}. A parent in <the open issues> (a json
+# list, as openissues() gives it; none when left out) is read from there, the others are asked of GitHub. Fails when
 # the record or the card records cannot be read.
-queuedparents() {
+queuedparents() { # [the open issues json]
   local have rec
   [ -s "${TACARDS:-}" ] || { echo '{}'; return 0; }
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && have=$(stdb ask issue cards 0) && parentlines "$rec" '[]' "$have" 2>/dev/null
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && have=$(stdb ask issue cards 0) && parentlines "$rec" "${1:-[]}" "$have" 2>/dev/null
 }
 # The body kept at the owner's release (RELBODIES, relsums() in lib/control.sh) of each issue the pick held again after
 # an edit (its released entry's changed: edited(), lib/pick.sh), as {"<issue>": text}; one with no body kept is left out.
@@ -1081,11 +1085,13 @@ relbodies() { # <control record>
   printf '%s\n' "$out"
 }
 # <folder>: queuedparents' answer kept in the GitHub folder as cardparents, and queuedfar's as cardfar, beside the
-# issues; no file when it cannot be read. With no record of the cards nothing runs.
+# issues; no file when it cannot be read. With no record of the cards nothing runs. The open issues kept there (issues,
+# a json list) give their parents' bodies, so an open parent is not asked of GitHub again; with no such list, each is.
 queuedfarkeep() {
-  local cp
+  local cp open
   [ -s "${TACARDS:-}" ] || return 0
-  cp=$(queuedparents) && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
+  open=$(jq -ce 'arrays' "$1/issues" 2>/dev/null) || open='[]'
+  cp=$(queuedparents "$open") && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
   queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
 }
 # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
@@ -1101,6 +1107,26 @@ blockwhy() {
   jq -cn --arg o "$OWNSHUT" --arg g "${GONE:-}" --arg st "${bst#: }" --arg sk "$bsk" --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" --arg f "$ASKFILE" \
     '{ownshut: $o, gone: ([$g, $st, $sk] | map(select(. != ""))), stall: "stalled twice at ",
       asks: ([$a, $n, $f, "asked more than ", "but only a Claude build session can ask"] | map(select(. != "")))}'
+}
+# The facts pylib.snapshot is asked with, into SNAPARGS: each <key>=<value> from its one source in the shell, as
+# pylib/snapshot/facts.py names them (remote, branch and owner left out: it reads them from the pack, as names() does).
+# The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
+# lib/views.sh).
+snapfacts() {
+  local k cb bw
+  cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
+    | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
+  # shellcheck disable=SC2034 # read by the caller of pylib.snapshot (snappy, commands/snapshot.sh; snapfresh, tests/helpers/snapboth.sh)
+  SNAPARGS=("main=$MAIN" "cards=$CARDS" "repo=$REPO" "host=$HOST" "home=$HOME" "github=${GITHUB:-}" "now=${CONVEYOR_NOW:-}"
+    "tz=${TZ:-}" "notes=${SNAPNOTES:-}" "counts=${SNAPCOUNTS:-}" "versions=$VERSIONS" "shut=$SHUT" "ownshut=$OWNSHUT"
+    "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=$MAX_REVIEWS"
+    "efforts=$EFFORTS" "snapkeep=$SNAPKEEP" "pushkeep=$PUSHKEEP" "flakydays=$FLAKY_DAYS" "locklimit=$LOCKLIMIT"
+    "tamax=$TAMAX" "tadebugmax=$TADEBUGMAX" "tadebuglimit=$TADEBUGLIMIT" "nodeps=$NODEPS" "lanekinds=$LANEKINDS"
+    "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "models0=$MODELS0" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
+    "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
+    "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
+    "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
+    "snaphook=${CONVEYOR_SNAP_HOOK:-}")
 }
 snapshot() (
   next=null; built=null; queue=null; yes=$YES
@@ -1131,7 +1157,9 @@ snapshot() (
   # rows and the summaries of READ (linesum(), lib/records.sh) read in place of a sum of the whole copy.
   # shellcheck disable=SC2034 # read by endedrecs() (lib/records.sh)
   READ_ENDED=$d/ended.jsonl
-  READ=$STATE.copy.r$BASHPID; READ_OLD=$d/${RETRIED##*/}; CONTROL=$d/control.json; LIVEJSON=$(live); : "${LIVEJSON:={\}}"
+  # LIVECTL: the live control record (CONTROL, paths.sh), which health's reason names in place of this copy.
+  # shellcheck disable=SC2034 # read by health() (lib/views.sh)
+  LIVECTL=$CONTROL; READ=$STATE.copy.r$BASHPID; READ_OLD=$d/${RETRIED##*/}; CONTROL=$d/control.json; LIVEJSON=$(live); : "${LIVEJSON:={\}}"
   { read -r READG < "$d/lineage"; } 2>/dev/null || READG=''
   # The control record read once, in this shell: the readers below (health's among them) find it kept (ctlread).
   if ctlread 2>/dev/null; then control=$CTL_V; else control=null; fi
@@ -1779,7 +1807,7 @@ snapshot() (
        priceFiled: $pn.filed,
        fullTest: $ft,
        suites: $su,
-       release: $rl,
+       release: (if $rl == null then null else $rl + {patternWarnings: ([$su[] | objects | select(.kind == "release") | .patternWarnings | objects][0])} end),
        drift: $dr,
        flaky: $fl,
        belt: [($c[] | select(.result == "")), ($c[] | select(.x.after != null and .x.after != "wait")) | sofar as $s | (.x.after != null) as $landed
@@ -1850,8 +1878,11 @@ snapshot() (
          landedAfter: ($week | {"1": (map(select(.reviews == 1)) | length), "2": (map(select(.reviews == 2)) | length),
            "3": (map(select(.reviews == 3)) | length), more: (map(select(.reviews > 3)) | length)}),
          # firstGo: the share of them whose first review (metrics.firstReview, the verdict as written) was GO, over
-         # firstGoOf, the ones with a review; null when none had one.
-         firstGo: ([$week[].metrics.firstReview | strings] | share(. == "GO")), firstGoOf: ([$week[].metrics.firstReview | strings] | length),
+         # firstGoOf, the ones with a review; null when none had one. firstGoCount: how many were GO, whole, as the share
+         # to 3 places is not exact (125 of 1004 is 0.125).
+         firstGo: ([$week[].metrics.firstReview | strings] | share(. == "GO")),
+         firstGoCount: ([$week[].metrics.firstReview | strings | select(. == "GO")] | length),
+         firstGoOf: ([$week[].metrics.firstReview | strings] | length),
          unpricedSteps: ($steps | leftout),
          unpriced: [$all[0][] | . as $k | .steps[] | select((.time | day) >= $since and .usd == null)
            | {card: $k.card, issue: $k.issue, step, time, why: (.unpriced // "the price table could not be run")}],
@@ -2012,10 +2043,10 @@ snapshot() (
     jq -c --arg bk "$bk" --arg rk "$rk" "$bf"' | if $bk == "" then . else .soloKey = $bk end | if $rk == "" then . else .runsKey = $rk end' \
       "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
   fi
-  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
+  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --slurpfile pss <(pssnap) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
     --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .reviewerRates = $rr[0] | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]
     | .cost.replay = ($rp[0] // null | if . == null then null else del(.calls) end)
-    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null), debug: {max: $tdx, limit: $tdl, places: $tam}} | .tests = ($tp[0] | if . == null then null else .settings.survey = $svy end | if type == "object" then .suitePlan = $spl[0] | .suiteNow = $spn[0] else . end) | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
+    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null), debug: {max: $tdx, limit: $tdl, places: $tam}} | .tests = ($tp[0] | if . == null then null else .settings.survey = $svy end | if type == "object" then .patternScan = $pss[0] | .suitePlan = $spl[0] | .suiteNow = $spn[0] else . end) | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
     if $mv == null then . else (.queue.order, .queue.holding, .queue.waiting) |= (if . == null then null else map(since) end) | .open.held |= map(since) end
     | .cost.unpriced |= (group_by(.time) | reverse | map(.[]))' "$d/out" > "$d/full" || exit 1
   # The lists whole go to HISTORY, by a file of their own beside it and one rename, so a reader never sees half of one;

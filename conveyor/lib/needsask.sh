@@ -131,7 +131,9 @@ needsask() {
 #     even of two options that read the same once the marker is cut. An option over ASKOMAX characters, of a card
 #     asked before askread() took ASKOMAX at most (it took 500, the ledger's limit), goes whole with no number. When
 #     that makes two options the same (a long one reads as another's number and text), no option is numbered; when
-#     that too makes two the same, all are numbered, and the ledger refuses the decision. The card's second asking is
+#     that too makes two the same, only each option whose text another option has is numbered (one over ASKOMAX
+#     characters cut to the ledger's limit, its end "…"), unless its numbered form is another option's text; when that
+#     too makes two the same, all are numbered, and the ledger refuses the decision. The card's second asking is
 #     put under the same id again. The decision's source names the asking's time: the check that each asking is put
 #     once. Only a decision with an id of a card's form and such a source is the engine's: a picker's `ask-<day>`
 #     decision (decision-id.jq) is never read here.
@@ -161,7 +163,11 @@ askcards() {
     | (.decision.options | unmarked | to_entries | map(.value |= gsub("[\\p{C}\\p{Z}]"; " "))) as $e
     | ($e | map("\(.key + 1). \(.value)")) as $n
     | ($e | map(if (.value | length) > $m then .value else "\(.key + 1). \(.value)" end)) as $l
-    | (first($l, ($e | map(.value)) | select((unique | length) == length)) // $n) as $o
+    | ($e | map(.value)) as $v
+    | ($e | map(.value as $x | "\(.key + 1). " as $p
+        | (if ($x | length) <= $m then $p + $x else $p + $x[:$m - 1] + "…" end) as $y
+        | if ([$v[] | select(. == $x)] | length) > 1 and ($y | IN($v[]) | not) then $y else $x end)) as $d
+    | (first($l, $v, $d | select((unique | length) == length)) // $n) as $o
     | {card, time, question: "Card \(.card) (#\(.issue)) asks: \(.decision.question)",
        default: (if $r == null then "none" else $o[$r] end), options: $o}' <<<"$1")
   [ -e "$led" ] || return 0

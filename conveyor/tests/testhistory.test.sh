@@ -36,10 +36,10 @@ th_fixture() {
   done
   for t in 2026-11-11T00:00:00Z 2026-11-21T00:00:00Z; do
     jq -cn --arg t "$t" '{card: "c-fail-\($t)", issue: 2, step: "test", time: $t, result: "fail", failures: {of: 1, files: [{file: "h.test", cases: [{name: "one"}]}], timeout: null},
-      verdicts: [{case: "h.test: one", verdict: "main"}], tail: "not ok one"}' >> "$ST/cards.jsonl"
+      verdicts: [{case: "h.test: one", verdict: "card"}], tail: "not ok one"}' >> "$ST/cards.jsonl"
   done
   # A card that landed with a failed test step, for each failed step of h.test: the commit changed no test file, so
-  # the fix went into the code (caught).
+  # the fix went into the code (caught). Each step's verdict is card: one that failed on main too is no catch.
   for t in 2026-11-11T00:00:00Z 2026-11-21T00:00:00Z; do
     jq -cn --arg t "$t" --arg s "$sha" '{card: "c-fail-\($t)", issue: 2, step: "landed", time: $t, result: "ok", sha: $s}' >> "$ST/cards.jsonl"
   done

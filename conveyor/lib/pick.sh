@@ -29,94 +29,15 @@
 # list while it waits; nothing else (a release, the order list, a retry) lets one through.
 # Approve before build (SEE above): an issue whose section names a change and that has no approval line gets
 # before (unless the control record's rule "visible changes need the owner's yes" is off), and is left out of the list unless it is asked for whole, like a held one.
-# The benefit check (BENEFIT, jq: benefitwait) holds an issue for the owner's yes on its benefit: it says no live case
-# is known or the gain was not (or never) measured, names no risk it guards against (security, compliance, data loss,
-# a silent fallback, fail-loud) and has no yes: a line starting `Benefit approved:` (the approval-line pattern of a
-# visible change) with benefitYes (benefityes(), lib/benefit.sh): the account gh is signed in as, or the repository's
-# owner, put such a line in the text and saved every version since. A collaborator or member (OPENEDBY's collaborator) can
-# write or edit an issue's text, so the line alone is no yes; an issue with no benefitYes stays held. A `Visible change approved:` line is no
-# yes to the benefit, and the rule "visible changes need the owner's yes" does not turn it off. The wording and the risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
-# names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? after benefitpairs puts in place of each code span and quote pair only the risk words it holds (benefitquote; none when the pair holds a denial, benefitcarries: `"No data loss"`, or a risk said to be unaffected, untouched or unchanged, benefitunchanged: `"Security is unchanged"` stays whole, so benefitdenies reads it, but `"prevents data loss and leaves the public API unchanged"` keeps its risk), so no word or mark in a quote cuts, joins, denies or gives a reason, and `data.loss` is no risk; a pair goes on past a line end that is no new block (benefitwrap: one before a label too, as in a code span that wraps before `Retry:`); an ' or ’ between two letters or digits opens or closes none, a mark escaped with a backslash none, a quote mark alone in brackets none), a line end before a blank line, a list item or a heading (its mark then a space, so `*when` is emphasis), a quote, a table row, a code fence, a rule (a line of only three or more `-`, `*` or `_`, so `***when security checks run***` joins) or a label such as `Guards:` or `**Guards:**` (a capital, at most three words, a colon; bold ends at the colon, so `**Security: Check failed**` joins; a plain label only after a line that ends in . ; ! ? or that starts with a label, so wrapped prose such as `Security check failed:` joins), or after a heading line (any other is a space: a sentence
-# can wrap; benefitfenced marks each line inside a code fence, which CommonMark opens with ``` or ~~~ (after list markers too, as unfenced() in foreman/filing-cause.sh reads them: that block then holds the lines indented at least as far as the item's text, blank ones too, its closing fence is read after that indent, and a line indented less ends it; a fence on a later line, at most three columns past the text of the deepest item it is in, is in that item the same way; benefittabs turns each tab before the text, after a list marker too, into spaces to the next multiple of four columns, and a `***` line ends the list) and closes with a bare run of the same mark at least as long, or the end of the text, so no line there is a heading, label or list item; a blank line there and the opening fence line can each cut a denial from its risk when they end a part, and also when they do not, so benefitwait reads the text both ways (benefitparts(false) joins the whole block into one part, benefitparts(true) ends a part at each of them) and counts a risk as named only when both readings name one), "but" (not one before "because", so benefitinside sees the "but because"), a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
-# a comma, "and" or "or", except one before a risk word with only "risk(s)", a "caused/followed/led by" phrase and a phrase that starts with during, in, on, ... (benefitphrase) after it, each of one to five words and no verb (benefitverb; a word it does not list counts as no verb, so when unsure the part joins the denial and the issue stays held: `and data loss during writes increases`); the phrase also takes no guard verb, verb in -ly or word in -ed, except a word in -ed first and before another word (`during failed upgrades`), any word but a verb after a determiner (`a supply`) and a present guard form without -s after a determiner and words that are no plural, only as the last word of the part or before of, during, in, ... or that, which, ... (`during an emergency stop`; in `with a single disk block the release` it is a verb), so `and data loss during upgrades doubled` does not join; then at most a "that" (or which, ...)
-# clause with one verb group (helping verbs, benefitaux, and "not", then at most one other verb) that comes first, then only words that are no verb and no during, in, ... (nor a guard verb, benefitguardverb, after that other verb) and at most one last phrase of during, in, ... with its words as in benefitphrase but of any length (`that occurs during upgrades doubled` does not join, `that occurs during upgrades on hosts with slow disks` joins), or that comes after a subject with no verb (nor a guard verb, benefitguardverb, except a present one without -s after a determiner other than "these" or "those", which take a plural, and words that are no plural, benefitplural or benefitirregular: `the quick fix`)
-# and has after it only words that are no verb, guard verb, verb in -ly (benefitlyverb) or word in -s (benefitplural) or -ed other than an adverb (benefitadverb), and at most one phrase of during, in, ... (benefitphrase, as above): `and data loss caused by write errors`, `and data loss that can occur during a restart`, `and data loss
-# that concurrent writes can cause` and `... can cause overnight` join, `and data loss persists ...`, `and data loss that starts during a restart is possible`, `and data loss that the old write order caused can recur`, `... caused worsens`, `... caused doubled`, `... caused multiply`, `... caused during upgrades doubled`, `... that people stop can recur`, `... that these people stop can recur`, `... that occurs prevents recovery` and `... that occurs during upgrades prevents recovery` do not) that has a risk word (benefitrisk), is not
-# under a denial from an earlier part (benefitnamed) and does not deny it. A denial (benefitcarries: a plain one, "without",
-# "unrelated", "irrelevant", "independent", "regardless") goes on past "when", "if" and an "or", and past a comma only in a list that ends in "or"; an "and", a "but", a semicolon
-# or a word of a reason or a condition of its own (unless, because, while, whereas, although, though) ends it (benefitkind). The denial goes on into such a part only when the part before it
-# (benefitinside, with its Markdown emphasis marks * and _ at word edges left out: `**even** while`) ends in a "not" or "never" with no verb (benefitverb) before it, which denies the reason, or in "even" before "while" (`does not touch the cache even while
-# security checks run`, `even while security is being checked`) unless the "while" part is one of the two harm shapes of benefitharm: a cause, lead to or result in before a risk word (`even while concurrent writes can cause data loss`), or a risk word that starts the part, with at most "risk(s)" and one phrase of during, in, ... (benefitprep) after it (any number of words, no verb), then only helping verbs and adverbs before occur, happen, recur, arise, persist, exist, possible or likely (`even while data loss during concurrent writes is possible`); any other shape keeps the denial, or the part starts with "because" and a "but because" follows (`does not run because A but because B`: A is denied) that no main clause follows (benefitbutclaim: only a comma and a subject pronoun, `but because B, it leaves`, or a pronoun after a bare helping verb, `but because it must it logs`, starts a new claim; any other shape keeps A denied, so the issue waits for a yes), or, for a
-# part that does not start with "because", has a "that", "which", "who", "whom", "whose" or "where" with no denial after it, so the reason is inside the denied thing;
-# a "because" part after such a clause says why the act is denied, unless the sentence has a quote mark that benefitpairs did not pair (benefitquoted), which keeps it inside the denied thing.
-# benefitpairs reads only these shapes: a Markdown code span (a run of backticks closed by a run of the same length), a pair of “ ”, of " ", of ‘ ’ or of ' ', an apostrophe between two letters
-# or digits (`won't`) and a quote mark alone in brackets (`(")`). Outside code spans a backslash escapes the next character as in JSON (`\\` is a backslash): an escaped mark (`\"`, made \u0004) opens and closes no pair but is a quote mark benefitquoted sees. A "because" inside a pair is gone with the rest of its words.
-# benefitnamed marks the start of the "because" part with \u0002 (benefitparts turns \u0001 to \u0003,
-# \ue000 and \ue001 in the text into spaces: \u0001 marks a cut, \ue000 a mark that is no quote, \ue001 a quote with no risk word.)
-# So `does not affect security or introduce a compliance risk`, `does not alter when security checks run`, `renames
-# the option not because security is at risk` and `does not alter the steps that run while security checks are active`
-# name none; `runs without a lock and can cause data loss`, `does not retry failed writes because retrying can cause
-# data loss`, `does not retry writes that fail because retrying can cause data loss` and `won't because retrying can cause data loss` name one. A part denies its risk (benefitdenies) with: a plain denial (benefitdeny:
-# no, not, never, none, nothing, nor, neither, cannot, n't, also in _ emphasis, not in a name such as `.metadata_never_index`
-# or `region_t`) before the risk word; after it with no "that", "which", "who", "whom", "whose" or "where" between (`prevents data loss on disks that never report write errors` names one); after such a clause on a risk that starts the part
-# (or follows a, an, any, the, its, this or that and one word), at most two words between, as a verb (benefitverb) and "not" or "never", an "n't" or "cannot" not at once after the "that" (or which, ...) or after
-# only adverbs (benefitadverb), nor a "do", "does", "did" or helping verb denial after a subject that is one word of benefitpronoun, or one word of benefitdet (a word that cannot stand alone as a subject: `this`, `these`, `those`, `any` and `his` can, so `that this triggers will not affect caching` keeps the issue held) and one word that is no verb, with two words after it and the second no
-# benefitsubject or benefitprep word (the denial is then the clause's own verb: `Data loss on disks that sometimes do not flush worsens` and `that the cache does not flush worsens` name one; a longer subject can hold its own verb, as in `that the worker runs does not affect caching`, so the rule cannot tell whose denial it is and the issue stays held), then only words that are no verb, of any characters (a number cannot be a verb, so `on version 2` keeps the issue held), then at most a "that" (or which, ...) clause of any words (the rule cannot read its verbs, so `on version 2 that is in production` keeps it held too), to the part's end (`The startup security check that runs at boot is not affected by this cache change` names none, `Data loss on disks that do not flush still persists` one); "without", "unrelated", "irrelevant", "independent" or "regardless"
-# with a risk word or "risk" after it, unless the words before it end in a guard of a risk: prevents, guards against, `Guards:`, stops, avoids,
-# blocks or fixes, then a risk word or a list of them (`data loss and compliance risks`), each with at most one "caused by", "followed by" or "led by" phrase of one or more words after it (`data loss caused by write errors`), then at most one
-# phrase that starts with during, in, on, for, from, at, across, after, before, under, within or through and has one or more words
-# (`during a retry of a failed write`, `on a worker's restart`), and no "whether" comes before the guard: in `Whether this fix prevents data loss
-# caused by write errors remains unclear without a compliance review` and `It is unclear whether this fix prevents data loss without ...` the guard is a question, not a claim. The word denies what follows it, so that guarded risk stays named, and any other risk
-# word before it (`security review`, `prevents security review delays`) names none; or "unaffected", "untouched",
-# "unchanged", "unrelated" or "irrelevant" said of the risk itself (`Security is unaffected.`, `leaves security
-# unchanged`). So `This change is unrelated to security.`, `The security review ended without finding any risk.` and
-# `The security review ended without finding any compliance risk.` name none, and `data loss without a crash`, `Without
-# a crash, the old write order can still cause data loss.`, `prevents data loss without adding a new security risk`,
-# `prevents data loss without adding a new risk`, `prevents data loss during writes without adding a new security risk`
-# and `prevents data loss and leaves the public API unchanged` name one. Such an issue gets the rule NOBENEFIT, as the
-# run names it; the Board shows it as a rule of Conveyor's own (snapshot.sh), not one of Rules.
-BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
-def benefitaux: "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had"; def benefitverb: "\(benefitaux)|stays?|stayed|remains?|remained|happens?|happened|occurs?|occurred|follows?|followed|results?|resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came|persists?|persisted|continues?|continued|starts?|started|begins?|began|exists?|existed|appears?|appeared|arises?|arose|recurs?|recurred"; def benefitguardnow: "prevents?|avoids?|guards?|stops?|blocks?|fix(es)?"; def benefitguardverb: "\(benefitguardnow)|prevented|avoided|guarded|stopped|blocked|fixed"; def benefitlyverb: "(appl|compl|impl|multipl|repl|rel|suppl|all|rall|tall|bull|fl)(y|ies|ied)"; def benefitplural: "[a-z0-9-]*[abcdefghjklmnopqrtvwxyz]s"; def benefitirregular: "people|men|women|children";
-def benefitcond: "when|if|unless|because|while|whereas|although|though"; def benefitprep: "during|in|on|for|from|at|across|after|before|under|within|through"; def benefitdet: "a|an|the|its|their|our|your|her|my"; def benefitpronoun: "we|it|they|you|he|she|i"; def benefitsubject: "\(benefitdet)|any|this|these|those|his|\(benefitpronoun)"; def benefitadverb: "sometimes|often|still|always|ever|also|just|seldom|already|today|tonight|tomorrow|yesterday|now|again|later|soon|yet|too|anyway|afterwards|nowadays|perhaps|besides|overseas|indoors|outdoors|(?!(\(benefitlyverb))\\b)[a-z]+ly"; def benefitphrasehead: "\\s+(\(benefitprep))(\\s+(?!(\(benefitverb))\\b)[a-z]+ed(?=\\s+[a-z0-9-]))?"; def benefitphraseword: "\\s+(\(benefitdet))(\\s+(?!((\(benefitverb)|\(benefitguardverb))\\b|(\(benefitplural)|\(benefitirregular))\\b))[a-z0-9-]+)*\\s+(?![a-z]+s\\b)(\(benefitguardnow))\\b(?=\\s*$|\\s+(\(benefitprep)|of|that|which|who|whom|whose|where)\\b)|\\s+(\(benefitdet))\\s+(?!((\(benefitverb))\\b|(?![a-z]+s\\b)(\(benefitguardnow))\\b))[a-z0-9-]+|\\s+(?!((\(benefitverb)|\(benefitguardverb)|\(benefitlyverb))\\b|[a-z]+ed\\b))[a-z0-9-]+"; def benefitphrase: "\(benefitphrasehead)(\(benefitphraseword)){1,5}";
-def benefittabs: capture("^(?<p>[ \\t]*(([-*+]|[0-9]{1,9}[.)])[ \\t]+)*)(?<r>.*)$") as $c | ($c.p | reduce explode[] as $h (""; if $h == 9 then . + (" " * (4 - length % 4)) else . + ([$h] | implode) end)) + $c.r; def benefitfenced($split): reduce (split("\n")[] | [., benefittabs]) as [$l, $e] ({o: [], f: null, w: 0, m: []}; ($e | capture("^(?<i> *)").i | length) as $i | ($e | test("^[ \\t]*$")) as $b | (if .f != null and ($b | not) and $i < .w then .f = null else . end)
-    | if .f == null then ([$e | capture("^(?<p> *(([-*+]|[0-9]{1,9}[.)]) +)*)(?<m>`{3,}|~{3,})(?<r>.*)$")] | first) as $c | .o += [$l] | (if $b then . elif ($e | test("^ {0,3}((-[ \\t]*){3,}|(\\*[ \\t]*){3,}|(_[ \\t]*){3,})$")) then .m = [] else .m = [(.m[] | select(. <= $i)), ($e | capture("^(?<p> *(([-*+]|[0-9]{1,9}[.)]) +)*)").p | match("([-*+]|[0-9]{1,9}[.)]) +"; "g") | .offset + .length)] end) | (.m | last // 0) as $w | (if $c != null and ($c.m[0:1] == "~" or ($c.r | contains("`") | not)) and ($c.p | length) - $w <= 3 then .f = $c.m | .w = $w | (if $split then .o += [""] else . end) else . end) elif ([$e[.w:] | capture("^ {0,3}(?<m>`{3,}|~{3,})[ \\t]*$")] | first) as $c | $c != null and $c.m[0:1] == .f[0:1] and ($c.m | length) >= (.f | length) then .o += [$l] | .f = null elif $b and $split then .o += [$l] else .o += ["\u0001" + $l] end) | .o | join("\n");
-def benefitdeny: "(^|[^[:alnum:]_])_*(no|not|never|none|nothing|nor|neither|cannot)_*($|[^[:alnum:]_])|n[^[:alnum:][:space:]_]t_*($|[^[:alnum:]_])";
-def benefitcarries: test(benefitdeny; "i") or test("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i");
-def benefitunchanged: test("(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(is|are|was|were|stays?|stayed|remains?|remained|(can|could|may|might|must|will|would|shall|should)\\s+(be|stay|remain))\\s+([a-z]+\\s+)?(unaffected|untouched|unchanged|unrelated|irrelevant)\\b"; "i") or test("\\b(leaves?|keeps?)\\s+((the|its)\\s+)?(\(benefitrisk))(\\s+[a-z]+){0,3}\\s+(unaffected|untouched|unchanged)\\b"; "i");
-def benefitquote: [.c | if benefitcarries or benefitunchanged then empty else match(benefitrisk; "gi").string end] | if length > 0 then " \(join(" ")) " else " \ue001 " end;
-def benefitblock: "\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \\t]|$)|[>|]|```|~~~|(-{3,}|\\*{3,}|_{3,})[ \\t]*(\n|$)"; def benefitwrap: "\n(?![ \\t]*(\(benefitblock)))"; def benefitword: "[A-Z][[:alpha:]-]*( [[:alpha:]-]+){0,2}"; def benefitlabel: "\(benefitword):|\\*\\*\(benefitword):\\*\\*";
-def benefitpairs: gsub("(?<c>(?<!`)(?<t>`+)(?!`)([^\n]|\(benefitwrap))*?(?<!`)\\k<t>(?!`))"; benefitquote) | gsub("\\\\(?<e>.)"; if (.e | explode[0] | IN(34, 39, 8216, 8217, 8220, 8221)) then ([4] | implode) else .e end)
-    | gsub("(?<=[\\(\\[])[\"\u0027\u201c\u201d\u2018\u2019](?=[\\)\\]])"; "\ue000") | gsub("(?<=[[:alnum:]])[\u0027\u2019](?=[[:alnum:]])"; "\ue000")
-    | reduce (["\u201c", "\u201d"], ["\"", "\""], ["\u2018", "\u2019"], ["\u0027", "\u0027"]) as [$o, $e] (.; gsub("(?<c>\($o)([^\($o)\($e)\n]|\(benefitwrap))*\($e))"; benefitquote));
-def benefitparts($split): gsub("[\u0001-\u0003\ue000\ue001]"; " ") | benefitfenced($split) | gsub("(?<h>(^|\n)[ \\t]*#{1,6}([ \\t][^\n]*)?)(?=\n)"; "\(.h)\n") | gsub("(?<l>(^|\n)[ \\t]*(\(benefitlabel))[^\n]*)(?=\n[ \\t]*(\(benefitlabel)))"; "\(.l)\n") | gsub("\n(?![ \\t]*(\(benefitblock)|\\*\\*\(benefitword):\\*\\*))(?:(?<![.;!?]\n)|(?![ \\t]*\(benefitword):))"; " ") | gsub("\u0001"; "") | benefitpairs | splits("[.;!?\n]|\\bbut\\b(?!\\s+because\\b)"; "i")
-    | reduce (gsub("(?<s>\\b(\(benefitcond))\\b|,|\\b(and|or)\\b)"; "\u0001\(.s)"; "i") | splits("\u0001")) as $s ([];
-        if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?(\(benefitphrase))?(\\s+(that|which|who|whom|whose|where)((\\s+((\(benefitaux)|not|never|cannot)\\b|\\s+[a-z]+n[^[:alnum:][:space:]_]t\\b))*((\\s+(?!(\(benefitaux))\\b)(\(benefitverb))\\b)(\\s+(?!(\(benefitverb)|\(benefitguardverb)|\(benefitprep))\\b)[a-z0-9-]+)*|(\\s+(?!(\(benefitverb)|\(benefitprep))\\b)[a-z0-9-]+)*)(\(benefitphrasehead)(\(benefitphraseword))+)?|(\\s+(\(benefitdet)|this|any|his)\\b(\\s+(?!((\(benefitverb)|\(benefitguardverb)|not|never|cannot)\\b|[a-z]+n[^[:alnum:][:space:]_]t\\b|(\(benefitplural)|\(benefitirregular))\\b))[a-z0-9-]+)*\\s+(?![a-z]+s\\b)(\(benefitguardnow))\\b|\\s+(?!((\(benefitverb)|\(benefitguardverb)|not|never|cannot)\\b|[a-z]+n[^[:alnum:][:space:]_]t\\b))[a-z0-9-]+)+((\\s+((\(benefitaux)|not|never|cannot)\\b|\\s+[a-z]+n[^[:alnum:][:space:]_]t\\b))+(\\s+(?!(\(benefitaux))\\b)(\(benefitverb))\\b)?|\\s+(?!(\(benefitaux))\\b)(\(benefitverb))\\b)(\\s+(?!((\(benefitverb)|\(benefitguardverb)|\(benefitlyverb)|not|never|cannot)\\b|[a-z]+n[^[:alnum:][:space:]_]t\\b|(?!(\(benefitadverb))\\b)(\(benefitplural)|[a-z]+ed)\\b))[a-z0-9-]+)*(\(benefitphrase))?))?\\s*$"; "i"))
-        then if length > 1 and (.[-1] | test("^\\s*,\\s*$")) then .[-1] as $c | .[:-1] | .[-1] += ($c + $s) else .[-1] += $s end else . + [$s] end);
-def benefitguard: "\\b((\(benefitguardnow))|guards?(\\s+against|:))\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+([a-z0-9-]+)*)+)?((\\s*,\\s*|\\s*,?\\s+(and|or)\\s+)((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+[a-z0-9-]+([a-z0-9-]+)*)+)?)*(\\s+(\(benefitprep))(\\s+[a-z0-9-]+([a-z0-9-]+)*)+)?\\s*$"; def benefitdenies: test("(\(benefitdeny)).*(\(benefitrisk))"; "i")
-    or test("(\(benefitrisk))((?!\\b(that|which|who|whom|whose|where)\\b).)*(\(benefitdeny))"; "i")
-    or test("^\\s*((,|\\b(and|or|\(benefitcond))\\b)\\s*)?((a|an|any|the|its|this|that)\\s+([a-z-]+\\s+)?)?(\(benefitrisk))(\\s+[a-z]+){0,2}\\s+(that|which|who|whom|whose|where)\\b(?!(\\s+(\(benefitadverb))\\b)*\\s+(((\(benefitverb))\\s+(not|never)|[a-z]+n[^[:alnum:][:space:]_]t|cannot)\\b))(?!\\s+((\(benefitdet))\\s+(?!((\(benefitverb)|not|never|cannot)\\b|[a-z]+n[^[:alnum:][:space:]_]t\\b))[a-z-]+|(\(benefitpronoun)))\\s+((do|does|did|can|could|will|would|may|might|must|shall|should)\\s+(not|never)|(?!(is|are|was|were|has|have|had)n)[a-z]+n[^[:alnum:][:space:]_]t|cannot)\\s+[a-z-]+\\s+(?!(\(benefitsubject)|\(benefitprep))\\b)[a-z-]+).*\\s(?!(that|which|who|whom|whose|where)\\b)[a-z-]+\\s+(((\(benefitverb))\\s+(not|never)|[a-z]+n[^[:alnum:][:space:]_]t|cannot)\\b)(\\s+(?!(\(benefitverb))\\b)\\S+)*(\\s+(that|which|who|whom|whose|where)\\b.*)?\\s*$"; "i")
-    or ([splits("\\b(without|unrelated|irrelevant|independent|regardless)\\b"; "i")] as $w | ($w[1:] | join(" ")) as $after
-      | ($after | test("(\(benefitrisk))|\\brisks?\\b"; "i"))
-        and ($w[0] | test("\\bwhether\\b.*\(benefitguard)"; "i") or (test(benefitguard; "i") | not)))
-    or benefitunchanged;
-def benefitkind: sub("^\\s+"; "") | if startswith(",") then "comma" elif test("^and\\b"; "i") then "and" elif test("^or\\b"; "i") then "or" elif test("^(unless|because|while|whereas|although|though)\\b"; "i") then "reason" else "other" end;
-def benefitquoted: test("[`\"\u0027\u201c\u201d\u2018\u2019\u0004]"); def benefitbutclaim: benefitpronoun as $p | "[^,]*,\\s*(\($p))\\b|\\s*(\($p))\\s+(\(benefitaux))\\s+(\($p))\\b";
-def benefitharm: "^\\s*while\\b.*\\b(causes?|caused|causing|leads?\\s+to|led\\s+to|results?\\s+in|resulted\\s+in)\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))\\b|^\\s*while\\s+((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(\(benefitprep))(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+)+)?(\\s+(\(benefitaux)|\(benefitadverb)))*\\s+(occur(s|red)?|happen(s|ed)?|recur(s|red)?|arises?|arose|persist(s|ed)?|exists?|possible|likely)\\b"; def benefitinside($r; $s): gsub("(?<![[:alnum:]])[*_]+|[*_]+(?![[:alnum:]])"; "") | (test("\\b(not|never)\\s*$"; "i") and (test("\\b(\(benefitverb))\\s+(not|never)\\s*$"; "i") | not)) or ($s | test("\u0002\\s*because\\b((?!\\bbecause\\b).)*\\bbut\\s+because\\b(?!\(benefitbutclaim))"; "i")) or (($r | test("^\\s*while\\b"; "i") and (test(benefitharm; "i") | not)) and test("\\beven\\s*$"; "i"))
-    or ((($r | test("^\\s*because\\b"; "i") | not) or ($s | benefitquoted)) and test("\\b(that|which|who|whom|whose|where)\\b((?!(\(benefitdeny))).)*$"; "i"));
-def benefitnamed: [.[] | {t: ., k: benefitkind}] as $p
-    | reduce range($p | length) as $i ({carry: false, named: false};
-        (.carry and $p[$i].k != "and"
-          and ($p[$i].k != "reason" or ($p[$i - 1].t | benefitinside($p[$i].t; ($p[:$i] | map(.t) | join("")) + "\u0002" + ($p[$i:] | map(.t) | join("")))))
-          and ($p[$i].k != "comma" or ([$p[$i + 1:][] | .k | select(. != "comma")] | .[0]) == "or")) as $c
-        | .named = (.named or (($c | not) and ($p[$i].t | test(benefitrisk; "i") and (benefitdenies | not))))
-        | .carry = ($c or ($p[$i].t | benefitcarries)))
-    | .named;
-def benefitwait: [.body // "" | splits("\r?\n")] as $l
-    | ($l | map(select(test("^(Visible change|Benefit) approved:") | not)) | join("\n")) as $b
-    | ($b | test("no live cases? (is |are |was |were )?known|\\b(not|never) (been )?measured"; "i"))
-    and (([$b | benefitparts(false) | benefitnamed] | any) and ([$b | benefitparts(true) | benefitnamed] | any) | not)
-    and ((.benefitYes == true and ($l | any(.[]; startswith("Benefit approved:")))) | not);'
-NOBENEFIT='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
+# The benefit check (BENEFIT, jq: benefitwait, lib/benefit.sh) holds an issue for the owner's yes on its benefit: a
+# line of its text, outside a code fence, starts `Benefit:` or `Guards:` and says `Not measured` or `No live case`, and
+# it has no benefitYes (benefityes(), lib/benefit.sh): an approval line in the owner's comment, the label
+# `benefit-approved` the owner added, or an approval line in a text no other account saved such a line in. A
+# collaborator or member (OPENEDBY's collaborator) can write or edit an issue's text, so a line alone is no yes. A
+# `Visible change approved:` line is no yes to the benefit, and the rule "visible changes need the owner's yes" does
+# not turn it off. Such an issue gets the rule NOBENEFIT, as the run names it; the Board shows it as a rule of
+# Conveyor's own (snapshot.sh), not one of Rules.
+NOBENEFIT='no live benefit: a "Benefit:" or "Guards:" line says "Not measured" or "No live case"; the owner releases it with a "Benefit approved:" line in a comment, the label benefit-approved, or a "Benefit approved:" line in the issue text when no other account wrote a Benefit line there'
 # A run limited by --only that finds nothing to pick hears `wait` when an issue of its list is held, waits or
 # waits for approval before its build (or for the owner's yes on its benefit, NOBENEFIT), and is not excluded or
 # stuck: the run goes on polling for
@@ -136,12 +57,12 @@ upnext() { # <open issues json> [retried] [all] [the control record, when the ca
 }
 # upnext()'s reading of the queue, every time it is called. jq's status 3 is a compile error: upnext.jq does not fit the defs given with it (the file is read at the loop's commit, jqran(), lib/paths.sh, so a new commit's file no longer meets old defs: #2645); said in one line, and marked for the loop's turn (PICKJQ, run()), which restarts on the new code at once when its code is stale (turnbroke(), lib/run.sh).
 upread() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
-  local c=${4:-} sh cards old gd n tsv e rc prog
+  local c=${4:-} sh cards old gd n tsv e rc prog is
   # While the release limit is on (RELONLY, set by pick(), overlap() and drypick() from rellimit()), only that release's issues:
   # filtered here, so the same-file check judges the issue the pick then takes.
   if [ -n "${RELONLY:-}" ]; then tsv=$(RELONLY='' upnext "$@") && jq -c --argjson rel "$RELONLY" 'map(select(.number | IN($rel.issues[])))' <<<"$tsv"; return; fi
   [ -n "$c" ] || c=$(ctl) || return 1
-  jqran prog upnext.jq && packget test.surveyHour sh || return 1 # prog: upnext.jq of the loop's commit, which fits its defs below (lib/paths.sh)
+  jqran prog upnext.jq && packget test.surveyHour sh && is=$(benefitmarked "$1") || return 1 # is: the issues as benefitwait reads them (lib/benefit.sh); prog: upnext.jq of the loop's commit, which fitsits defs below (lib/paths.sh)
   # The open issues whose own seats' accounts are at the guard: the pick, the same-file check, the dry pick and the
   # Board's order all leave them out, so none of them names an issue the loop will not start.
   # None held starts no jq to write the empty list (#1542). The list goes to jq as a file, not an argument: a big list
@@ -162,7 +83,7 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
     | {card: .[0], issue: (.[1] | tonumber), step: "landed", sha: (.[2] // ""), time: (.[3] // "")}' <<<"$tsv")$'\n'$cards || return 1
   jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
-    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY def tadone: $TADONE; $prog" <<<"$1" || { rc=$?; [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }
+    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY def tadone: $TADONE; ($prog"$'\n'") | map(del(.benefitmarked))" <<<"$is" || { rc=$?; [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }
 }
 # One Conveyor per machine (docs/setup.md, Run): the machine's settings are the host file's, over every project's loop.
 # cap is the most cards building, reviewing or testing at once on this machine across every project (each project's
@@ -429,10 +350,9 @@ edited() { # <control record> <open issues json>
 }
 # The pick's hold after an edit (edited()), saved; the places of kept texts with none read again (relrevs(), lib/relfix.sh); then the kept bodies (RELBODIES) removed of issues no longer open
 # whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
-# or blocked line). A closed issue's is kept while its entry has the sum: the release limit reads a closed fix with the
-# text of the yes (relfixtexts(), lib/relfix.sh). It is kept while a card of it is open: that card's split check and
-# brief (relbody()) refuse the issue's text while the body is kept with no sum, and would read the edited text as
-# approved once the body is gone.
+# or blocked line). One is kept while its entry has the sum (the release limit reads a closed fix with the text of the
+# yes: relfixtexts(), lib/relfix.sh), while a card of it is open, and for good once a card split it (wassplit(), lib/paths.sh,
+# as its parts read it: sliceget()): relbody() refuses its text while the body is kept with no sum, and reads an edit as approved once it is gone.
 rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan read, and reads none]
   local c new f n o r
   { c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1; } && relrevs "$1" "$new" "${2:-}"
@@ -441,6 +361,7 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
     [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev" "${f%.md}.title"; continue; }
+    wassplit "$n"; case $? in 0) continue ;; 1) ;; *) echo "conveyor: the records of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
     r=$(stdb ask issue cards "$n") || return 1
     jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
     case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" "${f%.md}.title" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
@@ -480,12 +401,12 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
   relyes "$1" "$2"
 }
 # The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept(). relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
-. "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/relfix.sh" && . "${BASH_SOURCE[0]%/*}/benefit.sh" || return 1 # BENEFIT and benefitmarked(), which upread() gives benefitwait the issues through
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/pickplan.sh" || return 1 # pick() runs pickrun() in two passes, PICKPASS: its plan outside the records' lock (plan), then its commit under it (commit). With no PICKPASS (the caller holds the lock), all of it at once.
-pickread() { UPKEPT=$(upnext "$1" "$2") || return 1; upkey UPKEY "$1" "$2"; [ -n "$2" ] || [ ! -s "${TACARDS:-}" ] || { [ -n "${NOWONLY:-}" ] && [[ $(nowof "$3") != *'"'* ]]; } || TCKEPT=$(TCKEEP=1 testpick "$1") || TCKEPT=''; } # <open issues json> <retried or ""> <the control record>: the readings pickrun() chooses from, once a pass, in its variables: the queue (upnext(): UPKEPT, and UPKEY, upkey() of its call) and, when it may take a card with no GitHub issue, those cards (testpick() with TCKEEP: TCKEPT; none when the read fails). The plan's end, so that its gh calls are those of the commit's picks
+pickread() { UPKEPT=$(upnext "$1" "$2") || return 1; upkey UPKEY "$1" "$2"; planput up "$UPKEPT" || return 1; [ -n "$2" ] || [ ! -s "${TACARDS:-}" ] || { [ -n "${NOWONLY:-}" ] && [[ $(nowof "$3") != *'"'* ]]; } || { TCKEPT=$(TCKEEP=1 testpick "$1") || TCKEPT=''; planput tc "$TCKEPT"; }; } # <open issues json> <retried or ""> <the control record>: the readings pickrun() chooses from, once in the plan, in its variables: the queue (upnext(): UPKEPT, and UPKEY, upkey() of its call) and, when it may take a card with no GitHub issue, those cards (testpick() with TCKEEP: TCKEPT; none when the read fails). The plan's end: it keeps both for its commit (planput(), lib/pickplan.sh), which reads neither again
 pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
   local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT=''
@@ -494,10 +415,11 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   check && c=$(ctl) || return 1
   # The loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
   [ -z "$issues" ] || [ "${PICKPASS:-}" = commit ] || if [ "${PICKPASS:-}" = plan ]; then relrevs "$issues" "$c" read; k=$(lockedfor pick fresh pickholds "$issues" "${4:-}" put) || return 1; [ "$k" != stale ] || { echo stale; return 0; }; c=$(ctl) || return 1; else pickholds "$issues" "${4:-}" || return 1; fi
+  planstamp "$issues" "$c" || return 1 # the plan: what its commit checks each candidate against, read before its reads (lib/pickplan.sh)
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
-  [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$4" --argjson b "$c" --argjson d "$CAP0" '($b.cap // $d) >= ($a.cap // $d)' > /dev/null 2>&1 || { echo wait; return 0; } # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count. Not a pick beyond the cap (BEYOND)
+  [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$4" --argjson b "$c" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' > /dev/null 2>&1 || { echo wait; return 0; } # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count, unless it still has a slot free for the turn's cards on the belt (TURNBUILDING, turnpick()). Not a pick beyond the cap (BEYOND)
   s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || [ -n "${NOWONLY:-}" ] || [ -n "$(blocknow "$c")" ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now pick (NOWONLY: it has no lanes), nor while the pause after cards blocked in a row stands (blocknow(), below)
   [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
@@ -512,8 +434,8 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
     if [ "$k" = true ]; then
       LANEON=1
       pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
-      # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick. So are the cards with no GitHub issue, when the pick below asks for one (testpick(), lib/testaction.sh: TCKEPT): lanequeue()'s look and that pick read it.
-      pickread "$issues" "${1:-}" "$c" || return 1
+      # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick. So are the cards with no GitHub issue, when the pick below asks for one (testpick(), lib/testaction.sh: TCKEPT): lanequeue()'s look and that pick read it. The commit reads neither: it takes the plan's (lib/pickplan.sh).
+      [ "${PICKPASS:-}" = commit ] || pickread "$issues" "${1:-}" "$c" || return 1
       l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
       UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
       LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
@@ -528,14 +450,14 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # A pick for the slot beyond the project's cap (BEYOND, set by run(): redfix(), redtests()) takes a main-red fix card or nothing:
   # REDONLY's (redpick(), above: the plan asks the commit for it), or a Tests page card about a file of REDFILES (testpick()); with NOWONLY (control now), an issue of now (below).
   if [ -n "${BEYOND:-}" ] && [ -z "${NOWONLY:-}" ]; then
-    [ "${PICKPASS:-}" != plan ] || { [ -z "${1:-}" ] || return 0; [ -z "${REDFILES:-}" ] || [ ! -s "${TACARDS:-}" ] || { TCKEEP=1 testpick "$issues" > /dev/null; echo plan; return 0; }; [ -z "${REDONLY:-}" ] || [ -n "$ONLY" ] || [ ! -s "${MAINRED:-}" ] || echo plan; return 0; };[ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(testpick "$issues") && [ -n "$n" ] && echo "$n"; return 0
+    [ "${PICKPASS:-}" != plan ] || { [ -z "${1:-}" ] || return 0; [ -z "${REDFILES:-}" ] || [ ! -s "${TACARDS:-}" ] || { planput tc "$(TCKEEP=1 testpick "$issues")"; echo plan; return 0; }; [ -z "${REDONLY:-}" ] || [ -n "$ONLY" ] || [ ! -s "${MAINRED:-}" ] || echo plan; return 0; };[ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(tcq "$issues") && [ -n "$n" ] && echo "$n"; return 0
   fi
   # The release limit (rellimit(), above): while it is on, the cards with no GitHub issue and the issues below are only that release's.
   # The same-file check judged the queue under the limit it read (RELSEEN, its OVLREL, given by turnpick(): unset when
   # it judged nothing): a limit that changed since (a stop, a run that began or ended, a fix filed) gives other issues,
   # which it never judged. Nothing is picked; the next turn checks again. The lanes may have read it already (above).
   [ -n "$LANEON" ] || pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
-  [ "${PICKPASS:-}" != plan ] || { [ -n "$LANEON" ] || pickread "$issues" "${1:-}" "$c" || return 1; echo plan; return 0; } # the readings made (with the lanes, above), the plan ends: what follows is the commit's
+  [ "${PICKPASS:-}" != plan ] || { [ -n "$LANEON" ] || pickread "$issues" "${1:-}" "$c" || return 1; [ -z "$ONLY" ] || planput onlywait "$(pickonly "$issues" "${1:-}" && echo 1)" || return 1; echo plan; return 0; } # the readings made (with the lanes, above) and kept, the plan ends: what follows is the commit's, on the plan's candidates (tcq(), pickq(), lib/pickplan.sh)
   # Then a card with no GitHub issue (testpick(), lib/testaction.sh), asked for at once, ahead of the queue, the same way.
   # A run limited by --only takes only the review follow-ups and split parts of the issues it names (testpick() reads ONLY).
   # It holds back a card as an issue is held: one that depends on an open issue, or has a label the owner set to never build.
@@ -547,21 +469,25 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # first one a free lane starts: one no free lane starts holds back no card. The now pick (NOWONLY) takes only the ready cards with no GitHub issue of now (`control now <card id>`: testpick() given NOWCARDS, ahead of the pins and the queue), then the ready issues of now, in queue order.
   if [ -z "${1:-}" ] && [ -s "${TACARDS:-}" ] && { [ -z "${NOWONLY:-}" ] || [[ $(nowof "$c") == *'"'* ]]; }; then
     if [ -z "${NOWONLY:-}" ] && jq -e '.order != []' <<<"$c" >/dev/null; then
-      u=$(upnext "$issues" "" | jq -r '.[] | "\(.number) \(.again)"') || return 1
+      u=$(pickq "$issues" "" | jq -r '.[] | "\(.number) \(.again)"') || return 1
       m=${u%%$'\n'*}; m=${m%% *}
       [ -z "$LANEON" ] || m=$(while read -r m _; do [ -n "$m" ] && [[ $LANETAKE == *" ${ik[$m]:-issue} "* ]] && { echo "$m"; break; }; done <<<"$u")
     fi
-    if n=$(NOWCARDS=${NOWONLY:+$(nowof "$c")} testpick "$issues" "$m") && [ -n "$n" ]; then echo "$n"; return 0; fi
+    if n=$(NOWCARDS=${NOWONLY:+$(nowof "$c")} tcq "$issues" "$m") && [ -n "$n" ]; then echo "$n"; return 0; fi
   fi
-  [ -n "${u+x}" ] || u=$(upnext "$issues" "${1:-}" | jq -r --arg w "${NOWONLY:+$c}" '($w | if . == "" then null else fromjson.now end) as $w | .[] | select($w == null or (.number | IN($w[]))) | "\(.number) \(.again)"') || return 1
-  [ -z "${NOISSUE:-}" ] || { ! ghmissed || { echo again; return 0; }; while read -r m; do [ -n "$m" ] && { [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]]; } && { echo issue; break; }; done <<<"$u"; [ -z "${PICKEMPTY:-}" ] || [ -n "${u//[[:space:]]/}" ] || echo empty; return 0; } # a pick of a card with no GitHub issue only (NOISSUE, turnpick(), lib/run.sh: its next one after such a card) takes no issue of the queue: it says issue when one is next (a free lane takes it), else nothing (empty when PICKEMPTY asks and no issue is ready at all, below)
+  [ -n "${u+x}" ] || u=$(pickq "$issues" "${1:-}" | jq -r --arg w "${NOWONLY:+$c}" '($w | if . == "" then null else fromjson.now end) as $w | .[] | select($w == null or (.number | IN($w[]))) | "\(.number) \(.again)"') || return 1
+  [ -z "${NOISSUE:-}" ] || { ! ghmissed || { echo again; return 0; }; while read -r m; do [ -n "$m" ] && { [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]]; } && { echo issue; break; }; done <<<"$u"; [ -z "${PICKEMPTY:-}" ] || ! pickempty "$u" "$issues" "${1:-}" || echo empty; return 0; } # a pick of a card with no GitHub issue only (NOISSUE, turnpick(), lib/run.sh: its next one after such a card) takes no issue of the queue: it says issue when one is next (a free lane takes it), else nothing (empty when PICKEMPTY asks and no issue is ready at all, below)
   # The first issue whose fields for its picked line read as JSON: one that does not is named in the log and skipped,
   # and the next one is taken on this same pick, so it holds back no other ready issue. With the lanes, an issue no free
   # lane starts is passed over, and the line names the issue's kind and its lane (LANEOF); in the slot beyond the cap, why (BEYOND: control now).
+  # The commit checks each of the plan's issues against what it reads under the lock (planissue(), lib/pickplan.sh):
+  # one picked, held, shut or changed since is passed over; once 3 candidates failed, it picks nothing and the pick
+  # plans again. The queue it reads (pickq()) has no issue the turn took on the plan, so neither has `control order`.
   n=''
   while read -r m; do
     [ -n "$m" ] || continue
     [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]] || continue
+    if [ "${PICKPASS:-}" = commit ]; then planissue "${m% *}" "$c" "$issues"; k=$?; [ "$k" = 0 ] || { [ "$k" = 1 ] || { echo again; return 0; }; u=$(grep -vxF -- "$m" <<<"$u") || u=''; continue; }; fi # one passed over is no ready issue for pickempty() either
     f=$(jq -c --argjson n "${m% *}" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" "$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
       | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$issues" 2>/dev/null) \
       && { n=$m; break; }
@@ -571,14 +497,14 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   ! ghmissed || { echo again; return 0; }; [ -z "$n" ] || room "${n% *}" >/dev/null || { echo wait; return 0; } # a pick's commit that lacked a GitHub read (lib/pickplan.sh) picks nothing
   if [ -z "$n" ]; then
     [ -z "$RUNNING" ] || slotturn "$RUNNING" # nothing to pick: no card of it waits for a slot
-    { [ -n "$ONLY" ] && upnext "$issues" "${1:-}" all | jq -e --arg nb "$NOBENEFIT" 'any(.[]; (.rule == null or .rule == $nb) and (.stuck | not) and (.hold or .waits != [] or .before or .rule == $nb))' >/dev/null && echo wait; } \
-      || [ -z "${PICKEMPTY:-}" ] || [ -n "${u//[[:space:]]/}" ] || echo empty; return 0 # PICKEMPTY (turnpick(), lib/run.sh): say empty when no card or issue is ready at all; every other stop that picks nothing says nothing
+    { [ -n "$ONLY" ] && pickonly "$issues" "${1:-}" && echo wait; } \
+      || [ -z "${PICKEMPTY:-}" ] || ! pickempty "$u" "$issues" "${1:-}" || echo empty; return 0 # PICKEMPTY (turnpick(), lib/run.sh): say empty when no card or issue is ready at all; every other stop that picks nothing says nothing
   fi
   again=${n#* }; n=${n% *}
   # A card id is its second, its project and its issue. One retried within the second its blocked card was picked in waits for
   # the next: the two would share a kept folder, and the patch kept there is what the new card starts from.
   while card="c$(date -u +%Y%m%dT%H%M%S)-$CTAG-$n"; stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; do sleep 1; done
-  l=$(line "$card" "$n" picked ok "$f") && pickedput "$l" "$n" "$card" && echo "$card $n $again"
+  l=$(line "$card" "$n" picked ok "$f") && pickedput "$l" "$n" "$card" && plantook "$n" && echo "$card $n $again"
 }
 
 # `pick --dry` (plan section 13, A7: the shadow-comparison contract): the issue pick would take now, from frozen inputs:
@@ -599,7 +525,7 @@ drypick() { # <open issues file> <state folder>
   # Only the records' whole lines are read (check() says why), straight from the file: a copy would be a write.
   # A line the check refuses is left out, as the loop sets it aside (check(), views.sh) before it picks.
   w=$(($(wc -l < "$READ"))) || return 1
-  bad=$(head -n "$w" "$READ" | jq -Rrn -f "$CODE/jq/check.jq") || return 1
+  bad=$(head -n "$w" "$READ" | reccheck) || return 1
   c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
   [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1
@@ -629,7 +555,7 @@ turnpicks() {
   done
   case $r in 1) TURNEND=${TURNWHY:-none} ;; 2) TURNEND=stale ;; esac; [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
 }
-turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; turnpick; } # one pick of turnpicks(), above
+turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNWHY=wake; return 1; }; turnpick; } # one pick of turnpicks(), above; its pick again after a stale answer is a pick after the first, so a wake since the turn's issue read stops it as it stops turnpicks()
 
 # The same-file check before a pick (docs/commands.md, Issues), run by the loop outside the records' lock, as a model
 # call takes seconds and every card's line waits on that lock. Cards on the belt that change the same lines of a file

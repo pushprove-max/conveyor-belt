@@ -147,15 +147,16 @@ spparse() { # <text file> <the record>
     and (any(.toggles[]; .setting == $a.setting) | not) then .toggles += [$a] else . end' <<<"$plan"
 }
 
-# The kind check of a stop (tastop(), lib/testaction.sh, stops): a suite plan is an admin's, and the Board sends its
-# stop as the admin-only suite-plan action. So `testaction stop <id>` (other: a member may send it) refuses a suite plan,
-# and `testaction suite-plan stop <id>` (plan) refuses any other action, each with exit 2 and nothing stopped. An id
-# that is no test action's passes the other check: tastop() refuses it.
+# The kind check of a stop (tastop(), lib/testaction.sh, stops): a suite plan and a pattern scan are an admin's, and the
+# Board sends their stop as the admin-only suite-plan or pattern-scan action. So `testaction stop <id>` (other: a member
+# may send it) refuses a suite plan and a pattern scan, and `testaction suite-plan stop <id>` (plan) refuses any other
+# action, each with exit 2 and nothing stopped. An id that is no test action's passes the other check: tastop() refuses it.
 spstopok() { # <id> <plan | other>
   local a=''
   [[ $1 =~ ^[0-9a-f]{12}$ ]] && a=$(jq -r 'objects | .action' "$TESTACTS/$1.json" 2>/dev/null)
   case $2:$a in
     other:suite-plan) echo "conveyor: the test action $1 is a suite plan, stopped with testaction suite-plan stop $1; nothing stopped" >&2; return 2 ;;
+    other:pattern-scan) echo "conveyor: the test action $1 is a pattern scan, stopped with testaction pattern-scan stop $1; nothing stopped" >&2; return 2 ;;
     plan:suite-plan | other:*) return 0 ;;
     *) echo "conveyor: there is no suite plan $1; nothing stopped" >&2; return 2 ;;
   esac
@@ -175,9 +176,15 @@ spstopok() { # <id> <plan | other>
 # a card whose text issueform() refuses, named with its reason (no `## Done when` section with an item, or more than one
 # Done-when heading; lib/issueform.sh: a record kept before spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
-# the ones filed before it stay filed and in the record.
+# the ones filed before it stay filed and in the record. `pattern-scan file` (psfile(), lib/patternscan.sh) files a
+# pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
+# (cheapest to hold first), no card depends on another, a card with no GitHub issue is shown as Pattern scan, and each
+# card filed sets its pattern filed in the patterns store (psmark()). Refused too, with nothing filed: a card of a
+# pattern the owner dismissed (exit 2), an edited card whose title or text psprivate() refuses (exit 2), a store that
+# does not read (exit 1).
 spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
-  local id=${2:-} sel='' ed='{}' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0
+  local id=${2:-} sel='' ed='{}' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0 act=${spact:-suite-plan} what
+  what=${act/-/ }
   [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && shift 2 || set -- bad
   # --cards once; --edit once a card, with a title of one line and a text, each with a character that is not a space.
   while [ $# -gt 0 ]; do
@@ -186,14 +193,17 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
       && ! jq -e --arg n "$2" 'has($n)' <<<"$ed" > /dev/null; then ed=$(jq -c --arg n "$2" --arg t "$3" --arg b "$4" '.[$n] = {title: $t, body: $b}' <<<"$ed"); shift 4
     else set -- bad; break; fi
   done
-  [ $# = 0 ] || { echo "usage: conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]..." >&2; return 2; }
+  [ $# = 0 ] || { echo "usage: conveyor.sh $act file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]..." >&2; return 2; }
   f=$TESTACTS/$id.json
-  [ -f "$f" ] || { echo "conveyor: no suite plan $id; nothing filed" >&2; return 2; }
-  { exec {lock}>>"$TESTACTS/$id.filing"; } 2>/dev/null && flock -n "$lock" || { echo "conveyor: the suite plan $id is being filed already, or $TESTACTS cannot be written; nothing filed" >&2; return 1; }
-  # An edited card is filed with its edited title and text in place of the record's (the record keeps its own).
-  rec=$(jq -ce --argjson e "$ed" 'objects | select(.action == "suite-plan") | .cards |= (arrays | map(. + ($e[.n | tostring] // {})))' "$f" 2>/dev/null) || { echo "conveyor: no suite plan $id; nothing filed" >&2; exec {lock}>&-; return 2; }
+  [ -f "$f" ] || { echo "conveyor: no $what $id; nothing filed" >&2; return 2; }
+  { exec {lock}>>"$TESTACTS/$id.filing"; } 2>/dev/null && flock -n "$lock" || { echo "conveyor: the $what $id is being filed already, or $TESTACTS cannot be written; nothing filed" >&2; return 1; }
+  # An edited card is filed with its edited title and text in place of the record's (the record keeps its own). A
+  # pattern scan's card takes the wave of its tier, and depends on none.
+  rec=$(jq -ce --argjson e "$ed" --arg act "$act" --argjson tiers "${PSTIERS:-[]}" 'objects | select(.action == $act) | .cards |= (arrays | map(. + ($e[.n | tostring] // {})))
+    | if $act == "pattern-scan" then .cards |= (arrays | map(.tier as $t | . + {wave: ((($tiers | index($t)) // ($tiers | length)) + 1), depends: []})) else . end' "$f" 2>/dev/null) \
+    || { echo "conveyor: no $what $id; nothing filed" >&2; exec {lock}>&-; return 2; }
   [ "$(jq -r '.state' <<<"$rec")" = "done" ] && jq -e '.cards | arrays | length > 0' <<<"$rec" > /dev/null \
-    || { echo "conveyor: the suite plan $id has no cards to file (state $(jq -r '.state' <<<"$rec")); nothing filed" >&2; exec {lock}>&-; return 2; }
+    || { echo "conveyor: the $what $id has no cards to file (state $(jq -r '.state' <<<"$rec")); nothing filed" >&2; exec {lock}>&-; return 2; }
   c=$(ctl 2>/dev/null) || c=''
   nocard=$(jq -r '.rules.testissues == false' <<<"$c" 2>/dev/null) || nocard=false
   # The cards to file, in wave order, or why none is: each card it depends on is chosen or filed as its kind is.
@@ -210,47 +220,64 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
               elif ($nocard | not) and ($f[$d] | kind) == "card" then "card \($n) depends on card \($d), filed as \($f[$d]) with no GitHub issue: an issue waits only on issues (rules.testissues)"
               else empty end] as $why
         | if $why != [] then {error: ($why | join("; "))} else {todo: ($todo | sort_by(.wave, .n)), before: [$s[] | tostring | select($f[.] != null) | "Card \(.): filed before as \($f[.])"]} end end end' <<<"$rec") \
-    || { echo "conveyor: the cards of the suite plan $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
+    || { echo "conveyor: the cards of the $what $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
   jq -e 'has("error") | not' <<<"$plan" > /dev/null || { echo "conveyor: $(jq -r .error <<<"$plan"); nothing filed" >&2; exec {lock}>&-; return 2; }
+  # A pattern scan's card of a pattern the owner dismissed (psgone()) is not filed: the dismissal stands.
+  if [ "$act" = pattern-scan ]; then
+    out=$(psgone) || { echo "conveyor: the patterns store $TESTACTS/$PSSTORE does not read; nothing filed" >&2; exec {lock}>&-; return 1; }
+    out=$(jq -r --argjson g "$out" '[.todo[] | select(.pattern | IN($g[])) | "card \(.n) is for the pattern \(.pattern), which the owner dismissed"] | join("; ")' <<<"$plan")
+    [ -z "$out" ] || { echo "conveyor: $out; nothing filed" >&2; exec {lock}>&-; return 2; }
+  fi
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
   # gh_write() files no issue whose text has no Done-when item: a card that cannot be filed is found before any is. An
-  # edited text is checked as the plan's reader checks a card's (spparse()), with the rule off too.
+  # edited text is checked as the plan's reader checks a card's (spparse(); a pattern scan's also by psprivate(), as
+  # psparse() checks it), with the rule off too.
   if [ "$nocard" != true ] || [ "$ed" != '{}' ]; then
     out='' u=''
     for k in "${todo[@]}"; do
-      [ "$nocard" != true ] || jq -e --argjson e "$ed" '$e | has($k.n | tostring)' --argjson k "$k" -n > /dev/null || continue
+      a=false; ! jq -e --argjson e "$ed" '$e | has($k.n | tostring)' --argjson k "$k" -n > /dev/null || a=true
+      [ "$nocard" != true ] || [ "$a" = true ] || continue
+      if [ "$act" = pattern-scan ] && [ "$a" = true ]; then
+        why=$(psprivate "$(jq -r .title <<<"$k")" "$(jq -r .body <<<"$k")")
+        [ -z "$why" ] || u+="${u:+; }the edit of card $(jq -r .n <<<"$k") of the $what $id $why"
+      fi
       why=$(issueform "$(jq -r .body <<<"$k")") && continue
       # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading (one a card).
-      [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="${u:+; }the text of card $(jq -r .n <<<"$k") of the suite plan $id: ${why#Not run: }" u=${u%.}
+      [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="${u:+; }the text of card $(jq -r .n <<<"$k") of the $what $id: ${why#Not run: }" u=${u%.}
     done
     # All reasons and "nothing filed" on one line: the Board shows only the last line of a refusal (dashboard_server_handler.py).
-    [ -z "$out" ] || out="the text of card $out of the suite plan $id has no ## Done when section with an item, which $([ "$nocard" = true ] && echo 'a card' || echo 'an issue') needs"
+    [ -z "$out" ] || out="the text of card $out of the $what $id has no ## Done when section with an item, which $([ "$nocard" = true ] && echo 'a card' || echo 'an issue') needs"
     [ -z "$out$u" ] || { echo "conveyor: $out${out:+${u:+; }}$u; nothing filed" >&2; exec {lock}>&-; return 2; }
   fi
   jq -r '.before[]' <<<"$plan"
   taheld "$c"
   for k in "${todo[@]}"; do
     n=$(jq -r .n <<<"$k") w=$(jq -r .wave <<<"$k")
+    # A dismissal made while the cards before this one were filed stands too: the store is read again for each card.
+    [ "$act" != pattern-scan ] || { out=$(psgone) && jq -e --argjson g "$out" '.pattern | IN($g[]) | not' <<<"$k" > /dev/null; } \
+      || { echo "conveyor: card $n of the $what $id is for the pattern $(jq -r .pattern <<<"$k"), which the owner dismissed, or $TESTACTS/$PSSTORE does not read: it and the cards after it were not filed" >&2; r=1; break; }
     # The `Depends on:` lines go before its `## Done when` section, as a split's slices have them (splitfile(), lib/slices.sh), else at its end.
     body=$(jq -r --argjson f "$(jq -c '.filed // {}' "$f")" '(.depends | map("Depends on: " + $f[tostring]) | join("\n")) as $d | (.body | split("\n")) as $l
       | (first($l | to_entries[] | select(.value | test("^\\s*##\\s+Done when\\s*$"; "i")) | .key) // null) as $i
       | if $d == "" then .body elif $i == null then .body + "\n\n" + $d else $l[:$i] + [$d, ""] + $l[$i:] | join("\n") end' <<<"$k") \
-      || { echo "conveyor: card $n of the suite plan $id: the record could not be read again; it and the cards after it were not filed" >&2; r=1; break; }
+      || { echo "conveyor: card $n of the $what $id: the record could not be read again; it and the cards after it were not filed" >&2; r=1; break; }
     if [ "$nocard" = true ]; then
-      ref=$(tcadd "" "$(jq -r .title <<<"$k")" "$body" "${fm:+held}" "Suite plan") || { echo "conveyor: card $n of the suite plan $id could not be queued; it and the cards after it were not" >&2; r=1; break; }
+      ref=$(tcadd "" "$(jq -r .title <<<"$k")" "$body" "${fm:+held}" "${what^}") || { echo "conveyor: card $n of the $what $id could not be queued; it and the cards after it were not" >&2; r=1; break; }
       echo "Card $n, wave $w: card $ref queued with no GitHub issue"
       [ -z "$fm" ] || echo "conveyor: card $ref is held, as it was asked for a Foreman session: release it (conveyor.sh control release $ref) once the owner says yes" >&2
     else
       a=$(filearea "" "$body") || a=''
       out=$(gh_write issue create --title "$(jq -r '.title[:200]' <<<"$k")" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} ${why:+--label "$BUILT"} --body "$body" 2>&1); rc=$?
       u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); ref=${u##*/}
-      [ -n "$ref" ] || { ghunfiled "card $n of the suite plan $id" "$rc" "$out"; echo "conveyor: it and the cards after it were not filed" >&2; r=1; break; }
+      [ -n "$ref" ] || { ghunfiled "card $n of the $what $id" "$rc" "$out"; echo "conveyor: it and the cards after it were not filed" >&2; r=1; break; }
       echo "Card $n, wave $w: $u"
       [ -z "$why" ] || tahold "$ref" "$why"
       ref=#$ref
     fi
     rec=$(jq -c --arg n "$n" --arg v "$ref" '.filed[$n] = $v' "$f") && taput "$f" "$rec" \
-      || { echo "conveyor: card $n of the suite plan $id is filed as $ref, but the record could not keep it: the cards after it were not filed, and a run again files it twice" >&2; r=1; break; }
+      || { echo "conveyor: card $n of the $what $id is filed as $ref, but the record could not keep it: the cards after it were not filed, and a run again files it twice" >&2; r=1; break; }
+    [ "$act" != pattern-scan ] || psmark "$id" "$(jq -r .pattern <<<"$k")" filed "$ref" \
+      || { echo "conveyor: card $n of the $what $id is filed as $ref, but its pattern could not be set filed in $TESTACTS/$PSSTORE: the cards after it were not filed" >&2; r=1; break; }
   done
   exec {lock}>&-
   return "$r"

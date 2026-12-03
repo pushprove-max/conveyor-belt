@@ -64,7 +64,7 @@
 # the processes that carry its mark, `release-run stop` ends), red (a failed release-prep's suite a release may go over: {sha, files, cases}, else null)
 # and anyway (a release made over it: red with by, else null) and allowed (a release that passed over hits in named
 # commits: {by, commits}, else null), minver (the mod's check on its oldest Claude Code, relminver(): {version, state,
-# why}, else null) and by (what started the run when the owner did not: "fixes landed", else null), notes (a waiting run's notes card: {card, then, mode, machine}, an older engine's)}; a
+# why}, else null), patternWarnings (release-prep's diff scan since the newest tag, relscan(), lib/relscan.sh; a release's record has none) and by (what started the run when the owner did not: "fixes landed", else null), notes (a waiting run's notes card: {card, then, mode, machine}, an older engine's)}; a
 # failed release-prep's record also gets fixes (its fix cards, each {issue, state}: open, landed or closed) and
 # restarted (when release-prep started again on them), relfixes() (lib/fulltest.sh). A release after a passed release-prep of the same
 # version keeps that run's suite (sha, done, failed, cases, alone, moved, reused, since); one after a failed release-prep of
@@ -93,7 +93,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -563,7 +563,7 @@ releaseprep() { # <version>
   sha=$(relhead) || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
   [ "$sha" = "$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}")" ] \
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
-  last=$(lasttag)
+  last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --argjson w "$out" '.patternWarnings = $w' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   d=$(relnotesfile "$v") # the notes release writes into its commit: kept when saved; none drafted for a head that holds them (committed by hand), which must keep to the style
   local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'

@@ -29,7 +29,8 @@ board_cc_pid_() {
 # this is never the calling project's state folder. Named from the job's script and the overrides the job keeps, never
 # this session's: the job's CONVEYOR_DASHBOARD_DIR, else dashboard/ in the state folder of the job's CONVEYOR_MAIN, else
 # of the git common dir of the job's scripts folder. Prints nothing when it cannot be named. A copy of FEED_DIR in
-# hooks/units.tsx, which reads time.json from the same folder: keep the two in step.
+# hooks/units.tsx, which reads time.json from the same folder: keep the two in step. The Foreman's Conveyor watcher
+# reads the Board's idle.json from it too (conveyor/foreman/pollwait.sh).
 board_dir_() (
   local j s h m d k v keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
   unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME

@@ -238,7 +238,7 @@
   "conveyor/conveyor.test.sh": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  "conveyor/jq/check.jq": [
+  "conveyor/pylib/schema.py": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     "conveyor/tests/metrics.test.sh",
     "conveyor/tests/snapexec.test.sh",
@@ -305,6 +305,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -317,6 +318,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -330,6 +332,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -342,6 +345,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -355,6 +359,7 @@
     "conveyor/tests/metrics.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh",
@@ -369,6 +374,7 @@
     "conveyor/tests/metrics.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh",
@@ -479,6 +485,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh"
   ],
@@ -707,7 +714,8 @@
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
   ],
   ".claude/scripts/dashboard_service.sh": [
-    ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
+    ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
+    "conveyor/foreman/watch-conveyor-idle.test.sh"
   ],
   ".conveyor/size-exempt.txt": [
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
@@ -875,7 +883,11 @@
   ],
   "conveyor/foreman/watch-conveyor.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/foreman/watch-conveyor-prices.test.sh"
+    "conveyor/foreman/watch-conveyor-prices.test.sh",
+    "conveyor/foreman/watch-conveyor-idle.test.sh"
+  ],
+  "conveyor/foreman/pollwait.sh": [
+    "conveyor/foreman/watch-conveyor-idle.test.sh"
   ],
   "conveyor/foreman/watch-recordsnewer.test.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh"
@@ -958,7 +970,8 @@
     "conveyor/tests/budgetrun.test.sh"
   ],
   ".claude/hooks/lib/board-open.sh": [
-    ".claude/hooks/__tests__/board-open.test.sh"
+    ".claude/hooks/__tests__/board-open.test.sh",
+    "conveyor/foreman/watch-conveyor-idle.test.sh"
   ],
   ".claude/hooks/lib/edit-payload.sh": [
     ".claude/hooks/__tests__/dependency-addition-guard.test.sh",

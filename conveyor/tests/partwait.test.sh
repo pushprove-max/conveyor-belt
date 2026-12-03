@@ -201,7 +201,7 @@ t_pwrestorelabels() {
 }
 # Bug it catches: split line labels of a shape no split writes (a part's labels a string) were put on the entry as they
 # were. It is refused with a line that names the split line, and no entry is added. The line is in the ended list,
-# which the record check (jq/check.jq) does not set a line aside from.
+# which the record check (pylib/schema.py) does not set a line aside from.
 t_pwrestorebadlabels() {
   PWENDED=1 PWLABELS="{\"$PWA\":\"area:engine\"}" pwgone "$PWSLICES"
   [ "$RC" = 1 ] && grep -qF 'the split line that names it is not of the shape' "$T/$CASE/run.out" && grep -qF 'c20261031T000000-main-7' "$T/$CASE/run.out" \
@@ -431,7 +431,7 @@ t_pwdonerefused() {
     || fail "shut $c --done with the record of cards cut short did not exit 1 with the records unchanged: exit $rc: $out"
 }
 
-# Bug it catches: the record check (jq/check.jq) set aside the landed line --done writes, so the part did not count as
+# Bug it catches: the record check (pylib/schema.py) set aside the landed line --done writes, so the part did not count as
 # landed, or let a landed line skip its commit with done any other way. It takes a landed line with done "main", sha ""
 # and no product (1) and one with a commit and no done (6); it refuses done "main" with a commit (2), done of another
 # value (3), done on a closed line (4) and a landed line with no commit and no done (5).
@@ -439,7 +439,7 @@ t_pwdonecheck() {
   local b got
   b='{"card":"c20261101T000000-main-0","issue":0,"time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","reason":"","repo":"main"}'
   got=$(jq -c '., (.sha = "a" | .product = true), (.done = "branch"), (.step = "closed"), del(.done), (del(.done) | .sha = "a" | .product = false)' \
-    <<<"$(jq -c '. + {step: "landed", sha: "", done: "main"}' <<<"$b")" | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1 | tr '\n' ' ')
+    <<<"$(jq -c '. + {step: "landed", sha: "", done: "main"}' <<<"$b")" | checkrecs | cut -f1 | tr '\n' ' ')
   [ "$got" = '2 3 4 5 ' ] || fail "the record check refused the lines numbered '$got' of the landed lines with and without done, not '2 3 4 5 '"
 }
 

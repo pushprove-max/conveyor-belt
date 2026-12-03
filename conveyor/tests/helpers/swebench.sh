@@ -27,7 +27,7 @@ wait_poll [ ! -e "$SWE_FX/hold" ]
 # The real loop starts no card unless its queue takes the task's issue: the dry pick on the sandbox's pack, control
 # record and issue, by the engine under test (a fake that skipped it missed an arm's policy keeping the issue off).
 # The open issues are read as the real loop reads them (openissues(), with who opened each), from the sandbox's gh.
-q=$(mktemp) && (set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/prompts.sh" && . "$SWE_SRC/lib/issues.sh" && GITHUB='' openissues "$FIELDS") > "$q" \
+q=$(mktemp) && (set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/portable.sh" && . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/prompts.sh" && . "$SWE_SRC/lib/issues.sh" && GITHUB='' openissues "$FIELDS") > "$q" \
   && p=$(bash "$SWE_SRC/conveyor.sh" pick --dry --issues "$q" --state "$CONVEYOR_MAIN/conveyor/state" 2>> "$SWE_FX/pick.err"); rm -f "$q"; [ -n "${p:-}" ] || exit 0
 mkdir -p "$CONVEYOR_MAIN/conveyor/state"
 rec() { jq -nc --arg s "$1" --arg r "$2" --arg w "${3:-}" --argjson j "${4:-null}" --arg t "${5:-}" --argjson k "${6:-null}" '{card: "c1", issue: 1, step: $s, result: $r, reason: $w, time: "2026-11-01T00:00:00Z", tokens: {claude: 100, codex: 10}}
@@ -46,14 +46,14 @@ if [ -e "$SWE_FX/ewait" ]; then
   i=0; while [ $i -lt 300 ]; do : > "$CONVEYOR_CARDS/c1.idle"; sleep 0.1; i=$((i + 1)); done; rm -f "$CONVEYOR_CARDS/c1.idle"; exit 0 # sleep: the idle loop the trial must end, as the real loop's sleep 30
 fi
 # The project name this checkout's loop takes, as the real engine names it (and its machine slot file after it).
-(set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/paths.sh" && echo "$RTAG" > "$SWE_FX/rtag")
+(set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/portable.sh" && . "$SWE_SRC/lib/paths.sh" && echo "$RTAG" > "$SWE_FX/rtag")
 J='{"model":"m","sec":3,"tokens":{"claude":5,"codex":0},"accepted":[],"declined":[]}' # a judge session that ran on the review
 if [ "$V" = B ] && [[ $t == *a-1 ]]; then rec review NO-GO '[P1] x.py:1 the fix is wrong' "$J" '' '{"P0":0,"P1":2,"P2":1,"P3":0}'; rec fix ok; rec review NO-GO '[P1] x.py:1 still wrong' "$J" $'[P1] x.py:1 still wrong\n[P2] y.py:2 past the cut reason' '{"P0":0,"P1":1,"P2":1,"P3":0}'; rec blocked blocked 'review: the last review said NO-GO'; exit 0; fi
-cp "$CONVEYOR_MAIN/conveyor/state/control.json" "$SWE_FX/control.seen"; cp "$CONVEYOR_MAIN/.conveyor/project.json" "$SWE_FX/pack.seen"; (set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/prompts.sh" && cardrules "$(gh issue view 1)") > "$SWE_FX/rules.seen" 2>&1
+cp "$CONVEYOR_MAIN/conveyor/state/control.json" "$SWE_FX/control.seen"; cp "$CONVEYOR_MAIN/.conveyor/project.json" "$SWE_FX/pack.seen"; (set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/portable.sh" && . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/prompts.sh" && cardrules "$(gh issue view 1)") > "$SWE_FX/rules.seen" 2>&1
 gh issue view 1 > "$SWE_FX/issue.seen" 2>&1 # the task's issue, as the card's gh gives it (its priority label)
 cat "$HOME/.codex/auth.json" > "$SWE_FX/codex.seen" 2>/dev/null || :
 # The Codex sandbox the engine under test gives a review in this container (codexsb()).
-(set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/control.sh" && codexsb read-only && echo "${CODEX_SB[*]}") > "$SWE_FX/sandbox.seen" 2>&1
+(set -- run; HERE=$SWE_SRC; . "$SWE_SRC/lib/portable.sh" && . "$SWE_SRC/lib/paths.sh" && . "$SWE_SRC/lib/control.sh" && codexsb read-only && echo "${CODEX_SB[*]}") > "$SWE_FX/sandbox.seen" 2>&1
 # The Python files a card's test run writes beside the fix: the arm's exclude list keeps them out of the change.
 mkdir -p "$CONVEYOR_MAIN/__pycache__" && echo PYC > "$CONVEYOR_MAIN/__pycache__/x.cpython-311.pyc" && echo PYC > "$CONVEYOR_MAIN/y.pyc"
 rec review GO '' null 'no findings'; rec test pass '' null 'test output'; echo fixed > "$CONVEYOR_MAIN/x.py"; git -C "$CONVEYOR_MAIN" add -A; git -C "$CONVEYOR_MAIN" commit -qm fix; rec landed ok; gh issue close 1
@@ -144,7 +144,7 @@ swe() {
   export SWE_FX=$T/$CASE/fx XDG_DATA_HOME=$T/$CASE/data; cp -a "$FIXTURE.swe/." "$SWE_FX/" || fail "the fixture was not copied"
   export CONVEYOR_BENCH_PYTHON=$SWE_FX/py CONVEYOR_BENCH_SOURCE=file://$SWE_FX/eng.git B=$ST/bench/swe SWE_SRC=$SRC
   trap 'chmod -R u+w "$T/$CASE"' EXIT
-  EA=$(git -C "$SWE_FX/eng.git" rev-parse 'v1.0.0^{commit}'); EB=$(git -C "$SWE_FX/eng.git" rev-parse main); TL=$B/tasks.$(jq -r .revision "$SRC/bench/swe.json").$(jq -j .seed "$SRC/bench/swe.json" | sha256sum | cut -c1-12).jsonl
+  EA=$(git -C "$SWE_FX/eng.git" rev-parse 'v1.0.0^{commit}'); EB=$(git -C "$SWE_FX/eng.git" rev-parse main); TL=$B/tasks.$(jq -r .revision "$SRC/bench/swe.json").$(jq -j .seed "$SRC/bench/swe.json" | p_sha256 | cut -c1-12).jsonl
   # Docker is the stand-in, the arms the fixture's, and the logins made-up files: the builder's account (`control
   # account`) holds a Claude login, CODEX_HOME a Codex one.
   export PATH=$SWE_FX/bin:$PATH CONVEYOR_BENCH_ARMS=$SWE_FX/arms CODEX_HOME=$T/$CASE/codex
@@ -167,7 +167,7 @@ swe() {
   done
 }
 # The tasks in the pinned order: sha256 of "<seed>:<id>", as swe.json's seed (or the seed given) gives it.
-sweorder() { local s=${1:-} t; [ -n "$s" ] || s=$(jq -r .seed "$SRC/bench/swe.json"); for t in proj__a-1 proj__b-2; do printf '%s %s\n' "$(printf '%s:%s' "$s" "$t" | sha256sum | cut -c1-64)" "$t"; done | sort | cut -d ' ' -f 2; }
+sweorder() { local s=${1:-} t; [ -n "$s" ] || s=$(jq -r .seed "$SRC/bench/swe.json"); for t in proj__a-1 proj__b-2; do printf '%s %s\n' "$(printf '%s:%s' "$s" "$t" | p_sha256 | cut -c1-64)" "$t"; done | sort | cut -d ' ' -f 2; }
 
 # A release of the fixture engine: a new commit on main, tagged <tag> (an annotated tag, which ls-remote lists twice).
 swerelease() { # <tag>

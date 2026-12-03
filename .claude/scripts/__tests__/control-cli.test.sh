@@ -93,21 +93,30 @@ for name in dict.fromkeys(names):
     if name in MACHINE:
         want = ds.machine_script(MACHINE[name], main, target)
         check('machine_%s_is_the_machine_route' % name, want.endswith(' machine ' + MACHINE[name]) and want.startswith('CONVEYOR_MAIN=' + T + '/main '), want)
-        rc, out, err = run([name, 'alpha'])
+        argv, action = [name, 'alpha'], 'machine'
+        rc, out, err = run(argv)
     else:
         check('has_a_body_%s' % name, name in SENT, 'actions.json names %s, which this test sends no body for' % name)
         given, action, args = SENT[name]
         check('server_takes_%s' % name, ds.control_ok({'action': action, 'args': args, 'repo': 'beta'}), (action, args))
         want = ds.control_script(action, args, main, today, '/srv/beta', ds.LOCAL)
-        rc, out, err = run([name, 'beta'] + given)
+        argv = [name, 'beta'] + given
+        rc, out, err = run(argv)
     check('prints_%s' % name, (rc, out) == (0, want + '\n'), 'control_cli.py %s: exit %s, printed %r, said %r; the server runs %r' % (name, rc, out, err, want))
+    # Bug caught: units-fetch.sh act waited 200 s for every action, where the server waits control_timeout() of the
+    # action it posts as (100 s for pause): --timeout prints that wait first, then the same command.
+    rc, out, err = run(['--timeout'] + argv)
+    check('timeout_%s' % name, (rc, out) == (0, '%d\n%s\n' % (ds.control_timeout(action), want)),
+          'control_cli.py --timeout %s: exit %s, printed %r, said %r; the server waits %s s' % (' '.join(argv), rc, out, err, ds.control_timeout(action)))
 
 # Refused as the server refuses it, or as no action of the list: exit 2, nothing printed, the reason said.
 for case, argv in (('server_refuses_retry_of_no_issue', ['retry', 'alpha', 'x']), ('server_refuses_pause_with_args', ['pause', 'alpha', '1']),
                    ('fix_needs_its_arguments', ['fix', 'alpha', '12']), ('machine_takes_no_args', ['machine-pause', 'alpha', 'x']),
                    ('not_in_the_list', ['cap', 'alpha', '5']), ('no_such_record', ['pause', 'gamma']), ('no_repo', ['pause']),
                    # Bug: release-skip sent `release-run skip` with no version, or a suite mode a release with no suite cannot take.
-                   ('release_skip_needs_a_version', ['release-skip', 'alpha']), ('release_skip_takes_no_mode', ['release-skip', 'alpha', '1.2.0', '--serial'])):
+                   ('release_skip_needs_a_version', ['release-skip', 'alpha']), ('release_skip_takes_no_mode', ['release-skip', 'alpha', '1.2.0', '--serial']),
+                   # Bug: --timeout printed a wait for a refused action, which units-fetch.sh would then run.
+                   ('timeout_of_a_refused_action', ['--timeout', 'retry', 'alpha', 'x']), ('timeout_with_no_repo', ['--timeout', 'pause']), ('timeout_alone', ['--timeout'])):
     if argv[0] in SENT and case.startswith('server_'):
         check('control_ok_refuses_' + case, not ds.control_ok({'action': argv[0], 'args': argv[2:], 'repo': argv[1]}), argv)
     rc, out, err = run(argv)

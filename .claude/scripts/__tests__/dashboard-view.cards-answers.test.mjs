@@ -2,7 +2,7 @@
 // The dashboard page's cards: the answers the owner gives from Needs you, the page's writes to the host and how a
 // refusal or an unreadable reply is shown. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, deliver, next, later, settle, key, P, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, panel, deliver, next, later, settle, key, P, full, cases, cssRule, cssAt } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -11,7 +11,7 @@ test('an open decision is answered from the page, and what the owner typed survi
   const w = boot();
   deliver(w, full());
   const row = () => panel(w, 'needs').querySelector('li[data-key="decision:bookshop:q-ship@2026-11-09T10:00:00Z"]');
-  assert.deepEqual(Array.from(row().querySelectorAll('.answer button')).map((b) => b.textContent), ['Yes (default)', 'No', 'Answer']);
+  assert.deepEqual(Array.from(row().querySelectorAll('.answer button')).map((b) => b.textContent), ['YesDefault', 'No', 'Answer']);
   const field = row().querySelector('input');
   assert.equal(field.getAttribute('aria-label'), 'Answer to q-ship');
   row().querySelector('.btn-primary').click();
@@ -111,6 +111,76 @@ test("Needs you: each open decision names its project, and a ledger that was not
   assert.equal(warn.dataset.tip, 'Details: no ledger for widgetshop at /nowhere/decisions.jsonl');
   assert.deepEqual(Array.from(group().querySelectorAll('li.row')).map((li) => li.dataset.key), ['decision:bookshop:q-ship@2026-11-09T10:00:00Z'], 'and the decision that was read is still listed beside it');
   assert.doesNotMatch(panel(w, 'needs').textContent, /Nothing needs you/, 'a ledger not read is never "nothing"');
+});
+
+// Bug it catches: two options of a decision that differ only in their spaces ("Use a b", "Use a  b") drew two buttons
+// that read the same, as .btn's white-space: normal collapses the spaces, so the owner could not tell which answer each
+// sends. jsdom lays nothing out, so the stylesheet rule stands for what the owner sees.
+test('Needs you: options that differ only in their spaces are drawn with their spaces kept', () => {
+  const w = boot();
+  const d = full();
+  d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-space', askedAt: '2026-11-09T10:00:00Z', question: 'Which spacing?', options: ['Use a b', 'Use a  b'], proposedDefault: null, source: 'main' }];
+  deliver(w, d);
+  const opts = Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-space@2026-11-09T10:00:00Z"] .answer .btn-option'));
+  assert.deepEqual(opts.map((b) => b.textContent), ['Use a b', 'Use a  b'], 'each option is a button of its own, its text whole');
+  assert.equal(cssRule('.btn-option')['white-space'], 'pre-wrap', 'an option button draws its spaces as they are');
+});
+
+// Bugs it catches: the proposed default "Use a b" drew as the text "Use a b (default)", the same as an option of that
+// text, so two buttons that send different answers read the same; and an option drew its backticks as plain text, not
+// as a code span through the Board's shared text part.
+test('Needs you: the proposed default is marked by a chip, not by text an option can have, and an option draws code spans', async () => {
+  const w = boot();
+  const d = full();
+  d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-mark', askedAt: '2026-11-09T10:00:00Z', question: 'Which?', options: ['Use a b', 'Use a b (default)', 'Use `CSV`'], proposedDefault: 'Use a b', source: 'main' }];
+  deliver(w, d);
+  const opts = () => Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-mark@2026-11-09T10:00:00Z"] .answer .btn-option'));
+  const said = (b) => { const c = b.cloneNode(true); c.querySelectorAll('.chip').forEach((x) => x.remove()); return c.textContent; };
+  assert.deepEqual(opts().map(said), ['Use a b', 'Use a b (default)', 'Use CSV'], 'each option shows its own text, no mark added to it');
+  assert.deepEqual(opts().map((b) => (b.querySelector('.chip') ? b.querySelector('.chip').textContent : null)), ['Default', null, null], 'only the proposed default has the chip');
+  assert.deepEqual(opts().map((b) => b.getAttribute('aria-label')), ['Option 1: Use a b, the proposed default', 'Option 2: Use a b (default)', 'Option 3: Use `CSV`']);
+  assert.equal(opts()[2].querySelector('code').textContent, 'CSV', 'text in backticks is a code span');
+  opts()[1].click();
+  await settle();
+  assert.equal(w.posts[0].body.answer, 'Use a b (default)', 'the second button sends its own answer');
+});
+
+// Bug it catches: the shared renderer dropped the padding inside a code span and a button does not show a space at the
+// end of its text, so "Use `CSV`" and "Use ` CSV ` " drew two buttons that read the same and sent different answers;
+// and the label added to tell them apart showed the answer with its backticks, not as a code span.
+test('Needs you: options that differ only in spaces look apart, with code spans and no backticks', async () => {
+  const w = boot();
+  const d = full(), opts = ['Use `CSV`', 'Use ` CSV ` ', 'Use CSV', 'Use CSV '];
+  d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-pad', askedAt: '2026-11-09T10:00:00Z', question: 'Which?', options: opts, proposedDefault: null, source: 'main' }];
+  deliver(w, d);
+  const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
+  const btns = Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-pad@2026-11-09T10:00:00Z"] .answer .btn-option'));
+  assert.equal(btns.length, 4, 'a button an option');
+  assert.deepEqual(btns.map((b) => b.textContent), ['Use CSV', 'Use  CSV ␣', 'Use CSV', 'Use CSV␣'], `options ${JSON.stringify(opts)}: each space shows, one at the end as ␣`);
+  assert.deepEqual(btns.map((b) => Array.from(b.querySelectorAll('code'), (c) => c.textContent)), [['CSV'], [' CSV '], [], []],
+    `options ${JSON.stringify(opts)}: text in backticks is one code span with its padding, never the backticks`);
+  assert.equal(w.getComputedStyle(btns[1].querySelector('code')).whiteSpace, 'pre-wrap', 'the padding of a code span in a button is not collapsed');
+  btns[1].click();
+  await settle();
+  assert.equal(w.posts[0].body.answer, 'Use ` CSV ` ', 'the second button sends its own answer, as written');
+});
+
+// Bug it catches: the renderer draws each sentence of an option in a span of its own, and the button (a flex row) set
+// those spans side by side, so on a phone two long file names could not wrap between them and ran past the button.
+// jsdom lays nothing out: the case reads the computed styles at 320px.
+test('Needs you: an option of two sentences is one run of text in its button at 320px', () => {
+  const w = boot({ width: 320 });
+  const d = full(), o = 'Use customer_subscription_export_2026.csv. Keep customer_subscription_export_2025.csv.';
+  d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-two', askedAt: '2026-11-09T10:00:00Z', question: 'Which file?', options: [o], proposedDefault: o, source: 'main' }];
+  deliver(w, d);
+  const st = w.document.createElement('style'); st.textContent = cssAt(320); w.document.head.append(st);
+  const b = panel(w, 'needs').querySelector('li[data-key="decision:bookshop:q-two@2026-11-09T10:00:00Z"] .answer .btn-option');
+  const items = Array.from(b.children);
+  assert.deepEqual(items.map((x) => x.className), ['option-said', 'chip chip-info'], 'the button lays out the text as one item, then the Default chip');
+  const lines = Array.from(items[0].querySelectorAll('.why-line'));
+  assert.equal(lines.length, 2, 'the two sentences are drawn');
+  lines.forEach((l) => assert.equal(w.getComputedStyle(l).display, 'inline', `"${l.textContent}" runs on, so the text wraps between the names`));
+  assert.equal(items[0].textContent, o, 'the text whole, its space between the sentences kept');
 });
 
 // An answer goes to its own project's ledger: the page names the record, and two projects' decisions with the same id

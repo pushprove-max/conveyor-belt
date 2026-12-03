@@ -118,7 +118,7 @@ swe_settings() { # [<settings json>]
 }
 swe_set() { jq -r "$1" <<<"$SWE_SET"; } # <jq filter>: of the settings in force (swe_settings)
 # The ordered task list's file of a revision and seed.
-swe_list() { printf '%s/tasks.%s.%s.jsonl\n' "$SWE_DIR" "$1" "$(printf '%s' "$2" | sha256sum | cut -c1-12)"; } # <revision> <seed>
+swe_list() { printf '%s/tasks.%s.%s.jsonl\n' "$SWE_DIR" "$1" "$(printf '%s' "$2" | p_sha256 | cut -c1-12)"; } # <revision> <seed>
 # The task list of the settings' revision and seed, made once each: the harness's list, put in the seed's order. The
 # dataset's rows that an earlier harness kept beside it (raw.<revision>.jsonl, with the reference fixes and hidden
 # tests) are removed first. A list whose tasks have no cmd (the test command run in the task's container) or no env

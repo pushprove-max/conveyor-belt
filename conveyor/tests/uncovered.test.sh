@@ -12,7 +12,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # The card's test line after its test step: tests() runs the card's test command, which writes the run's coverage
 # reports, then testrec()'s fields of the run on a test line, which the record
-# check (jq/check.jq) must take. Printed: the test step's coverage as the snapshot draws the card's steps
+# check (pylib/schema.py) must take. Printed: the test step's coverage as the snapshot draws the card's steps
 # (jq/track.jq), for the Board.
 uc_line() { # <worktree>
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \

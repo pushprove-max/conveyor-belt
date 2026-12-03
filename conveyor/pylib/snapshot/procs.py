@@ -105,11 +105,13 @@ def dfk(path):
     return s.f_bavail * s.f_frsize // 1024
 
 
-def snaphook(point):
-    """The build's pause point, for the test cases (snaphook(), lib/views.sh): with CONVEYOR_SNAP_HOOK set, the program
-    it names is run with point as its one argument, and waited for; its output is not the snapshot's, and its exit is
-    not read. With it not set, nothing runs."""
-    h = os.environ.get("CONVEYOR_SNAP_HOOK")
+def snaphook(f, point):
+    """The build's pause point, for the test cases (snaphook(), lib/views.sh): with the fact snaphook (the caller's
+    CONVEYOR_SNAP_HOOK, facts.py) not empty, the program it names is run with point as its one argument, and waited
+    for; its output is not the snapshot's, and its exit is not read. With it empty or not given, nothing runs. Read from
+    the facts, never from this process's environment: the daemon's build (stdb_rpc -m snapshot) has not the caller's.
+    The points: copied, rows, health and cardruns."""
+    h = f.o.get("snaphook")
     if h:
         with contextlib.suppress(OSError):
             subprocess.run([h, point], stdout=subprocess.DEVNULL, check=False)

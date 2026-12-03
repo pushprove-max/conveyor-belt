@@ -35,7 +35,7 @@ buildstream() { # <ctx>
 }
 # What the fix's claude call (line <n> of $STUB/sessions, 2 by default) was given: resumed, or fresh.
 warmcall() { sed -n "${1:-2}p" "$STUB/sessions"; }
-# Fails when the fix step line that checked() wrote to the card records (WARMREC=1 warmfix, above) lacks the fix's resumedFix or resumeLost ($T/$CASE/fix), or the record check (jq/check.jq) refuses
+# Fails when the fix step line that checked() wrote to the card records (WARMREC=1 warmfix, above) lacks the fix's resumedFix or resumeLost ($T/$CASE/fix), or the record check (pylib/schema.py) refuses
 # it: a writer that dropped them, or a check that did not know them and set each such line aside, loses them.
 warmrecok() {
   local want got

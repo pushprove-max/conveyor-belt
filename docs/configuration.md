@@ -290,7 +290,9 @@ before each line of output that starts with `-- ok `, `-- FAIL ` or `-- timeout 
 output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
-first file that fails stops every worker. A run of failed files alone, and the check of a bug card, use
+first file that fails stops every worker. With that rule, each worker gets a path in `CONVEYOR_TEST_RED`. When a
+worker makes that file as soon as a test of its file fails, the other workers stop then, and its own file runs to its
+end. A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
 
 For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.
@@ -1309,8 +1311,9 @@ diff. For Python, the suite runs once, and the update reads the coverage of only
 is for each package, so the update runs again all the test files of each package that holds one of these files, or
 that holds a test file that the diff deletes. A test file that
 runs again gets its new rows. All other rows stay as they are. A file that the diff deletes or renames from leaves
-the map. The update sets `commit` to the head of main when the update started, and `made` to now. A change that
-lands on main while the update runs goes into the next update. The update keeps `built` and `seconds`, and it adds
+the map. The update sets `commit` to the head of main when the update started, and `made` to now. When a change
+lands on main while the test files run, the update fails and keeps the map as it was: the test files could have read
+the change. The next update runs them again. The update keeps `built` and `seconds`, and it adds
 `updated`: `at` (when), `seconds` (how long the update took) and `ran` (how many test files ran again). A Node test
 file that imports `claude-code/testing` does not run, so `ran` does not count it. When no test
 file must run again, the update writes the map at once with `ran` 0, and takes no test slot. Otherwise the update
@@ -1458,7 +1461,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
-  list that has parked `harm` entries and no open harm batch card. The card holds up to 10 of those entries and goes
+  list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
+  place of a follow-up. The card holds up to 10 of those entries and goes
   to the queue, so you do not have to release it. The loop files it at a turn that has a free slot. When it is off,
   only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
@@ -1467,7 +1471,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   with no level counts as P1. It is `queue` at first, and a control record with no `rules.p2followups` reads as
   `queue`. With `queue`, each follow-up goes to the queue. With `hold`, Conveyor files each follow-up held, so it
   waits for your release. With `batch`, Conveyor files no follow-up: each finding goes on the self-heals list as a
-  `harm` entry of the parent issue's area, for a harm batch card. A review that has a P0 or P1 finding files its
+  `harm` entry of the parent issue's area, for a harm batch card. A finding with the mark `[cleanup]` goes on the list
+  as a `cleanup` entry, and a harm batch card takes it too. A review that has a P0 or P1 finding files its
   follow-ups as `queue` does, whatever the rule.
   `conveyor.sh control rules p2followups=queue|hold|batch` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)).
@@ -1648,7 +1653,8 @@ as the text you released, and does not hold the issue again. A card that is on t
 stopped, but its builder gets the text that you released, not the changed text. The builder also gets the title that
 you released, not a changed title. A changed title does not hold the issue again. If Conveyor kept no title when you
 released the issue, the card cannot read the issue: release it again. If you hold the issue after Conveyor takes it
-and before its card reads it, the card stops, and its reason tells you to release the issue again. The card also gets each
+and before its card reads it, the card stops, and its reason tells you to release the issue again. If you hold an
+issue that Conveyor split, its parts cannot read it until you release it again, also after it is closed. The card also gets each
 `Visible change approved:` line that you, or the Board, added after the release, and each such line counts as your
 yes. A line that someone else added does not count. No line counts when GitHub does not give the whole edit history
 of the issue. At your release, and when the same-file check adds its `Depends on: #N` line, Conveyor reads the edit
@@ -1673,6 +1679,35 @@ issue as "changed by @<login> after your yes".
 The snapshot gives `by: {login, role, pastContributor}` for each open issue, each queued and held issue, and each card
 of an open issue. `role` is the group. A follow-up or a split part of an issue that is not yours has a line in its
 body with the login of the person who opened that issue. The snapshot shows that login as `from`.
+
+### The benefit hold
+
+An issue that says its gain was not measured waits for your yes. Conveyor holds an open issue when a line of
+its text starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`. The words can be
+in any case. A line in a code fence does not count. Conveyor reads only that line: a risk that the issue names does
+not release it. The Board shows the issue as skipped by the rule `no live benefit` ([Build](cards.md#build)).
+
+The owner is the repository's owner, the GitHub account that Conveyor uses (the account gh is signed in as) or a login
+in the pack's `owners` list. An approval line starts with `Benefit approved:` and a space, then your reason, and has at
+most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. An approval line in a code fence
+does not count, so you can show the form in a fence and the issue stays held. One of these releases the issue:
+
+- A comment by the owner with an approval line. Conveyor reads the newest 100 comments. A comment that someone edited
+  does not count, because each account that can write to the repository can edit any comment. To approve again, add
+  a new comment.
+- The label `benefit-approved`, when the owner added it last. When another person adds or removes the label after
+  that, the issue is held again. Conveyor reads the newest 100 label changes.
+- An approval line that the owner adds to the issue text. Conveyor reads the edit history of the text. The line counts
+  only when no version that another person saved has a line that starts with `Benefit` (in any case, also after marks
+  such as `>` or `**`), other than a `Benefit:` line. The edit that adds the approval line can add only approval lines
+  and empty lines (also in a code fence), and must keep each other line as it was, in or out of a code fence. So an edit that changes a code
+  fence to show an example line outside it does not release the issue. When the owner corrects a typo in another person's approval line, the issue stays held. To change
+  other text, do it in a different edit. A later edit by the owner keeps the approval while the line stays in the
+  text. When the owner takes the line out, the approval ends: a correction of another person's line does not bring
+  it back. When another person edits the text after the owner, the issue is held again. The text
+  does not release the issue when its edit history has more than 100 versions or a deleted version.
+
+A `Visible change approved:` line does not release the issue.
 
 ### Rules presets
 

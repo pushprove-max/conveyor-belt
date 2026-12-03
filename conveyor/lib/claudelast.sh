@@ -29,8 +29,12 @@ OCIDRE='^[0-9A-Za-z_-]+$'
 OCSESSID='first(inputs | fromjson? | objects | .sessionID | strings | select(test("'"$OCIDRE"'")))'
 # OCANSWERED: whether an OpenCode output holds an answer of the model: a text, a tool call or a finished step.
 OCANSWERED='any(inputs | fromjson? | objects; .type | IN("text", "tool_use", "step_finish"))'
+# CPDEFS: the jq tests of a line that shows a session compacting its context: cpclaude, a Claude output's
+# compact_boundary event; cpcodex, a Codex session file's compacted line. claudelast() and perf_streamread()
+# (lib/perf.sh, which adds Claude's trigger auto) both read them.
+CPDEFS='def cpclaude: .type == "system" and .subtype == "compact_boundary"; def cpcodex: .type == "compacted"; '
 # CPBOUND: whether a Claude output shows its session compacting its context.
-CPBOUND='any(inputs | fromjson? | objects; .type == "system" and .subtype == "compact_boundary")'
+CPBOUND=$CPDEFS'any(inputs | fromjson? | objects; cpclaude)'
 # CLCTX: the context of a Claude output's last answer (input, cache read and cache write tokens); nothing when none.
 CLCTX='[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
   | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add'
@@ -57,7 +61,7 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
     # so its session file stays for apitries()'s resume of a build; no fix resumes it (fixresume()).
     codex) id=$(cxthread "$1.out") && roll=$(cxroll "$id") && [ -n "$roll" ] \
       && ctx=$(grep '"token_count"' "$roll" | tail -n 1 | jq -r '.payload.info.last_token_usage.input_tokens | numbers' 2>/dev/null) \
-      && cp=$(jq -Rn 'any(inputs | fromjson? | objects; .type == "compacted")' "$roll" 2>/dev/null)
+      && cp=$(jq -Rn "$CPDEFS"'any(inputs | fromjson? | objects; cpcodex)' "$roll" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || ctx=null ;;
   esac
   [[ $cp =~ ^(true|false)$ ]] || cp=null
@@ -175,13 +179,14 @@ warmdue() { # <worktree>
 # lose no rule they refuse with. With the card's guards off, no tool that asks for a permission (Bash, Edit, Write, an
 # MCP tool) may run, as a headless session refuses each one, and a read the card denies stays denied. Told
 # WARMPROMPT, under WARMWAIT seconds. Its fields
-# (SESSIONREAD: model, sec, tokens, usage, stats), with ok, go as one line to <worktree>.warm, for warmstop() to record.
+# (SESSIONREAD: model, sec, tokens, usage, stats), with ok and pingedAt (when it ended: warmstop() records it once the
+# judge has run, and the Board draws the ping's bar to end there), go as one line to <worktree>.warm, for warmstop().
 # When it answered (a result that is no error, of that same session) and its last answer read the session's cache
 # (cache_read_input_tokens over 0), the record's end is now and its ctx that answer's context (CLCTX), so a fix after
 # the review resumes it (fixresume()). Fails, with ok false and its reason and the record unchanged, when it did not:
 # an answer that read no cache found the cache cold, so keepwarm() sends no more pings.
 warmping() { # <worktree>
-  local id m a b f ok=false ctx o=$1.warm.out d mc pn rd why
+  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why
   id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) \
     && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) && mc=$(jq -re '.mcp | if . == null then "" else objects | tojson end' "$1.claudelast" 2>/dev/null) \
     && pn=$(jq -re '.proxyNow | booleans | if . then "1" else "" end' "$1.claudelast" 2>/dev/null) || return 1
@@ -190,6 +195,7 @@ warmping() { # <worktree>
     sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
     exec timeout --kill-after=5 "$WARMWAIT" claude -p --resume "$id" --max-turns 1 --model "$m" --permission-mode default --disallowedTools "$d" --setting-sources "" --strict-mcp-config "${sa[@]}" "${s[@]}" \
       --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$WARMPROMPT" > "$o" 2>/dev/null 8>&- )
+  pe=$EPOCHSECONDS # the ping's end, before its output is read: that read may cross a second
   ! jq -Rne --arg id "$id" 'any(inputs | fromjson? | objects; .type == "result" and .is_error == false and .session_id == $id)' "$o" >/dev/null 2>&1 || ok=true
   why="the ping got no answer of the session it resumed"
   if [ "$ok" = true ]; then # an answer that read none of the session's cache wrote it again at full price: the cache had gone cold
@@ -198,9 +204,9 @@ warmping() { # <worktree>
     [[ $rd =~ ^[0-9]+\ [0-9]+$ ]] || { ok=false; why="the ping's answer has no cache read and cache write tokens"; }
     [ "$ok" = false ] || [ "${rd%% *}" -gt 0 ] || { ok=false; why="the ping read none of the session's cache (cache write ${rd##* } tokens): the cache had gone cold"; }
   fi
-  f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((EPOCHSECONDS - b))" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
-  jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((EPOCHSECONDS - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
-  jq -c --argjson ok "$ok" --arg why "$why" 'del(.ok, .effort) + {ok: $ok} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
+  f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((pe - b))" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
+  jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((pe - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
+  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
   [ "$ok" = true ] || return 1
   ctx=$(jq -rRn "$CLCTX" "$o" 2>/dev/null)
   jq -c --argjson e "$EPOCHSECONDS" --arg c "$ctx" '.end = $e | if $c | test("^[0-9]+$") then .ctx = ($c | tonumber) else . end' "$1.claudelast" > "$1.claudelast.new" 2>/dev/null \
@@ -288,23 +294,26 @@ agypurge() { # <worktree>
 # every skill (one in ~/.agents, which no setting hides), and carries the user's providers (provider, providers),
 # which its model may name. jq reads them from the user's files (JSON with comments and trailing commas, as OpenCode
 # reads it), never from its arguments, where another local user could read a key; a relative {file:<path>} in them is
-# made absolute from the folder of its file, as OpenCode resolves it; the file is written readable by its owner alone.
+# made absolute from the folder of its file, as OpenCode resolves it, its {env:<name>} parts read first as OpenCode
+# reads them (one that is absolute after that is left for OpenCode to read); the file is written readable by its owner alone.
 ocready() { # <worktree>
   local v p u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
-  # The text of JSON with comments, as plain JSON: // and /* */ comments outside strings, and a comma before } or ], dropped.
+  # The text of JSON with comments, as plain JSON: // (to a CR or an LF, as OpenCode ends it) and /* */ comments outside
+  # strings, and a comma before } or ], dropped.
   local jc='def jsonc: explode as $c | reduce range(0; $c | length) as $i ({o: [], s: 0, k: 0, l: -1};
     $c[$i] as $x | $c[$i + 1] as $y
     | if .k > 0 then .k -= 1
       elif .s == 1 then .o += [$x] | .l = (.o | length) - 1 | .s = (if $x == 92 then 2 elif $x == 34 then 0 else 1 end)
       elif .s == 2 then .o += [$x] | .s = 1
-      elif .s == 3 then if $x == 10 then .o += [10] | .s = 0 else . end
+      elif .s == 3 then if $x == 10 or $x == 13 then .o += [$x] | .s = 0 else . end
       elif .s == 4 then if $x == 42 and $y == 47 then .s = 0 | .k = 1 else . end
       elif $x == 47 and $y == 47 then .s = 3
       elif $x == 47 and $y == 42 then .s = 4 | .k = 1
       elif ($x == 125 or $x == 93) and .l >= 0 and .o[.l] == 44 then .o = .o[:.l] + .o[.l + 1:] + [$x] | .l = (.o | length) - 1
       elif $x == 32 or $x == 9 or $x == 10 or $x == 13 then .o += [$x]
       else .o += [$x] | .l = (.o | length) - 1 | .s = (if $x == 34 then 1 else 0 end) end) | .o | implode;
-    def rel($d): walk(if type == "string" then gsub("\\{file:(?<p>[^}/~][^}]*)\\}"; "{file:\($d)/\(.p)}") else . end);
+    def rel($d): walk(if type == "string" then gsub("\\{file:(?<p>(?:[^{}]|\\{env:[^}]*\\})+)\\}";
+      (.p | gsub("\\{env:(?<v>[^}]*)\\}"; $ENV[.v] // "")) as $e | if $e == "" or ($e | test("^[/~]")) then "{file:\(.p)}" else "{file:\($d)/\($e)}" end) else . end);
     reduce inputs as $l ({}; .[input_filename] += $l + "\n") as $t
     | reduce ($t | keys_unsorted[]) as $f ({}; ($t[$f] | try (jsonc | fromjson) catch null) as $j
       | if ($j | type) == "object" then . * ($j | {provider, providers} | with_entries(select(.value != null)) | rel($f | sub("/[^/]*$"; "")))
@@ -410,8 +419,9 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
 # days (CONVEYOR_NOW when set), cards the cards they are of. usd is priced by dashboard_limit.py cards (the pack's
 # prices over the built-in table) at the model it prices the step at (its stats, else the model it asked for), at the
 # 5-minute or 1-hour write price when the step's usage has its cache writes all of that one time; 0 for no tokens; null
-# when the step wrote at both cache times or none (which time the misses wrote at is not known), or the pricing code
-# does not price the whole tokens at one model (no price, or more than one model ran the step); a sum with one null is
+# when the step wrote at both cache times or none (which time the misses wrote at is not known), its misses are of
+# tries on more than one model (missModels, addmisses() in jq/tryfold.jq), or the pricing code does not price the
+# whole tokens at one model (no price, or more than one model ran the step); a sum with one null is
 # null, never the priced part. The lists go to jq and python on stdin: a week of steps is over the size of one argument.
 missdetail() { # [<card>]
   local pp s p
@@ -425,7 +435,8 @@ missdetail() { # [<card>]
   p=$(jq -c --argjson pp "$pp" 'def num: if type == "number" then . else null end;
     {prices: $pp, cards: [.lines[] as $x | ($x.usage | objects // {}) as $u | ($u.write | num) as $w | ($u.write1h | num) as $h
       | ("prefix", "tool", "wait") as $k | ($x.misses[$k].tokens | num // 0) as $t
-      | {steps: [{step: $x.step, model: $x.model, time: $x.time, stats: $x.stats, usage: (if $h == 0 and $w > 0 then {write: $t, write1h: 0}
+      | {steps: [{step: $x.step, model: $x.model, time: $x.time, stats: $x.stats, usage: (if (($x.missModels | arrays) // [] | length) > 1 then null
+          elif $h == 0 and $w > 0 then {write: $t, write1h: 0}
           elif $w == 0 and $h > 0 then {write: 0, write1h: $t} else null end | if . then . + {input: 0, read: 0, output: 0} else . end)}]}]}' <<<"$s" \
     | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null) && [ -n "$p" ] || p=null
   # A cost is the price of the cause's tokens, whole, at one model; any other answer of the pricing code is null.

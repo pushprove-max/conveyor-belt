@@ -165,7 +165,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "control": {"mode": "pause", "cap": null, "guard": 90, "held": [30], "order": [], "rules": {"P0": true, "P1": true, "P2": true, "followups": true, "never": ["area:infra"], "healsdays": 30}, "model": null, "reviewer": null, "judgeOn": true, "suiteMachine": {"kind": "ssh", "target": "dev@192.0.2.7", "dir": "~/suite"}},
   "modelSettings": {"builder": {"model": "claude-x", "effort": "medium", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-x"], "efforts": ["low"]},
     "judge": {"model": "claude-j", "effort": "high", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-j"], "efforts": ["high"], "default": "claude-j"}},
-  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z", "snapshotFailed": {"since": "2026-11-05T00:00:02Z", "error": "jq: Argument list too long"},
+  "prices": {"seen": []}, "areaPrefix": "team/", "packLandAs": "pr", "packPrMerge": "idle", "packPick": {"lists": {"builder": {"claude-x": {"min": "medium", "max": "high"}}}, "efforts": {"claude": ["low", "medium", "high"]}}, "packSplit": {"files": {"n": 5, "from": "pack"}}, "presets": {"file": "presets.json", "unread": null, "presets": [{"id": "solo", "name": "Solo"}], "skipped": [], "here": null}, "standing": ["asked-fix"], "pushCheck": false, "lintCommands": [{"run": "shellcheck {files}", "files": ["*.sh"]}], "snapshotAt": "2026-11-05T00:00:02Z", "snapshotEvery": 300, "snapshotFailed": {"since": "2026-11-05T00:00:02Z", "error": "jq: Argument list too long"},
   "health": {"state": "paused", "reason": "the loop says why", "unchecked": 2, "guard": {"at": 90, "reading": 42, "readAt": "'"$(ago 60)"'", "missing": false}, "cycles": [[40, 41]],
     "engineStopped": {"pid": 1234, "since": "2026-11-05T00:00:00Z", "pids": [1234, 1235]},
     "pressure": {"state": "Busy", "cpu": 45.5, "memory": 1.5, "wakeMs": 0.2, "freeMB": null, "why": "CPU pressure 45.5% is at or above 40%"},
@@ -203,7 +203,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "landed": [{"card": "c'"$TODAY"'T080000-7", "issue": 7, "title": "Landed one", "step": "landed", "time": "'"$TODAY_ISO"'T08:30:00Z", "usd": 2.5, "reviews": 2, "followups": [31], "sha": "abc", "pushed": true, "start": "'"$TODAY_ISO"'T07:00:00Z", "totalSec": 2400}],
   "pushedCards": [{"card": "c0-6", "issue": 6, "time": "'"$(date -u -d yesterday +%F)"'T23:00:00Z", "day": "'"$(date +%F)"'"},
     {"card": "c0-5", "issue": 5, "time": "'"$TODAY_ISO"'T00:30:00Z", "day": "'"$(date -d yesterday +%F)"'"}],
-  "cost": {"today": 3.75, "week": 10, "perLanded": 2.5, "landedAfter": {"1": 0, "2": 1, "3": 0, "more": 0}, "firstGo": 0.4, "firstGoOf": 10, "unpricedSteps": 0,
+  "cost": {"today": 3.75, "week": 10, "perLanded": 2.5, "landedAfter": {"1": 0, "2": 1, "3": 0, "more": 0}, "firstGo": 0.125, "firstGoCount": 125, "firstGoOf": 1004, "unpricedSteps": 0,
     "cards": [{"card": "c3-801", "issue": 801, "title": "Rebuild the dashboard", "state": "on the belt", "today": 1.25, "week": 1.25},
       {"card": "c0-6", "issue": 6, "title": "Landed days ago", "state": "landed", "today": 0, "week": 6.25},
       {"card": "c2-13", "issue": 13, "title": "Broken", "state": "blocked", "today": 2.5, "week": null}],
@@ -285,6 +285,9 @@ q '[.panels.health.data.records[] | .unchecked] == [2, null] and .panels.rules.d
 pin=$(( $(jq -rn '"2026-11-05T00:00:02Z" | fromdate') - 1 ))  # the pin's answer, 12:00:01 by this machine's clock
 early() { jq -e --argjson pin "$pin" "($1 | fromdate) as \$r | \$r < \$pin and \$r >= \$pin - 59" <(json) >/dev/null; }
 q '[.panels.health.data.records[] | .snapshotAt] == ["2026-11-05T00:00:02Z", null]' "the kept snapshot's time reaches Health; a snapshot that does not say has none"
+# Bug it catches: the stream's snapshotEvery (the seconds to its next read) did not reach Health, which then showed an
+# unchanged snapshot as Old a minute after each read; a snapshot with none gives null (Old after a minute).
+q '[.panels.health.data.records[] | .snapshotEvery] == [300, null]' "the stream's snapshotEvery reaches Health; a snapshot with none has null"
 # Bug it catches (#2609): the builds after the kept snapshot failed, and Health had no way to say so: the failure
 # (snapshotFailed) must reach its record, and a snapshot with none gives null.
 q '[.panels.health.data.records[] | .snapshotFailed] == [{since: "2026-11-05T00:00:02Z", error: "jq: Argument list too long"}, null]' \
@@ -536,6 +539,10 @@ q '.panels.tests.data | (.testActions.actions | map([.id, .text])) == [["0123456
 # Bug (#178): the Tests page had no test map to show, nor a tool to build it with. Each project's own reaches it.
 q '.panels.tests.data | .testMap == {state: "none", tool: "V8 coverage", build: null} and .others.widgetshop.testMap == null' \
   "the Tests part holds its project's test map part"
+# Bug: the Tests part had no repository address, so a pattern scan's proof commits were links only once a test run
+# with a GitHub issue showed on the page. Each project's own, from its origin, reaches it.
+q '[.panels.tests.data.repoUrl, .panels.tests.data.others.widgetshop.repoUrl] == ["https://github.com/example/sample-project", "https://github.com/example/WidgetShop"]' \
+  "each Tests part carries its record's repository address"
 # Bug (#237): the Board had no drift watch to show beside the benchmark results. Each project's own reaches the
 # Benchmarks tab's part (#326: a tab of its own, so a part of its own).
 q '.panels.bench.data | .repo == "sample" and .drift == {before: {cards: 5}, after: {cards: 2}, small: ["after"]} and .others.widgetshop.drift == null' \
@@ -652,9 +659,9 @@ q '.panels.metrics.data.compare | (.projects | map(.usdLeftOut)) == [3, 1] and .
 q '.panels.machine.data.projects | map(.todayLeftOut) == [2, 0]' "a project section's cost today names the steps it leaves out"
 # Bug: Cost filtered to one project had nothing but the sums of every project to show: each project's own figures
 # come beside them.
-q '.panels.cost.data.cards.byRepo == {sample: {todayUsd: 3.75, weekUsd: 10, perLandedUsd: 2.5, landedAfter: {"1": 0, "2": 1, "3": 0, more: 0}, firstGo: 0.4, firstGoOf: 10, unpricedSteps: 0, todayLeftOut: 2, weekLeftOut: 3, perLandedLeftOut: 0,
+q '.panels.cost.data.cards.byRepo == {sample: {todayUsd: 3.75, weekUsd: 10, perLandedUsd: 2.5, landedAfter: {"1": 0, "2": 1, "3": 0, more: 0}, firstGo: 0.125, firstGoCount: 125, firstGoOf: 1004, unpricedSteps: 0, todayLeftOut: 2, weekLeftOut: 3, perLandedLeftOut: 0,
     todayEstimate: 0, weekEstimate: 0, perLandedEstimate: 0},
-  widgetshop: {todayUsd: 0.5, weekUsd: 4, perLandedUsd: 0.5, landedAfter: {"1": 3, "2": 0, "3": 0, more: 0}, firstGo: 0.14, firstGoOf: 559, unpricedSteps: 1, todayLeftOut: 0, weekLeftOut: 1, perLandedLeftOut: 0,
+  widgetshop: {todayUsd: 0.5, weekUsd: 4, perLandedUsd: 0.5, landedAfter: {"1": 3, "2": 0, "3": 0, more: 0}, firstGo: 0.14, firstGoCount: 78, firstGoOf: 559, unpricedSteps: 1, todayLeftOut: 0, weekLeftOut: 1, perLandedLeftOut: 0,
     todayEstimate: 0, weekEstimate: 0, perLandedEstimate: 0}}' \
   "cost carries each project's own figures beside the sums, for the page filtered to one project"
 # Bug: a project's section counted only its blocked and waiting cards as Needs you: an issue waiting for the owner's
@@ -766,9 +773,13 @@ q '.panels.machine.data.foremen | map([.projects, .held, .since]) == [[["sample"
 # notes Needs you shows, but the Foremen were read from the file's records alone: Projects and Foremen had no row.
 echo 'sess-1 2026-11-12T08:00:00Z' > "$FM/session"
 jq --arg s "$T/fstate" 'del(.records) | .stateDir = $s' "$T/host.before" > "$MAIN/conveyor/host.json"
-printf '%s\n%s\n%s\n@@end\n' "$P" "$P_URL" 1794000000 > "$T/ssh-out" # the host's answer for its one record
+# Bug it catches too (self-heals list h2cbb965e4bcf): the host's blocked card had no Foreman note, so a default project
+# whose live note never reached its Foreman row passed on the session mark here alone.
+PF=$(jq -c '.needsYou.blocked[0].foreman = {note: "retries after #12", ask: false, since: "2026-11-12T09:40:00Z"}' <<< "$P")
+printf '%s\n%s\n%s\n@@end\n' "$PF" "$P_URL" 1794000000 > "$T/ssh-out" # the host's answer for its one record
 run
 q '.panels.machine.data | .foremenError == null and (.foremen | map([.projects, .held, .since]) == [[["project"], true, "2026-11-12T08:00:00Z"]])' "a host file with no records has its one project's Foreman"
+q '.panels.machine.data.foremen[0].waiting | index("Foreman has it: project: #13 Broken") != null' "the default project's live Foreman note on its blocked card #13 reaches its Foreman row"
 : > "$FM/session"
 # Bug (issue 454): with the belt on an ssh host, a record's main is the host's path, not on this machine; the Foreman
 # runs here in a checkout whose origin is that repository and marks its claim there, and the page read only under
@@ -974,9 +985,11 @@ answer "$(jq -c '.checkRun = {error: "check run: progress unreadable: jq: parse 
 run
 q '.panels.board.data | .checkRuns == [{error: "check run: progress unreadable: jq: parse error", repo: "sample"}] and .repo == "sample" and (.review | length) == 1' "an unreadable check run is said, and the rest of the Board is still there"
 q '.panels.cost.data.cards | .todayUsd == 4.25 and .weekUsd == 14 and .perLandedUsd == 1 and .landedAfter == {"1": 3, "2": 1, "3": 0, more: 0} and .unpricedSteps == 1' "cost sums both records; the average per landed card weighs each record by the cards it landed"
-# Bug: a mean of the two shares (0.4 and 0.14) says 0.27; the first-review GO share weighs each record by its reviewed landings (10 and 559).
-# Bug: the rounded share 0.14 of 559 stands for 78 GOs, not 78.26: 82 of 569 is 0.144, where the sum of the shares' products says 0.145.
-q '.panels.cost.data.cards | [.firstGo, .firstGoOf] == [0.144, 569]' "cost's firstGo weighs each record by its reviewed landings, each a whole count"
+# Bug: a mean of the two shares (0.125 and 0.14) says 0.133; the first-review GO share weighs each record by its reviewed landings (1004 and 559).
+# Bug (the proof of the follow-up finding): sample's share 0.125 of 1004 stands for 125.5 GOs, so a count rebuilt from it
+# said 126 (13%, where 125 of 1004 is 12%); its snapshot's whole count, 125, is read. widgetshop's snapshot is from
+# before the count: its rounded share 0.14 of 559 stands for 78 GOs, not 78.26. 203 of 1563 is 0.13 (the rebuilt 204, 0.131).
+q '.panels.cost.data.cards | [.firstGo, .firstGoCount, .firstGoOf] == [0.13, 203, 1563]' "cost's firstGo and firstGoCount add each record's whole GOs over its reviewed landings"
 q '.panels.cost.data.cards.perCard | map([.repo, .issue, .state, .todayUsd, .weekUsd]) == [["sample", 801, "on the belt", 1.25, 1.25], ["sample", 6, "landed", 0, 6.25], ["sample", 13, "blocked", 2.5, null], ["widgetshop", 4, "retried", 0.5, 0.5]]' "per card, the 7 days: a card landed on an earlier day and a blocked one are rows too, and an unpriced sum stays null"
 q '.panels.cost.data.cards.perCard | (.[1] | .url == "'"$PU"'/6" and .title == "Landed days ago") and (.[3].url == "'"$CU"'/4") and (.[0] | keys) == ["card", "issue", "repo", "runs", "state", "title", "todayEstimate", "todayUsd", "url", "weekEstimate", "weekUsd"]' "a per-card cost row names its repo and links to that repo's issue"
 # Bug: the rule Pick settings' rows of each record did not reach the Cost panel, or lost which project they are of.

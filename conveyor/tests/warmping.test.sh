@@ -20,7 +20,7 @@
 # signals the case's event pinged when that pipe is made (ev_pipe, tests/lib.sh), and it answers as that session, in a
 # stream: one answer of context 60043 (60000 of it a cache read) and its result; with $STUB/claude-ping-miss, the same
 # answer with no cache read (all 60040 a cache write: the cache had gone cold); with $STUB/claude-ping-lost, the error
-# of a session the CLI does not find (no turns).
+# of a session the CLI does not find (no turns); with $STUB/claude-ping-events, the events that file holds.
 pingstub() {
   mv "$STUB/claude" "$STUB/claude.shared" || return 1
   # stub: the shared claude answers a call with no tools as no session (no session id, no usage); a ping resumes one
@@ -31,6 +31,7 @@ cat > /dev/null; echo "$*" >> "$STUB/pings"; echo "${ANTHROPIC_BASE_URL:-subscri
 id='' p=''; for a in "$@"; do [ "$p" != --resume ] || id=$a; [ "$p" != --settings ] || printf '%s\n' "$a" >> "$STUB/pingsettings"
   [ "$p" != --disallowedTools ] || printf '%s\n' "$a" >> "$STUB/pingtools"; [ "$p" != --mcp-config ] || printf '%s\n' "$a" >> "$STUB/pingmcp"; p=$a; done
 [ ! -f "$STUB/claude-ping-lost" ] || { jq -cn --arg id "$id" '{type: "result", is_error: true, subtype: "error_during_execution", num_turns: 0, session_id: $id}'; exit 1; }
+[ ! -f "$STUB/claude-ping-events" ] || exec cat "$STUB/claude-ping-events"
 rd=60000 wr=40; [ ! -f "$STUB/claude-ping-miss" ] || { rd=0; wr=60040; }
 jq -cn --arg id "$id" --argjson rd "$rd" --argjson wr "$wr" '{input_tokens: 3, cache_read_input_tokens: $rd, cache_creation_input_tokens: $wr, output_tokens: 1} as $u
   | {type: "system", subtype: "init", session_id: $id}, {type: "assistant", session_id: $id, message: {id: "msg-ping", model: "m", usage: $u}},
@@ -43,8 +44,8 @@ EOF
 # started fresh (no ping, or a ping whose answer read 60000 of the session's cache that did not move .end); or the ping was not one --resume of that session with
 # --max-turns 1 and the build's tools, ran more than once, left its files, or its usage was not on the card's records; or
 # cardreview() did not start the ping while its review ran, or did not end and record it before the next step; or the
-# ping loaded the card's hooks (a Stop hook that runs the project's lint again); or spent() (cardsteps(), both its
-# Python and its jq form: CONVEYOR_PY_VERIFY) left the warm line out of the card's dollars. The build ended 250 s
+# ping loaded the card's hooks (a Stop hook that runs the project's lint again); or spent() (cardsteps(), the view
+# steps of pylib.views) left the warm line out of the card's dollars. The build ended 250 s
 # before the review (FIXWARMPING 240: the ping is due at once). The real cardreview() runs one review pass on a staged
 # change; its review session waits until the ping has begun (the event pinged, which the claude stub signals), and
 # the pass stops after the judge (minor(), the next call): only cardreview() itself starts and ends the ping. The fix
@@ -53,7 +54,7 @@ EOF
 t_warmpingresume() {
   WARMREC=1 warmfix 60000 "$(declare -f ev_pipe ev_wait pingstub); declare -gA EV_FD=()"'
     pingstub || exit 8
-    jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}, permissions: {allow: [\"Bash\", \"Edit\"], defaultMode: \"bypassPermissions\", additionalDirectories: [\"/\"], deny: [\"Read(**/package-lock.json)\"], ask: [\"WebFetch\"]}}" > "$w.settings" || exit 8
+    jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}, permissions: {allow: [\"Bash\", \"Edit\"], defaultMode: \"bypassPermissions\", additionalDirectories: [\"/\"], deny: [\"Read(**/package-lock.json)\", \"Read(**/.env)\"], ask: [\"WebFetch\", \"WebSearch\"]}}" > "$w.settings" || exit 8
     FIXWARMPING=240; cl ".end -= 250"; jq .end "$w.claudelast" > "$T/$CASE/end0"; ev_pipe pinged || exit 8
     echo warm > "$w/a.txt" && git -C "$w" add -A || exit 8
     ( c=c7 n=7 wt=$w br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" pass=1 go=end
@@ -64,15 +65,16 @@ t_warmpingresume() {
       minor() { exit 0; }
       cardreview; echo "cardreview ended before its judge" >&2; exit 9 ) || exit 9
     jq -c "{end, ctx}" "$w.claudelast" > "$T/$CASE/after"; ls -d "$w".warm* > "$T/$CASE/left" 2>/dev/null
-    CONVEYOR_PY_VERIFY=1 cardsteps c7 > "$T/$CASE/steps" || exit 10
+    cardsteps c7 > "$T/$CASE/steps" || exit 10
     cl ".end -= 50"'
-  jq -e 'map(.step) == ["warm"]' "$T/$CASE/steps" > /dev/null || fail "cardsteps c7 (CONVEYOR_PY_VERIFY=1) does not price the warm line: $(cat "$T/$CASE/steps")"
+  jq -e 'map(.step) == ["warm"]' "$T/$CASE/steps" > /dev/null || fail "cardsteps c7 does not price the warm line: $(cat "$T/$CASE/steps")"
   jq -e '.disableAllHooks == true' "$STUB/pingsettings" > /dev/null \
     || fail "the ping on a card whose settings hold a Stop hook did not turn all hooks off (disableAllHooks): $(cat "$STUB/pingsettings" 2>&1)"
   # With the card's guards off, a ping whose settings still allow Bash and Edit could run them unguarded (git checkout of a
   # tracked file); one that dropped the card's deny or ask rules could read a file the card denies (package-lock.json).
-  jq -e '.permissions == {deny: ["Read(**/package-lock.json)"], ask: ["WebFetch"]}' "$STUB/pingsettings" > /dev/null && [[ " $(cat "$STUB/pings") " == *" --permission-mode default "* ]] \
-    || fail "the ping on a card whose settings allow Bash and Edit in bypassPermissions (with additionalDirectories), deny Read(**/package-lock.json) and ask WebFetch did not keep only the deny and ask rules, or did not run in --permission-mode default: settings $(cat "$STUB/pingsettings" 2>&1), pings $(cat "$STUB/pings" 2>&1)"
+  # Two rules in each list: a ping that kept only the first of each passed with one.
+  jq -e '.permissions == {deny: ["Read(**/package-lock.json)", "Read(**/.env)"], ask: ["WebFetch", "WebSearch"]}' "$STUB/pingsettings" > /dev/null && [[ " $(cat "$STUB/pings") " == *" --permission-mode default "* ]] \
+    || fail "the ping on a card whose settings allow Bash and Edit in bypassPermissions (with additionalDirectories), deny Read(**/package-lock.json) and Read(**/.env) and ask WebFetch and WebSearch did not keep only all the deny and ask rules, or did not run in --permission-mode default: settings $(cat "$STUB/pingsettings" 2>&1), pings $(cat "$STUB/pings" 2>&1)"
   # A build with no Serena: a ping that added an MCP server would have other tools than the session, and miss its cache.
   [ ! -e "$STUB/pingmcp" ] && [[ " $(cat "$STUB/pings") " != *" --mcp-config "* ]] \
     || fail "the ping after a build with no Serena (record mcp null) passed --mcp-config: $(cat "$STUB/pings" 2>&1)"
@@ -86,6 +88,9 @@ t_warmpingresume() {
   jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
   [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "ok" and (.model | type == "string" and . != "") and .tokens.claude > 0 and (.usage | type) == "object"' "$T/$CASE/warmrec" > /dev/null \
     || fail "warmstop c7 7 <worktree> <pid> did not record one warm line, result ok, with the ping's model, tokens and usage: $(cat "$T/$CASE/warmrec")"
+  # Bug caught: the warm line had no time of the ping's end, so the Board drew the ping at the end of the review.
+  jq -e '(.pingedAt | type == "string" and test("Z$")) and (.pingedAt | fromdate) <= (.time | fromdate)' "$T/$CASE/warmrec" > /dev/null \
+    || fail "warmstop c7 7 <worktree> <pid> recorded a warm line with no pingedAt at or before its time: $(cat "$T/$CASE/warmrec")"
   recok "$T/$CASE/warmrec" "warmstop()"
   [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "the fix 50 s after the ping (300 s after the build) did not resume the pinged session: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix after the ping has no resumedFix true: $(cat "$T/$CASE/fix")"
@@ -161,7 +166,7 @@ t_warmpinglost() {
     jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
     cp "$w.claudelast" "$T/$CASE/before"
     FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
-    CONVEYOR_PY_VERIFY=1 spent c7 7 > "$T/$CASE/spent" || exit 3
+    spent c7 7 > "$T/$CASE/spent" || exit 3
 EOF
 )"
   [ "$RC" = 0 ] || fail "keepwarm() exited $RC: $(cat "$T/$CASE/run.out")"
@@ -195,6 +200,41 @@ EOF
   [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | test("cache"))' "$T/$CASE/warmrec" > /dev/null \
     || fail "a ping that read no cache (cache read 0, write 60040) was not recorded as one warm line, result failed, with a reason that names the cache: $(cat "$T/$CASE/warmrec")"
   recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: warmping() took the cache read from the result's usage, not the last answer's: here each result's
+# usage says the opposite of the answers (the stub's own fixtures copy one into the other, so they cannot tell). Odd
+# data: an answer with no usage, or an empty one, is no cache read; of two answers, the last one decides (a stale first
+# answer that read the cache does not). Each try must keep <worktree>.claudelast as it was unless the ping is ok.
+t_warmpingusage() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    u() { jq -cn --argjson rd "$1" '{input_tokens: 3, cache_read_input_tokens: $rd, cache_creation_input_tokens: (60040 - $rd), output_tokens: 1}'; }
+    try() { # <label> <the result's usage> <each answer's message usage, - for none>...
+      local l=$1 r=$2 a; shift 2
+      { jq -cn '{type: "system", subtype: "init", session_id: "b1-2"}'
+        for a in "$@"; do jq -cn --arg a "$a" '{type: "assistant", session_id: "b1-2", message: ({id: "msg-ping", model: "m"} + if $a == "-" then {} else {usage: ($a | fromjson)} end)}'; done
+        jq -cn --argjson u "$r" '{type: "result", is_error: false, subtype: "success", result: "OK", num_turns: 1, session_id: "b1-2", usage: $u}'; } > "$STUB/claude-ping-events"
+      jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
+      cp "$w.claudelast" "$T/$CASE/before"; rm -f "$w.warm" "$w.warm.out"
+      if warmping "$w"; then a=ok; else a=failed; fi
+      cmp -s "$T/$CASE/before" "$w.claudelast" && echo "$l: $a, kept" || echo "$l: $a, $(jq -c .ctx "$w.claudelast")"
+    }
+    try "answer hit, result miss" "$(u 0)" "$(u 60000)"
+    try "answer miss, result hit" "$(u 60000)" "$(u 0)"
+    try "answer with no usage" "$(u 60000)" -
+    try "answer with empty usage" "$(u 60000)" '{}'
+    try "stale hit, last miss" "$(u 60000)" "$(u 60000)" "$(u 0)"
+    try "stale miss, last hit" "$(u 0)" "$(u 0)" "$(u 60000)"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "the warmping() tries exited $RC: $(cat "$T/$CASE/run.out")"
+  local want
+  want=$(printf '%s\n' "answer hit, result miss: ok, 60043" "answer miss, result hit: failed, kept" "answer with no usage: failed, kept" \
+    "answer with empty usage: failed, kept" "stale hit, last miss: failed, kept" "stale miss, last hit: ok, 60043")
+  [ "$(grep -E '^[a-z].*: (ok|failed), ' "$T/$CASE/run.out")" = "$want" ] \
+    || fail "warmping <worktree> did not take the cache read of the last answer alone (each try: its result, the record kept or its new ctx): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the ping resumed the session with other tools than the build had (--tools "", no --disallowedTools,
@@ -235,21 +275,34 @@ t_warmpingsubscription() {
     || fail "warmping <worktree>, run where PROXY_NOW is 1, after a build on the subscription (PROXY_NOW not set, a builder fallback proxy configured), did not take the subscription: $(cat "$STUB/pingroutes" 2>&1)"
 }
 
-# Bug it catches: spent() (SPENTSTEPS, lib/records.sh, and SPEND of pylib/views.py, which CONVEYOR_PY_VERIFY holds to
-# each other) left the dollars of a keep-warm ping out of the card's and the issue's totals, so the dollar limits
+# Bug it catches: the warm line's pingedAt was not the ping's end, so the Board drew the ping's bar after it ended:
+# warmping() took the time after it read the ping's output (a read that crosses a second), or warmstop() wrote the
+# record's own time (after the judge) there. The clock is a plain EPOCHSECONDS at 1800000000 that each jq call of
+# warmping()'s own shell moves 5 s on (its first one reads the ping's output), and warmstop() records the line now.
+t_warmpingendtime() {
+  serenacase '[]'; pingstub || fail "the ping stub could not be put in $STUB"; buildstream 60000
+  fx_in "$SERENAWT"' && echo "{}" > "$w.settings" && session1 "$w" brief build > /dev/null || exit 3
+    unset EPOCHSECONDS; EPOCHSECONDS=1800000000; jq() { EPOCHSECONDS=$((EPOCHSECONDS + 5)); command jq "$@"; }
+    warmping "$w" || exit 4; unset -f jq; : & p=$!; wait "$p"; warmstop c7 7 "$w" "$p"'
+  [ "$RC" = 0 ] || fail "session1 <worktree> brief build, then warmping <worktree> and warmstop c7 7 <worktree> <pid>, exited $RC: $(cat "$T/$CASE/run.out")"
+  jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
+  [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.pingedAt == "2027-01-15T08:00:00Z" and .sec == 0 and .time != .pingedAt' "$T/$CASE/warmrec" > /dev/null \
+    || fail "warmping <worktree> on a ping that ended at 1800000000 (2027-01-15T08:00:00Z), its output read 5 s later, then warmstop c7 7 <worktree> <pid>, did not record one warm line with pingedAt the ping's end and sec 0: $(cat "$T/$CASE/warmrec")"
+}
+
+# Bug it catches: spent() (SPEND of pylib/views.py) left the dollars of a keep-warm ping out of the card's and the issue's totals, so the dollar limits
 # (usdstop()) did not see them; or priced a ping with no usage, which reached no model. c7: a $5 build, two answered
 # pings ($2 and $1) and one with no usage; c8, the issue's retried card, one $1 ping.
 t_warmpingspent() {
   setup "[$(issue 7 2026-01-01)]"
   usdline c7 7 build 5; usdline c7 7 warm 2; usdline c7 7 warm 1; usdline c8 7 warm 1
   jq -cn --arg repo "${R##*/}" '{card:"c7",issue:7,step:"warm",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"failed",sha:"",reason:"the ping got no answer",repo:$repo,model:"m",sec:2}' >> "$ST/cards.jsonl"
-  CONVEYOR_PY_VERIFY=1 fx_in 'spent c7 7'
+  fx_in 'spent c7 7'
   [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/run.out")" = '{"card":8,"issue":9}' ] \
-    || fail "spent c7 7 <c7: build \$5, warm \$2, warm \$1, warm with no usage; c8: warm \$1> (CONVEYOR_PY_VERIFY=1) is not {card: 8, issue: 9}, rc $RC: $(cat "$T/$CASE/run.out")"
+    || fail "spent c7 7 <c7: build \$5, warm \$2, warm \$1, warm with no usage; c8: warm \$1> is not {card: 8, issue: 9}, rc $RC: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: the Board's rows (rows(): pylib/rowsview.py, and jq/rows.jq, which CONVEYOR_PY_VERIFY holds it to)
-# took a warm line, written right before the judge and review lines, as the end of the step before the review: the
+# Bug it catches: the Board's rows (rows(): pylib/rowsview.py) took a warm line, written right before the judge and review lines, as the end of the step before the review: the
 # review's time read 0 s and the ping's took the review's 30 s; or the ping's cost was no step of the card; or a failed
 # ping with no usage (it reached no model) was a step with no price, which leaves the Board's cost of the card unknown;
 # or the card's track (jq/track.jq, and its port pylib/snapshot/track.py) drew a ping with no seconds, as it read the
@@ -260,8 +313,8 @@ t_warmpingrows() {
     g("picked"; "00"; {}), g("build"; "20"; {}), g("warm"; "50"; {result: "failed", model: "m", sec: 2, reason: "the ping got no answer"}),
     g("warm"; "50"; {model: "m", sec: 3, usage: {input: 3, output: 1}}),
     g("judge"; "50"; {of: "review", model: "m", sec: 25}), g("review"; "50"; {result: "NO-GO"})' > "$T/$CASE/rec" || fail "the fixture could not be written"
-  fx_in 'CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/rec" > "$T/$CASE/rows"'
-  [ "$RC" = 0 ] || fail "CONVEYOR_PY_VERIFY=1 rows <picked, build, failed warm, warm, judge, review> exited $RC: $(cat "$T/$CASE/run.out")"
+  fx_in 'rows "$T/$CASE/rec" > "$T/$CASE/rows"'
+  [ "$RC" = 0 ] || fail "rows <picked, build, failed warm, warm, judge, review> exited $RC: $(cat "$T/$CASE/run.out")"
   [ "$(jq -c '.[0].steps | map([.step, .sec])' "$T/$CASE/rows")" = '[["build",20],["warm",3],["judge",25],["review",30]]' ] \
     || fail "rows <build at :20, a failed warm with no usage, warm sec 3, judge sec 25 and review at :50> did not give the review its 30 s, the warm step its own 3 s and the failed ping no step: $(jq -c '.[0].steps' "$T/$CASE/rows")"
   local jt pt
@@ -274,7 +327,7 @@ print(json.dumps([r.get("sec") for r in track.track(json.load(open(sys.argv[2]))
     || fail "the track of the rows <a failed warm sec 2, a warm sec 3> did not show each ping's own seconds: jq $jt, Python $pt"
 }
 
-# Bug it catches: rows() (pylib/rowsview.py, and jq/rows.jq, which CONVEYOR_PY_VERIFY holds it to) took a warm line as
+# Bug it catches: rows() (pylib/rowsview.py) took a warm line as
 # the card's last step (l) or as the end of the step before the review: a card whose last line is a ping read as
 # picked, not at its fix, or its review's seconds moved to the ping. The same card with and without its warm lines
 # gives one stage, one step and one review time.
@@ -285,8 +338,8 @@ t_warmpingstage() {
     g("judge"; "50"; {of: "review", model: "m", sec: 25}), g("review"; "50"; {result: "NO-GO"}),
     g("warm"; "59"; {model: "m", sec: 4, usage: {input: 2, output: 1}})' > "$T/$CASE/warm" || fail "the fixture could not be written"
   jq -c 'select(.step != "warm")' "$T/$CASE/warm" > "$T/$CASE/cold" || fail "the fixture with no warm line could not be written"
-  fx_in 'CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/warm" > "$T/$CASE/rows.warm" && CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/cold" > "$T/$CASE/rows.cold"'
-  [ "$RC" = 0 ] || fail "CONVEYOR_PY_VERIFY=1 rows <picked, build, warm, judge, review NO-GO, warm> and the same with no warm line: the Python and jq rows differ, or one exited $RC: $(cat "$T/$CASE/run.out")"
+  fx_in 'rows "$T/$CASE/warm" > "$T/$CASE/rows.warm" && rows "$T/$CASE/cold" > "$T/$CASE/rows.cold"'
+  [ "$RC" = 0 ] || fail "rows <picked, build, warm, judge, review NO-GO, warm> and the same with no warm line: one exited $RC: $(cat "$T/$CASE/run.out")"
   local q='.[0] | {step, stage, review: [.steps[] | select(.step == "review") | .sec]}' w c
   w=$(jq -c "$q" "$T/$CASE/rows.warm") && c=$(jq -c "$q" "$T/$CASE/rows.cold") || fail "the rows could not be read: $(cat "$T/$CASE/rows.warm" "$T/$CASE/rows.cold")"
   [ "$c" = '{"step":"fix","stage":3,"review":[30]}' ] || fail "rows <picked, build at :20, judge, review NO-GO at :50> with no warm line did not give the fix stage and a 30 s review: $c"

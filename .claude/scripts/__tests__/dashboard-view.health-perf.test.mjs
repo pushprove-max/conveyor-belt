@@ -438,9 +438,21 @@ test('Health Performance: a local bottleneck callout opens Machine tuning on the
   const n = asks(w).length;
   await click(go);
   assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the button opens the Machine tuning tab');
+  // Bug: the redraw removed the focused button and the keyboard focus fell to the page body.
+  assert.equal(w.document.activeElement, tab(w, 'Health', 'Machine tuning'), 'the Machine tuning tab has the focus after the callout opens it');
   assert.deepEqual(w.tuningAsks, ['tuning?target=local'], 'Machine tuning reads the machine the callout read');
   await due(w);
   assert.equal(asks(w).length, n, 'Live stops when Machine tuning opens');
+});
+
+// Bug: a reading with both an AI provider retry and a full disk showed one callout only (the host check made an
+// else-if of the AI provider one), so a disk warning was hidden while the AI provider retried.
+test('Health Performance: one reading with an AI provider retry and a full disk shows both callouts', async () => {
+  const both = { disk: { readMBps: 1, writeMBps: 1, freePct: 5 }, ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 2, 529: 0 } } } };
+  const w = page({ 'perf?range=5m': reply(PERF('5m', both)) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['api', 'host'], 'both the AI provider and the host callout');
+  assert.deepEqual(said(callouts(w)[1]), ['The disk has only 5% free.']);
 });
 
 // jsdom draws no layout or theme, so only the stylesheet can show that the new parts take each colour from the theme:

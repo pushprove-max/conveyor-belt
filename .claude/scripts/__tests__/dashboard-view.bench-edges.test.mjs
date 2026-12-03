@@ -126,8 +126,11 @@ test('2 runs of 1 task, both archived: Versions, Compare, Live run and Task say 
 
 // The few set with its task opened from Task map, then the runs given ticked in the Scoreboard's run history and sent
 // with the button given (two clicks for Delete), the history served after it changed by gone, as the build machine's is.
-async function openedThen(ids, which, gone) {
-  const set = BH.few(), w = await opened(set, 'map');
+// prep, when given, changes the set before the tab opens.
+async function openedThen(ids, which, gone, prep) {
+  const set = BH.few();
+  if (prep) prep(set);
+  const w = await opened(set, 'map');
   act(bp(w), `sq-${BH.FEW_TASK}`).click();
   await settle(); await settle();
   assert.match(text(q(w, '.bench-vk')), new RegExp(BH.FEW_TASK), 'the task opened from Task map is the one Task shows');
@@ -152,9 +155,14 @@ test('Task, the task opened from Task map, both its runs deleted from Scoreboard
 });
 
 // Bug it guards: a fix of the case above that dropped the task opened last while a run not deleted still has it.
+// Bug it guards too (self-heals list h28160596c39c): with one task in each run, the default task was the task opened, so
+// a Task that dropped the saved choice passed. The run left has another task first, which is the default.
 test('Task, the task opened from Task map, one of its two runs deleted from Scoreboard: Task still shows that task', async () => {
-  const w = await openedThen([BH.FEW1], 'delete-runs', (s) => { s.hist.runs = s.hist.runs.filter((r) => r.id !== BH.FEW1); });
+  const OTHER = 'example__other-1';
+  const w = await openedThen([BH.FEW1], 'delete-runs', (s) => { s.hist.runs = s.hist.runs.filter((r) => r.id !== BH.FEW1); },
+    (s) => { const ts = s.shows[BH.FEW2].tasks; ts.unshift({ ...structuredClone(ts[0]), id: OTHER }); });
   assert.match(text(q(w, '.bench-vk')), new RegExp(BH.FEW_TASK), 'a run left that has the task keeps it on Task');
+  assert.doesNotMatch(text(q(w, '.bench-vk')), new RegExp(OTHER), 'Task shows the task opened, not the default first task of the run left');
 });
 
 // Bug it guards (F3 of the review of issue 2630): the same with each run archived, not deleted: the task opened last

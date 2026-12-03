@@ -162,7 +162,10 @@ class Assemble(unittest.TestCase):
         """Bug caught: the Python build has no pause points, so a case that holds the build through CONVEYOR_SNAP_HOOK
         (snaphook(), lib/views.sh) never holds it. The hook must run with one argument at copied, rows, health and
         cardruns, in that order, and the build must wait for it: here it is held at copied until the case lets it go.
-        An empty CONVEYOR_SNAP_HOOK runs nothing."""
+        Bug caught too: the hook was read from the build's own environment, which the daemon's build (stdb_rpc -m
+        snapshot) has not, so a case held no daemon build (snapshotlate, pushblockpickafter): the hook is the fact
+        snaphook, here with no CONVEYOR_SNAP_HOOK in the environment. An empty fact, or none, runs nothing, though the
+        environment names a hook."""
         with tempfile.TemporaryDirectory() as d:
             log, at, go, hook = (os.path.join(d, n) for n in ("log", "at", "go", "hook"))
             os.mkfifo(at)
@@ -170,11 +173,11 @@ class Assemble(unittest.TestCase):
             write(hook, f'#!/bin/sh\necho "$#:$1" >> {shlex.quote(log)}\n'
                         f'[ "$1" != copied ] || {{ echo > {shlex.quote(at)}; read -r _ < {shlex.quote(go)}; }}\n')
             os.chmod(hook, 0o755)
-            os.environ["CONVEYOR_SNAP_HOOK"] = hook
+            os.environ.pop("CONVEYOR_SNAP_HOOK", None)
             got = []
 
             def build():
-                got.append(self.run_(self.args))
+                got.append(self.run_([*self.args, f"snaphook={hook}"]))
                 # A build that never reached the hook lets the case's read of at end (no reader: nothing to free).
                 with contextlib.suppress(OSError):
                     os.close(os.open(at, os.O_WRONLY | os.O_NONBLOCK))
@@ -195,9 +198,10 @@ class Assemble(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             with open(log, encoding="utf-8") as f:
                 self.assertEqual(f.read().split(), ["1:copied", "1:rows", "1:health", "1:cardruns"])
-            os.environ["CONVEYOR_SNAP_HOOK"] = ""
+            os.environ["CONVEYOR_SNAP_HOOK"] = hook
             with mock.patch.object(procs.subprocess, "run") as run:
-                procs.snaphook("rows")
+                procs.snaphook(assemble.Facts(self.st, assemble.parse([*self.args, "snaphook="])), "rows")
+                procs.snaphook(assemble.Facts(self.st, assemble.parse(self.args)), "rows")
             run.assert_not_called()
 
     def test_pushed_red_fix_with_empty_remote_facts(self):
@@ -301,21 +305,33 @@ class Reads(unittest.TestCase):
 
 
 class Turn(unittest.TestCase):
-    # A fixture of its own (the case appends to its records), and the same patches as Assemble's cases.
-    setUpClass, tearDownClass = classmethod(Assemble.setUpClass.__func__), classmethod(Assemble.tearDownClass.__func__)
-    setUp = Assemble.setUp
-    st: str
-    args: list
+    # A fixture for each case (each appends to its records), and the same patches as Assemble's cases.
+    def setUp(self):
+        putback(self)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.st, self.args = fixture(d)
 
-    def test_state_call_waits_for_the_snapshots_read(self):
+    def test_state_call_waits_for_the_snapshots_card_read(self):
+        """Bug caught: the card read of records.ask() (state.since() of cards) moved out of the folder's turn. The
+        snapshot pauses at that read (waits())."""
+        self.waits("since", lambda db, folder, a: a[:1] == ["cards"])
+
+    def test_state_call_waits_for_the_snapshots_retried_read(self):
+        """Bug caught: the retried read of records.ask() (state.answer() of lines retried) moved out of the folder's
+        turn, the card read before it left in: a pause at the card read alone does not see it. The snapshot pauses at
+        that read (waits())."""
+        self.waits("answer", lambda db, q, a: (q, a) == ("lines", ["retried"]))
+
+    def waits(self, name, at):
         """Bug caught: in the daemon the snapshot reads the folder's database in memory outside the folder's turn, so a
         state call of the same folder (staterun()) writes the records in the middle of the snapshot's read. What must
         stay true: a state call through the daemon waits while the snapshot's read of that folder holds the turn. The
-        snapshot is paused inside its read (at the retried lines, read in the transaction that gives the card lines
-        since its kept copy); a `stdb append cards` sent through the daemon then must
-        wait for the turn, the records unchanged, and go on once the read ends; the snapshot holds the records as they
-        were. Two daemon calls in threads, as the daemon serves each call in a thread of its own: the wait is on the
-        turn's lock, which no call in one thread can show."""
+        snapshot is paused inside its read, at the first call of state.<name> whose arguments at() takes: a read moved
+        before the turn then pauses outside it, and the append goes on. A `stdb append cards` sent through the daemon
+        then must wait for the turn, the records unchanged, and go on once the read ends; the snapshot holds the
+        records as they were. Two daemon calls in threads, as the daemon serves each call in a thread of its own: the
+        wait is on the turn's lock, which no call in one thread can show."""
         daemon.start()
         self.addCleanup(lambda: [m[0].close() for m in [tables.MEMS.pop(self.st, None)] if m and m[0]])
         paused, go, waited, ended = threading.Event(), threading.Event(), threading.Event(), threading.Event()
@@ -335,13 +351,13 @@ class Turn(unittest.TestCase):
                 self.lock.release()
         setattr(tables, "NEWLOCK", Turnlock)  # noqa: B010 (a lock of another type than the module's)
         state = importlib.import_module("pylib.state")
-        real, snap = state.answer, []
+        real, snap = getattr(state, name), []
 
-        def answer(db, q, a):
-            if threading.current_thread() is snap[0] and (q, a) == ("lines", ["retried"]) and not paused.is_set():
+        def read(*xs):
+            if threading.current_thread() is snap[0] and at(*xs) and not paused.is_set():
                 paused.set()
                 go.wait(60)
-            return real(db, q, a)
+            return real(*xs)
         new = line("c20261110T040000-ex-12", 12, "picked", "04:00:00", title="twelve")
         got = {}
 
@@ -354,9 +370,9 @@ class Turn(unittest.TestCase):
                                                         *[(b"A", a.encode()) for a in self.args], (b"D", b""))))
         app = threading.Thread(target=call, args=("append", (b"F", self.st.encode()), (b"A", b"append"), (b"A", b"cards"), (b"D", b""),
                                                   (b"I", (new + "\n").encode()), (b"E", b"")))
-        with mock.patch.object(state, "answer", answer):
+        with mock.patch.object(state, name, read):
             snap[0].start()
-            self.assertTrue(paused.wait(60), "the snapshot never read the card lines")
+            self.assertTrue(paused.wait(60), f"the snapshot never made the state.{name} read the case pauses at")
             app.start()
             waited.wait(60)
             with open(os.path.join(self.st, "cards.jsonl"), encoding="utf-8") as f:
@@ -527,7 +543,7 @@ class Kept(unittest.TestCase):
         """Bug caught (snapcopyheld under the Python build): a build reads the kept copy through its link
         (cards.jsonl.copy.r<pid>), the same file. A second build that adds a new line while the first still runs must
         write the copy anew, never add to it in place, or the first build's copy changes under it. The first build is
-        held at rows through CONVEYOR_SNAP_HOOK, in a thread; the second runs as a process of its own (one build at a
+        held at rows through the fact snaphook, in a thread; the second runs as a process of its own (one build at a
         time in a process: assemble.LOCK), so what is checked is the real link of a held build."""
         self.build()
         self.add(line(OPEN, 5, "build", "02:10:00"))
@@ -541,11 +557,10 @@ class Kept(unittest.TestCase):
                         f'echo > {shlex.quote(at)}; read -r _ < {shlex.quote(go)}\n')
             os.chmod(hook, 0o755)
             write(hold, "")
-            os.environ["CONVEYOR_SNAP_HOOK"] = hook
             got = []
 
             def first():
-                got.append(run_in(self.st, self.args))
+                got.append(run_in(self.st, [*self.args, f"snaphook={hook}"]))
                 with contextlib.suppress(OSError):
                     os.close(os.open(at, os.O_WRONLY | os.O_NONBLOCK))
             t = threading.Thread(target=first)

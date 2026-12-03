@@ -64,8 +64,18 @@ t_unavailable() {
   grep -q '^Conveyor alpha: unavailable' <<<"$out" || fail "a snapshot that is not JSON has no unavailable line: $out"
   ! grep -q 'in flight' <<<"$out" || fail "a snapshot that is not JSON still printed values: $out"
 }
+# Bug it catches: the note a snapshot gives once on its stderr (a set-aside record whose card's lines moved: qsay(),
+# lib/views.sh, which marks it said) was dropped with the stderr of a read that worked, and no later read said it.
+t_note() {
+  local out n='conveyor: a set-aside record of card c9 passes the record check now, but it stays in q.jsonl'
+  fixture note
+  export CONVEYOR_FOREMAN_ASK="jq -cn '$SNAP'; echo '$n' >&2"
+  out=$(cd "$M" && bash "$SRC/foreman.sh" live) || fail "the live summary failed: $out"
+  grep -qxF "alpha: $n" <<<"$out" && grep -qxF 'alpha in flight: #5 build, Main is red (abc1234) fix' <<<"$out" \
+    || fail "a snapshot that read with the note '$n' on its stderr: want its lines and the note, got $out"
+}
 
-cases=(fast unavailable)
+cases=(fast unavailable note)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

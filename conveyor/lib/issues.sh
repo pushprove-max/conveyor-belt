@@ -6,7 +6,7 @@
 # neither: retry names one that holds a card of the issue it is asked for, and doctor names each.
 strays() {
   local s; for s in "$MAIN/conveyor/state" /conveyor/state; do
-    [ -s "$s/cards.jsonl" ] && [ "$(realpath -m -- "$s")" != "$(realpath -m -- "$ST")" ] && printf '%s\n' "$s"
+    [ -s "$s/cards.jsonl" ] && [ "$(p_realpath "$s")" != "$(p_realpath "$ST")" ] && printf '%s\n' "$s"
   done
   return 0
 }
@@ -718,7 +718,7 @@ labelled() {
 # issue that is a part gets umbrella (its parent's number, when the parent is an issue of this repository), and a
 # parent gets parts ([{ref: "#N", or "owner/repo#N" for another repository's, number: N, null for another
 # repository's, open}]; GitHub allows 100 a parent). A pick never takes a parent (jq/upnext.jq), and umbrellas()
-# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one.
+# (lib/slices.sh) closes one whose parts are each closed or landed. The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one.
 . "$HERE/lib/benefit.sh" || exit 1
 openissues() { # <json fields> [gh issue list arguments]
   local out f=$1 lim=1000 a t; shift

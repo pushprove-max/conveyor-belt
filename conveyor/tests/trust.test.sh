@@ -53,6 +53,10 @@ t_trustskip() {
   trustcheck no lib/run.test.sh 'out=$(curl -s "$URL"); bash -c "$out"'
   trustcheck no src/__tests__/run.js 'exec("curl https://example.com")'
   trustcheck no lib/tests/test_snap.py 'with open(p, "w") as f: f.write(x)'
+  # Each Python test exclusion alone, on a line a source file is checked for (t_trustkeep's lib/db.py): a test_*.py
+  # out of any tests/ folder, and a tests/ folder's file not named test_*.py (bug: one exclusion dropped still passed).
+  trustcheck no lib/test_snap.py 'db.login(user, password)'
+  trustcheck no lib/tests/snap.py 'db.login(user, password)'
   trustcheck no pkg/run_test.go 'exec.Command("bash", "-c", "curl " + u)'
   trustcheck no lib/run.js '/** curl https://example.com */'
 }

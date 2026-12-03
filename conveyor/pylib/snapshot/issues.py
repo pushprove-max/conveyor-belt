@@ -25,13 +25,14 @@ class GhFailed(Exception):
     """gh failed, or its answer did not read."""
 
 
-def gh(f, args, timeout=None, failed_out=False):
+def gh(f, args, timeout=None, failed_out=False, stdin=None):
     """gh's stdout (text), run in main's checkout; GhFailed when it fails. stderr is given with the failure. With
     failed_out, the stdout of a gh that ran and failed is given too, as `a=$(gh ...)` keeps it: gh api graphql exits 1
-    on an answer with errors (an issue it cannot give) and still prints the rest."""
+    on an answer with errors (an issue it cannot give) and still prints the rest. stdin: the text gh reads (a field
+    given as `-F <name>=@-`), else none."""
     try:
         r = subprocess.run(["gh", *args], cwd=f.main, capture_output=True, text=True, timeout=timeout, check=False,
-                           stdin=subprocess.DEVNULL)
+                           **({"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}))
     except (OSError, subprocess.TimeoutExpired) as e:
         raise GhFailed(str(e)) from None
     if r.returncode != 0 and not failed_out:
@@ -142,7 +143,8 @@ def benefityes(f, issues):
     if not ns:
         return issues
     try:
-        r = json.loads(gh(f, ["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-f", f"query={benefit.query(ns)}"]))
+        # The question goes on stdin: about 300 issues with a claim pass Linux's limit for one argument (128 KiB).
+        r = json.loads(gh(f, ["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", "query=@-"], stdin=benefit.query(ns)))
     except (GhFailed, ValueError) as e:
         r = None
         if isinstance(e, GhFailed):
@@ -152,7 +154,7 @@ def benefityes(f, issues):
                 r = None
         if not isinstance(((r or {}).get("data") or {}).get("viewer", {}).get("login") if isinstance(r, dict) else None, str):
             raise GhFailed("the benefit approvals of the open issues could not be read (gh api graphql)") from None
-    return benefit.benefityes(issues, r)
+    return benefit.benefityes(issues, r, f.get("owners") or [])
 
 
 def ownerof(f):

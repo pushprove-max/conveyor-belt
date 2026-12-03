@@ -57,7 +57,12 @@ def addapi($p): def api: (.stats.apiSec | numbers) // 0;
   if [.stats.apiSec, $p.stats.apiSec] | any(type == "number") | not then .
   else (less + ($p | less)) as $l | .stats.apiSec = (api + ($p | api)) | if $l > 0 then .stats.apiLessSec = $l else del(.stats.apiLessSec) end end;
 # addmisses($p): the misses of the earlier try $p (cachemisses(), lib/claudelast.sh) added to this try's, by cause, when
-# it has some: each try counts only its own answers, so the step's misses are the sum.
-def addmisses($p): if ($p.misses | type) == "object" then .misses as $m
+# it has some: each try counts only its own answers, so the step's misses are the sum. missModels: the models of the
+# tries whose misses are summed (each try's missModels, else its model), so `history misses` (missdetail(),
+# lib/claudelast.sh) prices no try's misses at another try's model: a step that changed model between tries (`control
+# model` in a retry's wait) has misses of both.
+def missmodels: (.missModels | arrays) // [.model | strings | select(. != "")];
+def addmisses($p): if ($p.misses | type) == "object" then .misses as $m | (missmodels + ($p | missmodels) | unique) as $mm
   | .misses = reduce ("prefix", "tool", "wait") as $k ({}; .[$k] = {n: (($m[$k].n // 0) + ($p.misses[$k].n // 0)), tokens: (($m[$k].tokens // 0) + ($p.misses[$k].tokens // 0))})
+  | if $mm == [] then . else .missModels = $mm end
   else . end;

@@ -227,6 +227,8 @@ class Part:
             s = land.get(l["card"]) if l.get("result") == "fail" and isinstance(l.get("card"), str) else None
             d = self.ch.get(s) if isinstance(s, str) else None
             for fl in o.failedfiles(l) if d is not None else []:
+                if o.notown(l, fl):  # no card change's failure: it counts neither way
+                    continue
                 n = "changed" if jin(fl, d) else "caught"
                 catch.setdefault(fl, {})[n] = catch.get(fl, {}).get(n, 0) + 1
         for x in objs(arr(self.fl.get("entries"))):

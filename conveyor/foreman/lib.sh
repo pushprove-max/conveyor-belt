@@ -422,6 +422,19 @@ hostacts() {
     '. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && { [ ! -e "$l" ] || cat -- "$l"; }'
   ASK_LIMIT=10 askrun "$cmd" | jq -cR "fromjson? | objects | $ACTROW | {utc, answer}"
 }
+# AUTOWAITAWK (awk, for hostautowait and stop.sh): the "- ask-" lines an auto log (commands/auto.sh) lists under its
+# "## Waiting for the owner" heading alone, the questions auto decide left for the owner.
+AUTOWAITAWK='/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/'
+# hostautowait <main>: AUTOWAITAWK's lines of the auto log on the record's host, where ask runs, as the auto mode of the
+# record's state folder there names it (lib/standing.sh automode, of the engine the record pins there): `auto on` sets
+# the mode there (commands/auto.sh tohosts) and the engine there runs auto decide into that log (lib/needsask.sh
+# needsauto). Nothing while auto is off there, or when the engine there has no state-dir or automode.
+hostautowait() {
+  local cmd
+  printf -v cmd '%s && s=$(CONVEYOR_MAIN=%q bash "$e" state-dir) && . "${e%%/conveyor.sh}/lib/standing.sh" && l=$(automode "$s/auto/mode.json" | jq -re .log) && awk %q "$l"' \
+    "$(engine_at "$1")" "$1" "$AUTOWAITAWK"
+  ASK_LIMIT=10 askrun "$cmd"
+}
 # renewnotes <records> (the Conveyor watcher, at each poll; <records> as mine prints them): the Foreman's notes on blocked
 # cards (note.sh) stay shown while they are renewed (commands/foreman-note.sh: the snapshot shows them for NOTELEASE
 # seconds after). Each record the session wrote one in (note.sh's NOTED) gets them renewed, by ask, while that session
@@ -672,96 +685,64 @@ refused_put() { # <key>
   [ -n "${1:-}" ] || return 0
   { mkdir -p "$FD" && printf '%s\n' "$1" >> "$REFUSED" && tail -n 20 "$REFUSED" > "$REFUSED.$$" && mv -f "$REFUSED.$$" "$REFUSED"; } 2>/dev/null
 }
-# stdin_file <command>: the file the command's first `< file` redirect names, as the shell reads the name, printed; 1 when
-# there is none. A `<` inside quotes (a title) is no redirect, nor is `<<`, `<<<`, `<(`, `<&`, `<>` or one after an fd
-# number that is not 0 (`3< x.md`: a word of digits alone, not `Fix\ 3< x.md`). The name is any run of unquoted, quoted
-# and backslash-escaped parts (`./'fix notes.md'`, `fix\ notes.md`), and ends at an unquoted space or one of `<>|;&(`.
-stdin_file() {
-  local s=$1 n=${#1} i=0 c d q='' w='' pw='' st=scan # st: scan (no redirect yet), gap (after `<`), word (the name is being read); pw: the word scan is in, a quoted or escaped part as x
-  while ((i < n)); do
-    c=${s:i:1}
-    i=$((i + 1))
-    if [ "$q" = "'" ]; then # a single quote keeps every character as it is
-      if [ "$c" = "'" ]; then q=; elif [ $st = word ]; then w+=$c; fi
-      continue
-    fi
-    if [ "$c" = '\' ]; then # unquoted: keeps the next character; in double quotes: only before $ ` " \ (as bash does)
-      d=${s:i:1}
-      i=$((i + 1))
-      [ "$d" != $'\n' ] || continue # a backslash and newline is a line continuation: bash removes both
-      pw+=x; if [ $st = word ]; then
-        if [ "$q" = '"' ]; then case $d in '$' | '`' | '"' | '\') ;; *) w+=$c ;; esac; fi
-        w+=$d
-      fi
-      continue
-    fi
-    if [ "$q" = '"' ]; then
-      if [ "$c" = '"' ]; then q=; elif [ $st = word ]; then w+=$c; fi
-      continue
-    fi
-    case $c in "'" | '"')
-      q=$c pw+=x
-      [ $st != gap ] || st=word
-      continue
-      ;;
-    esac
-    case $st in
-      scan)
-        case $c in '<') [[ $pw =~ ^[0-9]+$ && ! $pw =~ ^0+$ ]] && c=fd; pw='' ;; [[:space:]] | [\>\|\;\&\(\)]) pw=''; continue ;; *) pw+=$c; continue ;; esac
-        d=${s:i:1}
-        while [ "$d" = '<' ]; do # `<<` and `<<<` read no file
-          i=$((i + 1))
-          d=${s:i:1}
-          c='<<'
-        done
-        case $c$d in fd* | '<&' | '<>' | '<(' | '<<'*) ;; *) st=gap ;; esac
-        continue
-        ;;
-      gap)
-        case $c in [[:space:]]) continue ;; esac
-        st=word
-        ;;
-    esac
-    case $c in
-      [[:space:]] | '<' | '>' | '|' | ';' | '&' | '(')
-        [ -z "$w" ] || break
-        st=scan
-        ;;
-      *) w+=$c ;;
-    esac
-  done
-  [ -n "$w" ] || return 1
-  printf '%s\n' "$w"
-}
-# recheck <repo> <main> <snapshot>, for watch-conveyor.sh: the snapshot, with only the blocked and stuck cards that
+# recheck <repo> <main> <snapshot> <file>, for watch-conveyor.sh: the snapshot, with only the blocked and stuck cards that
 # `conveyor.sh health`, read from the card records, the retried lines and the live records now, still lists so: blocked
 # ones when the records changed after the snapshot was made (recordsNewer; #1114: a card retried since was named blocked
 # again), stuck ones always, as new live output (.live) changes no card record (#1784: a card in its test step was named
 # stuck from an older snapshot), and only at the step the snapshot names: one stuck since at a newer step is not the
 # stuck card the snapshot's line names. When health does not read, the blocked cards the snapshot's recordsNow
 # (commands/snapshot.sh) holds and, of a snapshot older than the records, the stuck ones with no line since
-# (recordsNow's lines); else it as it is.
+# (recordsNow's lines); else it as it is. Health's stderr is added to <file> as it comes: its read marks a moved card's
+# note said (qsay(), lib/views.sh; over ssh too), and only a file the next poll reads (heard()) keeps one mid-read stops.
 recheck() {
   local h=''
-  jq -e '(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)' <<<"$3" >/dev/null 2>&1 && { h=$(ask "$1" "$2" health 2>/dev/null) || h=''; } \
+  jq -e '(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)' <<<"$3" >/dev/null 2>&1 && { h=$(ask "$1" "$2" health 2>>"$4") || h=''; } \
     && jq -c --arg h "$h" '([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
       | ([$h.stuck | arrays | map(objects | {card, step})] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
       | if (.health.stuck | type) != "array" then . elif $s then .health.stuck |= map(select({card, step} | IN($s[]))) elif $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end' <<<"$3" 2>/dev/null && return
   printf '%s\n' "$3"
 }
+# heard <file>, for watch-conveyor.sh record(): the notes of a set-aside record (qsay(), lib/views.sh) in the reads'
+# stderr, saved in <file>. The read marks a moved card's note said, so no later read prints it again: the poll wakes on
+# it (setasiderows) or no one sees it.
+heard() {
+  grep -F 'conveyor: a set-aside record of card ' "$1" 2>/dev/null || :
+}
+# setasiderows <notes>: a poll row (<key> TAB <kind> TAB <issues> TAB <text>) for each note heard() gave, once each, its
+# key the note's cksum: the next poll, which does not hear it again, drops the key, so each note wakes once.
+setasiderows() {
+  local l k
+  while IFS= read -r l; do
+    [ -z "$l" ] || { k=$(printf '%s\n' "$l" | cksum) && printf 'setaside:%s\tset aside\t\t%s\n' "${k// /-}" "$l"; } || return # an empty line is no note, and no failure
+  done < <(awk '!s[$0]++' <<<"$1")
+}
+# setasidekeep <file> <repo> <notes>, for watch-conveyor.sh record() with $SEEN, before a snapshot read empties the
+# stderr file that holds <notes>: <file> then holds each note of <file> and <notes> whose wake is not put yet (no key of
+# its row, setasiderows(), in $SEEN), and is removed with none left. A note is said once, so it stays on disk until a
+# wake holds it: a stop of the watcher at any point before that leaves it for the next poll. Nonzero when <file> was
+# not written: the stderr file must then not be emptied.
+setasidekeep() {
+  local keep
+  keep=$(setasiderows "$(cat -- "$1" 2>/dev/null)"$'\n'"$3" | awk -F'\t' -v p="$2/" 'FILENAME == ARGV[1] { s[$0]; next } !((p $1) in s) { print $4 }' "$SEEN" -) || return
+  [ -n "$keep" ] || { rm -f -- "$1"; return; }
+  printf '%s\n' "$keep" > "$1.tmp" && mv -- "$1.tmp" "$1"
+}
 # restuck <the last record read>, for watch-conveyor.sh poll() with its $RECS, $FD and $SEEN: the poll's rows on stdin,
 # less each stuck or stopped card, not reported yet, of a record read before that one that recheck() of its kept
 # snapshot, made now, no longer lists stuck at the same step: the reads of the records after it can take minutes, in
-# which the card can land or move on. A record whose kept snapshot does not read keeps its rows.
+# which the card can land or move on. A record whose kept snapshot does not read keeps its rows. recheck()'s stderr goes
+# to the record's error file, which the next poll keeps the notes of (setasidekeep()); each note adds its row once.
 restuck() {
-  local rows repo main snap keep
+  local rows repo main snap keep f ok
   rows=$(cat)
   while IFS=$'\t' read -r repo main; do
     [ "$repo" != "$1" ] || continue
     awk -F'\t' -v r="$repo" '!cur { seen[$0]; next } $1 == r && ($3 == "stuck" || $3 == "stopped") && $2 !~ /^stopped:engine:/ && !(($1 "/" $2) in seen)' \
       "$SEEN" cur=1 - <<<"$rows" | grep -q . || continue
     snap=$(cat "$FD/conveyor-snapshot-$repo.json" 2>/dev/null) && jq -e objects <<<"$snap" >/dev/null 2>&1 || continue
-    keep=$(recheck "$repo" "$main" "$snap" | jq -r '.health.stuck | arrays | .[] | objects | .card | strings') || continue
+    f=$FD/conveyor-watch-$repo.err
+    keep=$(recheck "$repo" "$main" "$snap" "$f" | jq -r '.health.stuck | arrays | .[] | objects | .card | strings'); ok=$?
+    rows=$(setasiderows "$(heard "$f")" | awk -F'\t' -v r="$repo" 'FILENAME == ARGV[1] { k[$1 FS $2]; print; next } !((r FS $1) in k) { print r "\t" $0 }' <(printf '%s\n' "$rows") -); [ "$ok" = 0 ] || continue
     rows=$(awk -F'\t' -v r="$repo" 'FILENAME == ARGV[1] { k[$0]; next } !cur { seen[$0]; next }
       $1 == r && ($3 == "stuck" || $3 == "stopped") && $2 !~ /^stopped:engine:/ && !(($1 "/" $2) in seen) { split($2, c, ":"); if (!(c[2] in k)) next } { print }' \
       <(printf '%s\n' "$keep") "$SEEN" cur=1 - <<<"$rows")

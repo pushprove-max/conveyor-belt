@@ -10,6 +10,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart(), cxwarm()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
 
 # Bugs: a Codex builder model is run on Claude Code, or Codex runs outside the worktree, on another model or effort,
 # without the card's prompt, with no sandbox, with /tmp or $TMPDIR taken out of the sandbox (the brief's background
@@ -142,13 +143,10 @@ t_codexfastpath() {
   d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib"
   cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$e/lib/" || fail "the engine copy could not be made"
   eval "$(grep '^SERENAREAD=' "$SRC/lib/serena.sh")" && [ "${#SERENAREAD[@]}" -gt 1 ] || fail "lib/serena.sh has no SERENAREAD of more than one tool"
-  printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hooked\"}}"' > "$d/deny.sh"
-  # A bash that counts each run of guard.sh, then runs the real one.
-  printf '#!/bin/sh\ncase "$1" in */guard.sh) echo x >> %q;; esac\nexec %q "$@"\n' "$d/spawns" "$(command -v bash)" > "$d/bin/bash"
-  chmod +x "$d/deny.sh" "$d/bin/bash"; : > "$d/spawns"; hook() { jq -n --arg m "$1" --arg c "$d/deny.sh" '{matcher: $m, hooks: [{type: "command", command: $c}]}'; }
-  jq -n --argjson b "$(hook Bash)" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [$b]}}' > "$d/s.json"
-  jq -n --argjson t "$(hook 'TodoWrite|mcp__serena__find_symbol')" '{hooks: {PreToolUse: [$t]}}' > "$d/todo.json"
-  jq -n --argjson r "$(hook '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
+  gsprep "$d" || fail "the refusing hook and the bash that counts guard.sh's runs could not be made in $d"
+  jq -n --argjson b "$(gshook "$d" Bash)" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [$b]}}' > "$d/s.json"
+  jq -n --argjson t "$(gshook "$d" 'TodoWrite|mcp__serena__find_symbol')" '{hooks: {PreToolUse: [$t]}}' > "$d/todo.json"
+  jq -n --argjson r "$(gshook "$d" '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
   # <settings> <tool> <input>: one line, the settings' name, the call, the spawns of guard.sh, the exit and stderr's first line.
   call() {
     local n rc; n=$(wc -l < "$d/spawns")
@@ -171,11 +169,14 @@ t_codexfastpath() {
   grep -qF 's mcp__serena__replace_symbol_body {"name_path":"f","body":"x"} spawns 0 rc=2 conveyor: the tool mcp__serena__replace_symbol_body is not one a card session may use' <<<"$out" \
     && grep -qF 's mcp__other__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__other__find_symbol is not one a card session may use' <<<"$out" \
     || fail "mcp__serena__replace_symbol_body, or mcp__other__find_symbol, was let through: $out"
-  # SERENAREAD as the hook cannot read it: no line, an empty list, two lines.
-  for v in '' 'SERENAREAD=()' $'SERENAREAD=(find_symbol)\nSERENAREAD=(replace_symbol_body)'; do
-    grep -v '^SERENAREAD=' "$SRC/lib/serena.sh" > "$e/lib/serena.sh"; [ -z "$v" ] || printf '%s\n' "$v" >> "$e/lib/serena.sh"
-    o=$(call s mcp__serena__find_symbol '{"name_path":"f"}'); grep -qF "spawns 0 rc=2 conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in $e/lib/serena.sh) cannot be read" <<<"$o" \
-      || fail "with lib/serena.sh's SERENAREAD lines [$v], mcp__serena__find_symbol was not refused: $o"
+  # SERENAREAD as the hook cannot read it: no line, an empty list, two lines. The refusal names the line it rejects
+  # (bug caught: one message for all three, with no line number, so a duplicate could not be found).
+  grep -v '^SERENAREAD=' "$SRC/lib/serena.sh" > "$d/rest"; n=$(($(wc -l < "$d/rest") + 1))
+  for v in "|no line sets it" "SERENAREAD=()|line $n is \"SERENAREAD=()\"" \
+    $'SERENAREAD=(find_symbol)\nSERENAREAD=(replace_symbol_body)'"|lines $n and $((n + 1)) each set it"; do
+    cp "$d/rest" "$e/lib/serena.sh"; [ -z "${v%|*}" ] || printf '%s\n' "${v%|*}" >> "$e/lib/serena.sh"
+    o=$(call s mcp__serena__find_symbol '{"name_path":"f"}'); grep -qF "spawns 0 rc=2 conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in $e/lib/serena.sh) cannot be read (${v#*|})" <<<"$o" \
+      || fail "with lib/serena.sh's SERENAREAD lines [${v%|*}], mcp__serena__find_symbol was not refused naming (${v#*|}): $o"
   done
 }
 

@@ -130,6 +130,10 @@ mapother() { # <dir> <test file>
   grep -qE "(from|import|require\\()[[:space:]]*['\"]claude-code/testing['\"]" "$1/$2" 2>/dev/null || return 1
   echo "it imports claude-code/testing, so it runs only under Claude Code's mod test runner"
 }
+# GOPKGDIR: the jq definition gopkgdir, the package folder of a Go file's path: the path without its last part, "." for
+# a file at the root. mapcollect() runs each such folder once, and mapredo() (lib/testmaphand.sh) runs again each
+# test file of one.
+GOPKGDIR='def gopkgdir: if test("/") then sub("/[^/]*$"; "") else "." end; '
 mapcollect() { # <dir> <language> <tmp folder> [<file of the test files to run, one a line>]
   local d=$1 lang=$2 tmp=$3 abs t n=0 k=0 ok=0 rc cmd m ts mod rx w fl=()
   if [ -n "${4:-}" ]; then mapfile -t ts < <(grep . "$4"); else mapfile -t ts < <(maptests "$d" "$lang"); fi
@@ -198,7 +202,7 @@ mapcollect() { # <dir> <language> <tmp folder> [<file of the test files to run, 
         else mapfile -t w < <(printf '%s\n' "${ts[@]}" | grep -E "$rx"); mapskip "$tmp" '' "${w[@]}"; fi
         cat "$tmp/out" >> "$tmp/log" 2>/dev/null; rm -f "$tmp/out" "$tmp/go$n"
         [ -z "${MAPRUN:-}" ] || { k=$((k + $(printf '%s\n' "${ts[@]}" | grep -cE "$rx"))); mapstep $k; }
-      done < <(printf '%s\n' "${ts[@]}" | sed -e 's|/[^/]*$||' -e 's|^[^/]*_test\.go$|.|' | sort -u) ;;
+      done < <(printf '%s\n' "${ts[@]}" | jq -Rr "$GOPKGDIR"'gopkgdir' | sort -u) ;;
     rust)
       for t in "${ts[@]}"; do
         n=$((n + 1)); m=${t##*/}; m=${m%.rs}
@@ -301,6 +305,11 @@ mapbuild() { # <dir> [update]
   # An update runs only the test files mapredo() gives, and with none runs nothing: its pairs, skipped and unrun are empty.
   if [ "${2:-}" = update ]; then up=("$tmp/run" "$tmp/gone" "$tmp/unrun"); : > "$tmp/pairs"; : > "$tmp/skipped"; : > "$tmp/unrun"; mapredo "$1" "$tmp" "$sha" 2> "$tmp/err" || rc=1; fi
   [ $rc != 0 ] || { [ ${#up[@]} != 0 ] && [ ! -s "$tmp/run" ]; } || mapcollect "$1" "$lang" "$tmp" "${up[@]:0:1}" > "$tmp/pairs" 2> "$tmp/err" || rc=1
+  # An update's run read <dir>'s files as they were while it ran: a commit landed since its start (a test file that
+  # imports another source) gave it coverage of no commit it writes. Its files are run again from the map's commit at
+  # the next update, as the map there is kept; with no run, nothing was read.
+  [ $rc != 0 ] || [ ${#up[@]} = 0 ] || [ ! -s "$tmp/run" ] || [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$sha" ] \
+    || { echo "main moved on from $sha while its test files ran, so the coverage read may be of a later commit" > "$tmp/err"; rc=1; }
   [ $rc != 0 ] || [ ${#up[@]} != 0 ] || [ -s "$tmp/pairs" ] || { echo 'it mapped no test file' > "$tmp/err"; rc=1; }
   sec=$((SECONDS - at))
   if [ $rc = 0 ] && mapwrite "$1" "$tmp/pairs" "$tmp/skipped" "$lang" "$sec" "$sha" "${up[@]}" 2> "$tmp/save.err"; then

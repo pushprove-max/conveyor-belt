@@ -37,8 +37,8 @@
 #   the case is run alone once more at the commit origin has ($CARDS/fulltest/base): failing there too, it was already
 #   failing before them; passing there, the landed commit that plausibly caused it is the newest of them that changed
 #   the case's file, else the newest of them. With none, it was already failing before them. The issue filed last for
-#   the same area, while it is open, is reused (the area's first batch as a comment), never a second; one GitHub says
-#   nothing of files nothing for that area.
+#   the same area, while it is open, is reused (each batch of the area as a comment on it), never a second; when
+#   GitHub says nothing of one, nothing is filed for that area.
 # - else (it also passed alone, matched FULL_OUTSIDE in some runs only, or was already failing before the landed
 #   commits): unconfirmed, with why; no issue is filed (#2524).
 # A run that cannot start (its worktree, its test slots) tested nothing: its line says why (state error).

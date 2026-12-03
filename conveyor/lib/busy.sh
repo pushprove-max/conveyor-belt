@@ -16,25 +16,30 @@ BUSY_MIN=5
 
 # Every process now, one a line, tab-separated: pid, parent, CPU (percent of one core over the last <seconds>, - with
 # none), folder it works in, command, RAM (its resident memory in MB, - with none) and disk I/O (the MB a second it read
-# and wrote over the last <seconds>, - with none). Linux reads /proc twice, <seconds> apart (a process's I/O only when
-# /proc lets this user read it: its own, or all as root), and the folders all at once (find); macOS asks ps (its %CPU,
+# and wrote between its two I/O reads, which take in the <seconds>, - with none). Linux reads /proc twice, <seconds>
+# apart (a process's I/O only when /proc lets this user read it: its own, or all as root), and the folders all at once
+# (find); macOS asks ps (its %CPU,
 # a recent average, whatever <seconds>, and its RSS; it gives no disk I/O of a process) and lsof.
 busy_table() { # <seconds>
-  local a b hz pg ia='' ib=''
+  local a b hz pg ia='' ib='' t0 t1 t2 t3 iolook=0
   if [ -r /proc/self/stat ]; then
     hz=$(getconf CLK_TCK 2>/dev/null) && [ "${hz:-0}" -gt 0 ] || hz=100
     pg=$(getconf PAGESIZE 2>/dev/null) && [ "${pg:-0}" -gt 0 ] || pg=4096
-    # The I/O scans are outside the two CPU reads, so the CPU's time is the look's alone, as it is divided by.
-    a=''; [ "$1" = 0 ] || { ia=$(grep -sH -E '^(read|write)_bytes:' /proc/[0-9]*/io); a=$(cat /proc/[0-9]*/stat 2>/dev/null); sleep "$1"; }
+    # The I/O scans are outside the two CPU reads, so the CPU's time is the look's alone, as it is divided by. The I/O
+    # read between the two scans spans the CPU reads and the look too, so it is divided by the time from the middle of
+    # the first scan to the middle of the second (microseconds, EPOCHREALTIME without its point), not by the look.
+    a=''; [ "$1" = 0 ] || { t0=${EPOCHREALTIME//[!0-9]/}; ia=$(grep -sH -E '^(read|write)_bytes:' /proc/[0-9]*/io); t1=${EPOCHREALTIME//[!0-9]/}
+      a=$(cat /proc/[0-9]*/stat 2>/dev/null); sleep "$1"; }
     b=$(cat /proc/[0-9]*/stat 2>/dev/null)
-    [ "$1" = 0 ] || ib=$(grep -sH -E '^(read|write)_bytes:' /proc/[0-9]*/io)
+    [ "$1" = 0 ] || { t2=${EPOCHREALTIME//[!0-9]/}; ib=$(grep -sH -E '^(read|write)_bytes:' /proc/[0-9]*/io); t3=${EPOCHREALTIME//[!0-9]/}
+      iolook=$(((t2 + t3 - t0 - t1) / 2)); }
     { echo @a; [ -z "$a" ] || printf '%s\n' "$a"
       echo @b; printf '%s\n' "$b"
       echo @ia; [ -z "$ia" ] || printf '%s\n' "$ia"
       echo @ib; [ -z "$ib" ] || printf '%s\n' "$ib"
       echo @d; find /proc/[0-9]*/cwd -maxdepth 0 -printf '%h\t%l\n' 2>/dev/null
       echo @p; ps -A -o pid= -o args= 2>/dev/null
-    } | awk -v look="$1" -v hz="$hz" -v pg="$pg" '
+    } | awk -v look="$1" -v iolook="$iolook" -v hz="$hz" -v pg="$pg" '
       /^@/ { s = $0; next }
       s == "@a" || s == "@b" { p = $1; r = $0; i = index(r, " ("); j = length(r); while (j > 0 && substr(r, j, 1) != ")") j--
         c = substr(r, i + 2, j - i - 2); n = split(substr(r, j + 2), f, " ")
@@ -46,7 +51,7 @@ busy_table() { # <seconds>
       s == "@p" { p = $1; r = $0; sub(/^ *[0-9]+ /, "", r); if (r != "") cmd[p] = r }
       END { for (p in t2) { u = "-"; if (look > 0 && (p in t1)) u = sprintf("%.1f", (t2[p] - t1[p]) * 100 / hz / look)
         m = (rss[p] ~ /^[0-9]+$/) ? sprintf("%.1f", rss[p] * pg / 1048576) : "-"
-        o = (look > 0 && (p in io1) && (p in io2) && io2[p] >= io1[p]) ? sprintf("%.1f", (io2[p] - io1[p]) / 1048576 / look) : "-"
+        o = (iolook > 0 && (p in io1) && (p in io2) && io2[p] >= io1[p]) ? sprintf("%.1f", (io2[p] - io1[p]) / 1048576 / (iolook / 1000000)) : "-"
         x = cmd[p]; gsub(/\t/, " ", x); y = cwd[p]; gsub(/\t/, " ", y); printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p, pp[p], u, y, x, m, o } }'
     return 0
   fi

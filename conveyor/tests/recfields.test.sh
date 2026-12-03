@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases (#2614): each engine writer of cardKind and cacheFirst writes a card-record line the record check
-# (jq/check.jq) accepts, on each step it writes it on. The other writers the issue names are checked where they run:
+# (pylib/schema.py) accepts, on each step it writes it on. The other writers the issue names are checked where they run:
 # pick.sh's test and release kinds in cardlanes.test.sh t_lanespick, card.sh's proofLines in reviewprompt.test.sh
 # t_prooflines, and pretest()'s before (cardland.sh) in reuse.test.sh t_pretestpass.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this

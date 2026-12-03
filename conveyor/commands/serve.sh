@@ -10,6 +10,9 @@
 . "$HERE/lib/review.sh" || exit 1
 . "$HERE/lib/testrun.sh" || exit 1
 . "$HERE/lib/claim.sh" || exit 1
+# conveyor.sh loads nofsmonitor.sh before this file; it is named here as well, for a card that takes new code as it
+# runs loads only the files of this list (codeload(), lib/card.sh), and push.sh, contract.sh and mainred.sh call it.
+. "$HERE/lib/nofsmonitor.sh" || exit 1
 . "$HERE/lib/push.sh" || exit 1
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/heals.sh" || exit 1

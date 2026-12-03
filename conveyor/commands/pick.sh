@@ -61,6 +61,6 @@ fi
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
-[ $# = 6 ] && [ "$2" = --dry ] && [ "$3" = --issues ] && [ "$5" = --state ] && set -- "$1" "$2" "$3" "$(cd "$CALLED" && realpath -e -- "$4")" "$5" "$(cd "$CALLED" && realpath -e -- "$6")" \
+[ $# = 6 ] && [ "$2" = --dry ] && [ "$3" = --issues ] && [ "$5" = --state ] && set -- "$1" "$2" "$3" "$(cd "$CALLED" && p_realpath "$4")" "$5" "$(cd "$CALLED" && p_realpath "$6")" \
   && [ -f "$4" ] && [ -d "$6" ] || { echo "usage: conveyor.sh pick --dry --issues <file> --state <dir>" >&2; exit 2; }
 drypick "$4" "$6"

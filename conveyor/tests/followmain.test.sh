@@ -274,7 +274,7 @@ t_followtakelight() {
   pushed 'echo y >> docs/x.md'
   # shellcheck disable=SC2034 # U is read by the commands serveeng() runs below
   U=$NEW
-  pushed 'echo "# x" >> conveyor/jq/check.jq'; H=$NEW
+  pushed 'echo "# x" >> conveyor/jq/rows.jq'; H=$NEW
   # The loop on $B's install, between its looks, with no commit taken yet: its turn's count (turncount, with run()'s
   # variables of a turn with no card, its restart not due) marks it stale and held (old); main at $L (docs) is taken, and the next count clears the
   # mark. Then the project's engine is $U (docs), with no install to read its files from; then main at $H
@@ -312,7 +312,7 @@ t_followtakerelease() {
   setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT; newloop
   tune '.plugin = {follow: "main"}'; mainat "$B"
   bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "the loop's commit was not installed"
-  pushed 'echo "# x" >> conveyor/jq/check.jq'; H=$NEW
+  pushed 'echo "# x" >> conveyor/jq/rows.jq'; H=$NEW
   out=$(serveeng "$V/$B/conveyor" 'mainat "$H"; takeby "$B" >/dev/null
     mkdir -p "$CARDS/release" && exec {lk}>>"$CARDS/release/lock" && flock -n "$lk" || exit 9
     loop=$BASHPID; eval "real$(declare -f asked)"

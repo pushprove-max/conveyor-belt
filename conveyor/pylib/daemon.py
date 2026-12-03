@@ -6,8 +6,8 @@ Usage: python3 -S -m pylib.daemon <sock>    (state.py --daemon <sock> runs it to
 
 A call: 'M' <module>, optional, first (with none, the module is state); 'F' <folder>; 'A' <arg> for each arg; 'D';
 then, when the module reads the call's stdin (its reads(args)), 'I' <stdin bytes> until 'E'. A call whose module
-does not read its stdin is answered without waiting for its end. The answer is the call's stdout ('O'), its stderr ('R')
-and its exit code ('X'), as a call of the module run on its own gives them. A module the daemon does not serve, and
+does not read its stdin is answered without waiting for its end. The answer is the call's stderr ('R', each write sent
+as it is made), its stdout ('O') and its exit code ('X'), as a call of the module run on its own gives them. A module the daemon does not serve, and
 any other frame order, are refused with exit 2. The daemon prints "ready" on stdout once it listens, and runs until a
 SIGTERM or SIGINT; the socket file is removed then. A path it is given (the folder, a path in the args that the
 module checks with mine()) must be absolute, and not under /dev or /proc: it has not the caller's working folder or
@@ -120,11 +120,32 @@ def called(c):
     return m, folder, args
 
 
+class Live(io.TextIOBase):
+    """A call's stderr in the daemon: each write goes to the caller at once, as one 'R' frame on the connection c, as
+    a module run on its own writes its stderr while it runs: a notice given before slow work (that the snapshot is made
+    from the whole card records, and takes longer) reaches the caller before that work, not once the call ends."""
+    def __init__(self, c):
+        super().__init__()
+        self.c = c
+
+    def writable(self):
+        return True
+
+    def write(self, s):
+        b = s.encode("utf-8", "surrogateescape")
+        if b:
+            try:
+                self.c.sendall(b"R" + struct.pack(">I", len(b)) + b)
+            except OSError:
+                pass  # the caller is gone: no one reads the answer
+        return len(s)
+
+
 def request(c):
-    """One call on the connection c (called()), answered as the module run on its own answers it: 'O' <stdout>,
-    'R' <stderr>, 'X' <exit code>. A database or file error that would end the module with a traceback ends the call
-    with 1."""
-    REQ.data, REQ.out, REQ.err = None, io.StringIO(), io.StringIO()
+    """One call on the connection c (called()), answered as the module run on its own answers it: 'R' <stderr> as it
+    is written (Live), then 'O' <stdout>, 'X' <exit code>. A database or file error that would end the module with a
+    traceback ends the call with 1."""
+    REQ.data, REQ.out, REQ.err = None, io.StringIO(), Live(c)
     try:
         m, folder, args = called(c)
         code = m.run(folder, args)
@@ -135,10 +156,9 @@ def request(c):
         traceback.print_exc(file=sys.stderr)
         code = 1
     try:
-        for t, s in ((b"O", REQ.out), (b"R", REQ.err)):
-            b = s.getvalue().encode("utf-8", "surrogateescape")
-            if b:
-                c.sendall(t + struct.pack(">I", len(b)) + b)
+        b = REQ.out.getvalue().encode("utf-8", "surrogateescape")
+        if b:
+            c.sendall(b"O" + struct.pack(">I", len(b)) + b)
         c.sendall(b"X" + struct.pack(">I", 4) + struct.pack(">I", code))
     except OSError:
         pass  # the caller is gone: no one reads the answer

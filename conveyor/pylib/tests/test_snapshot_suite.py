@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow, serena and bench made in Python
-(pylib/snapshot/suite.py, bench.py), against the shell's (surveystate(), lib/survey.sh; spsnap() and spnow(),
-lib/suiteplan.sh; serenastatus(), lib/serena.sh; the bench part of snapshot() with swe_versionsnow(), bench/swe.sh, and
+"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow, tests.patternScan, serena and bench made in
+Python (pylib/snapshot/suite.py, bench.py), against the shell's (surveystate(), lib/survey.sh; spsnap() and spnow(),
+lib/suiteplan.sh; pssnap(), lib/patternscan.sh; serenastatus(), lib/serena.sh; the bench part of snapshot() with swe_versionsnow(), bench/swe.sh, and
 the jq of lib/snapshot.sh that puts them in the record) on the same state folder: each field the same JSON text,
 number for number and key for key. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_suite.py."""
@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -33,7 +34,7 @@ PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", 
         "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
                    "nonProductAreas": []},
         "test": {"command": "bash run-tests.sh"}, "push": {"env": {}}, "models": {}}
-FIELDS = ("survey", "suitePlan", "suiteNow", "serena", "bench")
+FIELDS = ("survey", "suitePlan", "suiteNow", "patternScan", "serena", "bench")
 
 
 def write(path, text):
@@ -93,6 +94,25 @@ def state(d, st, s1, s2, s3):
     write(os.path.join(ta, "p2.json"), json.dumps({**plan, "id": "p2", "start": "2026-11-06T00:00:00Z", "asked": "x"}))
     write(os.path.join(ta, "p3.json"), json.dumps({**plan, "id": "p3", "start": "2026-11-09T00:00:00Z", "state": "running"}))
     write(os.path.join(ta, "j.json"), json.dumps({"id": "j", "action": "judge", "state": "done", "start": "2026-11-10T00:00:00Z"}))
+    # Pattern scans: a1 started first and ended last, so the store's lastScanId is a1; a2 started later and ended done
+    # first; the newest failed. a1 is taken as the one that ended done last (its patterns false: [], its skipped null:
+    # []); the store as psstore() writes it, with a key the snapshot leaves out.
+    scan = {"action": "pattern-scan", "state": "done", "commit": s1, "cli": "claude", "model": "m", "effort": "low", "mode": "history",
+            "since": "all", "area": None, "diffSpec": None, "diffs": "hotspots", "patterns": False, "cards": [{"n": 1}], "skipped": None}
+    write(os.path.join(ta, "0000000000a1.json"), json.dumps({**scan, "id": "0000000000a1", "start": "2026-11-04T00:00:00Z", "end": "2026-11-06T02:00:00Z"}))
+    write(os.path.join(ta, "0000000000a2.json"), json.dumps({**scan, "id": "0000000000a2", "start": "2026-11-06T00:00:00Z", "end": "2026-11-06T01:00:00Z"}))
+    write(os.path.join(ta, "0000000000a3.json"), json.dumps({**scan, "id": "0000000000a3", "start": "2026-11-09T00:00:00Z", "state": "failed"}))
+    # Not yet ended: a4 says running but its runner is gone (testacts() sets it failed); a5 and a6 queued, a6 asked
+    # first, a5 with the later start, so a5 is first in the records' newest-first list and a6 is the one to take.
+    write(os.path.join(ta, "0000000000a4.json"), json.dumps({**scan, "id": "0000000000a4", "start": "2026-11-10T03:00:00Z", "state": "running", "pid": DEAD}))
+    write(os.path.join(ta, "0000000000a5.json"), json.dumps({**scan, "id": "0000000000a5", "start": "2026-11-10T02:00:00Z", "state": "queued", "asked": 2}))
+    write(os.path.join(ta, "0000000000a6.json"), json.dumps({**scan, "id": "0000000000a6", "start": "2026-11-10T01:00:00Z", "state": "queued", "asked": 1}))
+    write(os.path.join(ta, "patterns.json"), json.dumps({"watermarkSha": s1, "lastScanId": "0000000000a1", "lastScanAt": "2026-11-06T02:00:00Z",
+                                                         "patterns": [{"id": "p1", "status": "proposed", "baselinePerWeek": 0.5},
+                                                                      {"id": "p2", "status": "landed", "landedSha": s1, "baselinePerWeek": 2, "afterPerWeek": 0.5},
+                                                                      {"id": "p3", "status": "landed", "baselinePerWeek": 1, "afterPerWeek": None},
+                                                                      {"id": "p4", "status": "landed", "baselinePerWeek": True, "afterPerWeek": 1},
+                                                                      {"id": "p5", "status": "filed", "baselinePerWeek": 1, "afterPerWeek": 0}], "other": 1}))
     write(os.path.join(d, "cfg", "conveyor", "host.json"), json.dumps({"testTmpfs": "auto", "testTmpMB": 1, "reserveCores": [0]}))
     write(os.path.join(st, "bench", "swe", "board.json"), json.dumps({
         "live": {"state": "running", "pid": DEAD, "current": "t1", "active": ["a"], "run": "r1"}, "soloKey": "stale",
@@ -139,9 +159,9 @@ cp "$STATE" "$READ" 2>/dev/null || : > "$READ"
 svy=$(surveystate 2>/dev/null) && [ -n "$svy" ] || svy=null
 snappart serena "$(serenakey)" "$d/serena" serenastatus 2>/dev/null && [ -s "$d/serena" ] || echo null > "$d/serena"
 eval "$5"
-jq -cn --argjson tp '[{"settings": {}}]' --argjson svy "$svy" --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --slurpfile sr "$d/serena" \
+jq -cn --argjson tp '[{"settings": {}}]' --argjson svy "$svy" --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --slurpfile pss <(pssnap) --slurpfile sr "$d/serena" \
   --slurpfile bn "$d/bench" --argjson bv "$bv" "{} | .serena = \$sr[0] | $6 | {survey: .tests.settings.survey, suitePlan: .tests.suitePlan,
-  suiteNow: .tests.suiteNow, serena, bench}"
+  suiteNow: .tests.suiteNow, patternScan: .tests.patternScan, serena, bench}"
 jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
   '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd}'
 rm -rf "$d"
@@ -159,16 +179,20 @@ def shellparts():
 
 
 def stale(st, src):
-    """versions.json as an earlier hour left it for the source src."""
-    write(os.path.join(st, "bench", "swe", "versions.json"), json.dumps({"key": f"{src} 2026-11-09T05", "versions": [{"name": "v0.1.0", "commit": "abc"}]}))
+    """versions.json as the hour before NOW's left it for the source src: one hour old, so a snapshot that keeps the
+    list longer than its hour (a day) reads it in place of the source."""
+    hour = time.strftime("%Y-%m-%dT%H", time.gmtime(NOW - 3600))
+    write(os.path.join(st, "bench", "swe", "versions.json"), json.dumps({"key": f"{src} {hour}", "versions": [{"name": "v0.1.0", "commit": "abc"}]}))
 
 
 class Same(unittest.TestCase):
-    def compare(self, full, gone=None):
+    def compare(self, full, gone=None, acts=None):
         """gone: a bench source that is no folder (one that cannot be read, or a URL git reads), with stale() kept
-        versions of it."""
+        versions of it; acts: more files of the test actions' folder, {name: text, or a value written as JSON}."""
         with tempfile.TemporaryDirectory() as d:
             main, st, src = fixture(d, full)
+            for n, v in (acts or {}).items():
+                write(os.path.join(st, "testactions", n), v if isinstance(v, str) else json.dumps(v))
             if gone:
                 src = gone
                 stale(st, src)
@@ -192,7 +216,7 @@ class Same(unittest.TestCase):
             self.assertEqual(rc, 0, perr.getvalue()[-2000:])
             r = jqv.loads(pout.getvalue())
             py = {"survey": r["tests"]["settings"]["survey"], "suitePlan": r["tests"]["suitePlan"], "suiteNow": r["tests"]["suiteNow"],
-                  "serena": r["serena"], "bench": r["bench"]}
+                  "patternScan": r["tests"]["patternScan"], "serena": r["serena"], "bench": r["bench"]}
             for k in FIELDS:
                 self.assertEqual(enc(py[k]), enc(want[k]), f"{k}: the Python snapshot's is the first, the shell's the second")
             self.assertEqual(list(r).index("serena"), list(r).index("lintCommands") + 1, "serena is not where the shell puts it")
@@ -221,13 +245,45 @@ class Same(unittest.TestCase):
         self.assertEqual((a["testTmpfs"]["on"], a["test.poolCommand"]["on"], a["test.cache"]["on"]), (linux, True, True))
         self.assertEqual((py["serena"]["version"], py["bench"]["live"]["state"]), ("serena 1.2.3", "stopped"))
         self.assertEqual([x["name"] for x in py["bench"]["versions"]], ["main", "v1.10.0", "v1.2.0"])
+        # Bugs caught: the snapshot did not publish the store's watermark with the scan that ended done last, took the
+        # scan that started last (a2), or left out latest's commit, cards or skipped (the Board's Latest scan reads them).
+        s = py["patternScan"]
+        self.assertEqual((s["latest"]["id"], s["latest"]["patterns"], s["lastScanId"], [p["id"] for p in s["patterns"]], "other" in s),
+                         ("0000000000a1", [], "0000000000a1", ["p1", "p2", "p3", "p4", "p5"], False))
+        self.assertEqual((s["latest"]["commit"], s["latest"]["cards"], s["latest"]["skipped"]), (s["watermarkSha"], [{"n": 1}], []))
+        # Bug caught: the tracked rates of a landed pattern not shown, or shown for one with no measure since its
+        # landing (p3), a rate that is no number (p4) or a pattern not landed (p5).
+        self.assertEqual(s["tracked"], [{"id": "p2", "landedSha": s["watermarkSha"], "baselinePerWeek": 2, "afterPerWeek": 0.5, "delta": -1.5}])
+        # Bugs caught: the commits on main after the watermark (s1; main has s2 and s3 after it) not counted; running
+        # given as a record whose runner is gone (a4), as the newest queued one (a5) not the one asked first (a6), or
+        # not at all.
+        self.assertEqual((s["commitsSinceWatermark"], s["running"]["id"], s["running"]["state"], next(iter(s))), (2, "0000000000a6", "queued", "running"))
 
     def test_no_source_state(self):
         """Bug caught: with no survey record, suite plan, suite run, host file, board, kept versions or serena, the
         Python snapshot gives these fields otherwise than the shell (a plan or run where the shell has null, a survey
         with a last, serena installed, a board of its own)."""
         py, _ = self.compare(False)
-        self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["serena"]["installed"]), (None, None, None, False))
+        # Bug caught too: with no pattern scan and no store, tests.patternScan missing or null where the Board reads
+        # its keys, not those of the empty store with nothing running.
+        self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["serena"]["installed"], py["patternScan"]),
+                         (None, None, None, False, {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
+                                                    "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []}))
+
+    def test_running_pattern_scan(self):
+        """Bugs caught: the pattern scan running now (b1) not given as tests.patternScan.running when 21 newer actions
+        push it out of the 20 records testacts() lists, or a queued one (b2, in that list) given instead; latest taken
+        from the store's lastScanId (b1, which wrote the store and is not done yet) and not the scan that ended done
+        (b3); or, with a watermark that main does not hold, a count of commits where the shell gives null."""
+        live = {"id": "0000000000b1", "action": "pattern-scan", "state": "running", "pid": os.getpid(), "start": "2026-11-01T00:00:00Z"}
+        queued = {"id": "0000000000b2", "action": "pattern-scan", "state": "queued", "asked": 0, "start": "2026-11-30T00:00:00Z"}
+        done = {"id": "0000000000b3", "action": "pattern-scan", "state": "done", "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z"}
+        store = {"watermarkSha": "f" * 40, "lastScanId": "0000000000b1", "lastScanAt": None, "patterns": []}
+        newer = {f"j{n:02d}.json": {"id": f"j{n:02d}", "action": "judge", "state": "done", "start": f"2026-11-{n + 2:02d}T00:00:00Z"} for n in range(21)}
+        py, _ = self.compare(False, acts={"0000000000b1.json": live, "0000000000b2.json": queued, "0000000000b3.json": done,
+                                          "patterns.json": store, **newer})
+        s = py["patternScan"]
+        self.assertEqual((s["running"], s["latest"]["id"], s["commitsSinceWatermark"], s["lastScanId"]), (live, "0000000000b3", None, "0000000000b1"))
 
     def test_stale_versions(self):
         """Bug caught: when the bench source cannot be read, the Python snapshot does not fall back to the last list
@@ -240,7 +296,8 @@ class Same(unittest.TestCase):
     def test_url_source_read_again(self):
         """Bug caught: when the bench source is a URL (no folder) that git can read and versions.json holds only an
         earlier hour's list, the Python snapshot gives that stale list and does not read the source again with
-        git ls-remote, as the shell does once its cache hour ends."""
+        git ls-remote, as the shell does once its cache hour ends. The kept list is one hour old (stale()), so a list
+        kept for a day fails here too."""
         with tempfile.TemporaryDirectory() as d:
             # A git bundle: a file, not a folder, that git ls-remote reads as it reads a URL, with no network.
             repo, bundle = os.path.join(d, "r"), os.path.join(d, "src.bundle")

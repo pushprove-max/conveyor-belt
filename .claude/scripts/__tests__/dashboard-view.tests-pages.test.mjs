@@ -68,4 +68,10 @@ test('Tests pages: Show more after a refresh adds a page of the new files', () =
   assert.equal(names(w).length, 2 * PAGE, 'Show more draws one page more of the new files');
   assert.equal(w.document.activeElement.closest('.tests-row')?.dataset.file, names(w)[PAGE], `the focus is on the first row added: ${w.document.activeElement.outerHTML.slice(0, 120)}`);
   assert.equal(box(w).hidden, false, `Show more stays while files are left: ${names(w).length} of ${all}`);
+  // Bug it guards (self-heals list h3acc484c8bb9): no case clicked Show more on the last page, which is not full
+  // (53 of 253), so a Show more that drew only whole pages, or lost the focus there, passed.
+  act(box(w), 'list-more').click();
+  assert.equal(names(w).length, all, `Show more draws the last ${all - 2 * PAGE} files`);
+  assert.equal(w.document.activeElement.closest('.tests-row')?.dataset.file, names(w)[2 * PAGE], `the focus is on the first row added: ${w.document.activeElement.outerHTML.slice(0, 120)}`);
+  assert.equal(box(w).hidden, true, 'no Show more once every file is drawn');
 });

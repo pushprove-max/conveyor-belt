@@ -69,7 +69,7 @@
 #           {time, why}, expired as above and left, the time it left)}, as its selfheals gives it.
 #   health  host {name, reachable, error}, records (each record's steered (the host answer's), repoUrl (its repository's https
 #           address, else null), snapshotAt (when the build of its kept snapshot began, null from a snapshot
-#           without it), snapshotFailed ({since, error} while the builds since it fail, else null), loop, state (running, paused, stopped, as
+#           without it), snapshotEvery (the stream's seconds to its next read, else null), snapshotFailed ({since, error} while the builds since it fail, else null), loop, state (running, paused, stopped, as
 #           its control record says; a loop not meant to run is off, not a fault), newest line, stuck cards, pushes,
 #           fullTest (the snapshot's, as the Board part has it: Health's Push landed and Push now read it),
 #           cycles: the dependency cycles, flaky: the snapshot's flaky cases {case, count, issue, files, url}, null from a snapshot
@@ -83,8 +83,8 @@
 #           stopped process under it}, null when it runs or likewise), limit (this machine's usage-limit reading: its cost, Codex and API spend figures), limits (the
 #           weekly limit reading of each account the cards run on, as each record's guard reads it: limitsOf), accounts (every Claude account read here
 #           and on the host, each with its own usage and what it is used for: accountsOf), stream
-#           ({live, heardAt, since, error, writtenAt}: whether Conveyor's part is the live feed's, when the host was last
-#           heard from, and when the feed last wrote it), update (--update's last word: {checkedAt, head, error, ahead (main's commits origin/main lacks, else null), moved:
+#           ({live, heardAt, since, error, rebuilding?}: whether Conveyor's part is the live feed's, and when the host was
+#           last heard from as of the last change; the page takes how long ago from alive.js), update (--update's last word: {checkedAt, head, error, ahead (main's commits origin/main lacks, else null), moved:
 #           {from, to, at, restart, restartFailed?} | null}; null before its first run).
 #   lanes   records: for each record of the host file, its repo, fast (branch, commits ahead of main, landing: the
 #           card of that record that lands them) and research (branch, run); a lane the record does not name is null.
@@ -159,8 +159,8 @@
 #           with its labels and reasons, and every open issue) and readAt (when the build of the record's snapshot
 #           began: by this machine's clock from the live feed, else the host's snapshotAt; older than updatedAt when
 #           the snapshot is; null from a snapshot that does not say).
-#   tests   the Tests page, of the same record (repo null when none is; repos and others as the Board's): tests (the
-#           snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
+#   tests   the Tests page, of the same record (repo null when none is; repos and others as the Board's): repoUrl (its
+#           repository's https address, else null), tests (the snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
 #           filed for it ($TAFILED) with its url, state (closed for an open one the snapshot's open issues lack), landed commit, fix and the proof's before and after CPU s, the pack's test
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
 #           actions, each with its text, allowed, the pack's models by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
@@ -203,6 +203,8 @@
 # The page's parts from the five reads. One jq program, so every panel's part is cut from the same answers.
 PANELS_JQ='
   def total: if length == 0 then 0 elif any(. == null) then null else add * 10000 | round / 10000 end;
+  # A project'"'"'s GOs of first reviews, whole: its cost.firstGoCount, or from an older snapshot its share (to 3 places) of firstGoOf rounded whole (0.14 of 559 is 78); null with none.
+  def gocount: if (.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number" then (.firstGoCount | numbers) // (.firstGo * .firstGoOf | round) else null end;
   def link($r): if $r.repoUrl != null and (.issue | type) == "number" and .issue > 0 then "\($r.repoUrl)/issues/\(.issue)" else null end;
   # repoUrl too: a card with no GitHub issue (a main-red fix, a Tests page card) has no url to take the repository
   # from, and its review'"'"'s file paths link to their lines in it (the page'"'"'s repoOf).
@@ -505,7 +507,7 @@ PANELS_JQ='
           cap: ($R | slots)}}} end),
    health: {error: null, data: {
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
-        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (.snap.snapshotAt // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
+        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (.snap.snapshotAt // null), snapshotEvery: (.snap.snapshotEvery // null), snapshotFailed: (.snap.snapshotFailed // null), fullTest: (.snap.fullTest // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
         # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
         limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd,
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads
@@ -522,10 +524,8 @@ PANELS_JQ='
            landedAfter: ([$R[].snap.cost.landedAfter | to_entries[]] | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries),
            perLandedUsd: ([$R[] | {n: (.snap.cost.landedAfter | add), usd: .snap.cost.perLanded} | select(.n > 0)]
              | if length == 0 or any(.usd == null) then null else (map(.usd * .n) | add) / (map(.n) | add) * 10000 | round / 10000 end),
-           # The share of reviewed landings whose first review was GO, the share of each project weighted by how many it is over;
-           # null with none (or only snapshots from before it was there); a share is to 3 places, so its GOs are rounded whole (0.14 of 559 is 78).
-           firstGo: ([$R[].snap.cost | select((.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number")]
-             | if length == 0 then null else (map(.firstGo * .firstGoOf | round) | add) / (map(.firstGoOf) | add) * 1000 | round / 1000 end),
+           # firstGoCount: every project'"'"'s GOs of first reviews (gocount) added, the count the page'"'"'s percent is of, as a share to 3 places is not exact (125 of 1004 is 0.125); firstGo: their share of all reviewed landings, to 3 places; null with none.
+           firstGoCount: ([$R[].snap.cost | gocount | numbers] | if length == 0 then null else add end), firstGo: ([$R[].snap.cost | select(gocount != null)] | if length == 0 then null else (map(gocount) | add) / (map(.firstGoOf) | add) * 1000 | round / 1000 end),
            firstGoOf: ([$R[].snap.cost.firstGoOf | numbers] | add // 0),
            unpricedSteps: ([$R[].snap.cost.unpricedSteps] | add),
            # The figures above are the dollars of the priced steps: how many steps each leaves out, and which and why
@@ -537,7 +537,7 @@ PANELS_JQ='
            # Per landed card counts only the projects its average holds (those with a reviewed landing), as above.
            perLandedEstimate: ([$R[].snap.cost | select((.landedAfter | add) > 0) | .perLandedEstimate | numbers] | add // 0),
            # The figures of each project on its own, shown in place of the sums when the page is filtered to one project.
-           byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
+           byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoCount: gocount, firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
              todayLeftOut: (.todayLeftOut | numbers // 0), weekLeftOut: (.weekLeftOut | numbers // 0), perLandedLeftOut: (.perLandedLeftOut | numbers // 0),
              todayEstimate: (.todayEstimate | numbers // 0), weekEstimate: (.weekEstimate | numbers // 0), perLandedEstimate: (.perLandedEstimate | numbers // 0)})}) | from_entries),
            unpriced: (if any($R[]; .snap.cost.unpriced | type != "array") then null
@@ -588,7 +588,7 @@ PANELS_JQ='
       # Board'"'"'s Close its issue as done, or by hand): it is closed. With no list of open issues it stays as it is.
       def shut($o): if $o != null and .state == "open" and (.issue | IN($o[]) | not) then .state = "closed" else . end;
       def testsOf: . as $r | (.snap.open.issues | if type == "array" then [.[].issue] else null end) as $oi
-        | {repo, tests: (.snap.tests | if type != "object" then null
+        | {repo, repoUrl: (.repoUrl // null), tests: (.snap.tests | if type != "object" then null
         elif (.files | type) == "array" then .files |= map(if type == "object" then (.runs |= runsOf($r))
           | if (.failures | type) == "array" then .failures |= map(if type == "object" then tag($r) else . end) else . end
           | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),
@@ -650,10 +650,10 @@ PANELS_JQ='
         # same limit, on, says it paused its picks (machinedaywhy(), conveyor/lib/records.sh): an old pause never pairs with a limit changed since.
         def dayusd: (.snap.health.machine | objects | .dayUsd | numbers) // 0;
         # A Foreman with its notes on its projects'"'"' blocked cards, read as Needs you reads them (given), at each publish: a note holds the role (the snapshot gives one only while the session
-        # that wrote it lives); lastNoteAt: its newest note'"'"'s time, kept after the note ends (foreman_notes, $fnt); a note that asks the owner nothing (Foreman has it) is waiting on it.
+        # that wrote it lives); lastNoteAt: its newest note'"'"'s time, kept after the note ends (foreman_notes, $fnt); a note that asks the owner nothing (Foreman has it) is waiting on it, its card named as Needs you names it (named(), panels/needs.js): a card of no issue (issue 0, a main-red fix) by its name, else its card id; any other by #<issue>.
         def fmlive: . as $f | [$R[] | select(.repo | IN($f.projects | arrays | .[])) | . as $r | .snap.needsYou.blocked | arrays | .[] | objects | select(given($r) | not)
-          | select(.foreman | objects | .note | type == "string") | {repo: $r.repo, issue, title, ask: (.foreman.ask == true)}] as $n | . + {held: (.held == true or ($n | length > 0)),
-          lastNoteAt: ([$f.projects | arrays | .[] | strings | $fnt[.] | strings] | max), waiting: (((.waiting | arrays) // []) + [$n[] | select(.ask | not) | "Foreman has it: \(.repo): #\(.issue) \(.title)"])};
+          | select(.foreman | objects | .note | type == "string") | {repo: $r.repo, label: (if .issue == 0 then ((.name | strings | select(. != "")) // (.card | strings) // "#0") else "#\(.issue)" end), title, ask: (.foreman.ask == true)}] as $n | . + {held: (.held == true or ($n | length > 0)),
+          lastNoteAt: ([$f.projects | arrays | .[] | strings | $fnt[.] | strings] | max), waiting: (((.waiting | arrays) // []) + [$n[] | select(.ask | not) | "Foreman has it: \(.repo): \(.label) \(.title)"])};
         ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
       {error: null, data: {host: $conv.host, dayUsd: $dl,
         state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
@@ -676,12 +676,12 @@ PANELS_JQ='
           todayEstimate: ($s.cost.todayEstimate | numbers // 0)}],
         foremen: ($fm.foremen | if type == "array" then map(objects | fmlive) else . end), foremenError: $fm.error}} end)}'
 
-# stream_conv -- the live feed's Conveyor part: stream.json, when dashboard_stream.py wrote it in the last
-# STREAM_FRESH seconds and it holds a snapshot of every record. Nothing printed and 1 otherwise.
-STREAM_FRESH=60  # stream.json older than this: the live feed is not running (it rewrites the file every 10 s)
+# stream_conv -- the live feed's Conveyor part: stream.json, when dashboard_stream.py wrote it or stream-alive.json in the last STREAM_FRESH seconds (it
+# writes stream.json only on a change, the alive file after every line and every 10 s) and it holds a snapshot of every record. Nothing printed and 1 otherwise.
+STREAM_FRESH=60  # the newer of those files older than this: the live feed is not running
 stream_conv() {
   local f=$OUT/stream.json at
-  at=$(stat -c %Y "$f" 2>/dev/null) && [ $(( $(date +%s) - at )) -le $STREAM_FRESH ] || return 1
+  at=$( (stat -c %Y "$OUT/stream-alive.json" "$f" 2>/dev/null || :) | sort -n | tail -n 1) && [ -n "$at" ] && [ $(( $(date +%s) - at )) -le $STREAM_FRESH ] || return 1
   jq -ce 'select(objects and (.records | type == "array") and (.stream | type == "object"))' "$f" 2>/dev/null
 }
 

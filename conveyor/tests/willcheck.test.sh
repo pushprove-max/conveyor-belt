@@ -34,7 +34,8 @@ wcsect() { awk '$0 == "# What the review will check" { s = 1; print; next } s &&
 # one the judge accepted (cards.jsonl) or one of a review with no judge (retried.jsonl, a card given back by retry);
 # the newest is not first; one given on two review lines of a card is listed twice; one whose file is under a folder
 # the issue's path leaves out (conveyor/lib/a.sh for lib/a.sh, which main does not have) is missed; one on another
-# file whose path ends with the named one (conveyor/README.md for README.md, which main has) is listed; one of a
+# file whose path ends with the named one (conveyor/README.md for README.md, which main has) is listed; one on the
+# named file itself is missed when main tracks it beside such a file (README.md:20, the retried one); one of a
 # review whose judge failed (no
 # accepted list: the review's findings stand) is left out; one on a file the issue names only in its title (as a flaky
 # test issue does) is missed; one on a file with no extension (conveyor/tests/stubs/codex) is missed; one whose card
@@ -53,7 +54,7 @@ t_willcheckfiles() {
     ["c2", 40, "[P1] lib/a.sh:5 An old finding.", "accepted"], ["c3", 2, "[P2] lib/other.sh:1 Another file.", "accepted"],
     ["c4", 1, "[P2] lib/a.sh:7 The judge declined it.", "declined"], ["c5", 1, "[P2] lib/a.sh:8 A reused review.", "reused"],
     ["c8", 0.2, "[P2] lib/t.test.sh:4 Named in the title.", "accepted"], ["c10", 0.1, "[P2] tools/codex:2 A word is no path.", "accepted"]]'
-  wcrecs retried '[["c6", 1, "[P3] lib/a.sh:20 A stale name stays! It reads badly.", "unjudged"]]'
+  wcrecs retried '[["c6", 1, "[P3] README.md:20 A stale name stays! It reads badly.", "unjudged"]]'
   wcarch cards-2026-06 '[["c9", 3.5, "[P2] conveyor/tests/stubs/codex:19 The stub drops its exit code.", "accepted"]]'
   wcarch retried-2026-06 '[["c7", 0.5, "[P1] lib/a.sh:30 A failed judge leaves it.", "unruled"]]'
   ISSUE=$(wcissue $'Fix `lib/a.sh`, README.md and the codex stub, conveyor/tests/stubs/codex.\n\n## Done when\n- A test shows the lock is read once\n- The docs page says so\n- The lock is taken once\n- A test shows the flake is gone' \
@@ -65,7 +66,7 @@ The review holds each line of the issue's Done when (D1 is its first line) to th
     && [ "$(sed -n '3,5s/: .*//p' <<<"$s" | tr '\n' ' ')" = "- D1, D4 (test) - D2 (docs) - D3 (behaviour) " ] && [ "$(tail -n 6 <<<"$s")" = "Review findings accepted in the last 30 days on the files this issue names, newest first:
 - lib/t.test.sh:4 Named in the title.
 - lib/a.sh:30 A failed judge leaves it.
-- lib/a.sh:20 A stale name stays!
+- README.md:20 A stale name stays!
 - conveyor/lib/a.sh:12 The lock is read twice.
 - conveyor/tests/stubs/codex:19 The stub drops its exit code." ] \
     || fail "the section of an issue naming lib/a.sh, README.md and conveyor/tests/stubs/codex, and lib/t.test.sh in its title (exit $RC), has not its 4 items under their 3 kinds and its 5 accepted findings (2 of the archive), newest first: $out"
@@ -79,16 +80,18 @@ The review holds each line of the issue's Done when (D1 is its first line) to th
 # The archive run (archiverun(), lib/archive.sh), which the loop runs while card workers build, moves a finished card's
 # lines from the live records to the archive. What must stay true: a finding is in one of willcheck()'s reads, before
 # the move or after it. Bug: willcheck() read the archive, the run moved the card, then willcheck() read the live
-# records, and the card's accepted finding was in neither read. The case stops willcheck() after its archive reads,
-# starts the real archive run, and lets willcheck() go on once that run holds the archive's lock, or waits for it.
+# records, and the card's accepted finding was in neither read. The case stops willcheck() after its archive reads
+# and the retried records, as its last live read (recs()) begins, starts the real archive run, and lets willcheck() go
+# on once that run holds the archive's lock, or waits for it. Bug, too: a lock let go before that last read (stopped
+# inside the archive reads, the run still waited, so such a lock passed).
 t_willcheckmove() {
   setup "[$(issue 7 2026-01-01)]"
   jq -cn --arg t "$(jq -rn 'now - 3 * 86400 | todate')" '{card: "c1", issue: 7, time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"} as $b
     | ($b + {step: "picked"}), ($b + {step: "review", result: "NO-GO", judge: {accepted: [{n: 1, finding: "[P2] lib/a.sh:3 A moved finding.", reason: "real", cost: "none"}]}}),
       ($b + {step: "closed", reason: "shut by the owner"})' > "$ST/cards.jsonl" || fail "the card records could not be written"
-  ISSUE=$(wcissue 'Fix `lib/a.sh`.') fx_in 'export CONVEYOR_NOW=$EPOCHSECONDS; eval "wcold_$(declare -f archsince)"
-    archsince() { wcold_archsince "$@" || return; [ "$1" != retried ] || { ev_signal read && ev_wait go; }; }
-    willcheck c1-7 "$ISSUE" > "$T/$CASE/wc" & w=$!
+  ISSUE=$(wcissue 'Fix `lib/a.sh`.') fx_in 'export CONVEYOR_NOW=$EPOCHSECONDS; eval "wcold_$(declare -f recs)"
+    recs() { [ -z "${WCSTOP:-}" ] || { ev_signal read && ev_wait go; } || return; wcold_recs "$@"; } # WCSTOP: willcheck()'"'"'s read alone, not the archive run'"'"'s
+    WCSTOP=1 willcheck c1-7 "$ISSUE" > "$T/$CASE/wc" & w=$!
     ev_wait read || exit 3
     ( flock() { if [ "$1" != 5 ]; then command flock "$@"; elif command flock -n 5; then echo got > "$T/$CASE/lock"; ev_signal lock
         else echo waits > "$T/$CASE/lock"; ev_signal lock; command flock 5; fi; }; archiverun ) & a=$!
@@ -156,7 +159,7 @@ t_willcheckbuild() {
     && grep -q '^- D1 (behaviour): ' <<<"$s" && grep -qx '# Card record' "$T/$CASE/sprompt" && ! grep -q 'What the review will check' "$T/$CASE/sprompt" \
     || fail "the build prompt cardbuild() gave has not one section with D1 and lib/a.sh:3, or the card prompt has it too (exit $RC): $(cat "$T/$CASE/build.p" 2>/dev/null) @@ $(cat "$T/$CASE/run.out")"
   # Bugs: cardbuild() did not ask willcheck() for its times, left them out of the build step line, or told them to the
-  # session; or the card records' schema (pylib/schema.py, jq/check.jq) refused the line, so record() blocked the card.
+  # session; or the card records' schema (pylib/schema.py) refused the line, so record() blocked the card.
   local b; b=$(jq -c 'select(.card == "c1-7" and .step == "build") | {sec, willcheckLockSec}' "$ST/cards.jsonl" 2>/dev/null)
   [ "$b" = '{"sec":3,"willcheckLockSec":1.25}' ] && ! grep -q '^{' "$T/$CASE/build.p" && ! grep -q 'block:' "$T/$CASE/run.out" \
     || fail "the stored build line of c1-7 is not the session's sec 3 with willcheckLockSec 1.25 of willcheck()'s times line, or the card blocked, or the prompt has that line: $b @@ $(cat "$T/$CASE/run.out") @@ $(cat "$T/$CASE/build.p" 2>/dev/null)"
@@ -243,4 +246,78 @@ t_willchecktimed() {
 {"ok":true}
 {"ok":true}
 not json' ] || fail "willsplit() and willtimed() on a times line and a section, a times line alone, two times of which one is a string and an other key, no times, not JSON, two objects, a list, and a session line that is not JSON gave: $(cat "$T/$CASE/run.out")"
+}
+
+# wcpat <id> <status> <severity> <target> [<area>]: one pattern of the store, as psentry() makes it.
+wcpat() { jq -cn --arg id "$1" --arg s "$2" --arg sev "$3" --arg t "$4" --arg a "${5:-}" '{id: $id, tier: "LINT", severity: $sev, summary: "Rule of \($id): keep the lock.", target: $t, signature: "none", area: (if $a == "" then null else $a end), baselinePerWeek: 1, status: $s, dismissReason: null, filedIssue: null, landedSha: null, afterPerWeek: null}'; }
+
+# D1. Bugs: an active pattern (proposed or filed) whose target is a file the issue names (conveyor/lib/a.sh, which
+# the issue names as lib/a.sh), or whose area is a folder of one (conveyor/lib/), is not in the section; a dismissed or
+# landed one, or one on another file, is; more than 2 are listed, or not the most severe; the patterns do not come
+# after this review's own findings and before the older ones; a missing store, or one with no active pattern, changes
+# the section.
+t_willcheckpatterns() {
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$R/conveyor/lib" && echo a > "$R/conveyor/lib/a.sh" && git -C "$R" add -f conveyor/lib/a.sh && git -C "$R" commit -qm files || fail "main's files could not be committed"
+  wcrecs cards '[["c1", 1, "[P2] lib/a.sh:3 An earlier finding.", "accepted"]]'
+  local active stale own
+  active="[$(wcpat p-target proposed P2 conveyor/lib/a.sh),$(wcpat p-area filed P1 tools/x.sh conveyor/lib/),$(wcpat p-dismissed dismissed P0 lib/a.sh),$(wcpat p-landed landed P0 conveyor/lib/a.sh),$(wcpat p-other proposed P0 lib/other.sh lib/other),$(wcpat p-third proposed P3 lib/a.sh)]"
+  stale="[$(wcpat p-dismissed dismissed P0 lib/a.sh),$(wcpat p-landed landed P0 conveyor/lib/a.sh)]"
+  own=$(jq -cn '{line: "[P1] lib/own.sh:3 Own finding."}')
+  ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; P=${STATE%/*}/testactions/patterns.json
+    willcheck c1-7 "$ISSUE" > "$T/$CASE/none"; echo "none $?"
+    mkdir -p "${P%/*}"; printf "{\"patterns\":%s}" '"${active@Q}"' > "$P"; willcheck c1-7 "$ISSUE" > "$T/$CASE/active"; echo "active $?"
+    willcheck c1-7 "$ISSUE" '"${own@Q}"' > "$T/$CASE/own"; echo "own $?"
+    printf "{\"patterns\":%s}" '"${stale@Q}"' > "$P"; willcheck c1-7 "$ISSUE" > "$T/$CASE/stale"; echo "stale $?"'
+  [ "$(cat "$T/$CASE/run.out")" = $'none 0\nactive 0\nown 0\nstale 0' ] || fail "willcheck() with no store, an active store and a store of dismissed and landed patterns failed: $(cat "$T/$CASE/run.out")"
+  [ "$(tail -n 4 "$T/$CASE/active")" = "Active bug patterns of the files this issue names first, then review findings accepted in the last 30 days on those files, newest first:
+- Pattern [p-area]: Rule of p-area: keep the lock.
+- Pattern [p-target]: Rule of p-target: keep the lock.
+- lib/a.sh:3 An earlier finding." ] \
+    || fail "the section of an issue naming lib/a.sh, with 6 patterns in the store ($active), does not list p-area (P1, its area conveyor/lib/) and p-target (P2) alone, before the older finding: $(cat "$T/$CASE/active")"
+  [ "$(tail -n 5 "$T/$CASE/own")" = "This review's findings first, then active bug patterns of the files this issue names, then review findings accepted in the last 30 days on those files, newest first:
+- lib/own.sh:3 Own finding.
+- Pattern [p-area]: Rule of p-area: keep the lock.
+- Pattern [p-target]: Rule of p-target: keep the lock.
+- lib/a.sh:3 An earlier finding." ] \
+    || fail "the section of a fix with its own finding lib/own.sh:3 does not list it first, then the 2 patterns, then the older finding: $(cat "$T/$CASE/own")"
+  [ "$(tail -n 2 "$T/$CASE/none")" = "Review findings accepted in the last 30 days on the files this issue names, newest first:
+- lib/a.sh:3 An earlier finding." ] && ! grep -q 'Pattern' "$T/$CASE/none" && [ "$(cat "$T/$CASE/stale")" = "$(cat "$T/$CASE/none")" ] \
+    || fail "with no store, or a store of a dismissed and a landed pattern only ($stale), the section is not the one with no pattern: $(cat "$T/$CASE/none") @@ $(cat "$T/$CASE/stale")"
+}
+
+# A store that is there but does not read fails willcheck() (the build or fix blocks), with an error that names the
+# store and what is wrong. Bugs: a store that is not JSON, empty, two objects, a pattern with no id, a status the
+# engine does not give, or an active pattern with no target, gives a section that leaves its patterns out; an error
+# for `{not json` that ends at "could not be read: ", with no jq parse reason, does not say what is wrong.
+t_willcheckpatbad() {
+  setup "[$(issue 7 2026-01-01)]"
+  ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; P=${STATE%/*}/testactions/patterns.json; mkdir -p "${P%/*}"
+    for s in "{not json" "" "{\"patterns\":[]} {\"patterns\":[]}" "{\"patterns\":[{\"status\":\"proposed\"}]}" \
+      "{\"patterns\":[{\"id\":\"p1\",\"status\":\"open\"}]}" "{\"patterns\":[{\"id\":\"p2\",\"status\":\"filed\",\"severity\":\"P1\",\"summary\":\"x\",\"target\":null,\"area\":null}]}"; do
+      printf "%s" "$s" > "$P"; willcheck c1-7 "$ISSUE" > "$T/$CASE/out" 2> "$T/$CASE/err"; echo "rc $? out $(wc -c < "$T/$CASE/out") $(cat "$T/$CASE/err")"; done'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -c '^rc 1 out 0 willcheck: the patterns store .*/testactions/patterns.json could not be read: ' <<<"$out")" = 6 ] \
+    && grep -q 'read: jq: parse error: [^ ].* at line 1, column [0-9][0-9]*$' <<<"$(sed -n 1p <<<"$out")" \
+    && grep -q 'read: it is not one object with a list of patterns$' <<<"$(sed -n 2p <<<"$out")" && grep -q 'read: it is not one object' <<<"$(sed -n 3p <<<"$out")" \
+    && grep -q 'pattern 1 is not an object with a string id$' <<<"$out" && grep -q 'pattern p1 has the status "open", not proposed' <<<"$out" \
+    && grep -q 'pattern p2 has no target$' <<<"$out" \
+    || fail "willcheck() on a store that is not JSON, empty, two objects, a pattern with no id, a status open and a filed pattern with no target did not fail each with no section and an error naming what is wrong: $out"
+}
+
+# D2. Bug: 20 accepted findings and 10 active patterns with long summaries, on an issue of 6 long items, take the
+# section to 2,000 characters or more; or a pattern line passes 180 characters, or more than 2 are listed.
+t_willcheckpatcut() {
+  setup "[$(issue 7 2026-01-01)]"
+  local p=lib/a-folder-with-a-long-name-for-the-limit/a-second-folder/a.sh long pats
+  wcrecs cards "$(jq -cn --arg p "$p" '[range(20) as $i | ["c\($i)", ($i + 1), "[P2] \($p):\($i) Finding \($i) \("word " * 30).", "accepted"]]')"
+  pats=$(jq -cn --arg p "$p" --argjson one "$(wcpat x filed P1 x)" '[range(10) as $i | $one + {id: "p\($i)", target: $p, summary: "Rule \($i) \("word " * 60)"}]')
+  mkdir -p "$ST/testactions" && jq -cn --argjson p "$pats" '{watermarkSha: null, lastScanId: "s1", lastScanAt: null, patterns: $p}' > "$ST/testactions/patterns.json" \
+    || fail "the patterns store could not be written"
+  long=$(for k in item test docs item item item; do printf -- '- %s\n' "$(printf "$k %.0s" $(seq 1 55))"; done)
+  ISSUE=$(wcissue "Fix \`$p\`."$'\n\n## Done when\n'"$long") fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE"'
+  local s; s=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "${#s}" -lt 2000 ] && [ "$(grep -c '^- Pattern \[' <<<"$s")" = 2 ] && [ "$(grep '^- Pattern \[' <<<"$s" | awk '{ print length }' | sort -u)" = 180 ] \
+    && [ "$(grep -n '^- Pattern \[p1\]' <<<"$s" | cut -d: -f1)" -lt "$(grep -n "^- $p:0 " <<<"$s" | cut -d: -f1)" ] \
+    || fail "the section of an issue of 6 long items with 20 findings and 10 patterns on $p is ${#s} characters, or has not 2 pattern lines of 180 characters before the newest finding (exit $RC): $s"
 }

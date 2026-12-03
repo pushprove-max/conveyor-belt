@@ -272,12 +272,13 @@ pausepick() { # <control record> <the reading's percent> <retried or "">
   [ -z "${3:-}" ] && [ -z "${BEYOND:-}" ] && k=$(pausenotes) && [ -n "$k" ] || return 0
   [ "$(state "$(jq -c 'del(.mode)' <<<"$1")" "${2:-}")" = running ] || return 0
   r=$(jq -cn --arg k "$k" '{issues: [], cards: [$k]}') || return 1
-  # The pick's plan (PICKPASS plan, lib/pickplan.sh) reads the cards outside the records' lock, so that its commit has GitHub's answers.
-  [ "${PICKPASS:-}" != plan ] || { PAUSEONLY=1 RELONLY=$r TCKEEP=1 testpick '[]' > /dev/null; echo plan; return 0; }
+  # The pick's plan (PICKPASS plan, lib/pickplan.sh) reads the cards outside the records' lock and keeps that reading,
+  # which its commit takes (tcq()), reading them no more.
+  [ "${PICKPASS:-}" != plan ] || { planput tcpause "$(PAUSEONLY=1 RELONLY=$r TCKEEP=1 testpick '[]')" || return 1; echo plan; return 0; }
   if [ -n "${LANESHELD:-}" ]; then
-    k=$(PAUSEONLY=1 RELONLY=$r TCPROBE=1 testpick '[]') && l=$(lanejq "$1" "$LANESHELD" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")") \
+    k=$(PAUSEONLY=1 RELONLY=$r TCPROBE=1 tcq '[]') && l=$(lanejq "$1" "$LANESHELD" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")") \
       && of=$(jq -c .of <<<"$l") && k=$(jq -r .narrow <<<"$l") || return 1
     [ "$k" != true ] || { on=1; take=" $(jq -r '.take | join(" ")' <<<"$l") "; }
   fi
-  PAUSEONLY=1 RELONLY=$r LANEON=$on LANEOF=$of LANETAKE=$take testpick '[]'
+  PAUSEONLY=1 RELONLY=$r LANEON=$on LANEOF=$of LANETAKE=$take tcq '[]'
 }

@@ -120,9 +120,9 @@ t_newp2() {
   [ "$(cat "$T/$CASE/ups" 2>&1)" = '[100101]' ] && [ "$(jq -r .title "$STUB/filed")" = '[P2] a.txt:2 the fix counts one line short. Proof: line 3 reads fix2' ] \
     || fail "the new P2 was not filed as a follow-up: $(cat "$T/$CASE/ups" "$STUB/filed" 2>&1)"
   [ "$(jq -c .held "$ST/control.json")" = '[]' ] || fail "the follow-up was held with review-followup on: $(jq -c .held "$ST/control.json")"
-  # The review line that carries the stop is a record the check (jq/check.jq) keeps: one it refuses is set aside.
+  # The review line that carries the stop is a record the check (pylib/schema.py) keeps: one it refuses is set aside.
   local l; l=$(jq -cn '{card:"c7",issue:10,step:"review",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"NO-GO",sha:"",reason:"",stop:"new-p2",pass:2,rounds:0}')
-  [ -z "$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$l")" ] || fail "the record check refuses the review line $l: $(jq -Rrn -f "$SRC/jq/check.jq" <<<"$l")"
+  [ -z "$(checkrecs <<<"$l")" ] || fail "the record check refuses the review line $l: $(checkrecs <<<"$l")"
 }
 
 # Issue 1578: a new P1 at review 2 still gets a fix round (the new-p2 stop needs no P0 or P1). Bug: the card lands it.

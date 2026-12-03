@@ -593,7 +593,8 @@ all=; wcases=
 # The engine's foreman command (conveyor/commands/foreman.sh, outside the map: it starts conveyor/foreman/foreman.sh)
 # is run by the Foreman's tests. The /units mod's views (hooks/units.tsx) are drawn by sources.ts with elements.ts, so
 # units.test.tsx tests them too; its two-project fixture is the fetch's test's and the views' tests'. The area map and
-# the engine's map reader (conveyor/lib/testmap.sh) are checked against each other by test-map-areas.test.sh (#150).
+# the engine's map reader (conveyor/lib/testmap.sh) are checked against each other by test-map-areas.test.sh (#150),
+# which also checks that the test links (.conveyor/test-links.json) still run the cases moved out of a linked file.
 # askfiling() of the Foreman's lib.sh (outside the map) is tested by askfiling.test.sh alone. upnext.jq is read by
 # upnext() of lib/pick.sh, which deps.test.sh's t_dependsforms calls directly. An engine case file listed here for a
 # file of the map runs through the runner (area, pick) and is listed first (RANKED): bug, deps.test.sh sorted eighth
@@ -612,6 +613,7 @@ declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests
   [hooks/sources.ts]=hooks/units.test.tsx [hooks/elements.ts]="hooks/sources.test.tsx hooks/units.test.tsx"
   [hooks/fixtures/units-two-projects.ts]="hooks/units-fetch.test.sh hooks/units.test.tsx hooks/sources.test.tsx"
   [.conveyor/engine-areas.json]=.conveyor/test-map-areas.test.sh [conveyor/lib/testmap.sh]=.conveyor/test-map-areas.test.sh
+  [.conveyor/test-links.json]=.conveyor/test-map-areas.test.sh
   [conveyor/foreman/lib.sh]=conveyor/tests/askfiling.test.sh [conveyor/jq/upnext.jq]=conveyor/tests/deps.test.sh)
 # outside <file>: the area map keeps <file> outside (an "outside" line names it or a folder above it). No coverage map,
 # callers or area narrows such a file's tests, so pick lists its TESTS_OF first (RANKED), and a card's cap of its linked
@@ -627,6 +629,7 @@ declare -A PART_OF=([.claude/scripts/dashboard_panels.sh]=.claude/scripts/dashbo
   [.claude/scripts/dashboard_server_control.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_auth.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_history.py]=.claude/scripts/dashboard_server.py
+  [.claude/scripts/dashboard_server_patterns.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_pages.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_handler.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_limit_usage.py]=.claude/scripts/dashboard_limit.py
@@ -697,16 +700,23 @@ boardtests() {
 # source its log names (`TESTRUN lines`, linesof below; testlines.tsv beside the passes, conveyor/lib/testlines.sh),
 # each with the source's content then (a git blob). A change touches a record when it changes or removes a line the
 # test ran, or adds lines where the test ran (conveyor/jq/ranlines.jq, which the engine's list of a card's tests
-# reads too: cachereaders()). A record whose blob is gone counts as touched. With no record file (no engine here, a
-# state folder with none), each test file, as before.
+# reads too: cachereaders()). A record whose blob is gone counts as touched. A record of a run on another version of
+# the test file or of an input of its last pass than TXFROM has (its tree none, or another that differs there:
+# linesoff() of conveyor/lib/testlines.sh, as the engine's list reads its records) is not read: the test file is
+# listed, as with no record. Bug: such a record, which ran other lines, left a test that runs the changed line off the
+# list. With no record file (no engine here, a state folder with none), each test file, as before.
 LINESREC=
 ranlines() {
-  local f=$1 ts rows b d=''
+  local f=$1 ts rows b d='' tr
   ts=$(cat)
   [ -n "$ts" ] || return 0
   [ -n "$LINESREC" ] || LINESREC=${PASSES:+${PASSES%/*}/testlines.tsv}
-  [ -s "$LINESREC" ] && [ -f conveyor/jq/ranlines.jq ] || { printf '%s\n' "$ts"; return 0; }
+  [ -s "$LINESREC" ] && [ -f conveyor/jq/ranlines.jq ] && [ -f conveyor/lib/testlines.sh ] && tr=$(git rev-parse -q --verify "$TXFROM^{tree}" 2>/dev/null) \
+    || { printf '%s\n' "$ts"; return 0; }
   rows=$(awk -F'\t' -v f="$f" 'NR == FNR { want[$0] = 1; next } $2 == f && ($1 in want)' <(printf '%s\n' "$ts") "$LINESREC")
+  # shellcheck disable=SC2034 # STATE and TESTCACHE are read by conveyor/lib/testlines.sh (linesoff())
+  [ -z "$rows" ] || rows=$(STATE=$LINESREC TESTCACHE=$PASSES; . conveyor/lib/testlines.sh && rowsless "$rows" "$(linesoff . "$rows" "$tr")") \
+    || { printf '%s\n' "$ts"; return 0; }
   [ -n "$rows" ] || { printf '%s\n' "$ts"; return 0; }
   grep -vxF -f <(cut -f1 <<<"$rows") <<<"$ts"
   while IFS= read -r b; do

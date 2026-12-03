@@ -145,13 +145,13 @@ ev_wait() { local evp fd t=${2:-${WAIT_CEILING:-120}} # a kept pipe no longer at
   read -r -t "$t" -u "$fd" _ || { echo "ev_wait: no ev_signal $1 within $t s ($evp)" >&2; return 1; }; }
 # The virtual clock: clock_advance <sec> moves CONVEYOR_NOW (what clock() in lib/control.sh reads) on by <sec> whole seconds at once, with no wait; unset or empty, it starts at now. Seconds or a CONVEYOR_NOW that are not whole: 2.
 clock_advance() { [[ $1 =~ ^[0-9]+$ && ${CONVEYOR_NOW:-0} =~ ^[0-9]+$ ]] || { echo "clock_advance: '$1' s on from CONVEYOR_NOW '${CONVEYOR_NOW:-}': each must be whole seconds" >&2; return 2; }; export CONVEYOR_NOW=$((10#${CONVEYOR_NOW:-$(date +%s)} + 10#$1)); }
-# Fails naming each line of the records file the record check (jq/check.jq) refuses, with the field it refused. A case
-# that proves a writer's line checks calls this, not `loop check`: that sets a refused line aside and still exits 0.
-recok() { # <records file> <what wrote them>
-  local bad
-  bad=$(jq -Rrn -f "$SRC/jq/check.jq" < "$1") || fail "the record check did not run on the records of $2"
+# Fails naming each line of the records file the record check refuses, with its field. A case that proves a writer's
+# line checks calls this, not `loop check`: that sets a refused line aside and exits 0. checkrecs: that check alone.
+checkrecs() { python3 -S "$SRC/pylib/state.py" - check -; }
+recok() { local bad # <records file> <what wrote them>
+  bad=$(checkrecs < "$1") || fail "the record check did not run on the records of $2"
   [ -z "$bad" ] || fail "$2 wrote a record the check refuses: $(while IFS=$'\t' read -r l f _; do
-    printf '\nline %s: the field %s is not in check.jq or has a type it refuses: %s' "$l" "$f" "$(sed -n "${l}p" "$1" | cut -c1-400)"; done <<<"$bad")"
+    printf '\nline %s: the field %s is not in pylib/schema.py or has a type it refuses: %s' "$l" "$f" "$(sed -n "${l}p" "$1" | cut -c1-400)"; done <<<"$bad")"
 }
 # A card's lines apart from the marks (deps, start, filed, pushed, issue): what a case reads when it lists the steps of the review rule.
 NOMARK='(.step | IN("deps", "start", "filed", "pushed", "issue") | not)'

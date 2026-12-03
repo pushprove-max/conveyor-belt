@@ -5,7 +5,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
-  let AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
+  let AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
     PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw;
 
   // ---- the issues an action here moved (Queue, Hold, a label removed, and their Undo) ----
@@ -197,8 +197,9 @@
   // the tab's panels (PANELS) has its own: the line shows in the panel the action came from (where, by default S.from:
   // the panel last clicked or typed in), so a panel folded away never holds what another panel's action said, and
   // the other panels' lines are emptied.
-  // The setup (ONB) has its own line, in its footer.
-  const tabLine = (where = S.from) => (where === ONB ? (OB.box && OB.box.querySelector('.rules-note')) : S.at.has(where) ? S.at.get(where).el.querySelector('.rules-note') : null);
+  // The setup (ONB) has its own line, in its footer, and the Undo bar (BAR) its own, under its line Last change here.
+  const tabLine = (where = S.from) => (where === ONB ? (OB.box && OB.box.querySelector('.rules-note'))
+    : where === BAR ? document.querySelector('#rules-undo-bar > .rules-note') : S.at.has(where) ? S.at.get(where).el.querySelector('.rules-note') : null);
   // One action to the page's host, for the project named: {ok, said, rec, at}. at: when the page's host had the
   // answer (X-Answered-At: its clock, in whole seconds rounded up), in ms, or null. setup: an action of the Setup box,
   // sent with setup: true, which the host refuses when it changes a rule the record confirmed before (setup_rules(),
@@ -486,7 +487,7 @@
   // Closes the Other of the Rules tab's dollar row key, as its preset or Off does: for the setup, which takes a click on
   // the pressed choice before the row's own click does (panels/rules.js). Whether one was open.
   const usdShut = (key) => USD_OTHER.delete(`${S.d.repo}|${key}`);
-  const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows
+  const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows, here and in the Presets editor (rules-presets.js)
   const USD_ROWS = [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
     ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
     ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day; at 90% no new card starts', [50, 100, 200, 500, 1000]]];
@@ -558,10 +559,10 @@
     });
   }
   window.DASH_APP.part('rules-moves', function (shared) {
-    ({ AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, OB, num, list, ctl, plural, prio, pre, isArea,
+    ({ AREA, STANDING, ROWCOPY, ARM_MS, BUILDS, S, ONB, BAR, OB, num, list, ctl, plural, prio, pre, isArea,
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl, usdShut };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });
 })();
