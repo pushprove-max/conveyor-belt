@@ -136,7 +136,7 @@ rd "$w" wt.md; [[ $FT_REFUSE == *'outside the temp folder'* ]] \
 # BEFORE runs before it resolves, AFTER after, and INO before the file's device and inode are read by its name.
 t_race() {
 case_ race; load
-local d=$TMPDIR/d nc=${GOOD/$'## Cause\nThe file is never trimmed.\n'/}
+local left d=$TMPDIR/d nc=${GOOD/$'## Cause\nThe file is never trimmed.\n'/}
 mkdir -m 755 "$d" && mkdir -p "$T/out/d" && printf '%s\n' "$nc" > "$d/body.md" && printf 'OUTSIDE\n' > "$T/out/d/body.md" \
   && : > "$TMPDIR/empty.md" && head -c 262144 /dev/zero | tr '\0' x > "$TMPDIR/max.md" && printf 'a\n' > "$TMPDIR/grow.md" \
   || fail "the files were not made"
@@ -195,8 +195,13 @@ done
 AT=$TMPDIR/grow.md BEFORE='' AFTER=grow INO='' LEFT=$TMPDIR/left.n
 ! body_read "$TMPDIR/grow.md" "$M" && [[ $BODY_WHY == *'over the limit of 262144 bytes'* && -z $BODY ]] \
   || fail "a file that grew past the limit after the open was read; size read: ${#BODY}; why: $BODY_WHY"
-[ "$(($(cat "$TMPDIR/left.n" 2>/dev/null) + 0))" -gt 0 ] \
-  || fail "the read of a file that grew to 1048578 bytes did not stop at the limit; bytes left unread: $(cat "$TMPDIR/left.n" 2>/dev/null)"
+# Bug caught too (review F1): a read bound far past the limit (1048577 bytes, one short of the whole file) left 1 byte
+# unread and passed a check that only asked for some. The read stops at 262145 (BODY_MAX + 1) bytes, so 1048578 - 262145
+# = 786433 stay unread; GNU head reads exactly that, and a head that reads by stdio (BSD) can read ahead by at most one
+# buffer (65536 bytes allowed here).
+left=$(($(cat "$TMPDIR/left.n" 2>/dev/null) + 0))
+((left <= 1048578 - BODY_MAX - 1 && left > 1048578 - BODY_MAX - 1 - 65536)) \
+  || fail "the read of a file that grew to 1048578 bytes did not stop at the limit of $BODY_MAX + 1 bytes; bytes left unread: $left, not 786433"
 AT='' LEFT=''; unset -f cd; rm -f "$TMPDIR/left.n"
 # The limit and an empty file: a file of exactly 262144 bytes is read whole, an empty one is read as empty.
 body_read "$TMPDIR/max.md" "$M" && [ "${#BODY}" = 262144 ] || fail "a file at the limit was not read whole; size read: ${#BODY}; why: $BODY_WHY"
