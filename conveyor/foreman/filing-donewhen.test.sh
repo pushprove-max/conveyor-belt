@@ -171,6 +171,26 @@ nodonewhen "gh api repos/example/alpha/issues -f title=x -f $good -Fbody='Benefi
 oddbody "gh api repos/example/alpha/issues -f title=x -f $good '-f' body='See body=Benefit: example'" "'-f'"
 filed "gh api repos/example/alpha/issues -f title=x -f 'body=Benefit: a row.' -f$good"
 }
+t_lastfile() {
+case_ lastfile
+# Bug caught (follow-up of a review finding): body_file took the first `-F body=@<file>` field for the body, so neither
+# check read a later body field, which gh files: blank, joined or quoted. The quoted option word is refused by name.
+printf 'Benefit: a row.\n## Done when\n- The row shows.\n' > "$M/good.md"
+printf 'Benefit: a row.\n' > "$M/plain.md"
+nodonewhen "gh api repos/example/alpha/issues -F title=x -F body=@good.md -Fbody='Benefit: a row.'"
+nodonewhen "gh api repos/example/alpha/issues -F title=x -F body=@good.md --raw-field body='Benefit: a row.'"
+nodonewhen 'gh api repos/example/alpha/issues -F title=x -F body=@good.md -F body=@plain.md'
+nobenefit "gh api repos/example/alpha/issues -F title=x -F body=@good.md -f body=\$'Details.\n## Done when\n- The row shows.'"
+oddbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md '-f' body='Benefit: a row.'" "'-f'"
+filed 'gh api repos/example/alpha/issues -F title=x -F body=@plain.md -F body=@good.md'
+filed "gh api repos/example/alpha/issues -F title=x -f body='Benefit: a row.' -Fbody=@good.md"
+# Bug caught (review E1): body_file took any later field option word with a quote for a quoted option, so a bare `-F`
+# with a quoted title value dropped the good body file and the post was refused.
+filed "gh api repos/example/alpha/issues -F body=@good.md -Ftitle='Fix the cache'"
+# Bug caught (review E2): body_file read the raw text, not the word gh is given, so a quoted `=` (`-F'=body=x'`, which
+# gh's parser reads as `-F body=x`) hid a later body field and the file's section passed it.
+nodonewhen "gh api repos/example/alpha/issues -F title=x -F body=@good.md -F'=body=Benefit: a row.'"
+}
 t_lastbody() {
 case_ lastbody
 # Bug caught: filing_part added a `"$(cat <file>)"` body's file to the Done-when text even when a later `--body`
@@ -292,7 +312,7 @@ askd parts 7 --new "Part one" "$yes" "Part two" "$no" "Part three" "$yes"
   || fail "ask alpha parts 7 --new, part two with no Done-when section, did not end 2 naming part 2 with nothing filed (exit $rc): $err"
 }
 
-cases=(hook joinfield lastbody ask)
+cases=(hook joinfield lastfile lastbody ask)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # filing-donewhen.sh: the filing hook's Done-when check (no_donewhen), the last of the five checks of filing-cause.sh,
 # which sources this file. It reads the issues filing_read (filing-cause.sh) read, with issueform and ISSUEFORM_WHY of
-# lib/issueform.sh. Its name selects its tests (filing-donewhen.test.sh) by its stem.
+# lib/issueform.sh. It also holds body_file, the body file filing_part reads for every check. Its name selects its tests (filing-donewhen.test.sh) by its stem.
 # dw_bodies <text> <pre> <ask> <word> <cat body> <here>: prints the inline body of the text (us of filing_part: u up to the end of its
 # filing command) as gh is given it, for the Done-when check (issue_no_donewhen). A body is the word after `--body`,
 # `-b`, the title of `ask <project> testissue` or a `<<<` of stdin (not `3<<<`: otherfd; only when <here> is 1: gh
@@ -95,6 +95,52 @@ owned() {
     pv=$iv
   done
   [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ]
+}
+# body_file <command>: BF the body file the command names, and BF_AT the place in the command where its option starts
+# (filing_part reads the `cd` commands before it); 1 when it names none. `--body-file` (and the `-F` of
+# `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
+# one names a body file, the part after the `@` (a `title=x` field is none, so the next option is read). `-f` and
+# `--raw-field` send `@<file>` as text. gh files the last of a repeated body, so the last `--body-file` or `body=`
+# field is read: a last field that is no file names none, and the inline readers read it (dw_bodies refuses a quoted
+# option word, `'-f' body=x`, by name). Each word is read as Bash gives it to gh (dw_word, shell_word: quotes taken
+# out) and as gh's flag parser reads it: `-F<v>`, `-F=<v>` (one `=` taken off), `-F <v>`, `--field=<v>` or
+# `--field <v>`, so no quote or `=` can hide a field (`-F'=body=x'` is the field `body=x`). A word that is the value of
+# the word before it (GH_VALOPT, as owned reads it: `--title --body-file=x.md` gives gh the title `--body-file=x.md`),
+# a redirect and its target (dw_redir) and a word inside a `$(...)` (toplevel, nested: a title's `$(printf ...)`) are
+# no option. The places are counted in bytes (LC_ALL=C), as cd_dir cuts them.
+body_file() {
+  local -x LC_ALL=C
+  local s=$1 tl r=$1 n m w o=0 at p='' pa=0 pv='' iv rt='' rc o2 v ow bf='' ba=''
+  tl=$(toplevel "${s//x/y}")
+  while [ -n "$r" ]; do
+    n=${r%%[![:space:];&|]*}; o=$((o + ${#n})); r=${r:${#n}}; [ -n "$r" ] || break
+    dw_word "$r" "$GH_WORD"; m=$DW_WORD; r=${r:${#m}}; at=$o; o=$((o + ${#m}))
+    ! nested "$tl" "${s:0:at}" || continue
+    if [ -n "$rt" ]; then rt=''; continue; fi
+    rc=0; dw_redir "$m" || rc=$?
+    if [ "$rc" = 0 ]; then continue; elif [ "$rc" = 2 ]; then rt=1; continue; fi
+    # w: the word as Bash gives it, ended where Bash ends it (`x.md;` and ``x.md` `` are `x.md`).
+    w=$m; [[ $m != *[\'\"\\\;\)\`\&\|]* ]] || w=$(shell_word "$m")
+    iv=''; [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ] && iv=1
+    # o2, v: the option read here and the value it takes, joined to this word (`-Fx`, `-F=x`, `--field=x`) or this word
+    # after a bare option (pa: where that option starts); ow: where the option starts.
+    o2='' v='' ow=$at
+    if [ -n "$iv" ]; then
+      if [[ $p =~ ^(-[fF]|--(body-file|field|raw-field))$ ]]; then o2=$p v=$w ow=$pa; fi
+    elif [[ $w =~ ^(-[fF])(.+)$ ]]; then o2=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]} v=${v#=}
+    elif [[ $w =~ ^(--(body-file|field|raw-field))=(.*)$ ]]; then o2=${BASH_REMATCH[1]} v=${BASH_REMATCH[3]}
+    fi
+    p=$w pv=$iv pa=$at
+    [ -n "$o2" ] && [ -n "$v" ] || continue
+    if [[ $o2 != --body-file && $v == *=* ]]; then
+      [[ $v == body=* ]] || continue
+      if [[ $v == body=@?* && $o2 != -f && $o2 != --raw-field ]]; then bf=${v#body=@} ba=$ow; else bf='' ba=''; fi
+    elif [[ $o2 != -f && $o2 != --raw-field ]]; then bf=$v ba=$ow
+    fi
+  done
+  [ -n "$bf" ] || return 1
+  # shellcheck disable=SC2034 # BF, BF_AT: read by filing_part (filing-cause.sh), which sources this file
+  BF=$bf BF_AT=$ba
 }
 # dw_word <text> <word>: sets DW_WORD to the first word of the text, as the word walks of owned and dw_bodies read it:
 # filing_part's word pattern (<word>), or the first character when it matches none. That pattern does not end a word at

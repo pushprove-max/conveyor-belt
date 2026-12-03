@@ -483,35 +483,8 @@ nested() {
   local -x LC_ALL=C
   [ "${1:${#2}:1}" = x ]
 }
-# body_file <command>: BF the body file the command names, and BF_AT the place in the command where its option starts
-# (filing_part reads the `cd` commands before it); 1 when it names none. `--body-file` (and the `-F` of
-# `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
-# one names a body file, the part after the `@` (a `title=x` field is none, so the next option is read). `-f` and
-# `--raw-field` send `@<file>` as text. The options are found outside quotes (unquoted), so one written in a quoted body
-# (`--body 'Use -F body=@x.md'`) is text, and so is one in a `$(...)` (toplevel: a title's `$(printf ...)`); a value is read as one shell word, so `-F body=@"$f"` and `-Fbody=@x.md` name
-# their files. Bash and awk both count bytes (LC_ALL=C): an offset in the unquoted text is the same in the command, as
-# mawk counts bytes in any locale, and Bash counts a character such as `é` as one. An option that is the value of the word before it (owned, with GH_WORD, filing_part's word pattern: `--title --body-file=x.md` gives gh the title `--body-file=x.md`) names no file.
+# BF, BF_AT: the body file body_file (filing-donewhen.sh) found. GH_WORD: filing_part's word pattern (body_file, owned).
 BF='' BF_AT=0 GH_WORD="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\]|[^[:space:]'\"\\\\\$])+)"
-body_file() {
-  local -x LC_ALL=C
-  local s=$1 q p=0 at o f m re='(^|[[:space:];&|(])((--body-file|--field)([[:space:]]+|=)|-F[[:space:]=]*)'
-  q=$(unquoted "$(toplevel "$s")")
-  while [[ ${q:p} =~ $re ]]; do
-    at=${q:p}
-    at=${at%%"${BASH_REMATCH[0]}"*}
-    o=$((p + ${#at})) m=("${BASH_REMATCH[@]}")
-    p=$((o + ${#m[0]}))
-    f=$(shell_word "${s:p}")
-    [ -n "$f" ] && ! owned "${s:0:o + ${#m[1]}}" "${m[2]}" "$GH_WORD" || continue
-    if [ "${m[3]}" != --body-file ] && [[ $f == *=* ]]; then
-      [[ $f == body=@?* ]] || continue
-      f=${f#body=@}
-    fi
-    BF=$f BF_AT=$o
-    return 0
-  done
-  return 1
-}
 # cd_dir <dir> <text> [<bytes>] [<before>]: the folder that a command started in <dir> is in at the end of the text (its
 # first <bytes> bytes when given and not empty: an offset body_file counts in bytes is cut in bytes, as a character such
 # as `é` is more than one), the command text <before> it read first, printed, as a relative body file is read from
@@ -795,6 +768,6 @@ issue_files() {
 # benefit_refusal: the refusal text of no_benefit: NO_BENEFIT, or, when the body the command gives cannot be read, a text
 # that names its file or its stdin redirections (unread_refusal).
 benefit_refusal() { unread_refusal '"Benefit:" line' || printf '%s' "$NO_BENEFIT"; }
-# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, nohere, dw_bodies, dw_part, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
+# rest_data, rest_body, rest_post: filing-cause-rest.sh; body_file, no_donewhen, nohere, dw_bodies, dw_part, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
 . "${BASH_SOURCE[0]%/*}/filing-cause-rest.sh" && . "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/filing-exceptions.sh" || return 1
