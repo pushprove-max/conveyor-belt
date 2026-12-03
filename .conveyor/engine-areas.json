@@ -2774,6 +2774,7 @@
 {"area": "helper-snapboth", "file": "conveyor/tests/helpers/snapboth.sh"}
 {"area": "helper-snapboth", "test": "views.test.sh"}
 {"area": "helper-snapboth", "test": "pushblockfix.test.sh"}
+{"area": "helper-snapboth", "test": "snapsum.test.sh"}
 {"area": "helper-splitresume", "file": "conveyor/tests/helpers/splitresume.sh"}
 {"area": "helper-splitresume", "test": "slicesgrownedit.test.sh"}
 {"area": "helper-splitresume", "test": "splitresume.test.sh"}

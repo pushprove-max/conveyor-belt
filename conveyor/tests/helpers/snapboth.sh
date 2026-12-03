@@ -21,5 +21,6 @@ snapfresh() {
     # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in that order
     for l in $SNAPLIBS; do . "$SRC/lib/$l.sh" || exit 9; done
     names && snapfacts || { echo "snapfresh: the facts of pylib.snapshot could not be read" >&2; exit 9; }
-    PYTHONPATH=$SRC exec python3 -S -m pylib.snapshot "$ST" "${SNAPARGS[@]}" < /dev/null )
+    # Not exec: a case's python3 function (snapsum_route(), snapsum.test.sh) runs before the program on PATH.
+    PYTHONPATH=$SRC python3 -S -m pylib.snapshot "$ST" "${SNAPARGS[@]}" < /dev/null )
 }
