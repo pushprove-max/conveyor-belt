@@ -1637,11 +1637,11 @@ doctor() {
   elif timeout 20 gh auth status >/dev/null 2>&1; then ok "gh, signed in"; else no "gh signed in" "run /conveyor-belt:setup, which starts gh auth login"; fi
   if mpsinstalled; then ok "the plugin $MPS, for /conveyor-belt:plan"
   else no "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
-  ! command -v jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
+  ! type -P jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
-  ! command -v jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor; }
+  ! type -P jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor; }
   if [ ! -e "$HOST" ]; then no "the host file $HOST" "run /conveyor-belt:setup, which writes it"
-  elif ! command -v jq >/dev/null; then echo "not checked: the host file $HOST: it is read with jq"
+  elif ! type -P jq >/dev/null; then echo "not checked: the host file $HOST: it is read with jq"
   elif ! jq -e 'type == "object"' "$HOST" >/dev/null 2>&1; then no "a readable host file at $HOST" "make it a JSON object"
   else ok "the host file $HOST"
     # A record of the host file whose main is this checkout (links followed): with none, the machine's Conveyor does
@@ -1673,7 +1673,7 @@ doctor() {
     [ "$(jq 'has("steer")' "$HOST" 2>/dev/null)" != true ] \
       || echo "warning: the host file $HOST sets steer, which no longer does anything: card sessions, reviews and test runs run at normal priority; remove it"
   fi
-  ! command -v jq >/dev/null || doctorloops || bad=1
+  ! type -P jq >/dev/null || doctorloops || bad=1
   # The cores kept for the user (the host file's reserveCores, lib/slots.sh slot_reserved), and the test slots left.
   local sl='the test-slot pool cannot be read'
   ! slot_pool >/dev/null 2>&1 || sl="the test-slot pool has $SLOT_N slots"
@@ -1709,7 +1709,7 @@ doctor() {
   elif boardcert; then echo "warning: something answers on $(boardurl) but fails the check of the Board's certificate (curl exit $BOARD_CURL); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board"
   else echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout"; fi
   agentfiles
-  if ! command -v jq >/dev/null || ! type -P git >/dev/null; then
+  if ! type -P jq >/dev/null || ! type -P git >/dev/null; then
     echo "not checked: the pack, its models' programs, the pin and the terms file: they are read with jq and git"; return 1
   fi
   git -C "$CALLED" rev-parse --git-dir >/dev/null 2>&1 || { no "a git checkout of the project at $CALLED" "run conveyor.sh doctor in the project's checkout"; return 1; }
@@ -1832,7 +1832,7 @@ doctor() {
     elif termsnamed; then no "a readable terms file (the host file $HOST names one, or does not read, and the pack's privacy.mode is public)" "make the file it names readable, or take \"terms\" out of $HOST"
     else ok "no terms file (it is optional): the privacy check runs with no word list"; fi
   fi
-  ! command -v jq >/dev/null || doctordeps || bad=1
+  ! type -P jq >/dev/null || doctordeps || bad=1
   doctormerge || bad=1
   return $bad
 }

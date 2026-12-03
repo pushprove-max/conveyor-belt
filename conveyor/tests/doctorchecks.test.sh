@@ -78,6 +78,8 @@ t_doctornopack() {
   grep -q "^missing: the pack $S/.conveyor/project.json; fix: run /conveyor-belt:setup" <<<"$out" || fail "doctor with no pack: $out"
 }
 # jq, git and gh not on PATH: each is named, and the project's checks are named as not checked; so is a valid host file.
+# Bug caught: with the jq builtin loaded (tools/sh-accel/load.sh, the runner's BASH_ENV), `command -v jq` held with no
+# jq on PATH, so doctor read the host file with jq and named it unreadable, with a fix, not as not checked.
 t_doctortools() {
   local X out; sample; X=$D/conveyor/conveyor.sh
   echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json"; out=$(cd "$S" && CONVEYOR_MAIN=$S PATH=$(without jq git gh) bash "$X" doctor 2>&1) && fail "doctor passed with no jq, git or gh: $out"
