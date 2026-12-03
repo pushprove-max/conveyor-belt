@@ -234,8 +234,8 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
       # stop (halt(), lib/run.sh) leaves the card to finish from here: its slices are being filed. Its start line holds
       # the plan (the split and whether its slices are cards) before the first slice is filed, for splitplan(), on disk
       # (RECSYNC, append(), lib/records.sh: a line that is not ends the card). Bug: a power cut after a slice was
-      # filed could lose the plan, and the next card filed that slice again.
-      x=''; [ -n "$res" ] || x=$(jq -c --arg sf "$sf" '{plan: {split: ., cards: ($sf == "splitcards")}}' <<<"$split")
+      # filed could lose the plan, and the next card filed that slice again. First, a `Depends on:` line the issue got after the pick gives the card back (depsback(), lib/pick.sh, as cardbuild() does): a slice names only the slices before it. Bug: with #6 added as the judge split the issue, the first slice built while #6 was open.
+      depsback "$1" "$2" "$CARDS/$1" || return 1; x=''; [ -n "$res" ] || x=$(jq -c --arg sf "$sf" '{plan: {split: ., cards: ($sf == "splitcards")}}' <<<"$split")
       RECSYNC=1 began "$1" "$2" file "$x" || { made='' nums='the plan of the split could not be recorded'; }
       if [ -z "$made" ]; then :
       elif nums=$($sf "$by" "$issue" "$(jq -c .slices <<<"$split")" 1 "$made"); then split=$(jq -c --argjson f "$nums" '. + $f' <<<"$split") nums=''

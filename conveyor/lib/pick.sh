@@ -405,7 +405,8 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
 # list. The picked line of an issue's card keeps it (dependsOn: pickrun()), for depsback().
 DEPSON='[needs[], farneeds[], carddeps[], cardbaddeps[]]'
 # Just before the build session starts (cardbuild(), lib/card.sh: after the worktree, the deps and the brief, the last
-# read of GitHub before the build): card <card> of <issue> stops when its issue got a `Depends on:` line after the pick. depends() (lib/control.sh: the same-file check, the Board's Depends on…) refuses an add to an issue whose card
+# read of GitHub before the build), and before a split under the rule On files its slices (splitcheck(), lib/slices.sh):
+# card <card> of <issue> stops when its issue got a `Depends on:` line after the pick. depends() (lib/control.sh: the same-file check, the Board's Depends on…) refuses an add to an issue whose card
 # it reads as running, but a pick between that read and its write takes the issue, and the brief holds the text the pick
 # read (ghissue()), so the build started on an issue that now waits. Bug: a card picked a minute before such an edit
 # was built. The issue is asked of GitHub again (ghissue() fresh); a dependency the picked line's dependsOn does not name
