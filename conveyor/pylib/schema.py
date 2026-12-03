@@ -72,8 +72,10 @@ Mode = Literal["shadow", "on"]
 
 
 class Tokens(Shape):
-    claude: float
-    codex: float
+    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the
+    # readers take a missing count as 0.
+    claude: float = ABSENT
+    codex: float = ABSENT
 
 class Wide(Shape):
     command: str
