@@ -83,7 +83,7 @@ t_relserial() {
   jq -e '.state == "passed" and .mode == "serial" and .atOnce == 1 and .reasons == []' "$RUN" > /dev/null || fail "the serial run did not pass with mode serial, atOnce 1 and no reason in its record: $(cat "$RUN")"
   # Bug: a bash warning on the run's stderr was a passed run's reason, and the Foreman's watcher woke on "release
   # 1.6.0 passed on <commit> at <time>: <the warning>". The watcher's own line for the record ends at the time.
-  eval "$(sed -n "/^SUITE='/,/end;'\$/p" "$SRC/foreman/watch-conveyor.sh")"
+  SUITE=$(PYTHONPATH=$SRC python3 -S -c 'from pylib.foreman.watch_jq import SUITE; print(SUITE, end="")')
   line=$(jq -r --argjson now 0 "$SUITE"'suiteline($now)' "$RUN") && [ "$line" = "release 1.1.0 passed on $(jq -r '"\(.sha[0:12]) at \(.ended)"' "$RUN")" ] \
     || fail "the watcher's line for the passed run is not its result, commit and time alone: $line"
   [ "$(atonce)" = 1 ] || fail "two files ran at once in serial mode: $(cat "$STUB/times")"

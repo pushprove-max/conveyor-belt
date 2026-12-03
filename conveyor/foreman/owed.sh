@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# owed.sh -- the owed-check lines of the Foreman's saved state ($FD/state.md); stop.sh and watch-conveyor.sh source it.
+# owed.sh -- the owed-check lines of the Foreman's saved state ($FD/state.md); the watcher runs it. The stop hook
+# (stop.sh, pylib/foreman/stop.py) reads the same rule in Python: OPENAWK and owed_is as open_lines and owed_is of
+# pylib/foreman/common.py.
 # An owed-check line names a check the Foreman owes once an issue lands: the word OWED, in capitals, and "check",
 # "beside", "compare" or "list differences". The landing does not end it, as the check is still to do: overlines()
-# (stop.sh) never names it as over, the stop archives it only once the Foreman marks it done (OPENAWK), and the
+# (pylib/foreman/overlines.py) never names it as over, the stop archives it only once the Foreman marks it done, and the
 # landing of each issue it names wakes the Foreman (watch-conveyor.sh) with "a check is owed for #<n>: <the line>".
 # Bug (#2042): such a line was named as over when its issue landed, so the check was marked done and never made.
 
@@ -14,7 +16,8 @@ OWED_WORD='(^|[^[:alnum:]])OWED([^[:alnum:]]|$)'
 # Each term is a whole word: "checklist" names no check.
 OWED_CHECK='(^|[^[:alnum:]])(check|beside|compare|list differences)([^[:alnum:]]|$)'
 # An issue reference owed_lines found, as "<project or owner/name>", "'s", " issue" and "#<n>": the spaces before
-# "issue" and "#" may be more than one, as the stop's matcher (stop.sh, \s+issue and \s*#) reads them.
+# "issue" and "#" may be more than one, as the stop's matcher (pylib/foreman/unreported.py names(), \s+issue and \s*#)
+# reads them.
 OWED_REF="^([A-Za-z0-9./_-]*)('s)?([[:space:]]+issue)?[[:space:]]*#([0-9]+)\$"
 
 owed_is() { # <line>: 0 when the line names an owed check
@@ -50,7 +53,7 @@ owed_lines() {
     | [(.[0] | tonumber), (.[2:] | join("\t")), .[1]])' 2>/dev/null || echo '[]'
 }
 
-# owed_jq: prints def owed($pushed), the wake rows (watch-conveyor.sh PROBLEMS, after its def one) of the owed-check
+# owed_jq: prints def owed($pushed), the wake rows (watch_jq.py PROBLEMS, after its def one) of the owed-check
 # lines (--argjson owed, owed_lines) whose issue is pushed: "<key> TAB check owed TAB #<n> TAB <text>"; none with no owed.
 owed_jq() {
   printf '%s' 'def owed($pushed): $ARGS.named.owed // [] | .[] | select(.[0] | IN($pushed[]))

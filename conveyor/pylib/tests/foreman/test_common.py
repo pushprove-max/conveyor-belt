@@ -332,5 +332,51 @@ class RecMain(Base):
         self.assertIsNone(common.recmain("beta"), "no host file: no record")
 
 
+class Slugs(Base):
+    def test_slug_of(self):
+        # Bug caught: a local remote (a path, file://) read as a hosted repository, so a record matched another project.
+        for u, want in (("git@github.com:Example/Alpha.git", "example/alpha"), ("https://github.com/example/beta/", "example/beta"),
+                        ("https://github.com/example/beta.git", "example/beta"), ("/srv/git/alpha", None),
+                        ("file:///srv/alpha", None), ("./alpha", None), ("~/alpha", None), ("alpha", None), ("", None),
+                        ("https://github.com/ex ample/a", None)):
+            self.assertEqual(common.slug_of(u), want, f"slug_of({u!r})")
+
+    def test_record_of(self):
+        # Bug caught: a record named for the repository whose main has another owner's repository of that name was taken
+        # (another project), and letter case kept a match apart.
+        recs = [("alpha", self.main("alpha", "https://github.com/example/alpha")),
+                ("beta", self.main("beta", "https://github.com/other/beta")),
+                ("gamma", self.t + "/gamma-not-here"), ("empty", "")]
+        self.assertEqual(common.record_of("Example/ALPHA", recs), recs[0], "the record whose main has the repository")
+        self.assertIsNone(common.record_of("example/beta", recs), "beta's main has other/beta: another project")
+        self.assertEqual(common.record_of("example/gamma", recs), recs[2],
+                         "a record whose main cannot be read here (no ssh host) is found by its name")
+        self.assertIsNone(common.record_of("example/delta", recs), "no record of that repository or name")
+        self.assertIsNone(common.record_of("example/alpha", []), "no records")
+
+
+class Sections(unittest.TestCase):
+    def test_sections(self):
+        # Bug caught: a `###` subheading ended a section; a heading after a quote in prose, indented four spaces, in a
+        # quote block or with no space after `##` was read as one; a second section of the same name was not read.
+        text = ("intro\n## Cause\nc1\n### Sub\nc2\nSee \"## Notes\n    ## Design\n> ## Design\n##Design\n  ## Design  \nd1\n"
+                "# Title\nt1\n## Design\nd2\n##\nz\n")
+        self.assertEqual(common.sections(text),
+                         [(None, ["intro"]), ("Cause", ["c1", "### Sub", "c2", "See \"## Notes", "    ## Design", "> ## Design",
+                                                        "##Design"]),
+                          ("Design", ["d1"]), (None, ["t1"]), ("Design", ["d2"]), (None, ["z", ""])])
+        self.assertTrue(common.has_heading(text, "Design"))
+        self.assertFalse(common.has_heading(text, "design"), "the title is read in its letter case")
+        self.assertFalse(common.has_heading(text, "Notes"), "a heading after a quote in prose is none")
+        self.assertEqual(common.sections(""), [(None, [""])], "an empty text has no section")
+
+    def test_unfenced_why_twin(self):
+        # Bug caught: the Python twin of lib/issueform.sh UNFENCED_WHY drifted from it, so check-issue and the hook named
+        # a body the fence reader refuses in other words than gh_write and conveyor.sh parts.
+        r = subprocess.run(["bash", "-c", '. "$1" && printf %s "$UNFENCED_WHY"', "_", f"{common.CODE}/lib/issueform.sh"],
+                           capture_output=True, text=True, check=False)
+        self.assertEqual((r.returncode, r.stdout), (0, common.UNFENCED_WHY), f"lib/issueform.sh UNFENCED_WHY: {r.stderr}")
+
+
 if __name__ == "__main__":
     unittest.main()

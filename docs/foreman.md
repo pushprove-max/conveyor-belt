@@ -382,6 +382,8 @@ section must hold: where the bad data or behaviour comes from and why it is ther
 already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing.
 When the check cannot read the body file, the filing command does not run, and the Foreman is told the path of that
 file and why: write the file there, or name a file that exists, and run the command again.
+When the checks themselves cannot run, the filing command does not run either, and the Foreman is told so. Run the
+command again; if it fails again, tell the owner.
 The check also covers `foreman.sh ask <project> testissue`. An issue for new work that you ordered, with neither the
 section nor the label, is not checked, and nor is an issue that the engine files itself, such as a follow-up.
 
@@ -522,12 +524,17 @@ text that you paste into your own message does not start this check. A problem t
 The line says what the Foreman saw: the command or step, what it did and what the Foreman expected. A cause that the
 Foreman checked in the code or the logs goes in what it did, with where it checked. A cause that it did not check goes
 in the last part of the line before the card, as `cause not checked: <text>`. The line is never refused for that part.
-A clause that holds `[likely]` outside the part is noted inside it. The report that you file from the Board shows the
+A clause that holds `[likely]` outside the part is noted inside it. When the command or step itself holds `[likely]`,
+all of the line before the card goes into the part. The report that you file from the Board shows the
 part on its own line, as `Cause (not checked): <text>`.
 
 Each such problem also goes into `plugin-bugs.md` in the Foreman's folder, one line each: the time, the card, what the
-Foreman saw and the evidence path. In the plugin's own repository, a line that is said again with `filed as #<n>` takes
-the place of the first one. In another project, it is a second line. The Board's Health panel and `/units` then show "N plugin problems noted", with
+Foreman saw and the evidence path. A line with `filed as #<n>` does not go into the file. It removes the line of
+the same card and the same command or step (the text before the first comma), and an older line of that problem that
+already has an issue number. It also removes an older line that has the command after `cause not checked:` and
+only other parts of the filed line before it, such as `it should pass, cause not checked: setup fails`. A part of
+the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. Upper and lower case in a command are
+different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
 the path of that file.
 
 The watchers run from the Conveyor version that the project uses. When the project moves to a new version, as when

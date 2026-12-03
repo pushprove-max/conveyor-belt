@@ -14,9 +14,22 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
-CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # conveyor/
+from .. import fences
+from ..snapshot.acts import values
+from ..snapshot.jqv import (
+    JqError,
+    g,
+    gsub,
+    jin,
+    loads,
+    opt,
+    tostring,
+)
+
+CODE =os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # conveyor/
 FHERE = os.path.join(CODE, "foreman")
 ENGINE = os.path.join(CODE, "conveyor.sh")
 CONVEYOR_MAIN = HOSTF = FD = NAME = MARK = PENDING = ""
@@ -57,6 +70,11 @@ def _field(v, k):
     return v.get(k) if isinstance(v, dict) else None
 
 
+def host_file():
+    """The host file: host.json in conveyor/ of $XDG_CONFIG_HOME (default ~/.config)."""
+    return os.path.join(_env("XDG_CONFIG_HOME", _home() + "/.config"), "conveyor", "host.json")
+
+
 def git_main():
     """The main checkout of the checkout this runs in (its common git folder less /.git); "" outside one."""
     return (_out(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]) or "").removesuffix("/.git")
@@ -69,7 +87,7 @@ def init():
     global CONVEYOR_MAIN, HOSTF, FD, NAME, MARK, PENDING
     CONVEYOR_MAIN = _env("CONVEYOR_MAIN") or git_main()
     os.environ["CONVEYOR_MAIN"] = CONVEYOR_MAIN
-    HOSTF = os.path.join(_env("XDG_CONFIG_HOME", _home() + "/.config"), "conveyor", "host.json")
+    HOSTF = host_file()
     FD = _env("CONVEYOR_FOREMAN_DIR")
     if not FD:
         m = mine(quiet=True)
@@ -109,21 +127,88 @@ def records(quiet=False):
     return [(r["repo"], r["main"]) for r in recs]
 
 
-def repo_name(m=None):
-    """The repository name of checkout m (default CONVEYOR_MAIN), from the address of the remote its pack names
-    (.remote, default origin); "" when there is none."""
-    m = m or CONVEYOR_MAIN
+def _remote_url(m):
+    """The address of the remote checkout m's pack names (.remote, default origin); None when there is none."""
     try:
         with open(os.path.join(m, ".conveyor/project.json"), encoding="utf-8") as f:
             r = _field(json.loads(f.read()), "remote")
     except (OSError, ValueError):
         r = None
     r = r if isinstance(r, str) and r else "origin"
-    u = _out(["git", "-C", m, "remote", "get-url", "--", r])
+    return _out(["git", "-C", m, "remote", "get-url", "--", r])
+
+
+def repo_name(m=None):
+    """The repository name of checkout m (default CONVEYOR_MAIN), from the address of the remote its pack names
+    (.remote, default origin); "" when there is none."""
+    u = _remote_url(m or CONVEYOR_MAIN)
     if u is None:
         return ""
     u = re.split(r"[/:]", u.removesuffix("/").removesuffix(".git"))[-1]
     return u if REPO_RE.fullmatch(u) else ""
+
+
+def record_of(slug, recs):
+    """The record, (repo, main) of recs, that holds an issue of the GitHub repository slug (owner/name): the first whose
+    main checkout has that repository, owner and name (repo_slug of a checkout on this machine, a worktree of it too;
+    else host_slug, read on the host its belt runs on); else the one named <name> (so a record whose main cannot be read
+    either way is still found by its name), unless its main has another repository: that is another project. Letter
+    case aside, as GitHub prints a repository's name in its own case. None when none is."""
+    n, other = slug.lower(), set()
+    for rec, main in recs:
+        if not main:
+            continue
+        # A folder here with no checkout in it (as an empty folder at a path of the belt's host is) is read on the host.
+        s = repo_slug(main) if os.path.exists(os.path.join(main, ".git")) else None
+        s = s or host_slug(main)
+        if not s:
+            continue
+        if s == n:
+            return rec, main
+        other.add(rec)
+    name = n.split("/", 1)[-1]
+    return next(((rec, main) for rec, main in recs if rec.lower() == name and rec not in other), None)
+
+
+# The Markdown section reader of the filing checks (filing_cause, filing_exceptions, filing_donewhen, check_issue;
+# filing_target reads the command alone, never the body). A heading is a whole line `## <name>`, up to three spaces
+# before it, its name the text after the blanks, less those at its end; a `#` or `##` line that is no such heading (`#
+# Title`, a bare `##`) ends the section, and a `###` line is in it.
+HEADING = re.compile(r" {0,3}##[ \t]+(.*[^ \t])[ \t]*")
+SECTION_END = re.compile(r" {0,3}##?(?:[ \t]|$)")
+# UNFENCED_WHY: the refusal of a body the fence reader (pylib/fences.py) does not read; %s is its refusal, which names
+# the line. Its bash twin is in lib/issueform.sh, for gh_write and conveyor.sh parts.
+UNFENCED_WHY = ("Not run: the fence reader cannot read this body (%s), so its sections could not be checked. Change that "
+                "line and file it again.")
+
+
+def unfenced(body):
+    """body with its fenced code blocks out, read by the one fence reader (pylib/fences.py; a CRLF line end is read as
+    LF first, the last line's too, as GitHub reads it; a CR anywhere else is refused). Raises fences.Unparsed, whose
+    text names the line, on a body the reader does not read."""
+    return fences.unfenced(body.replace("\r\n", "\n").removesuffix("\r") + "\n")
+
+
+def sections(text, heads=False):
+    """The sections of text, which must be a body with its fenced code taken out (unfenced() above, so a
+    heading in a fence is no heading): [(name, lines)], in order, name None for the lines before the first heading and
+    after a line that ends a section with none (HEADING, SECTION_END). With heads, [(name, the line that starts the
+    section, None for the first, lines)]."""
+    out = [(None, None, [])]
+    for line in text.split("\n"):
+        m = HEADING.fullmatch(line)
+        if m:
+            out.append((m.group(1), line, []))
+        elif SECTION_END.match(line):
+            out.append((None, line, []))
+        else:
+            out[-1][2].append(line)
+    return out if heads else [(n, ls) for n, _, ls in out]
+
+
+def has_heading(text, title):
+    """Whether text (as sections() takes it) has a `## <title>` heading, the title in its letter case."""
+    return any(n == title for n, _ in sections(text))
 
 
 def ledger(repo, main):
@@ -221,14 +306,51 @@ def engine_at(main):
             ".conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi")
 
 
-def _limited(argv, limit=None, merge=False, env=None):
-    """Runs argv with no stdin, as `timeout -k 2 <limit>` does with a limit: its process group is sent TERM at the limit
-    (exit 124) and KILL 2 s after (exit 137). (exit, stdout); stderr on stdout with merge, else dropped."""
+# The processes _limited waits on now: a watcher stopped by TERM (watch_conveyor.py) ends them with it, as one with a
+# limit has a process group of its own (start_new_session), which the TERM a stop sends to the watcher's does not reach.
+LIVE = []
+
+
+def _errpipe(err):
+    """The stderr of a run that sends it to err: (the fd the run writes, the fd read, or None, the file to close)."""
+    if callable(err):
+        r, w = os.pipe()
+        return w, r
     try:
-        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT if merge else subprocess.DEVNULL, env=env, start_new_session=True)
+        return os.open(err, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o666), None
     except OSError:
+        return subprocess.DEVNULL, None
+
+
+def _hear(r, sink):
+    """Calls sink with each line read from fd r (less its newline) as it comes, until the pipe ends."""
+    with os.fdopen(r, "rb") as f:
+        for line in f:
+            sink(line.decode("utf-8", "surrogateescape").rstrip("\n"))
+
+
+def _limited(argv, limit=None, merge=False, env=None, err=None):
+    """Runs argv with no stdin, as `timeout -k 2 <limit>` does with a limit: in a process group of its own, which is
+    sent TERM at the limit (exit 124) and KILL 2 s after (exit 137); with no limit, in this process's group, as bash
+    runs a command, so a TERM to the group (a waiter's stop of the watcher, sent from an ask of the tests' seam too)
+    reaches both. (exit, stdout); stderr on stdout with merge, else to err: dropped (None), added to the file err
+    names, or each line given to the function err as it comes (`2> >(...)`)."""
+    w, r = (subprocess.STDOUT, None) if merge else (subprocess.DEVNULL, None) if err is None else _errpipe(err)
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=w, env=env,
+                             start_new_session=limit is not None)
+    except OSError:
+        if r is not None:
+            os.close(r)
         return 127, ""
+    finally:
+        if isinstance(w, int) and w >= 0:
+            os.close(w)
+    hear = None
+    if r is not None:
+        hear = threading.Thread(target=_hear, args=(r, err), daemon=True)
+        hear.start()
+    LIVE.append(p)
     try:
         out, _ = p.communicate(timeout=limit)
         rc = p.returncode
@@ -241,33 +363,47 @@ def _limited(argv, limit=None, merge=False, env=None):
             os.killpg(p.pid, signal.SIGKILL)
             out, _ = p.communicate()
             rc = 137
+    finally:
+        LIVE.remove(p)
+    if hear is not None:
+        hear.join(2)  # a process left under the run can hold the pipe open: its lines after that are not waited for
     return rc, out.decode("utf-8", "surrogateescape")
 
 
-def askrun(cmd, limit=45, merge=False):
+def askrun(cmd, limit=45, merge=False, err=None):
     """Runs the shell command where the record is (over ssh when the host file names a target), stopped at the limit.
     (exit, stdout), stderr as _limited takes it."""
     t = host_ssh()
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, cmd] if t else ["bash", "-c", cmd]
-    return _limited(argv, limit, merge)
+    return _limited(argv, limit, merge, err=err)
 
 
-def ask(repo, main, *args, limit=45, merge=False):
+def ask_limit():
+    """The ask limit in seconds when none is given: ${ASK_LIMIT:-45}, as `timeout` reads it."""
+    try:
+        return float(_env("ASK_LIMIT", "45"))
+    except ValueError:
+        return 45.0
+
+
+def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None):
     """`conveyor.sh <args>` of the record repo, whose main checkout is main, where the record is (askrun), or by
-    CONVEYOR_FOREMAN_ASK, the tests' seam, with no limit. (exit, stdout). The filing asks (card, testissue, parts
-    --new), which check the issue's form first, are lib.sh ask's alone: no ported script files."""
+    CONVEYOR_FOREMAN_ASK, the tests' seam, with no limit. (exit, stdout); stderr as _limited takes it. envs: variables
+    set for this ask alone, as `ASK_LIMIT=10 ask ...` sets them in bash (the seam sees them). The filing asks (card,
+    testissue, parts --new), which check the issue's form first, are lib.sh ask's alone: no ported script files."""
     if args[0] in ("card", "testissue") or args[:1] == ("parts",) and len(args) > 2 and args[2] == "--new":
         raise ValueError(f"ask {args[0]} files an issue: lib.sh ask runs it")
+    e = dict(os.environ, **(envs or {}))
     fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan") else ""
-    if _env("CONVEYOR_REVIEWRETRY"):
-        fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(os.environ['CONVEYOR_REVIEWRETRY'])} "
+    if e.get("CONVEYOR_REVIEWRETRY"):
+        fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(e['CONVEYOR_REVIEWRETRY'])} "
     if args[0] == "retry":
         fm += "CONVEYOR_RETRYBY=foreman "
-    if _env("CONVEYOR_FOREMAN_ASK"):
-        env = dict(os.environ, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
-        return _limited(["bash", "-c", os.environ["CONVEYOR_FOREMAN_ASK"]], None, merge, env)
+    if e.get("CONVEYOR_FOREMAN_ASK"):
+        env = dict(e, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
+        return _limited(["bash", "-c", e["CONVEYOR_FOREMAN_ASK"]], None, merge, env, err)
     cmd = f'{engine_at(main)} && {fm}CONVEYOR_MAIN={shlex.quote(main)} bash "$e"' + "".join(" " + shlex.quote(a) for a in args)
-    return askrun(cmd, limit, merge)
+    return askrun(cmd, limit, merge, err)
 
 
 def _turn():
@@ -276,12 +412,14 @@ def _turn():
         f.write(f"{os.getpid()} {time.time():.6f}\n")
 
 
-def _read(p):
+def _read(p, whole=False):
+    """The file's text, less its last newlines unless whole; "" when it does not read."""
     try:
         with open(p, encoding="utf-8", errors="surrogateescape") as f:
-            return f.read().rstrip("\n")
+            t = f.read()
     except OSError:
         return ""
+    return t if whole else t.rstrip("\n")
 
 
 class _Late(Exception):
@@ -374,3 +512,213 @@ def recmain(repo):
         if r == repo and m:
             return m
     return None
+
+
+def foreman(sid):
+    """Whether session sid is the Foreman: the marked one, or, while no session was ever marked, any when the launcher
+    set CONVEYOR_FOREMAN=1."""
+    if sid and sid == marked():
+        return True
+    return not os.path.exists(MARK) and os.environ.get("CONVEYOR_FOREMAN") == "1"
+
+
+def filing_now():
+    """Epoch seconds now: CONVEYOR_NOW when it is a number."""
+    n = os.environ.get("CONVEYOR_NOW", "")
+    return int(n) if re.fullmatch(r"[0-9]+", n) else int(time.time())
+
+
+def stop_key(path):
+    """The uuid of the transcript's last assistant entry (the reply that stops), which names one stop; "" with none.
+    Only lines that hold "type":"assistant" are read, as jq reads them: it stops at a line that does not read."""
+    if not path or not os.path.isfile(path):
+        return ""
+    lines = [x for x in _read(path).split("\n") if '"type":"assistant"' in x]
+    key = ""
+    for v in values("\n".join(lines), whole=False):
+        u = opt(v, "uuid")
+        if opt(v, "type") == "assistant" and isinstance(u, str):
+            key = u
+    return key
+
+
+def refused_put(key):
+    """Notes a stop a hook refused in $FD/refused-stops, which keeps the last 20; the waiter reads it."""
+    if not key:
+        return
+    f = FD + "/refused-stops"
+    try:
+        os.makedirs(FD, exist_ok=True)
+        with open(f, "a", encoding="utf-8", errors="surrogateescape") as o:
+            o.write(key + "\n")
+        keep = _read(f).split("\n")[-20:]
+        with open(f"{f}.{os.getpid()}", "w", encoding="utf-8", errors="surrogateescape") as o:
+            o.write("\n".join(keep) + "\n")
+        os.replace(f"{f}.{os.getpid()}", f)
+    except OSError:
+        pass
+
+
+def slug_of(s):
+    """"owner/name" of git@host:owner/name.git or https://host/owner/name, lower case; None for none, as for a remote
+    that is a folder on this machine."""
+    s = s.removesuffix("/")
+    if s.startswith(("/", ".", "~", "file:")):
+        return None
+    s = s.removesuffix(".git").replace(":", "/")
+    if s.count("/") < 2:
+        return None
+    head, n = s.rsplit("/", 1)
+    s = (head.rsplit("/", 1)[-1] + "/" + n).lower()
+    return s if re.fullmatch(r"[a-z0-9._-]+/[a-z0-9._-]+", s) else None
+
+
+def repo_slug(m):
+    """slug_of the remote checkout m's pack names; None when there is none."""
+    u = _remote_url(m)
+    return None if u is None else slug_of(u)
+
+
+def host_slug(main):
+    """repo_slug of a main checkout on the host file's ssh target; None when it names none, or the host does not answer
+    within 10 s."""
+    t = host_ssh()
+    if not t:
+        return None
+    c = (f"cd {shlex.quote(main)} || exit 1; r=$(jq -r {shlex.quote('.remote // \"origin\" | strings')} "
+         '.conveyor/project.json 2>/dev/null); git remote get-url -- "${r:-origin}"')
+    rc, u = _limited(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, c], 10)
+    return slug_of(u.rstrip("\n")) if rc == 0 else None
+
+
+def plugin_home():
+    """Whether one of the Foreman's projects (mine) is the plugin's own repository: its checkout's remote (ledger) is
+    the one this plugin's plugin.json names, owner and name alike."""
+    try:
+        with open(os.path.join(CODE, "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            u = _field(json.loads(f.read()), "repository")
+    except (OSError, ValueError):
+        return False
+    u = _field(u, "url") if isinstance(u, dict) else u
+    want = slug_of(u) if isinstance(u, str) else None
+    if not want:
+        return False
+    for repo, main in mine(quiet=True) or []:
+        m = ledger(repo, main) if main else None
+        if m is not None and repo_slug(m) == want:
+            return True
+    return False
+
+
+# The open lines of state.md (owed.sh OPENAWK, archive.py's split): an item starts at a line beginning '- DONE', or
+# beginning '- ' and ending ' - DONE', and runs over the indented lines after it; those items are left out.
+DONE_ITEM = re.compile(rb"- DONE|- .* - DONE[ \t]*\Z")
+
+
+def open_lines(path):
+    """The open lines of the state file at path, each with its newline, as bytes (their count is the cap's); None
+    when it does not read."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    lines = data.split(b"\n")
+    if lines[-1] == b"":
+        lines.pop()  # awk's records: a last newline ends a line, and starts none
+    out, skip = [], False
+    for x in lines:
+        if DONE_ITEM.match(x):
+            skip = True
+        elif x[:1] in (b" ", b"\t"):
+            out += [] if skip else [x + b"\n"]
+        else:
+            skip = False
+            out.append(x + b"\n")
+    return b"".join(out)
+
+
+def owed_is(line):
+    """owed.sh owed_is: whether the line names an owed check (the word OWED in capitals, and "check", "beside",
+    "compare" or "list differences", each a whole word)."""
+    return bool(re.search(r"(?:^|[\W_])OWED(?:[\W_]|$)", line)
+                and re.search(r"(?:^|[\W_])(?:check|beside|compare|list differences)(?:[\W_]|$)", line.lower()))
+
+
+def _cardrow(x, why):
+    """A blocked card as blocked_now gives it: {ref, card, since, why}, its ref its name or "#<issue>"."""
+    n = x.get("name")
+    return {"ref": n if isinstance(n, str) else "#" + tostring(x.get("issue")), "card": x.get("card"),
+            "since": x.get("since"), "why": why}
+
+
+def _reason(x):
+    return gsub(tostring(x.get("reason")), r"\s+", " ")[:240]
+
+
+def _health(h):
+    """blocked_now's lists of one record's health: (blocked and asks, or None; waiting, or None)."""
+    b = w = None
+    if isinstance(h.get("blocked"), list):
+        asks = h.get("asks") if isinstance(h.get("asks"), list) else []
+        b = [_cardrow(x, _reason(x)) for x in h["blocked"] if isinstance(x, dict)] + [
+            _cardrow(x, "asks: " + gsub(x["question"], r"\s+", " ")[:200]) for x in asks
+            if isinstance(x, dict) and isinstance(x.get("question"), str)]
+    if isinstance(h.get("waiting"), list):
+        w = [_cardrow(x, _reason(x)) for x in h["waiting"] if isinstance(x, dict)]
+    return b, w
+
+
+def blocked_now(repos, both=False):
+    """The blocked cards of each record named, as `conveyor.sh health` reads them now: {<repo>: [{ref, card, since,
+    why}]}, each followed by health's asks (why "asks: <the question, its first 200 characters>"). A record whose health
+    does not read, or gives no blocked list, is not in it. With both: {blocked: that, waiting: the same of the cards
+    health holds waiting for the owner's yes}."""
+    now, wnow = {}, {}
+    for repo in repos:
+        main = recmain(repo) if repo else None
+        rc, out = ask(repo, main, "health", limit=10) if main else (1, "")
+        try:
+            h = loads(out) if rc == 0 else None
+        except ValueError:
+            h = None
+        if isinstance(h, dict):
+            b, w = _health(h)
+            now.update({} if b is None else {repo: b})
+            wnow.update({} if w is None else {repo: w})
+    return {"blocked": now, "waiting": wnow} if both else now
+
+
+def _kept(s, r):
+    """keptblocked's reading of one value of a kept snapshot (NOWBLOCKED: the cards recordsNow holds blocked when it
+    has both lists): {r: [blocked_now's rows]}; JqError where jq stops."""
+    rn = g(s, "recordsNow")
+    rn = rn if isinstance(rn, dict) else None
+    hb = g(s, "health", "blocked")
+    if g(s, "recordsNewer") is True and isinstance(hb, list) and rn is not None and isinstance(rn.get("blocked"), list):
+        c = [g(x, "card") for x in rn["blocked"] if isinstance(x, dict)]
+        hb = [x for x in hb if jin(g(x, "card"), c)]
+    if rn is not None and all(isinstance(rn.get(k), list) for k in ("blocked", "waiting")) \
+            and isinstance(g(s, "health"), dict):
+        hb = [x for x in rn["blocked"] if isinstance(x, dict) and isinstance(x.get("card"), str)]
+    return {r: [_cardrow(x, _reason(x)) for x in (hb if isinstance(hb, list) else []) if isinstance(x, dict)]}
+
+
+def keptblocked(live, repos):
+    """The blocked cards of the watcher's kept snapshot ($FD/conveyor-snapshot-<repo>.json) of each record named that
+    live (blocked_now's object) does not hold, in blocked_now's form; a record with no snapshot kept gives nothing."""
+    out = {}
+    for r in repos:
+        if not r or r in live:
+            continue
+        try:
+            with open(f"{FD}/conveyor-snapshot-{r}.json", encoding="utf-8", errors="surrogateescape") as f:
+                vs = values(f.read(), whole=False)
+        except OSError:
+            continue
+        for v in vs:
+            try:
+                out.update(_kept(v, r))
+            except JqError:
+                pass
+    return out

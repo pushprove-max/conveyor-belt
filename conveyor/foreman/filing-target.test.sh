@@ -179,58 +179,23 @@ out=$(hook filed "$c" https://github.com/example/alpha/issues/9)
 grep -qx beta "$XDG_CONFIG_HOME/conveyor/filing/held" || fail "beta was dropped from the list the next filing's end sets back: $(cat "$XDG_CONFIG_HOME/conveyor/filing/held")"
 }
 
-# filing_targets reads only the shapes filing_shape allows: for each command, the record it files in (alpha's checkout
-# is the folder), or "?" for one it does not read, which the hook refuses. Bug caught: an odd shape read as another
-# project's (a value taken for an option, a body or a quoted text taken for a command) moves the hold there; any
-# compound command is now "?", as its parts are never parsed.
-t_shapes() {
-CASE=shapes; case_ shapes
-local c w got recs
-recs=$(printf 'alpha\t%s\nbeta\t%s' "$T/alpha" "$T/beta")
-# shot <command>: the record names filing_targets gives for it, comma-separated, or "?".
-shot() {
-  (. "$SRC/lib.sh" && . "$SRC/filing-cause.sh" && . "$SRC/filing-target.sh" || exit 9
-    got=$(filing_targets "$(jq -cn --arg c "$1" --arg d "$T/alpha" '{cwd: $d, tool_input: {command: $c}}')" "$recs") || { echo '?'; exit 0; }
-    cut -f1 <<<"$got" | paste -sd, -)
-}
-# Each line: what it must give, a space, then the command.
-while read -r w c; do
-  got=$(shot "$c"); [ "$got" = "$w" ] || fail "filing_targets read the command '$c' as $got, not $w"
-done <<'EOF'
-alpha gh issue create --title "a b" --body-file x
-alpha gh issue create
-alpha gh issue create --title -R --body-file example/beta
-beta gh issue create -R example/beta --title x
-beta gh issue create --repo=example/beta --title x
-beta foreman.sh ask beta testissue t.sh 'x' 'y'
-beta bash /p/foreman.sh ask beta testissue t.sh 'x' 'y'
-? gh issue create -R example/beta --title x; gh issue create --repo=example/alpha
-? gh -Rexample/beta issue 'create' --title x
-? gh issue create -R example/beta --title x 2>&1
-? gh issue create --title x --body-file - < body.md
-? bash conveyor.sh gh-write issue create -R example/beta --title x
-? curl --netrc https://api.github.com/repos/example/beta/issues -d @x.json
-? gh issue create --title x --body="$(cat good.md)"
-? gh issue create --title x --body y
-? gh issue create -R"$repo" --title x
-beta gh issue create --re"po"=example/beta --title x
-? gh issue create -R example/alpha -R example/beta
-? gh issue create -R "example/a b"
-? gh issue create --title x -R
-? GH_REPO=example/beta gh issue create
-? env gh issue create -R example/beta
-? gh issue create -ew
-? gh issue "$sub" --title x
-? (cd ../beta && gh issue create --title x)
-EOF
-# A here-document, quoted or not, is no plain command: neither is read.
-c=$'gh issue create --body-file - <<\'BODY\'\ncd ../beta; gh issue create -R example/beta\nBODY'
-got=$(shot "$c"); [ "$got" = '?' ] || fail "a quoted here-document was read ($c): $got"
-c=$'gh issue create --body-file - <<BODY\n$(gh issue create -R example/beta)\nBODY'
-got=$(shot "$c"); [ "$got" = '?' ] || fail "an unquoted here-document was read ($c): $got"
+# filed asks the Foreman to set back by hand only this filing's record when it alone is left held, and names no other
+# filing's. Bug caught: filed read filing-target.sh left's two lines by cutting at a line break, and with the second
+# line empty (no other filing's record) the command's output had none, so alpha was told as another filing's too.
+t_leftown() {
+CASE=leftown; case_ leftown
+local c='gh issue create --title example --body-file body.md' out
+echo 'alpha control start queue filed' > "$ST/fail" || fail "the fixture was not made"
+hook filing "$c" > /dev/null
+out=$(hook filed "$c" https://github.com/example/alpha/issues/9)
+[[ $out == *'The filing left alpha as it set them'* && $out != *'which another filing set held'* ]] \
+  || fail "filed in alpha, alpha's set-back failing, did not ask to set back alpha alone (command: $c): $out"
 }
 
-cases=(other repoflag cdfirst api title quoted unread onerecord refusal leftother shapes)
+# The record filing-target.sh targets gives for each shape of command, and "not read" for each it refuses, are read
+# in-process against filing_target.py alone: conveyor/pylib/tests/foreman/test_filing_target.py.
+
+cases=(other repoflag cdfirst api title quoted unread onerecord refusal leftother leftown)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

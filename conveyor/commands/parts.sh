@@ -12,16 +12,15 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/slices.sh" || exit 1
-. "$HERE/foreman/filing-cause.sh" || exit 1
+. "$HERE/lib/issueform.sh" || exit 1
 # Files each part, in the order given, as a GitHub issue whatever rules.foremanissues says (a card with no issue cannot
 # be named in a `Depends on: #N` line nor made a sub-issue), with the labels, hold and Cause check of a Foreman order
 # (cardnew(), lib/testaction.sh), and the Design check of the Foreman's filing hook (a part with a `## What to build`
-# section needs a `## Design` section, filing-cause.sh no_design), and the Done-when check gh_write makes of each
-# issue it files (issueform(), lib/issueform.sh). Fenced blocks are taken out as that hook takes
-# them out (its unfenced): a heading in a fenced block, a list item's block too, is no heading, and a part whose body
+# section needs a `## Design` section, pylib/foreman/filing_cause.py issue_no_design), and the Done-when check gh_write
+# makes of each issue it files (issueform(), lib/issueform.sh). Fenced blocks are taken out as that hook takes
+# them out (unfenced(), lib/issueform.sh): a heading in a fenced block, a list item's block too, is no heading, and a part whose body
 # the fence reader refuses (UNFENCED_WHY, which names the line) is not filed. A heading is a whole
-# line, so a `## Design` after a quote in a prose line is none (the hook's has_heading also reads one after a quote,
-# for a body in a shell quote, which a part's body is not). Each part
+# line, so a `## Design` after a quote in a prose line is none, as the hook reads it (common.sections). Each part
 # after the first gets the line `Depends on: #<the part before it>`, so they land in order. Each is attached to
 # <parent> before its hold: the hold wakes the loop, and a parent with no sub-issue yet is an issue it can pick
 # (upnext.jq). Every part is checked before the first is filed. Prints each issue's link as it is filed; when one

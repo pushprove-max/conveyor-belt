@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 240
-# The Foreman's filing hook (foreman.sh filing, filing-cause.sh filing_read) reads a filing command by an allowlist:
+# The Foreman's filing hook (foreman.sh filing, filing-cause.sh: pylib/foreman/filing_cause.py) reads a filing command by an allowlist:
 # one plain `gh issue create ... --body-file <path>` (or `-F <path>`), or `foreman.sh ask <project> testissue ...`,
 # whose body then passes the checks (a fix issue's `## Cause`, `## Design` with `## What to build`, a `Benefit:` line,
 # a `## Done when` bullet). Any other shape (a pipe, a command list, a here-document, a substitution, a redirection, an
@@ -53,9 +53,6 @@ denied() {
 }
 # The canonical form each shape refusal names.
 FORM="gh issue create --title '<title>' --body-file <path>"
-# load: filing-cause.sh in this shell, for the cases that call its readers alone, with foreman.sh's files() as a stub
-# that takes every command for a filing (files.test.sh tests files.jq).
-load() { . "$SRC/../lib/portable.sh" && . "$SRC/../lib/issueform.sh" || fail "filing-cause.sh was not sourced"; files() { return 0; }; }
 
 # D1: a canonical command with a good body file passes, in each form of its option and path, and is marked in its record.
 t_canon() {
@@ -117,126 +114,9 @@ denied "gh issue create --title t --body-file $TMPDIR/big.md" 'over the limit of
 [ ! -s "$T/calls" ] || fail "a refused filing marked a record: $(cat "$T/calls")"
 }
 
-# D1: the repository the hook reads a body file in is CONVEYOR_MAIN, as for check-issue, whatever folder the command
-# runs in. Bug caught: the hook took the checkout of the command's folder (git rev-parse --show-toplevel), so from a
-# linked worktree (here another checkout of alpha) it refused a body in the main checkout that check-issue accepts,
-# and outside git it took any folder for the repository.
-t_root() {
-case_ root; load
-local w=$T/wt o=$T/out/plain
-cp -a "$ALPHA" "$w" && mkdir -p "$o" && printf '%s\n' "$GOOD" > "$M/body.md" && printf '%s\n' "$GOOD" > "$w/wt.md" \
-  && printf '%s\n' "$GOOD" > "$o/plain.md" && body good.md "$GOOD" > /dev/null || fail "the bodies were not made"
-# rd <cwd> <body file>: filing_read of a canonical command run in <cwd>.
-rd() { FT_REFUSE='' FT_DW=''; filing_read "$(jq -cn --arg d "$1" --arg c "gh issue create --title t --body-file $2" '{cwd: $d, tool_input: {command: $c}}')"; }
-rd "$w" "$M/body.md"; [ -z "$FT_REFUSE" ] && [ "$FT_DW" = "$GOOD" ] \
-  || fail "a body in CONVEYOR_MAIN ($M) was not read from the other checkout $w; refusal: $FT_REFUSE"
-bash "$SRC/check-issue.sh" "$M/body.md" > /dev/null 2>&1 || fail "check-issue refused the body $M/body.md the hook reads"
-rd "$w" wt.md; [[ $FT_REFUSE == *'outside the temp folder'* ]] \
-  || fail "a body in the checkout $w the command runs in, not CONVEYOR_MAIN, was read; command cwd: $w, file: wt.md; refusal: $FT_REFUSE"
-( unset CONVEYOR_MAIN
-  rd "$o" plain.md; [[ $FT_REFUSE == *'outside the temp folder'* && $FT_REFUSE != *'and the repository'* ]] \
-    || fail "with no CONVEYOR_MAIN, a body in the folder $o outside git was read as in a repository; refusal: $FT_REFUSE"
-  rd "$o" "$TMPDIR/good.md"; [ -z "$FT_REFUSE" ] && [ "$FT_DW" = "$GOOD" ] \
-    || fail "with no CONVEYOR_MAIN, a body in the temp folder was not read; refusal: $FT_REFUSE" ) || exit 1
-}
-
-# D1: body_read checks the file it opened, not the path before it opens it: a link or a size that changes at the
-# point between the open and the read is caught. The change is made where body_read resolves the body path after the
-# open: p_realpath of the path (the reader before the folder was resolved from inside it) or `cd` into its folder (now);
-# BEFORE runs before it resolves, AFTER after, and INO before the file's device and inode are read by its name.
-t_race() {
-case_ race; load
-local left d=$TMPDIR/d nc=${GOOD/$'## Cause\nThe file is never trimmed.\n'/}
-mkdir -m 755 "$d" && mkdir -p "$T/out/d" && printf '%s\n' "$nc" > "$d/body.md" && printf 'OUTSIDE\n' > "$T/out/d/body.md" \
-  && : > "$TMPDIR/empty.md" && head -c 262144 /dev/zero | tr '\0' x > "$TMPDIR/max.md" && printf 'a\n' > "$TMPDIR/grow.md" \
-  || fail "the files were not made"
-eval "real_$(declare -f p_realpath)"; eval "real_$(declare -f p_devino)"
-AT='' BEFORE='' AFTER='' INO=''
-p_realpath() { local r; [ "$1" != "$AT" ] || $BEFORE; real_p_realpath "$@"; r=$?; [ "$1" != "$AT" ] || $AFTER; return "$r"; }
-# The `cd` is the case's own, and goes at its end (the unset below).
-cd() { local r; [ "${*: -1}" != "${AT%/*}/" ] || $BEFORE; builtin cd "$@" && r=0 || r=$?; [ "${*: -1}" != "${AT%/*}/" ] || $AFTER; return "$r"; }
-p_devino() { [ -z "$AT" ] || [ "${1##*/}" != "${AT##*/}" ] || $INO; real_p_devino "$@"; }
-# out_link names its folder itself: it also runs inside filing_read, whose own local d (the command's cwd) hides this one.
-out_link() { local d=$TMPDIR/d; mv "$d" "$d.in" && ln -s "$T/out/d" "$d"; }
-in_dir() { rm "$d" && mv "$d.in" "$d"; }
-grow() { head -c 1048576 /dev/zero | tr '\0' y >> "$TMPDIR/grow.md"; }
-# p_stat of the open file (`-`) first counts the bytes left unread on it into LEFT, when LEFT is set.
-eval "real_$(declare -f p_stat)"
-LEFT=''
-p_stat() { [ "$1" != - ] || [ -z "$LEFT" ] || wc -c > "$LEFT"; real_p_stat "$@"; }
-# Bug caught (review F2): the path was resolved in the temp folder, then the folder became a link out of it. The file
-# opened (GOOD, in the temp folder) was checked and passed, so the hook approved the command, and gh, which opens the
-# path again, sent the file outside (OUTSIDE here). The path no longer names the file opened when the read ends, so the
-# hook (filing_read, the caller in the proof) refuses it.
-printf '%s\n' "$GOOD" > "$d/body.md" || fail "the body GOOD was not written"
-AT=$d/body.md AFTER=out_link FT_REFUSE='' FT_DW=''
-filing_read "$(jq -cn --arg c "gh issue create --title t --body-file $d/body.md" '{cwd: "/", tool_input: {command: $c}}')"
-[[ $FT_REFUSE == *'changed while it was read'* && -z $FT_DW && -L $d ]] \
-  || fail "the hook approved gh issue create --title t --body-file $d/body.md, swapped to a link out after the path was resolved (it now names $(cat "$d/body.md")); refusal: $FT_REFUSE"
-printf '%s\n' "$nc" > "$d.in/body.md" || fail "the body nc was not written back"
-# The other way: the file opened is outside (the link), and the path is a folder in the temp folder when resolved.
-AT=$d/body.md BEFORE=in_dir AFTER=''
-! body_read "$d/body.md" "$M" && [[ $BODY_WHY == *'changed while it was read'* && -z $BODY ]] \
-  || fail "the file opened through a link out of the temp folder was read, as the path resolved in it later; body: $BODY; why: $BODY_WHY"
-# Bug caught (the review's proof): the folder is a link out at the open, the folder in the temp folder as the path
-# resolves, and a link out again as the file's inode is read by its resolved path, which then named the outside file
-# opened, so the body outside was read. The inode is now read in the folder resolved, which a link cannot move.
-out_link || fail "the folder was not made a link out"
-AT=$d/body.md BEFORE=in_dir AFTER='' INO=out_link
-! body_read "$d/body.md" "$M" && [[ $BODY_WHY == *'changed while it was read'* && -z $BODY ]] \
-  || fail "a link out at the open, in the temp folder as it resolved and out again at the inode check was read through; body: $BODY; why: $BODY_WHY"
-# Bug caught (review E1): the folder is a link out at the open, an empty folder another user made as the path
-# resolves, and, after its path is read in the temp folder, that folder is moved out with the file opened put in it as
-# body.md: the inode matched and the path was in the temp folder, so the body outside was read. One user cannot make
-# another's folder; a folder others can write to (mode 777) stands in for it, as either lets another user move it.
-# Bug caught (review F1): the same with a folder of mode 775 in the user's own group (`id -g`). That group can have
-# other members (staff on macOS), so it was read through; it is refused too.
-others_dir() { rm "$d" && mkdir -m "$MODE" "$d" && chgrp "$(id -g)" "$d"; }
-move_out() { mv "$d" "$T/out/e" && mv "$T/out/d/body.md" "$T/out/e/body.md"; }
-for MODE in 777 775; do
-  AT=$d/body.md BEFORE=others_dir AFTER='' INO=move_out
-  ! body_read "$d/body.md" "$M" && [[ $BODY_WHY == *"the folder $d, "*'writable by another user'* && -z $BODY ]] \
-    || fail "a folder of mode $MODE, moved out of the temp folder with the file opened put in it after its path was read, was read through; body: $BODY; why: $BODY_WHY"
-  mv "$T/out/e/body.md" "$T/out/d/body.md" && rm -r "$T/out/e" && ln -s "$T/out/d" "$d" || fail "the link out was not made again"
-done
-# Bug caught: the size was counted by its own open before the read, so a file that grew after it was read whole.
-# Bug caught too: a read with no bound (cat in place of head -c) reads the whole grown file, then refuses it by its
-# size, so BODY_WHY and BODY alone pass; the bytes left unread on the file open show that the read stopped early.
-AT=$TMPDIR/grow.md BEFORE='' AFTER=grow INO='' LEFT=$TMPDIR/left.n
-! body_read "$TMPDIR/grow.md" "$M" && [[ $BODY_WHY == *'over the limit of 262144 bytes'* && -z $BODY ]] \
-  || fail "a file that grew past the limit after the open was read; size read: ${#BODY}; why: $BODY_WHY"
-# Bug caught too (review F1): a read bound far past the limit (1048577 bytes, one short of the whole file) left 1 byte
-# unread and passed a check that only asked for some. The read stops at 262145 (BODY_MAX + 1) bytes, so 1048578 - 262145
-# = 786433 stay unread; GNU head reads exactly that, and a head that reads by stdio (BSD) can read ahead by at most one
-# buffer (65536 bytes allowed here).
-left=$(($(cat "$TMPDIR/left.n" 2>/dev/null) + 0))
-((left <= 1048578 - BODY_MAX - 1 && left > 1048578 - BODY_MAX - 1 - 65536)) \
-  || fail "the read of a file that grew to 1048578 bytes did not stop at the limit of $BODY_MAX + 1 bytes; bytes left unread: $left, not 786433"
-AT='' LEFT=''; unset -f cd; rm -f "$TMPDIR/left.n"
-# The limit and an empty file: a file of exactly 262144 bytes is read whole, an empty one is read as empty.
-body_read "$TMPDIR/max.md" "$M" && [ "${#BODY}" = 262144 ] || fail "a file at the limit was not read whole; size read: ${#BODY}; why: $BODY_WHY"
-body_read "$TMPDIR/empty.md" "$M" && [ -z "$BODY" ] || fail "an empty file was not read as empty; why: $BODY_WHY"
-# Only the folders below the temp folder must be the user's alone: a temp folder all users write to, as /tmp is (mode
-# 1777), still gives a body file in it; a folder in it that others can write to does not, with no race at all. Nor does
-# a folder its group can write to, also when that is the user's own group (`id -g`, as a umask of 002 makes it): that
-# group can have other members. Bug caught (review F1): a folder of mode 775 in the user's own group was read.
-chmod 1777 "$TMPDIR" && body_read "$TMPDIR/max.md" "$M"; local r=$?; chmod 755 "$TMPDIR"
-((r == 0)) || fail "a body file in a temp folder of mode 1777, like /tmp, was refused; why: $BODY_WHY"
-mkdir -m 757 "$TMPDIR/o" && mkdir -m 775 "$TMPDIR/g" && chgrp "$(id -g)" "$TMPDIR/g" \
-  && cp "$TMPDIR/max.md" "$TMPDIR/o/" && cp "$TMPDIR/max.md" "$TMPDIR/g/" || fail "the folders o and g were not made"
-! body_read "$TMPDIR/o/max.md" "$M" && [[ $BODY_WHY == *"the folder $TMPDIR/o, "* ]] \
-  || fail "a body file in a folder of mode 757, which other users can write to, was read; why: $BODY_WHY"
-! body_read "$TMPDIR/g/max.md" "$M" && [[ $BODY_WHY == *"the folder $TMPDIR/g, "* ]] \
-  || fail "a body file in a folder of mode 775 of the user's own group, which may have other members, was read; why: $BODY_WHY"
-# A path with no folder is read in the folder the command runs in; a path that names a folder is no file.
-( cd "$TMPDIR" && body_read max.md "$M" && [ "${#BODY}" = 262144 ] ) || fail "a body path with no folder, max.md in the temp folder, was not read"
-! body_read "$d/" "$M" && [[ $BODY_WHY == *'not a regular file'* ]] || fail "the folder $d/ was read as a body file; why: $BODY_WHY"
-# The inode is read by the name in the folder resolved, not through a link: a body path that is a link (two here) to a
-# file in the temp folder is followed to it and read, not refused as a file that changed.
-in_dir && ln -s d/body.md "$TMPDIR/in1.md" && ln -s "$TMPDIR/in1.md" "$TMPDIR/in2.md" || fail "the links were not made"
-body_read "$TMPDIR/in2.md" "$M" && [ "$BODY" = "$(cat "$d/body.md")" ] \
-  || fail "a body path $TMPDIR/in2.md, a link to a link to a file in the temp folder, was not read; why: $BODY_WHY"
-}
+# The repository the hook reads a body file in (CONVEYOR_MAIN, whatever folder the command runs in), the body reader's
+# races (a link or a size that changes between the open and the read) and every shape the allowlist refuses are read
+# in-process, against filing_cause.py's readers alone: conveyor/pylib/tests/foreman/test_filing_cause.py.
 
 # D1: `foreman.sh ask <project> testissue` is read too: its body word is checked as a fix issue's. Any other testissue
 # form is refused. Bug caught: a testissue with no Cause section was let through as no gh command.
@@ -250,7 +130,7 @@ denied "foreman.sh ask alpha testissue conveyor/x.test.sh 'Slow' \"\$(cat body.m
 }
 
 # D2: each compound shell shape is refused through the hook, before any record is marked (fail-closed), naming the
-# construct and the canonical form. One of each kind runs the hook; t_shapes reads every shape in the reader alone.
+# construct and the canonical form. One of each kind runs the hook; test_filing_cause.py reads every shape in the reader alone.
 # Each row is the command, \x1f, then the construct the refusal names: a `|` in either is no separator.
 t_compound() {
 case_ compound
@@ -267,101 +147,33 @@ done < <(printf '%s\x1f%s\0' \
 [ ! -s "$T/calls" ] || fail "a refused shape marked a record: $(cat "$T/calls")"
 }
 
-# D2: every disallowed shape, read by filing_read alone (one process, no hook run each): each sets the refusal, which
-# names its construct and the canonical form. Bug caught: a shape the reader did not refuse was parsed on.
-t_shapes() {
-CASE=shapes; load
-local c w
-while IFS= read -r -d '' c; do
-  w=${c##*$'\x1f'} c=${c%$'\x1f'*}
-  FT_REFUSE='' FT_DW=''
-  filing_read "$(jq -cn --arg c "$c" '{tool_input: {command: $c}}')" || fail "the command was not read as a filing; command: $c"
-  [[ $FT_REFUSE == *"$w"* && $FT_REFUSE == *"$FORM"* && -z $FT_DW ]] \
-    || fail "the command was not refused naming '$w' and the --body-file form; command: $c; refusal: $FT_REFUSE; body read: $FT_DW"
-done < <(printf '%s\x1f%s\0' \
-  'cat b.md | gh issue create --body-file -' 'a pipe (|)' \
-  'gh issue create --body-file b.md; echo ok' 'a command list (;)' \
-  'gh issue create --body-file b.md && echo ok' 'a command list (&&)' \
-  'false || gh issue create --body-file b.md' 'a command list (||)' \
-  $'gh issue create --body-file b.md\necho ok' 'a line break' \
-  'gh issue create --body-file b.md &' 'a background job or a redirection (&)' \
-  'gh issue create --body-file b.md &>/dev/null' 'a background job or a redirection (&)' \
-  $'gh issue create --body-file - <<EOF\nx\nEOF' 'a here-document (<<)' \
-  "gh issue create --body-file - <<< 'x'" 'a here-string (<<<)' \
-  'gh issue create --body-file - < b.md' 'a redirection (<)' \
-  'gh issue create --body-file b.md >/dev/null' 'a redirection (>)' \
-  'gh issue create --body-file b.md >| out' 'a redirection (>|)' \
-  'gh issue create --body-file b.md 0>&1' 'a redirection (>)' \
-  'gh issue create --body-file <(cat b.md)' 'a process substitution (<(...))' \
-  'gh issue create --body-file b.md --title >(cat)' 'a process substitution (>(...))' \
-  'gh issue create --title "$(date)" --body-file b.md' 'a command substitution ($(...))' \
-  'gh issue create --title $(date) --body-file b.md' 'a command substitution ($(...))' \
-  'gh issue create --title `date` --body-file b.md' 'a command substitution (`...`)' \
-  'gh issue create --title "`date`" --body-file b.md' 'a command substitution (`...`)' \
-  'gh issue create --title "$t" --body-file b.md' 'an expansion ($)' \
-  'gh issue create --body-file $f' 'an expansion ($)' \
-  "gh issue create --title \$'a\\nb' --body-file b.md" "a \$'...' quote" \
-  'gh issue create --title "a\"b" --body-file b.md' 'a backslash (\)' \
-  'gh issue create --title a\ b --body-file b.md' 'a backslash (\)' \
-  '(gh issue create --body-file b.md)' 'a subshell or a group (()' \
-  '{ gh issue create --body-file b.md; }' 'a brace ({)' \
-  'gh issue create --body-file b.md # note' 'a comment (#)' \
-  'gh issue create --body-file *.md' 'a glob (*)' \
-  'gh issue create --body-file ~/b.md' 'a tilde (~)' \
-  "gh issue create --title 'open --body-file b.md" "a quote left open (')" \
-  'GH_REPO=o/n gh issue create --body-file b.md' 'neither gh issue create nor foreman.sh ask' \
-  'env gh issue create --body-file b.md' 'neither gh issue create nor foreman.sh ask' \
-  'gh api repos/o/n/issues -F body=@b.md' 'not gh issue create (gh api' \
-  'gh issue new --body-file b.md' 'not gh issue create (gh issue new)')
-}
-
-# D2: an inline body and each option or word the allowlist does not read are refused, read by filing_shape alone.
-# Bug caught: `--body` text was parsed as Bash quotes, and an option whose value gh takes (`--title -F x.md`) moved
-# the body file the hook read away from the one gh files.
-t_inline() {
-CASE=inline; load
-local c w
-while IFS= read -r -d '' c; do
-  w=${c##*$'\x1f'} c=${c%$'\x1f'*}
-  ! filing_shape "$c" && [[ $FS_WHY == *"$w"* ]] || fail "filing_shape did not refuse it naming '$w'; command: $c; why: $FS_WHY"
-done < <(printf '%s\x1f%s\0' \
-  "gh issue create --title t --body 'It breaks.'" 'an inline body (--body)' \
-  "gh issue create --title t --body='It breaks.'" 'an inline body (--body=' \
-  "gh issue create --title t -b 'It breaks.'" 'an inline body (-b)' \
-  "gh issue create --title t -b'It breaks.' --body-file b.md" 'an inline body (-bIt breaks.)' \
-  'gh issue create --title t --body-file a.md --body-file b.md' 'a second --body-file' \
-  'gh issue create --title t --body-file -' 'a body read from stdin' \
-  "gh issue create --title t --body-file ''" 'an empty --body-file' \
-  'gh issue create --title t' 'no --body-file' \
-  'gh issue create --title t --web --body-file b.md' 'an option the hook does not read (--web)' \
-  'gh issue create --title t -Fb.md' 'a word that is no option' \
-  'gh issue create extra --body-file b.md' 'a word that is no option' \
-  'gh issue create --body-file b.md --title' 'the option --title with no value' \
-  'gh issue create -R o/n -R o/m --body-file b.md' 'a second --repo' \
-  'gh issue create -R o --body-file b.md' 'a repository that is not owner/name' \
-  'foreman.sh ask alpha testissue x.test.sh t' 'a testissue with 2 words' \
-  "foreman.sh ask 'al pha' testissue x.test.sh t b" 'a project name that is not one plain word')
-# `--title -F x.md` is a title, so the body file is the one after it, as gh reads it.
-filing_shape 'gh issue create --title -F --body-file b.md' && [ "$FS_FILE" = b.md ] \
-  || fail "the value of --title was read as an option; why: $FS_WHY; file: $FS_FILE"
-# With <body> 0 (filing_targets), a bare gh issue create is read: the research lane's filer sends one.
-filing_shape 'gh issue create' 0 || fail "a bare gh issue create was not read for its target: $FS_WHY"
+# The checks run in a process of their own (filing-cause.sh): one that ends other than 0 (checked) or 3 (no filing) made
+# no check, so the hook refuses the command, naming the exit. Bug caught: a crash of the checks prints no refusal, and
+# was read as an issue that passed every check. A python3 on PATH that ends 7 for the checks' module stands in for it.
+t_broken() {
+case_ broken
+local f py; f=$(body good.md "$GOOD"); py=$(command -v python3) || fail "no python3"
+mkdir -p "$T/bin" && printf '#!/usr/bin/env bash\ncase " $* " in *" pylib.foreman.filing_cause "*) exit 7 ;; esac\nexec %q "$@"\n' "$py" > "$T/bin/python3" \
+  && chmod +x "$T/bin/python3" || fail "the python3 stand-in was not made"
+PATH=$T/bin:$PATH denied "gh issue create --title 'Fix it' --body-file $f" 'the filing checks did not run (filing-cause.sh ended 7)'
+[ ! -s "$T/calls" ] || fail "a filing whose checks did not run marked a record: $(cat "$T/calls")"
 }
 
 # The fence cases of unfenced() are one corpus with the benefit hold's, run in-process against its reader,
 # pylib/fences.py: conveyor/pylib/tests/test_fences.py.
 
-# The engine's selector and the project's both run this file for a change to filing-cause.sh alone.
+# The engine's selector and the project's both run this file for a change to filing_cause.py alone, the module the
+# wrapper filing-cause.sh runs, which no test is named for: only its link (.conveyor/test-links.json) selects this file.
 # Bug caught (#1293's follow-up): a card that changed filing-cause.sh ran its linked tests, but the list was cut to
-# five (CARDLINKED): the cap left it out. The case stages a change to issue_no_cause in a copy of the files of this checkout
+# five (CARDLINKED): the cap left it out. Bug caught: a change to the module alone ran no test of the hook. The case stages a change to filing_cause.py in a copy of the files of this checkout
 # that the list reads (below) and asks the engine for the card's list as its Test step does (testsel narrow, then testcap with CARDLINKED; neither runs a
 # test): the list comes from the links, the name lookup and the cap together, which the link text alone does not show.
 # It then asks the project's selector (.conveyor/test-changed.sh) for its list of the same change.
 t_linked() {
 CASE=linked
-local root W=$B/linked R=$B/linked/r f=conveyor/foreman/filing-cause.sh p t
+local root W=$B/linked R=$B/linked/r f=conveyor/pylib/foreman/filing_cause.py p t
 root=$(cd "$SRC/../.." && pwd -P)
-grep -q '^issue_no_cause()' "$root/$f" || fail "$f no longer defines issue_no_cause(): name the file that does here"
+grep -q 'pylib\.foreman\.filing_cause' "$root/conveyor/foreman/filing-cause.sh" || fail "filing-cause.sh no longer runs $f: name the file that does here"
 # The copy holds only the files the engine and the project's selector read for this change, not the whole checkout: a
 # test run traces what each test file reads (.conveyor/test-changed.sh inputsof), and a whole copy named every file of
 # the checkout an input, so a change to any file ran this one. A file the engine comes to read is added here; the
@@ -371,12 +183,15 @@ for p in conveyor/conveyor.sh conveyor/commands/{run,state-dir}.sh conveyor/lib/
   conveyor/lib/{agy,archive,areas,attempts,benefit,bugproof,card,cardland,cardlanes,cardlist,claim,claudelast,contract}.sh \
   conveyor/lib/{control,donewhen,dwwhy,failat,fileeach,flaky,followups,fufile,fullcache,fulltest,ghlimit,gitkeep,grow}.sh \
   conveyor/lib/{heals,healsharmbatch,healslist,healspos,install,issueform,issues,lane,limitcut,lint,loadfactor,machine}.sh \
-  conveyor/lib/{mainred,modelpick,needsask,pack,packread,partwait,paths,pick,portable,prompts,push,pushrun,records}.sh \
+  conveyor/lib/{mainred,modelpick,needsask,nofsmonitor,pack,packread,partwait,paths,pick,portable,prompts,push,pushrun,records}.sh \
   conveyor/lib/{redfix,relfix,repeats,review,run,serena,session,slices,slots,speedproof,standing,survey,testaction}.sh \
   conveyor/lib/{testcache,testfiles,testgit,testlines,testlist,testmap,testrules,testrun,testtmpfs,trust,views}.sh \
   conveyor/jq/{agyread,codexread,linkslive,metrics,opencoderead,ranlines,sessionread,tryfold}.jq \
   conveyor/schema/pack.schema.json conveyor/unit/unit.sh package.json \
-  conveyor/foreman/filing-{cause,donewhen,exceptions}.sh conveyor/pylib/fences.py \
+  conveyor/lib/{aliveshut,blockrun,decision,declinedadd,dwgone,excerpts,fullyield,gonewt,healsrejudge,judgerun,mockup}.sh \
+  conveyor/lib/{mutate,pickplan,qsplit,setgone,skiptests,testmaphand,tuningdocs,turns,waits,waittext,willcheck}.sh \
+  conveyor/pylib/__init__.py conveyor/pylib/testsel/{__init__,__main__,readers,rerun,select}.py \
+  conveyor/foreman/filing-cause.sh "$f" conveyor/pylib/fences.py \
   .conveyor/{engine-areas.json,project.json,test-links.json} \
   .conveyor/{lint-shell,no-browser-tests,no-records-split,test-changed,test-full,test-lint}.sh; do
   mkdir -p "$R/${p%/*}" && cp -p "$root/$p" "$R/$p" || fail "$p was not copied from the checkout"
@@ -385,27 +200,28 @@ for t in "$root"/conveyor/foreman/filing-cause*.test.sh; do : > "$R/${t#"$root/"
 mkdir -p "$W/home"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm base \
   || fail "the copy was not committed"
-sed 's/^issue_no_cause() {/issue_no_cause() { :;/' "$R/$f" > "$W/f.tmp" && mv "$W/f.tmp" "$R/$f" && git -C "$R" add -A || fail "issue_no_cause was not changed"
+# A line of code: the project's selector runs no test for a change to comments alone.
+printf 'pass\n' >> "$R/$f" && git -C "$R" add -A || fail "$f was not changed"
 # The engine of the copy, on the copy as its main, with no host file, so its state folder is the copy's own.
 ( unset "${!CONVEYOR_TEST_@}" CAPMAX
   export HOME=$W/home XDG_CONFIG_HOME=$W/config CONVEYOR_MAIN=$R CONVEYOR_CARDS=$W/cards
   . "$R/conveyor/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$R/conveyor/commands/run.sh")" || exit 1
   s=$(testsel "$R" narrow) || exit 1; mapfile -t a < <(tail -n +2 <<<"$s")
   CAPMAX=$CARDLINKED testcap "${a[@]}"; echo "$CAPLEFT"; printf '%s\n' "${CAPFILES[@]}" ) > "$W/list" 2> "$W/err" \
-  || fail "the card's list of tests was not made for a change to issue_no_cause in $f: $(tail -5 "$W/err")"
+  || fail "the card's list of tests was not made for a change to $f: $(tail -5 "$W/err")"
 grep -qxF conveyor/foreman/filing-cause.test.sh <(tail -n +2 "$W/list") \
-  || fail "a card that changes only issue_no_cause in $f does not run conveyor/foreman/filing-cause.test.sh; its list: $(tr '\n' ' ' < "$W/list")"
+  || fail "a card that changes only $f does not run conveyor/foreman/filing-cause.test.sh; its list: $(tr '\n' ' ' < "$W/list")"
 # The copy has no test records, so the cap keeps the given order; a card's records put the files that failed last first
 # (testcap), and any of them can push this file out. Only a list the cap leaves whole runs it whatever the records say.
 [ "$(head -1 "$W/list")" = 0 ] \
-  || fail "the cap leaves files out of the list of a card that changes only issue_no_cause in $f, so its records can drop conveyor/foreman/filing-cause.test.sh; left out: $(head -1 "$W/list"), list: $(tail -n +2 "$W/list" | tr '\n' ' ')"
+  || fail "the cap leaves files out of the list of a card that changes only $f, so its records can drop conveyor/foreman/filing-cause.test.sh; left out: $(head -1 "$W/list"), list: $(tail -n +2 "$W/list" | tr '\n' ' ')"
 # The project's own selector picks the tests the Test step runs. It finds a test by name only when the test's name
 # starts with the source's stem (`cause.sh` does not find `filing-cause.test.sh`, though the engine's lookup above does),
 # so a rename or a dropped link can leave this file out there alone. Its listing (CONVEYOR_TEST_LIST) runs no test.
 ( unset "${!CONVEYOR_TEST_@}" CONVEYOR_SHELL_TEST_CASE BASH_ENV; cd "$R" && CONVEYOR_TEST_LIST=$W/plist bash .conveyor/test-changed.sh ) > "$W/pout" 2>&1 \
-  || fail "the project's selector made no list for a change to issue_no_cause in $f: $(tail -5 "$W/pout")"
+  || fail "the project's selector made no list for a change to $f: $(tail -5 "$W/pout")"
 grep -qxF conveyor/foreman/filing-cause.test.sh "$W/plist" \
-  || fail "the project's selector (.conveyor/test-changed.sh) does not select conveyor/foreman/filing-cause.test.sh for a change to issue_no_cause in $f; its list: $(tr '\n' ' ' < "$W/plist")"
+  || fail "the project's selector (.conveyor/test-changed.sh) does not select conveyor/foreman/filing-cause.test.sh for a change to $f; its list: $(tr '\n' ' ' < "$W/plist")"
 }
 
 # Bug caught: the empty checkout this file and foreman-session.test.sh make once (tpl_init), before any case sets its
@@ -424,7 +240,7 @@ for how in home global; do
 done
 }
 
-cases=(canon body unread root race testissue compound shapes inline linked tplhome)
+cases=(canon body unread testissue compound broken linked tplhome)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

@@ -156,6 +156,25 @@ echo "$WP $A s1" > "$FD/waiter.pid"
 same 'the waiter.pid of an older engine still names its session' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
+# Issue 2694: the limit, alerts and idle watchers exec into their Python module, as the real ones do, so their command
+# lines name only pylib.foreman.watch_<name>. Bug it catches: /units said those three were down while they ran.
+# Each stand-in writes a line to a FIFO from inside Python, so after its exec: the cases read one line a Python watcher
+# before they fetch, as a child count also counts a watcher still in its watch-<name>.sh (the old matcher's up).
+mkfifo "$T/ready"; exec 8<>"$T/ready"
+for w in limit alerts idle; do
+  printf '%s\n' "exec python3 -S -c 'import sys, time; open(sys.argv[2], \"w\").write(\"up\\n\"); time.sleep(60)' pylib.foreman.watch_$w \"$T/ready\"" \
+    > "$M/v/$A/conveyor/foreman/watch-$w.sh"
+done
+pyup() { for _ in $(seq "$1"); do read -r -t 10 -u 8 || echo "no Python watcher started (the FIFO $T/ready)"; done; } # <how many>
+waiter; pyup 3
+same 'watchers that run as their Python module are up' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+kill -- -"$WP"; wait "$WP" 2>/dev/null
+waiter alerts; pyup 2
+same 'a watcher that runs as its Python module and is gone is down' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:down idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+kill -- -"$WP"; wait "$WP" 2>/dev/null
+exec 8<&-
 # D4: no role mark and no launcher settings: no Foreman is expected, so no line (the other machines above have no
 # Foreman folder at all, and their whole output has none).
 : > "$FD/session"
@@ -170,6 +189,10 @@ same 'a set-up Foreman whose role no session holds still prints its line' \
 # /units can say so; the file's heading is no problem. Bug it catches: a noted problem /units never showed.
 printf '# Plugin problems\n\n- 2026-11-16T10:00:00Z · card #7 · a · evidence: -\n- 2026-11-16T11:00:00Z · card - · b · evidence: -\n' > "$FD/plugin-bugs.md"
 same 'the plugin problems noted: how many, and the file' "$(printf 'pluginbugs\t2\t%s' "$FD/plugin-bugs.md")" "$(fetch "$M/bakery" feed | grep '^pluginbugs')"
+# Bug (#2693 review F1): a note that already names its issue ("filed as #<n>", with or without a space after the comma)
+# is not listed for the Foreman to file (foreman.sh context_notes), but /units counted it until it was filed again.
+printf '# Plugin problems\n\n- 2026-11-20T09:20:00Z · card - · running cards keep the old engine code,filed as #449 · evidence: -\n- 2026-11-12T09:05:00Z · card - · No built-in price for claude-new-8: it is not priced · evidence: -\n- 2026-11-12T09:10:00Z · card - · No built-in price for claude-new-7: it is not priced, filed as #21 · evidence: -\n' > "$FD/plugin-bugs.md"
+same 'only the plugin problems with no issue are counted' "$(printf 'pluginbugs\t1\t%s' "$FD/plugin-bugs.md")" "$(fetch "$M/bakery" feed | grep '^pluginbugs')"
 # Issue 176: while the test map is made, the progress the engine writes beside it (conveyor/lib/testmap.sh) is read;
 # a checkout with no project settings (the machines above) prints no testmap line. Bug it catches: /units never
 # showed a map's run, so a setup or refresh that ran for many minutes looked like nothing. With the feed fresh, the

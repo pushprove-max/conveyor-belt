@@ -39,9 +39,12 @@ OUT=$(CONVEYOR_MAIN=$M bash "$SRC/watch-conveyor.sh" --status 2>/dev/null) || fa
 . "$SRC/../lib/portable.sh" # p_execsid
 mkfifo "$T/out" && exec 4<> "$T/out" || fail "the status's output FIFO was not made"
 hung="case \$CONVEYOR_CMD in snapshot) cat $T/snap5 ;; health) echo '$N' >&2; exec sleep 60 ;; *) exit 3 ;; esac" # sleep: the slow health read the stop comes in
-CONVEYOR_FOREMAN_ASK=$hung CONVEYOR_MAIN=$M p_execsid bash "$SRC/watch-conveyor.sh" --status >&4 2>/dev/null & w=$!
+mkdir -p "$T/tmp" || fail "no temporary folder for the status"
+TMPDIR=$T/tmp CONVEYOR_FOREMAN_ASK=$hung CONVEYOR_MAIN=$M p_execsid bash "$SRC/watch-conveyor.sh" --status >&4 2>/dev/null & w=$!
 OUT='' got=''
 while IFS= read -r -t 30 -u 4 l; do OUT+=$l$'\n'; [ "$l" != "alpha: $N" ] || { got=1; break; }; done
 kill -TERM -- "-$w" 2>/dev/null; wait "$w" 2>/dev/null; exec 4<&-
 [ -n "$got" ] || fail "a status whose health read said the note '$N' and then hung did not print it before its stop; output: $OUT"
+# Bug caught: the status's TERM handler ended it with os._exit, which runs no finally, so its error file stayed behind.
+left=$(ls -A "$T/tmp") && [ -z "$left" ] || fail "a status stopped by TERM during its health read left in its TMPDIR: $left"
 echo "ok [status-note]"

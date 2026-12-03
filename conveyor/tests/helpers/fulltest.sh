@@ -24,4 +24,15 @@ ftland() {
   landed 7 | jq -c --arg s "$(ftmain)" '.sha = $s' >> "$ST/cards.jsonl"
   [ "$(ftorigin)" != "$(ftmain)" ] || fail "the landing is at origin already"
 }
+# Push now (`conveyor.sh push-now`, issue 25), on a card that landed with the push rule off. A pre-push hook that
+# fails when $STUB/push-fail exists, with a check's FAILED line as the project's would print; a test.full that would
+# fail and leaves a mark if it is ever run.
+ftnow() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '#!/usr/bin/env bash' 'read -r ref sha rest; echo "$sha" >> "$STUB/hookruns"' \
+    '[ ! -e "$STUB/push-fail" ] || { echo "push-checks: FAILED fast-checks" >&2; exit 1; }' > "$R/.git/hooks/pre-push"
+  chmod +x "$R/.git/hooks/pre-push"
+  echo 'touch "$STUB/full-ran"; exit 1' > "$STUB/full-cmd"; tune '.test.full = ". \"$STUB/full-cmd\""'
+  ftland
+}
 ftended() { wait_until "[ \"\$(ftlines)\" = $1 ] && [ ! -e \"\$ST/fulltest.jsonl.running\" ]" 'cat "$ST/fulltest.jsonl.log" "$ST/fulltest.jsonl" 2>&1'; } # <lines>: the run or push asked for has ended

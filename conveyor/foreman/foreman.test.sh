@@ -439,7 +439,7 @@ bash "$SRC/watch-conveyor.sh" --once || fail "a push the Board lists under Needs
 # #1079 ask 2. Bug it catches: a push that went on over a pre-push hook that failed naming a test file that passed
 # alone (health pushFlaky) said nothing, or that the check "will not pass on a retry". It wakes once, "flaky: passed
 # alone", naming the file and its issues. This push ends the check block of #12 woken above, so the same wake says
-# the push went through (pushblock.sh pushsame(), issue 1683): the transport polls between them do not lose that wake.
+# the push went through (pushblock.py pushsame(), issue 1683): the transport polls between them do not lose that wake.
 # Bug it catches too: every issue of the push was said "held for the owner", though with rules.flakyheld off none is
 # held (flakypush(), lib/flaky.sh): only #102, in the held list, is said held; #101 is a flaky issue the loop may pick.
 rm -f "$FD"/pending/*.wake
@@ -495,9 +495,10 @@ rm -f "$FD"/pending/*.wake
 bash "$SRC/watch-conveyor.sh" --once && fail "a held pipeline change already reported woke again: $(cat "$FD"/pending/*.wake)"
 # D2: a kind added to the list of Needs you kinds the Board reads (.claude/scripts/dashboard_needs.json) wakes under
 # its kind, with no change to the watcher: here the watcher runs from a copy of the plugin whose list has one more kind.
-# The copy links the whole engine lib folder, as foreman/lib.sh sources more of it than portable.sh (standing.sh).
+# The copy links the whole engine lib folder, as foreman/lib.sh sources more of it than portable.sh (standing.sh), and
+# pylib, as watch-conveyor.sh runs pylib/foreman/watch_conveyor.py.
 mkdir -p "$T/c/conveyor/foreman" "$T/c/.claude/scripts"
-ln -s "$SRC"/*.sh "$T/c/conveyor/foreman/"; ln -s "$SRC/../lib" "$T/c/conveyor/lib"
+ln -s "$SRC"/*.sh "$T/c/conveyor/foreman/"; ln -s "$SRC/../lib" "$T/c/conveyor/lib"; ln -s "$SRC/../pylib" "$T/c/conveyor/pylib"
 jq '. + [{kind: "newKind", from: ["needsYou", "newKind"], title: "A new kind"}]' "$SRC/../../.claude/scripts/dashboard_needs.json" > "$T/c/.claude/scripts/dashboard_needs.json"
 jq -c '.needsYou.newKind = [{issue: 40, title: "a new kind of wait"}]' "$T/ask/alpha" > "$T/a" && mv "$T/a" "$T/ask/alpha"
 bash "$SRC/watch-conveyor.sh" --once && fail "a kind not in the list woke: $(cat "$FD"/pending/*.wake)"

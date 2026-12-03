@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# pollwait.sh -- waitpoll(), the wait of the Foreman's Conveyor watcher between two polls; watch-conveyor.sh sources it.
+# pollwait.sh -- waitpoll(), the wait of the Foreman's Conveyor watcher between two polls; watch_conveyor.py runs it.
 
 # The wait is the Board cycle's own (pause and idle, dashboard_service.sh): 60 s, and while the Board's live feed says
 # idle (its idle.json, under IDLE_FRESH s old) more 60 s ticks up to IDLE_CYCLE s in all; the first tick after the flag
@@ -12,7 +12,7 @@
 # idle wait. GAP is then the wait's length counted in ticks, never by the clock: "polls in a row" are polls under
 # 3 * GAP s apart, so the 600 s polls while the Board is idle still count in a row, and a machine asleep during a wait
 # does not make its gap count as one.
-# shellcheck disable=SC2034 # GAP is read by watch-conveyor.sh
+# shellcheck disable=SC2034 # GAP is read by watch_conveyor.py waitpoll()
 OUT='' OUTREAD='' TICKS=0
 waittick() { TICKS=$((TICKS + 1)); renewnotes "$RECS"; }
 waitpoll() {

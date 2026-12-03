@@ -432,18 +432,21 @@ out=$(stop "$(denied 'Ship #12 now?')"$'\n'"$bash"$'\n'"$(say "$r")")
   || fail "wake [$WAKE], a picker a hook denied, then a Bash result [User has answered your questions: Retry], reply [$r]: the stop was not refused as a wake reply: $out"
 }
 
-# In the plugin's own repository a plugin-problem line with words after its issue number is filed: it passes, and its
-# note names the issue as the start-up list and the Board read it. "#0" with words after it names no issue: refused.
+# In the plugin's own repository a plugin-problem line with words after its issue number is filed: it passes, and
+# (#2693) it removes the note its unfiled line left. "#0" with words after it names no issue: refused.
 # Bug caught (#2028): "filed as #<n>" had to end the line, so "filed as #12 (first in the queue)." was refused as not
 # filed, and the owner saw the reply again.
 t_filedwords() {
 fixture filedwords '{}'
 git -C "$T/alpha" remote set-url origin "$(jq -r '.repository | if type == "object" then .url else . end' "$SRC/../../.claude-plugin/plugin.json")" || exit 1
-local l='Plugin problem (for the conveyor-belt repo): a, b, c, card none, evidence x, filed as #12 (first in the queue).' out
+local l='Plugin problem (for the conveyor-belt repo): a, b, c, card none, evidence x' out
+out=$(stop "$(say "$l")")
+refused "$out" && grep -qF ' · a, b, c, card none, evidence x · evidence: ' "$FD/plugin-bugs.md" \
+  || fail "reply [$l] in the plugin's own repository: the unfiled line was not refused and noted: $out $(cat "$FD/plugin-bugs.md" 2>&1)"
+l='Plugin problem (for the conveyor-belt repo): a, b, c, card none, evidence x, filed as #12 (first in the queue).'
 out=$(stop "$(say "$l")")
 [ -z "$out" ] || fail "reply [$l] in the plugin's own repository: the stop was refused: $out"
-grep -qF ' · a, b, c, card none, evidence x, filed as #12 · evidence: ' "$FD/plugin-bugs.md" \
-  || fail "reply [$l]: the note does not name issue 12 in the form the notes' readers take: $(cat "$FD/plugin-bugs.md" 2>&1)"
+! grep -q '^- ' "$FD/plugin-bugs.md" || fail "reply [$l]: the line was not read as filed, so its note stayed: $(cat "$FD/plugin-bugs.md" 2>&1)"
 l='Plugin problem (for the conveyor-belt repo): a, b, c, card none, evidence x, filed as #0 (x)'
 out=$(stop "$(say "$l")")
 { refused "$out" && grep -qF "plugin's own repository" <<<"$out"; } || fail "reply [$l] in the plugin's own repository: the stop was not refused as unfiled: $out"

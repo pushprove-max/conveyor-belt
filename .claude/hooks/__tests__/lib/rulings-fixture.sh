@@ -15,8 +15,8 @@ mkdir -p "$PLUG/.claude" "$T/config/conveyor" "${LOG%/*}"
 for p in .claude/hooks/{ask-records-decision,dependency-addition-guard,ruling-cite-gate,ruling-log,worker-ask-guard}.sh \
   .claude/hooks/lib/{decision-id.jq,edit-payload.sh,hook-fire-log.sh,rulings.sh,strip-quoted.sh} \
   .claude/scripts/{approval.sh,dashboard_alerts.jq,decision.sh,ruling-id.sh} conveyor/conveyor.sh conveyor/commands/state-dir.sh \
-  conveyor/foreman/{filing-cause,filing-donewhen,filing-exceptions,lib,marks,watch-alerts}.sh \
-  conveyor/pylib/{__init__,cardruns,controlrecord,jsontype,rowsview,schema,state,tables,views}.py \
+  conveyor/foreman/{lib,marks,watch-alerts}.sh \
+  conveyor/pylib/{__init__,cardruns,controlrecord,fences,jsontype,rowsview,schema,state,tables,views}.py \
   conveyor/pylib/control/{__init__,checks,core,jq,presets,routes,rules,seats}.py \
   conveyor/pylib/foreman/{__init__,common,watch_alerts}.py conveyor/pylib/snapshot/{__init__,acts,facts,jqv,procs}.py \
   conveyor/lib/{archive,attempts,blockrun,issueform,nofsmonitor,partwait,paths,portable,records,standing,waits}.sh; do

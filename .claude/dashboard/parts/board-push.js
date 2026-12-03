@@ -77,12 +77,15 @@
     p.dataset.figure = 'yield';
     return p;
   }
-  // The last run (or push over a red suite) and its outcome; beside a red run with landed commits to push, Push anyway.
+  // A run that ended with no result (state error) more than this long ago is no longer shown as a current error.
+  const OLD_ERROR_MS = 24 * 3600000;
+  // The last run (or push over a red suite) and its outcome, with its age (lastLine); beside a red run with landed
+  // commits to push, Push anyway. A red run keeps its chip at any age.
   function lastResult(x) {
     const h = S.ctx.h, box = h('div', 'board-push-last'), cases = issues(x.cases), at = short(x.sha), p = x.pushed && typeof x.pushed === 'object' ? x.pushed : null;
     box.dataset.state = String(x.state || '');
     const pushed = p ? (p.ok ? `pushed ${at}` : `the push failed: ${p.reason || 'Conveyor recorded no reason'}`) : 'Conveyor pushed nothing';
-    box.append(S.ctx.chip(x.kind === 'anyway' ? 'pushed anyway' : String(x.state || ''), x.state === 'passed' && x.kind !== 'anyway' ? 'ok' : 'warn'), h('span', 'board-push-head', lastHead(x, at, cases, pushed)));
+    box.append(...lastLine(x, at, cases, pushed));
     const scope = reusedScope(x);
     if (scope) box.append(scope);
     const unconfirmed = x.kind === 'run' ? unconfirmedNote(x) : null;
@@ -93,6 +96,30 @@
     const anyway = anywayButton(x, cases);
     if (anyway) box.append(anyway);
     return box;
+  }
+  // The whole days an error run x is old at read (ms: the project's snapshot time, board.js readOf; null: the page's
+  // clock) when that is over OLD_ERROR_MS, else null: such a run shows as one muted line with no chip (lastLine).
+  function oldDays(x, read, ctx) {
+    const t = ctx.parse(x.time), age = t === null ? null : (read ?? ctx.now()) - t;
+    return x.kind !== 'anyway' && x.state === 'error' && age !== null && age > OLD_ERROR_MS ? Math.floor(age / OLD_ERROR_MS) : null;
+  }
+  // The newest full test run's oldDays in the project view at read, as text: board.js's render redraws when it changes, so a
+  // snapshot that differs only in its read time takes the chip off at the cutoff and counts the days on.
+  function agedMark(view, read, ctx) {
+    const f = view && typeof view.fullTest === 'object' ? view.fullTest : null, x = f && f.last && typeof f.last === 'object' ? f.last : null;
+    return x ? String(oldDays(x, read, ctx)) : '';
+  }
+  // The chip and head line of the last run x (lastResult), with its age; an error run over OLD_ERROR_MS old at the
+  // project's snapshot time (S.read) is one muted line with no chip. The reason is drawn as the Board's shared text.
+  function lastLine(x, at, cases, pushed) {
+    const h = S.ctx.h, fill = window.DASH_APP.text.fill, days = oldDays(x, S.read, S.ctx);
+    if (days !== null) {
+      return [fill(h('span', 'board-from'), `The last full test, ${days} ${days === 1 ? 'day' : 'days'} ago, ended without a result: ${x.reason || 'Conveyor recorded no reason'}`, null, new Set(), 'declined')];
+    }
+    const head = fill(h('span', 'board-push-head'), lastHead(x, at, cases, pushed), null, new Set(), 'declined');
+    // The space and the age in one span: a redraw with no time drops both (the patch keeps a bare text node).
+    if (S.ctx.parse(x.time) !== null) { const age = h('span', 'board-push-age', ' '); age.append(S.ctx.since(x.time, ' ago')); head.append(age); }
+    return [S.ctx.chip(x.kind === 'anyway' ? 'pushed anyway' : String(x.state || ''), x.state === 'passed' && x.kind !== 'anyway' ? 'ok' : 'warn'), head];
   }
   // The head line of the last run x (lastResult), on commit at, with its failed cases and what it pushed.
   function lastHead(x, at, cases, pushed) {
@@ -418,6 +445,6 @@
       clearFilters, unshaped } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
-    return { pushTest, armRedraw, guarded, split, slicesOf, sliceState, parents };
+    return { pushTest, agedMark, armRedraw, guarded, split, slicesOf, sliceState, parents };
   });
 })();

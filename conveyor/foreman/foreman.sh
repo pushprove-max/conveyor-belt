@@ -66,19 +66,19 @@
 #   guessed value.
 # filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): an issue the Foreman files (a
 #   command holding `issue create` or `issue new`: gh's, or the engine's gh-write) starts held, so nothing it files is
-#   built before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The Foreman's filing command is read by an allowlist (filing-cause.sh filing_read): one plain `gh issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list, a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. A fix
+#   built before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The Foreman's filing command is read by an allowlist (filing-cause.sh, pylib/foreman/filing_cause.py filing_read): one plain `gh issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list, a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. A fix
 #   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused next (issue_no_cause); an
 #   issue with a `## What to build` section and no `## Design` section is refused next (issue_no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never, only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section (issue_no_exceptions), and after that an issue with no line `Benefit: <text>` or `Guards: <text>` (issue_no_benefit), and last an issue with no `## Done when` section that holds a `- <text>` bullet (issue_no_donewhen).
-#   filing, before the command runs, marks the record the command files in and no other project's (filing-target.sh filing_targets: the record of its -R or --repo repository, else of the checkout the hook input's cwd is in; a command whose project cannot be read is refused, however many records the host file has) (conveyor.sh control filing on: its loop holds a follow-up too) and sets each whose new issues start in the queue to start them held
+#   filing, before the command runs, marks the record the command files in and no other project's (filing-target.sh targets, pylib/foreman/filing_target.py: the record of its -R or --repo repository, else of the checkout the hook input's cwd is in; a command whose project cannot be read is refused, however many records the host file has) (conveyor.sh control filing on: its loop holds a follow-up too) and sets each whose new issues start in the queue to start them held
 #   (conveyor.sh control start held), so an issue is held from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the command is refused, naming each record, its main and why (filing_bad). filed holds every
 #   issue the command's output links (github.com/<owner>/<name>/issues/<n>, but not one in an example line of gh's help text, which starts with "$ ") in the record whose main checkout's GitHub
-#   repository is <owner>/<name> (read on the host file's ssh host for a main not on this machine), else the record named <name> whose main's repository cannot be read, letter case aside (lib.sh record_of, which filing_targets uses
+#   repository is <owner>/<name> (read on the host file's ssh host for a main not on this machine), else the record named <name> whose main's repository cannot be read, letter case aside (lib.sh record_of, whose Python twin filing-target.sh uses
 #   too), unless it was released or held already, or is an older issue opened in the queue (conveyor.sh control adopt; control hold in a
 #   record whose engine has no adopt), so a release given before filed runs stays, and tells the Foreman which it holds, which were released and which were older; then it sets back to
 #   the queue each record a filing set to held, and takes each mark off (lib.sh unmark), once no other filing, of any Foreman, is in flight (SF, below), which
 #   holds every open issue opened while it was held, a follow-up too (conveyor.sh control start queue filed), so an
 #   issue the output does not link (`gh issue create ... | grep -oE '[0-9]+$'`) is held too, and one released already
-#   stays released; of the records it could not set back, the Foreman is asked to set by hand only this filing's (filing_left). An output that links fewer issues than the command has `issue create` calls is told to the Foreman,
+#   stays released; of the records it could not set back, the Foreman is asked to set by hand only this filing's (filing-target.sh left). An output that links fewer issues than the command has `issue create` calls is told to the Foreman,
 #   who holds the issue it filed at once; in a record that started new issues held before the filing began, filed
 #   then holds every open issue opened since, a follow-up too (conveyor.sh control adopt since). The
 #   research lane (lanes/research.sh) runs these two as well, with CONVEYOR_LANE=research and its own folder as $FD, so an issue it files starts held too.
@@ -520,7 +520,7 @@ EOF
 # context_notes <room>: in the plugin's own repository (plugin_home), each noted plugin problem that names no issue
 # (no "filed as #<n>"), so an older one is not lost, with the line that marks it filed: in the form, its own text
 # (between its card and its evidence) with the note's card and evidence fields after it, unless the text already ends
-# with them (a note saved from a line in the form), which stop.sh matches exactly. When one note fits, all of it,
+# with them (a note saved from a line in the form); said, it removes that note (plugin_notes.py). When one note fits, all of it,
 # notices too, is kept in <room> bytes: whole notes that fit, then a line to Read the file for the rest (bug: 30 notes
 # made the words hook's output 22,000 characters). With no room for one note, it prints only one short line to Read
 # the file, which is not kept in <room> and is printed even when <room> is 0 (bug: the notices alone went over).
@@ -615,8 +615,8 @@ context_mid() {
 # The program is files.jq, which the plugin's hook lines (filing-hook.sh) read too, so a command that files no issue
 # ends there, before the shim looks for the engine.
 files() { jq -e -f "$FHERE/files.jq" <<<"$1" >/dev/null 2>&1; }
-# filing_read (with its refusal FT_REFUSE, for a command it does not read), issue_no_cause, issue_no_design, issue_no_exceptions, issue_no_benefit and issue_no_donewhen, and their refusals NO_CAUSE, NO_DESIGN, NO_EXCEPTIONS, NO_BENEFIT and ISSUEFORM_WHY: filing-cause.sh (issue_no_donewhen in filing-donewhen.sh, issue_no_exceptions and NO_EXCEPTIONS in filing-exceptions.sh, which it sources).
-. "$FHERE/filing-cause.sh" && . "$FHERE/filing-target.sh" || exit 1 # filing_targets, filing_bad, filing_left: filing-target.sh
+# filing_bad <repo> <main> <output> <exit> <what ran>: adds to the caller's bad the record, its main and why the command failed there: the output's last line, else (none, as from a host that does not answer) what ran and its exit status.
+filing_bad() { local l=${3##*$'\n'}; [ -n "${l//[[:space:]]/}" ] || l="$5 printed nothing (exit $4)"; bad+=("$1 (record main $2: $l)"); }
 # Every Foreman of the host file, and every lane's filer, files against the same records, so what filing set held is
 # kept in one list for all ($SF/held, beside the host file), and each filing in flight adds a line to $SF/in (the
 # session filing, the folder of the Foreman or filer filing, whole, the Bash call's id and the time it was added in epoch
@@ -626,19 +626,19 @@ files() { jq -e -f "$FHERE/files.jq" <<<"$1" >/dev/null 2>&1; }
 filing() {
   local in recs repo main c rc s bad=() kept=() sl
   in=$IN
-  if foreman "$SID" && filing_read "$in"; then
-    if [ -n "$FT_REFUSE" ]; then deny "$FT_REFUSE"; return 0; fi
-    if issue_no_cause; then deny "$NO_CAUSE"; return 0; fi
-    if issue_no_design; then deny "$NO_DESIGN"; return 0; elif issue_no_exceptions; then deny "$NO_EXCEPTIONS"; return 0; elif issue_no_benefit; then deny "$NO_BENEFIT"; return 0; elif issue_no_donewhen; then deny "$ISSUEFORM_WHY"; return 0; fi
+  # The filing checks: exit 3 for a command that files no issue, 0 with the refusal or nothing; on any other, none were made.
+  if foreman "$SID"; then c=$(bash "$FHERE/filing-cause.sh" <<<"$in"); rc=$?
+    ((rc == 0 || rc == 3)) || c="Not run: the filing checks did not run (filing-cause.sh ended $rc), so the issue could not be checked. Try again; if it fails again, tell the owner."
+    if [ "$rc" != 3 ] && [ -n "$c" ]; then deny "$c"; return 0; fi
   fi
   files "$in" || return 0
   # A command run in the background has its filed hook as soon as it starts: the records would start new issues in
   # the queue again before it files any, and its output links none, so nothing it files would be held.
   ! jq -e '.tool_input.run_in_background == true' <<<"$in" >/dev/null 2>&1 \
     || { deny "Not run: a command that files an issue runs in the background, so the issues it files would not be held. Run it again in the foreground."; return 0; }
-  # Only the records the command files in, no other project's; one whose project cannot be read is refused (filing_targets).
+  # Only the records the command files in, no other project's; one whose project cannot be read is refused (filing-target.sh).
   recs=$(records 2>&1) || { bad+=("every record (${recs##*$'\n'})"); recs=''; }
-  [ -z "$recs" ] || recs=$(filing_targets "$in" "$recs") || { deny "Not run: the project this command files an issue in could not be read (${recs:0:400}), so the hook cannot set only that project's new issues to start held. File each issue with gh issue create, in its project's checkout or with -R <owner>/<name>, and with no expansion in its options."; return 0; }
+  [ -z "$recs" ] || recs=$(bash "$FHERE/filing-target.sh" targets "$recs" <<<"$in") || { deny "Not run: the project this command files an issue in could not be read (${recs:0:400}), so the hook cannot set only that project's new issues to start held. File each issue with gh issue create, in its project's checkout or with -R <owner>/<name>, and with no expansion in its options."; return 0; }
   mkdir -p "$SF" && exec {sl}>>"$SF/lock" && flock -w 300 "$sl" && ends && touch "$SF/held" && printf '%s\t%s\t%s\t%s\n' "$SID" "$FD" "$TID" "$(filing_now)" >> "$SF/in" \
     || { deny "Not run: the filing lock ($SF/lock) was not had, so new issues could not be set to start held, and an issue you file could be built before the owner's yes. Try again; if it fails again, tell the owner."; return 0; }
   while IFS=$'\t' read -r repo main; do
@@ -725,8 +725,8 @@ filed() {
       else bad+=("${nums// /, } of $repo (${c##*$'\n'})"); fi
     fi
   done < <(awk '{ print $1 }' <<<"$n" | uniq)
-  # Only once every issue is held do the records start new issues in the queue again. Of those left held, the Foreman sets back only this filing's (filing_left).
-  left=$(queue_again | paste -sd' ' -); filing_left "$in" "$recs" "$left"; lo="${FILING_OTHER:+New issues of $FILING_OTHER, which another filing set held, start in the queue again when the next filing ends: change nothing there.}"
+  # Only once every issue is held do the records start new issues in the queue again. Of those left held, the Foreman sets back only this filing's (filing-target.sh left: this filing's, then the rest; all the rest when it fails).
+  left=$(queue_again | paste -sd' ' -); c=$(bash "$FHERE/filing-target.sh" left "$recs" "$left" <<<"$in") || c=$'\n'$left; { IFS= read -r FILING_OWN; IFS= read -r FILING_OTHER; } <<<"$c"; lo="${FILING_OTHER:+New issues of $FILING_OTHER, which another filing set held, start in the queue again when the next filing ends: change nothing there.}"
   # An output that links fewer issues than the command has `issue create` calls (`gh issue create ... | grep -oE '[0-9]+$'`
   # links none; one linked issue does not cover the others) does not tell which issue was filed: say so, so the Foreman
   # holds it at once, as nothing else can know it is held. With no link at all, files.jq (--arg strict) must read a filing.

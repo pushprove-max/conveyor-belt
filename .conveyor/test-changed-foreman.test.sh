@@ -68,7 +68,7 @@ listed() {
 names() {
   local t
   for t in "${FOREMAN[@]}"; do grep -qxF "$t" "$T/list" 2>/dev/null || no "a change to $1 does not select $t: list '$(tr '\n' ' ' < "$T/list" 2>&1)'"; done
-  ! grep -qxF conveyor/foreman/waiter.test.sh "$T/list" || no "a change to $1 selects waiter.test.sh, which no link names: the check above proves nothing"
+  ! grep -qxF conveyor/foreman/waiter.test.sh "$T/list" || no "a change to $1 selects waiter.test.sh, which no link of it names: the check above proves nothing"
 }
 # sessions <file>: both Foreman session test files are in the list made for a change to <file>.
 sessions() {
@@ -109,25 +109,28 @@ git -C "$R" reset -q && git -C "$R" checkout -q -- .
 # module left out __init__.py, so the links name the package's files by one key, conveyor/pylib/foreman/*.py, which a
 # file added later matches too: a change to __init__.py, which no wrapper is named after, selects the tests of both
 # watchers, for this script's listing and for the card's Test step (lib/testlist.sh changelinks(), which listcmd() runs
-# past its cap, and which reads a key with a *; testsel() reads exact keys only). waiter.test.sh, which no link of the
-# package names, is not selected.
+# past its cap, and which reads a key with a *; testsel() reads exact keys only). Bug: the package's link left out
+# waiter.test.sh, whose t_refused checks that a stop the reply hook (pylib/foreman/stop.py) refuses gets its wake again,
+# from the refused-stops file that common.refused_put() writes: a change that broke that write ran no case of it. The
+# stub of watch-prices.test.sh, which no link names, shows that the link selects them.
 PYMODULE=conveyor/pylib/foreman/__init__.py
+PYLINKED=(conveyor/foreman/watch-alerts.test.sh conveyor/foreman/watch-idle.test.sh conveyor/foreman/waiter.test.sh)
 listed "$PYMODULE" '$a\
 X = 1'
-for t in conveyor/foreman/watch-alerts.test.sh conveyor/foreman/watch-idle.test.sh; do
+for t in "${PYLINKED[@]}"; do
   grep -qxF "$t" "$T/list" 2>/dev/null || no "a change to $PYMODULE: the listing does not select $t: list '$(tr '\n' ' ' < "$T/list" 2>&1)'"
 done
-! grep -qxF conveyor/foreman/waiter.test.sh "$T/list" 2>/dev/null \
-  || no "a change to $PYMODULE: the listing selects waiter.test.sh, which no link of the package names: the check above proves nothing"
+! grep -qxF conveyor/foreman/watch-prices.test.sh "$T/list" 2>/dev/null \
+  || no "a change to $PYMODULE: the listing selects watch-prices.test.sh, which no link names: the check above proves nothing"
 sed '$a\
 X = 1' "$R/$PYMODULE" > "$T/e" && cat "$T/e" > "$R/$PYMODULE" && git -C "$R" add -A
 sel=$( (export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards; cd "$R" && . "$ROOT/conveyor/conveyor.sh" state-dir > /dev/null \
   && eval "$(grep '^\. "\$HERE/lib/' "$ROOT/conveyor/commands/run.sh" | sed "s#\$HERE#$ROOT/conveyor#")" && names && changelinks "$R") 2>&1)
-for t in conveyor/foreman/watch-alerts.test.sh conveyor/foreman/watch-idle.test.sh; do
+for t in "${PYLINKED[@]}"; do
   grep -qxF "$t" <<<"$sel" || no "a change to $PYMODULE: the card's changelinks() does not select $t: $(tr '\n' ' ' <<<"$sel")"
 done
-! grep -qxF conveyor/foreman/waiter.test.sh <<<"$sel" \
-  || no "a change to $PYMODULE: changelinks() selects waiter.test.sh, which no link of the package names: the check above proves nothing"
+! grep -qxF conveyor/foreman/watch-prices.test.sh <<<"$sel" \
+  || no "a change to $PYMODULE: changelinks() selects watch-prices.test.sh, which no link names: the check above proves nothing"
 git -C "$R" reset -q && git -C "$R" checkout -q -- .
 # Bug: askfiling() (foreman/lib.sh, outside the map) is tested only by conveyor/tests/askfiling.test.sh, whose area,
 # testaction, holds none of the Foreman's files: a change to the filing ask alone ran none of its cases. It was linked
@@ -156,5 +159,5 @@ else
 fi
 git -C "$R" checkout -q -- .
 
-[ "$fails" = 0 ] && echo "ok - a change to each Foreman start-text file selects the Foreman size and text tests, one to foreman/lib.sh the filing ask's cases, one to watch-conveyor.sh the missing-price test, and one to pylib/foreman/__init__.py the watchers' tests"
+[ "$fails" = 0 ] && echo "ok - a change to each Foreman start-text file selects the Foreman size and text tests, one to foreman/lib.sh the filing ask's cases, one to watch-conveyor.sh the missing-price test, and one to pylib/foreman/__init__.py the watchers' and the waiter's tests"
 exit "$fails"
