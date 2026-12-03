@@ -115,7 +115,8 @@ t_watchlive() {
   rm "$CD/c1.live"
   till "the end of a running step" last 'select(.type == "live") | .cards' '{}'
   come '.type == "beat"' "a beat line in a quiet stream"
-  [ "$(jq -r .type "$W" | sort -u | tr '\n' ' ')" = "beat live retried snapshot " ] || fail "a line of another kind: $(jq -r .type "$W" | sort -u)"
+  # A same line (a refresh that read no change) comes only if this run is slow enough for one.
+  [ "$(jq -r '.type | select(. != "same")' "$W" | sort -u | tr '\n' ' ')" = "beat live retried snapshot " ] || fail "a line of another kind: $(jq -r .type "$W" | sort -u)"
   kill $pid; wait $pid 2>/dev/null; :
 }
 
@@ -346,7 +347,7 @@ d, limit = sys.argv[2], float(sys.argv[3])
 log, state = os.path.join(d, 'sh.log'), os.path.join(d, 'state')
 watch.SH = os.path.join(d, 'conveyor.sh')
 with open(watch.SH, 'w') as f:
-    # Each snapshot names its call (call): one the same as the last sends no line, and each call here must send one.
+    # Each snapshot names its call (call): one the same as the last sends no snapshot line, and each call here must send one.
     f.write('printf "%%s\\n" "$*" >> %s\n[ "$1" != snapshot ] || echo "{\\"snapshotAge\\":0,\\"belt\\":[],\\"call\\":$(grep -c ^snapshot %s)}"\n'
             % (shlex.quote(log), shlex.quote(log)))
 out = io.StringIO()

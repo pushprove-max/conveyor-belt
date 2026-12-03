@@ -21,10 +21,16 @@ ends). Every line has `type` and `at` (when it was printed):
             today's totals at midnight, a loop that ended in a way no notification shows) never stands still, and an
             empty belt is not read again every REFRESH seconds. A snapshot is sent only on a change: when the sha256
             of the snapshot less snapshotAt and snapshotAge (UNSENT: new at every read), with repoUrl and lastPushAt,
-            differs from the last line's; the reader keeps the last one it got. The first one of a stream (each
-            connection is a stream of its own) is always sent.
+            differs from the last line's; the reader keeps the last one it got (a same line dates it). The first one of
+            a stream (each connection is a stream of its own) is always sent.
             A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
-            of the snapshot last sent, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
+            of the snapshot last sent or dated, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
+  same      {why, took, snapshotAt, every}: a snapshot read whose content is the last snapshot line's: no snap, only the new
+            snapshotAt (and took, as a snapshot line has it). Its reader keeps the last snapshot and its live fields,
+            dated by this snapshotAt, so a current one does not show as old, nor as behind after a lag line.
+            A snapshot line with snap, and each same line, has every: the seconds after this read's build began that
+            the next refresh comes (REFRESH or IDLE_REFRESH, as refresh_every() says now): an unchanged snapshot is
+            dated again only that often, and its reader shows it as old only once that time is past.
   live      {cards: {<card>: {tokens, usd, usdKnown, notPriced, reading, atEnd, live: {turns, lastOutputAt, action}, files}}}: the running steps'
             live records (conveyor.sh keeps <worktree>.live up to date every LIVE seconds), laid over the last
             snapshot's belt as that snapshot would have them (tokens and dollars so far, the step's own included).
@@ -376,14 +382,18 @@ class Stream:
                 took = age
             digest = self.content(snap, extra)
             if digest == self.sent_hash:
-                return  # the reader keeps the last one, and its live fields: nothing it shows is new
+                # The reader keeps the last one, and its live fields; only its date is new. A same line gives that
+                # date, or the reader shows a current snapshot as Old, and as rebuilding after a lag line.
+                self.sent_at = time.time() - took
+                Out.send('same', why=why, took=round(took, 3), snapshotAt=snap.get('snapshotAt'), every=self.refresh_every())
+                return
             self.sent_hash = digest
             with self.cond:
                 self.belt = {b.get('card'): b for b in snap.get('belt') or [] if isinstance(b, dict)}
                 self.models = (snap.get('health') or {}).get('models') or {}
                 self.sent_live = None
             self.sent_at = time.time() - took
-            Out.send('snapshot', why=why, took=round(took, 3), snap=snap, **extra)
+            Out.send('snapshot', why=why, took=round(took, 3), snap=snap, every=self.refresh_every(), **extra)
             self.send_live()
 
     def refresh_every(self):
@@ -404,7 +414,8 @@ class Stream:
             return None
 
     def kept_lag(self):
-        """The whole seconds since the snapshotAt of the snapshot the reader shows: the last one this feed sent, or,
+        """The whole seconds since the snapshotAt of the snapshot the reader shows: the last one this feed sent or
+        dated (a same line), or,
         before it sent one, the one kept when it started (sent_at). Never snapshot.json as it is now: the read that
         timed out can have replaced it, and the reader does not have that one. None with no snapshot; a snapshotAt
         after now is 0 behind."""

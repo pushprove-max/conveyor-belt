@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health: is the machinery running. Its part: {host: {name, reachable, error}, records | null (one per Conveyor
-// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, fullTest, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
+// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), snapshotEvery (the seconds after snapshotAt that the live feed reads it again, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, fullTest, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
 // usage-limit reading of this machine's own login: only its Codex reading and, with billing "api", its api block (the week's dollars against the weekly cap) show here), limitError,
 // limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
@@ -127,17 +127,17 @@ window.DASH_APP.panel({
         low ? r.state : off ? 'not meant to run' : null, r.newest ? 'last step recorded' : 'no step recorded', r.newest ? ctx.since(r.newest, ' ago') : null);
       if (low) loop.next = 'Free space on the disk that holds the cards folder. Picks start again on their own once free space is over the floor.';
       if (!r.loop && !off) loop.next = `Start Conveyor again on ${ctx.machine}: its machine command starts every project.`;
-      // The kept snapshot this view is read from (conveyor.sh snapshot), shown only when it is over a minute old, or while the builds since it
+      // The kept snapshot this view is read from (conveyor.sh snapshot), shown only when it is over a minute old and its next read (snapshotEvery, plus 30 s for the read) is late, or while the builds since it
       // fail (snapshotFailed {since, error}), as `foreman status` says it (#2609: an hour-old snapshot showed the belt paused while it ran).
-      const snapAt = typeof r.snapshotAt === 'string' ? Date.parse(r.snapshotAt) : NaN, sf = r.snapshotFailed;
+      const snapAt = typeof r.snapshotAt === 'string' ? Date.parse(r.snapshotAt) : NaN, sf = r.snapshotFailed, oldMs = Math.max(60000, Number.isFinite(r.snapshotEvery) && r.snapshotEvery > 0 ? (r.snapshotEvery + 30) * 1000 : 0);
       if (sf && typeof sf === 'object' && typeof sf.error === 'string') {
         const said = `the snapshot could not be made since ${typeof sf.since === 'string' ? sf.since : 'an unknown time'}: ${sf.error}`;
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Failing', 'bad'), ctx.text.fill(h('span', 'detail'), said, r.repoUrl || null, new Set(), 'why')).next =
           `The Board shows the last snapshot that was made. Run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine} to see the whole error.`;
-      } else if (!Number.isNaN(snapAt) && Date.now() - snapAt > 60000) {
+      } else if (!Number.isNaN(snapAt) && Date.now() - snapAt > oldMs) {
         check(`Snapshot (state record of Conveyor)${of}`, ctx.chip('Old', 'warn'), 'made', ctx.since(r.snapshotAt, ' ago')).next =
           `Conveyor makes a new snapshot after each change. If it stays old, run conveyor.sh snapshot --fresh in the project's checkout on ${ctx.machine}: it says why the snapshot cannot be made.`;
-      } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + 60000);
+      } else if (!Number.isNaN(snapAt)) snapOldAt = Math.min(snapOldAt, snapAt + oldMs);
       // The machine's Conveyor runs an older commit, whose check refuses this project's pack: it does not run the project.
       const so = r.serviceOld;
       if (so && typeof so === 'object' && typeof so.commit === 'string') {

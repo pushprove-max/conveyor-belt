@@ -73,6 +73,34 @@ class ChangeOnly(Base):
         self.assertEqual(self.lines(), [('start', ['build']), ('record', ['review'])],
                          f'c1 moved from build to review and the lines sent were {self.lines()}')
 
+    # Bug it catches: an unchanged read was dropped whole, so its new snapshotAt never reached the reader: the Board
+    # showed a current snapshot as Old after 60 s, and as rebuilding for ever after a lag line. It also catches a
+    # lag line counted from the last full snapshot, not the last dated one.
+    def test_an_unchanged_read_sends_a_same_line_with_its_new_date(self):
+        s, began = self.stream(), time.monotonic()
+        s.send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0, ('c1', 'build', False)))
+        s.sent_at -= 600  # the full snapshot was sent 10 minutes ago
+        for at in ('2026-12-01T00:05:00Z', '2026-12-01T00:10:00Z'):
+            s.send_snapshot('refresh', time.monotonic(), snap(at, 0, ('c1', 'build', False)))
+        same = [c.kwargs for c in self.send.call_args_list if c.args == ('same',)]
+        self.assertEqual([(k['why'], k['snapshotAt'], 'snap' in k, k['every']) for k in same],
+                         [('refresh', '2026-12-01T00:05:00Z', False, watch.REFRESH), ('refresh', '2026-12-01T00:10:00Z', False, watch.REFRESH)],
+                         f'two unchanged reads after the first snapshot, c1 in its build, sent the same lines {same}')
+        self.assertEqual(s.kept_lag(), 0, 'the lag after a same line read just now, 10 minutes after the full one')
+
+    # Bug it catches: with an empty belt the next read comes only after IDLE_REFRESH, and the reader showed the
+    # snapshot as Old a minute after each read. Each snapshot and same line says when the next read comes (every),
+    # as refresh_every() says after this read: IDLE_REFRESH once the belt is empty, not the REFRESH of the last belt.
+    def test_each_line_names_when_its_next_read_comes(self):
+        s = self.stream()
+        s.send_snapshot('start', time.monotonic(), snap('2026-12-01T00:00:00Z', 0, ('c1', 'build', False)))
+        s.send_snapshot('record', time.monotonic(), snap('2026-12-01T00:01:00Z', 0))
+        s.send_snapshot('refresh', time.monotonic(), snap('2026-12-01T00:06:00Z', 0))
+        sent = [(c.args[0], c.kwargs['every']) for c in self.send.call_args_list if c.args[0] in ('snapshot', 'same')]
+        self.assertEqual(sent, [('snapshot', watch.REFRESH), ('snapshot', watch.IDLE_REFRESH), ('same', watch.IDLE_REFRESH)],
+                         f'c1 in its build, then an empty belt read twice: the lines sent were {sent}')
+        self.assertNotEqual(watch.REFRESH, watch.IDLE_REFRESH, 'the two intervals must differ for this test to tell them apart')
+
     # Bug it catches: a hash kept past its stream (on the class or the module) leaves a reader that connects again
     # with no snapshot at all, as the one it would get is the last one the old stream sent.
     def test_the_first_snapshot_of_a_new_stream_is_sent_though_the_last_stream_sent_the_same(self):

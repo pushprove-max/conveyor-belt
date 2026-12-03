@@ -10,9 +10,9 @@ snapshots come from, null on one machine: /units takes the feed's test map only 
 checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
 snapshot began, by this machine's clock: the snapshotAt the host wrote in it, less the most the host's clock can be ahead
 (clock_ahead(), the least of the clock lines each ssh stream starts with), else this machine's clock less the line's took; data.js is dated when it is built, which can be after a change the snapshot
-did not read yet) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
+did not read yet), snap.snapshotEvery (the last snapshot or same line's every: when its next refresh comes) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
-is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot line was a rebuild that timed out, with
+is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
 lag the seconds its kept snapshot is behind, counted to when this file was written)}. It writes stream.json only
 after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as
 it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
@@ -117,6 +117,31 @@ def lag_of(ev):
     a number of 0 or more (not Infinity or NaN), else None."""
     lag = ev.get('lag')
     return lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) and 0 <= lag < 1e12 else None
+
+
+def took_of(ev):
+    """A snapshot or same line's took (watch.py): a number of seconds from 0 to under a day, else 0."""
+    took = ev.get('took')
+    return took if isinstance(took, (int, float)) and not isinstance(took, bool) and 0 <= took < 86400 else 0
+
+
+def every_of(ev):
+    """A snapshot or same line's every (watch.py: the seconds after this read's build began that the next refresh
+    comes): a number of seconds over 0 and under a day, else None (a host whose watch does not send it, or an odd
+    value): Health then shows the snapshot as old after a minute, as before."""
+    every = ev.get('every')
+    return every if isinstance(every, (int, float)) and not isinstance(every, bool) and 0 < every < 86400 else None
+
+
+def same_at(ev):
+    """A same line's snapshotAt (watch.py: the date of a read whose content is the last snapshot line's): a date of the
+    form a snapshot's snapshotAt has, else None."""
+    at = ev.get('snapshotAt')
+    try:
+        datetime.datetime.strptime(at, '%Y-%m-%dT%H:%M:%SZ')
+    except (TypeError, ValueError):
+        return None
+    return at
 
 
 def config(main):
@@ -382,12 +407,27 @@ class Feed:
     @staticmethod
     def take_snap(rec, ev, now):
         # When the snapshot began: what it read is that old, however late the line came (began()). The caller holds
-        # self.lock.
-        took = ev.get('took')
-        took = took if isinstance(took, (int, float)) and not isinstance(took, bool) and 0 <= took < 86400 else 0
-        rec.update(snap=ev['snap'], overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
-                   up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took, rec['ahead']), failed=None, failedAt=None,
+        # self.lock. The snapshot keeps the line's every as snapshotEvery (none without one): Health shows it as old only
+        # once its next refresh is late.
+        every = every_of(ev)
+        rec.update(snap=ev['snap'] if every is None else dict(ev['snap'], snapshotEvery=every), overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
+                   up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(ev['snap'], now, took_of(ev), rec['ahead']), failed=None, failedAt=None,
                    keptAt=None)
+
+    def take_same(self, rec, ev, now):
+        # The host read a snapshot that is the same as the last one it sent (watch.py): the board keeps that one and its
+        # live fields, dated by this read, and no longer as rebuilding (keptAt). A line with no snapshotAt date, or
+        # with no snapshot to date, is refused as a failed snapshot, the line named. The caller holds self.lock.
+        at = same_at(ev)
+        if at is None or rec['snap'] is None:
+            if rec['failed'] is None:
+                rec['failedAt'] = now
+            rec.update(up=True, downAt=None, error=None, unreachable=False,
+                       failed=f'{self.host}: a same line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}')
+            return
+        snap = dict(rec['snap'], snapshotAt=at, snapshotEvery=every_of(ev))
+        rec.update(snap=snap, up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(snap, now, took_of(ev), rec['ahead']),
+                   failed=None, failedAt=None, keptAt=None)
 
     @staticmethod
     def take_clock(rec, ev, now):
@@ -401,6 +441,13 @@ class Feed:
         if ahead is not None:
             rec['ahead'] = ahead if rec['ahead'] is None else min(rec['ahead'], ahead)
 
+    def take_error(self, rec, ev, now):
+        # The host's snapshot failed: the board is its last good one, so it is not live (its beats say only
+        # that the stream is open) until a snapshot works again.
+        if rec['failed'] is None:
+            rec['failedAt'] = now
+        rec['failed'] = f"{self.host}: {str(ev.get('error') or 'the snapshot failed')[:200]}"
+
     def take(self, rec, ev):
         kind, now, changed, slow = ev.get('type'), time.time(), False, False
         with self.lock:
@@ -413,6 +460,9 @@ class Feed:
             elif kind == 'snapshot' and lag_of(ev) is not None:
                 self.take_lag(rec, lag_of(ev), now)
                 changed = True
+            elif kind == 'same':
+                self.take_same(rec, ev, now)
+                changed = True
             elif kind == 'live' and isinstance(ev.get('cards'), dict) and rec['snap'] is not None:
                 slow = figures_only(rec['overlay'], ev['cards'])
                 rec['overlay'] = ev['cards']
@@ -424,11 +474,7 @@ class Feed:
                 rec['retried'] = [c for c in ev['cards'] if isinstance(c, dict) and isinstance(c.get('card'), str)]
                 changed = True
             elif kind == 'error':
-                # The host's snapshot failed: the board is its last good one, so it is not live (its beats say only
-                # that the stream is open) until a snapshot works again.
-                if rec['failed'] is None:
-                    rec['failedAt'] = now
-                rec['failed'] = '%s: %s' % (self.host, str(ev.get('error') or 'the snapshot failed')[:200])
+                self.take_error(rec, ev, now)
                 changed = True
         # stream.json is replaced before the publisher is told, so a publish that starts at once reads this change; a
         # line that changed nothing (a beat, a clock line) replaces only the small files (put).
