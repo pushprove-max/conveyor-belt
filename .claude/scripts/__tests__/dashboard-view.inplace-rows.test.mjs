@@ -60,15 +60,22 @@ test('cost and health: when the first row of a list leaves, each row after it st
   data.panels.health.data.records[0].flaky = [{ case: 'a.test.sh: one', count: 2 }, { case: 'b.test.sh: two', count: 1 }];
   deliver(w, data);
   const cost = bodyOf(w, 'cost'), health = bodyOf(w, 'health');
-  const rows = () => ({
+  const rows = (hb = health) => ({
     group: cost.querySelector('table.picks tr[data-group="engine"]'), trial: cost.querySelector('ul.trials > li[data-dropped="engine"]'),
-    flaky: Array.from(health.querySelectorAll('details.output > ul.flaky-list > li')).find((li) => li.textContent.includes('b.test.sh')),
+    flaky: Array.from(hb.querySelectorAll('details.output > ul.flaky-list > li')).find((li) => li.textContent.includes('b.test.sh')),
     // The case line under that file line (bug: a refresh that kept the file line but drew each case line anew passed).
-    flakyCase: health.querySelector('ul.flaky-list ul.flaky-list > li[data-key^="flaky:b.test.sh: two"]'),
+    flakyCase: hb.querySelector('ul.flaky-list ul.flaky-list > li[data-key^="flaky:b.test.sh: two"]'),
   });
+  // Every row of rows() is drawn, so the identity check below never compares null with null.
+  const drawsEach = (got) => { const missing = Object.keys(got).filter((k) => !got[k]); assert.deepEqual(missing, [], `each list draws its second row, not: ${missing}`); };
   openEvery(w, health.querySelector('details.output > ul.flaky-list').parentElement);  // its lines are built once it opens (#2628)
   const was = rows();
-  assert.ok(was.group && was.trial && was.flaky, `each list draws its second row: ${Object.keys(was).filter((k) => !was[k])}`);
+  drawsEach(was);
+  // Bug it catches: the presence check left out flakyCase, so a Health with the file lines and no case lines passed.
+  const bare = health.cloneNode(true);
+  bare.querySelectorAll('ul.flaky-list ul.flaky-list').forEach((u) => u.remove());
+  assert.ok(rows(bare).flaky, 'the copy keeps its file lines');
+  assert.throws(() => drawsEach(rows(bare)), /flakyCase/, 'a Health that draws file lines but no case lines is refused');
   const more = clone(data);
   more.panels.cost.data.cards.picks.shift(); more.panels.cost.data.cards.trials.dropped.shift(); more.panels.health.data.records[0].flaky.shift();
   more.panels.cost.data.cards.picks[0].cards = 3;
