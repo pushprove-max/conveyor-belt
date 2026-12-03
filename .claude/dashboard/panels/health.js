@@ -587,10 +587,9 @@ function pluginPreview(n, k, ctx) {
     ctx.post('plugin-file', { file: n.file, line: n.line, title: p.title.value, body: p.body.value })
       .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
       .then(([ok, said]) => {
-        p.busy = false;
-        if (ok) {
-          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k);
-          PLUGIN_FILED.push({ title: p.title.value, url: said });
+        const far = !ok && /^filed as (\S+) and removed here, but (.*?)\.?$/.exec(said); p.busy = false;  // the build machine kept its copy: the filed list says so
+        if (ok || far) {
+          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ title: p.title.value, url: far ? far[1] : said, warn: far ? `Removed here, but ${far[2]}.` : '' });
         } else {
           // "filed as <link>, but the note could not be removed": filed all the same, so not "Not filed".
           const s = said.replace(/\.$/, '');
@@ -633,8 +632,8 @@ function pluginPane(bugs, ctx) {
       ctx.post('plugin-dismiss', { file: n.file, line: n.line })
         .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
         .then(([ok, said]) => {
-          if (ok) PLUGIN_DISMISSED.add(k); else PLUGIN_FAILED.set(k, `Not dismissed: ${said.replace(/\.$/, '')}.`);
-          ctx.redraw();
+          if (ok) PLUGIN_DISMISSED.add(k); else if (/^dismissed here, but /.test(said)) { PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ warn: `D${said.slice(1).replace(/\.$/, '')}.` }); } else PLUGIN_FAILED.set(k, `Not dismissed: ${said.replace(/\.$/, '')}.`);
+          ctx.redraw();  // "dismissed here, but <why>": the note leaves the list, so the filed list keeps the build machine's error
         });
     });
     const file = h('button', 'btn btn-quiet', 'File on GitHub');
@@ -667,11 +666,12 @@ function pluginPane(bugs, ctx) {
   if (notes.length) pane.append(ul);
   if (PLUGIN_FILED.length) {
     const done = h('ul', 'plugin-filed');
+    const text = (s) => ctx.text.fill(h('span'), s, null, new Set(), 'plugin-filed');  // a finding's text: `x` is a code span
     PLUGIN_FILED.forEach((f) => {
-      const a = h('a', null, f.url);
+      const li = h('li', f.url ? null : 'warn-note'), a = h('a', null, f.url || '');  // no url: a Dismiss's warning
       if (/^https:\/\/github\.com\/[^\s?#]+\/issues\/\d+$/.test(f.url)) { a.href = f.url; a.target = '_blank'; a.rel = 'noopener'; }
-      const li = h('li', null, `Filed "${f.title}" as `);
-      li.append(a);
+      if (f.url) li.append('Filed "', text(f.title), '" as ', a, f.warn ? '. ' : '');
+      if (f.warn) li.append(text(f.warn));
       done.append(li);
     });
     pane.append(done);

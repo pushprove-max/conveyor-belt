@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot, deliver, settle, full, act, record, ruled, pricesP, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, record, ruled, pricesP, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // agy's slugs name the effort at their end, as `agy models` lists them; its --effort takes these (EFFORTS, lib/paths.sh).
@@ -78,6 +78,24 @@ test('Rules: a model typed under Other… gets its own efforts, and an effort it
   act(row(w, 'builder'), 'builder-save').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['antigravity', 'gemini-4-neon']], 'Save of typed gemini-4-neon sends no max');
+});
+
+// Bug this guards: a Neon draft left at max while the model list had no own efforts for Neon showed Default effort
+// once the new list came, but its Save still sent max, which agy refuses for Neon.
+test('Rules: a draft kept from an older model list drops the effort its model no longer takes', async () => {
+  const w = boot({ tab: 'rules' }), old = snap();
+  Object.values(old.panels.rules.data.modelSettings).forEach((s) => { delete s.modelEfforts; });
+  deliver(w, old);
+  set(w, act(row(w, 'builder'), 'builder-cli'), 'antigravity');
+  set(w, act(row(w, 'builder'), 'builder-model'), AGY[0]);
+  set(w, act(row(w, 'builder'), 'builder-effort'), 'max');
+  next(w, snap());
+  const effort = act(row(w, 'builder'), 'builder-effort');
+  assert.deepEqual([values(effort), effort.value], [['', ...NEON], ''], 'the new list: Neon\'s own efforts, at the default effort');
+  w.reply = record({});
+  act(row(w, 'builder'), 'builder-save').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['antigravity', AGY[0]]], `Save of the kept ${AGY[0]} draft sends no max`);
 });
 
 // Bug this guards: a Pick settings seat did not offer agy's models, or offered them with another program's efforts,

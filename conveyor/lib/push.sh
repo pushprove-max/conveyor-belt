@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 . "${BASH_SOURCE[0]%/*}/repeats.sh" || return 1 # repeatfile(), which block() calls
 . "${BASH_SOURCE[0]%/*}/claudelast.sh" || return 1 # claudepurge(), ocpurge(), agypurge() and cardacctdir(), which tidy() calls
+. "${BASH_SOURCE[0]%/*}/dwopen.sh" || return 1 # dwopen(), which landone() calls (lib/claim.sh), and dwkept(), which pushone() calls
 # The main checkout's dependencies: a link for each path of the pack's linkFromMain that main has as a folder,
 # its parent folders made first when the worktree has none.
 # A link is not a folder, so an ignore rule with a trailing slash lets `git add -A` stage it: the exclude file (git
@@ -64,7 +65,9 @@ depsreason() { # <the folders, from depsmissing>
 # A push that worked leaves its marks: under each landed card whose commit it carried (the commits it took
 # to origin, past what origin held before), a `pushed` line; then, for each of those that has an issue, an `issue`
 # line: ok once GitHub shows the issue closed (the commit's "Closes #N" closes it when main reaches origin, a moment
-# after the push), fail when it is still open CLOSE_WAIT seconds later. The cards of one push are asked about in
+# after the push), fail when it is still open CLOSE_WAIT seconds later. A card that landed with unmet Done-when items
+# ("Refs #N", lib/dwopen.sh) is not waited on: its issue gets a comment that names them (dwkept()), with Land as pr
+# too. The cards of one push are asked about in
 # turn, round after round, under one CLOSE_WAIT counted from the push: asked one after the other, each with a wait of
 # its own, the eighth card's answer came after the snapshot had stopped holding it on the belt (it holds a pushed
 # card with no issue line for CLOSE_WAIT + 300 s). Every card is asked about at least once; a GitHub that answers
@@ -201,14 +204,14 @@ pushone() { # <card> <issue> [<commit>]
   # commit, so the loop does not push again until main moves: checkheld()), or transport, anything else (git, the
   # network, the remote, the timeout), which a later try may get past. A failed check gets its fix card (pushred(), lib/mainred.sh).
   # A failed check names the test the output names failed (its last "FAILED <name>"), else the pre-push hook (pcheck,
-  # for pushlast()); the push line names the push's log too. A check failure's reason ends with where the hook's tests
-  # failed (failat(), lib/failat.sh: the push worktree's files, read from the commit), one line each.
+  # for pushlast()); the push line names the push's log too. A check failure's reason ends with where the hook's tests failed (failat(), lib/failat.sh: the
+  # push worktree's files, read from the commit), one line each; its excerpt is the failed test files' part of the hook's output (hookexcerpt(), lib/pushrun.sh), which health's pushError and the Foreman's push blocked wake and status show.
   [ $rc = 0 ] || { a=transport; [ $rc = 124 ] || [ $rc = 137 ] || ! hookfailed "$wt.trace" || a=check; rm -f "$wt.trace"
     [ $a != check ] || pcheck=$(tail -c 20000 <<<"$out" | tr -d '\000' | jq -Rrs '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")] | last[0] // "the pre-push hook" | .[0:100]')
     m=''; [ "$a" != check ] || m=$(failat "$wt" "$sha" <<<"$out" | sed 's/^/conveyor: a test of the hook failed at /')
     record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" \
-    --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
-      + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
+    --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
+      + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
   # Pushed over a hook that failed under load: each pushed line says so (flaky: {files, issues}).
   [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }
@@ -220,11 +223,11 @@ pushone() { # <card> <issue> [<commit>]
   if [ "$la" = pr ]; then
     { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + (if $l == "" then {} else {log: $l} end)')"; return 1; }
     echo "$sha $REMOTE $LANDING" > "$PUSHED"
-    for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; done
+    for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; [ "$n" = 0 ] || dwkept "$c" "$n" "$s" || :; done
     return 0
   fi
   for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\"$fl}"; done
-  for a in "${got[@]}"; do read -r c n s <<<"$a"; [ "$n" = 0 ] || pend+=("$a"); done
+  for a in "${got[@]}"; do read -r c n s <<<"$a"; [ "$n" = 0 ] || dwkept "$c" "$n" "$s" || pend+=("$a"); done
   t=$SECONDS
   while [ ${#pend[@]} != 0 ]; do
     round=$((round + 1)); rest=()
@@ -375,7 +378,7 @@ prtext() { # <text>
 # (the first push, or the first after it was merged) one is opened. Its body is written whole at each push: every card
 # in it, in landing order (the cards whose pushed line names it, and those still on LANDING of another one closed
 # unmerged, then those this push carries), each with its
-# "Closes #N" (a card of no issue has none), title, card id, Done-when check with its D<n> lines (doneLines, each with
+# "Closes #N" (a card of no issue has none; one that landed with unmet Done-when items has "Refs #N": lib/dwopen.sh), title, card id, Done-when check with its D<n> lines (doneLines, each with
 # its state), fix rounds and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land). Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
@@ -388,7 +391,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
     | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
     | reduce (.[] | select(.step == "landed" and (.card | IN($in[])))) as $l ([]; if any(.[]; .card == $l.card) then . else . + [$l] end)
     | "Conveyor: \(length) card\(if length == 1 then "" else "s" end) landed on \($b)",
-      "Conveyor lands these cards on \($b) through this pull request, in the order they landed. Merging it closes their issues.", "",
+      "Conveyor lands these cards on \($b) through this pull request, in the order they landed. Merging it closes their issues\(if any(.[]; .issue != 0 and (.open // []) != []) then ", except each one an entry names with Refs" else "" end).", "",
       (.[] | . as $l | [$all[] | select(.card == $l.card)] as $c
         | ([$c[] | .title // empty | strings | select(. != "")] | first // "(no title)" | .[0:200]) as $t
         | ([$c[] | select(.doneWhen)] | last // null) as $dl | ($dl.doneWhen // null) as $d
@@ -399,7 +402,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
         | [$c[] | select(.step == "test" and (.reused | not))] as $r
         | (($r | map(select(.ended != "nothing selected" and .selected.files != 0 and .selected.cases != 0)) | last) // ($r | last)) as $x
         | "## \(if $l.issue != 0 then "#\($l.issue) " else "" end)\($t)", "",
-          (if $l.issue != 0 then "Closes #\($l.issue)" else empty end),
+          (if $l.issue == 0 then empty elif ($l.open // []) != [] then "Refs #\($l.issue)" else "Closes #\($l.issue)" end),
           "- Card: `\($l.card)`",
           (if $d == null then "- Done when: not checked" else "- Done when: \($d.met) of \($d.items) met" end),
           ($dl.doneLines // [] | .[] | strings | "  - \(.[0:300])"),
@@ -560,7 +563,9 @@ mergeone() { # <who> [<n> [<zone>]]
   echo "conveyor: pull request #$n is merged into $REMOTE/$BRANCH"
   m=$(prmain) || { rc=3; echo "conveyor: $BRANCH here was not brought to $REMOTE/$BRANCH after the merge: $m" >&2; }
   # GitHub closes the issues the pull request names itself, seconds after the merge: a close it refuses as that one
-  # landed after the first read is done when a second read finds the issue closed.
+  # landed after the first read is done when a second read finds the issue closed. A card whose landed line names
+  # unmet Done-when items (open, lib/dwopen.sh) keeps its issue open: its push commented on it (dwkept()), and it is
+  # not closed here.
   while read -r c i; do
     st=$(timeout 20 gh issue view "$i" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || st=''
     if [ "$st" = CLOSED ] || out=$(gh_write issue close "$i" --comment "Closed by the merge of pull request #$n." 2>&1 < /dev/null) \
@@ -568,7 +573,9 @@ mergeone() { # <who> [<n> [<zone>]]
     else rc=3; record "$c" "$i" issue fail "$(jq -cn --arg r "the merge of pull request #$n did not close the issue: ${out:0:600}" '{reason: $r}')"
       echo "conveyor: issue #$i was not closed after the merge: ${out:0:600}" >&2; fi
   done < <(stdb ask lines cards 2>/dev/null | jq -rs --argjson n "$n" --slurpfile car <(jq -c --argjson n "$n" 'objects | select(.number == $n) | .carried // [] | arrays' "$LANDPR" 2>/dev/null) \
-    'map(select(.step == "pushed" and (.pr == $n or (.card | IN(($car[0] // [])[]))) and .issue != 0)) | unique_by(.card) | .[] | "\(.card) \(.issue)"')
+    '(reduce (.[] | objects | select(.step == "landed")) as $l ({}; .[$l.card | tostring] = (($l.open // []) != []))) as $kept
+    | map(select(.step == "pushed" and (.pr == $n or (.card | IN(($car[0] // [])[]))) and .issue != 0 and ($kept[.card | tostring] | not)))
+    | unique_by(.card) | .[] | "\(.card) \(.issue)"')
   return $rc
 }
 # GitHub's merge of pull request <n> for <who>. For idle, the rule, Land as, the card records and the queue are read

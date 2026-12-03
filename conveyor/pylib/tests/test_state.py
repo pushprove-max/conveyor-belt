@@ -156,6 +156,17 @@ def fixtures():
     return [json.dumps(o) for o in out] + EXTRA
 
 
+def futureodd(texts, gen):
+    """Of the fixtures() lines <texts>, the copies on step future of the generated() lines <gen> whose odd field (not
+    step, which the copy sets) is not of its own type, as {line number from 1: the generated() tag}."""
+    out = {}
+    for j, tg in enumerate(tg for tg, o in [("GOOD", g) for g in GOOD] + gen if isinstance(o.get("step"), str)):
+        i, f = len(GOOD) + len(gen) + j + 1, tg.split(" ")[-1].split("=")[0].split(".")[0]
+        if (tg.endswith("=odd") or tg.startswith("odd ")) and f != "step" and not schema.conform(schema.FIELDS[f], json.loads(texts[i - 1])[f]):
+            out[i] = tg
+    return out
+
+
 # The fixture lines last in fixtures(), in this order: the check refuses each one but those of EXTRATAKEN.
 EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
          json.dumps(line("picked", newField=1)), json.dumps(line("review", scope="partial")), json.dumps(line("picked", scope="fix")), json.dumps(line("picked", pingedAt=T)),
@@ -340,6 +351,23 @@ class Check(Folder):
         byreload = {int(x.split("\t")[0]) for x in got if x.split("\t")[1] == "reloadSec"}
         self.assertEqual(reload - byreload, set(), f"the check tooka bad reloadSec fixture line: {[texts[i - 1] for i in sorted(reload - byreload)]}")
         self.assertEqual({x.split("\t")[2] for x in got}, {"unknown", "bad"})
+        # Each refused line's kind. Bug caught: a malformed line (lane 1.5, a field of the wrong type) refused as unknown,
+        # not bad: quarantine() (lib/views.sh) sets aside only bad lines, so it stayed in the records. Unknown is only a
+        # line a newer engine may write: a step or a field this schema does not know (a field named "" is left out here).
+        kind = {int(x.split("\t")[0]): x.split("\t")[2] for x in got}
+        odd = {len(GOOD) + j + 1 for j, (tg, _) in enumerate(gen) if tg.endswith("=odd") or tg.startswith("odd ")}
+        self.assertEqual([tag[i] for i in sorted(odd & refused) if kind[i] != "bad"], [], "the generated() lines of a field of the wrong type refused as other than bad")
+        # The same of their copies on step future (in fixtures() order, after the generated() lines) whose odd field's
+        # own type refuses its value (a field typed Any is checked by step, and on a step this schema does not know is
+        # unknown: kind(), schema.py). Bug caught: a future-step picked line with lane=ODD refused as unknown, so kept.
+        futodd = futureodd(texts, gen)
+        self.assertIn("picked lane=odd", futodd.values(), "no step future copy of the picked line with lane=ODD")
+        self.assertTrue(all(json.loads(texts[i - 1])["step"] == "future" for i in futodd), "the step future fixture lines are not where fixtures() puts them")
+        self.assertEqual([f"future {futodd[i]}" for i in sorted(futodd) if kind.get(i) != "bad"], [], "the step future copies of the generated() lines of a field of the wrong type refused as other than bad")
+        newer = {json.dumps(line("future")), json.dumps(line("picked", newField=1))}
+        self.assertEqual({texts[i - 1]: kind[i] for i in extra & refused if texts[i - 1] in newer}, dict.fromkeys(newer, "unknown"))
+        self.assertEqual([texts[i - 1] for i in sorted(extra & refused) if texts[i - 1] not in newer | {json.dumps({"": 1, **GOOD[0]})} and kind[i] != "bad"], [],
+                         "the EXTRA fixture lines refused as other than bad")
         self.assertEqual(rc, 1)
 
     def test_tolerates_a_newer_engines_line_and_refuses_another_table(self):

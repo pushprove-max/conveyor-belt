@@ -51,7 +51,8 @@
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits
   on still holds it. A line `Depends on: <card id>`, with one card ID and nothing more, makes the issue wait until
   that card lands or is already done on main. When `retry` gives that card back, the issue waits for the next card of
-  the same work to land. When that card is split, the issue waits until the split issue closes. A card of an issue
+  the same work to land. A card with no GitHub issue counts as landed only while the main branch (`defaultBranch` in
+  the pack) holds its landed commit. If that branch changes to one without the commit, the issue waits again. When that card is split, the issue waits until the split issue closes. A card of an issue
   also stops holding it when that issue closes. `owner/repo#N` names an issue of another repository
   (`gh issue view --repo`). `repo #N` (a repository name, such as `conveyor-belt` or `3d-tools`, a space, then `#N`) names an issue of another repository of the same
   owner. A repository that gh cannot read counts as open, and Needs you names the issue. The line must start with

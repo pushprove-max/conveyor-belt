@@ -321,6 +321,40 @@ class PickList(unittest.TestCase):
         done = shut + [{"card": a2, "issue": 0, "step": "picked", "entry": a}, {"card": a2, "issue": 0, "step": "landed"}]
         self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, O)], [[], [s, "c20261101T000005-ex-0"]])
 
+    def test_ownlines_fence_kind(self):
+        # Bug it catches (self-heals list hdc0a3095dccb, its review E1): ownlines (upnext.py, the snapshot's twin of
+        # upnext.jq) and bodylines (BODYLINES, lib/grow.sh) read fences with a parser of their own, so a ~~~ line inside a
+        # ``` block ended it, and a fence after a list marker (`- ~~~`) opened none: the slice note in that block was
+        # read as the issue's own. Both now read the one fence reader (pylib/fences.py), the shell through ownbodied().
+        # A body that reader refuses (HTML) is read whole; a body with no slice note has no lines read; an empty or
+        # missing body has none. All go through one ownbodied() call: one shell start for the file's jq side.
+        note = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
+        bodies = ["a\n```\n~~~\n" + note + "\n```\nb", "a\n~~~~\n~~~\n```\n" + note + "\n~~~~\nb",
+                  "a\n````\n```\n" + note + "\n````\nb", "a\n```x\n" + note + "\n``` x\n```\nb",
+                  "a\n```js`x\n" + note, "a\n> " + note + "\nb", "a\n- ~~~\n  " + note + "\n  ~~~\nb",
+                  "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\nb", "", None]
+        want = [["a", "b"], ["a", "b"], ["a", "b"], ["a", "b"], ["a", "```js`x", note], ["a", "b"], ["a", "b"],
+                ["a", "<!-- x -->", note], [], [], []]
+        self.assertEqual([upnext.ownlines(b) for b in bodies], want)
+        prog = '. conveyor/lib/grow.sh && ownbodied "$1" | jq -c "$BODYLINES map(bodylines)"'
+        r = subprocess.run(["bash", "-c", prog, "_", json.dumps([{"number": i + 1, "body": b} for i, b in enumerate(bodies)])],
+                           cwd=os.path.dirname(CONVEYOR), capture_output=True, check=False)
+        self.assertEqual((r.returncode, json.loads(r.stdout or "null")), (0, want), r.stderr.decode()[:600])
+        # A reader that did not go through ownbodied() stops rather than read the note as the issue's own.
+        with self.assertRaises(AssertionError):
+            jq(quoted("lib/grow.sh", "BODYLINES") + " map(bodylines)", [{"number": 1, "body": bodies[0]}])
+    def test_card_wait_offmain(self):
+        # Bug it catches, as t_pwissueoffmain: a landed line whose commit main does not hold (off, offlanded()) read as
+        # done, so an issue that depends on that card went ahead while the Board's split cards showed it waiting. Another
+        # landed commit off main (h2) changes nothing; with off empty (main holds it) the wait ends.
+        a, a2, h = "c20261101T000000-ex-0", "c20261101T000003-ex-0", "a" * 40
+        xs = [{"number": 1, "title": "a", "body": f"Depends on: {a}", "labels": []}]
+        back = [{"card": a, "issue": 0, "step": "picked", "entry": a}]
+        done = [{"card": a2, "issue": 0, "step": "picked", "entry": a}, {"card": a2, "issue": 0, "step": "landed", "sha": h}]
+        self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": [h, "b" * 40]})], [[a]])
+        self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": ["b" * 40]})], [[]])
+        self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": []})], [[]])
+
     def test_issue_card_wait(self):
         # Bug it catches (#2621, review E1 and E2), as t_pwissuecard: a card of a GitHub issue has no entry, so one given
         # back (x, of #3) stayed a wait after the next card of #3 (y) landed; a split card (s, of #4) read as done by its

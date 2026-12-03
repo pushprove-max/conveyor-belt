@@ -19,7 +19,12 @@ mkdir -p "$T/main/conveyor/lib" "$T/sys" "$T/brew"
 cat > "$T/main/conveyor/conveyor.sh" <<EOF
 [ "\$1" != health ] || { printf '%s\n' '{"waiting":[{"issue":12,"card":"c1"},{"issue":0,"card":"$CARD"}],"before":[]}'; exit 0; }
 [ "\$1" != gh-write ] || while read -r _; do :; done
-printf '%s\n' "\$*" >> "$T/calls"
+# The owner's shut lands while the approval line's edit (gh-write, or cardyes for a card with no issue) is in flight:
+# the retry that follows gives back nothing when it is told the approved card (CONVEYOR_RETRYYES), as again() of
+# retry.sh refuses a card that no longer waits for the yes (its own guard, tested in conveyor/tests/needsyes.test.sh).
+case \$1 in gh-write|cardyes) [ ! -e "$T/shutnow" ] || : > "$T/shut" ;; esac
+[ "\$1" != retry ] || [ ! -e "$T/shut" ] || [ -z "\${CONVEYOR_RETRYYES:-}" ] || { echo "conveyor: card \$CONVEYOR_RETRYYES no longer waits for your yes" >&2; exit 1; }
+printf '%s\n' "\${CONVEYOR_RETRYYES:+yes=\$CONVEYOR_RETRYYES }\$*" >> "$T/calls"
 EOF
 printf '%s\n' 'echo Quinn' > "$T/main/conveyor/lib/pack.sh"
 printf 'p_path() { PATH=%s:$PATH; export PATH; }\n' "$T/brew" > "$T/main/conveyor/lib/portable.sh"
@@ -43,16 +48,22 @@ run() {
   local case=$1 want=$2 calls=$3 s rc got
   shift 3
   s=$(script "$@") || { echo "FAIL [$case]: control_script $* failed" >&2; fails=$((fails + 1)); return; }
-  rm -f "$T/calls"
+  rm -f "$T/calls" "$T/shut"
   env -i PATH="$T/sys" "$T/sys/bash" -c "$s" > "$T/out" 2>&1; rc=$?
   got=$(tr '\n' , 2>/dev/null < "$T/calls")
   [ "$rc" = "$want" ] && [ "$got" = "$calls" ] && return 0
   echo "FAIL [$case]: control $*: want exit $want and calls '$calls', got exit $rc and calls '$got'; said: $(cat "$T/out")" >&2
   fails=$((fails + 1))
 }
-run approve_waiting_issue 0 'gh-write issue edit 12 --body-file -,retry 12,' approve 12
+run approve_waiting_issue 0 'gh-write issue edit 12 --body-file -,yes=c1 retry 12,' approve 12
 run decline_waiting_issue 0 'retry 12,control hold 12,' decline 12
-run approve_waiting_card_by_id 0 "cardyes $CARD Visible change approved: Quinn, 2026-11-30 (Board user u),retry $CARD," approve "$CARD"
+run approve_waiting_card_by_id 0 "cardyes $CARD Visible change approved: Quinn, 2026-11-30 (Board user u),yes=$CARD retry $CARD," approve "$CARD"
 run approve_issue_not_waiting 2 '' approve 13
+# Bug each catches (review F2): the approve script ran a plain retry after the approval line's edit, so a card the
+# owner shut while that edit was in flight was given back. Now the retry names the approved card and gives back nothing.
+: > "$T/shutnow"
+run approve_issue_shut_in_edit 1 'gh-write issue edit 12 --body-file -,' approve 12
+run approve_card_shut_in_edit 1 "cardyes $CARD Visible change approved: Quinn, 2026-11-30 (Board user u)," approve "$CARD"
+rm -f "$T/shutnow"
 [ "$fails" = 0 ] || exit 1
-echo 'dashboard-server-yespath: 4 passed'
+echo 'dashboard-server-yespath: 6 passed'

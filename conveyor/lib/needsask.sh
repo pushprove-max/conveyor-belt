@@ -273,7 +273,8 @@ yescards() {
         { mkdir -p "$ST/auto" && printf '%s\t%s\n' "$id" "$asked" >> "$ST/auto/yes-written"; } \
           || { echo "conveyor: the approval of $id could not be marked in $ST/auto/yes-written; the retry waits for the next pass" >&2; continue; }
       fi
-      CONVEYOR_RETRYBY=$by bash "$HERE/conveyor.sh" retry "$n" < /dev/null >&2 \
+      # CONVEYOR_RETRYYES: the retry gives back nothing once the card no longer waits for the yes (retry.sh again()).
+      CONVEYOR_RETRYBY=$by CONVEYOR_RETRYYES=$c bash "$HERE/conveyor.sh" retry "$n" < /dev/null >&2 \
         || echo "conveyor: card $c holds its approval line, and its retry was refused; it is tried again in the next pass" >&2
     elif [ -n "$ans" ] && [ "$ans" != "$NEEDSASK_HELD" ]; then
       CONVEYOR_MAIN=$MAIN bash "$dec" reopen "$id" >/dev/null 2>&1 \
@@ -289,12 +290,12 @@ yescards() {
 # lock, as cardyes (lib/testcardact.sh) checks the same for a card with no issue. Bug: a `shut` after needsask() read
 # the records and before the line was written was undone: the line went on the issue and the retry queued it again.
 yesgate() {
-  local l
   { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD" || { echo "conveyor: the card records lock could not be taken" >&2; return 1; }
-  l=$(stdb ask card "$YESCARD") || { echo "conveyor: the records of card $YESCARD could not be read; no approval line was written" >&2; return 1; }
-  jq -se --arg y "$YES" --arg ly "$LINTYES" 'map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last
-    | .step == "blocked" and (.reason | strings | startswith($y) or startswith($ly))' <<<"$l" >/dev/null \
-    || { echo "conveyor: card $YESCARD no longer waits for your yes (shut, given back or landed since this pass read it); no approval line was written" >&2; return 1; }
+  yeswaits "$YESCARD"; case $? in
+    0) ;;
+    1) echo "conveyor: card $YESCARD no longer waits for your yes (shut, given back or landed since this pass read it); no approval line was written" >&2; return 1 ;;
+    *) echo "conveyor: the records of card $YESCARD could not be read; no approval line was written" >&2; return 1 ;;
+  esac
 }
 # rlreopen <id> <card> <issue>, under the records' lock: decision <id>, closed RLCLOSED, is reopened when <card>'s last
 # closing line is still a blocked one. The retry by review-land closes the decision and moves the card's lines under

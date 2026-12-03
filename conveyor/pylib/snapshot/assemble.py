@@ -174,6 +174,8 @@ def pickall(f, c, iss, k):
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": f.text("labels.built"),
              "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
         cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + healthrun.rec(k.cards)
+        o["off"] = parts.offlanded(f, [x["sha"] for x in cs if isinstance(x, dict) and x.get("issue") == 0
+                                       and x.get("step") == "landed" and isinstance(x.get("sha"), str)])
         return upnext(iss, cs, healthrun.rec(k.retried), o)
     except (PackError, JqError, TypeError, AttributeError, OSError):
         return None

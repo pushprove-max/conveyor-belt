@@ -93,6 +93,36 @@ t_needsyesshut() {
   grep -q "card $CYCARD no longer waits for your yes" "$T/$CASE/run.out" || fail "the pass did not say why #7 got no approval line: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (self-heals list he1acca3b49e1): the owner's `shut` that reached the records lock while the approval
+# line's gh issue edit ran took it once gh ended and the gate let it go, and closed the card; then the approval's retry,
+# which counts a card the owner shut as blocked, gave #7 back. The edit here starts that shut, which waits on the lock
+# the gate (yesgate()) holds until gh ends. The approval's retry (`conveyor.sh retry`, which yescards() starts once
+# gh_write() returns) waits at its start, through BASH_ENV, until the shut has ended and said so on a FIFO: so the shut
+# always takes the lock between the line and the retry, the order the bug needs. The line is on #7, and the retry,
+# under the lock, finds the card no longer waits for the yes and gives nothing back.
+t_needsyesshutedit() {
+  local d=$T/$CASE n
+  n=$(loadlimit 60); nyissue; mkfifo "$d/shut.fifo" || fail "the FIFO of the shut could not be made"
+  # The owner's shut of the card; then its status, and its end on the FIFO, which the retry reads.
+  printf '%s\n' "CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$d/cards' bash '$SRC/conveyor.sh' shut '$CYCARD' > '$d/shut.out' 2>&1" \
+    "echo \$? > '$d/shut.rc'; timeout $n sh -c 'echo done > \"\$1\"' _ '$d/shut.fifo'" > "$d/shut.sh"
+  # The approval's retry waits for the shut's end before it does anything (BASH_ENV runs before conveyor.sh's code).
+  # The runner's own BASH_ENV (the shell builtins, lib.sh) runs first, and stays for the retry's children.
+  printf '%s\n' "${BASH_ENV:+. '$BASH_ENV'}" "[ \"\${0##*/}\" != conveyor.sh ] || [ \"\${1:-}\" != retry ] \\" \
+    "  || { export BASH_ENV='${BASH_ENV:-}'; read -r -t $n _ <> '$d/shut.fifo' && : > '$d/retry.waited'; }" > "$d/retrywait.sh"
+  # stub: #7's body edit kept, as nyissue's, and on the first one the owner's shut of its card started while gh runs
+  printf '%s\n' '[ "$4" != --body-file ] || { cat -- "$5" > "$STUB/edited.$n"' \
+    "  [ -e '$d/shut.out' ] || bash '$d/shut.sh' &" '  exit 0; }' > "$STUB/edit-cmd"
+  BASH_ENV=$d/retrywait.sh nask
+  [ -e "$d/retry.waited" ] && [ "$(cat "$d/shut.rc" 2>&1)" = 0 ] \
+    || fail "the owner's shut of $CYCARD started during the approval's edit of #7 did not end before the retry, or failed ($(cat "$d/shut.rc" 2>&1)): $(cat "$d/shut.out" 2>&1)"
+  [ -s "$STUB/edited.7" ] && ! naretried "$CYCARD" \
+    && [ "$(jq -rs --arg c "$CYCARD" 'map(select(.card == $c and (.step | IN("landed", "closed", "blocked", "pushed")))) | last | .step' "$ST/cards.jsonl")" = closed ] \
+    || fail "the approval of #7 gave back $CYCARD, shut while its approval line was written: $(cat "$STUB/edited.7" 2>&1) $(cat "$ST/retried.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
+  grep -q "card $CYCARD no longer waits for your yes (shut, given back or landed since its approval was written)" "$T/$CASE/run.out" \
+    || fail "the approval's retry did not say why it gave back nothing: $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs it catches: (1) the answer's retry refused (here: the card's process still ending, retry()'s #585 refusal) and
 # each later pass wrote the approval line again; (2) a "condition:" in the stop's text went into the line as is, and
 # conditional() (lib/prompts.sh) read it as a condition the owner never gave. The card's last worktree line names a

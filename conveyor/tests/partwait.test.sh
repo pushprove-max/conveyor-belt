@@ -522,6 +522,42 @@ t_pwissuebranch() {
   fx_in "$q"; [ "$(cat "$T/$CASE/run.out")" = '[[9,[]]]' ] || fail "after A's card $n, landed by land-branch, landed, #9 still waits on A: $(cat "$T/$CASE/run.out")"
 }
 
+# As t_pwissuebranch, push off, with A's card N landed by land-branch as commit s on main; then the pack's
+# defaultBranch is set to the branch old, made before s. Bug it catches: the pick counted N's landed line done though
+# main (old) does not hold s, as umbrellas() and the Board's split cards (offmain()) do not, so #9 went ahead of A.
+# Set back to main, which holds s, #9 waits on nothing.
+t_pwissueoffmain() {
+  local out n s q
+  setup "$(jq -cs --arg a "$PWA" '.[0].body = "Do c.\n\nDepends on: \($a)"' <(issue 9 2026-01-01))"; mkdir -p "$ST/testactions"
+  jq -c '.rules.push = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control record"
+  jq -cn --arg a "$PWA" '{cards: [{title: "Part one", body: "Do a.", time: "2026-11-01T00:00:00Z", id: $a, card: null, label: "Split part of #7", parent: 7}]}' > "$ST/testactions/cards.json"
+  q='upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .waits])"'
+  pwpick; [ "$(cat "$T/$CASE/run.out")" = "pick: $PWA 0 false" ] || fail "part A was not picked first: $(cat "$T/$CASE/run.out")"
+  pwline "$PWA" blocked '{"result": "blocked", "reason": "tests failed"}'
+  out=$(loop retry "$PWA" --fresh 2>&1) || fail "retry $PWA --fresh failed: $out"
+  fx_in "c=\$(pickbranch $PWA 0 'Part one' \"\$(git -C \"\$CONVEYOR_MAIN\" rev-parse HEAD)\" $PWA) && echo \"\$c\""; n=$(cat "$T/$CASE/run.out")
+  git -C "$R" branch old && git -C "$R" commit -q --allow-empty -m 'Part one' && s=$(git -C "$R" rev-parse HEAD) || fail "main's commit of A"
+  pwline "$n" landed "$(jq -cn --arg s "$s" '{sha: $s, product: false}')" # a whole landed line: the snapshot's check sets aside any other
+  tune '.defaultBranch = "old"'
+  fx_in "$q"; [ "$(cat "$T/$CASE/run.out")" = "[[9,[\"$PWA\"]]]" ] \
+    || fail "with defaultBranch old (lacking $s, A's card $n's landing), #9 does not wait on A: $(cat "$T/$CASE/run.out")"
+  # The Board's queue (pylib.snapshot's pick list, pickall()) reads the same: #9 waits on A.
+  out=$(loop snapshot --fresh | jq -c '.queue.waiting | map([.issue, .waitsFor])')
+  [ "$out" = "[[9,[\"$PWA\"]]]" ] || fail "with defaultBranch old, the snapshot's queue does not show #9 waiting on A: $out"
+  # The commands that read the same queue on their own. Bug it catches: `pick --dry` and `control now` did not load
+  # offmain() (lib/lane.sh), so they counted N's landing done: the dry pick took #9 and now let #9 in.
+  out=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1)
+  [ -z "$out" ] || fail "pick --dry --issues issues.json (#9 waiting on A) with defaultBranch old (lacking $s) gave: $out"
+  out=$(loop control now 9 2>&1) && fail "control now 9 with defaultBranch old (lacking $s) let #9 in, waiting on A: $out"
+  [[ $out == *"$PWA"* ]] || fail "control now 9 with defaultBranch old (lacking $s) did not name A ($PWA) as what #9 waits on: $out"
+  tune '.defaultBranch = "main"'
+  fx_in "$q"; [ "$(cat "$T/$CASE/run.out")" = '[[9,[]]]' ] || fail "with defaultBranch main (holding $s), #9 still waits on A: $(cat "$T/$CASE/run.out")"
+  # The Board's queue too. Bug it catches: the lines the snapshot's order reads (HEALTHLINE, lib/views.sh, and the view
+  # health of pylib/views.py) left out a picked line's entry, so the Board showed #9 waiting on A after N landed.
+  out=$(loop snapshot --fresh | jq -c '[.queue.waiting, (.queue.order | map(.issue))]')
+  [ "$out" = '[[],[9]]' ] || fail "with defaultBranch main (holding $s), the snapshot's queue does not show #9 ready: $out"
+}
+
 # Bug it catches (#2621, review E1 and E2): an issue whose `Depends on:` line names the card of a GitHub issue. Such a
 # card has no entry, so when `retry` gave it back (X, of #3) the next card of #3 was not tied to it, and the wait never
 # ended once that card (Y) landed; a card split under the rule Split large issues (S, of #4) has a closed line that is

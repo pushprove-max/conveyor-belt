@@ -75,6 +75,19 @@ class Track(unittest.TestCase):
             want = jq(prog, CARDS, "--argjson", "of", "2", "--argjson", "perr", json.dumps(perr))
             self.assertEqual(enc([track.track(c, 2, perr) for c in CARDS]), want, f"perr={perr!r}")
 
+    def test_issue_kept_open(self):
+        # Bug it catches (issue 2706): the issue line of a card that landed with Done-when items not met (open, its
+        # issue left open with a comment) was labelled "issue closed" on the card's timeline, by jq and by the port.
+        log = [ln("landed", "02:05:00", took=60, open=["D2: item 2"]), ln("pushed", "02:06:00", took=20),
+               ln("issue", "02:07:00", took=1, result="ok", open=["D2: item 2"])]
+        cards = [{"card": "cK", "issue": 7, "step": "landed", "result": "landed", "title": "t", "x": {"log": log}},
+                 {"card": "cL", "issue": 8, "step": "landed", "result": "landed", "title": "t", "x": {"log": log[:2] + [ln("issue", "02:07:00", took=1, result="ok", open=[])]}}]
+        want = [["issue kept open"], ["issue closed"]]
+        names = [[r["name"] for r in track.track(c, 2, None)["records"] if r["name"].startswith("issue")] for c in cards]
+        self.assertEqual(names, want, "the port's labels of an issue line with open items, and of one with none")
+        got = json.loads(jq(source("jq/track.jq") + ' map(track(2; null) | [.records[] | .name | select(startswith("issue"))])', cards))
+        self.assertEqual(got, want, "jq's labels of an issue line with open items, and of one with none")
+
     def test_reviews_is_jq_reviews(self):
         # The review rounds of a card's log, as the cost rows and the landed rows read them.
         want = jq(source("jq/track.jq") + " map(reviews)", CARDS)

@@ -511,6 +511,8 @@ class CardRecord(Shape):
     pingedAt: Date = ABSENT
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
+    # The unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh).
+    open: AStrs = ABSENT
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT
@@ -569,6 +571,7 @@ class CardRecord(Shape):
     partial: AStrs = ABSENT
     kind: Annotated[Literal["check", "transport"], ALT] = ABSENT
     check: AStr = ABSENT
+    excerpt: AStr = ABSENT
     why: Annotated[dict[str, Strs], ALT] = ABSENT
     wholeSuite: Annotated[Literal[True], ALT] = ABSENT
     ranCases: Annotated[dict[str, Strs], ALT] = ABSENT
@@ -683,6 +686,7 @@ def card_rules(r):
         g("waitsOn") is None or step == "blocked",
         g("before") is None or step == "test" or (step == "start" and of == "test"),
         g("flaky") is None or step == "pushed",
+        g("excerpt") is None or step == "push",
         "trust" not in r or step == "review",
         "scope" not in r or step == "review",
         "pingedAt" not in r or step == "warm",

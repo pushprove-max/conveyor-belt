@@ -92,3 +92,19 @@ t_splitresumekeptreadat() {
     && jq -en --arg r "$(cat "$T/$CASE/run.out")" --argjson s "$(cat "$STUB/liststart")" '$r | fromdate <= $s' > /dev/null \
     || fail "openissues number, its gh list started at $(cat "$STUB/liststart" 2>/dev/null) and ended a second later, stamped readAt after that start (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (self-heals list hdc0a3095dccb, its review E1): the pick read fences with a parser of its own
+# (ownlines, jq/upnext.jq), so a ~~~ line inside a ``` block ended it, and a fence after a list marker (`- ~~~`) opened
+# none: the slice note the owner quoted in either block was read as #5's own, and the pick held #5 as a slice of #2
+# whose records do not keep it (that card's split line keeps #9 alone). The pick now reads the one fence reader
+# (pylib/fences.py, through ownbodied(), lib/grow.sh).
+t_splitwaitfence() {
+  local c=c20261101T000000-x-2 b n
+  n="Follow-up of #2: slice 1 of 2. Conveyor card $c split #2."
+  b=$'Notes on an old split:\n```\n~~~\n'"$n"$'\n```\n- ~~~\n  '"$n"$'\n  ~~~\nDo it.'
+  setup "[$(issue 5 2026-01-01 | jq -c --arg b "$b" '.body = $b')]"
+  mkdir -p "$ST" && jq -cn --arg c "$c" '{card: $c, issue: 2, step: "split", time: "2026-11-01T00:00:00Z", split: {filed: [9]}}' >> "$ST/cards.jsonl"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule])"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[5,null]]' ] \
+    || fail "upnext of #5, whose body quotes a slice note in a \`\`\` block after a ~~~ line and in a list item's ~~~ block ($b), held it or failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

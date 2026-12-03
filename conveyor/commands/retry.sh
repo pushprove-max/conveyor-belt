@@ -206,6 +206,17 @@ again() { # <issue | card id> [fresh]
       gone) echo "conveyor: card ${c#*$'\t'} of issue #$1 is not blocked now (it was given back, or is not a card of the issue), so review-retry gives back no other card; nothing changed" >&2; return 1 ;;
     esac
   fi
+  # The retry of an approval (yescards(), lib/needsask.sh; CONVEYOR_RETRYYES, the card approved) goes on only while that
+  # card still waits for the yes (yeswaits(), lib/views.sh), read here under the lock. Bug: the approval line's write
+  # lets the lock go when gh ends, a `shut` waiting for it then closed the card, and this retry, which counts a card
+  # the owner shut as blocked, gave it back: an approval undid the owner's shut.
+  if [ -n "${CONVEYOR_RETRYYES:-}" ]; then
+    yeswaits "$CONVEYOR_RETRYYES"; case $? in
+      0) ;;
+      1) echo "conveyor: card $CONVEYOR_RETRYYES no longer waits for your yes (shut, given back or landed since its approval was written); nothing changed" >&2; return 1 ;;
+      *) echo "conveyor: the records of card $CONVEYOR_RETRYYES could not be read; nothing changed" >&2; return 1 ;;
+    esac
+  fi
   # landable() closes the card's decision before retry() moves the card's lines, so no answer of the owner is written
   # between the two (the Board's answer is refused as already answered). A retry that then fails reopens the decision,
   # so the card that stays blocked is asked again; one stopped first (a restart) leaves that to needsask() (rlreopen()).
@@ -290,4 +301,8 @@ RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
 # when it is not asked or cannot be read.
 OWNERSAID=unread
 [ -n "$NODECISION" ] || [[ ! $2 =~ ^[0-9]+$ ]] || [ -z "$(ownerblock "$2" 2>/dev/null)" ] || OWNERSAID=$(ownersaid "$2" 2>/dev/null) || OWNERSAID=unread
+# The two forms of a block for the owner's yes (yesforms(), the pack's owner.name), which again() reads for an
+# approval's retry (CONVEYOR_RETRYYES).
+[ -z "${CONVEYOR_RETRYYES:-}" ] || { packget owner.name RYOWNER && yesforms "$RYOWNER"; } \
+  || { echo "conveyor: the pack's owner.name could not be read; nothing changed" >&2; exit 1; }
 locked again "$2" ${FRESH:+fresh}

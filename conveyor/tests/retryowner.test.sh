@@ -54,11 +54,19 @@ t_roviewedit() {
 
 # Bug it catches: retry counts a viewer's word that is no answer to the block: a viewer comment and body edit from
 # before the block (stale), or the viewer's own "**Blocked: " notice after it, as the engine posts it with the viewer's
-# account; another member's later comment is no answer either. Each one alone would free #31.
+# account; another member's later comment is no answer either. Each one alone would free #31. The notice is the one
+# blockcomment() (lib/push.sh) posts for this block, made by it here: its headline, the reason, its Next line and its
+# card footer; a retry that read the notice another way (its bold markers taken off first, or a notice with a footer)
+# would count it as an answer.
 t_roviewstale() {
   local out rc
-  roblocked "[$(rocom m 00:00:30), $(rocom m 00:02:00 '**Blocked: build: the session asks the owner'), $(rocom x 00:03:00 'Use b.txt.')]" \
+  roblocked "[$(rocom m 00:00:30), $(rocom m 00:02:00 'the notice'), $(rocom x 00:03:00 'Use b.txt.')]" \
     '[{"by": "o", "at": "2026-01-01T00:00:00Z", "text": "body of 31"}, {"by": "m", "at": "2026-11-01T00:00:40Z", "text": "body of 31: use a.txt"}]'
+  fx_in 'reason=$(jq -r "select(.card == \"c1-31\") | .reason" "$ST/cards.jsonl"); shown=; patch=; pfiles=0; pnote=; blockcomment c1-31 31 "$T/$CASE/wt" "$reason"'
+  [ "$RC" = 0 ] && grep -q '^\*\*Blocked: ' "$T/$CASE/run.out" && grep -qF '**Next:**' "$T/$CASE/run.out" \
+    || fail "blockcomment c1-31 31 for #31's block gave no notice with its **Blocked: headline and **Next:** line (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -c --rawfile n "$T/$CASE/run.out" 'map(.comments[1].body = $n)' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" \
+    || fail "the notice could not be put in #31's comments"
   out=$(loop retry 31 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"waits for the owner's decision"* ]] && [ "$(jq -c '.held' "$ST/control.json")" = '[31]' ] \
     || fail "retry 31 with only a stale viewer comment (00:00:30) and edit (00:00:40), the viewer's **Blocked: notice (00:02:00) and x's comment (00:03:00) after the block at 00:01:00 did not refuse with exit 2, or freed #31: exit $rc: $out"

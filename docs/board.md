@@ -601,9 +601,12 @@ is.
   refreshes after the host filed or dismissed that note, or, for a host that does not say so, when the host no longer
   gives the note. You do not click **Dismiss** for it. Such a Board also copies the host's repeated-block notes, one
   note for each repeated cause, so you can file or dismiss them here. A note you dismiss here does not come back from
-  the host. For a project that this machine has no checkout of, the Board keeps these copies in `foremen/<project>/`
-  in its own folder. When no note is left and no link to a filed issue shows, the
-  pane goes away.
+  the host. When the host file names an `ssh` target, File on GitHub and Dismiss also remove the note from
+  `plugin-bugs.md` of each project in the note's group on the build machine, with `conveyor.sh foreman note-drop`, so
+  its repeated-block limit no longer counts it. If that fails, the note stays removed on this Board, and a line under
+  the notes says why until the page loads again. For a filed note, that line also has the link to the issue. For a
+  project that this machine has no checkout of, the Board keeps these copies in `foremen/<project>/` in its own folder.
+  When no note is left and no line shows under the notes (a link to a filed issue, or a warning), the pane goes away.
 - To file a note, click **File on GitHub** in its row. A preview opens below the note. The title is the first clause
   of the note. A note made only of an unchecked cause takes its title from the first clause of the cause. The body holds
   the note, the plugin version, the engine commit and the system, then a "## Done when" section with one bullet. Keep

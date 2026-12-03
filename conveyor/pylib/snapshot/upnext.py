@@ -5,6 +5,7 @@ reach and cyclesof, lib/prompts.sh) and who opened an issue (OPENEDBY, lib/paths
 import re
 import time
 
+from ..fences import Unparsed, unfenced
 from .benefitwait import benefitwait
 from .cards import badrule, carddeps, landed, needs, tadone, ups
 from .jqv import capture, isnum, jcmp, sort_by, unique
@@ -72,19 +73,25 @@ def level(ls, prio):
 
 
 def ownlines(body):
-    f, out = False, []
-    for y in (body or "").split("\n"):
-        if re.match(r"^\s*(```|~~~)", y):
-            f = not f
-        elif not (f or re.match(r"^\s*>", y)):
-            out.append(y)
-    return out
+    """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it, which upnext.jq reads: a body with a
+    slice note has its fenced code blocks taken out by the one fence reader (pylib/fences.py; read whole when it refuses
+    the body), and its quoted lines; a body with none has no lines read. Bug: a reader of its own took a fence it did
+    not know (a ~~~ line in a ``` block, a fence after a list marker) as text, and a slice note in it as the issue's."""
+    if not isinstance(body, str) or "Follow-up of #" not in body:
+        return []
+    t = body.replace("\r\n", "\n").removesuffix("\r")
+    try:
+        t = unfenced(t + "\n")
+    except Unparsed:
+        pass
+    t = t.rstrip("\n")
+    return [y for y in (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t and not re.match(r"^\s*>", y)]
 
 
 class Ctx:
     """What upnext.jq works out once of the card lines."""
 
-    def __init__(self, cards, retried, issues, shuts):
+    def __init__(self, cards, retried, issues, shuts, off=None):
         both = cards + retried
         self.takenk = {str(x.get("issue")) for x in cards}
         self.open = [x.get("number") for x in issues]
@@ -97,7 +104,10 @@ class Ctx:
         self.entryof = {x["card"]: x["entry"] for x in both
                         if x.get("step") == "picked" and isinstance(x.get("card"), str) and isinstance(x.get("entry"), str)}
         self.issueof = {x["card"]: x["issue"] for x in both if isinstance(x.get("card"), str) and isnum(x.get("issue")) and x["issue"] > 0}
-        donec = [x["card"] for x in cards if tadone(x, shuts) and isinstance(x.get("card"), str) and x["card"] not in splitc]
+        # A landed line whose commit main does not hold (off: offlanded(), parts.py, as upread()'s off) is not done.
+        off = set(off or [])
+        donec = [x["card"] for x in cards if tadone(x, shuts) and not (x.get("step") == "landed" and x.get("sha") in off)
+                 and isinstance(x.get("card"), str) and x["card"] not in splitc]
         self.carddone = {y for c in donec for y in (c, self.entryof.get(c)) if y is not None}
         self.issuedone = {}
         for c in donec:
@@ -195,8 +205,8 @@ def rule(x, k, o):
 def upnext(issues, cards, retried, o):
     """The pick list of the open issues. cards: the card lines (landed list, ended list and records, as health reads
     them), retried the retried ones; o: {mode, all, ctl, sh, ow, fu, prio, area, np, guarded, nobenefit, built, now,
-    shuts}."""
-    k = Ctx(cards, retried, issues, o["shuts"])
+    shuts, off (optional: the landed commits main does not hold)}."""
+    k = Ctx(cards, retried, issues, o["shuts"], o.get("off"))
     ctl = o["ctl"] if isinstance(o["ctl"], dict) else {}
     o = {**o, "ctl": ctl, "again": unique([x.get("issue") for x in retried]),
          "cyc": [y for c in cyclesof(k.g) for y in c] if o["all"] != "" else [],

@@ -470,7 +470,7 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
       [ "$s" -ge "$lim" ] || break; lim=$((lim * 10))
     done
   fi
-  l=$(jq -c --arg re "$re" --arg c "$1" "$BODYLINES"'[.[] | . as $e | [.body | bodylines[] | capture($re)?] | .[0] // empty | select(.c == $c)
+  l=$(ownbodied "$l") && l=$(jq -c --arg re "$re" --arg c "$1" "$BODYLINES"'[.[] | . as $e | [bodylines[] | capture($re)?] | .[0] // empty | select(.c == $c)
       | {i: (.i | tonumber), v: $e.number, closed: ($e.state == "CLOSED")}]' <<<"$l") \
     || { echo "the slices that card $1 filed for #$2 could not be read"; return 1; }
   # Why each closed one was closed: GitHub's list does not give it.
@@ -651,7 +651,7 @@ growopen() { # <issue>
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" '[.[] | objects | select(.issue == $n)] | {filed: ([.[] | select(.step == "grown" and (.grown.filed | type) == "array")
       | [.grown.filed, .grown.slices // []] | transpose[] | select(.[0] != null) | {key: (.[0] | tostring), value: (.[1].files // [])}] | from_entries), plan: ([.[] | select(.step == "start" and (.replaces | type) == "array"
       and (.slices | type) == "array" and all(.slices[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string"))) | {key: .card, value: .slices}] | from_entries), started: ([.[] | select(.step == "start" and (.replaces | type) == "array") | .card] | unique)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
-  l=$(openissues number,body,authorAssociation) && l=$(jq -c --argjson n "$1" --argjson r "$r" --argjson ow "${PACKOWNERS:-[]}" "$BODYLINES$OPENEDBY$GROWSLICE"'[.[] | (.body | bodylines) as $b | ($b | slicefiles) as $i
+  l=$(openissues number,body,authorAssociation) && l=$(ownbodied "$l") && l=$(jq -c --argjson n "$1" --argjson r "$r" --argjson ow "${PACKOWNERS:-[]}" "$BODYLINES$OPENEDBY$GROWSLICE"'[.[] | bodylines as $b | ($b | slicefiles) as $i
       | ($b | sliceby($n)) as $by | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")) or ($by != null and ($by | IN($r.started[]))))))
       | (first($b[] | capture("^\\s*Follow-up of #\($n): slice (?<i>[1-9][0-9]*) of (?<k>[1-9][0-9]*)([^0-9]|$)")? | [.i, .k] | map(tonumber)) // null) as $at | (.number | tostring) as $k
       | {n: .number, by: $by, own: (openedby($ow).role == "you"), at: $at, files: ($i // [] | if . != [] then . elif $r.filed[$k] then $r.filed[$k]

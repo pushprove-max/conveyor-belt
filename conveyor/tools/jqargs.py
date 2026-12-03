@@ -8,7 +8,8 @@ from shared defs grows with each feature until exec refuses it (#2609: the snaps
 
 A program's size is the bytes of its text (quotes removed) and, for what it puts in: a variable, the largest value an
 assignment of that name gives it (each append adds its value to that); an UPPERCASE name is the engine's, assigned in
-any of the files, any other name is its function's own. A command substitution that names a file under jq/
+any of the files, any other name is its function's own. A name or $N with a default (${x:-word}, ${4:-$X}) puts in the
+larger of the two: a call that leaves out its argument gives jq the default. A command substitution that names a file under jq/
 (`$(<"$CODE/jq/x.jq")`) adds the size of that file, as a name set by `jqran <name> x.jq` (lib/paths.sh) does; any
 other command substitution, a positional parameter outside a helper (below) or a name nothing assigns (data from the
 caller or a command) adds 0. The program is the first argument that is not an option or an option's value; after an
@@ -41,6 +42,7 @@ ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=")
 JQFILE = re.compile(r"jq/([A-Za-z0-9_.-]+\.jq)\b")
 VALUED = {"--arg": 3, "--argjson": 3, "--slurpfile": 3, "--rawfile": 3, "-L": 2, "--indent": 2}
 POS = re.compile(r"[1-9][0-9]*")
+DEFAULT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*|[1-9][0-9]*):?[-=]")  # ${x:-word}'s head, Reader.brace()
 SPLICE = [("arr", "")]  # "$@": a function's own arguments
 DEPTH = 8  # helpers of helpers followed, at most (a function that calls itself would go on)
 
@@ -54,7 +56,8 @@ class Unread(Exception):
 
 class Word:
     """A shell word: its parts, ("lit", text), ("var", name), ("arr", name), ("sub", text) or ("any", words) (a
-    name that holds its function's arguments, Inline: the largest of those words), and its first line. read() sets where, (file, scope), and at, (file,
+    name that holds its function's arguments, Inline, or a name or $N with its default, Reader.brace(): the largest of
+    those words), and its first line. read() sets where, (file, scope), and at, (file,
     line): the place a program in it is reported."""
 
     def __init__(self, line):
@@ -353,11 +356,21 @@ class Reader:
         return ("lit", "$")
 
     def brace(self):
-        """${...}: the part it gives, expansion()."""
+        """${...}: the part it gives, expansion(); with a default (${x:-w}, ${4-w}, ${x:=w}) the larger of the two."""
         at = self.i
+        m = DEFAULT.match(self.t, at + 2)
+        if m:
+            self.i = m.end()
+            d, v = Word(self.line()), Word(self.line())
+            while (c := self.ch()) != "}":
+                if c is None:
+                    self.fail("a ${ is not closed", at)
+                self.part(c, d)
+            self.i += 1
+            v.segs.append(expansion(m.group(1)))
+            return ("any", (v, d))
         self.i += 2
-        while True:
-            c = self.ch()
+        while (c := self.ch()) != "}":  # a bare { nests nothing in bash; a ${ inside is read whole below
             if c is None:
                 self.fail("a ${ is not closed", at)
             if c == "'":
@@ -370,8 +383,7 @@ class Reader:
                 self.dollar(Word(0))
             else:
                 self.i += 1
-                if c == "}":  # a bare { nests nothing in bash; a ${ inside is read whole above
-                    break
+        self.i += 1
         return expansion(self.t[at + 2:self.i - 1])
 
     def backtick(self, w):
@@ -550,13 +562,22 @@ def read(p, assigns, cmds):
                 break
             if a is not None:
                 where = (p, r.scope(w.line))
+                place(a[2], where, (p, w.line))
                 assigns.setdefault(key(a[0], where), []).append((a[1], a[2], where))
         jqran_assign(p, r, words, assigns)
         for w in words:
             w.where = (p, r.scope(w.line))
             w.at = (p, w.line)
+            place(w.segs, w.where, w.at)
         s = r.scope(words[0].line) if words else 0
         cmds.append((words, r.names[s - 1] if s else None))
+
+
+def place(segs, where, at):
+    """Sets where and at on each word of an "any" in the parts segs (a default, Reader.brace()), as read() does."""
+    for x in (x for k, v in segs if k == "any" for x in v):
+        x.where, x.at = where, at
+        place(x.segs, where, at)
 
 
 def held(segs, where, at):
@@ -591,6 +612,8 @@ class Inline:
             if any(own(x) for _, x in vals):
                 segs.append(("any", tuple(x for add, x in vals if not add)))
                 segs += [("any", (x,)) for add, x in vals if add]
+            elif k == "any":  # a name or $N with its default (Reader.brace()): each of the two put in the same way
+                segs.append((k, tuple(self.word(x) for x in v)))
             else:
                 segs.append((k, v))
         return w if segs == w.segs else held(segs, w.where, w.at)

@@ -265,6 +265,14 @@ instead, with its text up to the next empty line or heading. Conveyor then cuts 
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
 
+A card can land when its last check counts an item as not met: a `D<n> not met:` line, no line, or a met line with
+no evidence. Such a card does not close its issue. Its commit says `Refs #N` in place of `Closes #N`, and so does its
+part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the
+push sends it, Conveyor adds a comment to the issue that names each unmet item, and the issue stays open. On the
+card's timeline, its last line is `issue kept open`. A retry that lands a kept patch with no build uses the check of
+the card that the patch came from. If a commit trailer of such a card would close an issue on GitHub (`Fixes: #N`,
+for example), the card does not land, and its reason names that line.
+
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
 <why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
@@ -1223,7 +1231,9 @@ A push that fails is one of two kinds:
   the loop starts the card (you pushed it yourself), the loop does not start the card. Needs you and the Foreman's
   wake show the block only when you must act: when it has no fix card, when no loop is running, when the loop is
   paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
-  hook's last lines. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
+  hook's last lines. The Foreman's wake and `conveyor.sh foreman status` show the last lines of each test file that the
+  hook's output names as failed, up to 2000 characters, on one line. When that output names no failed file under its
+  own `== <file>` line, they show the last lines of the whole output. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
 - `transport`: git, the network or the remote failed. The loop tries again every `tunables.pushRetry` seconds. Needs
   you shows it once a retry fails too.
 

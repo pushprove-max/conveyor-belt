@@ -560,8 +560,8 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
     """The approve or decline script of a waiting card with no issue (issue 0), named by its card id.
 
     It has no issue to edit: its line goes on the body that stands in for its issue (conveyor.sh cardyes), which its
-    next card reads. Approved, it is retried by its card id and resumes from its kept patch; declined, it is shut by
-    its card id, so nothing of it lands."""
+    next card reads. Approved, it is retried by its card id (CONVEYOR_RETRYYES: not once it is shut) and resumes from
+    its kept patch; declined, it is shut by its card id, so nothing of it lands."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
     n = q(card)
     gate = (f'{conv} health | jq -e --arg c {n} \'any(.waiting[]; .card == $c)\' >/dev/null'
@@ -570,7 +570,7 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
         why = f' && {owner} && {conv} cardyes {n} "Visible change declined: $o, "{q(f"{today} (Board user {user}): {said}")} >/dev/null' if said else ''
         return f'cd {q(main)} || exit 1; {gate}{why} && {conv} shut {n}'
     rest = f', {today} (Board user {user})' + (f'; condition: {said}' if said else '')
-    return f'cd {q(main)} || exit 1; {gate} && {owner} && {conv} cardyes {n} "Visible change approved: $o"{q(rest)} >/dev/null && {conv} retry {n}'
+    return f'cd {q(main)} || exit 1; {gate} && {owner} && {conv} cardyes {n} "Visible change approved: $o"{q(rest)} >/dev/null && CONVEYOR_RETRYYES={n} {conv} retry {n}'
 
 
 def control_script(action, args, main, today, record=None, user=None):
@@ -597,7 +597,7 @@ def control_script(action, args, main, today, record=None, user=None):
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
-    if action in ('retry', 'decide'):  # decide: an option of a card's decision on Needs you, its card's session goes on with it; --asked makes it refuse a question the card no longer asks
+    if action in ('retry', 'decide', 'foreman'):  # decide: an option of a card's decision on Needs you, its card's session goes on with it; --asked makes it refuse a question the card no longer asks; foreman: no control action, note-drop of a note File or Dismiss took out (note_drop_far())
         return f'{conv} {action} ' + ' '.join(q(x) for x in args)
     if action == 'unblock':
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.
@@ -722,13 +722,13 @@ def control_script(action, args, main, today, record=None, user=None):
         main, n, said = record or main, q(args[0]), (args[1] if len(args) > 1 else '')
         if globals()['REDCARD'].fullmatch(args[0]):
             return path + card_yes_script(action, args[0], said, conv, owner, main, today, user)
-        # w: card (a card waiting for the yes) or before (an issue waiting for it before its build).
-        gate = (f'{path}w=$({conv} health | jq -r --argjson n {n} \'if any(.waiting[]; .issue == $n) then "card"'
-                ' elif any(.before // [] | .[]; .issue == $n) then "before" else empty end\') && [ -n "$w" ]'
+        # w: the id of the issue's card waiting for the yes, or before (an issue waiting for it before its build).
+        gate = (f'{path}w=$({conv} health | jq -r --argjson n {n} \'first(.waiting[] | select(.issue == $n) | .card | strings)'
+                ' // if any(.before // [] | .[]; .issue == $n) then "before" else empty end\') && [ -n "$w" ]'
                 f' || {{ echo "conveyor: #{args[0]} is not waiting for your yes; nothing changed" >&2; exit 2; }}')
 
-        def then(done):  # a card is retried; an issue waiting before its build has no card: it is said what happened
-            return '{ if [ "$w" = before ]; then echo %s; else %s retry %s; fi; }' % (q(done), conv, n)
+        def then(done):  # a card is retried (CONVEYOR_RETRYYES: not once it is shut); an issue before its build is told
+            return f'{{ if [ "$w" = before ]; then echo {q(done)}; else CONVEYOR_RETRYYES="$w" {conv} retry {n}; fi; }}'
         if action == 'decline':
             why = ' && %s && %s gh-write issue comment %s --body "Visible change declined: $o, "%s >/dev/null' % (owner, conv, n, q('%s (Board user %s): %s' % (today, user, said))) if said else ''
             # The card is retried before the hold: retry releases an issue it finds held (retry.sh again()), so a hold
