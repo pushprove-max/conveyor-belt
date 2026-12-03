@@ -33,7 +33,7 @@ while IFS= read -r f; do
   [[ $f != */* ]] || mkdir -p "$R/${f%/*}"
   case $f in conveyor/tests/*.test.sh) n0=${f##*/}; printf 't_%s() {\n  :\n}\n' "${n0%.test.sh}" > "$R/$f" ;; *) : > "$R/$f" ;; esac
 done < "$T/stubs"
-echo one > "$R/conveyor/jq/check.jq"; echo one > "$R/conveyor/jq/upnext.jq"
+echo one > "$R/conveyor/jq/check.jq"; echo one > "$R/conveyor/jq/upnext.jq"; : > "$R/.conveyor/test-map-areas.test.sh"
 mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init || { echo "not ok - the scratch repo could not be made"; exit 1; }
 areas=$(cd "$R" && bash .conveyor/test-changed.sh --map) || { echo "not ok - the area map could not be read"; exit 1; }
@@ -67,4 +67,14 @@ if listing conveyor/jq/upnext.jq; then
     echo "ok - a change to conveyor/jq/upnext.jq alone lists deps.test.sh first, then its test files by name, the linked one not first"
   else echo "not ok - a change to conveyor/jq/upnext.jq alone, given '$(paste -sd' ' "$T/files")', lists first '$(head -n "$n" "$T/list" | paste -sd' ')', not '$(paste -sd' ' <<< "$want")' (deps.test.sh first, then by name)"; rc=1; fi
 else rc=1; fi
+# test-links.json: its test is test-map-areas.test.sh (TESTS_OF), which checks that the links still run the cases moved
+# out of a linked file (ocambient.test.sh). Bug: the selector named that test only for the area map and its reader, so a
+# card that dropped such a link from test-links.json alone did not run the check that catches it.
+jq 'del(.["conveyor/lib/bugproof.sh"][] | select(. == "conveyor/tests/ocambient.test.sh"))' "$R/.conveyor/test-links.json" > "$T/links" \
+  && cp "$T/links" "$R/.conveyor/test-links.json" && : > "$T/files" \
+  && (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_FILELIST=$T/files bash .conveyor/test-changed.sh) > "$T/out" 2>&1 \
+  || { echo "not ok - the listing of a change to .conveyor/test-links.json alone failed: $(cat "$T/out")"; rc=1; }
+if grep -qxF .conveyor/test-map-areas.test.sh "$T/list"; then
+  echo "ok - a change to .conveyor/test-links.json alone lists .conveyor/test-map-areas.test.sh"
+else echo "not ok - a change to .conveyor/test-links.json alone (the ocambient.test.sh link of conveyor/lib/bugproof.sh dropped) lists '$(paste -sd' ' "$T/list")', not .conveyor/test-map-areas.test.sh"; rc=1; fi
 exit "$rc"

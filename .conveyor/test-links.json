@@ -305,6 +305,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -317,6 +318,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -330,6 +332,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -342,6 +345,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
@@ -355,6 +359,7 @@
     "conveyor/tests/metrics.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh",
@@ -369,6 +374,7 @@
     "conveyor/tests/metrics.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh",
@@ -479,6 +485,7 @@
     "conveyor/tests/codex.test.sh",
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
+    "conveyor/tests/ocambient.test.sh",
     "conveyor/tests/opencode.test.sh",
     "conveyor/tests/proxyroute.test.sh"
   ],

@@ -1302,6 +1302,7 @@
 {"area": "testrun", "test": "recfields.test.sh"}
 {"area": "session", "test": "recfields.test.sh"}
 {"area": "metrics", "test": "recfields.test.sh"}
+{"area": "review", "test": "recfields.test.sh"}
 {"area": "checkjq", "test": "check.test.sh"}
 {"area": "rows", "test": "records.test.sh"}
 {"area": "rows", "test": "recshut.test.sh"}

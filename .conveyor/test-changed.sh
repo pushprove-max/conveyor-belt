@@ -593,7 +593,8 @@ all=; wcases=
 # The engine's foreman command (conveyor/commands/foreman.sh, outside the map: it starts conveyor/foreman/foreman.sh)
 # is run by the Foreman's tests. The /units mod's views (hooks/units.tsx) are drawn by sources.ts with elements.ts, so
 # units.test.tsx tests them too; its two-project fixture is the fetch's test's and the views' tests'. The area map and
-# the engine's map reader (conveyor/lib/testmap.sh) are checked against each other by test-map-areas.test.sh (#150).
+# the engine's map reader (conveyor/lib/testmap.sh) are checked against each other by test-map-areas.test.sh (#150),
+# which also checks that the test links (.conveyor/test-links.json) still run the cases moved out of a linked file.
 # askfiling() of the Foreman's lib.sh (outside the map) is tested by askfiling.test.sh alone. upnext.jq is read by
 # upnext() of lib/pick.sh, which deps.test.sh's t_dependsforms calls directly. An engine case file listed here for a
 # file of the map runs through the runner (area, pick) and is listed first (RANKED): bug, deps.test.sh sorted eighth
@@ -612,6 +613,7 @@ declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests
   [hooks/sources.ts]=hooks/units.test.tsx [hooks/elements.ts]="hooks/sources.test.tsx hooks/units.test.tsx"
   [hooks/fixtures/units-two-projects.ts]="hooks/units-fetch.test.sh hooks/units.test.tsx hooks/sources.test.tsx"
   [.conveyor/engine-areas.json]=.conveyor/test-map-areas.test.sh [conveyor/lib/testmap.sh]=.conveyor/test-map-areas.test.sh
+  [.conveyor/test-links.json]=.conveyor/test-map-areas.test.sh
   [conveyor/foreman/lib.sh]=conveyor/tests/askfiling.test.sh [conveyor/jq/upnext.jq]=conveyor/tests/deps.test.sh)
 # outside <file>: the area map keeps <file> outside (an "outside" line names it or a folder above it). No coverage map,
 # callers or area narrows such a file's tests, so pick lists its TESTS_OF first (RANKED), and a card's cap of its linked
