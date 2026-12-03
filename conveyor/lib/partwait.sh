@@ -108,7 +108,7 @@ TCRETRY='retried once with its kept work: a card with no GitHub issue is tried a
 tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo "conveyor: card $1: $TCRETRY" >&2; } # <card>: a card of tcfirst() given back, under the records' lock and the record's
 # The `Depends on:` lines of the parent issue of each review follow-up testpick() may pick (an entry not held, with a
 # parent and the label "Review follow-up of ...", whose card has not landed: one given back is picked again): a follow-up has no issue body of
-# its own to carry the line, so it waits on each open issue its parent's lines name, as the parent would. They are read
+# its own to carry the line, so it waits on each open issue and each card not landed its parent's lines name, as the parent would. They are read
 # at each pick, so a line the owner adds to the parent after the follow-up was filed holds it. An open parent's body is
 # the one the pick's open issues have; a closed one's is asked of GitHub. Prints the record, each such entry with pdeps
 # (those lines), or with punread true (it waits) when its parent's lines are anything but text; no other entry has
@@ -145,7 +145,8 @@ closedissues() { # <the issue numbers, one a line> <the open issues read this tu
 # The parent lines tcparents() reads, as {"<parent>": "<its Depends on: lines>"}, for the parent of each review follow-up
 # not held whose card has not landed; null for a parent whose body cannot be read, or that has a `Depends on:` line
 # that is not a list of #N nor one card id (cardbaddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said
-# on stderr naming the line. A parent's card id line does not hold its follow-ups: the parent's own pick waited on it. Fails when the record or the card lines cannot be read.
+# on stderr naming the line. A parent's card id line holds its follow-ups until that card lands, as a line added after
+# the parent was picked is not one its own pick waited on. Fails when the record or the card lines cannot be read.
 # The bodies of the parents not in the open issues, asked in one GraphQL question for each 100 of them, not one
 # `gh issue view` each: about 60 parents read each minute in each project spent the account's hourly GraphQL limit
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.

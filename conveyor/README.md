@@ -190,10 +190,10 @@ pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merg
 `conveyor.sh control dep-guard on|off` sets the dependency guard (`depGuard` in the record; a record saved before it
 reads as on). On, an issue is never picked while an issue its `Depends on:` lines name is open, nor while a follow-up
 filed from one is: a release, the order list and a retry do not change that. A review follow-up with no GitHub issue
-waits on each open issue that its parent issue's `Depends on:` lines name. These lines are read at each pick, so a line
+waits on each open issue, and each card that has not landed, that its parent issue's `Depends on:` lines name. These lines are read at each pick, so a line
 added to the parent after the follow-up was filed holds it too. It also waits while the parent's body cannot be read, or
 while the parent has a `Depends on:` line that is not a list of `#N`. `conveyor.sh foreman status` shows such a wait as
-`waiting: <card> on #<n> (from #<parent>)`, or as `waiting: <card> on the Depends on: lines of #<parent>, which do
+`waiting: <card> on #<n> (from #<parent>)` (a card by its id), or as `waiting: <card> on the Depends on: lines of #<parent>, which do
 not read`. Off, `conveyor.sh control force <issue>`
 adds the issue to `forced`, and it is picked despite its open dependencies; it leaves `forced` once a card of it has
 landed or its issue is closed. With the guard on, `control force` is refused (exit 2) and changes nothing; a forced

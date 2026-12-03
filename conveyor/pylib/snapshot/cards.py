@@ -231,6 +231,14 @@ def depwaits(body, d):
         + [r for r in far if g(d["far"], r, "open") is not False]
 
 
+def cardwaits(body, d):
+    """The card ids body's `Depends on:` lines name that have not ended, an issue's card as its issue number.
+    ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed."""
+    own = [y for y in carddeps(body) if alt(next((
+        e.get("card") for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None), y) not in d["ended"]]
+    return [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in own]
+
+
 def pins(x, iss):
     """pins: the entry's ids, its parent and the parent's umbrellas among the open issues."""
     out = [y for y in (x.get("id"), x.get("card"), *each(alt(x.get("was"), []))) if isinstance(y, str)]
@@ -258,11 +266,9 @@ def tcentry(x, d):
     pk, cp = tostring(x.get("parent")), alt(d["cp"], {})
     has = followup(x) and pk in cp
     pu = has and not isinstance(cp[pk], str)
-    pw = depwaits(cp[pk] if has and not pu else None, d)
-    # ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed.
-    own = [y for y in carddeps(x.get("body")) if alt(next((
-        e.get("card") for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None), y) not in d["ended"]]
-    own = [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in own]
+    # The parent's lines hold a follow-up on a card they name too, as testpick() does (lib/testaction.sh).
+    pw = depwaits(cp[pk] if has and not pu else None, d) + cardwaits(cp[pk] if has and not pu else None, d)
+    own = cardwaits(x.get("body"), d)
     lv = next((i for i, p in enumerate(d["prio"]) if p in each(lb)), len(d["prio"]))  # level($l; $prio), LEVEL in lib/prompts.sh
     o = {"card": x.get("id"), "title": title(x), "kind": alt(x.get("label"), "Tests page" if x.get("file") is not None else "Card"),
          "cardKind": cardkind(x, d["fu"]), "priority": "P3" if lv == len(d["prio"]) else f"P{min(lv, 3)}", "created": x.get("time"), "held": x.get("held") is True,

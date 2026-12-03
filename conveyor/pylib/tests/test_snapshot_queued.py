@@ -187,7 +187,8 @@ class Same(unittest.TestCase):
         self.assertEqual(cf, {"other/x#5": {"open": False}, "gone/y#9": {"open": True, "error": "GraphQL: Could not resolve to a Repository"},
                               "tools #7": {"open": True}})
         qc = {c["card"]: c for c in r["queue"]["cards"]}
-        self.assertEqual(qc["e1"]["fromParent"], {"parent": 12, "waitsFor": [3]})
+        # #12's card id line holds its follow-up too: that card has no landed line (else it started before it landed).
+        self.assertEqual(qc["e1"]["fromParent"], {"parent": 12, "waitsFor": [3, "c20261110T020000-ex-0"]})
         self.assertEqual([qc[k]["fromParent"]["unread"] for k in ("e2", "e3")], [True, True])
         self.assertEqual(qc["e4"]["waitsFor"], ["gone/y#9", "tools #7"])
 

@@ -1038,7 +1038,8 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $cp; $shuts; $fu; $rules; $prio):
       | ((.parent | tostring) as $pk | if ((.label | strings) // "" | startswith("Review follow-up of ")) and (($cp // {}) | has($pk)) then {lines: $cp[$pk]} else null end) as $pl
       | ($pl != null and ($pl.lines | type) != "string") as $pu
       | ({body: ($pl.lines | if type == "string" then . else null end)}
-        | [ups($fc; needs)[] | select(($open == null or IN($open[])) and (IN($done[]) | not))] + [farneeds[] as $r | select($far[$r].open != false) | $r]) as $pw
+        | [ups($fc; needs)[] | select(($open == null or IN($open[])) and (IN($done[]) | not))] + [farneeds[] as $r | select($far[$r].open != false) | $r]
+          + [carddeps[] | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .]) as $pw
       | {card: .id, title: (.title // "")[0:200], kind: (.label // (if .file != null then "Tests page" else "Card" end)), cardKind: cardkind($fu),
          priority: level($l; $prio), created: .time, held: (.held == true), file: ((.file | strings) // null),
          pins: ([.id, .card, (.was // [])[] | strings] + [.parent | numbers | . as $p | ., (($iss // [])[]
