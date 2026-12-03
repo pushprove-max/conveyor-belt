@@ -325,6 +325,35 @@ class Users(unittest.TestCase):
                    run('/answer', b'{"id":"d-race","answer":"yes","askedAt":"2026-10-18T12:00:00Z","repo":"sample"}'), ran)
         self.assertEqual(got, (401, 401, []), 'board_action_rechecks_its_login_after_the_body: control status, answer status, ran')
 
+    def test_plugin_note_rechecks_its_login_after_the_body(self):
+        # Bug: plugin_note() checked the login only before the body was read, so a session an admin revoked while
+        # a Dismiss body was on its way still removed the note here and ran note-drop on the build machine.
+        self.member('bo', PW3, 'bo-phone')
+        notes = os.path.join(dh.TOP, 'plugin-bugs.md')
+        line = '- 2026-12-03 a note to dismiss'
+        dh.write(notes, f'# Plugin problems\n{line}\n')
+        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
+        dh.write(os.path.join(OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        tok, dropped, codes = 'race-bo', [], []
+        ds.SESSIONS[ds.sha(tok)] = {'exp': time.time() + 60, 'epoch': dh.store()['users']['bo']['epoch'],
+                                    'device': dh.device_id('bo-phone'), 'user': 'bo'}
+        h = type('H', (), {})()
+        h.headers, h.client_address, h.directory = {'Cookie': 'pp_session=' + tok}, ('192.0.2.1', 0), OUT
+        h.own_page = lambda: True
+        h.authed = lambda store=None: ds.Handler.authed(h, store)
+        h.this_device = lambda store: ds.Handler.this_device(h, store)
+        h.json_body = lambda limit: (ds.change_store(lambda st: ds.user_action(st, 'revoke', 'bo', device='all')),
+                                     {'file': notes, 'line': line})[1]
+        h.reply = lambda code, text, headers=None: codes.append(code)
+        h.send_error = codes.append
+        h.note_act = lambda *a: ds.Handler.note_act(h, *a)
+        h.note_remove = lambda *a: ds.Handler.note_remove(h, *a)
+        h.note_drop_far = lambda line, repos: dropped.append(line)
+        ds.Handler.plugin_note(h, 'dismiss')
+        self.assertEqual((codes, line in dh.lines(notes), dropped), ([401], True, []),
+                         f'plugin_note_rechecks_its_login_after_the_body: POST /plugin-dismiss {{file, line: {line!r}}}, session '
+                         'revoked mid-body: reply codes, note still here, note-drop runs')
+
 
 class Mfa(unittest.TestCase):
     def setUp(self):

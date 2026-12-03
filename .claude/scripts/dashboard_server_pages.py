@@ -532,17 +532,16 @@ class Pages:
 
     def plugin_note(self, act):
         """POST /plugin-dismiss, /plugin-preview or /plugin-file, each {file, line}, /plugin-file with {title, body} too:
-        one note of the Plugin problems pane. file must be a plugin-bugs.md the Board read (the Health part of data.js
-        names it), so no other file can be read or written; line is the note, whole. Same checks and order as /answer.
-        dismiss removes the first line of file that is line; every other line stays; nothing is filed and gh is not
-        run. preview answers the issue the note proposes as JSON {title, body, repo} (note_issue(), plugin_repo()) and writes nothing. file
-        files the issue the owner confirmed, with its edited title and body: conveyor/privacy/check.sh first, where a
-        hit files nothing and the reply names each hit (422); then the issue is created on the repository
-        .claude-plugin/plugin.json names, through conveyor.sh gh-write (the engine's privacy gate, gh_write(),
-        lib/issues.sh) run on this machine's checkout (board_main()); only once gh answers the new issue's link is the note removed, as dismiss
-        removes it, and the reply is that link (or note_remove()'s 502). A failed gh call leaves the note and the reply is gh's error (502). A note
-        that names the issue it was filed as (NOTE_FILED) is neither previewed nor filed (409), nor is a price note
-        whose model a filed line of the file names; a filed line can be dismissed, and takes that model's price note with it."""
+        one note of the Plugin problems pane. file must be a plugin-bugs.md the Board read (the Health part of data.js names it), so no other
+        file can be read or written; line is the note, whole. Same checks and order as /answer: the login again once the body is in (401).
+        dismiss removes the first line of file that is line; every other line stays; nothing is filed and gh is not run. preview answers the
+        issue the note proposes as JSON {title, body, repo} (note_issue(), plugin_repo()) and writes nothing. file files the issue the owner
+        confirmed, with its edited title and body: conveyor/privacy/check.sh first, where a hit files nothing and the reply names each hit
+        (422); then the issue is created on the repository .claude-plugin/plugin.json names, through conveyor.sh gh-write (the engine's
+        privacy gate, gh_write(), lib/issues.sh) run on this machine's checkout (board_main()); only once gh answers the new issue's link is
+        the note removed, as dismiss removes it, and the reply is that link (or note_remove()'s 502). A failed gh call leaves the note and
+        the reply is gh's error (502). A note that names the issue it was filed as (NOTE_FILED) is neither previewed nor filed (409), nor is
+        a price note whose model a filed line of the file names; a filed line can be dismissed, and takes that model's price note with it."""
         if not self.own_page():
             return self.send_error(403)
         user = self.authed()
@@ -557,6 +556,8 @@ class Pages:
             return self.send_error(400)
         if act == 'file' and (not body['title'].strip() or '\n' in body['title'] or '\r' in body['title']):
             return self.send_error(400)
+        if self.authed() != user:  # a logout, revoke or removal while the body was on its way
+            return self.reply(401, f'log in to {act} a note')
         try:
             with open(os.path.join(self.directory, 'data.js'), encoding='utf-8') as f:
                 text = f.read()
@@ -576,8 +577,7 @@ class Pages:
             return self.note_act(act, body, path, user, repos)
 
     def note_act(self, act, body, path, user, repos):
-        """plugin_note()'s work on the note line body['line'] of path, checked already; a File or Dismiss runs it
-        under note_hold()."""
+        """plugin_note()'s work on the note line body['line'] of path, checked already; a File or Dismiss runs it under note_hold()."""
         try:
             with open(path, encoding='utf-8') as f:
                 lines = [x.rstrip('\n') for x in f]
