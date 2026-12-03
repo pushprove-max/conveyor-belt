@@ -741,7 +741,7 @@ run() { # [max-cards] [serve]
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
   trap 'nudged=$((${nudged:-0} + 1)); [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
   speedretry
-  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; jqran p upnext.jq && jqran p judgelines.jq || exit 1 # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
+  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in upnext.jq judgelines.jq ranlines.jq linkslive.jq mutants.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then [ "$left" -le 0 ] || lim=$left; left=-1; onlyreport; ONLYNAMED=$ONLY; fi
   while :; do
     turnmark open; turnopen # turnmark: each part's seconds, in the turn's line (lib/turns.sh)

@@ -52,10 +52,11 @@ mutsources() { # <worktree> <test file>
 # picked at random from <seed> (a Fisher-Yates shuffle cut short, on the Park-Miller generator, so a seed picks the
 # same mutants on any machine). Sets MUT_LIST (a JSON list) and MUT_NOT (the sources not mutated, a JSON list).
 mutsample() { # <worktree> <seed> <source>...
-  local wt=$1 s=$2 f k all='' not=()
+  local wt=$1 s=$2 f k all='' not=() p
   shift 2
+  jqran p mutants.jq || return 1 # the file at the loop's commit (jqran(), lib/paths.sh), not the checkout's, which a landing moves on
   for f in "$@"; do
-    if k=$(mutkind "$f"); then all+=$(jq -Rnc --arg kind "$k" -f "$CODE/jq/mutants.jq" < "$wt/$f" | jq -c --arg s "$f" '{source: $s} + .')$'\n' || return 1
+    if k=$(mutkind "$f"); then all+=$(jq -Rnc --arg kind "$k" "$p" < "$wt/$f" | jq -c --arg s "$f" '{source: $s} + .')$'\n' || return 1
     else not+=("$f"); fi
   done
   MUT_NOT=$(jq -cn '$ARGS.positional' --args "${not[@]}")
