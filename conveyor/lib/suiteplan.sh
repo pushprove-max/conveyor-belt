@@ -252,6 +252,9 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
   taheld "$c"
   for k in "${todo[@]}"; do
     n=$(jq -r .n <<<"$k") w=$(jq -r .wave <<<"$k")
+    # A dismissal made while the cards before this one were filed stands too: the store is read again for each card.
+    [ "$act" != pattern-scan ] || { out=$(psgone) && jq -e --argjson g "$out" '.pattern | IN($g[]) | not' <<<"$k" > /dev/null; } \
+      || { echo "conveyor: card $n of the $what $id is for the pattern $(jq -r .pattern <<<"$k"), which the owner dismissed, or $TESTACTS/$PSSTORE does not read: it and the cards after it were not filed" >&2; r=1; break; }
     # The `Depends on:` lines go before its `## Done when` section, as a split's slices have them (splitfile(), lib/slices.sh), else at its end.
     body=$(jq -r --argjson f "$(jq -c '.filed // {}' "$f")" '(.depends | map("Depends on: " + $f[tostring]) | join("\n")) as $d | (.body | split("\n")) as $l
       | (first($l | to_entries[] | select(.value | test("^\\s*##\\s+Done when\\s*$"; "i")) | .key) // null) as $i

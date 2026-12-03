@@ -21,14 +21,14 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 # The most patterns and cards one scan keeps; the word cap of the core card rules a card may not add to.
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
-# signature, area, baselinePerWeek, status, dismissReason, filedIssue, landedSha, afterPerWeek}]}, written whole under
+# signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, landedSha, afterPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
 # are objects, each with an id; else nothing (psstore() and pssnap() read it so).
 PSSTORE=patterns.json PSLOCK=patterns.lock
 PSSTOREOK='if length == 1 then .[0] else null end | objects | select(.patterns | type == "array" and all(.[]; type == "object" and (.id | type) == "string"))'
 # The store before any scan wrote it; a pattern of a scan's proposals as the store first keeps it, proposed.
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
-PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, landedSha: null, afterPerWeek: null};'
+PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], landedSha: null, afterPerWeek: null};'
 
 # What the session is asked. The proposals are read from its PATTERN lines and CARD blocks (psparse()).
 PSASK="You find the classes of bugs that come back in this project, and propose how to stop each one. Below is the dossier of the commits you scan, read from the git history (no test was run): the review findings and their severity, the files where findings come in bursts (cascades), the diff signatures that bug commits share, the hotspot files and the rules and lint commands the project has now (defenses). Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Give your answer in two parts. First, each pattern on a line of its own:
@@ -141,9 +141,9 @@ psgone() {
   jq -cse "$PSSTOREOK"' | [.patterns[] | select(.status == "dismissed") | .id] | unique' "$TESTACTS/$PSSTORE" 2>/dev/null
 }
 # Each filed pattern whose card landed, set landed in the store under its lock, as psmark() writes it: landedSha is the
-# SHA of the newest landed line (step landed, result ok, a full SHA) of the card records of its filedIssue, an issue's
-# number; or, for a card with no GitHub issue, of the Tests page's card it names ($TESTACTS/cards.json: its id, the card
-# it started as, or one it was before). A pattern of a card that has not landed stays filed. Card records or a store
+# SHA of the newest landed line (step landed, result ok, a full SHA) of the card records of any of its filedIssues (or
+# its filedIssue, in a store written before filedIssues), each an issue's number; or, for a card with no GitHub issue,
+# of the Tests page's card it names ($TESTACTS/cards.json: its id, the card it started as, or one it was before). A pattern of a card that has not landed stays filed. Card records or a store
 # that do not read change nothing: the scan goes on with the store as it is.
 psland() {
   local f=$TESTACTS/$PSSTORE lock cur new lines tc
@@ -152,10 +152,11 @@ psland() {
   [ -n "$lines" ] && [ "$lines" != '[]' ] || return 0
   tc=$(jq -c '[.cards | arrays | .[] | objects | {id, ids: ([.id, .card, (.was | arrays | .[])] | map(strings))}]' "${TACARDS:-$TESTACTS/cards.json}" 2>/dev/null) && [ -n "$tc" ] || tc='[]'
   { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 0
-  if cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) && new=$(jq -c --argjson l "$lines" --argjson tc "$tc" '.patterns |= map(if .status != "filed" then . else .filedIssue as $v
-      | (if ($v | type) == "number" then [$l[] | select(.issue == $v)]
-         elif ($v | type) == "string" then ((first($tc[] | select(.id == $v) | .ids) // [$v]) as $ids | [$l[] | select(.card | IN($ids[]))])
-         else [] end) as $m
+  if cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) && new=$(jq -c --argjson l "$lines" --argjson tc "$tc" '.patterns |= map(if .status != "filed" then . else
+      [((.filedIssues | arrays) // [])[], .filedIssue] as $vs
+      | [$vs[] | numbers] as $nums
+      | [$vs[] | strings | . as $v | (first($tc[] | select(.id == $v) | .ids) // [$v])[]] as $ids
+      | [$l[] | select((.issue | IN($nums[])) or (.card | IN($ids[])))] as $m
       | if $m == [] then . else .status = "landed" | .landedSha = $m[-1].sha end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
     taput "$f" "$new"
   fi
@@ -296,7 +297,7 @@ psend() { # <text file> <the record> <state>
 # the last N days, or from a later commit, or one from a commit with no watermark to hold it to, leaves it). And only
 # forward: never to a commit that does not hold the one it names (one that is no longer a commit is passed). Each
 # landed pattern that the dossier measured (its landed list, psfacts()) takes its afterPerWeek, while it is still landed
-# at that landedSha. A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
+# at that landedSha (null for one with no known signature, which clears a rate kept from before). A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
 psstore() { # <the record> <its proposals>
   local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff rc=1
   id=$(jq -r '.id | strings' <<<"$1") || return 1
@@ -335,7 +336,8 @@ psstopok() { # <id>
 }
 
 # One pattern's status set in the store, under its lock, as psstore() writes it: filed, with filedIssue the issue's
-# number of a ref #<n>, else the card id of a card with no GitHub issue (a landed pattern keeps its status, and its
+# number of a ref #<n>, else the card id of a card with no GitHub issue, added to filedIssues, which keeps each card
+# filed for the pattern so that psland() finds the landing of any of them (a landed pattern keeps its status, and its
 # measure; a dismissed one, dismissed while its card was filed, keeps the owner's dismissal and its reason); or
 # dismissed, with dismissReason. A pattern the store lacks is added from the record of the scan <id>. A
 # store that does not read is left as it is, and so is one that lacks the pattern when the scan has none (return 1).
@@ -348,7 +350,10 @@ psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
     if any(.patterns[]; .id == $id) then . elif $p == null then null else .patterns += [$p.p | psentry($p.a)] end
     | objects | .patterns |= map(if .id != $id then .
       elif $s == "dismissed" then .status = "dismissed" | .dismissReason = $v
-      else (if .status == "landed" or .status == "dismissed" then . else .status = "filed" end) | .filedIssue = (if $v | test("^#[0-9]+$") then $v[1:] | tonumber else $v end) end)' <<<"$cur"); then
+      else (if $v | test("^#[0-9]+$") then $v[1:] | tonumber else $v end) as $r
+        | (if .status == "landed" or .status == "dismissed" then . else .status = "filed" end)
+        | .filedIssues = reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
+        | .filedIssue = $r end)' <<<"$cur"); then
     taput "$f" "$new" && rc=0
   fi
   exec {lock}>&-

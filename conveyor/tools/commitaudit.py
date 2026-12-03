@@ -30,7 +30,7 @@ depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, def
       does not propose again;
   landed [{id, landedSha, commits, weeks, afterPerWeek}]: for each entry of --landed <file> (a JSON list of {id,
       landedSha, signature, area}, landedlist()) whose landedSha the head holds, the commits after it up to the head
-      that its signature matches (its bug commits, with no signature of a pattern), and their rate a week (landed());
+      that its signature matches, and their rate a week; each null for a signature of no pattern (landed());
   cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
       it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
       WINDOWFINDINGS findings or more within WINDOWDAYS days, or DEEPCOMMITS commits or more of depth DEEPDEPTH or
@@ -606,19 +606,24 @@ def landedlist(path):
 
 def landed(repo, head, headtime, pats, entries):
     """[{id, landedSha, commits, weeks, afterPerWeek}] of each entry whose landedSha is a commit that head holds: the
-    commits after landedSha up to head (in its area) whose diff its signature matches, as diffSignatures counts them,
-    or, for an entry with no signature or a signature of no pattern, its bug commits there; a week (WEEKDAYS days, at
-    least 1 week, so a pattern landed an hour ago is not given 168 times its count). An entry whose landedSha head does
-    not hold is not measured: it is left out."""
+    commits after landedSha up to head (in its area) whose diff its signature matches, as diffSignatures counts them, a
+    week (WEEKDAYS days, at least 1 week, so a pattern landed an hour ago is not given 168 times its count). An entry
+    whose landedSha head does not hold is not measured: it is left out. One with no signature or a signature of no
+    pattern has no measure (all bug commits are not a count of its baselinePerWeek, so its delta would compare two
+    different counts): it is given with commits, weeks and afterPerWeek null, so that psstore() clears a rate kept from
+    before."""
     ids, out = {p['id'] for p in pats}, []
     for e in entries:
         sha, sig = e['landedSha'], e['signature']
         if subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', sha, head],
                           capture_output=True, env=ENV, check=False).returncode:
             continue
+        if sig not in ids:
+            out.append({'id': e['id'], 'landedSha': sha, 'commits': None, 'weeks': None, 'afterPerWeek': None})
+            continue
         paths = [f':(top,literal){e["area"].rstrip("/")}'] if e['area'] else []
-        cs = scan(repo, [f'{sha}..{head}'], paths, sig in ids, pats)
-        n = sum((sig in c['sigs']) if sig in ids else c['bug'] for c in cs)
+        cs = scan(repo, [f'{sha}..{head}'], paths, True, pats)
+        n = sum(sig in c['sigs'] for c in cs)
         weeks = max((headtime - int(git(repo, 'log', '-1', '--format=%ct', sha))) / (WEEKDAYS * DAY), 1)
         out.append({'id': e['id'], 'landedSha': sha, 'commits': n, 'weeks': round(weeks, 2),
                     'afterPerWeek': round(n / weeks, 2)})

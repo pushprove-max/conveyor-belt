@@ -2706,7 +2706,7 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
 `lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
-dismissReason, filedIssue, landedSha, afterPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
+dismissReason, filedIssue, filedIssues, landedSha, afterPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
@@ -2717,9 +2717,10 @@ The scan gives `commitaudit.py` the ids of the dismissed patterns, and its promp
 again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
 `skipped`. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
 of that landing. A scan with no `--diff` also measures each `landed` pattern: it counts the commits after `landedSha`
-that the signature finds, or all bug commits when the signature is `none`, for each week since then (one week at the
-least). When the scan ends done, `afterPerWeek` holds that rate. A pattern whose `landedSha` is not on main is not
-measured. The snapshot's `tests.patternScan.effect` gives each landed pattern that has both rates:
+that the signature finds, for each week since then (one week at the least). When the scan ends done, `afterPerWeek`
+holds that rate. A pattern whose `landedSha` is not on main is not measured. A pattern whose signature is `none`, or
+names no known signature, is not measured either: the count of all bug commits is not a count of that pattern. Its
+`afterPerWeek` is set back to null, so it has no `delta`. The snapshot's `tests.patternScan.effect` gives each landed pattern that has both rates:
 `{id, landedSha, baselinePerWeek, afterPerWeek, delta}`, where `delta` is `afterPerWeek` less `baselinePerWeek`. A
 negative `delta` means the pattern comes back less often since its prevention landed.
 
@@ -2728,7 +2729,9 @@ pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with 
 `--edit`. The wave of a card is the place of its tier in the list `LINT`, `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`,
 `REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
-card id of a card with no GitHub issue. A `landed` or `dismissed` pattern keeps its status. A card with no GitHub
+card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
+`landed` when any of them lands. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
+pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
 pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
 privacy check refuses.

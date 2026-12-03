@@ -394,6 +394,57 @@ t_psfile() {
     || fail "the store after pattern-scan file $id does not hold each filed pattern with its issue, p-inv landed, and p-lint dismissed as the owner set it while its card was filed: $(psstat)"
 }
 
+# Bugs caught: a later card filed for a pattern (from a later scan, before the first card landed) replaced the first
+# card's link in the store, so when only the first card landed, psland() looked up only the newest issue and the pattern
+# stayed filed, never measured; the link of a store written before filedIssues (filedIssue alone) dropped by the next
+# filing; a link of filedIssues dropped by the filing after it.
+t_psrefile() {
+  tasetup; local st=$ST/testactions n l out s
+  psdone 0000000000f4 p-a:LINT
+  for s in f5 f8; do jq -c --arg s "0000000000$s" '.id = $s' "$st/0000000000f4.json" > "$st/0000000000$s.json" || fail "the scan $s could not be written"; done
+  out=$(loop pattern-scan file 0000000000f4 2>&1) || fail "the first scan's card of p-a was not filed: $out"
+  # The first card's link as a store written before filedIssues keeps it: filedIssue alone.
+  jq -c 'del(.patterns[].filedIssues)' "$st/patterns.json" > "$T/$CASE.s" && mv "$T/$CASE.s" "$st/patterns.json" || fail "the store could not be written"
+  out=$(loop pattern-scan file 0000000000f5 2>&1 && loop pattern-scan file 0000000000f8 2>&1) || fail "the later scans' cards of p-a were not filed: $out"
+  n=$(jq -sr '.[0].number' "$STUB/filed"); l=$(git -C "$R" rev-parse HEAD)
+  jq -cn --arg l "$l" --argjson n "$n" '{card: "c-first", issue: $n, step: "landed", result: "ok", sha: $l}' >> "$ST/cards.jsonl" # the first card alone lands
+  fx_in '. "$SRC/lib/patternscan.sh" || exit 9; TESTACTS=$ST/testactions; psland'
+  out=$(jq -c --arg l "$l" '[.patterns[] | [.id, .status, .landedSha == $l, .filedIssue, .filedIssues]]' "$st/patterns.json")
+  [ "$out" = "[[\"p-a\",\"landed\",true,$((n + 2)),[$n,$((n + 1)),$((n + 2))]]]" ] \
+    || fail "p-a, filed as #$n (filedIssue alone), then #$((n + 1)) and #$((n + 2)), was not set landed at $l when only #$n landed: $out $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: the owner dismissed a pattern while `pattern-scan file` filed the card before its card, and the batch
+# filed its card all the same (the dismissals were read once, before the first card).
+t_psfilegone() {
+  tasetup; local id=0000000000f6 st=$ST/testactions out n
+  psdone "$id" p-a:LINT p-b:LINT
+  # stub: gh's hook, which sets p-b dismissed in the store as `pattern-scan dismiss` does, while card 1 (p-a) is filed
+  printf 'if [[ " $* " == *" stop p-a "* ]]; then exec {k}>>%q; flock "$k"; jq -c %q %q > %q.t && mv %q.t %q; exec {k}>&-; fi\n' "$st/patterns.lock" \
+    '(.patterns[] | select(.id == "p-b")) |= . + {status: "dismissed", dismissReason: "dismissed mid-batch"}' "$st/patterns.json" "$st/patterns.json" "$st/patterns.json" "$st/patterns.json" > "$STUB/create-cmd"
+  out=$(loop pattern-scan file $id 2>&1); [ $? = 1 ] && grep -qF "card 2 of the pattern scan $id is for the pattern p-b, which the owner dismissed" <<<"$out" \
+    || fail "pattern-scan file $id did not stop at card 2 of p-b, dismissed while card 1 was filed: $out"
+  n=$(jq -sr '.[0].number' "$STUB/filed")
+  [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["stop p-a"]' ] && [ "$(jq -c '.filed | keys' "$st/$id.json")" = '["1"]' ] \
+    && [ "$(psstat)" = "[[\"p-a\",\"filed\",$n,null],[\"p-b\",\"dismissed\",null,\"dismissed mid-batch\"]]" ] \
+    || fail "pattern-scan file $id filed the card of p-b after its dismissal, or lost card 1's link: $(cat "$STUB/filed") $(psstat)"
+}
+
+# Bugs caught: with rules.testissues off, `pattern-scan file` filed a GitHub issue, or did not queue its card on the
+# Tests page as Pattern scan, keep the card's id in the scan's record (a run again files it twice), or set its pattern
+# filed with that id (psland() then never finds its landing).
+t_psfilecards() {
+  tasetup; local id=0000000000f7 st=$ST/testactions out ref
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  psdone "$id" p-a:LINT
+  out=$(loop pattern-scan file $id 2>&1) || fail "pattern-scan file $id failed with rules.testissues off: $out"
+  ref=$(jq -r '.cards[0].id' "$st/cards.json" 2>&1)
+  [ ! -s "$STUB/filed" ] && [ "$out" = "Card 1, wave 1: card $ref queued with no GitHub issue" ] \
+    && [ "$(jq -c '[.cards[] | [.title, .label]]' "$st/cards.json")" = '[["stop p-a","Pattern scan"]]' ] \
+    && [ "$(jq -r '.filed["1"]' "$st/$id.json")" = "$ref" ] && [ "$(psstat)" = "[[\"p-a\",\"filed\",\"$ref\",null]]" ] \
+    || fail "pattern-scan file $id with rules.testissues off did not queue card 1 as Pattern scan and keep its id $ref: $out $(cat "$STUB/filed" "$st/cards.json" 2>&1) $(psstat)"
+}
+
 # Bugs caught: `pattern-scan dismiss` let through a command of another shape, a reason that is blank or of two lines,
 # or a pattern the scan does not have, or set it in the store; a dismissed pattern not kept with its reason, or lost
 # when the store lacked it; a dismissed id not passed to commitaudit.py and the next scan's prompt, so the model
@@ -424,8 +475,9 @@ t_psdismiss() {
 # Bugs caught: a filed pattern whose card landed (by its issue, or a Tests page card by the card it started as) never set
 # landed with the landing's SHA, so no scan measures it; one whose card did not land set landed; an incremental scan
 # (from the watermark) that left afterPerWeek of a landed pattern unset, counted only the commits after the watermark
-# and not all since its landedSha, counted commits from before its landedSha or ones its signature does not match, left
-# a pattern with no signature unmeasured (it counts its bug commits) or measured one whose landedSha is no commit, or
+# and not all since its landedSha, counted commits from before its landedSha or ones its signature does not match,
+# measured a pattern with no signature by all bug commits (p-card: a delta of two different counts), kept such a rate
+# from a scan before (p-old), or measured one whose landedSha is no commit, or
 # did not move the watermark to the head it read; tarun() that does not keep the measure when the session ends done; a
 # dismissed pattern that the model proposes again kept with its card, ready to file; the snapshot that did not show the
 # deltas. And commitaudit.py's --landed and --dismissed readers, which take only the shapes they know and name the
@@ -439,9 +491,11 @@ t_psafter() {
   pscommit 'fix: after landing' after.py; pscommit 'scanned'; w=$(git -C "$R" rev-parse HEAD)
   pscommit 'fix: after the watermark' later.py; b=$(git -C "$R" rev-parse HEAD); pscommit 'fix: no fsync'; h=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$st" || fail "no test actions' folder"
-  jq -cn --arg w "$w" '{watermarkSha: $w, lastScanId: null, lastScanAt: null, patterns: ([
+  # p-old: landed with no signature, its rate of all bug commits kept by a scan before the fix (3), a delta of -2.
+  jq -cn --arg w "$w" --arg l "$l" '{watermarkSha: $w, lastScanId: null, lastScanAt: null, patterns: ([
     {id: "p-land", status: "filed", filedIssue: 7, signature: "raw-fsync", baselinePerWeek: 3},
     {id: "p-card", status: "filed", filedIssue: "t-1", signature: null, baselinePerWeek: 5},
+    {id: "p-old", status: "landed", landedSha: $l, signature: null, baselinePerWeek: 5, afterPerWeek: 3},
     {id: "p-open", status: "filed", filedIssue: 8, signature: null, baselinePerWeek: 1},
     {id: "p-gone", status: "landed", landedSha: "ffffffffffffffffffffffffffffffffffffffff", signature: "raw-fsync", baselinePerWeek: 1},
     {id: "lint-fsync", status: "dismissed", dismissReason: "an accepted limit"}] | map({landedSha: null, area: null, afterPerWeek: null} + .))}' > "$st/patterns.json"
@@ -461,12 +515,13 @@ t_psafter() {
   [ "$(tarec "$id" '[(.patterns | length), (.cards | length), [.skipped[].why]] | tojson')" = '[0,0,["PATTERN lint-fsync was dismissed by the owner","CARD 1 is for the pattern lint-fsync, which no PATTERN line that was kept gives"]]' ] \
     || fail "the scan $id kept the dismissed lint-fsync or its card: $(cat "$st/$id.json")"
   # Since l, in under a week: 2 commits add an os.fsync (p-land: 1 before w, 1 after it; the one before l is not
-  # counted), and 3 are bug commits (p-card, no signature). Rates by value: commitaudit.py may write 2 as 2.0.
+  # counted). p-card has no signature: it is landed, not measured (its 3 bug commits are not its count); p-old's old
+  # rate is cleared. Rates by value: commitaudit.py may write 2 as 2.0.
   out=$(jq -c --arg h "$h" --arg l "$l" '[.watermarkSha == $h, [.patterns[] | [.id, .status, .landedSha == $l, (.afterPerWeek | if type == "number" then floor else . end)]]]' "$st/patterns.json")
-  [ "$out" = '[true,[["p-land","landed",true,2],["p-card","landed",true,3],["p-open","filed",false,null],["p-gone","landed",false,null],["lint-fsync","dismissed",false,null]]]' ] \
+  [ "$out" = '[true,[["p-land","landed",true,2],["p-card","landed",true,null],["p-old","landed",true,null],["p-open","filed",false,null],["p-gone","landed",false,null],["lint-fsync","dismissed",false,null]]]' ] \
     || fail "the incremental scan did not move the watermark to $h, set the landed cards' patterns landed at $l, or measure each since $l: $(cat "$st/patterns.json")"
   fx_in '. "$SRC/lib/patternscan.sh" || exit 9; TESTACTS=$ST/testactions; pssnap | jq -c "[.effect[] | [.id, .delta]]"'
-  [ "$(cat "$T/$CASE/run.out")" = '[["p-land",-1],["p-card",-2]]' ] || fail "pssnap() does not show the deltas of p-land and p-card: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/run.out")" = '[["p-land",-1]]' ] || fail "pssnap() does not show the delta of p-land alone (p-card and p-old, not measured, have none): $(cat "$T/$CASE/run.out")"
   # The readers refuse a shape they do not know, naming it (one call each: the reader's check, not a scan).
   echo '[{"id": "p", "landedSha": "nope", "signature": null, "area": null}]' > "$T/$CASE/landed"
   out=$(python3 "$SRC/tools/commitaudit.py" --repo "$R" --since all --diffs none --landed "$T/$CASE/landed" --out "$T/$CASE/x" 2>&1); [ $? = 1 ] \
