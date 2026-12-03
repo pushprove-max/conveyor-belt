@@ -14,7 +14,8 @@
 # files' own `TESTRUN cases=` lines are left out of its output, as the total names them already.
 # Its second line, `TESTRUN files=<n>`, is the number of files it runs, the total of the progress's files (suiteprog()
 # reads that line and the `-- ok|FAIL <file>` lines). Its files' own lines of these forms are left out of its output.
-# Before each file's `-- ok|FAIL` line it prints the file's `TESTRUN sec<TAB><file><TAB><clock s><TAB><CPU s>` (as
+# Before each file's `-- ok|FAIL` line it prints the file's `TESTRUN sec<TAB><file><TAB><clock s><TAB><CPU s>` (an
+# engine case file's as the engine's runner times it, its slot's Zygote's CPU included: runone, runpfr; else as
 # conveyor/tools/testtime.sh does), which the engine keeps for the Board's Tests page (testlist.sh suiterec()); a file's
 # own `TESTRUN sec` lines, of the files it starts, are left out, so each line is of a file this suite ran.
 # The engine's case files it runs (conveyor/tests/<name>.test.sh, the names the engine's runner takes) run in one
@@ -166,13 +167,17 @@ OUTKB=
 # and no file of another run holds a share there, for share_run to wait for. Fails when it can start.
 nostart() { share_noroom "$tmp" 0 && [ "$(share_others "$tmp")" = 0 ]; }
 runone() { # <test file> <n>
-  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef
+  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x
   case $t in
     *.mjs) mapfile -t c < <(nodecases "$t"); c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
     *.py) c=(python3 "$t") ;;
     conveyor/conveyor.test.sh) c=(bash "$t"); [ ${#again[@]} = 0 ] || c=(env "CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${again[*]}")" bash "$t") ;;
     *) c=(bash "$t") ;;
   esac
+  # An engine case file run alone: the runner writes its time to the file CONVEYOR_TEST_TIMES names (case_times(),
+  # conveyor/tests/lib.sh: its cases' own, with the CPU its slot's Zygote spent on them), which is its time here, as
+  # runpfr's runner prints it. The shell's own `times` has no CPU of the Zygote, which the runner does not wait for.
+  [[ ! $t =~ ^conveyor/tests/[a-z0-9]+(-[a-z0-9]+)*\.test\.sh$ ]] || { ct=$tmp/$2.ctimes; rm -f "$ct"; }
   # Under the tracer the program is named by its full path: bash, node or python3 started by name looks for itself in
   # each PATH folder, and a folder outside the repository (one under the home folder) made each manifest impure.
   [ -z "$DEPSDIR" ] || c=(env LD_PRELOAD="$DEPSLIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$DEPSDIR/${t//\//:}" "$(type -P "${c[0]}" || echo "${c[0]}")" "${c[@]:1}")
@@ -185,13 +190,16 @@ runone() { # <test file> <n>
     # limit kills (SIGXFSZ) ends the file's command through its pipe. With the limit, the command's errors go through
     # the awk too (ef), as they go to the same file: else a file that printed its errors without end had no limit.
     ef=2; [ -z "$OUTKB" ] || ef=1
-    share_run "test-full: $t" "$tmp/$2.tmp" "${c[@]}" < /dev/null 2>&"$ef" \
+    { [ -z "$ct" ] || export CONVEYOR_TEST_TIMES=$ct; share_run "test-full: $t" "$tmp/$2.tmp" "${c[@]}"; } < /dev/null 2>&"$ef" \
       | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; awk '!/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL) )/ { print; fflush() }'; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}; e=${EPOCHREALTIME/,/.}; times >> "$tt"
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: $t printed $OUTKB KB or more, or its output could not be written, and its output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): its output is cut there, and it fails"; st=1; }
+    # The runner's line of the file, only in the form case_times() writes; else (no line: a case not timed) the shell's.
+    x=; [ -z "$ct" ] || x=$(awk -F'\t' -v n="${t##*/}" 'NF == 3 && $1 == n && $2 ~ /^[0-9]+\.[0-9]$/ && $3 ~ /^[0-9]+\.[0-9]$/ { print $2 "\t" $3; exit }' "$ct" 2>/dev/null)
+    if [ -n "$x" ]; then printf 'TESTRUN sec\t%s\t%s\n' "$t" "$x"; else
     awk -v f="$t" -v a="$s" -v b="$e" 'function c(x, a) { sub(/s$/, "", x); split(x, a, "m"); return a[1] * 60 + a[2] } { gsub(/,/, ".") }
-      NR == 2 || NR == 4 { n[NR] = c($1) + c($2) } END { printf "TESTRUN sec\t%s\t%.1f\t%.1f\n", f, b - a, n[4] - n[2] }' "$tt"
+      NR == 2 || NR == 4 { n[NR] = c($1) + c($2) } END { printf "TESTRUN sec\t%s\t%.1f\t%.1f\n", f, b - a, n[4] - n[2] }' "$tt"; fi
   fi
   if [ "$st" = 0 ]; then echo "-- ok $t"; r=ok; else echo "-- FAIL $t"; r=failed; fi
   [ ! -d "$LOG" ] || [ "$(marks)" != "$n" ] || [ "$(marks -newer "$stamp")" != 0 ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
@@ -201,6 +209,16 @@ runone() { # <test file> <n>
 # the run's files (batch), and PFR is the files, in the run's order. A path under conveyor/tests/ that the runner does
 # not take as a case file runs alone, as before, and its own run refuses it.
 PFRT='conveyor/conveyor.test.sh --per-file-report' PFR=()
+# ownlines <res> <file>...: a run of those files' output (stdin), less its `TESTRUN cases=|files=` lines and the
+# `TESTRUN sec` and `-- ok|FAIL` lines of any other file (one a file of the run started itself); each `-- ok|FAIL` line
+# it keeps also goes to the file <res> ('': none).
+ownlines() {
+  local o=$1; shift
+  awk -v fs=" $* " -v o="$o" '/^TESTRUN (cases|files)=/ { next }
+    /^TESTRUN sec\t/ { split($0, x, "\t"); if (!index(fs, " " x[2] " ")) next }
+    /^-- (ok|FAIL) / { f = $0; sub(/^-- [^ ]* /, "", f); if (!index(fs, " " f " ")) next; if (o != "") { print > o; fflush(o) } }
+    { print; fflush() }'
+}
 batch() {
   local t out=()
   for t in "${files[@]}"; do
@@ -223,10 +241,7 @@ runpfr() { # <n>
   else
     ef=2; [ -z "$OUTKB" ] || ef=1
     share_run "test-full: the engine's case files" "$tmp/$1.tmp" bash conveyor/conveyor.test.sh --per-file-report "${PFR[@]}" < /dev/null 2>&"$ef" \
-      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; awk -v fs=" ${PFR[*]} " -v o="$res" '/^TESTRUN (cases|files)=/ { next }
-          /^TESTRUN sec\t/ { split($0, x, "\t"); if (!index(fs, " " x[2] " ")) next }
-          /^-- (ok|FAIL) / { f = $0; sub(/^-- [^ ]* /, "", f); if (!index(fs, " " f " ")) next; print > o; fflush(o) }
-          { print; fflush() }'; }
+      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; ownlines "$res" "${PFR[@]}"; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: the engine's case files printed $OUTKB KB or more, or their output could not be written, and their output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): their output is cut there, and they fail"; st=1; }
@@ -245,8 +260,9 @@ runpfr() { # <n>
   [ $bad = 0 ]
 }
 # The files of the pool (POOL and PMATCH, above), taken out of the run's list and run through its workers: fileeach()
-# side, its output a file's whole as a file run alone prints it, with the workers' `TESTRUN sec` lines and less their
-# `TESTRUN cases=|files=` lines. The pool's files hold one share of the temp space together, as runone's file does
+# side, each file with its own time limit, its output a file's whole as a file run alone prints it, with the workers'
+# `TESTRUN sec` lines and less their `TESTRUN cases=|files=` lines and the `TESTRUN sec` and `-- ok|FAIL` lines of
+# files the run did not select (ownlines). The pool's files hold one share of the temp space together, as runone's file does
 # (share_run): its temp folder in $tmp, not started while there is no room (nostart), and stopped at its share. Each
 # file is named in the run's log, and with the engine's test log folder, there as a case of its own: the workers are
 # given no log folder, so they name none. A file that failed sets rc to 1, and so does each file when the pool did not
@@ -256,7 +272,11 @@ poolgo() { # <file>...: the pool's files through fileeach(), in share_run's subs
   . conveyor/lib/fileeach.sh || exit 1
   unset CONVEYOR_TEST_LOG CONVEYOR_TEST_FAILFAST
   if [ "$MODE" = parallel ] && [ -z "$BOARD" ]; then export CONVEYOR_TEST_SLOTS=$SLOTS; else unset CONVEYOR_TEST_SLOTS; fi
-  CONVEYOR_TEST_POOLCMD=$POOL CONVEYOR_TEST_POOLMAX=$AT fileeach side '' '' '' "$tmp/pool/log/files" "$@"
+  # Each file's own time limit, its `# timeout:` line times the load factor, by the engine's programs for it
+  # (FILELIMIT, LOADSCALE: conveyor/lib/testrun.sh), as a card's run of the file has it. With no such file (a scratch
+  # copy of this script), no file has a limit of its own.
+  eval "$(sed -n '/^FILELIMIT=/p; /^LOADSCALE=/p' conveyor/lib/testrun.sh 2>/dev/null)"
+  CONVEYOR_TEST_POOLCMD=$POOL CONVEYOR_TEST_POOLMAX=$AT fileeach side '' "${FILELIMIT:-}" "${LOADSCALE:-}" "$tmp/pool/log/files" "$@"
 }
 poolrun() {
   local pooled=() rest=() t r why st=1
@@ -269,12 +289,13 @@ poolrun() {
   if why=$(nostart); then
     echo "test-full: the pool's files did not start: $why"
   else
-    share_run "test-full: the pool's files" "$tmp/pool/tmp" poolgo "${pooled[@]}" < /dev/null 2>&1 | grep -avE '^TESTRUN (cases|files)='
+    share_run "test-full: the pool's files" "$tmp/pool/tmp" poolgo "${pooled[@]}" < /dev/null 2>&1 | ownlines '' "${pooled[@]}"
     st=${PIPESTATUS[0]}
   fi
   for t in "${pooled[@]}"; do
     grep -qxF -e "-- ok $t" -e "-- FAIL $t" "$tmp/pool/log/files" 2>/dev/null || printf '== %s\n-- FAIL %s\n' "$t" "$t"
-    if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null && { [ "$st" = 0 ] || grep -q '^-- FAIL ' "$tmp/pool/log/files"; }; then
+    # A file's ok counts when the pool passed, or when its failed exit has a file's own failure (FAIL, or timeout: 124).
+    if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null && { [ "$st" = 0 ] || grep -qE '^-- (FAIL|timeout) ' "$tmp/pool/log/files"; }; then
       r=ok; runlog "== $t" "-- ok $t"
     else r=failed; rc=1; runlog "== $t" "-- FAIL $t"; fi
     [ ! -d "$LOG" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }

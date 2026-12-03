@@ -25,7 +25,8 @@
 # functions it runs.
 # A function a log names belongs to the traced file whose path ends most like the one bash read it from (a case runs a
 # copy of the engine from a scratch folder), or to each that defines it when bash names no file (an exported
-# function) or names a file that holds no definition of it (a case that loads the function's body with eval: bash
+# function, or one the text of a `bash -c` defined: bash 5.3 names the $0 of that bash, read as no file) or names a
+# file that holds no definition of it (a case that loads the function's body with eval: bash
 # names the case file; in the engine runner's keeper, which gives each case its functions through a descriptor, bash
 # names /dev/fd/<n>, read as the case's own file), and only to a file that defines it.
 # The map is one fact a line, sorted (issue 1593: one row a function, each test file and unit named once by its
@@ -174,7 +175,7 @@ cat > "$TR/env.sh" <<'EOF'
 if [ -n "${COVERAGE_LOG:-}" ]; then
   for COVERAGE_FD in /dev/fd/*; do COVERAGE_FD=${COVERAGE_FD##*/}; [ "/dev/fd/$COVERAGE_FD" -ef "$COVERAGE_LOG" ] && break; COVERAGE_FD=; done
   [ -n "$COVERAGE_FD" ] || exec {COVERAGE_FD}>>"$COVERAGE_LOG" || COVERAGE_FD=
-  [ -z "$COVERAGE_FD" ] || { BASH_XTRACEFD=$COVERAGE_FD; PS4=$'\001${BASH_SOURCE[0]-}\t${FUNCNAME[0]-}\t${LINENO}\002'; set -x; }
+  [ -z "$COVERAGE_FD" ] || { BASH_XTRACEFD=$COVERAGE_FD; PS4=$'\001${BASH_EXECUTION_STRING+$0\003}${BASH_SOURCE[0]-}\t${FUNCNAME[0]-}\t${LINENO}\002'; set -x; }
 fi 2>/dev/null
 EOF
 
@@ -403,7 +404,10 @@ unit() {
   exec {w}>&-
   for ((i = 0; i < 100; i++)); do kill -0 "$r" 2>/dev/null || break; sleep 0.1; done
   kill "$r" 2>/dev/null; wait "$r" 2>/dev/null; rm -f "$TR/$n.fifo"
+  # A `bash -c` shell's line starts with its $0 and \003 (env.sh's PS4): a file bash names that is that $0 is the
+  # text of the -c, so no file, as bash before 5.3 named it.
   awk 'substr($0, 1, 1) == "\001" && (i = index($0, "\002")) { x = substr($0, 1, i - 1); sub(/^\001+/, "", x)
+    if ((j = index(x, "\003"))) { z = substr(x, 1, j - 1); x = substr(x, j + 1); if (index(x, z "\t") == 1) x = substr(x, length(z) + 1) }
     if (x ~ /\t[^\t]+\t[0-9]+$/) print x }' "$TR/$n.log" 2>/dev/null | LC_ALL=C sort -u > "$TR/$n.fn"
   rm -f "$TR/$n.log"
 }

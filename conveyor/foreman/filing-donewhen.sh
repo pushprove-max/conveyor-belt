@@ -2,21 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # filing-donewhen.sh: the filing hook's Done-when check (no_donewhen), the last of the five checks of filing-cause.sh,
 # which sources this file. It reads the issues filing_read (filing-cause.sh) read, with issueform and ISSUEFORM_WHY of
-# lib/issueform.sh. Its name selects its tests (filing-donewhen.test.sh) by its stem.
+# lib/issueform.sh. It also holds body_file, the body file filing_part reads for every check. Its name selects its tests (filing-donewhen.test.sh) by its stem.
 # dw_bodies <text> <pre> <ask> <word> <cat body> <here>: prints the inline body of the text (us of filing_part: u up to the end of its
 # filing command) as gh is given it, for the Done-when check (issue_no_donewhen). A body is the word after `--body`,
 # `-b`, the title of `ask <project> testissue` or a `<<<` of stdin (not `3<<<`: otherfd; only when <here> is 1: gh
 # reads the here-string, filing_part hs), or the word `body=<text>` after `-f`, `-F`, `--field` or
 # `--raw-field`, read as Bash reads it (shell_word): the text after the quote that closes it (`' --title x`) is none of
-# it. Only the last body counts, as gh files the last of a repeated `--body` or `body=` field: an earlier one with a
-# section never stands in for a last one without. A last `body=@<file>` field names a body file, so it prints no text;
+# it. Only the last body counts, as gh files the last of a repeated `--body` (filing_part refuses two or more `body=`
+# fields before this reads them: body_file): an earlier one with a section never stands in for a last one without. A last `body=@<file>` field names a body file, so it prints no text;
 # a last `"$(cat <file>)"` body, of the shape filing_part reads (<cat body>, cv) and a whole word (dw_catend), prints
 # none and exits 3, so filing_part adds that file's text, and no other; a last `"$(cat` or `"$(<` body of any other
 # shape (`"$(cat a.md b.md)"`, `"$(cat a.md)"x`) prints its option word and exits 4.
 # The words before the option are matched whole from the text start (pre), as in inline_bodies, so an option written
 # inside a quote (a title's `--body "`) is text. A body in any other place (a `printf` piped in) is not read, so the
-# check refuses it. A word Bash reads as a body option (`-b<v>`, `--body`, `--body=<v>`) that is not written bare from
-# its first character (`'-bText'`, `"--body"`, `\-b`) is a shape this reader does not read: it prints that word and
+# check refuses it. A word Bash reads as a body option (`-b<v>`, `--body`, `--body=<v>`) or a field option (`-f<v>`,
+# `-F`, `--field`, `--raw-field=<v>`) that is not written bare from its first character (`'-bText'`, `"--body"`, `\-b`,
+# `'-f'`) is a shape this reader does not read: it prints that word and
 # exits 4, unless the word before it is a bare option of gh's that takes the next word as its value (`--title '-b is a
 # flag'`), and that option is no option's value itself.
 dw_bodies() {
@@ -36,7 +37,8 @@ dw_bodies() {
     # `--title '-b is a flag'` the next word is no value. Any other word before it (`--web`, `-b<v>`) takes no value.
     iv=''
     [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ] && iv=1
-    if [[ $m == *[\'\"\\]* ]] && [[ $(shell_word "$m") =~ ^(-b|--body(=|$)) ]] && ! [[ $m =~ ^(-b|--body(=|$)) ]] \
+    if [[ $m == *[\'\"\\]* ]] && [[ $(shell_word "$m") =~ ^(-[bfF]|--(body|field|raw-field)(=|$)) ]] \
+      && ! [[ $m =~ ^(-[bfF]|--(body|field|raw-field)(=|$)) ]] \
       && [ -z "$iv" ]; then
       printf '%s\n' "$m"; return 4
     fi
@@ -68,8 +70,9 @@ dw_bodies() {
 # GH_VALOPT: a bare option word of gh's that takes the next word as its value (`--title`, `-t`: whole, with no value of
 # its own, as `-b<v>` has).
 # GH_FIELDOPT: a `gh api` field option and the blank or `=` before its `<name>=<value>` word (`-f body=x`), as the body
-# readers find a `body=` field (dw_bodies, inline_bodies).
-GH_FIELDOPT='(-f|-F|--field|--raw-field)[[:space:]=]+'
+# readers find a `body=` field (dw_bodies, inline_bodies). gh's flag parser also takes the field joined to a short
+# option (`-fbody=x`, `-Fbody=@x.md`), so `-f` and `-F` need no blank; `--field` and `--raw-field` need one or `=`.
+GH_FIELDOPT='(-[fF]|--field[[:space:]=]|--raw-field[[:space:]=])[[:space:]=]*'
 GH_VALOPT='^(-[abFfHlmpqRTtX]|--(title|body|body-file|assignee|label|milestone|project|repo|template|recover|field|raw-field|header|method|input|jq))$'
 # owned <text> <option> <word>: 0 when the option word found right after the text (a `--body`, `-b<v>` or `-f`, matched
 # whole from the text start by a body reader: inline_bodies, the cat bodies of filing_part, dw_bodies) is the value of
@@ -92,6 +95,58 @@ owned() {
     pv=$iv
   done
   [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ]
+}
+# body_file <command>: BF the body file the command names, and BF_AT the place in the command where its option starts
+# (filing_part reads the `cd` commands before it); 1 when it names none. `--body-file` (and the `-F` of
+# `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
+# one names a body file, the part after the `@` (a `title=x` field is none, so the next option is read). `-f` and
+# `--raw-field` send `@<file>` as text. gh files the last of a repeated `--body-file`, so the last one or `body=`
+# field is read: a last field that is no file names none, and the inline readers read it (dw_bodies refuses a quoted
+# option word, `'-f' body=x`, by name). gh does not file the last of two or more `body=` fields: one gh refuses them,
+# an older one files a `-F` field over any `-f` one. So BF_DUP names them (each cut at 40 bytes), for filing_part to
+# refuse; else it is empty. Each word is read as Bash gives it to gh (dw_word, shell_word: quotes taken
+# out) and as gh's flag parser reads it: `-F<v>`, `-F=<v>` (one `=` taken off), `-F <v>`, `--field=<v>` or
+# `--field <v>`, so no quote or `=` can hide a field (`-F'=body=x'` is the field `body=x`). A word that is the value of
+# the word before it (GH_VALOPT, as owned reads it: `--title --body-file=x.md` gives gh the title `--body-file=x.md`),
+# a redirect and its target (dw_redir) and a word inside a `$(...)` (toplevel, nested: a title's `$(printf ...)`) are
+# no option. The places are counted in bytes (LC_ALL=C), as cd_dir cuts them.
+body_file() {
+  local -x LC_ALL=C
+  local s=$1 tl r=$1 n m w o=0 at p='' pa=0 pv='' iv rt='' rc o2 v ow bf='' ba='' bw='' nb=0 x
+  tl=$(toplevel "${s//x/y}")
+  while [ -n "$r" ]; do
+    n=${r%%[![:space:];&|]*}; o=$((o + ${#n})); r=${r:${#n}}; [ -n "$r" ] || break
+    dw_word "$r" "$GH_WORD"; m=$DW_WORD; r=${r:${#m}}; at=$o; o=$((o + ${#m}))
+    ! nested "$tl" "${s:0:at}" || continue
+    if [ -n "$rt" ]; then rt=''; continue; fi
+    rc=0; dw_redir "$m" || rc=$?
+    if [ "$rc" = 0 ]; then continue; elif [ "$rc" = 2 ]; then rt=1; continue; fi
+    # w: the word as Bash gives it, ended where Bash ends it (`x.md;` and ``x.md` `` are `x.md`).
+    w=$m; [[ $m != *[\'\"\\\;\)\`\&\|]* ]] || w=$(shell_word "$m")
+    iv=''; [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ] && iv=1
+    # o2, v: the option read here and the value it takes, joined to this word (`-Fx`, `-F=x`, `--field=x`) or this word
+    # after a bare option (pa: where that option starts); ow: where the option starts.
+    o2='' v='' ow=$at
+    if [ -n "$iv" ]; then
+      if [[ $p =~ ^(-[fF]|--(body-file|field|raw-field))$ ]]; then o2=$p v=$w ow=$pa; fi
+    elif [[ $w =~ ^(-[fF])(.+)$ ]]; then o2=${BASH_REMATCH[1]} v=${BASH_REMATCH[2]} v=${v#=}
+    elif [[ $w =~ ^(--(body-file|field|raw-field))=(.*)$ ]]; then o2=${BASH_REMATCH[1]} v=${BASH_REMATCH[3]}
+    fi
+    p=$w pv=$iv pa=$at
+    [ -n "$o2" ] && [ -n "$v" ] || continue
+    if [[ $o2 != --body-file && $v == *=* ]]; then
+      [[ $v == body=* ]] || continue
+      x=${s:ow:at+${#m}-ow} x=${x//$'\n'/ }; [ "${#x}" -le 40 ] || x="${x:0:40}..."; bw+=${bw:+, }$x nb=$((nb + 1))
+      if [[ $v == body=@?* && $o2 != -f && $o2 != --raw-field ]]; then bf=${v#body=@} ba=$ow; else bf='' ba=''; fi
+    elif [[ $o2 != -f && $o2 != --raw-field ]]; then bf=$v ba=$ow
+    fi
+  done
+  [ "$nb" -gt 1 ] || bw=''
+  # shellcheck disable=SC2034 # BF_DUP: read by filing_part (filing-cause.sh), which sources this file
+  BF_DUP=$bw
+  [ -n "$bf" ] || return 1
+  # shellcheck disable=SC2034 # BF, BF_AT: read by filing_part (filing-cause.sh), which sources this file
+  BF=$bf BF_AT=$ba
 }
 # dw_word <text> <word>: sets DW_WORD to the first word of the text, as the word walks of owned and dw_bodies read it:
 # filing_part's word pattern (<word>), or the first character when it matches none. That pattern does not end a word at
@@ -220,12 +275,12 @@ issue_no_donewhen() {
   ! issueform "$FT_DW" > /dev/null
 }
 # donewhen_refusal: the refusal text of no_donewhen: ISSUEFORM_WHY (lib/issueform.sh, which lib.sh sources), the text
-# gh_write gives, or, when the body the command gives cannot be read, a text that names its file or its stdin
-# redirections (unread_refusal, filing-cause-case.sh), or, for a body option word dw_bodies cannot read, a text that
+# gh_write gives, or, when the body the command gives cannot be read, a text that names its file, its stdin
+# redirections or its repeated `body=` fields (unread_refusal, filing-cause-case.sh), or, for a body option word dw_bodies cannot read, a text that
 # names that word (FT_DWODD).
 donewhen_refusal() {
   if unread_refusal '"## Done when" section'; then :
   elif [ -n "$FT_DWODD" ]; then
-    printf 'Not run: the body option %s is written with a quote, a backslash or a cat that is not one whole word of one plain file name, so its "## Done when" section could not be checked. Write it as --body <text>, -b <text> or --body "$(cat <file>)", and run the command again.' "$FT_DWODD"
+    printf 'Not run: the body option %s is written with a quote, a backslash or a cat that is not one whole word of one plain file name, so its "## Done when" section could not be checked. Write it as --body <text>, -b <text>, -f body=<text> or --body "$(cat <file>)", and run the command again.' "$FT_DWODD"
   else printf '%s' "$ISSUEFORM_WHY"; fi
 }

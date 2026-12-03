@@ -175,6 +175,7 @@ class Machine:
     def __init__(self, f, c, guard, spent, now):
         self.loop = healthin.loopruns(f)
         self.says = healthin.says(f) if self.loop else None
+        procs.snaphook("health")
         self.free = procs.dfk(f.cards)
         pct = guard.get("pct") if guard else None
         st = healthin.statenow(f, c, pct, self.free, spent)

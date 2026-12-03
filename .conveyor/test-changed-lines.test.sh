@@ -95,10 +95,12 @@ cp "$F/tc.sh" "$R/.conveyor/test-changed.sh"
 # the run says the line it refused. Bugs it catches: the refusal was dropped, so nothing said why the map chose nothing;
 # and (E8) a fallback that drops or adds cases: the run selects what it selects with no map at all, and under
 # CONVEYOR_PY_VERIFY=1 its bash twin, which reads no broken map either, is compared too (a differing twin exits 1).
-git -C "$R" rm -q "$M" && git -C "$R" commit -qm 'no map' -- "$M" && want=$(cases) && git -C "$R" reset -q HEAD~1 \
+# Each file's cases, not a.test.sh's alone: a fallback that added b.test.sh's or d.test.sh's case passed (E8).
+allcases() { cases > /dev/null; grep -a '^TESTRUN case	' "$F/log/test-changed.log" | cut -f2,3 | LC_ALL=C sort | paste -sd ' ' -; }
+git -C "$R" rm -q "$M" && git -C "$R" commit -qm 'no map' -- "$M" && want=$(allcases) && git -C "$R" reset -q HEAD~1 \
   && git -C "$R" checkout -q -- "$M" && [ -n "$want" ] || no "the selection with no map could not be read: '$want'"
 printf '<<<<<<< HEAD\n' >> "$M" && git -C "$R" commit -qm 'a broken map' -- "$M" || no "the broken map could not be committed"
-got=$(cases)
+got=$(allcases)
 [ "$(cat "$F/rc")" = 0 ] && [ "$got" = "$want" ] \
   && grep -qE '^test-changed: pylib.testsel cov of conveyor/lib/f.sh refused its input: testsel: coverage.jsonl line [0-9]+: no JSON$' "$F/out" \
   && ok "a coverage map with a broken line is left out, and the run names the line" \
@@ -393,9 +395,15 @@ t_gen() {
 EOF
 git -C "$R" checkout -q "$SHA" -- conveyor/lib/f.sh && git -C "$R" add -A && git -C "$R" commit -qm "f back, t_gen" || no "f.sh could not be put back"
 (cd "$R" && bash .conveyor/coverage.sh) > "$F/trace.out" 2>&1
-l4=$(jq -rn '[inputs] as $m | (reduce ($m[] | select(has("unit"))) as $x ({}; .[$x.unit | tostring] = $x.case)) as $u
-  | $m[] | select(.fn == "big" and .line == 4) | [.units[] | $u[tostring]] | sort | join(" ")' "$M" 2>/dev/null)
-[ "$l4" = "c01 c02 gen" ] && [ "$(jq -c 'select(.fn == "big" and has("line")) | .line' "$M" | sort -n | paste -sd ' ' -)" = "2 3 4 6 8" ] \
+# linecases <line>: the cases the traced map lists on that line of big(), sorted.
+linecases() {
+  jq -rn --argjson l "$1" '[inputs] as $m | (reduce ($m[] | select(has("unit"))) as $x ({}; .[$x.unit | tostring] = $x.case)) as $u
+    | $m[] | select(.fn == "big" and .line == $l) | [.units[] | $u[tostring]] | sort | join(" ")' "$M" 2>/dev/null
+}
+l4=$(linecases 4); l6=$(linecases 6)
+# Line 6 too, which t_gen ran (big y). Bug it catches: a row of line 6 that left out gen passed, as only line 4's was read.
+[ "$l4" = "c01 c02 gen" ] && [ "$l6" = "$(seq -w 3 60 | sed 's/^/c/' | paste -sd ' ' -) gen" ] \
+  && [ "$(jq -c 'select(.fn == "big" and has("line")) | .line' "$M" | sort -n | paste -sd ' ' -)" = "2 3 4 6 8" ] \
   && ok "a traced run keeps, of a function 60 cases ran, the cases that ran each of its lines" \
-  || no "traced line rows of big(): line 4 '$l4', lines $(jq -c 'select(.fn == "big" and has("line")) | .line' "$M" | paste -sd ' ' -): $(tail -n 20 "$F/trace.out")"
+  || no "traced line rows of big(): line 4 '$l4', line 6 '$l6', lines $(jq -c 'select(.fn == "big" and has("line")) | .line' "$M" | paste -sd ' ' -): $(tail -n 20 "$F/trace.out")"
 exit $bad

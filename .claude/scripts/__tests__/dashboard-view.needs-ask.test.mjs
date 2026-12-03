@@ -37,6 +37,23 @@ test('Needs you: a card that asks shows its question with one button per option,
   assert.deepEqual(rows(w), [], 'the answered card left Needs you');
 });
 
+// Bug it catches: the head's Needs you tile and the Overview tab's count read only the waiting and blocked cards, so with
+// one asking card and nothing else the tile said a green 0 and the tab had no count over a question in Needs you.
+test('Needs you: an asking card counts on the head tile and the Overview tab', () => {
+  // One page for each snapshot: the tab's count holds the other panels' counts too, so the ask's is the difference.
+  const page = (asks) => {
+    const d = withAsks(asks), w = boot();
+    Object.assign(d.panels.needs.data.cards, { waiting: [], blocked: [], opened: [] });
+    deliver(w, d);
+    const n = (w.document.querySelector('#tabs [data-tab="overview"] .tab-count')?.textContent || '').replace(/\D/g, '');
+    return { tile: w.document.querySelector('#stats .stat[data-stat="needs"] .stat-value').textContent, tab: Number(n || 0) };
+  };
+  const none = page([]), one = page([ASK]);
+  assert.equal(none.tile, '0', 'cards {waiting: [], blocked: [], asks: []}: the tile says 0');
+  assert.equal(one.tile, '1', `cards {waiting: [], blocked: [], asks: [${CARD}]}: the tile counts the asking card`);
+  assert.equal(one.tab, none.tab + 1, `cards {waiting: [], blocked: [], asks: [${CARD}]}: the Overview tab counts the asking card`);
+});
+
 // Bug it catches: an entry the page cannot answer (one option, five, an option that is no text, no card id, no asking time) drew
 // buttons that sent a number `conveyor.sh decide` refuses; and a refused answer left the buttons disabled for good.
 test('Needs you: an ask of another shape is left out, and a refused answer gives the buttons back', async () => {

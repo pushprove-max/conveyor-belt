@@ -239,14 +239,17 @@ ga: a check is owed for #5: - 2026-11-27 10:00 ET: OWED: check ga #5 after it la
 # example/ga#9 is ga's by its repository (record_of).
 git -C "$T/ga" remote add origin https://github.com/example/ga.git
 printf '%s\n' '- 2026-11-27 10:00 ET: OWED: check fork/ga#6 after it lands.' '- 2026-11-27 10:01 ET: OWED: check https://github.com/example/ga/issues/7 after it lands.' \
-  '- 2026-11-27 10:02 ET: OWED: check gb issue  #8 after it lands.' '- 2026-11-27 10:03 ET: OWED: check example/ga#9 after it lands.' > "$T/ga.fd/state.md"
-# "gb issue  #8" (two spaces) is gb's alone: it wakes for gb's #8, and a reference read as no issue would give none.
-snap ga '' '6, 7, 8, 9'; snap gb '' 8
-check 'fork/ga#6, example/ga/issues/7, gb issue  #8 and example/ga#9 named, ga #6 to #9 and gb #8 landed: one wake' poll ga
-check 'it names the link and example/ga#9 for ga, and gb issue  #8 for gb alone' test "$(cat "$T/ga.wake")" = "Conveyor: ga: check owed: #7 #9 | gb: check owed: #8
+  '- 2026-11-27 10:02 ET: OWED: check gb issue  #8 after it lands.' '- 2026-11-27 10:03 ET: OWED: check example/ga#9 after it lands.' \
+  '- 2026-11-27 10:04 ET: OWED: check gb issue #10 after it lands.' > "$T/ga.fd/state.md"
+# "gb issue  #8" (two spaces) and "gb issue #10" (one space) are gb's alone: each wakes for gb's issue, and a reference
+# read as no issue would give none. Both forms are named, so a reader that handles one form alone fails here.
+snap ga '' '6, 7, 8, 9, 10'; snap gb '' '8, 10'
+check 'fork/ga#6, example/ga/issues/7, gb issue  #8, example/ga#9 and gb issue #10 named, ga #6 to #10 and gb #8 and #10 landed: one wake' poll ga
+check 'it names the link and example/ga#9 for ga, and gb issue  #8 and gb issue #10 for gb alone' test "$(cat "$T/ga.wake")" = "Conveyor: ga: check owed: #7 #9 | gb: check owed: #8 #10
 ga: a check is owed for #7: - 2026-11-27 10:01 ET: OWED: check https://github.com/example/ga/issues/7 after it lands.
 ga: a check is owed for #9: - 2026-11-27 10:03 ET: OWED: check example/ga#9 after it lands.
-gb: a check is owed for #8: - 2026-11-27 10:02 ET: OWED: check gb issue #8 after it lands."
+gb: a check is owed for #8: - 2026-11-27 10:02 ET: OWED: check gb issue #8 after it lands.
+gb: a check is owed for #10: - 2026-11-27 10:04 ET: OWED: check gb issue #10 after it lands."
 
 [ "$fails" = 0 ] || { cat "$T"/*.err >&2; exit 1; }
 echo "ok watch-landed" # the pass of the case its FAIL lines name, as the main-red proof reads it

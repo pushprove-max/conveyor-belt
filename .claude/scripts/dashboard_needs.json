@@ -11,5 +11,6 @@
   {"kind": "shutDeps", "from": ["needsYou", "shutDeps"], "title": "Dependencies that cannot land"},
   {"kind": "pick", "from": ["needsYou", "pick"], "title": "Pick settings"},
   {"kind": "waiting", "from": ["needsYou", "waiting"], "title": "Waiting for your yes"},
-  {"kind": "blocked", "from": ["needsYou", "blocked"], "title": "Blocked cards"}
+  {"kind": "blocked", "from": ["needsYou", "blocked"], "title": "Blocked cards"},
+  {"kind": "asks", "from": ["needsYou", "asks"], "title": "Cards that ask you"}
 ]

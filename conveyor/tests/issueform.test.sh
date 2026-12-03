@@ -98,6 +98,19 @@ t_issueformshapes() {
   out=$(issueform "$b") || fail "issueform refused the body '$b': $out"
 }
 
+# Bug caught: the gate read the section with an awk copy of DONEWHEN's rule whose whitespace was a space or a tab alone,
+# while DONEWHEN's jq reads a no-break space (U+00A0) as whitespace too. A fenced "-<no-break space>example" at the
+# section's indent passed the gate, and DONEWHEN read it as a second item; a fenced "##<no-break space>Example" before
+# the bullet passed, and DONEWHEN ended the section there and read no item. Each body is refused.
+t_issueformnbsp() {
+  local b out n
+  for b in $'## Done when\n- x\n~~~\n - sample\n- example\n## Done when\n~~~|["x","example"]' $'## Done when\n~~~\n## Example\n~~~\n- x|[]'; do
+    n=$(jq -Rsc "$DWSECT"'dwbullets(.)' <<<"${b%|*}")
+    [ "$n" = "${b##*|}" ] || fail "DWSECT read the items $n of the body '${b%|*}', not ${b##*|}: the case no longer shows the bug"
+    ! out=$(issueform "${b%|*}") && { [ "$out" = "$ISSUEFORM_WHY" ] || [ "$out" = "${ISSUEFORM_TWICE//<lines>/1, 6}" ]; } || fail "issueform passed the body '${b%|*}', of which DONEWHEN reads the items $n: $out"
+  done
+}
+
 # Each engine template files a body issueform passes, with the bullet the issue's design names for it. Each case files
 # through the template's own function, as the loop calls it: a template with no section is refused by gh_write.
 t_issueformflaky() {

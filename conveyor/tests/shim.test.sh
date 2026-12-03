@@ -248,3 +248,36 @@ t_shimcacheplaces() {
   [[ $t =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - t)) -ge 0 ] && [ $((EPOCHSECONDS - t)) -lt 30 ] \
     || fail "with no EPOCHSECONDS the cache file's time is not now: $t"
 }
+
+# Bug it catches (issue 2556): with core.fsmonitor on in the checkout and its monitor hung, the guard hook's
+# `git ls-files` (its tracked roots, read for a command that names a path) waited on the monitor past the hook's 30 s
+# limit, and Claude Code blocked the call with no reason. Here core.fsmonitor names a hook that never answers; the
+# guard, run through the shim as hooks/hooks.json runs it, must answer (refuse a shell write to a tracked folder) in
+# its limit with the monitor never asked. Once with no GIT_CONFIG_* pairs, once with the user's own pair turning the
+# monitor on: the shim's pair goes after it and wins.
+t_shimnofsmonitor() {
+  shc_setup; local mon=$T/$CASE/monitor d cmd in out rc v i
+  tune --arg c "$C1" '.plugin.commit = $c'
+  # The install holds the guard, its parts and the engine part it sources, no more.
+  mkdir -p "$VS/$C1/.claude" "$VS/$C1/conveyor/lib" && cp -a "$SRC/../.claude/hooks" "$VS/$C1/.claude/" \
+    && cp "$SRC/lib/portable.sh" "$VS/$C1/conveyor/lib/" || fail "the install of the guard"
+  # A tracked folder of the checkout: a shell write into it is code, which the guard refuses.
+  d=src; mkdir -p "$R/$d" && echo x > "$R/$d/a" && git -C "$R" add "$d" \
+    && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm "$d" || fail "the tracked folder $d"
+  # The monitor holds none of the call's streams; timeout ends the guard's process group, it and its git too.
+  printf '#!/bin/sh\necho $$ >> "%s.pids"\nexec sleep 600 < /dev/null > /dev/null 2>&1\n' "$mon" > "$mon" || fail "the hung monitor" # sleep: the monitor that never answers; nothing waits for it to end
+  chmod +x "$mon" && git -C "$R" config core.fsmonitor "$mon" || fail "the hung monitor"
+  SHIM_MONPIDS=$mon.pids; trap 'kill $(cat "$SHIM_MONPIDS" 2>/dev/null) 2>/dev/null' EXIT
+  cmd="cp $d/a $d/b" in=$(jq -cn --arg c "$cmd" '{session_id: "s1", hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {command: $c}}')
+  local -a unset=() kept=(); for v in $(compgen -e | grep '^GIT_CONFIG_'); do unset+=(-u "$v"); done
+  for i in 0 1; do
+    ((i == 0)) || kept=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor "GIT_CONFIG_VALUE_0=$mon")
+    : > "$mon.pids"
+    out=$(cd "$R" && exec env "${unset[@]}" -u CONVEYOR_MAIN -u CONVEYOR_PIN -u CONVEYOR_LANE CLAUDE_PROJECT_DIR="$R" CONVEYOR_HOOK=1 \
+      CONVEYOR_TEST_SHM="$T/$CASE/shm" CONVEYOR_HOOK_FIRE_LOG="$T/$CASE/fire.jsonl" "${kept[@]}" \
+      timeout "$(loadlimit 30)" bash "$SRC/../shim.sh" .claude/hooks/bash-guardrails.sh 2>&1 <<<"$in"); rc=$?
+    [ ! -s "$mon.pids" ] || fail "the guard's git asked the monitor (pairs given: ${kept[*]:-none}), input $in: rc $rc, $out"
+    [ "$rc" = 2 ] && [[ $out == *"BLOCKED: an in-place write to $d/b"* ]] \
+      || fail "the guard did not refuse in its limit (pairs given: ${kept[*]:-none}), input $in: rc $rc (124: timed out), $out"
+  done
+}

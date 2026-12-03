@@ -44,7 +44,9 @@ leanpath() { # <claude|serena>
       k="names the $1 file $p, which is now a link to ${t:-a path that cannot be read}" ;;
     *) k="names the $1 file as an older engine wrote it (${p:-no file})" ;;
   esac
-  echo "conveyor: the lean settings' record $r $k: the file that Conveyor wrote is not known, so the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names (for serena:web_dashboard, set web_dashboard back to true) and keep your other changes, then remove $r" >&2
+  # The way out names the values Conveyor wrote (LEANKEYS): a setting the user changed since is the user's, as leanno() keeps it.
+  t=$(jq -r 'map("\(.key) \(.value | tojson)") | join(", ")' <<<"$LEANKEYS") || t=''
+  echo "conveyor: the lean settings' record $r $k: the file that Conveyor wrote is not known, so the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names and that still have the value Conveyor wrote ($t; for serena:web_dashboard, set web_dashboard back to true while it is false) and keep your other changes, then remove $r" >&2
   return 1
 }
 leanclaudef() { local p; p=$(leanpath claude) && p_realpath "$p"; }

@@ -77,3 +77,18 @@ t_splitresumekeptremoved() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[[100102,[],null],[100103,[],null]]'$'\n'"[[100102,[],$held],[100103,[],null]]"$'\n'"[[100102,[],$held],[100103,[],null]]" ] \
     || fail "upnext of the open issues read after control depends 100102 remove 100103 ($(cat "$T/$CASE/read1" 2>/dev/null)), begun the second after c7-7's split line ($t), does not offer #100102 with no wait, or begun in that second or with no readAt does not hold it (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# openissues() stamps readAt when the read began, which t_splitresumekeptremoved's fixed clock cannot tell from when it
+# ended. Bug caught: a stamp taken after the GitHub calls made a read begun before a split line look newer than it, so
+# the pick offered a slice the split still held. On the real clock, gh's list notes the second it starts and returns in
+# a later one (a wait on the clock: no event marks the turn of a second); readAt is no later than that start. The
+# clock's value does not change the result, so a kept pass stays true.
+t_splitresumekeptreadat() {
+  setup "[$(issue 7 2026-01-01)]"
+  # stub: the shared gh stub's list runs this first; it returns only once the second it started in has passed.
+  printf '%s\n' 's=$EPOCHSECONDS; echo "$s" > "$STUB/liststart"; while [ "$EPOCHSECONDS" = "$s" ]; do :; done' > "$STUB/list-cmd"
+  fx_in 'unset CONVEYOR_NOW; openissues number | jq -r ".[0].readAt"'
+  [ "$RC" = 0 ] && [ -s "$STUB/liststart" ] \
+    && jq -en --arg r "$(cat "$T/$CASE/run.out")" --argjson s "$(cat "$STUB/liststart")" '$r | fromdate <= $s' > /dev/null \
+    || fail "openissues number, its gh list started at $(cat "$STUB/liststart" 2>/dev/null) and ended a second later, stamped readAt after that start (exit $RC): $(cat "$T/$CASE/run.out")"
+}

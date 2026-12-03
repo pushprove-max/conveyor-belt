@@ -115,10 +115,11 @@ t_restartmarkrun() {
 # beta's release lock is reached only through the host file's records (relfreeze()), not through alpha's CARDS.
 # beta's cards folder is the fixture's, kept by a name reccards() reads (its state's cards-folder, a link to it).
 # relnow(), run in mrrun, is beta's real release-run prep 1.1.0, as a loop on an older pin starts it: in a process of
-# its own, with no hold of the machine's lock; its output and exit code go to during.out and during.rc. onkick() runs
-# it once, at the first call to the service manager that stops the old loop: kick(), or on macOS install-service's
-# launchctl bootout (its bootstrap comes after the old loop has stopped, too late to show a gap before it).
-RELNOW='relnow() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" release-run prep 1.1.0 > "$T/$CASE/during.out" 2>&1; echo $? > "$T/$CASE/during.rc"; }; onkick() { [ -e "$T/$CASE/during.rc" ] || case $(tail -n 1 "$T/$CASE/kicks") in "$(kick)"|"launchctl bootout gui/"*"/conveyor-machine") relnow;; esac; }'
+# its own, with no hold of the machine's lock; relnow [<suffix>] writes its output and exit code to during<suffix>.out
+# and during<suffix>.rc. onkick() runs it once at the first call to the service manager that stops the old loop:
+# kick(), or on macOS install-service's launchctl bootout. On macOS it runs it once more at launchctl bootstrap, to
+# during-boot: the old loop may not have ended at the bootout, so the locks must still be held there.
+RELNOW='relnow() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" release-run prep 1.1.0 > "$T/$CASE/during${1:-}.out" 2>&1; echo $? > "$T/$CASE/during${1:-}.rc"; }; onkick() { case $(tail -n 1 "$T/$CASE/kicks") in "$(kick)"|"launchctl bootout gui/"*"/conveyor-machine") [ -e "$T/$CASE/during.rc" ] || relnow;; "launchctl bootstrap gui/"*) [ -e "$T/$CASE/during-boot.rc" ] || relnow -boot;; esac; }'
 relred() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
   runsetup ''
@@ -175,6 +176,9 @@ svcrel() {
     installservice'
   [ "$RC" = 0 ] && grep -qxF "$stop" "$T/$CASE/kicks" 2>/dev/null \
     || fail "install-service in alpha ($1), on a pin newer than the machine's loop, failed (exit $RC; a release run beta started as the old loop stopped refuses it) or did not stop the old loop with $stop: $(cat "$T/$CASE/kicks" "$T/$CASE/during.out" "$T/$CASE/run.out" 2>&1)"
+  # macOS: beta's release-run prep at launchctl bootstrap, after the bootout, must be refused too.
+  [ "$1" != Darwin ] || { [ "$(cat "$T/$CASE/during-boot.rc" 2>/dev/null)" = 2 ] && grep -qF 'release-prep or release is already running' "$T/$CASE/during-boot.out"; } \
+    || fail "install-service ($1): release-run prep, started at launchctl bootstrap after the bootout of the old loop, was not refused by the release lock (the old loop may still run then): exit $(cat "$T/$CASE/during-boot.rc" 2>&1), $(cat "$T/$CASE/kicks" "$T/$CASE/during-boot.out" 2>&1)"
   relafter "install-service ($1)"
 }
 t_servicegorelrefused() { svcrel "$(uname -s)"; }
@@ -246,12 +250,13 @@ t_restartswitch() {
 }
 # Bug it catches: a go that did not read the marker again under the lock (restartgo()) restarted the service after a
 # --cancel that came after the last look at the cards and said the restart was stopped. Here --cancel runs through
-# the real command right after that look found no card: it succeeds, and the waiting command restarts nothing and
-# keeps no marker.
+# the real command as the go asks for the machine's lock: after the last look and after every read of the marker
+# outside the lock, so a check of the marker there alone does not see it. It succeeds, and the waiting command
+# restarts nothing and keeps no marker.
 t_restartcancelgap() {
   mrsetup 0 0
-  mrrun 'eval "$(declare -f restartbusy | sed "1s/restartbusy/realbusy/")"
-    restartbusy() { local b; b=$(realbusy) || return 1; [ -n "$b" ] || { ( machinerestart --cancel ) > "$T/$CASE/cancel.out" 2>&1; echo $? > "$T/$CASE/cancel.rc"; }; printf "%s" "$b"; }
+  mrrun 'eval "$(declare -f mlocked | sed "1s/mlocked/reallocked/")"
+    mlocked() { [ "$1" != restartgo ] || [ -e "$T/$CASE/cancel.rc" ] || { ( machinerestart --cancel ) > "$T/$CASE/cancel.out" 2>&1; echo $? > "$T/$CASE/cancel.rc"; }; reallocked "$@"; }
     machinerestart'
   [ "$(cat "$T/$CASE/cancel.rc" 2>/dev/null)" = 0 ] || fail "--cancel after the last look did not succeed: $(cat "$T/$CASE/cancel.out" 2>&1)"
   [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "the service was restarted after --cancel said it was stopped (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
@@ -275,17 +280,36 @@ t_restartoldpin() {
 # Bug it catches: the go counted only the slot files under the lock, so a card that beta's older loop started after
 # the last look and that waits by its next turn (loop.json 1, written first, then the slot file 0 under the lock, as
 # turncount() and slotturn() write them) was stopped by the restart. Here beta's loop takes a slot through the real
-# roomed(), then writes that turn: within a 1-minute limit, machine-restart restarts nothing and names beta's card.
+# roomed(), then its card waits (its .idle mark) and one real turn of beta's run() (the card adopted, as at a restart;
+# the parts that write no count stubbed) writes both counts in the order run() calls turncount() and turnask(). The
+# case writes neither count and orders neither write. After each of the two writes (turnsay(), slotturn()) the
+# restart's count (restartbusy()) looks, as a go between them would, and must name beta's card: a turn that wrote the
+# slot file's 0 before loop.json, or left the waiting card out of loop.json, fails there. Within a 1-minute limit,
+# machine-restart restarts nothing and names beta's card.
 t_restartoldidle() {
   mrsetup 0 0
   mrrun 'eval "$(declare -f restartbusy | sed "1s/restartbusy/realbusy/")"
+    eval "$(declare -f turnsay | sed "1s/turnsay/realsay/")"; eval "$(declare -f slotturn | sed "1s/slotturn/realslot/")"
+    turnsay() { realsay; printf "%s\n" "$(realbusy)" >> "$T/$CASE/looks"; }
+    slotturn() { realslot "$@"; printf "%s\n" "$(realbusy)" >> "$T/$CASE/looks"; : > "$T/$CASE/slotted"; exit 0; } # the turn ends at its slot write
+    capfree() { :; } # lib/cardland.sh, which machine.sh does not load: it lets held cards go, and no card is held here
+    . "$SRC/lib/turns.sh" || exit 9 # turnmark(), which run() calls and machine.sh does not load
+    # The parts of the turn of beta that write neither count: turnopen() as it reads the control record, the sweeps at
+    # the start of run(), and the reads in turnask() before its slotturn(): apifresh() says an API error is fresh, so no
+    # issue is asked for.
+    turnopen() { now=running cap=5 ctl="{\"cap\":5}" mhold="" nopack="" nocli="" bhold="" guard="" why="" new="" dayspend="" pct=""; }; turnended() { :; }; turnside() { :; }; codesweep() { :; }; sayself() { :; }; speedretry() { :; }; jqran() { :; }
+    fudepthcap() { :; }; healsparked() { :; }; healsrejudgeturn() { :; }; healsfixedturn() { :; }; healsexpire() { :; }; healssweep() { :; }; urgent() { :; }; apifresh() { :; }; nowclosed() { :; }
+    bturn() { local RUNNING=0 MSLOT=$MACH/slots/beta.json STATE=$B/conveyor/state/cards.jsonl SAYS=$B/conveyor/state/loop.json CARDS=$T/$CASE/bcards; "$@"; }
     restartbusy() { local b; b=$(realbusy) || return 1
-      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( RUNNING=0 MSLOT=$MACH/slots/beta.json STATE=$B/conveyor/state/cards.jsonl; restarting() { return 1; }
-        mlocked roomed "{\"cap\":null,\"paused\":false}" > "$T/$CASE/took" && says "$B" 1 && mlocked slotput 0 false )
+      [ -n "$b" ] || [ -e "$T/$CASE/took" ] || ( restarting() { return 1; }; bturn mlocked roomed "{\"cap\":null,\"paused\":false}" > "$T/$CASE/took" \
+        && mkdir -p "$T/$CASE/bcards" && : > "$T/$CASE/bcards/c1-1.idle" && exec 8>>"$B/conveyor/state/cards.jsonl.run" \
+        && CONVEYOR_ADOPT="$BASHPID c1-1 1 x" bturn run > "$T/$CASE/turn.out" 2>&1 ) # the real turn of beta, its card adopted as at a restart
       printf "%s" "$b"; }
-    sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
-  [ -e "$T/$CASE/took" ] && [ ! -s "$T/$CASE/took" ] && jq -e '.running == 0' "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" >/dev/null \
-    || fail "beta's older loop did not take a slot and then count its card as waiting: $(cat "$T/$CASE/took" "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" "$T/$CASE/run.out" 2>&1)"
+    sleep() { SECONDS=$((SECONDS + 30)); }
+    CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ -e "$T/$CASE/took" ] && [ ! -s "$T/$CASE/took" ] && [ -e "$T/$CASE/slotted" ] && jq -e '.running == 0' "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" >/dev/null \
+    && jq -e '.running == 1 and .waiting == 1' "$B/conveyor/state/loop.json" >/dev/null && [ "$(cat "$T/$CASE/looks")" = $'beta (1 card running)\nbeta (1 card running)' ] \
+    || fail "beta's older loop did not take a slot and then count its card as waiting through its turn, or the restart's count after one of the turn's writes (looks) did not see beta's card: $(cat "$T/$CASE/took" "$XDG_CONFIG_HOME/conveyor/machine/slots/beta.json" "$B/conveyor/state/loop.json" "$T/$CASE/looks" "$T/$CASE/turn.out" "$T/$CASE/run.out" 2>&1)"
   [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] || fail "machine-restart restarted, or did not fail, over the waiting card beta started after the last look (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
   grep -qF "beta (1 card running)" "$T/$CASE/run.out" || fail "the end does not name beta's waiting card: $(cat "$T/$CASE/run.out")"
 }

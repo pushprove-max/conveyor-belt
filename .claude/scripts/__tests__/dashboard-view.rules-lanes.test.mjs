@@ -139,6 +139,19 @@ test('Rules lanes: at 100 lanes of every kind, the Undo of a lower cap sends the
   posts.forEach((p) => assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 8192, `the request is within 8192 bytes: ${Buffer.byteLength(JSON.stringify(p))}`));
 });
 
+// Bug this guards: Default cuts more than one lane (at cap 100, lanes 7 to 100), and an Undo that put back only the
+// first lane it cut, or each lane in the wrong place, passed the cases above, which cut one lane. Each lane here has its
+// own kind, so a lane put back out of place shows.
+test('Rules lanes: at 100 cards at once, the Undo of Default puts back each of the 94 lanes it cut, in place', async () => {
+  const all = ['issue', 'followup', 'test', 'red', 'release', 'hand', 'heal'], lanes = Array.from({ length: 100 }, (_, i) => [all[i % all.length]]);
+  const w = shownWith(100, lanes);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(null, lanes.slice(0, 6)).panels.rules.data.control)) };
+  assert.deepEqual(await sent(w, () => act(ruled(w), 'cap-off').click()), [{ action: 'cap', args: ['off'], repo: 'sample' }]);
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
+    [{ action: 'cap', args: ['100', 'keep'], repo: 'sample' }, ...undoSent([...Array(6).fill(null), ...lanes.slice(6)], lanes.slice(0, 6))],
+    'Undo of Default (from 100) sends the cap, then Card 7 to Card 100 each with its kind, from the 6 lanes the host answered with');
+});
+
 // Bug this guards: at cap 2 with more lanes saved (`control lanes`), an edit sent only the two lanes drawn, and
 // `control lanes` replaced the saved list, so the others were lost with their kinds; Undo put back only the two. The
 // edit and its Undo each send only the lanes they change, so the host keeps the rest (t_lanesedit).
@@ -219,10 +232,15 @@ test('Rules lanes: at 9 cards at once, 9 lanes, Card 9 with its kinds, and a cha
 test('Rules lanes: at 2 cards at once, a change and its Undo keep the lanes saved past them', async () => {
   const w = shownWith(2, [[], [], ['test'], ['red']]);
   assert.equal(row(w).querySelectorAll('.lanes-lane').length, 2, 'a lane for each card at once');
+  // The host answers the edit with the lanes it left, as `lanes edit` does: the Undo's `from` must be those, not the
+  // lanes before the edit, which the host would refuse.
+  const before = w.reply, left = JSON.stringify(data(2, [['issue'], [], ['test'], ['red']]).panels.rules.data.control);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(left) };
   act(row(w), 'lanes-kind-issue').click();
   assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], null]), 'GitHub issues on Card 1 keeps Card 3 and Card 4');
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([[], null], [[], [], ['test'], ['red']]),
-    'Undo puts back Card 1 as it was and keeps Card 3 and Card 4, from the lanes the host answered with');
+  w.reply = before;
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([[], null], [['issue'], [], ['test'], ['red']]),
+    'Undo puts back Card 1 as it was and keeps Card 3 and Card 4, from the lanes the host answered the edit with');
   assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], []], [[], [], ['test'], ['red']]), 'All open opens the 2 lanes shown alone');
 });
 

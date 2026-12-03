@@ -148,8 +148,11 @@ t_releasepauseretry() {
   rpline "$RPY" picked '' "$(jq -cn --arg y "$RPY" '{title: "y", noIssue: "Card", entry: $y}')"; rpline "$RPY" blocked "the build failed"
   rpline "$RPX" picked '' "$(jq -cn --arg x "$RPX" '{title: "Release notes 1.1.0: add them", noIssue: "Release notes", entry: $x}')"; rpline "$RPX" blocked "the build failed"
   nprec "$RPWAIT"; loop control pause > /dev/null || fail "control pause was refused"
-  rppick; [ -n "$RPOUT" ] && grep -qF "card $RPX: retried once" "$T/$CASE/run.out" \
-    || fail "paused, the notes card $RPX, blocked on its first build, was not given back and picked again: $(cat "$T/$CASE/run.out")"
+  # The pick's own line names a new card whose picked record's entry is the notes card: a pick that logs the retry and
+  # then prints wait has not picked it.
+  rppick; [ "${RPOUT#* }" = "0 false" ] && st "select(.card == \"${RPOUT%% *}\" and .step == \"picked\") | .entry" | grep -qxF "$RPX" \
+    && grep -qF "card $RPX: retried once" "$T/$CASE/run.out" \
+    || fail "paused, the notes card $RPX, blocked on its first build, was not given back and picked again (the pick printed \"$RPOUT\"): $(cat "$T/$CASE/run.out")"
   [ "$(st "select(.card == \"$RPY\") | .step" | tail -n 1)" = blocked ] && ! grep -qF "$RPY" "$ST/retried.jsonl" 2>/dev/null \
     || fail "paused, Y ($RPY), blocked on its first build, was given back: $(st "select(.card == \"$RPY\")")"
 }

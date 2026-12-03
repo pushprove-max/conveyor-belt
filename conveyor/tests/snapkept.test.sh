@@ -475,10 +475,12 @@ t_snapkeptnoloop() {
 }
 
 # The Board's panels (panels(), .claude/scripts/dashboard_panels.sh) from the snapshot <file> as one record's read, the
-# parts beside it (limit, decisions, lanes, Foremen) none: the Board's own jq program, not the page server.
+# parts beside it (limit, decisions, lanes, Foremen) and the kept Foreman note times (dashboard.sh foreman_notes)
+# none: the Board's own jq program, not the page server.
 snapkept_board() { # <file>
   ( export HERE=$SRC/../.claude/scripts RUN=$T/$CASE/board OUT=$T/$CASE/board NOW; NOW=$(date +%s)
     iso() { (export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"); }
+    foreman_notes() { echo '{}'; }
     mkdir -p "$RUN" && . "$HERE/dashboard_panels.sh" || exit 1
     jq -c '{host: "h", local: true, reachable: true, error: null, records: [{repo: "alpha", snap: ., steered: true, repoUrl: null, lastPushAt: null, readAt: .snapshotAt}]}' "$1" > "$RUN/conveyor.json" \
       && echo '{"limit": null}' > "$RUN/limit.json" && echo '{"decisions": null, "unsent": []}' > "$RUN/decisions.json" \
@@ -560,4 +562,22 @@ t_snapkepthour() {
   snapkept_setup; snapkept_py "echo build >> '$log'"
   snapkeptidleold '{state: "paused", cards: []}' 3700
   snapkeptidlewait && [ -s "$log" ] || fail "an idle belt's snapshot dated in an earlier hour was kept, not built again"
+}
+# Each self-heals entry reaches the Board with the file the snapshot groups it by (healssnap(), lib/snapshot.sh). Bug
+# it catches: a projection that dropped `file` put every entry of the live Board in the no-file group, while the
+# healssnap cases and the jsdom cases, which give `file` themselves, still passed.
+t_snapkeptheals() {
+  local x id f
+  snapkept_setup
+  for x in 'h00000000001|[P2] lib/a.sh:3 a late read' 'h00000000002|a wrong word'; do
+    IFS='|' read -r id f <<<"$x"
+    jq -cn --arg id "$id" --arg f "$f" '{id: $id, time: "2026-11-30T00:00:00Z", card: "c5", issue: 5, repo: "r", area: null,
+      finding: $f, why: "it heals", effect: "self-heals", from: "review"}' >> "$ST/selfheals.jsonl"
+  done
+  loop snapshot --fresh > "$T/$CASE/snap" || fail "the snapshot with two self-heals entries exited non-zero"
+  [ "$(jq -c '.selfheals.entries | map([.id, .file]) | sort' "$T/$CASE/snap" 2>&1)" = '[["h00000000001","lib/a.sh"],["h00000000002",null]]' ] \
+    || fail "the snapshot did not give h00000000001 the file lib/a.sh and h00000000002 none: $(jq -c '.selfheals' "$T/$CASE/snap" 2>&1 | head -c 2000)"
+  snapkept_board "$T/$CASE/snap" > "$T/$CASE/panels" || fail "the Board's panels did not build: $(head -c 2000 "$T/$CASE/panels")"
+  [ "$(jq -c '.panels.declined.data.heals[0].entries | map([.id, .file]) | sort' "$T/$CASE/panels" 2>&1)" = '[["h00000000001","lib/a.sh"],["h00000000002",null]]' ] \
+    || fail "the Board's self-heals entries did not keep the snapshot's files (lib/a.sh, none): $(jq -c '.panels.declined.data.heals' "$T/$CASE/panels" 2>&1 | head -c 2000)"
 }

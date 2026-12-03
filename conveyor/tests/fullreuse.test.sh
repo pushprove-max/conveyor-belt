@@ -51,6 +51,18 @@ t_fullreusecmd() {
   [ "$(ftl 'select(.sha == "'"$B"'") | [.state, .reused]')" = '["passed",null]' ] || fail "a whole suite's line says it reused a run: $(cat "$ST/fulltest.jsonl")"
 }
 
+# Bug: with the pack's test.cache "off" (where a run may reuse an earlier one, suitereuse()), `full-test --no-cache`
+# after the green run on B, on B again, reused that run and ran nothing, where it must run every file.
+t_fullreusenocache() {
+  local A B got n
+  rrsetup full; tune '.test.cache = "off"'
+  rrfull; rm -f "$STUB/ran"; n=$(($(ftlines) + 1))
+  loop full-test --no-cache > "$T/$CASE.c" 2>&1 || fail "full-test --no-cache did not start on B: $(cat "$T/$CASE.c")"
+  ftended "$n"; got=$(sort "$STUB/ran" 2>/dev/null | paste -sd' ' -)
+  [ "$got" = "t/f1.test.sh t/f2.test.sh t/f3.test.sh" ] || fail "full-test --no-cache on B, green already, with test.cache off ran '$got', not every file"
+  [ "$(ftl 'select(.sha == "'"$B"'") | [.state, .reused]' | tail -n 1)" = '["passed",null]' ] || fail "full-test --no-cache says it reused a run: $(cat "$ST/fulltest.jsonl")"
+}
+
 # Bug (#710): docs/configuration.md said Push landed and Run full test suite run the whole suite on each click, where
 # fulltest.sh reuses a green run on the same commit, reruns failed, changed and test.command-selected files, and runs
 # the whole suite after a test setting or a suite command file (not a changed-tests command file) changes.

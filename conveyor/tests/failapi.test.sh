@@ -341,6 +341,22 @@ t_apiresumecodexrun() {
   [ "$(grep -m 1 '^{' "$T/$CASE/run.out" | jq -c '[.tokens.codex, .usage.input, .usage.output]')" = '[22,20,2]' ] \
     || fail "the resumed Codex try that wrote no token count was charged the earlier try's total again: $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: session1() dropped the tokens a resumed Codex try spent before it was cut off (its session file's
+# total less the one its thread began with, cxtry() and cxsince()), so the step's usage left them out. As
+# t_apiresumecodexrun, but the resume adds a count to th-1's file first (11 to 17): 11 + 6 + 11 = 28 in all, not 22.
+t_apiresumecodexcount() {
+  cxsetup; export -f cxstart; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  # shellcheck disable=SC2016 # expanded in the codex stub
+  printf '%s\n' 'echo "$*" >> "$STUB/cx-calls"; n=$(wc -l < "$STUB/cx-calls"); r="{\"type\":\"turn.failed\",\"error\":{\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}}"' \
+    'case " $* " in *" resume "*) echo "{\"type\":\"thread.started\",\"thread_id\":\"th-1\"}"; echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":15,\"cached_input_tokens\":0,\"output_tokens\":2}}}}" >> "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-th-1.jsonl"; echo "$r"; exit 1 ;; esac' \
+    'cxstart "th-$n" 10 0 1; echo "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"a\"}}"' \
+    '[ "$n" != 1 ] || { echo "$r"; exit 1; }; echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}"' > "$STUB/cx-cmd"
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."'
+  [ "$RC" = 0 ] && [[ $(sed -n 2p "$STUB/cx-calls") == *" resume th-1 "* ]] && [ "$(wc -l < "$STUB/cx-calls")" = 3 ] \
+    || fail "the refused Codex build was not resumed by its thread, then run fresh: rc $RC, $(cat "$STUB/cx-calls") $(cat "$T/$CASE/run.out")"
+  [ "$(grep -m 1 '^{' "$T/$CASE/run.out" | jq -c '[.tokens.codex, .usage.input, .usage.output]')" = '[28,25,3]' ] \
+    || fail "the resumed Codex try's own count (th-1's total 11 to 17) was not charged once: $(cat "$T/$CASE/run.out")"
+}
 # cxsince() on odd totals. Bug it catches: a resumed try's own usage is its thread's running total less the one it
 # began with, nothing when none was read or no count came since, the whole total when the thread had none before.
 t_cxsince() {

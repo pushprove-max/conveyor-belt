@@ -234,6 +234,26 @@ class IssueAndDay(unittest.TestCase):
         data = "\n".join([line("build", card="a"), line("build", repo="other"), line("build").replace(',"repo":"r"', "")])
         self.assertEqual(json.loads(run("issue", "r", data=data)[1]), [json.loads(line("build", card="a"))])
 
+    def test_a_reviews_judge_call_is_dated_by_its_judge_line(self):
+        """Bug caught: the judge call a review line holds was dated by the review line, so one whose judge line was written
+        before the local midnight (EST5: 04:59:59Z) and its review line after it counted today, while the snapshot (by
+        the judge line, jq/rows.jq) counted it the day before: the guard paused on a spend the Board did not show. A
+        judge line of another card, or one followed by another step of the card, dates no review; a review with no
+        judge line keeps its own time."""
+        judge = {"model": "j", "sec": 3, "usage": {"input": 1}}
+        data = "\n".join([line("judge", time="2026-11-01T04:59:59Z", of="review", model="j", sec=3, usage={"input": 1}),
+                          line("judge", time="2026-11-01T04:59:58Z", card="c2", of="review", model="j", sec=3, usage={"input": 1}),
+                          line("review", time="2026-11-01T05:00:01Z", judge=judge),
+                          line("judge", time="2026-11-01T04:59:59Z", card="c3", of="review", model="j", sec=3, usage={"input": 1}),
+                          line("fix", time="2026-11-01T05:00:02Z", card="c3"),
+                          line("review", time="2026-11-01T05:00:03Z", card="c3", judge=judge),
+                          line("review", time="2026-11-01T05:00:04Z", card="c4", judge=judge)])
+        got = json.loads(run("day", "r", "1793534400", data=data)[1])
+        self.assertEqual([[x.get("card"), x["step"], x["time"]] for x in got],
+                         [["c1", "review", "2026-11-01T05:00:01Z"], ["c3", "fix", "2026-11-01T05:00:02Z"], ["c3", "review", "2026-11-01T05:00:03Z"],
+                          [None, "judge", "2026-11-01T05:00:03Z"], ["c4", "review", "2026-11-01T05:00:04Z"], [None, "judge", "2026-11-01T05:00:04Z"]],
+                         f"day r 1793534400 (EST5) of the lines: {data}")
+
     def test_day_is_the_local_day_of_now(self):
         """Bug caught: a step that ended before the local midnight (EST5: 04:30Z is 23:30 the day before) counts toward
         today, or one after it does not; a blocked line's spent is dated by its own time when it names one; a time

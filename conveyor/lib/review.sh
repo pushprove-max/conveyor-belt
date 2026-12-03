@@ -77,9 +77,9 @@ reviewed() { # <worktree> <brief> [instructions]: prints and fails as review() d
   r=$(jq -r .reason <<<"$x"); printf '%s\n' "${r%%$'\n'*}; run again after ${REVIEW_PAUSE}s: $u"; return 1
 }
 review() { # <worktree> <brief> [instructions, in place of REVIEW]
-  local model effort agent s rc ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
+  local model effort agent s e rc ins=${3:-$REVIEW} br=$2 PROXY_ROLE=reviewer # the reviewer's route (proxyroute())
   newtexts ins; newtexts br # the new code's texts in place of the old code's, for a card that switched (newtexts(), lib/session.sh)
-  s=$(seat reviewer) && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no reviewer model"; return 1; }
+  e=$(mktemp) || { echo "the reviewer's seat could not be looked up: no temporary file for its errors"; return 1; }; s=$(seat reviewer 2>"$e") || { s=$(tr -s '\n' ' ' < "$e"); rm -f "$e"; if [ -n "$s" ]; then echo "the reviewer's seat could not be worked out: ${s% }"; else echo "the pack's models.allowed lists no reviewer model"; fi; return 1; }; rm -f "$e"; jqget "$s" model model effort effort agent agent || { echo "the reviewer's seat is not one this engine reads: $s"; return 1; } # a failed lookup (seat()'s stderr, in $e) is named with its error, never taken for an empty seat
   rc=$(seatwait reviewer "$s" "$1" review) || { echo "$rc"; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
   rm -f "$1.review.new" "$1.spent" "$1.trust"
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix

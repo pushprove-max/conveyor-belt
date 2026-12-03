@@ -109,7 +109,7 @@ const foremanOf = (c) => (c && c.foreman && typeof c.foreman === 'object' && typ
 const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true; };
 const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
 const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
-  waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards ? d.cards.blocked : []) };
+  waiting: (d) => (d.cards ? d.cards.waiting : []), blocked: (d) => (d.cards ? d.cards.blocked : []), asks: (d) => window.DASH_APP.asksOf(d) };
 // The held issues a collaborator or someone outside the project opened (cards.opened, dashboard_panels.sh): one item a project, "N issues from collaborators
 // wait for your yes", with Read them and Later (the item leaves the panel until the issues waiting change; the top band still counts it). Read them walks
 // through them one issue at a time, each with Queue #N (POST /control release of that one issue), Next and Stop. An address with walk
@@ -171,7 +171,7 @@ function needsWalkRow(ctx, btn, again, g) {
   return li;
 }
 const itemsOf = (d) => Object.fromEntries([...kindsOf(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
-  : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['asks', window.DASH_APP.use('needs-ask', {}).asksOf(d)], ['decisions', d.decisions || []]]);
+  : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
 window.DASH_APP.panel({
   id: 'needs',
   title: 'Needs you',
@@ -181,9 +181,9 @@ window.DASH_APP.panel({
   // What stops the loop for the owner is never hidden: a browser that hid it would miss every block.
   alwaysShown: true,
   rows: 5, // the step of its blocked list (ctx.more)
-  // The Overview tab's count ("Overview · 4"): the cards stopped for the owner, as the head's Needs you tile counts
+  // The Overview tab's count ("Overview · 4"): the cards stopped for the owner (waiting, blocked or asking a decision), as the head's Needs you tile counts
   // them (head.js), so the two never disagree, with one for each project's item of issues from others (openedRepos).
-  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length + openedRepos(d).length : 0),
+  attention: (d) => (d.cards && Array.isArray(d.cards.waiting) && Array.isArray(d.cards.blocked) ? d.cards.waiting.length + d.cards.blocked.length + OWN.asks(d).length + openedRepos(d).length : 0),
   count(d) {
     return Object.values(itemsOf(d)).reduce((n, xs) => n + xs.length, 0) + openedShown(d);
   },
@@ -208,7 +208,7 @@ window.DASH_APP.panel({
   render(el, d, ctx) {
     const h = ctx.h;
     const groupOf = (key) => Array.from(el.children).find((g) => g.dataset.group === key);
-    for (const { kind: key, title } of [...kindsOf(d), { kind: 'asks', title: 'Cards that ask you' }, { kind: 'decisions', title: 'Open decisions' }]) {
+    for (const { kind: key, title } of [...kindsOf(d), { kind: 'decisions', title: 'Open decisions' }]) {
       if (groupOf(key)) continue;
       const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));

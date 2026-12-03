@@ -6,10 +6,6 @@
 // the row is greyed until the card leaves Needs you; a refusal gives them back with the host's answer.
 (() => {
   'use strict';
-  // The cards of Needs you's part d that ask: each with a card id, a question, when it asked and 2 to 4 options, all text; an entry of
-  // any other shape is left out.
-  const asksOf = (d) => (d.cards && Array.isArray(d.cards.asks) ? d.cards.asks.filter((x) => x && typeof x.card === 'string' && typeof x.question === 'string' && typeof x.since === 'string'
-    && Array.isArray(x.options) && x.options.length >= 2 && x.options.length <= 4 && x.options.every((o) => typeof o === 'string')) : []);
   // The row of card x; link: the card's link, as Needs you draws it for its other cards; sent: Needs you's POST
   // /control, read as {ok, said} (controlSaid, panels/needs.js).
   function askRow(x, ctx, link, sent) {
@@ -45,5 +41,5 @@
     li.append(head, meta, ask, form, note);
     return li;
   }
-  window.DASH_APP.part('needs-ask', () => ({ asksOf, askRow }));
+  window.DASH_APP.part('needs-ask', () => ({ askRow }));
 })();

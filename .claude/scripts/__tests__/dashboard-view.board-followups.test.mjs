@@ -111,6 +111,8 @@ test('follow-ups: the Board filter hides the follow-up rows it does not keep', (
 test('follow-ups: with no issue queued, Queue does not say "Nothing queued" over a follow-up card to build next', () => {
   // No pin: a pinned card's row takes the place of the empty line (withPins).
   const w = boot({ tab: 'overview' }), d = snapshot();
+  // No test fix c9-t: its cards-next group also hides the empty line, so a Queue that ignores followups-next passed.
+  d.panels.board.data.cards = d.panels.board.data.cards.filter((x) => x.cardKind !== 'test');
   d.panels.board.data.queue = [];
   d.panels.board.data.control.order = [];
   deliver(w, d);
@@ -130,6 +132,8 @@ test('follow-ups: with no issue queued, Queue does not say "Nothing queued" over
 // "Nothing queued", while its head still counts those cards.
 test('follow-ups: with no issue queued, a filter that hides every follow-up card says nothing queued matches it', () => {
   const w = boot({ tab: 'overview' }), d = snapshot();
+  // No test fix c9-t: it alone made the filter-empty count nonzero, so a count without fu.next and fu.held passed.
+  d.panels.board.data.cards = d.panels.board.data.cards.filter((x) => x.cardKind !== 'test');
   d.panels.board.data.queue = [];
   d.panels.board.data.control.order = [];
   deliver(w, d);

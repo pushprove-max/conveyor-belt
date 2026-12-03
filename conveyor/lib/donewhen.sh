@@ -126,12 +126,8 @@ trailerview() { # <worktree>
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 . "${BASH_SOURCE[0]%/*}/dwgone.sh" || return 1 # dwgone, withdrawnpart(): the items the rule Mutation checks off withdraws
-DWITEMS="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
-    | [range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | (if $atend then last else first end) as $i
-    | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
-  def dwtexts: (.body // "") as $b
-    | sect($b; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
-    | map(select((.i | length) == $min) | .t) | if . == [] then $b | dwinline else . end;
+DWITEMS="$DWINLINE$DWSECT"'def dwtexts: (.body // "") as $b
+    | dwbullets($b) | if . == [] then $b | dwinline else . end;
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
     and test("[0-9]\\s*%|\\bpercent|\\bscores?\\b|\\bkill\\s+rates?\\b|\\bat\\s+least\\s+[0-9]|\\ball\\s+(the\\s+)?mutants\\b"; "i");
   def dwgone($b): . as $t | if ($ARGS.named.off // false) != true then [] else

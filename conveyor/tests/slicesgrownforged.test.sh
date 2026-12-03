@@ -124,6 +124,31 @@ t_slicesgrownclosedsibling() {
     || fail "splitcheck c9 7, with #100102 (c8's place 1, src/s2.sh) closed behind 1,000 newer closed issues, did not hand the hold of #100101 to #100103 (c8's place 2, src/s1.sh) (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
+# Then the owner removes "Conveyor card c8" from #100102's note, rewords the note, renames its file heading and closes
+# it. Bug caught: growshut() counted only the closed slices whose note names c8, so #100103 took place 1 (src/s2.sh),
+# and c9 left it without #100101's hold. Bug caught (review): with the note reworded and the heading renamed, growshut()
+# skipped #100102 again. A closed slice that names no card can be c8's, so c9 cannot know the places: it holds #100103.
+t_slicesgrownclosedunnamed() {
+  closedsibling
+  editfiled 100102 'sub("Conveyor card c8 "; "") | gsub("moved this part out"; "split this part out") | sub("## The files of that change this slice builds again"; "## Files")'
+  echo 100102 >> "$STUB/closed"
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100103) != null' "$ST/control.json")" = true ] \
+    && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]}]' ] \
+    || fail "splitcheck c9 7, with #100102 (c8's place 1, src/s2.sh) closed and its note no longer naming c8, reworded and with its heading renamed, did not hold #100103 and hand it the hold of #100101 (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# Then the owner removes "Conveyor card c8" from #100103's note (the last slice) and closes it. Bug caught (review):
+# any closed slice that named no card made c9 hold each open slice of c8, so #100102 (place 1, src/s2.sh), which a
+# later slice cannot move, was held for the owner though it does not take #100101's src/s1.sh. c9 holds nothing.
+t_slicesgrownclosedunnamedlast() {
+  closedsibling; editfiled 100103 'sub("Conveyor card c8 "; "")'; echo 100103 >> "$STUB/closed"
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = false ] \
+    && [ -z "$(st 'select(.card == "c9" and .handed) | .handed | @json')" ] \
+    || fail "splitcheck c9 7, with #100103 (c8's place 2, src/s1.sh) closed and its note no longer naming c8, held #100102 (place 1, src/s2.sh) or handed it a hold (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
 # Then an outside author opens #100100 with the note of #100102, and it is closed; the owner edits the open #100102 to
 # take src/s1.sh too. Bug caught (review): a closed issue counted in c8's places whoever opened it, so c8 had three,
 # more than its plan, and the edited #100102 took the hold beside #100103. c9 hands it to #100103 alone.

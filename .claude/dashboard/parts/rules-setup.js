@@ -301,9 +301,10 @@
   // false. null: the preset's On of Only the Test step runs tests is not offered, as the box does not ask Test step
   // (onbCopyOf does the same for solo). undefined: rule k as the preset holds it.
   function onbPresetPair(k, r, c) {
-    const now = onbInForce(c, S.d).rules, has = (x) => own(r, x);
-    const only = has('teststeponly') && !has('teststep') && r.teststeponly === true && now.teststep === 'solo';
-    const solo = has('teststep') && !has('teststeponly') && r.teststep === 'solo' && now.teststeponly === true;
+    // A rule of p's the user kept at this project's value (OB.set) is not p's: the pair is as saved, with nothing to make room for.
+    const now = onbInForce(c, S.d).rules, has = (x) => own(r, x) && !OB.set.has(x);
+    const only = has('teststeponly') && !own(r, 'teststep') && r.teststeponly === true && now.teststep === 'solo';
+    const solo = has('teststep') && !own(r, 'teststeponly') && r.teststep === 'solo' && now.teststeponly === true;
     if (k === 'teststeponly' && only) return OB.keys.includes('teststep') && !OB.set.has('teststep') ? undefined : null;
     return k === 'teststep' && only ? 'on' : k === 'teststeponly' && solo ? false : undefined;
   }

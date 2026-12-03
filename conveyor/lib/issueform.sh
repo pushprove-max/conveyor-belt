@@ -13,6 +13,16 @@ DWINLINE='def dwinline: [splits("\r?\n")] as $l
         [($l[$i] | sub("^\\s*Done when:\\s*"; ""; "i")),
          ($l[($i + 1):] | (map(test("^\\s*$|^\\s*#{1,6}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end | .[])]
         | join(" ") | [splits("; ")] | map(sub("^\\s+"; "") | sub("^and\\s+"; "") | sub("\\s+$"; "")) | map(select(length > 0)) end;'
+# DWSECT is the jq defs sect($t; $atend), the lines of the first (else the last) "#" or "##" Done-when section of the
+# text $t up to the next "#" or "##" line (null with none), and dwbullets($t), the texts of that first section's
+# bullets at its least indent (a bullet indented more is part of an item), [] with none. DONEWHEN (lib/donewhen.sh)
+# reads an issue's items and a reply's D<n> lines by them, and issueform() below reads by them what DONEWHEN would.
+# shellcheck disable=SC2034 # DWSECT is read by DWITEMS (lib/donewhen.sh)
+DWSECT='def sect($t; $atend): [$t | splits("\r?\n")] as $l
+    | [range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | (if $atend then last else first end) as $i
+    | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
+  def dwbullets($t): sect($t; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
+    | map(select((.i | length) == $min) | .t);'
 # The text issueform() prints when an issue's body has no Done-when section with an item (gh_write(), lib/issues.sh).
 ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: the line "## Done when" at the start of a line, then one bullet "- <a result a test can show>" for each item, with no heading or bullet in a fenced code block among them. Add the section and file it again.'
 # The text issueform() prints when the body has more than one Done-when heading; <lines> becomes their line numbers.
@@ -33,11 +43,9 @@ issueform() {
   local b twice dw='tolower($0) ~ /^##?[ \t]+done when[ \t]*$/' sect
   b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'} # unfenced() does not close a fence with CR after it
   twice=$(awk "$dw"' { l = l (n++ ? ", " : "") NR } END { if (n > 1) print l }' <<<"$b")
-  # The bullets DONEWHEN reads: of the first Done-when heading, up to the next "#" or "##" line, only those at the
-  # least indent (a bullet indented more is part of an item, or a sample in a fenced block, and is no item).
-  sect='s && /^##?[ \t]/ { exit } '"$dw"' { s = 1; next }
-    s && /^[ \t]*[-*+][ \t]+[^ \t]/ { i = match($0, /[^ \t]/); t[++n] = $0; d[n] = i; if (n == 1 || i < m) m = i }
-    END { for (k = 1; k <= n; k++) if (d[k] == m) print t[k] }'
+  # The bullets DONEWHEN reads, read by its own rule (DWSECT): its whitespace is jq's, a no-break space among it, which
+  # an awk copy of the rule did not read as a space. Bug: a fenced "-<no-break space>text" passed here and was an item there.
+  sect=$DWSECT'dwbullets(.)'
   # DONEWHEN must read the same bullets with the fenced text taken out as with it in: a fenced heading that it reads in
   # place of the section, or a fenced "#" or "##" line (a "## Example", a shell comment) that ends the section before
   # a bullet, changes them. With a second heading that is the cause, and a second heading that is not fenced is
@@ -45,7 +53,7 @@ issueform() {
   if [ -n "$twice" ] && ! unfenced 0 "" "$b" | awk "$dw"' { n++ } END { exit n > 1 }'; then
     printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; return 1
   fi
-  if [ "$(awk "$sect" <<<"$b")" != "$(unfenced 0 "" "$b" | awk "$sect")" ]; then
+  if [ "$(jq -Rsc "$sect" <<<"$b")" != "$(unfenced 0 "" "$b" | jq -Rsc "$sect")" ]; then
     if [ -n "$twice" ]; then printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; else printf '%s\n' "$ISSUEFORM_WHY"; fi
     return 1
   fi

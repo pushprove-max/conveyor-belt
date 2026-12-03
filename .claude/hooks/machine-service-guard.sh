@@ -107,10 +107,20 @@ ssh_kept() {
 # this way. It refuses more, never less: a search for the restart text next to such a here-document is refused too.
 heredoc_runs() {
   # Bash joins a line that ends in \ to the next one before it reads an opener, so `<\` then `<EOF` opens one too. In a
-  # comment it joins nothing, so `# <\` then `<<EOF` opens one as written: the guard reads the text both ways.
-  local j=${1//$'\\\n'/} s t rest d open re
-  local -a texts=("$1")
+  # comment it joins nothing, so `# <\` then `<<EOF` opens one as written, and `# <\`, `<\`, `<EOF` opens one too, as
+  # the lines after the comment join: the guard reads the text as written, with every line joined, and with the lines
+  # joined except where the line has a # at the start of a word (it may be a comment).
+  local j=${1//$'\\\n'/} c="" cur="" line s t rest d open re
+  local -a texts=("$1") lines
+  mapfile -t lines <<<"$1"
+  for line in "${lines[@]}"; do
+    cur+=$line
+    if [[ $cur == *\\ && ! $cur =~ (^|[[:space:]\;\&\|\(\)])\# ]]; then cur=${cur%\\}; continue; fi
+    c+=$cur$'\n' cur=""
+  done
+  c+=$cur
   [ "$j" = "$1" ] || texts+=("$j")
+  [ "$c" = "$1" ] || [ "$c" = "$j" ] || [ "$c" = "$1"$'\n' ] || texts+=("$c")
   for s in "${texts[@]}"; do
     [[ $s == *'<<'* && ($s == *'$('* || $s == *'`'*) ]] || continue
     rest=$s open=0

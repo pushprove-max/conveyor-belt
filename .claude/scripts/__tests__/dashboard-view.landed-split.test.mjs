@@ -32,3 +32,18 @@ test('Landed today: a split umbrella reads Split, not built; any other closed ca
     assert.ok(chips.includes(want), `card c9-${n} (${what}, split ${JSON.stringify(s)}) reads ${want}: ${chips.join(' | ')}`);
   }
 });
+
+// Bug it catches: the split note under a row read only split.filed, so an umbrella whose parts were made cards with no
+// issue (Split parts) read "Split, not built" beside "Would have split into 2", as if nothing was made.
+test('Landed today: the split note names the parts made, issues or cards, and agrees with the chip', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  const d = full();
+  d.panels.landed.data.cards.unshift(...CASES.map(([n, s]) => closed(n, s)));
+  // The note is drawn from the Board's own landed column (cardFoot, parts/board-cards.js), as the snapshot sends it.
+  d.panels.board.data.landed = [...(d.panels.board.data.landed || []), ...CASES.map(([n, s]) => closed(n, s))];
+  deliver(w, d);
+  const note = (n) => panel(w, 'landed').querySelector(`li[data-key="sample/c9-${n}"] .board-split`)?.textContent;
+  assert.equal(note(91), 'Split into #101, #102', 'split {filed: [101, 102]}: the note names the issues filed');
+  assert.equal(note(92), 'Split into c9-92-1, c9-92-2', 'split {filed: null, cards: [c9-92-1, c9-92-2]}: the note names the cards made');
+  assert.equal(note(93), 'Would have split into 3', 'split {filed: null, cards: null} (shadow): the note says what it would have made');
+});

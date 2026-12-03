@@ -502,7 +502,13 @@ test('Presets: typing in Find and a refresh keep the scrolled editor and diff in
   act(pp(w), 'preset-pick-saved-3').click();
   const diff = pp(w).querySelector('.pre-detail');
   Object.defineProperty(diff, 'scrollTop', { configurable: true, writable: true, value: 120 });
-  next(w, d);
+  // A changed snapshot (cap 2 to 3, the preset's cap): the same one again is not drawn (app-feed.js skips a part it
+  // drew), so a refresh that put in a new pane passed.
+  assert.equal(act(diff, 'preset-apply').textContent, 'Apply 2 changes to sample', 'before the refresh: cap and push differ');
+  const d3 = data();
+  d3.panels.rules.data.control.cap = 3;
+  next(w, d3);
+  assert.equal(act(pp(w), 'preset-apply').textContent, 'Apply 1 change to sample', 'the diff is drawn from the snapshot with cap 3');
   assert.equal(pp(w).querySelector('.pre-detail'), diff, 'a refresh of the diff with no field in it: the pane is the same node');
   assert.equal(diff.scrollTop, 120, 'a refresh: the diff keeps its scroll place');
   act(pp(w), 'preset-edit-saved-3').click();
@@ -559,6 +565,10 @@ test('Presets: Export, Export these rules and Import send the same preset action
   act(pp(w), 'preset-pick-saved-3').click();
   assert.deepEqual(await sent(w, () => act(pp(w), 'preset-export-saved-3').click()), [{ action: 'preset', args: ['export', 'saved-3'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(pp(w), 'preset-export-rules').click()), [{ action: 'preset', args: ['export'], repo: 'sample' }]);
+  // Bug it catches: the Export notice (exportIt()) said the file "holds no account", while an exported file can name one.
+  const notice = Array.from(w.document.querySelectorAll('.rules-note'), (n) => n.textContent).filter(Boolean).join(' | ');
+  assert.match(notice, /^Exported the current rules as these-rules\.conveyor-preset\.json\. .*can name accounts/, `the Export notice warns of accounts: ${notice}`);
+  assert.doesNotMatch(notice, /holds no account/, `the Export notice does not say the file holds no account: ${notice}`);
   const file = act(pp(w), 'preset-import-file'), TEXT = '{"conveyorPreset":1}';
   Object.defineProperty(file, 'files', { configurable: true, value: [{ text: () => Promise.resolve(TEXT) }] });
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ preset: { name: 'From a file', what: '', from: null, set: { cap: 5 } }, skipped: [] })) };

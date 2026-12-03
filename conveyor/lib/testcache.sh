@@ -143,22 +143,33 @@ cacheoff() { # <worktree>
 # of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
 # of only documentation sets with no run (docstested()), nor its units, which hold passes of files the card did not
 # select (<worktree>.rerun); no why when the pass names no file. Its slotWait is the step's wait for test slots
-# (TEST_STEPWAIT, stepwait() below), its mutation check's among them (mutstep(), lib/mutate.sh), as testrec() writes it.
+# (TEST_STEPWAIT, stepwait() below), its mutation check's among them (mutstep(), lib/mutate.sh), and its slotWaitAt
+# when they were (TEST_STEPWAITAT), and its runEnd when its runs ended (TEST_STEPEND), as testrec() writes them.
 reusedrec() { # <worktree> <sec>
   local b
-  b=$(jq -cn --argjson s "$2" --arg sw "${TEST_STEPWAIT:-}" \
-    '{sec: $s, slotWait: ($sw | tonumber? // null), usage: {input:0,write:0,write1h:0,read:0,output:0}, reused: true}') || return
+  b=$(jq -cn --argjson s "$2" --arg sw "${TEST_STEPWAIT:-}" --arg swa "${TEST_STEPWAITAT:-}" --arg re "${TEST_STEPEND:-}" "$SLOTWAITAT"'
+    {sec: $s, slotWait: ($sw | tonumber? // null), usage: {input:0,write:0,write1h:0,read:0,output:0}, reused: true} + ($swa | slotwaitat) + ($re | runend)') || return
   jq -c --argjson b "$b" '$b + ((.kept | objects | select(. != {}) | {why: .}) // {})' "$1.ready" 2>/dev/null || printf '%s\n' "$b"
 }
 # stepwait(): a test step's wait for test slots over all its runs (TEST_STEPWAIT, its test line's slotWait: testrec(),
 # lib/testrun.sh), the growth of TEST_SLOTS (tests()) over the step. Its own run's wait counts though a batch's run or
 # norun() then clears TEST_WAIT, so the running hours (rates(), jq/metrics.jq) leave it out. `start` as the step's timer
 # starts, `end` as it stops; `none` for a step whose time is not its own runs' (an end with no start does the same).
+# TEST_STEPWAITAT: when those waits were, the part of TEST_SLOTSAT (tests()) the step added ("<from>:<to> " each), its
+# test line's slotWaitAt, so the running hours leave out the hours it only waited, not the last ones of the step.
+# TEST_STEPEND: when the step's runs ended, epoch seconds, its test line's runEnd: the running hours place its seconds
+# back from it, as the line is written later (after the check of a failure on main, verdicts()). Bug: they were placed
+# back from the line's time, so a run and its waits read as hours later than they were.
+TEST_SLOTSAT=${TEST_SLOTSAT-} # tests()'s list, empty till a run waits; a shell that sources this again keeps it
+# SLOTWAITAT is the jq defs slotwaitat: of such a list ("<from>:<to> " each), {slotWaitAt: [[<from>, <to>], ...]}, {}
+# with none; and runend: of a TEST_STEPEND, {runEnd: <it>}, {} with none.
+SLOTWAITAT='def slotwaitat: [splits(" ") | select(test("^[0-9]+:[0-9]+$")) | split(":") | map(tonumber)] | if . == [] then {} else {slotWaitAt: .} end;
+  def runend: if test("^[0-9]+$") then {runEnd: tonumber} else {} end;'
 stepwait() { # start|end|none
-  # shellcheck disable=SC2034 # TEST_STEPWAIT is read in testrec(), lib/testrun.sh, and reusedrec() above
-  if [ "$1" = start ]; then TEST_STEPWAIT=''; TEST_STEPAT=${TEST_SLOTS:-0}
-  elif [ "$1" = end ] && [ -n "${TEST_STEPAT:-}" ]; then TEST_STEPWAIT=$((${TEST_SLOTS:-0} - TEST_STEPAT)); TEST_STEPAT=''
-  else TEST_STEPWAIT=''; TEST_STEPAT=''; fi
+  # shellcheck disable=SC2034 # TEST_STEPWAIT, TEST_STEPWAITAT and TEST_STEPEND are read in testrec(), lib/testrun.sh, and reusedrec() above
+  if [ "$1" = start ]; then TEST_STEPWAIT=''; TEST_STEPWAITAT=''; TEST_STEPEND=''; TEST_STEPAT=${TEST_SLOTS:-0}; TEST_STEPATN=${#TEST_SLOTSAT}
+  elif [ "$1" = end ] && [ -n "${TEST_STEPAT:-}" ]; then TEST_STEPWAIT=$((${TEST_SLOTS:-0} - TEST_STEPAT)); TEST_STEPWAITAT=${TEST_SLOTSAT:${TEST_STEPATN:-0}}; TEST_STEPEND=$EPOCHSECONDS; TEST_STEPAT=''
+  else TEST_STEPWAIT=''; TEST_STEPWAITAT=''; TEST_STEPEND=''; TEST_STEPAT=''; fi
 }
 # The read-manifest tracer (tools/libconveyor_deps.c, its lines there): the path of its library, built on first use
 # to ${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/libconveyor_deps-<arch>-<sha>.so, <sha> the start of the sha256 of the

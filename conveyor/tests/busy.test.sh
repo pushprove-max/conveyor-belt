@@ -107,15 +107,20 @@ t_busyreadings() {
 # loop read over 100% of one core while /proc was slow to scan. A real run on Linux (macOS reads no disk I/O of a
 # process): only the kernel's own /proc files show the form busy_table reads; slowio's grep, which reads the I/O
 # counters, is a stand-in that takes 0.3 s and gives the busy loop 2 MB more written in the second scan than the first.
+# Bug caught too: busy_table read the character counters (rchar, wchar), not the disk bytes, of /proc/<pid>/io.
 t_busykernel() {
   [ -r /proc/self/stat ] || return 0
   setup '[]'
   local p n=$T/$CASE/io out rss cpu ram io
   ( while :; do :; done ) & p=$! # a busy loop of one core, never waited on; killed below
   slowio() { # <seconds>
-    grep() { local w=1048576; [ -e "$n" ] && w=3145728; : > "$n"
+    # The real grep, with busy_table's own options and pattern, on an io file of the busy loop's: its rchar and
+    # wchar (characters, not disk bytes) grow 8 MB, so a counter selector that reads them gives 40.0, not 10.0.
+    grep() { local w=1048576 a=() x; [ -e "$n" ] && w=3145728; : > "$n"
       sleep 0.3 # sleep: a slow /proc scan, which the CPU look must not count
-      printf '/proc/%s/io:read_bytes: 1048576\n/proc/%s/io:write_bytes: %s\n' "$p" "$p" "$w"; }
+      for x in "$@"; do [[ $x == /proc/* ]] || a+=("$x"); done
+      printf 'rchar: 0\nwchar: %s\nsyscr: 1\nread_bytes: 1048576\nwrite_bytes: %s\n' "$((w * 4))" "$w" > "$n.io"
+      command grep "${a[@]}" "$n.io" | sed "s|^$n.io:|/proc/$p/io:|"; }
     busy_table "$1"
   }
   out=$(busyfn slowio 0.2 | awk -F'\t' -v p="$p" '$1 == p { print $3, $6, $7 }')

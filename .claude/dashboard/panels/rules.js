@@ -552,13 +552,13 @@
     // A click on the choice shown selected of a rule not yet set, its default (or the value copied from a project),
     // sends that value: the Rules tab's control sends nothing for the value in force. A selected Build choice (each is, at the default) keeps the
     // default too, rather than turning that choice off: once the rule is set, a click toggles it as on the Rules tab.
-    // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out. Nor is a kind picked in the Lanes tray a choice: pressed, it waits for a lane, and a click drops the pick.
+    // The Judge's rare-case levels are not part of its default: a pressed level is the record's, and a click takes it out. Nor is a kind picked in the Lanes tray a choice: pressed, it waits for a lane, and a click drops the pick. A dollar row's preset or Off closes its Other and its error first (usdShut), as on the Rules tab, so no draft is left. Nor is a dollar row's open Other a value: pressed, it holds the draft, and a click keeps it.
     const body = dlg.querySelector('.onboard-body');
     body.addEventListener('click', (e) => {
-      const b = e.target.closest && e.target.closest('.rules-tog[aria-pressed="true"]:not([data-act^="judge-rare-"]):not([data-act^="lanes-kind-"])'), row = b && b.closest('.rules-row');
+      const b = e.target.closest && e.target.closest('.rules-tog[aria-pressed="true"]:not([data-act^="judge-rare-"]):not([data-act^="lanes-kind-"]):not([data-act^="usd-other-"])'), row = b && b.closest('.rules-row');
       if (!row || b.disabled || OB.set.has(row.dataset.rule)) return;
       e.stopPropagation();
-      onbConfirm(row.dataset.rule, row.querySelector('.board-label').textContent);
+      const k = row.dataset.rule, name = row.querySelector('.board-label').textContent; if (usdShut(k)) onbDraw(); onbConfirm(k, name);
     }, true);
     // A control that sends nothing (a first click that asks again) is drawn again; not a pick list, an input or a label
     // (a list closes when it is replaced; a radio's or a box's change fires after the click, and not once it is replaced).
@@ -669,7 +669,7 @@
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill } = shared;
+    presetsPanel, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part.
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);

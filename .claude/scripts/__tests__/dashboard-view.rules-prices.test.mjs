@@ -36,7 +36,8 @@ const PRICES = {
   overrides: { 'claude-opus-5-5': { input: 1, output: 5, cacheRead: 0.1 }, 'claude-sonnet-5-5': { aliases: ['proxy/sonnet'] } },
   names: { 'claude-opus-5-5': 'Opus 5.5', 'claude-opus-4-8': 'Opus 4.8', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-sonnet-4-6': 'Sonnet 4.6', 'claude-haiku-5-5': 'Haiku 5.5',
     'gpt-6.1-sol': 'GPT-6.1 Sol', 'gpt-6-astra': 'GPT-6 Astra' },
-  seen: [{ model: 'claude-sonnet-4.6', sessions: 3, routes: ['proxy'], as: null }, { model: 'proxy/sonnet', sessions: 2, routes: [], as: 'claude-sonnet-5-5' },
+  // The ID seen with no price: behind a proxy path, so known() does not read its dot as a dash (claude-sonnet-4.6 is claude-sonnet-4-6).
+  seen: [{ model: 'proxy/claude-sonnet-4.6', sessions: 3, routes: ['proxy'], as: null }, { model: 'proxy/sonnet', sessions: 2, routes: [], as: 'claude-sonnet-5-5' },
     { model: 'opencode:prov/m-2', sessions: 1, routes: [], as: null }],
 };
 // The Rules tab with these prices; the Tests step runs Haiku 5.5 (the builder and judge Opus 5.5, the reviewer Sol).
@@ -57,7 +58,7 @@ function open(over = {}) {
 test('Rules: Model prices shows the models in use with their marks, the others folded by family, and a fast mode as its model\'s line', () => {
   const w = open();
   assert.deepEqual(Array.from(prices(w).querySelectorAll('.rules-price-seat'), (t) => t.dataset.model), ['claude-opus-5-5', 'gpt-6.1-sol', 'claude-opus-5-5']);
-  assert.deepEqual(Array.from(alsoRan(w).children, (x) => x.dataset.model), ['claude-sonnet-5-5', 'opencode:prov/m-2', 'claude-sonnet-4.6']);
+  assert.deepEqual(Array.from(alsoRan(w).children, (x) => x.dataset.model), ['claude-sonnet-5-5', 'opencode:prov/m-2', 'proxy/claude-sonnet-4.6']);
   assert.deepEqual([marksOf(openOf(w, 'claude-sonnet-5-5')), marksOf(openOf(w, 'claude-haiku-5-5'))], [['2 sessions in 30 days'], ['Tests']]);
   // The Tests step's model, which no step ran, is in the fold (claude-haiku-5-5).
   assert.deepEqual(Array.from(fold(w).querySelectorAll('.rules-price-line'), (x) => x.dataset.model).filter((m) => !m.startsWith('opencode:')),
@@ -428,18 +429,18 @@ test('Rules: Add model sends the ID, name, provider and prices, and the model sh
 // adds it as an alias, and Add as new model opens Add model with its ID.
 test('Rules: an ID seen but not priced is listed, and This is… adds it as an alias of the likely model', async () => {
   const w = open();
-  const line = openOf(w, 'claude-sonnet-4.6');
+  const line = openOf(w, 'proxy/claude-sonnet-4.6');
   assert.ok(alsoRan(w).contains(line) && line.classList.contains('rules-unpriced'));
   assert.deepEqual([fromOf(line), marksOf(line), line.querySelector('.rules-price-linemore .board-from').textContent], ['No price', ['3 sessions in 30 days'], 'through the API proxy']);
   assert.equal(prices(w).querySelectorAll('.rules-unpriced').length, 1, 'an ID an alias prices, or OpenCode reports, is not listed');
   assert.equal(act(line, 'price-this-model').value, 'claude-sonnet-4-6');
   act(line, 'price-new').click();
-  assert.equal(act(prices(w).querySelector('.rules-price-addform'), 'price-add-model').value, 'claude-sonnet-4.6');
-  act(rowOf(w, 'claude-sonnet-4.6'), 'price-this').click();
+  assert.equal(act(prices(w).querySelector('.rules-price-addform'), 'price-add-model').value, 'proxy/claude-sonnet-4.6');
+  act(rowOf(w, 'proxy/claude-sonnet-4.6'), 'price-this').click();
   await settle();
-  assert.deepEqual(posted(w), [['alias', 'claude-sonnet-4-6', 'add', 'claude-sonnet-4.6']]);
+  assert.deepEqual(posted(w), [['alias', 'claude-sonnet-4-6', 'add', 'proxy/claude-sonnet-4.6']]);
   assert.ok(!prices(w).querySelector('.rules-unpriced'), 'priced now: the ID is no longer listed');
-  assert.match(openOf(w, 'claude-sonnet-4-6').querySelector('.rules-price-linemore .board-from').textContent, /also: claude-sonnet-4\.6$/);
+  assert.match(openOf(w, 'claude-sonnet-4-6').querySelector('.rules-price-linemore .board-from').textContent, /also: proxy\/claude-sonnet-4\.6$/);
 });
 
 // Bug (#1074): a model only the research lane's sessions ran (lane: an embedding model, an older chat model) was
@@ -453,7 +454,7 @@ test('Rules: a model only the research lane ran is not listed as having no price
     { model: 'gpt-6.3-sol', sessions: 1, routes: [], as: null, lane: true });
   d.panels.rules.data.modelSettings.reviewer.allowed.codex.push('gpt-6.3-sol');
   deliver(w, d);
-  assert.deepEqual(Array.from(prices(w).querySelectorAll('.rules-unpriced'), (x) => x.dataset.model), ['claude-sonnet-4.6']);
+  assert.deepEqual(Array.from(prices(w).querySelectorAll('.rules-unpriced'), (x) => x.dataset.model), ['proxy/claude-sonnet-4.6']);
   const offered = Array.from(prices(w).querySelectorAll('.rules-noprice'), (x) => x.dataset.model);
   assert.ok(offered.includes('gpt-6.3-sol') && !offered.includes('text-embed-9'), offered.join(', '));
 });
@@ -469,7 +470,7 @@ test('Rules: a model offered or in force with no price is named as having no pri
   const d = full();
   d.panels.rules.data.prices = JSON.parse(JSON.stringify(PRICES));
   d.panels.rules.data.modelSettings.reviewer.model = 'gpt-6.3-sol';
-  d.panels.rules.data.modelSettings.reviewer.allowed.codex.push('sol', 'proxy/sonnet', 'claude-sonnet-4.6');
+  d.panels.rules.data.modelSettings.reviewer.allowed.codex.push('sol', 'proxy/sonnet', 'proxy/claude-sonnet-4.6');
   d.panels.rules.data.modelSettings.reviewer.clis.codex.models.push('gpt-6.3-sol');
   deliver(w, d);
   assert.deepEqual(Array.from(prices(w).querySelectorAll('.rules-noprice'), (x) => [x.dataset.model, fromOf(x), fold(w).contains(x)]), [['claude-fable-5-2', 'No price', true]]);

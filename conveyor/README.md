@@ -958,6 +958,7 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   but keeps a copy for a failed review. So Codex has them while a session runs, and for a failed review. From the session
   lines of the card records, `outputTokPerSec` is the output tokens a second of time with the model, and
   `cacheHitPct` is the cache reads as a percent of all input tokens. Claude's time with the model is its API time.
+  A Claude step with a try that gave no API time (a session that stalled) gives no `outputTokPerSec`.
   Codex gives no API time, so its time is all of the step.
 - `pipeline`: `activeCards` and `cardCap` come from the loop's newest sample in the range. `testSlots` is
   `{active, max}` of the test-slot pool now. `slotWaitSec` is the median wait of the test runs for a test slot.
@@ -965,7 +966,9 @@ Conveyor, Claude Code and Codex already keep. A reading with no records in the r
   passed from a run before the range is not in it. `hookMs` is the median run time of the
   hooks, from the hooks' fire log in `~/.claude/hook-fire-log` (or the file that `CONVEYOR_HOOK_FIRE_LOG` names).
   `wallSec` adds up the seconds of the card steps in the range: `aiWait` (time with the model), `hooksTools` (the
-  rest of a Claude session: its tools and hooks), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
+  rest of a Claude session: its tools and hooks. When one try of a step gave API time and another try gave none, such
+  as a session that stalled before a retry, the time of the try with none is in neither of the two. A Claude step with
+  no API time from any try is all `aiWait`), `tests` (test runs, less their wait for a slot), `gitWorktree` (the
   worktree and its links, and the push; a push of several cards counts once) and `slotLockWait` (the test runs' wait
   for a slot, and the other waits that a step line names, less the judge's).
 - `trend` rolls up the samples of `perf.jsonl` in the range. `stepSec` is the length of a step: 1 minute for `5m`
@@ -1010,6 +1013,10 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   its command ran (null when not known: a batch run another card made).
 - `slotWait`: the seconds the step waited for test slots over all its runs, part of `sec`. The running hours of
   `conveyor.sh snapshot` leave this time out.
+- `slotWaitAt`: when those waits were, `[[<from>, <to>], ...]` in seconds since 1970. Left out when the step did not
+  wait. The running hours leave out the hours that the step only waited.
+- `runEnd`: when the step's runs ended, in seconds since 1970. The running hours put the step's time before it, not
+  before the time of the line. Left out when not known.
 - `slotsFree`: the test slots of the pool free beside its own when its command started.
 - `selected`: `{files, filesOf, cases, casesOf, kept}`, how many test files and cases the runner selected, out of how
   many, and how many cases that passed in the last run it kept as passed and did not run. A runner says so in its log
@@ -2138,7 +2145,11 @@ days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. 
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
 and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the
 issue. A block that waits for the owner's yes is not counted. A card that you shut with `shut` while it ran ("shut by
-the owner") is not counted. A block of a session that made no change and said why
+the owner") is not counted. A card whose process was gone ("its process was gone: the machine or the loop stopped")
+is not counted, also with a note that its comment was not posted: a reboot or a stop of the service caused it. Conveyor
+gives the card back with its work kept, unless its change could not be kept or it split its issue into slices. A
+note that its change could not be kept is counted.
+A block of a session that made no change and said why
 in its last reply ("the session made no change, so there is nothing to review. ... Its last reply: ...") is not
 counted: the reply gives the cause of that card, and the cause is different for each card. This includes a main-red
 fix card whose cases still fail on main ("... Its cases on main as it is now: ... Its last reply: ..."). A block of a session that

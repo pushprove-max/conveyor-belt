@@ -421,7 +421,8 @@ t_switchstale() {
 # (codesweep(), lib/install.sh) keeps the copy of a card that is closed (c-7), has no lines (c-9) or died before its
 # worktree line (c-10: its .code.pid names a process gone), or leaves a .code.pid with no live card (c-11), or removes
 # the copy of a card in flight (c-8, cardload()'s), also when the sweep runs as c-8's cardload() makes its folder (a loop
-# restarted after a push, beside a card a serve picked): mkdir is paused there to run the sweep at that point.
+# restarted after a push, beside a card a serve picked): mkdir is paused there to run the sweep at that point. That a
+# loop start runs the sweep at all is t_codesweeprun's (switchlight.test.sh) to show: here codesweep() is called.
 # $C is $B with .claude as files, not the fixture's link, so its archive holds dashboard_limit*.py.
 t_codecopy() {
   local out c=$T/$CASE/cards C

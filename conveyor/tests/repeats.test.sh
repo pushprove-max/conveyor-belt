@@ -189,6 +189,43 @@ t_repeatownshut() {
   [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three cards blocked by block() with the reason \"shut by the owner\" filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
 }
 
+# A card whose process was gone (GONE, revive(), lib/run.sh) was stopped with the machine or its service, and is given
+# back with its work kept: no engine fault. Bug it catches (#2644): each such block counted, so a few stops of the
+# service filed a repeat issue "its process was gone: the machine or the loop stopped" that no engine fix could close.
+# Nor when block() adds its note that the comment was not posted (a refused comment: GitHub, or the privacy check):
+# the note made each stop's block count again. A reason that only starts so is another cause, and still counts.
+t_repeatgone() {
+  setup '[]'
+  echo OPEN > "$STUB/state"
+  local g='its process was gone: the machine or the loop stopped' c
+  rpblocks c20261101T000000-x-1 "$g" c20261101T000000-x-2 "$g" c20261101T000000-x-3 "$g"
+  [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three cards blocked by block() with the reason \"$g\" filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
+  # A review's finding for each card, so block() posts a comment: held (exit 3, as the privacy check holds one), then
+  # refused by GitHub (exit 1). Each gives block()'s note its own form.
+  for c in 7 8 9 10 11 12; do mkdir -p "$T/$CASE/cards" && echo '[P1] a.sh:1 wrong' > "$T/$CASE/cards/c20261101T000000-x-$c.review"; done
+  echo 'echo "held by the stub" >&2; exit 3' > "$STUB/comment-cmd"
+  rpblocks c20261101T000000-x-7 "$g" c20261101T000000-x-8 "$g" c20261101T000000-x-9 "$g"
+  # A kept patch and no review findings: block() posts the comment for the patch, and its held note says "this", not
+  # "the review's findings". Bug it catches: gonestop() without the "this" form counts these privacy-held stops again.
+  for c in 13 14 15; do
+    git init -q "$T/$CASE/cards/c20261101T000000-x-$c" && git -C "$T/$CASE/cards/c20261101T000000-x-$c" commit -q --allow-empty -m base \
+      && echo change > "$T/$CASE/cards/c20261101T000000-x-$c/a.txt" || fail "the worktree of card $c with a change could not be made"
+  done
+  rpblocks c20261101T000000-x-13 "$g" c20261101T000000-x-14 "$g" c20261101T000000-x-15 "$g"
+  [ -s "$ST/kept/c20261101T000000-x-15/c20261101T000000-x-15.patch" ] \
+    && [ "$(st 'select(.card == "c20261101T000000-x-15" and .step == "blocked") | .reason')" = "$g [this not posted on the issue: held by the stub]" ] \
+    || fail "block() of a card with a kept patch and no findings did not keep the patch or add its held note: $(st 'select(.card == "c20261101T000000-x-15" and .step == "blocked") | .reason')"
+  echo 'exit 1' > "$STUB/comment-cmd"
+  rpblocks c20261101T000000-x-10 "$g" c20261101T000000-x-11 "$g" c20261101T000000-x-12 "$g"
+  rm -f "$STUB/comment-cmd"
+  [ "$(st 'select(.card == "c20261101T000000-x-9" and .step == "blocked") | .reason')" = "$g [the review's findings not posted on the issue: held by the stub]" ] \
+    && [ "$(st 'select(.card == "c20261101T000000-x-12" and .step == "blocked") | .reason')" = "$g [the review's findings could not be posted on the issue]" ] \
+    || fail "block() did not add its not-posted notes to \"$g\": $(st 'select(.step == "blocked") | .reason')"
+  [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "cards blocked with the reason \"$g\" and block()'s not-posted note filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
+  rpblocks c20261101T000000-x-4 "$g; then 1 more" c20261101T000000-x-5 "$g; then 2 more" c20261101T000000-x-6 "$g; then 3 more"
+  [ "$(rpfiled)" = 1 ] || fail "three cards blocked with the reason \"$g; then N more\" filed no repeat issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+}
+
 # A session that changed nothing and waits for the owner's decision, or asks the owner (ownerwait(), lib/donewhen.sh),
 # did what the rules ask: each card has its own decision, and waits for the owner in Needs you. Bug it catches: three
 # cards with three different decisions filed a repeat issue, as the signature's 60 characters held only the fixed

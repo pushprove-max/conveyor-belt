@@ -117,6 +117,49 @@ class Dollars(unittest.TestCase):
         self.assertEqual([snapdefs.dollars(v) for v in (None, 0, 1.006, 12.3)], ["not known", "$0.00", "$1.01", "$12.30"])
 
 
+class Rates(unittest.TestCase):
+    def test_hour_parts_uncut_and_parts_cut_as_jq(self):
+        """Bug: each hour's part of a step was cut to 4 places first, so the hour that held 60% of a $0.0001 step got
+        all of it. The part is uncut; r4parts cuts a window's parts so they add up to its sum cut, as jq's r4parts."""
+        timerates = importlib.import_module("pylib.snapshot.timerates")
+        with open(os.path.join(CONVEYOR, "jq", "metrics.jq"), encoding="utf-8") as f:
+            m = re.search(r"^ *(def r4parts:.*?;)\n *def lday", f.read(), re.MULTILINE | re.DOTALL)
+        if m is None:
+            self.fail("no def r4parts in jq/metrics.jq")
+        lists = [[], [0.00026, 0.00006, 0, 0], [0.00012] + [0.0002 / 3] * 3, [0.00005, 0.00005], [1.23456, 0.5, 0.00004]]
+        got = [timerates.r4parts(x) for x in lists]
+        self.assertEqual(enc(got), jq(m.group(1) + " map(r4parts)", lists), f"r4parts of {lists}")
+        self.assertEqual(got[1], [0.0003, 0, 0, 0])
+        h = timerates.hstart(7200 * 1000) + 3600  # a local hour's start, whatever the zone
+        tab = timerates.table([{"iv": [[h - 1200, h + 1800]], "e": h + 1800, "usd": 0.0001, "est": False, "k": "build", "o": "other"}], [], 0)
+        self.assertAlmostEqual(tab[h]["usd"], 0.00006, places=12, msg=f"the part of a $0.0001 step that ran 30 of its 50 minutes in the hour: {tab}")
+
+    def test_a_test_steps_slot_wait_is_left_out_where_it_was(self):
+        """Bug: a test step's slot wait was taken from its start, so a run of 10 minutes, a wait of an hour and a run of 5
+        read as 15 minutes at its end, in the hour it only waited. Its waitAt leaves out the hour it waited, as jq's runs."""
+        timerates = importlib.import_module("pylib.snapshot.timerates")
+        h = timerates.hstart(7200 * 1000) + 3600
+        iv = timerates.runs(h - 600, h + 3900, [[h, h + 3600]])
+        self.assertEqual(iv, [[h - 600, h], [h + 3600, h + 3900]])
+        self.assertEqual([(x["h"] - h, round(x["f"], 6)) for x in timerates.spans(iv, 0)], [(-3600, 0.666667), (3600, 0.333333)])
+        self.assertIsNone(timerates.runs(h, h + 60, [[h - 10, h + 70]]), "waits that leave no run")
+        self.assertIsNone(timerates.runs(h, h + 60, None), "a line with no waitAt")
+
+    def test_a_test_steps_seconds_end_at_its_run_end(self):
+        """Bug: a test step's seconds were placed back from its line's time, which cardfailed() writes after its check on
+        main: a batch run that waited h-55m to h and failed at h+2m, written at h+5h, read as h+4h03m to h+5h. Its runEnd
+        places it at h to h+2m, as jq's $re does; one after the line's time is cut to it."""
+        timerates = importlib.import_module("pylib.snapshot.timerates")
+        h = timerates.hstart(7200 * 1000) + 3600
+        row = {"step": "test", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(h + 18000)), "ran": 3420, "wait": 3300,
+               "waitAt": [[h - 3300, h]], "runEnd": h + 120, "result": "fail"}
+        got = timerates.steps([{"card": "c2", "steps": [row]}], h + 18000, 0)
+        self.assertEqual([s["iv"] for s in got], [[[h, h + 120]]], f"the stretches of {row}")
+        late = {**row, "runEnd": h + 99999, "waitAt": None, "wait": 0}
+        got = timerates.steps([{"card": "c2", "steps": [late]}], h + 18000, 0)
+        self.assertEqual([s["iv"] for s in got], [[[h + 18000 - 3420, h + 18000]]], f"a runEnd after its line's time: {late}")
+
+
 class CardsFolder(unittest.TestCase):
     def test_live_claims_and_red(self):
         # Each card's live record (the last value of its file), each claim that gave way, and a main-red fix card's

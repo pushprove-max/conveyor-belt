@@ -350,7 +350,8 @@ test('Health: the Dashboard code row has its push buttons under All projects', a
 
 // Bug this guards: with Show at another project (?project=sample), the filter cut Health's records to that project's,
 // so the Board checkout's own (steered) record was gone: the row kept the count but lost both buttons, and told the
-// owner to push main by hand while a landing waited.
+// owner to push main by hand while a landing waited. Push landed is checked too: Push now alone passed with Push landed
+// lost at that Show.
 test('Health: the Dashboard code row has its push buttons with Show at another project, and they push the checkout\'s own', async () => {
   const w = boot({ query: '?project=sample' });
   const d = ahead();
@@ -358,6 +359,8 @@ test('Health: the Dashboard code row has its push buttons with Show at another p
   deliver(w, d);
   assert.match(codeRow(w).textContent, /main has 3 commits that origin\/main does not\./);
   assert.doesNotMatch(panel(w, 'health').textContent, /Push main to origin\/main by hand/);
+  assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-landed').click()), []);
+  assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-landed').click()), [{ action: 'full-test', args: ['push'], repo: 'belt' }]);
   assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), []);
   assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
 });

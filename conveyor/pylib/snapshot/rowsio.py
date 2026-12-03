@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The card rows the snapshot reads (snapshot(), lib/snapshot.sh): the rows of the copy and of the retried lines
-(snaprows(), made here from the lines whole by pylib.rowsview, with no summary kept), those of the archived cards
-(archrows(): the archive files to the sizes the copy noted), their join (ARCHJOIN), and each row with its live
-record, its proof run and the other marks of the cards folder (the jq that writes $d/all)."""
+"""The card rows the snapshot reads (snapshot(), lib/snapshot.sh): the rows of the copy, from the row summary kept
+beside the card records (keptrows(): snaprows(), in its file and format), and of the retried lines (made here from
+the lines whole by pylib.rowsview, with no summary kept), those of the archived cards (archrows(): the archive files
+to the sizes the copy noted), their join (ARCHJOIN), and each row with its live record, its proof run and the other
+marks of the cards folder (the jq that writes $d/all)."""
+import contextlib
 import gzip
 import os
+import subprocess
 
 from .. import rowsview, views
-from .jqv import alt, g, loads
+from .jqv import alt, enc, g, loads
+from .release import cksum
 
 
 def consts(f, yes, lintyes):
@@ -17,6 +21,95 @@ def consts(f, yes, lintyes):
 def rows(lines, c):
     """The rows of card lines (text, one a line), as rows.jq makes them."""
     return rowsview.rows(views.records("".join(x + "\n" for x in lines).encode("utf-8")), c)
+
+
+def rowskey(f, c):
+    """The summary's key, as snaprows() works it out (SNAPROWS_K): the cksum of rows.jq's cksum and the constants."""
+    with open(os.path.join(f.code, "jq", "rows.jq"), "rb") as fh:
+        vs = [cksum(fh.read()), str(c["max"]), c["nodeps"], c["yes"], c["lintyes"], *c["shut"]]
+    return cksum("".join(v + "\n" for v in vs).encode("utf-8"))
+
+
+def crc(b):
+    """The crc of POSIX cksum of the bytes b: the cksum program's, else release.cksum()'s (a loop over each byte)."""
+    try:
+        return subprocess.run(["cksum"], input=b, capture_output=True, check=True).stdout.split()[0].decode()
+    except (OSError, subprocess.CalledProcessError, IndexError):
+        return cksum(b).split()[0]
+
+
+def summed(text, key, size, cs, data):
+    """The bytes of the copy the summary text has read (its offset), when it fits the copy; else -1 (snaprows()). cs
+    is the copy's lineage, or None with none: the summary's sum is then the crc of the copy's first <offset> bytes."""
+    h = text.split("\n", 1)[0].split(" ")
+    if len(h) != 4 or f"{h[0]} {h[1]}" != key or not h[2].isdigit() or int(h[2]) > size:
+        return -1
+    # Each card's line is `<card> TAB <row> TAB <state>`: a summary with another line is made anew.
+    if any(x.count("\t") != 2 for x in text.split("\n")[1:] if x):
+        return -1
+    o = int(h[2])
+    return o if h[3] == (cs if cs is not None else crc(data[:o])) else -1
+
+
+def keptrows(f, k, c, err):
+    """snaprows() of the copy k: its rows, from the summary kept in <state>/cards.jsonl.rows (`<key> <offset> <sum>`,
+    then `<card as JSON> TAB <row> TAB <state>` a card, in card order). Only the copy's bytes past the offset are
+    parsed, each card they name made from its kept state; the summary is made anew from the whole copy when it is
+    missing, has another key, no longer fits the copy or a value of it does not read. With the copy's lineage
+    (k.lineage) the sum is the lineage and the copy is not read to check it; without one (check() dropped a line) it
+    is the crc of the copy's bytes."""
+    sf = f.state + ".rows"
+    try:
+        with open(sf, encoding="utf-8", errors="surrogateescape") as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    try:
+        return summaryrows(f, k, c, err, text, text)
+    except views.Refused:
+        return summaryrows(f, k, c, err, "", text)
+
+
+def summaryrows(f, k, c, err, text, had):
+    """keptrows() with the summary text (had: the summary file's text, for what is said of a whole build)."""
+    key, sf = rowskey(f, c), f.state + ".rows"
+    if k.lineage is not None:
+        cs, size, data = k.lineage[0], k.lineage[1], None
+    else:
+        data = "".join(x + "\n" for x in k.cards).encode("utf-8")
+        cs, size = None, len(data)
+
+    def part(a, b):
+        if data is not None:
+            return data[a:b]
+        with open(k.link, "rb") as fh:
+            fh.seek(a)
+            return fh.read(b - a)
+    n = summed(text, key, size, cs, data)
+    kept = [x for x in text.split("\n")[1:] if x]
+    if n != size:
+        if n < 0 and size != 0:
+            print("conveyor: the snapshot is being made anew from the whole card records (a retry or a resume rewrote them, or the engine changed); this one takes longer"
+                  if had else "conveyor: the snapshot is being made from the whole card records (no summary of them is kept yet); this one takes longer", file=err)
+        new = views.records(part(max(n, 0), size))
+        states = []
+        if n >= 0:
+            ids = {enc(o.get("card")) for o in new if o.get("step") != "push"}
+            states = [views.parse(x.split("\t")[2], f"line {i} of {sf}") for i, x in enumerate(kept, 2) if x.split("\t")[0] in ids]
+            kept = [x for x in kept if x.split("\t")[0] not in ids]
+        else:
+            kept = []
+        kept += [f"{enc(s['k'])}\t{enc(r)}\t{enc(s)}" for r, s in rowsview.rows(new, c, states)]
+        kept.sort(key=lambda x: x.split("\t", 1)[0].encode("utf-8", "surrogateescape"))
+        tmp = f"{sf}.{os.getpid()}"
+        try:
+            with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as o:
+                o.write(f"{key} {size} {cs if cs is not None else crc(part(0, size))}\n" + "".join(x + "\n" for x in kept))
+            os.replace(tmp, sf)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+    return [views.parse(x.split("\t")[1], f"line {i} of {sf}") for i, x in enumerate(kept, 2)]
 
 
 def archived(archat):

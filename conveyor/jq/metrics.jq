@@ -199,9 +199,14 @@
     # heat, the 7 days by hour. An hour is a clock hour of local time. A running hour is one in which a card landed or
     # a step ran, priced or not, the current hour as a whole one; every other hour is idle and in no rate, and a bucket
     # with no running hour has null rates. A step that ran is a model step (build, rebase, review, judge, seats, split, fix, warm) or
-    # a test with seconds, less its wait for a test slot; a test that did not run (skipped, no seconds) and every other
-    # line run no hour. A step's dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
-    # hour's part cut to 4 places from the step's running sum, so the hours add up to the step; a step
+    # a test with seconds, less its wait for a test slot, at the times it waited (waitAt: rows.jq), else at its start
+    # (bug: the wait was always taken from its start, so a run, a wait and a run read as one run at the end); a test that did not run (skipped, no seconds) and every other
+    # line run no hour. A step's seconds end at its line's time, a test's at its runEnd when it has one, not later (bug: a
+    # failed test's line is written after the check of the failure on main, so its run read as hours later than it ran).
+    # A step's dollars are spread evenly over its seconds, to its end (all in the hour of its end when it has no seconds), each
+    # hour's part uncut. A window's usd is its hours' sum cut to 4 places; its buckets', byStep's and byOrigin's are cut
+    # so that they add up to it (r4parts: largest remainder). Bug: each hour's part was cut first, so a window that held
+    # 60% of a $0.0001 step counted all of it; a step
     # running now (a belt card's live step) from its start to now, with its dollars so far: a model step or a test,
     # after a start line of it with no waitFor, its live record with no cli and no waitFor (a card that waits for room
     # under the cap, for the release, for the landing turn, for its seat's CLI or for a test slot runs no hour). A step
@@ -217,28 +222,42 @@
     def rates($cs; $laterk; $smp; $pu; $every; $waits; $now; $t0w; $t0p; $week; $prevw; $cardusd):
       def hstart: floor | . - ((. + ((localtime | mktime) - .)) % 3600);
       def r4: . * 10000 | round / 10000;
+      # r4parts: an array of dollars, each cut to 4 places so that they add up to their sum cut to 4 places: each is cut
+      # down, then the ones that lost the most are cut up, a ten-thousandth each, till they do (the first one on a tie).
+      def r4parts: map(. * 10000 * 1000000 | round / 1000000) as $u | ($u | map(floor)) as $f
+        | ([((add // 0) * 10000 | round) - ($f | add // 0), 0] | max) as $k
+        | ([range($u | length)] | sort_by($f[.] - $u[.]) | .[:$k]) as $up
+        | [range($u | length) as $i | ($f[$i] + (if any($up[]; . == $i) then 1 else 0 end)) / 10000];
       def lday: strflocaltime("%Y-%m-%d");
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
       | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", fix: "fix", warm: "fix"} as $kind
-      # Each hour a step from $b to $e ran in, with the share of its seconds in it.
-      | def spans($b; $e): if $e <= $b then {h: ($e | hstart), f: 1}
-          else range([($b | hstart), $hp] | max; $e; 3600) as $h | (([$h + 3600, $e] | min) - ([$h, $b] | max)) as $o | select($o > 0) | {h: $h, f: ($o / ($e - $b))} end;
+      # Each hour a step that ran in the stretches $iv ([[<from>, <to>], ...], oldest first) ran in, with the share of its
+      # seconds in it; with no seconds, all in the hour of its end.
+      | def spans($iv): ($iv | map(.[1] - .[0]) | add) as $t
+          | if $t <= 0 then {h: ($iv[-1][1] | hstart), f: 1}
+            else [$iv[] | . as [$b, $e] | range([($b | hstart), $hp] | max; $e; 3600) as $h | {h: $h, o: (([$h + 3600, $e] | min) - ([$h, $b] | max))}
+              | select(.o > 0)] | group_by(.h)[] | {h: .[0].h, f: (map(.o) | add / $t)} end;
+        # The stretches a step from $b to $e ran in: the time between its waits for a test slot $w (its waitAt), null
+        # when it has none or they leave none.
+        def runs($b; $e; $w): if ($w | type) != "array" then null else
+            reduce ($w | sort_by(.[0]))[] as $x ({at: $b, iv: []}; if $x[1] <= .at or $x[0] >= $e then .
+              else (if $x[0] > .at then .iv += [[.at, $x[0]]] else . end) | .at = $x[1] end)
+            | (if .at < $e then .iv + [[.at, $e]] else .iv end) | if . == [] then null else . end end;
         def ran: $kind[.step] != null or .step == "test";
-      ([$cs[] | origin as $o | .card as $cd | (.steps[] | select(ran) | (((.ran // .sec) | if type == "number" then . else 0 end) - (.wait | numbers // 0)
-          | if . > 0 then . else 0 end) as $sec
-          | select(.step != "test" or ($sec > 0 and .result != "skipped")) | (.time | fromdate) as $e
-          | {e: $e, b: ($e - $sec), usd, est: (.usd != null and .estimate != null), k: .step, o: $o, c: $cd}),
+      ([$cs[] | origin as $o | .card as $cd | (.steps[] | select(ran) | ((.ran // .sec) | if type == "number" then . else 0 end) as $all
+          | ($all - (.wait | numbers // 0) | if . > 0 then . else 0 end) as $sec
+          | select(.step != "test" or ($sec > 0 and .result != "skipped")) | (.time | fromdate) as $e | ([(.runEnd | numbers), $e] | min) as $re
+          | {e: $e, iv: (runs($re - $all; $re; .waitAt) // [[$re - $sec, $re]]), usd, est: (.usd != null and .estimate != null), k: .step, o: $o, c: $cd}),
         # A live step whose usage was read and could not be priced has no price; one with nothing read yet has spent
         # nothing. Its start is read from its live file, not from the checked records: one that is no time is left out.
         (select(.result == "" and (.live | type) == "object" and (.live | ran) and .live.cli == null and .live.waitFor == null
             and (.live.step as $s | .x.log // [] | last | type == "object" and .step == "start" and .of == $s and .waitFor == null))
           | .live | (try (.at | fromdate) catch null) as $b | select($b != null)
-          | {e: $now, b: $b, usd: (if .usd == null and .usage != null then null else .usd // 0 end), est: false, k: .step, o: $o, c: $cd})]
+          | {e: $now, iv: [[$b, $now]], usd: (if .usd == null and .usage != null then null else .usd // 0 end), est: false, k: .step, o: $o, c: $cd})]
         | map(select(.e >= $t0p))) as $steps
       | [$cs[] | select(.x.endAt != null) | (.x.endAt | fromdate) as $e | select($e >= $t0p) | . + {_h: ($e | hstart), _d: ($e | lday)}] as $ended
-      | reduce (($steps[] | . as $s | [spans($s.b; $s.e)] as $sp
-            | (range(0; $sp | length) as $i | {h: $sp[$i].h, run: 1, k: $kind[$s.k], o: $s.o, usd: (if $s.usd == null then 0
-                else (($sp[:$i + 1] | map(.f) | add) * $s.usd | r4) - (($sp[:$i] | map(.f) | add // 0) * $s.usd | r4) | r4 end)}),
+      | reduce (($steps[] | . as $s | [spans($s.iv)] as $sp
+            | ($sp[] | {h, run: 1, k: $kind[$s.k], o: $s.o, usd: (if $s.usd == null then 0 else .f * $s.usd end)}),
             {h: ($s.e | hstart), left: (if $s.usd == null then 1 else 0 end), est: (if $s.est then 1 else 0 end)}),
           ($ended[] | select(landed) | {h: ._h, landed: 1})) as $x
         ({}; ($x.h | tostring) as $key | .[$key].usd += ($x.usd // 0) | .[$key].run += ($x.run // 0) | .[$key].landed += ($x.landed // 0)
@@ -255,13 +274,15 @@
         # A window: $n hours, its hour rows $hs, its buckets $bk ({hs, cs}: their hour rows and the cards that ended in
         # them), the cards that ended in it and their totals; $full: the current period, else the one before it.
         def window($n; $hs; $bk; $cards; $tot; $full):
-          ($cards | map(select(landed))) as $l | fig($hs) as $f
+          ($cards | map(select(landed))) as $l | fig($hs) as $f | ["build", "review", "judge", "fix"] as $ks
+          | ($ks | map(. as $k | $hs | map(.by[$k] // 0) | add // 0)) as $bu | ($bu | r4parts) as $bp
+          | ([$bk[] | .hs | map(.usd) | add // 0] | r4parts) as $kp
           | {hours: $n} + $f + {totals: $tot,
-             byStep: (["build", "review", "judge", "fix"] | map(. as $k | ($hs | map(.by[$k] // 0) | add // 0) as $u
-               | {key: $k, value: {usd: ($u | r4), perLandedUsd: (if $f.landed == 0 then null else $u / $f.landed | r4 end)}}) | from_entries),
+             byStep: ([range($ks | length) as $i
+               | {key: $ks[$i], value: {usd: $bp[$i], perLandedUsd: (if $f.landed == 0 then null else $bu[$i] / $f.landed | r4 end)}}] | from_entries),
              landedAfter: ($l | {"1": (map(select(.reviews == 1)) | length), "2": (map(select(.reviews == 2)) | length),
                "3": (map(select(.reviews == 3)) | length), more: (map(select(.reviews > 3)) | length)}),
-             buckets: [$bk[] | {start: (.hs[0].h | todate)} + (.cs as $c | fig(.hs)
+             buckets: [range($bk | length) as $i | $bk[$i] | {start: (.hs[0].h | todate)} + (.cs as $c | fig(.hs) | .usd = $kp[$i]
                | if $full and .runningHours == 0 then . + {cycleSec: null, firstReviewPass: null, blockRate: null}
                  elif $full then . + {cycleSec: ([$c[] | select(landed) | .metrics.cycleSec | numbers] | spread | .p50),
                    firstReviewPass: ([$c[].metrics.firstReview | strings] | share(. == "GO")), blockRate: ($c | share(.step == "blocked"))}
@@ -273,10 +294,11 @@
               # ended in it), and usd (its part of the window's hours, so the origins add up to the window's usd).
               byOrigin: (($hs[0].h // $now) as $ws | ([$steps[] | select(.e >= $ws and .usd != 0) | .c] | INDEX(.)) as $spent
                 | [$cs[] | select($spent[.card | tostring] != null or any(.x.log[]?; ((.time | fromdate?) // 0) >= $ws)) | origin] as $in
-                | ["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"]
-                | map(. as $o | {key: $o, value: {cards: ([$in[] | select(. == $o)] | length),
+                | ["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"] as $os
+                | ($os | map(. as $o | $hs | map(.org[$o] // 0) | add // 0) | r4parts) as $op
+                | [range($os | length) as $i | $os[$i] as $o | {key: $o, value: {cards: ([$in[] | select(. == $o)] | length),
                     landed: ($l | map(select(origin == $o)) | length), blocked: ($cards | map(select(.step == "blocked" and origin == $o)) | length),
-                    usd: ($hs | map(.org[$o] // 0) | add // 0 | r4)}}) | from_entries)} else {} end);
+                    usd: $op[$i]}}] | from_entries)} else {} end);
         # The 5 cards with the most dollars (those of every run of the issue) among the cards with a step that ended from $c0 to $c1.
         def costly($c0; $c1): [$cs[] | select($laterk[.card | tostring] | not) | select(any((.runSteps // .steps)[]; (.time | fromdate) as $t | $t >= $c0 and $t < $c1))]
           | sort_by(-(.metrics.usdKnown // 0)) | .[:5]

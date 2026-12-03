@@ -200,8 +200,11 @@ class Worker(unittest.TestCase):
                 ran.append(args)
                 return 0
 
+        # Bug caught too: the worker's cumulative CPU time taken for the file's, so a persistent worker charged a
+        # later file for the files before it. Both counters start past zero (10 s and 20 s, as after earlier files).
         def usage(who):
-            sec = (2.0 if who == w.resource.RUSAGE_CHILDREN else 1.0) if ran else 0.0
+            sec = (20.0 if who == w.resource.RUSAGE_CHILDREN else 10.0) + (
+                (2.0 if who == w.resource.RUSAGE_CHILDREN else 1.0) if ran else 0.0)
             return mock.Mock(ru_utime=sec, ru_stime=sec / 2)
 
         with mock.patch.object(w, '_forks', return_value=False), mock.patch.object(w.resource, 'getrusage', usage):

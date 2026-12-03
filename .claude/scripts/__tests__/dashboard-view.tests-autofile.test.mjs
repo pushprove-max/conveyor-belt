@@ -126,6 +126,21 @@ test('Tests actions: a count rule says it matches at its limit and does not use 
   assert.match(help('over usual', 'runs'), /last runs, this many, are all over the limit/);
 });
 
+// Bug it guards: a refresh that removed the focused rule's field (conveyor.sh testrules remove elsewhere) moved the
+// focus to the first remaining rule's field with the same action, so a keystroke meant for the gone rule changed
+// another one.
+test('Tests actions: a refresh that removes the focused rule does not move the focus to another rule\'s field', () => {
+  const w = boot({ tab: 'tests' });
+  const twice = { name: 'flaky twice', on: true, measure: 'flaky', limit: 2, runs: 3, minRuns: 0, days: 7 };
+  deliver(w, snap({ rules: { ...TA.RULES, list: [...TA.RULES.list, twice] }, at: T0 }));
+  const field = (rule) => act(auto(w).querySelector(`[data-rule="${rule}"]`), 'rule-limit-field');
+  field('flaky twice').focus();
+  assert.equal(w.document.activeElement, field('flaky twice'), 'the gone rule\'s field had the focus');
+  next(w, snap({ rules: TA.RULES, at: T0 + 10000 }));
+  assert.equal(auto(w).querySelector('[data-rule="flaky twice"]'), null, 'the refresh removed the rule');
+  assert.notEqual(w.document.activeElement, field('over usual'), 'the focus is not moved to the over usual rule\'s field');
+});
+
 // Bug it guards: a value saved here stood until a snapshot named it, so when another Board saved 4 just after this
 // one's 2, every snapshot said 4 and the field said 2 for good. A snapshot begun before the Save was answered did not
 // read it, and one the live feed republishes with a new time still names the value replaced: neither undoes the Save; one begun

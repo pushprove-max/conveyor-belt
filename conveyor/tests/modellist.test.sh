@@ -11,6 +11,7 @@
 pagesays_modellist() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
 # Bug: a new Codex model could be picked as a default, or named alone, only once someone added it by hand to the pack's
 # models.allowed (gpt-6.2-sol and gpt-6.2-astra needed that). Codex keeps the models its account can use in its models
@@ -375,13 +376,12 @@ t_nopricetaken() {
 # kept notes are given while plugin-bugs.md is as the build read it, and none once it changed after. What must stay
 # true: no reader gets a note filed after the kept snapshot's build began. The other writer is the background build,
 # which writes snapshot.json.notes (snapshot(), lib/snapshot.sh) before it renames its snapshot into place: a record
-# line changes, the reader starts the real writer, and a sitecustomize on PYTHONPATH holds that build at cardruns.py,
-# after it wrote snapshot.json.notes and before its rename. Both reads are made there, so a build that empties or drops
-# that file while it runs gives the reader the filed note. Bugs (E1 of two reviews): the case held the kept lock
-# itself, so the writer never reached that write and the reads ran with no build under way; and a python3 shim on PATH
-# never ran on macOS, where p_path (lib/portable.sh) puts Homebrew's python3 ahead of it, so the case never saw held.
+# line changes, the reader starts the real writer, and the build's pause hook (CONVEYOR_SNAP_HOOK) holds that build at
+# its point cardruns, after it wrote snapshot.json.notes and before its rename. Both reads are made there, so a build
+# that empties or drops that file while it runs gives the reader the filed note. Bug (E1 of two reviews): the case held
+# the kept lock itself, so the writer never reached that write and the reads ran with no build under way.
 t_nopricekept() {
-  local n out at t py=$T/$CASE/py
+  local n out at t hook=$T/$CASE/hook
   setup '[]'; unset CONVEYOR_NOPRICE_CMD; n=$ST/foreman/plugin-bugs.md
   tune '.models.allowed.claude += ["claude-new-9"]'
   loop control model claude claude-new-9 >/dev/null || fail "the builder's seat was not set"
@@ -391,29 +391,14 @@ t_nopricekept() {
   printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); touch -t "$t" "$n" || fail "plugin-bugs.md could not be dated"
   printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 10)); touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot could not be dated"
   at=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$(p_mtimes "$ST/snapshot.json" | cut -d' ' -f1)")
-  mkdir -p "$py" || fail "the sitecustomize's folder could not be made"
-  # A statement of its own: bash 5.2 reads a heredoc in an && or || chain back from declare -f (run_case) as a syntax error.
-  cat > "$py/sitecustomize.py" <<'PY'
-import os, sys, time
-if sys.argv[:2] == ["-c", "pylib.cardruns"]:  # python3 -c "$PYMOD" pylib.cardruns, as the site start-up sees it
-    open(os.environ["NOPRICE_HELD"], "w").close()
-    for _ in range(300):
-        if os.path.exists(os.environ["NOPRICE_GO"]):
-            break
-        time.sleep(0.1)  # sleep: the pause between two looks for go, which the case makes after its reads
-PY
-  [ -s "$py/sitecustomize.py" ] || fail "the sitecustomize could not be written"
+  # The build's pause hook (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh) holds it at its point cardruns until go.
+  { printf '#!/bin/sh\n%s\n' "$(wait_fn)"; printf '[ "$1" = cardruns ] || exit 0\n: > %q\nwait_poll [ -e %q ]\n' "$T/$CASE/held" "$T/$CASE/go"; } > "$hook" \
+    && chmod +x "$hook" || fail "the case's hook could not be written"
   touch "$ST/cards.jsonl"
-  # The engine runs cardruns as `python3 -S -c "$PYMOD" pylib.cardruns` on its own PYTHONPATH, which loads no sitecustomize:
-  # this exported function, in a subshell of its own, runs that one call with the site start-up on and the hook's
-  # folder on its path.
-  ( python3() { if [ "${4:-}" = pylib.cardruns ]; then PYTHONPATH=$PYTHONPATH:$NOPRICE_HOOK command python3 "${@:2}"; else command python3 "$@"; fi; }
-    export -f python3
-    NOPRICE_HELD=$T/$CASE/held NOPRICE_GO=$T/$CASE/go NOPRICE_HOOK=$py loop snapshot > /dev/null ) \
-    || fail "the reader that starts the writer exited non-zero"
+  CONVEYOR_SNAP_HOOK=$hook loop snapshot > /dev/null || fail "the reader that starts the writer exited non-zero"
   # wait: the write under test is made by the reader's background writer, in its own process, which no function call
-  # can hold mid-build, so the case polls until that build reached cardruns.py
-  wait_until "[ -e '$T/$CASE/held' ]" || fail "the writer the reader started did not reach cardruns.py"
+  # can hold mid-build, so the case polls until that build reached its point cardruns
+  wait_until "[ -e '$T/$CASE/held' ]" || fail "the writer the reader started did not reach its point cardruns"
   out=$(loop snapshot | jq -c '[.snapshotAt, .recordsNewer, .priceNotes]')
   [ "$out" = "$(grep '^- ' "$n" | jq -Rsc --arg at "$at" '[$at, true, [splits("\n") | select(. != "")]]')" ] \
     || fail "the kept snapshot, read while a build runs and plugin-bugs.md unchanged since its build, does not give the note it holds: $out"

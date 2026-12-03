@@ -151,6 +151,21 @@ test("Held and queued issues: a finding title's sentence keeps its code spans an
   assert.equal(t.querySelector(':scope > a code.title-at').textContent, 'conveyor/lib/pick.sh:20', at);
 });
 
+// Bug it catches: with its place as plain text, the title took the link of the same place from inside its sentence as
+// the place, so the sentence lost it: "The link points to instead of conveyor/README.md:20."
+test("Held and queued issues: a finding title's sentence keeps a link that names the title's place", () => {
+  const d = full(), title = '[P2] README.md:20 The link points to `README.md:20` instead of `conveyor/README.md:20`.';
+  d.panels.board.data.repoUrl = 'https://github.com/example/sample-project';
+  d.panels.board.data.cards = [{ card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title, priority: 'P2', held: true, waitsFor: [], rule: null }];
+  const w = boot({ list: ['board'] });
+  deliver(w, d);
+  const t = panel(w, 'board').querySelector('.board-group[data-group="cards"] .board-title'), said = t.querySelector(':scope > .title-said');
+  const at = `the title ${title}: ${t.innerHTML}`;
+  assert.equal(said.textContent, 'The link points to README.md:20 instead of conveyor/README.md:20.', at);
+  assert.deepEqual(Array.from(said.querySelectorAll('a'), (a) => a.textContent), ['README.md:20', 'conveyor/README.md:20'], at);
+  assert.equal(t.querySelector(':scope > .title-at').textContent, 'README.md:20', at);
+});
+
 // Bug it catches: a card whose title is a review finding showed "[P1] path:line sentence" as raw text, its level and
 // place read only by eye. Its level is a chip, its sentence text and its place a code span, in On the belt and in the
 // Board; a title that is no finding stays its words.

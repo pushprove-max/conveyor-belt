@@ -24,6 +24,8 @@ R=$T/r; mkdir -p "$R/.conveyor" "$R/lib" "$R/conveyor/tests"
 cp "$HERE/test-full.sh" "$HERE/test-share.sh" "$R/.conveyor/"
 for f in a b; do echo "read -r x < lib/$f.txt" > "$R/lib/$f.test.sh"; echo "$f" > "$R/lib/$f.txt"; done
 for f in x y; do echo "read -r x < conveyor/tests/$f.txt" > "$R/conveyor/tests/$f.test.sh"; echo "$f" > "$R/conveyor/tests/$f.txt"; done
+# x writes its time as the engine's runner does (CONVEYOR_TEST_TIMES: case_times(), its slot's Zygote's CPU included).
+echo '[ -z "${CONVEYOR_TEST_TIMES:-}" ] || printf "x.test.sh\t7.5\t3.2\n" > "$CONVEYOR_TEST_TIMES"' >> "$R/conveyor/tests/x.test.sh"
 echo 'exit 0' > "$R/lib/c.test.sh"; echo 'exit 0' > "$R/lib/p.test.sh"
 echo ': > pool.started; exit 1' > "$R/pool.sh"; echo pool.started > "$R/.gitignore"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
@@ -44,6 +46,10 @@ for f in lib/a.test.sh lib/b.test.sh lib/p.test.sh conveyor/tests/x.test.sh conv
 done
 ! grep -qF 'lib/c.test.sh' "$T/out" || no "lib/c.test.sh, which CONVEYOR_SUITE_CACHED lists, ran: $(cat "$T/out")"
 grep -qxF 'TESTRUN files=5' "$T/out" || no "the run does not count the 5 files it runs (lib/c kept off): $(grep TESTRUN "$T/out")"
+# Bug it catches (E5): an engine case file run alone was reported by the shell's own `times`, with no CPU of the
+# Zygote, which the runner does not wait for; its time is the runner's line of it.
+grep -qxF $'TESTRUN sec\tconveyor/tests/x.test.sh\t7.5\t3.2' "$T/out" \
+  || no "conveyor/tests/x.test.sh, whose runner wrote its time 7.5 s and 3.2 CPU s, was not reported so: $(grep 'TESTRUN sec' "$T/out")"
 [ ! -e "$R/pool.started" ] || no "the pool's command started under the per-file contract: one worker would run two files in one process"
 for p in lib/a:lib/b conveyor/tests/x:conveyor/tests/y lib/b:lib/a conveyor/tests/y:conveyor/tests/x; do
   own=${p%%:*} other=${p#*:} m=$T/deps/${own//\//:}.test.sh

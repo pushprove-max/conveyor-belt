@@ -109,12 +109,13 @@
     const text = untag(el.cloneNode(true)).textContent, trimmed = text.trim(), m = plain ? TITLE.exec(trimmed) : null;
     if (!m) return;
     untag(el);
-    // The place as fill linked it (to the file in the repository) is kept, its code span drawn as the title's place.
-    const link = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === m[3] && a.querySelector('code'));
-    if (link) link.querySelector('code').className = 'why-code title-at';
     // A title fill drew keeps its sentence's nodes; a plain one is drawn through fill here (no repository is known).
     const at = text.length - text.trimStart().length + trimmed.length - m[4].length;
     const said = el.children.length ? saidOf(el, at) : fill(h('span', 'title-said'), m[4], null, new Set(), 'title');
+    // The place as fill linked it (to the file in the repository) is kept, its code span drawn as the title's place:
+    // looked for once the sentence's nodes are moved out, so a link in the sentence that names the same place stays there.
+    const link = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === m[3] && a.querySelector('code'));
+    if (link) link.querySelector('code').className = 'why-code title-at';
     el.replaceChildren(levelChip(m[1]), ...markChips(m[2]).flatMap((c) => [' ', c]), ' ', said, ' ', link || h('code', 'why-code title-at', m[3]));
     codeBlocks(el);
   }

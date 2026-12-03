@@ -23,10 +23,13 @@ def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"])
 def diagok: type == "object" and (keys - ["cli", "compactions", "serviceTier", "toolOutBytes", "toolOutMax", "toolsExposed", "toolsExtra"]) == []
   and all(to_entries[]; if .key | IN("cli", "serviceTier") then .value | type == "string"
     elif .key == "toolsExtra" then .value | type == "object" and all(.[]; type == "number") else .value | type == "number" end);
+# slotWaitAt: when a test step waited for slots (testrec(), lib/testrun.sh): [[<from>, <to>], ...], epoch seconds, from
+# no later than to. ok and typed both check it: bug: ok took any value on a test line, [9] among them.
+def waitpairs: type == "array" and length > 0 and all(.[]; type == "array" and length == 2 and all(.[]; type == "number") and .[0] <= .[1]);
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "judgedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -145,6 +148,8 @@ def ok: . as $r | (keys - known) == need
         # A review's answers on the findings fix rounds were told (card.sh, donewhen.sh answers()): each its id, answer and first record.
         and (.answers // [] | type == "array" and all(.[]; type == "object" and (.id | type == "string") and (.answer | type == "string") and (.first | type == "object")))
         and ([.wait, .slotWait, .run, .slotsFree] | all(. == null or type == "number"))
+        # A test line's slot waits and its runs' end (testrec(), lib/testrun.sh), on no other step.
+        and (.slotWaitAt == null or (.step == "test" and (.slotWaitAt | waitpairs))) and (.runEnd == null or (.step == "test" and (.runEnd | type == "number")))
         and (.selected // {files: null, filesOf: null, cases: null, casesOf: null} | type == "object" and keys - ["kept"] == ["cases", "casesOf", "files", "filesOf"] and all(. == null or type == "number"))
         # The cases the run counted as it ran them (testrec()): a whole number above 0, or no field.
         and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))
@@ -342,6 +347,7 @@ def typed:
   and all(.stats, .firstTry, .judge; alt(type == "object")) and all(.resumedFix, .resumedEmpty, .resumeLost; alt(type == "boolean"))
   and all(.testFile, .noIssue, .brokeMain, .class, .waitsOn; . == null or type == "string")
   and all(.wait, .slotWait, .run, .slotsFree; . == null or type == "number")
+  and (.slotWaitAt | . == null or waitpairs) and (.runEnd | . == null or type == "number")
   and (.stop | . == null or IN("go", "max-reviews", "rebased", "test-fix", "lint-fix", "land", "repeat", "new-p2"))
   and (.waitFor | . == null or IN("release", "turn", "cap")) and (.before | . == null or . == "review") and (.done | . == null or . == "main")
   and (.skipped | . == null or . == "owner") and (.port | . == null or . == true)
@@ -452,10 +458,14 @@ def typed:
     and (.by | IN("owner", "auto")) and (.trial | type == "boolean") and (.mode | IN("shadow", "on"))));
 def good: try ok catch false;
 # The field refused: one the list does not know, then a required one missing, then the first other field whose removal
-# makes the record pass, then the first required one whose own test fails; else the step, whose fields together fail.
+# makes the record pass, then the first required one other than the step whose own test fails, then, on a line of a
+# step this check does not know (a newer engine's), the first other field not of its type (typed, the field alone);
+# else the step, whose fields together fail. Bug: such a line with sec "9" was said to fail at its step.
 def why: if type != "object" then "(not an object)" else . as $r
   | first((keys - known - need)[], (need - keys)[], ((keys - need)[] | select(. as $k | $r | del(.[$k]) | good)),
-      (need[] | select(. as $k | $r | needok($k) | not)), "step") end;
+      (need[] | select(. != "step" and (. as $k | $r | needok($k) | not))),
+      (select(.step | type == "string" and (IN(steps[]) | not)) | (keys - need)[] | select(. as $k | {($k): $r[$k]} | try typed catch false | not)),
+      "step") end;
 # The kind of a refusal: unknown when only a name this check does not know refuses the record (a newer engine wrote it):
 # without its keys not in the lists it passes, or its step is a text not in steps, its other required fields pass and
 # each known field is of its type (typed). bad for every other refusal.

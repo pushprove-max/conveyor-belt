@@ -9,7 +9,8 @@ Usage: python3 -S -m pylib.views <view> [<arg>...]    (the card lines on stdin; 
                         line whole, and each warm line that holds a usage (a ping with none reached no model and costs
                         nothing); of a blocked line, its spent object, with the line's time first ({time} + spent);
                         and after each of those that holds a judge with sec, the judge call {step: "judge", model,
-                        usage, tokens, time: the line's time}. cardsteps() reads it of a card's lines.
+                        usage, tokens, time: the line's time, or of a review line the time of the card's judge line
+                        right before it, as the snapshot dates the call}. cardsteps() reads it of a card's lines.
   issue <repo>          steps of the lines of the repository <repo> alone (spent()'s issue total).
   day <repo> <now>      issue <repo>, less each step whose time does not fall on the local day (TZ) of <now>, epoch
                         seconds (the clock now when it is no number): dayspent()'s steps of today.
@@ -171,12 +172,19 @@ def records(data):
 
 def steps(lines):
     """The view steps (the module's docstring)."""
-    out = []
+    out, jt = [], {}
     for line in lines:
         rec = line.rec
         t = got(rec.time)
+        # A review's judge line (reviewlines(), lib/card.sh) is the card's line right before its review line: the judge
+        # call is dated by it, as the snapshot dates it (jq/rows.jq), not by the review line, which can fall on the next day.
+        j = jt.pop(rec.card, None)
+        if rec.step == "judge" and got(rec.of) == "review":
+            jt[rec.card] = t
         if rec.step in SPEND:
             x, judge = line, got(rec.judge)
+            if rec.step == "review" and j is not None:
+                t = j
         elif rec.step == "warm" and isinstance(got(rec.usage), dict):
             x, judge = line, None
         elif rec.step == "blocked" and isinstance(rec.spent, dict):

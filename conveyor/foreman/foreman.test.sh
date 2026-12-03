@@ -512,9 +512,13 @@ w=$(cat "$FD"/pending/*.wake)
 # reason, not the bare kind and title, so the owner is told the wait cannot end), an engine update not taken, test issues held,
 # models with no price (#1074: no issue is filed for them now, so this wake is what tells the owner), a queued kind no
 # lane takes (with no line of its own, the wake gave the entry as JSON, keyed by its count and cards) and the whole
-# test failing on main.
+# test failing on main. A card that asks the owner a decision (needsYou.asks) wakes with its question: the Board drew
+# that group outside the shared list, so the watcher sent nothing for it. A card of no issue (issue 0, a split part
+# made as a card) that asks is named by its card ID: the wake called it #0.
 rm -f "$FD"/pending/*.wake
-jq -c '.needsYou += {farDeps: [{issue: 41, title: "t", ref: "example/other#3", reason: "not found", line: "Depends on: example/other#3"}],
+jq -c '.needsYou += {asks: [{card: "c0-45", issue: 45, name: null, title: "t", question: "Which order?", options: ["a", "b"], since: "2026-11-11T11:00:00Z"},
+      {card: "c0-split-1", issue: 0, name: null, title: "t", question: "Which part?", options: ["a", "b"], since: "2026-11-11T11:00:00Z"}],
+    farDeps: [{issue: 41, title: "t", ref: "example/other#3", reason: "not found", line: "Depends on: example/other#3"}],
     shutDeps: [{issue: 43, title: "t", dependency: 44, card: "c0-44", since: "2026-11-11T11:00:00Z", reason: "#43 waits for #44, but the owner shut its card c0-44"}],
     engine: {commit: "abc123", reason: "it failed its check", since: "2026-11-11T11:00:00Z"}, testRules: {time: "2026-11-11T11:00:00Z", matched: 90, cap: 20},
     prices: {models: ["claude-new-9", "m"]}}
@@ -527,10 +531,11 @@ for l in "alpha: #41 waits on example/other#3 in another repository, which canno
   "alpha: the plugin commit abc123 was not taken: it failed its check" "alpha: the test rules matched 90 files, over the cap of 20 a day, so they filed none" \
   "alpha: the whole test fails on main (#42): serve, views" \
   "alpha: 2 models the belt runs or offers have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias: claude-new-9, m" \
-  "alpha: no lane takes test cards: 2 queued (Rules, Lanes)"; do
+  "alpha: no lane takes test cards: 2 queued (Rules, Lanes)" "alpha: #45 (card c0-45) asks you: Which order?" "alpha: c0-split-1 asks you: Which part?"; do
   grep -qxF "$l" <<<"$w" || fail "no line '$l': $w"
 done
-[ "$(wc -l <<<"$w")" = 8 ] || fail "an entry already reported woke again: $w"
+! grep -qF '#0' <<<"$w" || fail "a card of no issue is named #0: $w"
+[ "$(wc -l <<<"$w")" = 10 ] || fail "an entry already reported woke again: $w"
 }
 
 t_alerts() {

@@ -179,6 +179,25 @@ test('Model prices B: a run on an alias with [1m] in it is priced at that alias\
   assert.deepEqual([linesIn(also(w)), also(w).querySelector('.rules-price-lineprice').textContent], [['claude-opus-5-5'], '$4 / $20']);
 });
 
+// Bug: opus[1m] an alias of an added model whose rates were cleared (`prices clear`) showed under Also ran with No
+// price, as the Board took the first form that is a model; known() passes over a model with no rate and prices the run
+// at the model opus names.
+test('Model prices B: a run on an alias of a model with its rates cleared is priced at the next form with a rate', () => {
+  const w = open({ builtIn: [...PRICES.builtIn, row('claude-opus-5', 5, 25, 0.5)], aliases: { opus: 'claude-opus-5' },
+    overrides: { 'acme-x-1': { provider: 'other', name: 'Acme X', aliases: ['opus[1m]'] } },
+    seen: [{ model: 'opus[1m]', sessions: 2, routes: [], as: 'claude-opus-5' }] },
+  (r) => { r.modelSettings.builder.model = 'claude-sonnet-5-5'; r.modelSettings.judge.model = 'claude-sonnet-5-5'; });
+  assert.deepEqual([linesIn(also(w)), also(w).querySelector('.rules-price-lineprice').textContent], [['claude-opus-5'], '$5 / $25']);
+});
+
+// Bug: a seat set to claude-opus-5.5 read No price, though known() prices it as claude-opus-5-5 (each dot between two
+// digits of a claude- ID as a dash).
+test('Model prices B: a seat on a claude- ID with a dot in its version is priced as the dashed ID', () => {
+  const w = open({}, (r) => { r.modelSettings.builder.model = 'claude-opus-5.5'; });
+  assert.deepEqual(tileRead(tileOf(w, 'builder')).slice(1, 4), ['claude-opus-5-5', '$4', '$20'], `the builder tile: ${tileOf(w, 'builder').textContent}`);
+  assert.deepEqual(chips(prices(w).querySelector('.rules-price-head')), ['Each model in use has a price']);
+});
+
 // Bug (E7): Remove of a price an alias was given (gpt-daybreak-blue-latest as its :fast entry) kept the snapshot's
 // stale target, so the steps' run on the alias read No price and the head chip counted it, though the alias falls back
 // to its built-in model's price.

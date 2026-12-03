@@ -9,7 +9,8 @@ Usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>...    (from con
 The keys are facts.py's: the daemon has not the caller's environment. The record is printed as jq -c prints it; exit 1
 when the card records cannot be copied or checked, 2 for a call refused (a key not known, a needed one missing).
 
-The files it reads and writes are the shell's, with the names it gives them (the copy is kept in memory: records.py).
+The files it reads and writes are the shell's, with the names and formats it gives them (the kept copy of the card
+records: records.py; the row summary: rowsio.keptrows()).
 It calls git and gh only where the shell does."""
 import contextlib
 import os
@@ -102,15 +103,20 @@ def build(f, err):
     """The snapshot of the inputs read now; None when they cannot be read, or the record cannot be made (said on
     err)."""
     saw = f.clockstr()
-    got = inputs(f, err)
-    if got is None:
-        return None
-    i, k, pr, aj, tp, sp = got
     try:
-        return snaptail.tail(f, snapmain.out(i), k, saw, pr, aj, err, tp, sp)
-    except JqError as e:
-        print(f"conveyor: the snapshot's record cannot be made: {e}", file=err)
-        return None
+        got = inputs(f, err)
+        if got is None:
+            return None
+        i, k, pr, aj, tp, sp = got
+        try:
+            return snaptail.tail(f, snapmain.out(i), k, saw, pr, aj, err, tp, sp)
+        except JqError as e:
+            print(f"conveyor: the snapshot's record cannot be made: {e}", file=err)
+            return None
+    finally:
+        # This build's link to the kept copy (records.copy()) goes when it ends, as the shell's trap removes its own.
+        with contextlib.suppress(OSError):
+            os.unlink(records.link(f))
 
 
 def landedtsv(f):
@@ -253,7 +259,12 @@ def copied(f, err):
     with contextlib.suppress(OSError):
         if os.path.getsize(f.path("QUARANTINE")) > 0 and not records.putback(f, err):
             return None
-    k, rc = records.copy(f, iss, err)
+    try:
+        k, rc = records.copy(f, iss, err)
+    except (OSError, ValueError):
+        print("conveyor: cannot copy the card records", file=err)
+        return None
+    procs.snaphook("copied")
     if rc == 3:
         iss = None
     # The control record as the copy read it, before the card records (records.copy()), never the live file: a split's
@@ -275,7 +286,8 @@ def inputs(f, err):
     iss, k, c = got
     _, yes, lintyes = f.names()
     cst = rowsio.consts(f, yes, lintyes)
-    rows = rowsio.rows(k.cards, cst)
+    procs.snaphook("rows")
+    rows = rowsio.keptrows(f, k, cst, err)
     host = hostcli.Host(f, c)
     pool, ts = machine(f)
     if not f.github:
@@ -308,6 +320,7 @@ def inputs(f, err):
     if not isnum(every) or not isnum(wait):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
         return None
+    procs.snaphook("cardruns")
     cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
     return ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,

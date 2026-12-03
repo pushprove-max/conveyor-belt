@@ -52,9 +52,22 @@ const idOf = ({ url, body }) => {
     const [to, more] = CLI.posts[k];
     return to === action && args.length >= more.length && more.every((m, i) => args[args.length - more.length + i] === m) && (k !== 'fix' || args.length > 1);
   });
-  if (fits.length < 2) return fits[0] || action;
+  // A pane id the Board posts as its own action (full-test-push, not full-test with push) is no Board post: the server
+  // has no such action (dashboard_server_control.py args_ok()), so it counts as no actions.json id.
+  const paneOnly = action in CLI.posts || action in CLI.leads || action in CLI.machine;
+  if (fits.length < 2) return fits[0] || (paneOnly ? `unrouted ${action}` : action);
   return fits.includes('fix') && /^[1-9][0-9]*$/.test(String(args[0])) ? 'fix' : fits.find((k) => k !== 'fix');
 };
+
+// Bug it catches: a Board post of a pane id as its own action (Push landed sending full-test-push, not full-test with
+// push, which the server refuses) counted as that id, so the test below passed on a button the server refuses.
+test('a pane id posted as its own action is no actions.json id', () => {
+  for (const id of [...Object.keys(CLI.posts), ...Object.keys(CLI.leads)]) {
+    const post = { url: 'control', body: { action: id, args: ['1'] } };
+    assert.notEqual(idOf(post), id, `idOf(${JSON.stringify(post)})`);
+  }
+  assert.equal(idOf({ url: 'control', body: { action: 'full-test', args: ['push'] } }), 'full-test-push', 'the real route still counts');
+});
 
 // Bug it catches: the Board and the /units pane out of step, an action of actions.json with no button on the Board, a
 // Board button in these places that posts nothing, or one that sends an action the file does not name. Each button of

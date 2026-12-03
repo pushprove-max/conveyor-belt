@@ -388,9 +388,17 @@ t_agyguardtools() {
   [ "$out" = '{"decision":"deny","reason":"no searches here"}' ] || fail "guard $s.re (matcher Gr.*) $w, given grep_search {Query: a}: answered $out, not the hook's refusal"
   # Each call, then the start of the answer: - is no answer, a call guard.sh ran on and allowed (a Glob outside the
   # deny rule [x]y, which the fast path cannot read, so it is not auto_approve).
+  # Bug: a fast-path call (a bare auto_approve) that still started guard.sh answered the same. The bash first on PATH
+  # (screen() starts guard.sh by that name) notes each start in $T/$CASE/started, then runs the real bash.
+  mkdir -p "$T/$CASE/bin" && printf '#!/bin/sh\necho "$*" >> "%s/started"\nexec %s "$@"\n' "$T/$CASE" "$(command -v bash)" > "$T/$CASE/bin/bash" \
+    && chmod +x "$T/$CASE/bin/bash" || fail "the bash that notes its starts was not written"
   while IFS=$'\t' read -r c want; do
-    out=$(node "$SRC/agy/guard.mjs" "$s" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
+    rm -f "$T/$CASE/started"; out=$(PATH=$T/$CASE/bin:$PATH node "$SRC/agy/guard.mjs" "$s" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
     if [ "$want" = - ]; then [ -z "$out" ]; else [[ $out == "$want"* ]]; fi || fail "guard $s $w, given {toolCall: $c}: answered $out, not $want"
+    case $want in
+      '{"decision":"auto_approve"}') [ ! -e "$T/$CASE/started" ] || fail "guard $s $w, given {toolCall: $c}: auto_approve on the fast path, but started guard.sh: $(cat "$T/$CASE/started")" ;;
+      -) grep -q 'guard\.sh' "$T/$CASE/started" 2>/dev/null || fail "guard $s $w, given {toolCall: $c}: no answer, but guard.sh did not run" ;;
+    esac
   done <<EOF
 {"name": "read_file", "args": {"Path": "a.txt"}}	{"decision":"auto_approve"}
 {"name": "view_file", "args": {"AbsolutePath": "$w/a.txt"}}	{"decision":"auto_approve"}
@@ -433,11 +441,12 @@ t_agyhookslink() {
     && ln -s .agents/hooks.json "$w/h.json" && ln -s "$w/.agents" "$w/ag" && ln -s ../.agents/new.json "$w/sub/new.json" \
     && ln -s a.txt "$w/b.txt" && ln -s "$w/sub/deep" "$w/d" && ln -s d/../../.agents/hooks.json "$w/h2.json" \
     && echo outside > "$o/a.txt" && ln -s "$o/deep" "$w/e" && ln -s e/../a.txt "$w/f.txt" \
-    && ln "$w/.agents/hooks.json" "$w/hl.json" && ln -s .AGENTS/hooks.json "$w/H.json" \
+    && ln "$w/.agents/hooks.json" "$w/hl.json" && ln -s .AGENTS/hooks.json "$w/upper.json" \
     || fail "the worktree with its links was not made"
   # Bug: the check compared names, so a hard link to the hooks file, or (on a volume that ignores case, as macOS's
   # does) a link to .AGENTS/hooks.json, was not the hooks file to it. On a volume that keeps case, .AGENTS is another
-  # folder that does not exist, and the call is not one on the hooks file.
+  # folder that does not exist, and the call is not one on the hooks file. The link's name (upper.json) is no case
+  # variant of another one here: on a volume that ignores case, H.json beside h.json was the same name, and its ln failed.
   local upper='{"decision":"auto_approve"}'
   [ -e "$w/.AGENTS" ] && upper='{"decision":"deny","reason":"conveyor: this call names .agents/'
   while IFS=$'\t' read -r mode c want; do
@@ -448,7 +457,7 @@ t_agyhookslink() {
 builder	{"name": "read_file", "args": {"Path": "h2.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name": "read_file", "args": {"Path": "hl.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name": "edit_file", "args": {"Path": "hl.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
-builder	{"name": "read_file", "args": {"Path": "H.json"}}	$upper
+builder	{"name": "read_file", "args": {"Path": "upper.json"}}	$upper
 builder	{"name": "read_file", "args": {"Path": "d/../../.agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name": "write_file", "args": {"Path": "d/../../.agents/hooks.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 --readonly	{"name": "read_file", "args": {"Path": "e/../a.txt"}}	{"decision":"deny","reason":"conveyor: this session reads only in

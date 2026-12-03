@@ -178,8 +178,8 @@ t_pushblockinflight() {
 # Issue 2061, the other order, of the same fact as t_pushblockinflight. Bug it catches: a fix card picked after the
 # snapshot read the main-red record (no fix card yet) was on the printed belt (in the copy of the card records, or in
 # recordsNow's started) while the push block read its card as not picked, and the watcher sent no wake for it. The
-# real snapshot is stopped after its read of the record, at the copy (a stub of python3, which the state database's
-# copy runs, in its own process: no other way holds the real snapshot there); the real pick is started and the
+# real snapshot is stopped after its read of the record, at the copy (the build's pause hook, CONVEYOR_SNAP_HOOK, at
+# its point copied: no other way holds the real snapshot there); the real pick is started and the
 # snapshot goes on once the pick has ended or waits on the snapshot's shared lock of the record. The printed snapshot
 # names the card on the belt and as the fix card, in its step, and the real watcher's wake names it.
 t_pushblockpickafter() {
@@ -187,8 +187,8 @@ t_pushblockpickafter() {
   blockedpush; L=$ST/mainred.json.lock
   exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" || fail "the loop's run lock could not be taken"
   mkfifo "$f/go" || fail "the case's fifo was not made"
-  ( eval "python3() { case \" \$* \" in *' since cards '*) : > '$f/atcopy'; read -r < '$f/go' ;; esac; command python3 \"\$@\"; }"; export -f python3
-    loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
+  printf '#!/bin/sh\n[ "$1" != copied ] || { : > %q; read -r _ < %q; }\n' "$f/atcopy" "$f/go" > "$f/hook" && chmod +x "$f/hook" || fail "the case's hook was not written"
+  ( CONVEYOR_SNAP_HOOK=$f/hook loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
   wait_until "[ -e '$f/atcopy' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached its copy nor ended"
   [ -e "$f/atcopy" ] || fail "the snapshot ended before its copy: $(cat "$f/snap.err")"
   fx_in 'locked redpick; echo "exit $?"' & pp=$!

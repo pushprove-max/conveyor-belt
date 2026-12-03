@@ -129,6 +129,25 @@ test('Rules: with the record of the cards with no GitHub issue not read, the iss
   assert.deepEqual(unread(w), ['Conveyor could not read the cards with no GitHub issue.']);
 });
 
+// Bug it catches: a skip reason that quotes a Depends on: line was drawn as plain text, so Skipped and the waiting rows
+// showed its backticks, not a code span.
+test('Queue forecast: a skip reason in backticks is a code span in Skipped and in the waiting rows', async () => {
+  const rule = 'Depends on: `conveyor-belt #1993oops`';
+  const d = rules([card(1, 'Docs sweep', { rule, waitsFor: [20] })]), r = d.panels.rules.data;
+  Object.assign(r, { skipped: [{ issue: 24, title: 'Issue 24', url: `${P}/24`, rule }],
+    waits: [{ repo: 'sample', card: null, issue: 24, title: 'Issue 24', url: `${P}/24`, priority: 'P2', followup: false, retried: false, waitsFor: [20] }] });
+  const w = shown(d);
+  act(produced(w), 'waits-open').click();
+  await settle();
+  const rows = Array.from(produced(w).querySelectorAll('.rules-skip, .rules-wait'));
+  assert.equal(rows.length, 4, `rule ${rule}: the issue and the card, each in Skipped and in the waiting rows: ${rows.map((x) => x.textContent).join(' | ')}`);
+  rows.forEach((x) => {
+    const what = `rule ${rule}, row ${x.className} ${x.dataset.issue || ''}: ${x.textContent}`;
+    assert.equal(Array.from(x.querySelectorAll('.board-from code'), (c) => c.textContent).join(), 'conveyor-belt #1993oops', what);
+    assert.ok(!x.textContent.includes('`'), what);
+  });
+});
+
 // Bug (#2635): Queue forecast counted only the snapshot's skipped list (issues pick would take but for the record), so
 // it said 0 skipped by a rule while All open issues showed issues Skipped by a rule (a standing rule, or none named);
 // and it counted again an issue held by you that a rule also skips.

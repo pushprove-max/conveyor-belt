@@ -16,7 +16,7 @@ bad=0; n=0
 ok() { n=$((n + 1)); echo "ok $n - $1"; }
 no() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
 
-# A scratch checkout, traced once: an engine file of four functions and two cases of the runner that each call one
+# A scratch checkout, traced once: an engine file of five functions and two cases of the runner that each call one
 # (t_two through a copy of the file in a scratch folder, in a bash of its own, as engine cases run the engine), and a
 # third that fails, its output naming a path of this machine, and a fourth that loads the fourth function's body with
 # eval and calls it with a stub of the first that it defines itself; dashboard.sh with two functions and a test file of two
@@ -27,9 +27,10 @@ cp "$HERE/coverage.sh" "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-sha
 export CONVEYOR_TESTSEL_CODE=$ROOT/conveyor
 # portable.sh and loadfactor.sh (which coverage.sh sources) and code.awk (which test-changed.sh reads) outside the map, so the map check of a one-file run passes (issue 1723's checks of its exit, below).
 printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"outside": "conveyor/lib/loadfactor.sh"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
-printf 'fone() {\n  echo one\n}\nftwo() {\n  echo two\n}\nfbare() {\n  echo bare\n}\nfthree() {\n  echo three\n}\n' > "$R/conveyor/lib/f.sh"
+printf 'fone() {\n  echo one\n}\nftwo() {\n  echo two\n}\nfbare() {\n  echo bare\n}\nfthree() {\n  echo three\n}\nfcmd() {\n  echo cmd\n}\n' > "$R/conveyor/lib/f.sh"
 # fbare: run by t_one in its own bash and by t_two only in a bash started with an emptied environment (env -i), as
 # apiroute.test.sh's t_apicard runs the engine. fthree: run by t_evl, t_evs and t_evc only, its body loaded with eval; t_evl and t_evs then stub it.
+# fcmd: run by t_cmd alone, in a `bash -c` whose text defines it, as the engine's testonce() runs a file's command.
 cat > "$R/conveyor/tests/a.test.sh" <<'EOF'
 t_one() {
   fone; fbare
@@ -51,6 +52,9 @@ t_evs() {
 }
 t_evc() {
   ( eval "$(evbody fthree)"; fthree )
+}
+t_cmd() {
+  bash -c "$(declare -f fcmd); fcmd"
 }
 EOF
 # The runner calls p_tools, as conveyor/tests/lib.sh does: on macOS it puts Homebrew's folders on PATH (below). It runs
@@ -152,6 +156,12 @@ notfacts() {
 [ "$(runs conveyor/lib/f.sh fthree)" = "conveyor/conveyor.test.sh:evc conveyor/conveyor.test.sh:evl conveyor/conveyor.test.sh:evs" ] \
   && ok "the map lists a function a case loads with eval with that case, and not a function the case stubs" \
   || no "fthree: '$(runs conveyor/lib/f.sh fthree)', fone: '$(runs conveyor/lib/f.sh fone)'"
+# Bug it catches: bash 5.3 names the $0 of a `bash -c` (here `bash`) as the file of a function its text defines, a name
+# that is no file, so fcmd was dropped from the map, as fileeach() was from testonce()'s `bash -c`. (Bash 5.2 names no
+# file, which the map read right already: there this check passes with or without the fix.)
+[ "$(runs conveyor/lib/f.sh fcmd)" = conveyor/conveyor.test.sh:cmd ] \
+  && ok "the map lists a function a bash -c's text defines with the case that ran it" \
+  || no "fcmd, run by t_cmd in a bash -c that defines it (bash $BASH_VERSION): '$(runs conveyor/lib/f.sh fcmd)'"
 # The owner's order of 2026-11-14: dashboard.sh by the parts of dashboard.test.sh, and the hooks by their test files.
 [ "$(runs .claude/scripts/dashboard.sh dpa)" = .claude/scripts/__tests__/dashboard.test.sh:pa ] \
   && [ "$(runs .claude/scripts/dashboard.sh dpb)" = .claude/scripts/__tests__/dashboard.test.sh:pb ] \
@@ -238,7 +248,7 @@ grep -qxF 'coverage map rule: conveyor/lib/f.sh fone(): covof' "$F/out" \
 # A map whose unit numbers are not each named once (two maps merged line by line) is not read: the change runs by area,
 # and the run names the line (E9, #2193: it was left out with no word of which line, so no one could mend it).
 { cat "$F/new"; jq -c 'select(has("unit")) | .case = "two"' "$F/new" | head -n 1; } > "$F/dup"
-[ "$(sel "$F/dup" | sed -n 's/^TESTRUN case	conveyor\/tests\/a.test.sh	//p' | paste -sd ' ' -)" = "bad evc evl evs one two" ] \
+[ "$(sel "$F/dup" | sed -n 's/^TESTRUN case	conveyor\/tests\/a.test.sh	//p' | paste -sd ' ' -)" = "bad cmd evc evl evs one two" ] \
   && grep -qE "^test-changed: pylib.testsel cov of conveyor/lib/f.sh refused its input: testsel: coverage.jsonl line $(($(wc -l < "$F/new") + 1)): unit number [0-9]+ is named twice$" "$F/out" \
   && ok "a map that names a unit number twice is not read, the change runs its area's cases, and the run names the line" \
   || no "two rows of one unit number (the second on line $(($(wc -l < "$F/new") + 1))): $(cat "$F/out")"

@@ -358,6 +358,9 @@ tf_refused() { # the refusals, each checked: in a shell with testsettings() load
     out=$(testsettings $a 2>&1) && fail "test-settings $a was taken"
     [[ $out == *"nothing changed"* ]] || fail "test-settings $a did not say why: $out"
   done
+  for a in survey survey-hour; do # an empty value (the loop above cannot pass one): a check that took "" saved no setting
+    out=$(testsettings "$a" '' 2>&1) && fail "test-settings $a '' was taken"; [[ $out == *"nothing changed"* ]] || fail "test-settings $a '' did not say why: $out"
+  done
   for a in 'budget 12' 'file-budget a.test 20' 'file-budget-clear a.test' 'survey' 'survey-hour' 'survey weekly monthly'; do
     # shellcheck disable=SC2086 # each is the command's words
     testsettings $a > /dev/null 2>&1; [ $? = 2 ] || fail "test-settings $a was not a usage error"
@@ -368,21 +371,26 @@ tf_refused() { # the refusals, each checked: in a shell with testsettings() load
   done
 }
 tf_saved() { # the settings saved: in a shell with testsettings() loaded (tf_as test-settings)
-  local a
-  for a in 'slow-issues true' 'slow-mark c.test x' 'slow-mark-clear c.test' 'survey weekly' 'survey-hour 5'; do
+  local a k w got
+  for a in 'slow-issues true' 'slow-mark c.test x' 'slow-mark-clear c.test' 'survey monthly' 'survey-hour 0' 'survey-hour 23' 'survey weekly' 'survey-hour 5'; do
     # shellcheck disable=SC2086 # each is the command's words
     testsettings $a > /dev/null || fail "test-settings $a failed"
+    # Each survey value is saved as given (Bug caught: monthly saved as weekly, or an end hour 0 or 23 dropped).
+    case $a in 'survey '*) k=survey; w=\"${a#* }\" ;; 'survey-hour '*) k=surveyHour; w=${a#* } ;; *) continue ;; esac
+    got=$(jq -c --arg k "$k" '.test[$k]' "$R/.conveyor/project.json")
+    [ "$got" = "$w" ] || fail "test-settings $a saved $got, not $w"
   done
 }
 t_tfsettings() {
-  local before
   setup '[]'
   touch "$R/a.test" "$R/b.test" "$R/c.test" && git -C "$R" add a.test b.test c.test && git -C "$R" commit -qm tests || fail "main's tests"
-  before=$(cat "$R/.conveyor/project.json")
+  # The settings are saved first, so the refusals meet saved survey keys (Bug caught: a refusal that drops the key it
+  # refused); cmp reads the pack's every byte, its last newline too.
+  tf_as test-settings tf_saved || fail "a setting was not saved"
+  cp "$R/.conveyor/project.json" "$T/$CASE/pack.before" || fail "the pack could not be copied"
   tf_as test-settings tf_refused || fail "a bad value was taken"
   loop test-settings slow-mark a.test > /dev/null 2>&1; [ $? = 2 ] || fail "a mark with no reason given was not a usage error"
-  [ "$(cat "$R/.conveyor/project.json")" = "$before" ] || fail "a refused value changed the pack"
-  tf_as test-settings tf_saved || fail "a setting was not saved"
+  cmp -s "$R/.conveyor/project.json" "$T/$CASE/pack.before" || fail "a refused value changed the pack: $(diff "$T/$CASE/pack.before" "$R/.conveyor/project.json")"
   loop test-settings slow-mark b.test '  starts a loop of its own  ' || fail "the mark of b.test failed"
   got=$(tf_in testspart 2026-11-09 | jq -c '.settings | {slowIssues, files}')
   [ "$got" = '{"slowIssues":true,"files":{"b.test":{"slowOnPurpose":"starts a loop of its own"}}}' ] \

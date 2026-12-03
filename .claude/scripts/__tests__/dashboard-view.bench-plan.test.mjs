@@ -39,11 +39,19 @@ test('Plan a run, a snapshot whose control guard changed and no run moved: the h
 // Bug it guards: a redraw keeps the slider on the page and gives it the handler of the new draw, which wrote the task
 // count, the arms table and Before you start into that draw's copies, off the page: the page and Start stayed at 50.
 test('Plan a run, the slider moved after a redraw (Codex alone ticked): the page and Start follow the new task count', async () => {
-  const w = await opened(BH.study());
+  // Codex alone has kept results for tasks 50 to 69 too: else its Kept results cell reads 50 at 50 and at 100 tasks, and
+  // a stale Arms table after the redraw (bug: the table and the task bar written into the new draw's copies) would pass.
+  const set = BH.study();
+  set.hist.keys.filter((k) => k.key === 'codex-sol').forEach((k) => { k.at = [...k.at, ...Array.from({ length: 20 }, (_, i) => 50 + i)]; });
+  const w = await opened(set);
   const range = act(bp(w), 'plan-n');
   act(bp(w), 'arm-codex-sol').click();
   assert.equal(act(bp(w), 'plan-n'), range, 'the redraw keeps the slider');
+  const kept = () => text(page(w).querySelector('.bench-planarms tr[data-arm="codex-sol"]').children[5]);
+  const fill = () => page(w).querySelector('.bench-box > .bench-bar > .bench-fill').style.width;
+  assert.deepEqual([kept(), fill()], ['50', '80%'], 'Codex alone\'s kept results and the task bar at 50 tasks');
   range.value = '100'; range.dispatchEvent(new w.Event('input'));
+  assert.deepEqual([kept(), fill()], ['70', '85%'], 'Codex alone\'s kept results and the task bar after slider input 100');
   const p = page(w);
   assert.equal(text(p.querySelector('.bench-pn')), '100', 'the task count after slider input 100');
   assert.equal(text(p.querySelector('.bench-pdet')), 'Shows a difference of 15 tasks (15%) or more', 'the difference after slider input 100');

@@ -230,9 +230,10 @@ t_evtimeout() {
   read -r a < "$d/time"
   awk -v t="$a" 'BEGIN { split(t, x, " "); exit !(x[1] >= 0.5 && x[2] + x[3] < 0.2) }' \
     || fail "ev_wait none 0.5 did not wait 0.5 s at about 0% CPU (real, user and system seconds): $a"
-  # With no ceiling given, ev_wait waits WAIT_CEILING seconds.
-  WAIT_CEILING=0.3 ev_wait none 2> "$d/err"; rc=$?
-  [ "$rc" = 1 ] && grep -q "no ev_signal none within 0.3 s" "$d/err" || fail "WAIT_CEILING=0.3 ev_wait none returned $rc, not 1 at 0.3 s: $(cat "$d/err")"
+  # With no ceiling given, ev_wait waits WAIT_CEILING seconds: timed, as one that returns at once could still name 0.3 s.
+  a=$EPOCHREALTIME; WAIT_CEILING=0.3 ev_wait none 2> "$d/err"; rc=$?; a="$a $EPOCHREALTIME"
+  [ "$rc" = 1 ] && grep -q "no ev_signal none within 0.3 s" "$d/err" && awk -v t="$a" 'BEGIN { split(t, x, " "); exit !(x[2] - x[1] >= 0.3) }' \
+    || fail "WAIT_CEILING=0.3 ev_wait none returned $rc, not 1 after 0.3 s (start and end: $a): $(cat "$d/err")"
   for a in '' ../x 'a b' .; do
     ev_wait "$a" 1 2> "$d/name.err"; rc=$?
     [ "$rc" = 2 ] && grep -q "is not letters" "$d/name.err" || fail "ev_wait '$a' 1 returned $rc, not 2 with the name refused: $(cat "$d/name.err")"
@@ -249,7 +250,7 @@ t_evtimeout() {
   [ "$rc" = 2 ] && grep -q "is not a named pipe" "$d/f.err" || fail "ev_wait file 1 on a plain file returned $rc, not 2: $(cat "$d/f.err")"
 }
 # Bugs (the virtual clock, lib.sh): clock() (lib/control.sh) does not print the time CONVEYOR_NOW sets; clock_advance
-# waits the seconds out, or moves the clock by another amount, or leaves CONVEYOR_NOW out of the environment, so clock()
+# waits the seconds out, refuses a CONVEYOR_NOW set empty, or moves the clock by another amount, or leaves CONVEYOR_NOW out of the environment, so clock()
 # (a jq that reads $ENV) does not see it; a second advance starts from the first one's start; a number with a leading 0
 # is read as octal; seconds or a CONVEYOR_NOW that are not whole move the clock to a time no case set.
 t_clockadvance() {
@@ -268,6 +269,9 @@ t_clockadvance() {
     unset CONVEYOR_NOW; n=$(date +%s); clock_advance 60
     [ "$CONVEYOR_NOW" -ge $((n + 60)) ] && [ "$CONVEYOR_NOW" -le $((n + 62)) ] || fail "clock_advance 60 with CONVEYOR_NOW unset at $n set it to ${CONVEYOR_NOW:-nothing}"
     [ "$(clock)" = "$(jq -rn --argjson n "$CONVEYOR_NOW" '$n | todate')" ] || fail "clock printed $(clock) after clock_advance 60 set CONVEYOR_NOW $CONVEYOR_NOW unset: it was not exported"
+    # Set but empty, as unset: the clock starts at now, not refused as not whole seconds.
+    CONVEYOR_NOW=''; n=$(date +%s); clock_advance 60 2> "$d/err" || fail "clock_advance 60 with CONVEYOR_NOW empty failed: $(cat "$d/err")"
+    [ "$CONVEYOR_NOW" -ge $((n + 60)) ] && [ "$CONVEYOR_NOW" -le $((n + 62)) ] || fail "clock_advance 60 with CONVEYOR_NOW empty at $n set it to ${CONVEYOR_NOW:-nothing}"
     for a in '' 1.5 -3 x 1s '1 2'; do
       CONVEYOR_NOW=1700000000; clock_advance "$a" 2> "$d/err"; rc=$?
       [ "$rc" = 2 ] && [ "$CONVEYOR_NOW" = 1700000000 ] && grep -q "must be whole seconds" "$d/err" \

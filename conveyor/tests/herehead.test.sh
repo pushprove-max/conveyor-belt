@@ -15,13 +15,16 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # engine in another folder (an install, a case's copy) taking the run's HEAD would run as the wrong commit. RAN is read
 # by paths.sh's own lines, run here with HERE set and a git that logs its calls: paths.sh as a whole needs the
 # dispatcher's state, and an engine copied to a second folder costs a clone where only HERE has to differ.
+# Both the check of lib.sh's values and ran() read them in a new bash process, as an engine a case starts does. Bug
+# caught: a subshell sees a variable set with no export too, so a lost export passed while each engine missed the cache.
 t_herehead() {
   local bin=$T/$CASE/bin log=$T/$CASE/git.log fake real got
-  [ "$CONVEYOR_HERE_DIR" = "$SRC" ] && real=$(git -C "$SRC" rev-parse -q --verify HEAD) && [ "$CONVEYOR_HERE_HEAD" = "$real" ] \
-    || fail "lib.sh did not export the engine folder and its HEAD: CONVEYOR_HERE_DIR='$CONVEYOR_HERE_DIR' CONVEYOR_HERE_HEAD='$CONVEYOR_HERE_HEAD', want '$SRC' '$real'"
+  got=$(bash -c 'printf "%s|%s" "${CONVEYOR_HERE_DIR-unset}" "${CONVEYOR_HERE_HEAD-unset}"')
+  real=$(git -C "$SRC" rev-parse -q --verify HEAD) && [ "$got" = "$SRC|$real" ] \
+    || fail "lib.sh did not export the engine folder and its HEAD: a new bash got '$got', want '$SRC|$real'"
   mkdir -p "$bin"; : > "$log"
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$log" "$(command -v git)" > "$bin/git"; chmod +x "$bin/git"
-  ran() { ( export HERE=$1; PATH=$bin:$PATH; eval "$(sed -n '/^VERSIONS=/,/|| RAN=.*$/p' "$SRC/lib/paths.sh")"; printf %s "$RAN" ); }
+  ran() { HERE=$1 PATH=$bin:$PATH bash -c 'eval "$(sed -n "/^VERSIONS=/,/|| RAN=.*\$/p" "$1")"; printf %s "$RAN"' ran "$SRC/lib/paths.sh"; }
   # A HEAD no checkout has: RAN equal to it was read from the variable, not from git.
   fake=0123456789abcdef0123456789abcdef01234567
   got=$(CONVEYOR_HERE_HEAD=$fake ran "$SRC")

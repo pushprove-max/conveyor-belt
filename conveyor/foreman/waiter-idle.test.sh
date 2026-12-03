@@ -244,8 +244,6 @@ SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 for c in $SEL; do ("t_$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
 wait
-st=0
-for c in $SEL; do
-  if [ -e "$B/$c.passed" ]; then echo "ok [$c]"; else cat "$B/$c.out"; echo "FAIL [$c]"; st=1; fi
-done
-exit $st
+. "$SRC/tests/casesreport-helper.sh"
+read -ra sel <<<"$SEL"
+casesreport "$B" '' "${sel[@]}" || exit 1

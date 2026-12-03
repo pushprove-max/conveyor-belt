@@ -65,6 +65,9 @@ class SplitPriced(unittest.TestCase):
             line('c1-7', 7, 'picked', 3600), asked('c1-7', 7, 3000),
             line('c2-8', 8, 'picked', 2 * 86400 + 600), asked('c2-8', 8, 2 * 86400),
             line('c3-9', 9, 'picked', 3600), line('c3-9', 9, 'split', 3000, result='kept', split={**SPLIT, 'verdict': 'under'}),
+            # c5-11: its judge asked three hours ago, with no usage in its answer (askuse(): sec and unread, no usage).
+            line('c5-11', 11, 'picked', 3 * 3600 + 600), line('c5-11', 11, 'split', 3 * 3600, result='kept', split=SPLIT, model='j',
+                                                               effort='medium', sec=4, unread='the answer holds no token usage'),
         ])
         for c in ('c1-7', 'c2-8'):
             got = [[s.get('step'), s.get('usd')] for s in cards[c]['steps']]
@@ -72,20 +75,25 @@ class SplitPriced(unittest.TestCase):
                              f'{c}: the split judge call (1,000,000 input and 500,000 output tokens on j) is not priced in its card total')
         self.assertEqual((cards['c3-9']['usd'], cards['c3-9']['steps']), (0, []),
                          'c3-9: a split line with no judge asked (no sec) became a step of its card')
-        self.assertEqual(seen.get('j'), 1,
-                         f'the 24 hours do not count the one split judge call within them (c1-7), or count the one of two days ago: {seen}')
+        self.assertEqual(seen.get('j'), 2,
+                         f'the 24 hours do not count the two split judge calls within them (c1-7, c5-11), or count the one of two days ago: {seen}')
         # Bug caught: Metrics' step kinds (KIND of snapshot/timerates.py, $kind of jq/metrics.jq) had no split, so the
         # $2 of c1-7's split judge was in its card total but $0 in Metrics -> 24 hours. Both the port and the jq run.
+        # Bug caught too: a Metrics that counted priced split calls alone dropped c5-11's, whose judge gave no usage:
+        # its running hour, its estimated $2 (card_costs() prices an unread step at the average of its kind) and its
+        # estimated step were missing from the 24 hours.
         cs = list(cards.values())
         got = rates(cs, {}, [], [], 60, [], NOW, NOW - 7 * 86400, NOW - 14 * 86400, {}, {}, None)
-        got = [got['h24']['usd'], got['h24']['byStep']['judge']['usd'], got['h24']['prev']['usd'], got['d7']['usd']]
+        got = [got['h24']['usd'], got['h24']['byStep']['judge']['usd'], got['h24']['prev']['usd'], got['d7']['usd'],
+               got['h24']['runningHours'], got['h24']['estimate']]
         prog = METRICS + ('\nrates($cs; {}; []; []; 60; []; $now; $now - 604800; $now - 1209600; {}; {}; null)'
-                          ' | [.h24.usd, .h24.byStep.judge.usd, .h24.prev.usd, .d7.usd]')
+                          ' | [.h24.usd, .h24.byStep.judge.usd, .h24.prev.usd, .d7.usd, .h24.runningHours, .h24.estimate]')
         out = subprocess.run(['jq', '-nc', '--argjson', 'cs', json.dumps(cs), '--argjson', 'now', str(NOW), prog],
                              capture_output=True, text=True, check=True).stdout
         for who, v in (('timerates.py', got), ('metrics.jq', json.loads(out))):
-            self.assertEqual(v, [2, 2, 0, 4],
-                             f'{who}: Metrics [24 hours, its judge, the 24 hours before, 7 days] do not count the $2 of each split judge call: {v}')
+            self.assertEqual(v, [4, 4, 0, 6, 2, 1],
+                             f'{who}: Metrics [24 hours, its judge, the 24 hours before, 7 days, running hours, estimated steps]'
+                             f' do not count the $2 of each split judge call, or drop the one with no usage: {v}')
 
 
 class WarmPriced(unittest.TestCase):

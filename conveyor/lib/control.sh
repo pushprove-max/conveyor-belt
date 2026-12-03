@@ -280,16 +280,22 @@ FIXSEAT='def fixseat($c; $k; $b): ($c // {})[$k] as $o
   | if $o != null and ($o.cli != null or ([okmodels("builder")[][]] | index($o.model))) then [try seatnow("builder"; {model: $o})] | first else $b end;'
 # pylib.control works the seats out (seats() of pylib/control/seats.py, the question seats: seatpy()); seatjq() is
 # the shell's own, which CONVEYOR_PY_VERIFY checks it against (pysame()).
+# Fails with no output when the seat is empty (the pack allows it no model). A lookup that could not be done
+# (modelsallowed() failed, pysame 'seat()' or the ctlask seats it runs failed, or the answer was not 5 parts) fails
+# too, with a last stderr line that names that step after the step's own error, so a caller does not take it for an
+# empty seat.
 declare -gA SEAT_V=(); SEAT_K=''
 seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the caller has read it]
-  local a c=${2:-} x k CTL_V n=${SEATCARD:-}; [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
-  modelsallowed a || return 1
+  local a c=${2:-} x k CTL_V n=${SEATCARD:-} rc; [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
+  modelsallowed a || { echo "conveyor: seat(): modelsallowed() failed: the pack's models.allowed could not be worked out" >&2; return 1; }
   # A record with no key "<issue>" keeps no seats for the card: the project's, worked out (and kept) once for all cards
   # with no pick seats of their own (PICKSEAT, PICKSEATS: seatjq()).
   [ -n "${PICKSEAT:-}${PICKSEATS:-}" ] || [[ $c == *"\"$n\":"* ]] || n=''
   k=$n$'\037'$c$'\037'$a$'\037'${PICKSEAT:-}$'\037'${PICKSEATS:-}
   if [ "$SEAT_K" != "$k" ]; then
-    mapfile -d '' -t x < <(pysame 'seat()' seatpy seatjq "$a" "$c" "$n") && [ "${#x[@]}" = 5 ] || return 1
+    mapfile -d '' -t x < <(pysame 'seat()' seatpy seatjq "$a" "$c" "$n"); wait $!; rc=$?
+    [ "$rc" = 0 ] || { echo "conveyor: seat(): pysame 'seat()' (ctlask seats) failed with exit $rc" >&2; return 1; }
+    [ "${#x[@]}" = 5 ] || { echo "conveyor: seat(): pysame 'seat()' (ctlask seats) gave ${#x[@]} parts, not 5" >&2; return 1; }
     SEAT_V=([builder]=${x[0]} [reviewer]=${x[1]} [judge]=${x[2]} [fix]=${x[3]} [testFix]=${x[4]}); SEAT_K=$k
   fi
   [ -n "${SEAT_V[$1]:-}" ] && printf '%s\n' "${SEAT_V[$1]}"

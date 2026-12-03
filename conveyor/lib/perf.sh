@@ -283,7 +283,8 @@ PERF_DEFS+=$'\n''def perfcli: if (.usage | type) != "object" or (.tokens | type)
 # refused session that another try of the card's same kind follows: the next line of <streams> of that card and kind,
 # as they are oldest first), cacheHitPct,
 # peakContextTokens (the median of their peaks), autoCompactions}. outputTokPerSec and cacheHitPct are of the session
-# steps' lines: their output tokens over their time with the model (Claude: the API time of their stats, apiSec;
+# steps' lines: their output tokens over their time with the model (Claude: the API time of their stats, apiSec, of a
+# line with no apiLessSec, a try with no API time whose tokens it may hold, tryfold.jq addapi();
 # Codex, which gives none: the step's seconds), and their cache reads as a share of all their input tokens. A reading
 # with nothing to read from is left out, and so is a CLI with none. The jq def perfai is that reading, of the records
 # given as its input array and of the session readings $ss, which perfretried has given their retries to: perf_series
@@ -294,7 +295,7 @@ PERF_DEFS+=$'\n''def perfretried: [.[] | objects | select(.cli | IN("claude", "c
         then .refused as $c | .retries[$c] = ((.retries[$c] | numbers) // 0) + 1 else . end];
   def perfai($ss):
     def n: numbers // 0;
-    [.[] | {c: perfcli, u: .usage, sec, api: ((.stats | objects | .apiSec) // null)} | select(.c != null)] as $l
+    [.[] | {c: perfcli, u: .usage, sec, api: ((.stats | objects | if ((.apiLessSec | numbers) // 0) > 0 then null else .apiSec end) // null)} | select(.c != null)] as $l
     | ([$l | group_by(.c)[] | {key: .[0].c, value: (
         [.[] | {o: (.u.output | n), t: ((if .c == "claude" then .api else .sec end | numbers) // 0)} | select(.t > 0)] as $tp
         | {outputTokPerSec: (if $tp == [] then null else ($tp | map(.o) | add) / ($tp | map(.t) | add) | r1 end),
@@ -339,8 +340,9 @@ perf_hookms() { # <since> <now>
 # jq/rows.jq reads it). testFileSec: the mean of the clock seconds of each test file that the test lines timed (their
 # clocks) in a run of the range: a file a line carried from a run before the range is left out (startlines, HISTFROM
 # of lib/testfiles.sh). hookMs: <hook ms>. wallSec, the seconds that went to:
-# aiWait (the session steps' time with the model, as perf_ai reads it), hooksTools (the rest of a Claude session's
-# seconds: its tools and hooks; Codex gives no API time, so a Codex session's seconds all count as AI wait), tests (the
+# aiWait (the session steps' time with the model: a Claude line's apiSec, else its seconds), hooksTools (the rest of a
+# Claude session's seconds that has an apiSec: its tools and hooks, less the seconds of its tries with no API time,
+# stats.apiLessSec, which go to neither; Codex gives no API time, so a Codex session's seconds all count as AI wait), tests (the
 # test lines' seconds less their wait for a slot), gitWorktree (the worktree and deps lines, each from the card's line
 # before it, and the pushes' seconds: a push that carried several cards wrote the same head on each one's pushed line,
 # and counts once, as jq/metrics.jq counts it) and slotLockWait (the test lines' wait for a slot and the waits of the
@@ -358,7 +360,7 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
     | ([$all[] | select($cs[.card])] | group_by(.card)
       | [.[] | . as $g | range(1; length) as $i | $g[$i] as $c | select(($c.step | IN("worktree", "deps")) and $c.time >= $since)
          | [($c.time | ep), ($g[$i - 1].time | ep)] | select(all(type == "number")) | .[0] - .[1] | select(. >= 0)]) as $gaps
-    | [$in[] | {c: perfcli, sec: (.sec | n), api: ((.stats | objects | .apiSec | numbers) // null)} | select(.c != null)] as $ss
+    | [$in[] | {c: perfcli, sec: (.sec | n), api: ((.stats | objects | .apiSec | numbers) // null), less: ((.stats | objects | .apiLessSec | numbers) // 0)} | select(.c != null)] as $ss
     | {activeCards: (($smp | objects | .slots | numbers) // null), cardCap: (($smp | objects | .cap | numbers) // null),
        testSlots: $slots,
        slotWaitSec: ([$tests[] | slotwait] | med | if . == null then null else r1 end),
@@ -366,7 +368,7 @@ perf_pipe() { # <since> <sample> <slots> <hook ms> < card records
          | if length == 0 then null else add / length | r1 end),
        hookMs: ($hook | numbers // null),
        wallSec: {aiWait: ([$ss[] | if .c == "claude" and .api != null then .api else .sec end] | sum),
-         hooksTools: ([$ss[] | select(.c == "claude" and .api != null) | [.sec - .api, 0] | max] | sum),
+         hooksTools: ([$ss[] | select(.c == "claude" and .api != null) | [.sec - .api - .less, 0] | max] | sum),
          tests: ([$tests[] | [(.sec | n) - (slotwait // 0), 0] | max] | sum),
          gitWorktree: ($gaps + ([$in[] | select(.step == "pushed")] | group_by(.head // .time) | map(.[0].sec | n)) | sum),
          slotLockWait: ([($in[] | .waits | arrays | .[] | objects | select(.name | IN("judge", "slot") | not) | .sec | n), ($tests[] | slotwait)] | sum)}}

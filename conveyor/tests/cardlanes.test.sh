@@ -109,6 +109,10 @@ t_capkeep() {
   loop control lanes '[[],[],[],[],[],[],[],[]]' > /dev/null && loop control cap off keep > /dev/null || fail "control cap off keep with open lanes was refused"
   [ "$(jq -c '[.cap, (.lanes | length)]' "$ST/control.json")" = '[null,6]' ] || fail "cap off keep with open lanes did not cut them to six: $(jq -c '[.cap, .lanes]' "$ST/control.json")"
   loop control lanes '[]' > /dev/null && loop control cap 3 keep > /dev/null || fail "control cap 3 keep with no lanes listed was refused"
+  # Bug it catches: a check that read .lanes with no default failed on a new project's record, whose defaults have no lanes key.
+  jq -c 'del(.lanes)' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the lanes key could not be taken out"
+  out=$(loop control cap off keep 2>&1) && [ "$(jq -c '[.cap, has("lanes")]' "$ST/control.json")" = '[null,false]' ] \
+    || fail "control cap off keep on a control record with no lanes key was refused, or wrote lanes: $out $(cat "$ST/control.json")"
 }
 
 # Bug: the Rules tab's Undo of a Lanes change sent the lanes from before it, and the host wrote them whole, so a

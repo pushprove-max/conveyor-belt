@@ -348,7 +348,7 @@ t_agystop() {
 # Bug: agyjudge() gave agy no --json-schema and read only the result's response, so an agy judge answered in free text
 # and a decision it wrote in another form was never read by judged(). The review's judge must get
 # schema/judge.schema.json, and the structured_output of the last result must become the F<n> lines judged() reads
-# (with no response beside it too); a result with no structured_output, or one with no decision, falls back to the
+# (with no response beside it, or one in that same result); a result with no structured_output, or one with no decision, falls back to the
 # response, its white space at the end cut; a judge of another step (heals, its own answer form) gets no schema.
 t_agyjudgeschema() {
   local so want
@@ -370,20 +370,21 @@ EOF
     r "$so" null; } > "$STUB/answer1"
   r null '"F1 DECLINE: rare case: x\n\n"' > "$STUB/answer2"
   r '{"decisions": []}' '"F1 OUTSIDE: harm: y "' > "$STUB/answer3"
+  r "$so" '"F9 ACCEPT: harm: the same result"' > "$STUB/answer4" # the decision wins over a response beside it
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   # sec: the start judgecall() sets before it calls agyjudge().
   fx_in 'j() { cp "$STUB/answer$1" "$STUB/agy-answer" && sec=$SECONDS CALLSTEP=$2 agyjudge "$FXWT" instructions findings gem-1 ""; echo "rc=$rc"; cat "$FXWT.judge"; }
-    j 1 review; j 2 review; j 3 review; j 2 replay; j 2 sort; j 2 fix; j 2 build'
+    j 1 review; j 4 review; j 2 review; j 3 review; j 2 replay; j 2 sort; j 2 fix; j 2 build'
   # The steps after review are each caller's CALLSTEP: replay (lib/replay.sh), sort (lib/heals.sh), fix (lib/claim.sh)
   # and build (lib/speedproof.sh). replay reads the judge's form; sort, fix and build each keep their own answer form.
   want="rc=0"$'\n'"F1 DECLINE: rare case: only on a cold start"$'\n'"F2 ACCEPT: harm: the count is wrong. Cost to every card: none"
-  want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"$'\n'"rc=0"$'\n'"F1 OUTSIDE: harm: y"
+  want+=$'\n'"$want"$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"$'\n'"rc=0"$'\n'"F1 OUTSIDE: harm: y"
   for _ in replay sort fix build; do want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"; done
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
-    || fail "agyjudge on answers $(cat "$STUB/answer1" "$STUB/answer2" "$STUB/answer3"), then answer 2 at the steps replay, sort, fix and build: judge files not $want: $(cat "$T/$CASE/run.out")"
+    || fail "agyjudge on answers $(cat "$STUB/answer1" "$STUB/answer4" "$STUB/answer2" "$STUB/answer3"), then answer 2 at the steps replay, sort, fix and build: judge files not $want: $(cat "$T/$CASE/run.out")"
   want=$(tr -d '\n' < "$SRC/schema/judge.schema.json")
-  [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'"$want"$'\n'none$'\n'none$'\n'none ] \
-    || fail "agyjudge at the step review three times, then replay, sort, fix and build: agy not given --json-schema <schema/judge.schema.json> at each review and the replay, or given one at sort, fix or build: $(cat "$STUB/agy-schema")"
+  [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'"$want"$'\n'"$want"$'\n'none$'\n'none$'\n'none ] \
+    || fail "agyjudge at the step review four times, then replay, sort, fix and build: agy not given --json-schema <schema/judge.schema.json> at each review and the replay, or given one at sort, fix or build: $(cat "$STUB/agy-schema")"
 }
 
 # Runs stdin's shell, which prints agy's events (`agy -p --output-format stream-json`), under the engine's watch() as

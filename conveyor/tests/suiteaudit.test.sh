@@ -22,7 +22,11 @@ t_suiteaudit() {
   setup '[]'; tune '.test.wholeCommands = ["run.test.sh"]'
   printf 't_a() {\n  t_keep_one\n}\nt_keep_one() {\n  true\n}\n' > "$R/a.test.sh"; : > "$R/b.test.sh"; : > "$R/run.test.sh"
   git -C "$R" add -A && git -C "$R" commit -qm tests || fail "main's test files"
-  st=$(loop state-dir) && [ -d "$st" ] || fail "no state folder: $st"
+  # The host file's stateDir, not the checkout's conveyor/state: a profiler that guesses that path reads no timing.
+  local h=$XDG_CONFIG_HOME/conveyor/host.json
+  mkdir -p "${h%/*}" "$T/$CASE/elsewhere" && { [ -s "$h" ] || echo '{}' > "$h"; } \
+    && jq --arg d "$T/$CASE/elsewhere" '.stateDir = $d' "$h" > "$h.new" && mv "$h.new" "$h" || fail "the host file's stateDir"
+  st=$(loop state-dir) && [ "$st" = "$T/$CASE/elsewhere" ] || fail "the state folder is not the host file's stateDir: $st"
   printf '%s\n' '{"time": "2026-01-01T00:00:00Z", "files": {"a.test.sh": {"sec": 1, "cpu": 0.5}, "run.test.sh": {"sec": 9, "cpu": 900}}}' \
     > "$st/suiteruns.jsonl"
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards python3 "$SRC/tools/suiteaudit.py" --repo "$R" --out "$f" > "$T/$CASE/out" 2>&1 \

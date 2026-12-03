@@ -158,6 +158,28 @@ t_ratestestran() {
     || fail "the running hours of a finished test and a live one: $(rq '.metrics.rates.h24.buckets | map(select(.runningHours > 0))')"
 }
 
+# Bug: a test step's wait for a slot was taken from its start, so a run, a wait and a run read as one run at its end.
+# c1, a batch's lead: its own tests ran 08:50 to 09:00, it waited for a slot another project held to 10:00 (its
+# slotWaitAt), and its batch ran to 10:05: 08 and 10 run, 09 is idle (the bug: 09:50 to 10:05, so 09 ran and 08 not).
+# Bug: a test step's seconds were placed back from its line's time, not from when its runs ended. c2, a card a failed
+# batch run judged (settle(), lib/claim.sh): the run waited 06:05 to 07:00 and failed at 07:02 (its runEnd), and
+# cardfailed() wrote its line at 12:00 after its check on main: 07 runs, 06 and 11 are idle (the bug: 11:03 to 12:00).
+t_rateswaitat() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 7 2026-01-01)" --argjson b "$(issue 8 2026-01-01)" '[$a, $b]')"; S=$ST; mkdir -p "$S"
+  d=$(date -u +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
+  jq -cn --arg d "$d" --argjson w0 "$(date -u -d "${d}T09:00:00Z" +%s)" --argjson w1 "$(date -u -d "${d}T10:00:00Z" +%s)" \
+    --argjson v0 "$(date -u -d "${d}T06:05:00Z" +%s)" --argjson v1 "$(date -u -d "${d}T07:00:00Z" +%s)" --argjson ve "$(date -u -d "${d}T07:02:00Z" +%s)" '
+    def at($i; $hm; $s; $r; $x): {card: "c\($i)", issue: $i, step: $s, time: "\($d)T\($hm):00Z", tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: ""} * $x;
+    at(1; "08:40"; "picked"; "ok"; {title: "T1"}),
+    at(1; "10:05"; "test"; "pass"; {sec: 4500, slotWait: 3600, slotWaitAt: [[$w0, $w1]], usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}}),
+    at(2; "05:30"; "picked"; "ok"; {title: "T2"}),
+    at(2; "12:00"; "test"; "fail"; {sec: 3420, slotWait: 3300, slotWaitAt: [[$v0, $v1]], runEnd: $ve, usage: {input: 0, write: 0, write1h: 0, read: 0, output: 0}})' > "$S/cards.jsonl"
+  recok "$S/cards.jsonl" "the fixture of test steps that waited between their runs"
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the fixture of test steps that waited between their runs exited non-zero"
+  [ "$(rq '[.metrics.rates.h24.buckets[] | select(.runningHours > 0) | .start[11:13]]')" = '["07","08","10"]' ] \
+    || fail "the running hours of c1's test step that ran 08:50 to 09:00 and 10:00 to 10:05, and c2's that ran 07:00 to 07:02 (runEnd) with its line at 12:00: $(rq '.metrics.rates.h24.buckets | map(select(.runningHours > 0))')"
+}
+
 # Bug: the judge's call of the rule Split large issues (a split line with sec, splitcall(), lib/slices.sh) is no step
 # that ran, so its dollars are left out of the 24 hours' usd, byStep.judge and its hour, and the hour stays idle.
 # c1: picked 09:00, its split line of 09:10 ($2: 20M Haiku tokens, 300 seconds) kept the issue whole.
@@ -179,6 +201,10 @@ t_ratessplit() {
 # Bug: each hour's part of a step, or each step kind's sum, is cut to 4 places on its own, so the parts add up to more
 # than the step or the window. c1's $0.0002 build ran 09:00 to 12:00 today, a third an hour; c2's $0.0001 build and
 # c3's $0.0001 review each ran from 12:40 yesterday to 13:30, 0.6 of it in the 24 hours (they start at 13:00 yesterday).
+# Bug: the hours' parts were cut before they were added, so the window counted all of c2's and c3's $0.0001 and read
+# $0.0004, not its $0.00032 cut to $0.0003. The parts are cut so that they add up to it, the largest remainders first:
+# build's $0.00026 and review's $0.00006 lose as much, and build, first, gets the ten-thousandth; of the buckets, 13:00
+# yesterday ($0.00012) and 09:00 and 10:00 today, two of c1's three hours of $0.0000667.
 t_ratesround() {
   export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 7 2026-01-01)" '[$a]')"; S=$ST; mkdir -p "$S"
   d=$(date -u +%F); y=$(date -u -d "$d 1 day ago" +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
@@ -194,7 +220,7 @@ t_ratesround() {
   out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the rounding fixture exited non-zero"
   # In ten-thousandths of a dollar: the window, build, review, the sum of byStep, the sum of the buckets, c1's three hours.
   [ "$(rq '.metrics.rates.h24 | def t: . * 10000 | round; [(.usd | t), (.byStep.build.usd | t), (.byStep.review.usd | t), ([.byStep[].usd] | add | t),
-      ([.buckets[].usd] | add | t), (.buckets | map(select(.start | test("T(09|10|11):"))) | map(.usd) | add | t)]')" = '[4,3,1,4,4,2]' ] \
+      ([.buckets[].usd] | add | t), (.buckets | map(select(.start | test("T(09|10|11):"))) | map(.usd) | add | t)]')" = '[3,3,0,3,3,2]' ] \
     || fail "the parts of tiny steps: $(rq '.metrics.rates.h24 | {usd, byStep, buckets: (.buckets | map(select(.usd > 0)))}')"
 }
 

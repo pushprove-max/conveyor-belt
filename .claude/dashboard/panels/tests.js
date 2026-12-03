@@ -680,7 +680,10 @@
     if (S.setEl && only !== 'tests' && !S.ctxs.set.later()) drawSet();
     if (!keep) return;
     const scope = keep.file ? els.flatMap((x) => Array.from(x.querySelectorAll('[data-file]'))).filter((x) => x.dataset.file === keep.file) : els;
-    const all = scope.flatMap((x) => Array.from(x.querySelectorAll(`[data-act="${keep.act}"]`))), again = all.find((x) => x === keep.node) || all.find((x) => keep.near && near(x) === keep.near) || all[0];
+    // A focused control with a key (near) that is gone keeps no focus here: the first one with its action is another
+    // row's (another action's Stop, another rule's field). One with no key, or one asked for (S.keep), takes the first.
+    const all = scope.flatMap((x) => Array.from(x.querySelectorAll(`[data-act="${keep.act}"]`)));
+    const again = all.find((x) => x === keep.node) || (keep.near ? all.find((x) => near(x) === keep.near) : all[0]);
     if (again && !again.disabled) {
       again.focus({ preventScroll: true });
       // Asked (Optimize with this verdict, #130): the page scrolls to the preview, and the cursor is at the start of its body.

@@ -116,8 +116,11 @@ t_startagainbig() {
 t_shutturn() {
   local c7=c0-7 c8=c0-8
   setup '[]'; shutrec 7 8; echo "[$(issue 7 2026-01-01)]" > "$STUB/closed-issues.json"
+  # The first turn does not ask for the open list (the loop paused: turnask() calls no asked()), so the sample's list is
+  # the one an earlier turn kept, with #7 in it: only the shut can take #7 out. A turn that asks writes it anew.
+  echo "[$(issue 7 2026-01-01)]" > "$ST/issues.json" && loop control pause >/dev/null || fail "the kept open list and the pause: $(loop control pause 2>&1)"
   # loop: only a whole turn shows run() asking GitHub for the blocked cards' issues and taking the closed ones out.
-  loop run 1 >/dev/null 2>&1
+  loop run 1 >/dev/null 2>&1; loop control resume >/dev/null || fail "the loop was not resumed"
   [ "$(cat "$STUB/closed-batch" 2>&1)" = '7 8' ] && [ ! -e "$STUB/closed-viewed" ] \
     || fail "the turn did not ask GitHub for each blocked card's issue in one question: $(cat "$STUB/closed-batch" "$STUB/closed-viewed" 2>&1)"
   [ "$(st "select(.card == \"$c7\") | .step" | tail -n 1)" = closed ] && [ "$(st 'select(.issue == 7) | .card' | sort -u)" = "$c7" ] \

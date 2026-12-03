@@ -381,6 +381,20 @@ test('Health Performance: the machine switcher shows only when localAvailable is
   assert.deepEqual(tabs(w, 'Machine'), [], 'and the switcher goes');
 });
 
+// Bug: with a build machine named and SSH down, the first read failed with no localAvailable, so the switcher stayed
+// hidden and This machine, whose read needs no SSH, could not be picked.
+test('Health Performance: a failed first read of the build machine still offers This machine', async () => {
+  const down = { ok: false, status: 502, text: () => Promise.resolve('dashboard: devbox gave no perf reading: ssh: connect to host devbox port 22: Connection refused') };
+  const w = page({ 'perf?range=5m': down, 'perf?range=5m&target=local': reply(PERF('5m', { target: 'local', localAvailable: true, host: 'this machine', cpu: { user: 1, sys: 1, iowait: 0 } })) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.match(el(w).querySelector('.perf .work-state').textContent, /Connection refused/, 'the build machine gave no reading');
+  assert.ok(tab(w, 'Machine', 'This machine'), `the switcher shows after the failed read: ${el(w).querySelector('.perf-head').textContent}`);
+  await click(tab(w, 'Machine', 'This machine'));
+  assert.equal(asks(w).at(-1), 'perf?range=5m&target=local', 'This machine is read');
+  assert.equal(tile(w, 'cpu').querySelector('.num').textContent, '2%', 'this machine\'s reading is drawn');
+  assert.ok(tab(w, 'Machine', 'Build machine'), 'the switcher stays, so the owner can try the build machine again');
+});
+
 const callouts = (w) => Array.from(el(w).querySelectorAll('.perf-callouts > .perf-callout'));
 const said = (b) => Array.from(b.querySelectorAll('.why-line')).map((x) => x.textContent.trim());
 
@@ -395,8 +409,9 @@ test('Health Performance: an AI provider callout says the machine is not the cau
   await click(tab(w, 'Health', 'Performance'));
   assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['api'], 'retries and a slow first token are the AI provider\'s, not the machine\'s');
   assert.equal(callouts(w)[0].querySelector('.why-label').textContent, 'AI provider: not this machine');
-  assert.deepEqual(said(callouts(w)[0]), ['Claude retried 2 requests (429: 2, 529: 0): the AI provider limited the rate or was overloaded.',
-    'Codex retried 3 requests (429: 0, 529: 3): the AI provider limited the rate or was overloaded.', 'Codex waited 12 s for the first token: the AI provider is slow.',
+  // Bug: the retries count tries (two retries of one request are 2), but the callout said "retried 2 requests".
+  assert.deepEqual(said(callouts(w)[0]), ['Claude retried 2 times (429: 2, 529: 0): the AI provider limited the rate or was overloaded.',
+    'Codex retried 3 times (429: 0, 529: 3): the AI provider limited the rate or was overloaded.', 'Codex waited 12 s for the first token: the AI provider is slow.',
     'Machine tuning does not change this.']);
   assert.equal(callouts(w)[0].querySelector('button'), null, 'Machine tuning cannot help the AI provider');
   await click(tab(w, 'Time range', '1 hour'));
@@ -408,9 +423,13 @@ test('Health Performance: an AI provider callout says the machine is not the cau
 test('Health Performance: a local bottleneck callout opens Machine tuning on the machine read', async () => {
   const slow = { target: 'local', localAvailable: true, cpu: { user: 85, sys: 6, iowait: 25 }, ramGB: { used: 30, total: 32 }, disk: { readMBps: 1, writeMBps: 1, freePct: 5 },
     ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 0, 529: 0 } } }, pipeline: { ...PERF('5m').pipeline, hookMs: 800 } };
-  const w = page({ 'perf?range=5m': reply(PERF('5m', { localAvailable: true })), 'perf?range=5m&target=local': reply(PERF('5m', slow)) });
+  const w = page({ 'perf?range=5m': reply(PERF('5m', { ...slow, target: 'host' })), 'perf?range=5m&target=local': reply(PERF('5m', slow)) });
   await click(tab(w, 'Health', 'Performance'));
+  // Bug: the callout of the build machine's reading said "This machine", the switcher's name for the Board's own one.
+  const label = () => callouts(w)[0].querySelector('.why-label').textContent;
+  assert.equal(label(), 'The build machine is a bottleneck', 'Build machine picked, with the host file naming one');
   await click(tab(w, 'Machine', 'This machine'));
+  assert.equal(label(), 'This machine is a bottleneck', 'This machine picked');
   assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['host'], 'no AI provider callout with no retry and a fast first token');
   assert.deepEqual(said(callouts(w)[0]), ['The CPU is 91% busy.', 'The CPU waits for the disk 25% of the time.', 'Memory is 93.8% full (30 / 32 GB).',
     'The disk has only 5% free.', 'The median hook takes 800 ms.']);

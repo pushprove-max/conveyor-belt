@@ -345,8 +345,12 @@ stopped() { # <card> <issue>
     build:opencode:* | fix:opencode:* | rebase:opencode:*) [ -s "$wt.out" ] || return 0
       f=$(jq -cRn --arg m "$m" --argjson s "${s:-0}" "$OPENCODEREAD" "$wt.out" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) ;;
     # A Claude review is read as a session is, from its events.
-    build:* | fix:* | rebase:* | review:claude-*) o=$wt.out; [ "$of" != review ] || o=$wt.events; [ -s "$o" ] || return 0
-      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); [ "$of" = review ] || { x=$(cardacctdir "$1") || x=''; f=$(transcribed "$f" "$o" "$wt" "$x"); f=$(cachemisses "$f" "$o" "$wt" "$x" claude); [ ! -s "$wt.out.tried" ] || ! x=$(jq -ce --slurpfile p "$wt.out.tried" "$TRYFOLD"' addmisses($p[0])' <<<"$f" 2>/dev/null) || f=$x; } ;;
+    # A try stopped before its first event (its output emptied) still has the misses of the tries before it (.out.tried).
+    build:* | fix:* | rebase:* | review:claude-*) o=$wt.out; [ "$of" != review ] || o=$wt.events
+      if [ -s "$o" ]; then f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null)
+      elif [ "$of" != review ] && [ -s "$wt.out.tried" ]; then f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{tokens: {}, usage: {}, model: $m, sec: $s}')
+      else return 0; fi
+      [ "$of" = review ] || { x=$(cardacctdir "$1") || x=''; [ ! -s "$o" ] || { f=$(transcribed "$f" "$o" "$wt" "$x"); f=$(cachemisses "$f" "$o" "$wt" "$x" claude); }; [ ! -s "$wt.out.tried" ] || ! x=$(jq -ce --slurpfile p "$wt.out.tried" "$TRYFOLD"' addmisses($p[0])' <<<"$f" 2>/dev/null) || f=$x; } ;;
     review:opencode:*) [ -s "$wt.events" ] || return 0
       f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$OCREVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null) ;;
     review:*) [ -s "$wt.events" ] || return 0

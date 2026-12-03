@@ -71,19 +71,20 @@ test('Save sends the text to release-notes; the style check findings show under 
   const w = page();
   await opened(w, true);
   await editOpened(w);
-  typeIn(w, notesOf(w).querySelector('textarea'), '### Fixed\nIssue #12 is fixed.');
-  w.replies = { 'release-notes': { ok: true, status: 200, json: () => Promise.resolve({ checked: true,
-    findings: ['release/1.1.0.md:1: a ### heading: ### Fixed', 'release/1.1.0.md:2: an issue or pull request number: Issue #12 is fixed.'] }) } };
+  typeIn(w, notesOf(w).querySelector('textarea'), '### Fix #12\nIssue #12 is fixed.');
+  const findings = ['release/1.1.0.md:1: a ### heading: ### Fix #12', 'release/1.1.0.md:1: an issue or pull request number: ### Fix #12'];
+  w.replies = { 'release-notes': { ok: true, status: 200, json: () => Promise.resolve({ checked: true, findings }) } };
   act(notesOf(w), 'notes-save').click();
   await settle(); await settle(); await settle();
-  assert.deepEqual(w.posts.map((p) => [p.url, p.body]), [['release-notes', { repo: 'plugin', version: '1.1.0', text: '### Fixed\nIssue #12 is fixed.' }]]);
+  assert.deepEqual(w.posts.map((p) => [p.url, p.body]), [['release-notes', { repo: 'plugin', version: '1.1.0', text: '### Fix #12\nIssue #12 is fixed.' }]]);
   const part = notesOf(w);
   assert.equal(part.querySelector('textarea'), null, 'a saved edit closes the box');
   assert.match(part.querySelector('.release-notes-text').textContent, /Issue #12 is fixed\./, 'the text saved shows');
   const check = part.querySelector('.release-notes-check');
   // Bug: the findings were counted as lines; the check can find two breaks on one line (### Fix #12).
   assert.match(check.textContent, /^Saved\. The style check found 2 breaks of the notes style\./);
-  assert.equal(check.querySelectorAll('.release-notes-findings li.why-block').length, 2, 'one line a finding');
+  // Both findings are on line 1, and each shows its own text: a count of the lines (1) or empty items fails here.
+  assert.deepEqual(Array.from(check.querySelectorAll('.release-notes-findings li.why-block'), (li) => li.textContent), findings, 'one item a finding, with its text');
   assert.equal(w.notesAsks.length, 2, 'read to show, and again on Edit; the text saved is shown as sent, not read again');
 });
 
@@ -187,6 +188,13 @@ test('with no ?notesOf=, the link\'s version goes to each project that has its d
   const w = await linkOpened('?notes=1.2.0#release-notes', linkData(['other']));
   assert.deepEqual([fieldOf(w, 'plugin'), fieldOf(w, 'other')], ['1.1.0', '1.2.0']);
   assert.ok(notesOf(w).closest('[data-project="other"]'), 'the id is on the notes of the draft 1.2.0, not on plugin\'s notes of 1.1.0');
+});
+
+// Bug this guards: with no ?notesOf= and two projects that have the link's draft, linked() filled only the first
+// one's field; the case above gives one project the draft, so it passed.
+test('with no ?notesOf=, the link\'s version goes to every project that has its draft, not the first only', async () => {
+  const w = await linkOpened('?notes=1.2.0#release-notes', linkData(['plugin', 'other']));
+  assert.deepEqual([fieldOf(w, 'plugin'), fieldOf(w, 'other')], ['1.2.0', '1.2.0']);
 });
 
 // Bug this guards: a Save the server refuses must keep the owner's text in the open box and say why.

@@ -84,6 +84,19 @@ test('after 1.5.1 is released without the test suite, step 2 says the suite was 
   assert.doesNotMatch(s2.textContent, /Passed|Ran the whole suite/);
 });
 
+// Bug it guards: the chip read "Suite not run" before it reached "Released", so a release made with `release-run skip`
+// whose notes are on main said Suite not run while step 3 said the release is on GitHub.
+test('9.9.9 released without the test suite, its notes on main and no green run: the chip says Released', () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([], { tag: 'v1.5.0', next: '1.6.0', written: ['1.5.0', '9.9.9'] }));
+  const field = card(w).querySelector('[data-field="version"]');
+  field.value = '9.9.9'; field.dispatchEvent(new w.Event('input'));
+  next(w, data([{ ...RUN, version: '9.9.9', step: 'release', ended: '2026-11-14T08:25:00Z', state: 'released', skipped: { by: 'owner', at: '2026-11-14T08:25:00Z' } }],
+    { tag: 'v9.9.9', next: '9.9.10', written: ['1.5.0', '9.9.9'] }));
+  const chip = card(w).querySelector('[data-figure="status"]');
+  assert.equal(chip.textContent, 'Released', `version 9.9.9, run {state: released, skipped}, notes on main, no green run: ${card(w).textContent}`);
+});
+
 // Bug it guards: after `release-run skip 9.9.9`, a full test run that passed on main's head drew step 2 from that run:
 // done, "The full test suite passed" and "Uses the full test suite that passed on", for a release that ran no suite.
 test('9.9.9 released without the test suite, then a full test run is green on main: step 2 still says Not run', () => {

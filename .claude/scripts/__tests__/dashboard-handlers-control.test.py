@@ -110,14 +110,16 @@ C0 = 'c20261128T000000-main-0'
 
 
 def pin_day(test, day):
-    """The handler's clock held at noon Eastern of day (year, month, day) for the test: each request reads the date
-    again, so a run across midnight would write another day than the line the test built before it."""
-    class Noon(datetime.datetime):
+    """The handler's clock held at 22:00 Eastern of day (year, month, day) for the test: each request reads the date
+    again, so a run across midnight would write another day than the line the test built before it. At 22:00 Eastern
+    it is the next day in UTC, so a handler that dates the line in UTC, not Eastern, writes the wrong day: at noon the
+    two dates were the same and that change passed."""
+    class Evening(datetime.datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime.datetime(*day, 12, tzinfo=zoneinfo.ZoneInfo('America/New_York')).astimezone(tz)
+            return datetime.datetime(*day, 22, tzinfo=zoneinfo.ZoneInfo('America/New_York')).astimezone(tz)
     clock = {k: getattr(datetime, k) for k in dir(datetime) if not k.startswith('__')}
-    clock['datetime'] = Noon
+    clock['datetime'] = Evening
     patch = mock.patch.object(ds, 'datetime', types.SimpleNamespace(**clock))
     patch.start()
     test.addCleanup(patch.stop)
@@ -232,7 +234,10 @@ class Control(unittest.TestCase):
         with mock.patch.object(ds, 'run_script', timed):
             self.assertEqual(self.ctl(act('start', 'held')), 200, f'control_start_outwaits_its_lookup: {self.out!r}')
         self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} control start held', 'control_start_outwaits_its_lookup: the start did not reach the host')
-        self.assertTrue(waits and min(waits) > lookup, f'control_start_outwaits_its_lookup: POST /control start waited {waits} s, the lookup {lookup} s')
+        # The wait less the card records lock's allowance (LOCK_WAIT, spent before the start runs) must still outlast the
+        # lookup: the whole wait outlasted it with no start entry at all (30 s + 70 s).
+        self.assertTrue(waits and min(waits) - ds.LOCK_WAIT > lookup,
+                        f'control_start_outwaits_its_lookup: POST /control start waited {waits} s, {ds.LOCK_WAIT} s of it for the lock, the lookup {lookup} s')
 
     def test_answer_says_when(self):
         # The answer says when it was in (this machine's clock, whole seconds rounded up), so the Board can tell a
@@ -365,7 +370,9 @@ class Control(unittest.TestCase):
             'file-budget-clear a.test.sh', 'slow-mark a.test.sh', 'slow-mark-clear -x.test.sh', 'slow-issues yes', 'slow-mark-clear /etc/x',
             'survey', 'survey daily', 'survey true', 'survey Weekly', 'survey weekly monthly', 'survey-hour', 'survey-hour 24',
             'survey-hour -1', 'survey-hour 05', 'survey-hour 3.5', 'survey-hour x', 'survey-hour 1 2')]
-            + [act('test-settings', 'slow-mark', 'a.test.sh', 'two\nlines')], 'test_settings_take_only_their_shapes')
+            + [act('test-settings', 'slow-mark', 'a.test.sh', 'two\nlines')]
+            # An empty value, which .split() above cannot give: a check that took "" sent the command no setting.
+            + [act('test-settings', k, '') for k in ('survey', 'survey-hour')], 'test_settings_take_only_their_shapes')
         # The Rules tab's standing kinds reach `conveyor.sh auto standing <kind> on|off` (#715: review-retry too).
         self.runs(f'CONVEYOR_MAIN={HM} auto standing review-followup on', act('standing', 'review-followup', 'on'), 'standing_reaches_conveyor')
         self.runs(f'CONVEYOR_MAIN={HM} auto standing review-retry off', act('standing', 'review-retry', 'off'), 'standing_reaches_conveyor')
@@ -565,6 +572,16 @@ class Control(unittest.TestCase):
         self.assertEqual(self.ctl(act('stop'), ctype='text/plain'), 403, 'control_as_a_form_refused')
         self.assertEqual(self.ctl(act('stop'), origin=None), 403, 'control_with_a_wrong_origin_refused')
         self.assertEqual((calls(), self.f('ssh-calls')), ('', ''), 'control door refusals ran something')
+
+    def test_preset_diff_writes_no_ruling(self):
+        # Bug it catches: the Presets preview posts `preset diff <id>` when a preset is picked; it changes nothing, yet
+        # each pick wrote a "Board control: preset diff" ruling before any Apply. An apply still writes its row.
+        rows = lambda: len(dh.lines(dh.RULINGS)) if os.path.exists(dh.RULINGS) else 0
+        before = rows()
+        self.runs(f'CONVEYOR_MAIN={HM} preset diff solo', act('preset', 'diff', 'solo'), 'preset_diff_reaches_its_command')
+        self.assertEqual(rows(), before, f'preset_diff_writes_no_ruling: POST /control {act("preset", "diff", "solo")} added a ruling row')
+        self.runs(f'CONVEYOR_MAIN={HM} preset apply solo', act('preset', 'apply', 'solo'), 'preset_apply_reaches_its_command')
+        self.assertEqual(dh.last_row(dh.RULINGS)['question'], 'Board control: preset apply solo', 'preset_apply_still_writes_its_ruling')
 
     def test_control_bad_value_refused(self):
         self.refused(BAD, 'control_bad_value_refused')

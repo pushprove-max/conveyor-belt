@@ -15,9 +15,23 @@
 # a main-red fix card's whose cases still fail (NCRED) among them: its cause is the one its reply names, one a card;
 # nor is a block of a session that changed nothing and asks the owner or waits for the owner's decision (ASKSOWNER,
 # NEEDSOWNER, lib/records.sh): it did what the rules ask, and each card has its own question;
-# nor is the block of a card the owner shut while it ran (OWNSHUT, lib/issues.sh: shutopen(), lib/run.sh), the owner's own act. One writer at a time: a lock of its own, held through the filing, so two cards that
+# nor is the block of a card the owner shut while it ran (OWNSHUT, lib/issues.sh: shutopen(), lib/run.sh), the owner's own act;
+# nor is the block of a card whose process was gone (GONE, lib/run.sh, which alone writes that reason, so it is set
+# wherever that block is written; gonestop()): a stop of the machine or its service, not a fault of the engine (bug #2644). One writer at a time: a lock of its own, held through the filing, so two cards that
 # make the third block at once file one issue.
 REPEAT_DAYS=30 REPEAT_CARDS=3 REPEAT_OPEN=3
+# 0 when <the first line of a blocked reason> is the block of a card whose process was gone (GONE, revive(),
+# lib/run.sh): that reason alone, or with block()'s note (lib/push.sh) that its comment was not posted on the issue, a
+# note of GitHub or the privacy check, no fault of the card. Any other text after GONE (a change that could not be
+# kept, evidence not moved) is a fault of its own, and counts. Bug (#2644): the note made a stop's block count.
+gonestop() { # <the first line of a blocked reason>
+  [ -n "${GONE:-}" ] || return 1
+  local w
+  for w in this "the review's findings"; do
+    [[ $1 == "$GONE" || $1 == "$GONE [$w not posted on the issue: "* || $1 == "$GONE [$w could not be posted on the issue]" ]] && return 0
+  done
+  return 1
+}
 # jq: the signature of a reason: its first line, with card ids, words that hold a /, commit ids (7 to 40 hex
 # characters, one a digit at least: a word of the letters a to f alone is a word), #<n> and other digit runs each
 # made N, spaces collapsed, cut to 60 characters.
@@ -90,7 +104,7 @@ repeatfile() { # <card> <issue> <the reason of its blocked line>
   # shellcheck disable=SC2053 # the yes forms as glob patterns: '*' stands for any owner, so an older line's owner counts too
   local l=${3%%$'\n'*} k; k=$(nckept "$1")$NCREPLY
   [[ -n $l && $3 != $YES* && $3 != $LINTYES* && $l != "$NOCHANGE$k"* && $l != "$NOCHANGE$NCRED"*"$k"* && $l != "${OWNSHUT:?}"* \
-    && ${l#*: } != "$ASKSOWNER"* && ${l#*: } != "$NEEDSOWNER"* ]] || return 0
+    && ${l#*: } != "$ASKSOWNER"* && ${l#*: } != "$NEEDSOWNER"* ]] && ! gonestop "$l" || return 0
   { exec {lock}>>"$f.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: card $1: the repeat record could not be locked; its block reason is not counted" >&2; return 1; }
   repeatcount "$f" "$1" "$3" || rc=1
   exec {lock}>&-; return $rc

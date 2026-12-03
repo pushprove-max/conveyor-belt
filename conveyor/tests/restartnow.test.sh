@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the cards that `machine-restart --now` stops (restartnowput(), lib/machine.sh) are given back with
-# their work kept by the next loop's look (revive(), lib/run.sh), not blocked as for a crash. (A card whose process is
-# gone for another cause: revive.test.sh.)
+# Engine cases: the cards of issue 0 that `machine-restart --now` stops (restartnowput(), lib/machine.sh), or that
+# another stop ends, are given back with their work kept by the next loop's look (revive(), lib/run.sh). (A card of an
+# issue whose process is gone: revive.test.sh.)
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -61,25 +61,30 @@ t_restartnowback() {
   [ "$(jq -c . "$RN" 2>&1)" = '[{"repo":"other","card":"c-x"}]' ] || fail "the list after the look is not the other project's entry alone: $(cat "$RN" 2>&1)"
 }
 
-# D2. Bug it catches: a card stopped by a crash (no machine-restart --now) given back as one --now stopped. With no
-# list, the look blocks the card with its change kept, as before, and does not give it back.
+# D2. Bug it catches (#2644): a card of issue 0 (a review follow-up, a split slice) whose process a stop of the machine
+# or its service ended with no machine-restart --now (so no list) was left blocked, its work lost to the belt, while an
+# issue's card was given back. The look blocks it with its change kept and gives it back by its card id, and does not
+# say --now stopped it.
 t_restartnowcrash() {
   rstnowsetup
   fx_in 'revive ""'
   [ "$RC" = 0 ] || fail "the loop's look failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  [ "$(st "select(.card == \"$RSTNOWC\") | .step" | tr '\n' ' ')" = "picked worktree start blocked " ] && [ ! -s "$ST/retried.jsonl" ] \
-    || fail "the card a crash stopped was not left blocked: $(st "select(.card == \"$RSTNOWC\") | .step" | tr '\n' ' ') $(cat "$ST/retried.jsonl" "$T/$CASE/run.out" 2>&1)"
-  rstnowkept "a crash, then the look"
+  rstnowback "a stop with no --now, then the look"
+  rstnowkept "a stop with no --now, then the look"
+  grep -qF "card $RSTNOWC had an open record and its process was gone; it is blocked, its work kept, and it is given back" "$T/$CASE/run.out" \
+    || fail "the look did not say the card was given back, or said --now stopped it: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: a list that does not read (an object, not a list) read as one, so the cards it seems to name were
-# given back. The look names the file and blocks the card as for a crash; the file is left as it is.
+# said to be stopped by --now. The look names the file and gives the card back as one with no list (t_restartnowcrash),
+# not naming --now; the file is left as it is.
 t_restartnowunread() {
   rstnowsetup
   mkdir -p "${RN%/*}" && jq -cn --arg c "$RSTNOWC" '{repo: "main", card: $c}' > "$RN" || fail "the list"
   fx_in 'revive ""'
-  [ "$(st "select(.card == \"$RSTNOWC\") | .step" | tr '\n' ' ')" = "picked worktree start blocked " ] && [ ! -s "$ST/retried.jsonl" ] \
-    || fail "the card named by a list that does not read was given back: $(st "select(.card == \"$RSTNOWC\") | .step" | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r "select(.card == \"$RSTNOWC\") | .step" "$ST/retried.jsonl" 2>/dev/null | tail -n 1)" = blocked ] && [ -z "$(st "select(.card == \"$RSTNOWC\")")" ] \
+    && grep -qF "card $RSTNOWC had an open record and its process was gone; it is blocked, its work kept, and it is given back" "$T/$CASE/run.out" \
+    || fail "the card named by a list that does not read was not given back as one with no list: $(st "select(.card == \"$RSTNOWC\") | .step" | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
   grep -qF "$RN does not read as a list of {repo, card}" "$T/$CASE/run.out" || fail "the list that does not read was not named: $(cat "$T/$CASE/run.out")"
   [ "$(jq -c . "$RN")" = "{\"repo\":\"main\",\"card\":\"$RSTNOWC\"}" ] || fail "the list that does not read was changed: $(cat "$RN")"
 }
@@ -119,13 +124,15 @@ t_restartnowstarting() {
 # blocked. And the new service's look read the list before --now wrote it again after the stop. The service manager
 # stub writes both lines (the card's process already ended), then starts the new loop's look while the restart still
 # holds the machine's lock (its fd closed, as a service-started loop has none). A card whose process was gone before
-# --now (a crash's) is not one the restart stopped: it is blocked and not given back.
+# --now (a crash's) is not one the restart stopped: it is given back, not said to be stopped by --now (#2644).
 t_restartnowpicked() {
   setup "[]"
   RN=$XDG_CONFIG_HOME/conveyor/machine/restart-now.json
   jq -cn --argjson p "$$" --arg t "$(p_started $$)" '{pid: $p, started: $t, running: 1}' > "$ST/loop.json"
   local ended crashed=c20260101T000000-t-1; sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the processes ended
-  gonecard "$crashed" 0 "$ended" "$(date)"
+  # A review follow-up (its picked line's noIssue, as testaction.sh writes it), the kind of card #2644 left blocked.
+  jq -cn --arg c "$crashed" --argjson p "$ended" --arg s "$(date)" '{card:$c,issue:0,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
+    | (. + {step:"picked",noIssue:"Review follow-up of #7"}), (. + {step:"worktree",pid:$p,started:$s}), (. + {step:"start",of:"build"})' >> "$ST/cards.jsonl"
   fx_in 'systemctl() {
       jq -cn --arg c "$RSTNOWC" --argjson p "$ended" --arg s "$(date)" "{card:\$c,issue:0,time:\"2026-01-01T00:00:01Z\",tokens:{claude:0,codex:0},result:\"ok\",sha:\"\",reason:\"\"}
         | (. + {step:\"picked\",noIssue:\"Split part of #7\"}), (. + {step:\"worktree\",pid:\$p,started:\$s})" >> "$ST/cards.jsonl"
@@ -135,8 +142,9 @@ t_restartnowpicked() {
     flock "$STUB/look.lock" true'
   [ "$RC" = 0 ] || fail "machine-restart --now with the look started in it failed (exit $RC): $(cat "$T/$CASE/run.out" "$STUB/look.out" 2>&1)"
   rstnowback "a card picked during --now, then the new loop's look"
-  [ "$(st "select(.card == \"$crashed\") | .step" | tail -n 1)" = blocked ] && [ -z "$(jq -r "select(.card == \"$crashed\")" "$ST/retried.jsonl" 2>/dev/null)" ] \
-    || fail "the card a crash stopped before --now was given back: $(st "select(.card == \"$crashed\") | .step" | tr '\n' ' ') $(cat "$STUB/look.out")"
+  [ -z "$(st "select(.card == \"$crashed\")")" ] \
+    && grep -qF "card $crashed had an open record and its process was gone; it is blocked, its work kept, and it is given back" "$STUB/look.out" \
+    || fail "the card a crash stopped before --now was not given back, or was said to be stopped by --now: $(st "select(.card == \"$crashed\") | .step" | tr '\n' ' ') $(cat "$STUB/look.out")"
 }
 
 # F2. Bug it catches: a look that blocked a listed card (block(): its change kept, its worktree gone) and was stopped

@@ -36,8 +36,10 @@ t_slicesgrownedited() {
 # The owner puts a blank line between the file heading of the open slice #100101 (no grown line names it, as after a
 # restart) and its first file, and one between its two files. Bug caught: growopen() stopped at the first blank line
 # and found no files for #100101, so the later card filed its part again beside it. #100101 is closed, #100102 filed.
+# The new slice takes src/s2.sh alone (src/s1.sh stays in the core). Bug caught: a read that skipped only the leading
+# blank line found src/s1.sh alone, saw no overlap with the new slice, and left #100101 open beside #100102.
 t_slicesgrownblank() {
-  grownagain '' 'editfiled 100101 '\''sub("builds again\n- "; "builds again\n\n- ") | sub("\n- src/s2"; "\n   \n- src/s2")'\''; ' '["src/s1.sh","src/s2.sh"]'
+  grownagain "$(jq -c '.core += ["src/s1.sh"] | .slices[0].files = ["src/s2.sh"]' <<<"$GROWN")" 'editfiled 100101 '\''sub("builds again\n- "; "builds again\n\n- ") | sub("\n- src/s2"; "\n   \n- src/s2")'\''; ' '["src/s1.sh","src/s2.sh"]'
   [ "$RC" = 2 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(grownwhy)" = '["split",[100102],[100101],"the tests apart"]' ] \
     || fail "the open slice #100101 with blank lines in its file list was not closed before #100102 was filed (exit $RC): $(jq -r 'select(.number == 100101) | .body' "$STUB/filed") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
@@ -334,9 +336,10 @@ t_slicesgrownfixbeside() {
   printf '%s\n' "$NOGO" > "$STUB/review.1"; printf '%s\n' "$GO" > "$STUB/review.2"
   # loop: only a card's own review passes show a fix session adding a file after the one growcheck() of the card.
   loop run 1 > "$T/$CASE/run.out" 2>&1
-  [ -z "$(st 'select(.step == "landed" and .issue == 7) | .card')" ] && [ "$(judged)" = 2 ] \
+  # The review count: judged() counts split decisions, so a card that ran review 2 and then blocked would pass without it.
+  [ -z "$(st 'select(.step == "landed" and .issue == 7) | .card')" ] && [ "$(judged)" = 2 ] && [ "$(wc -l < "$STUB/reviews" | tr -d ' ')" = 1 ] \
     && st 'select(.issue == 7 and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/s1.sh)' \
-    || fail "under Shadow, the fix after review 1 adding src/s1.sh of the open #100102, the card of #7 was not blocked before review 2 (judged $(judged)): $(st 'select(.issue == 7) | [.step, .reason] | @json') $(cat "$T/$CASE/run.out")"
+    || fail "under Shadow, the fix after review 1 adding src/s1.sh of the open #100102, the card of #7 was not blocked before review 2 (judged $(judged), reviews $(wc -l < "$STUB/reviews" 2>&1)):$(st 'select(.issue == 7) | [.step, .reason] | @json') $(cat "$T/$CASE/run.out")"
 }
 
 # The same stop of c7; the owner renames the file heading of #100102 and leaves its note and file list as they are.

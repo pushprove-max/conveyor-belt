@@ -857,7 +857,8 @@ example a fix card of a red main, are not counted.
   get the hold. This is also true if you changed the slice number in its first line. If the stopped card recorded
   no plan of its slices (an older version of Conveyor), or more slices name it than it planned (for example, you
   copied a slice into a new issue), Conveyor cannot know which slice replaces the closed one. It then holds each open
-  slice that names the stopped card, whatever files the slice lists. These slices do not get `Depends on:` lines from
+  slice that names the stopped card, whatever files the slice lists. If you removed the card's name from a slice and
+  then closed it, Conveyor holds in this way each open slice of that card with a higher issue number. These slices do not get `Depends on:` lines from
   the closed slice. Release each of them that can start. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
   takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the

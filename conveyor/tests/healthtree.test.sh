@@ -17,7 +17,7 @@
 # the session's. retry 7 refuses it naming `conveyor.sh shut <card>`, and after that shut the same retry takes it. That
 # retry reads health with no GitHub: no `gh auth status` is asked (a refusal waited on GitHub). With a CPU use read just
 # now, health does not list it, and retry refuses it as before (the bug's text). In its filing step shut leaves it open
-# (shutends()): its alive.shut is false and retry does not name that shut. Each retry asks health of the real records:
+# (shutends()): its alive.shut is false and retry names no shut, of the card or of the issue, but the step it waits for. Each retry asks health of the real records:
 # what the case checks is that they agree.
 t_stuckalive() {
   local p s out rc c=c20260101T000000-t-7 v=$T/$CASE/cards/c20260101T000000-t-7.live
@@ -34,7 +34,10 @@ t_stuckalive() {
   out=$(loop health | jq -c '.stuck | map([.card, .alive])')
   [ "$out" = "[[\"$c\",{\"pid\":$p,\"shut\":false}]]" ] || { kill $p $s; fail "a stuck card in its filing step, which shut leaves open, has no alive.shut false: $out"; }
   out=$(loop retry 7 2>&1); rc=$?
-  [ $rc != 0 ] && ! grep -qF "shut $c" <<<"$out" || { kill $p $s; fail "retry of #7 in its filing step named the shut that leaves it open: $out"; }
+  # Bug: retry fell back to "run `conveyor.sh shut 7`", a shut that leaves the filing card open as `shut <card>` does.
+  [ $rc != 0 ] && ! grep -qF 'conveyor.sh shut' <<<"$out" \
+    && tail -n 1 <<<"$out" | grep -qF "issue #7 has a card that is still open, card $c, its process running in its file step, which shut leaves to finish; nothing changed: retry once it has ended" \
+    || { kill $p $s; fail "retry 7 of #7, its card $c in its filing step, named a shut (which leaves it open) or not the step that keeps it: $out"; }
   jq -cn --arg c $c '{card: $c, issue: 7, time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", step: "start", of: "build"}' >> "$ST/cards.jsonl"
   out=$(loop health | jq -c '.stuck | map([.card, .process, .alive])')
   [ "$out" = "[[\"$c\",\"idle\",{\"pid\":$p,\"shut\":true}]]" ] || { kill $p $s; fail "a stuck card whose own process $p (session $s) is alive has no alive.pid $p in its entry: $out"; }

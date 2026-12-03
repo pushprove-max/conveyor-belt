@@ -72,21 +72,34 @@ board_break_() {
     mv "$1" "$1.gone.$BASHPID" && rm -rf "$1.gone.$BASHPID"
   } 9>>"$1.break" 2>/dev/null
 }
+# board_take_ <lock>: makes the lock and writes its taker's id (board_id_) in it, under the same flock board_break_
+# takes, so no breaker reads the lock between the two. A lock with no id is then one whose taker died between them
+# (a crash or a reboot while ps ran), and it is broken as a lock with a dead id is. With no flock on the machine,
+# board_break_ breaks nothing, and the take runs without it. A flock held by another start fails the take, as a
+# lock held does: board_once_ tries again.
+board_take_() {
+  {
+    ! command -v flock >/dev/null || flock -n 9 || return 1
+    mkdir "$1" 2>/dev/null || return 1
+    board_id_ "$BASHPID" > "$1/pid"
+    return 0
+  } 9>>"$1.break" 2>/dev/null
+}
 # board_once_ <main checkout>: whether this call may open the Board. The record is conveyor/state/board-opened in the
 # main checkout, one line "<pid> <ISO time>" per open, the 20 newest kept; this is its one reader and writer. A line
 # that names the current Claude Code process, while that process runs, means it opened already: no (1). Else the
 # line is written, before the opener runs, and the answer is yes. No Claude Code process found (a call from a
 # shell): yes, and nothing is written. The read and the replace are under one lock (the folder board-opened.lock,
 # holding its taker's id, board_id_), so two Claude Code starts at once cannot each copy the old record and drop the other's
-# line. A lock whose taker has gone is taken over; one still held after 3 s leaves the record alone, and the Board opens.
+# line. A lock whose taker has gone, or that holds no id (board_take_), is taken over; one still held after 3 s leaves the record alone, and the Board opens.
 board_once_() {
   local pid f=$1/conveyor/state/board-opened i held
   pid=$(board_cc_pid_) && [ -n "$pid" ] || return 0
   mkdir -p "${f%/*}" 2>/dev/null || return 0
   for i in {1..60}; do
-    mkdir "$f.lock" 2>/dev/null && { board_id_ "$BASHPID" > "$f.lock/pid"; break; }
+    board_take_ "$f.lock" && break
     held=$(cat "$f.lock/pid" 2>/dev/null)
-    [ -z "$held" ] || board_live_ "$held" || board_break_ "$f.lock" "$held"
+    board_live_ "$held" || board_break_ "$f.lock" "$held"
     [ "$i" != 60 ] || return 0
     sleep 0.05 # sleep: another start holds the lock for the few milliseconds of its read and replace
   done

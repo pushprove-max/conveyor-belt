@@ -223,9 +223,11 @@ p_callersstale() {
     && ok "a function changed since the trace runs the cases its stale coverage row lists, not the tests callersof gives" \
     || no "lib/w.sh target() changed on main after the trace, then 'echo uno' to ': uno': ran '$got', want 'wone' by covof, exit $(cat "$T/rc"): $(cat "$T/out")"
   (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_ALSO=$T/also bash .conveyor/test-changed.sh) > "$T/out" 2>&1
-  ! grep -qE 'w(cmd|two|up)[.]test[.]sh' "$T/also" 2>/dev/null \
+  # The file is there and empty: no test of callersof's, wone.test.sh included. Bug it catches: a check of wcmd, wtwo and
+  # wup alone passed a file that held wone.test.sh, and a missing file (grep's exit 2) passed too.
+  [ -f "$T/also" ] && ! grep -q . "$T/also" \
     && ok "the list mode hands the loop none of the tests callersof gives for a stale coverage row" \
-    || no "lib/w.sh target() changed on main after the trace, then 'echo uno' to ': uno', CONVEYOR_TEST_LIST and CONVEYOR_TEST_ALSO set: the file of CONVEYOR_TEST_ALSO holds '$(paste -sd ' ' "$T/also" 2>&1)', want no wcmd, wtwo or wup: $(cat "$T/out")"
+    || no "lib/w.sh target() changed on main after the trace, then 'echo uno' to ': uno', CONVEYOR_TEST_LIST and CONVEYOR_TEST_ALSO set: the file of CONVEYOR_TEST_ALSO holds '$(paste -sd ' ' "$T/also" 2>&1)', want it there and empty: $(cat "$T/out")"
   git -C "$R" checkout -q -- conveyor/lib/w.sh; edit 's/echo other/: other/'; got=$(ran)
   [ "$got" = wthree ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh other(): callersof' "$T/out" \
     && ok "a changed function the coverage map does not hold runs the tests callersof gives" \

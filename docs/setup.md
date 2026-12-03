@@ -168,8 +168,10 @@ a file that Conveyor changed, Conveyor cannot know which file it changed. The up
 file and show the record, the file name and the file the link goes to. When an older version of
 Conveyor saved your answer and the record's `added` list names a setting, Conveyor cannot know which files it
 changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
-in that case, take away only the settings that `added` names from the file that Conveyor changed. When `added`
-names `serena:web_dashboard`, set Serena's line back to `web_dashboard: true`. Keep your other changes in that file.
+in that case, take away only the settings that `added` names and that still have the value that Conveyor wrote
+(above) from the file that Conveyor changed. A setting that you changed since then stays. When `added` names
+`serena:web_dashboard` and Serena's line is `web_dashboard: false`, set it back to `web_dashboard: true`. Keep your
+other changes in that file.
 Then remove the record. When `added` is empty, the updates and the undo work as they do for a new record. `conveyor.sh
 doctor` shows your answer, and each setting as `set`, `set by the user` or `missing`.
 
@@ -512,6 +514,11 @@ project that has cards or a release run, the projects start new cards again, and
 --cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
 cannot stop it, and it says so. `conveyor.sh machine-restart --now`
 restarts the service at once: the cards in flight stop, and Conveyor picks them again with their work kept.
+A reboot, or a stop or restart of the service by hand, also stops the cards in flight. When the loop starts again, it
+blocks each one with the reason "its process was gone: the machine or the loop stopped", keeps its work and gives it
+back. This includes a card with no GitHub issue, such as a review follow-up. Two kinds of card stay blocked: a card
+whose change could not be kept, with its worktree left where it is, and a card that split its issue into slices. The
+issue of that second card stays held until its slices are done.
 In a Conveyor session, a command that restarts or stops `conveyor-machine.service` with `systemctl`, also through
 `ssh`, is refused, and the refusal names `conveyor.sh machine-restart`.
 `machine-restart` starts the service again on the Conveyor commit it runs now. To move the service to a newer

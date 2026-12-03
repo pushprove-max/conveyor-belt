@@ -304,10 +304,31 @@ test('Setup: Next waits while a dollar limit row has an amount typed in Other', 
   act(rowOf(w, 'dayusd'), 'usd-other-dayusd').click();
   const field = act(rowOf(w, 'dayusd'), 'usd-field-dayusd');
   field.value = '37'; field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  // Bug: the setup took a click on the pressed Other as a click on the value in force: it dropped 37 and set Off.
+  assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'usd-other-dayusd').click()), [], 'usd-other-dayusd (pressed) with 37 typed sends nothing');
+  assert.equal(act(rowOf(w, 'dayusd'), 'usd-field-dayusd')?.value, '37', 'usd-other-dayusd (pressed) with 37 typed keeps 37 in Other');
+  assert.notEqual(rowOf(w, 'dayusd').dataset.set, 'true', 'usd-other-dayusd (pressed) with 37 typed does not set the row');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with 37 typed in Other of dayusd sends nothing');
   assert.equal(step(w), '6. Spend & limits', 'onboard-next with 37 typed in Other of dayusd stays on the step');
   assert.match(box(w).querySelector('.rules-note').textContent, /Project daily dollar limit: save or cancel the change on screen first/);
   assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'usd-set-dayusd').click()), [{ action: 'rules', args: ['dayusd=37'], repo: 'sample', setup: true }], 'usd-set-dayusd with 37 typed sends it');
+});
+
+// Bug: the setup took the click on the pressed Off before the row could close Other, so Other and its error stayed
+// open and the row stayed a draft, not set.
+test('Setup: the pressed Off of a dollar row closes Other and its error, and sets the row', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap(null));
+  await toStep(w, 'Spend & limits');
+  act(rowOf(w, 'dayusd'), 'usd-other-dayusd').click();
+  const field = act(rowOf(w, 'dayusd'), 'usd-field-dayusd');
+  field.value = '0'; field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'usd-set-dayusd').click()), [], 'usd-set-dayusd with 0 typed sends nothing');
+  assert.match(rowOf(w, 'dayusd').querySelector('[data-would="dayusd"]').textContent, /from 1 to 100000/, 'usd-set-dayusd with 0 typed says the range');
+  assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'dayusd-0').click()), [], 'dayusd-0 (pressed, the default) after 0 refused sends nothing');
+  assert.equal(rowOf(w, 'dayusd').querySelector('.rules-usd-other'), null, 'dayusd-0 after 0 refused in Other closes Other');
+  assert.equal(rowOf(w, 'dayusd').querySelector('[data-would="dayusd"]'), null, 'dayusd-0 after 0 refused in Other drops its error');
+  assert.equal(rowOf(w, 'dayusd').dataset.set, 'true', 'dayusd-0 after 0 refused in Other sets the row');
 });
 
 // Bugs: a click on a Serena box's name redrew the box before the box's change fired, so the click sent nothing. An

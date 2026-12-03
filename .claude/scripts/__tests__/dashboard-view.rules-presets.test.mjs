@@ -281,7 +281,8 @@ test('Presets: Duplicate to edit opens the editor, and Save sends the rules in t
   name.value = 'Solo copy'; name.dispatchEvent(new w.Event('input'));
   Array.from(ed.querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file').click();
   await settle();
-  assert.deepEqual(copied.map((t) => JSON.parse(t)), [{ conveyorPreset: 1, id: '(made from the name)', name: 'Solo copy', from: 'solo', version: 1,
+  // The file names what the preset is for too (bug: it had no `what`, so `preset import` of it lost the description).
+  assert.deepEqual(copied.map((t) => JSON.parse(t)), [{ conveyorPreset: 1, id: '(made from the name)', name: 'Solo copy', what: 'One card at a time.', from: 'solo', version: 1,
     set: { pushCheck: true, rules: { teststep: 'on', teststeponly: false, testskip: true, pushbatch: false } } }], `Copy the file gives the preset file: ${copied.join(' | ')}`);
   name.value = 'Solo'; name.dispatchEvent(new w.Event('input'));
   const out = await sent(w, () => act(ed, 'preset-save').click());
@@ -606,9 +607,9 @@ test('Presets: a save keeps no lane past the editor\'s Cards at once', async () 
   tick(w, 'preset-in-cap', true);
   act(edOf(w), 'Cards at once-down').click();
   assert.equal(row().querySelector('[data-act="lane-3"]'), null, 'two lanes shown');
-  act(row(), 'lanes-shape-open').click();
+  // No other lane edit before Save (Open lanes put a new two-lane draft, so a save that kept hidden lanes passed).
   const set = await saved(w);
-  assert.deepEqual([set.cap, set.lanes], [2, [[], []]], 'Card 3 and its Test fixes are not saved');
+  assert.deepEqual([set.cap, set.lanes], [2, [['issue'], []]], `Card 3 and its Test fixes are not saved: ${JSON.stringify(set.lanes)}`);
 });
 
 // Bug this guards (review): Discard changes left the draft's controls open in the next editor: an Other dollar limit

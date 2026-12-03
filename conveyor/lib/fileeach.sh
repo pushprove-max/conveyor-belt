@@ -245,16 +245,18 @@ fe_pool() {
     wl[$w]=$b; wi[$w]=''; unset "job[${wp[$w]}]"; ex[j]=$x
     [ -z "$fast" ] || [ "$x" = 0 ] || ff=1
   }
-  # Worker <k>'s end line of its file, as `<line> <exit 0|1>`; nothing while it has none.
+  # Worker <k>'s end line of its file, as `<line> <exit 0|1>`; while it has none, `<line>` alone, the line after the
+  # last one this read saw: a file ended with no end line (past its limit, its worker gone) is cut there, so a line
+  # the worker writes after this read is never the file's (an end line then would print a pass the log has not).
   fp_end() { # <k>
-    awk -v a="${wl[$1]}" -v f="${fs[wi[$1] - 1]}" 'NR > a && ($0 == "-- ok " f || $0 == "-- FAIL " f) { print NR, ($2 == "ok" ? 0 : 1); exit }' "$o/w$1.out"
+    awk -v a="${wl[$1]}" -v f="${fs[wi[$1] - 1]}" 'NR > a && ($0 == "-- ok " f || $0 == "-- FAIL " f) { print NR, ($2 == "ok" ? 0 : 1); e = 1; exit } END { if (!e) print NR + 1 }' "$o/w$1.out"
   }
   # Worker <k>, its file not yet ended, was ended by the run (fe_ended): an end line it wrote after the run's last read
   # of it (fp_read) ends the file as that read would have (fp_done: logged, its exit), and is true; else the
   # worker's output so far is the file's (fp_cut).
   fp_stopped() { # <k>
     local e; e=$(fp_end "$1")
-    [ -n "$e" ] || { fp_cut "$1"; return 1; }
+    [ "${e#* }" != "$e" ] || { fp_cut "$1"; return 1; }
     fp_done "$1" "${e#* }" "${e% *}"
   }
   # Worker <k> is ended (with TERM: kill), waited for and forgotten.
@@ -266,13 +268,15 @@ fe_pool() {
   # Each busy worker's file that ended, ran past its limit or lost its worker, then printed (fe_shown); an idle
   # worker that ended is forgotten.
   fp_read() {
-    local w e
+    local w e up
     for w in "${!wp[@]}"; do
       [ -n "${wi[$w]}" ] || { kill -0 "${wp[$w]}" 2>/dev/null || fp_drop "$w"; continue; }
+      # Asked before the read: a worker gone by then wrote all it will, so the read sees its end line if it wrote one.
+      up=1; kill -0 "${wp[$w]}" 2>/dev/null || up=''
       e=$(fp_end "$w")
-      if [ -n "$e" ]; then fp_done "$w" "${e#* }" "${e% *}"
-      elif ! kill -0 "${wp[$w]}" 2>/dev/null; then fp_done "$w" D; fp_drop "$w"
-      elif [ "${wt[$w]}" != 0 ] && fe_waited "$o/w$w.wait" && [ "$EPOCHSECONDS" -ge $((wt[$w] + FE_W)) ]; then fp_done "$w" 124; fp_drop "$w" kill
+      if [ "${e#* }" != "$e" ]; then fp_done "$w" "${e#* }" "${e% *}"
+      elif [ -z "$up" ]; then fp_done "$w" D "$e"; fp_drop "$w"
+      elif [ "${wt[$w]}" != 0 ] && fe_waited "$o/w$w.wait" && [ "$EPOCHSECONDS" -ge $((wt[$w] + FE_W)) ]; then fp_done "$w" 124 "$e"; fp_drop "$w" kill
       fi
     done
     fe_shown

@@ -527,14 +527,14 @@ function timesWords(p) {
 // button opens that file's row there with the Fix failures preview (?fixfails=<file>), as the row's own button does;
 // with none, the link that shows the Flaky files only (?filter=flaky). Each picks the record's project (?project= and
 // ?repo=, ctx.pickRepo(), as the Machine panel's links do): with Show at every project, Tests shows the project choice.
+// The ask goes in the Tests tab's new address alone (setTab's set): in this one, Back then Tests would read it again.
 function flakyTests(repo, file, ctx) {
   const ask = file ? { fixfails: file, filter: null } : { filter: 'flaky', fixfails: null };
   const go = (e) => {
     if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    ctx.params(ask);
     if (typeof repo === 'string' && repo) ctx.pickRepo(repo);
-    ctx.setTab('tests', true);
+    ctx.setTab('tests', true, ask);
   };
   if (file) {
     const b = ctx.h('button', 'btn btn-quiet', 'Fix failures');
@@ -776,7 +776,7 @@ function dataRow(dd, s, ctx) {
     dd.replaceChildren(ctx.chip('Live', 'ok'), h('span', 'detail', 'each change as it happens'), ...behind, ...(dd.restart ? [dd.restart] : []));
     return;
   }
-  if (live) dd.dataset.liveUntil = String(until);
+  if (live || behind.length) dd.dataset.liveUntil = String(until); // a rebuilding note, live or not, goes when Live would
   const from = live ? (typeof f.updatedAt === 'number' ? new Date(f.updatedAt).toISOString() : null) : s.heardAt;
   const c = ctx.chip(healthAge(from, ctx), 'warn');
   if (typeof from === 'string') c.lastChild.dataset.ageFrom = from;

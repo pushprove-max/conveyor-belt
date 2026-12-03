@@ -62,7 +62,7 @@
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
-    ['cap', 'Cards at once', 'The most cards on the belt at one time.', 'belt', { step: [1, 100], from: 6, off: 'Off' }],
+    ['cap', 'Cards at once', 'The most cards on the belt at one time. A card that lands or pushes does not count.', 'belt', { step: [1, 100], from: 6, off: 'Off' }],
     ['lanes', 'Lanes', 'What each card on the belt may run.', 'belt', 'lanes'],
     ['laneLend', 'A lane with nothing of its kinds queued', 'A lane with kinds stays free until a card of its kinds is queued, or lends itself to any card.', 'belt', [[false, 'Stays free for them'], [true, 'Lends itself to any card']]],
     ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
@@ -82,7 +82,7 @@
     ['blockrun', 'Blocked cards in a row', 'How many cards in a row can end blocked before the loop starts no new card. 0 turns the pause off.', 'queue', { step: [0, 100], from: 3 }],
     ['start', null, null, 'queue', [['queue', 'Queue'], ['held', 'Held']]], ['startCollaborator', "Collaborators' issues start in", 'An issue that a collaborator or a member of the organization opens.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
-    ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
+    ['split', 'Split large issues', 'On: a large issue becomes 2 or 3 slices. Shadow: the verdict is recorded, and the issue is built whole.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
@@ -90,7 +90,7 @@
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug never leaves.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
     ['harmbatch', 'Auto-file harm batches', 'The loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card.', 'automation', ON],
-    ['push', 'Auto-push landed cards', 'The loop pushes each landing.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
+    ['push', 'Auto-push landed cards', 'The loop pushes each landing, or the landings together after their combined test run when Batch pushes after combined tests is On.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
     ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
     ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
@@ -276,8 +276,8 @@
   const named = (f) => (f.p ? f.p.name : typeof f.field.id === 'string' && f.field.id ? f.field.id : 'the preset');
   const usedBy = (id) => projects().filter(([, rec]) => rec && rec.preset && rec.preset.id === id).map(([r]) => r);
   // Delete of a preset of yours, on its card, its side and in the editor (at): a second click, asked with how many projects use it, sends it; it closes the preset if open.
-  const deleteBtn = (p, at) => { const n = usedBy(p.id).length, b = guarded(`preset-delete:${at}:${p.id}`, 'final', 'Delete', `Click again to delete ${p.name}: ${n ? `${plural(n, 'project uses', 'projects use')} it` : 'no project uses it'}`,
-    at === 'edit' ? 'preset-delete' : `preset-delete-${at}-${p.id}`, `Delete ${p.name}`, () => run([['preset', ['delete', p.id]]], sent(`deleted the preset ${p.name}`), () => { if (P.id === p.id) P.id = null; if (P.edit && P.edit.id === p.id) P.edit = null; }, null));
+  const deleteBtn = (p, at) => { const n = usedBy(p.id).length, repo = S.d.repo, b = guarded(`preset-delete:${at}:${p.id}`, 'final', 'Delete', `Click again to delete ${p.name}: ${n ? `${plural(n, 'project uses', 'projects use')} it` : 'no project uses it'}`,
+    at === 'edit' ? 'preset-delete' : `preset-delete-${at}-${p.id}`, `Delete ${p.name}`, () => run([['preset', ['delete', p.id], () => { sent(`deleted the preset ${p.name}`, repo); }]], `deleted the preset ${p.name}`, () => { if (P.id === p.id) P.id = null; if (P.edit && P.edit.id === p.id) P.edit = null; }, null));
     if (at === 'card') b.addEventListener('click', (ev) => ev.stopPropagation()); return b; };  // on a card, a press on it does not pick the card
 
   // ---- the changes: each is one `preset` action of the tab's run(), with Undo ----
@@ -285,16 +285,16 @@
   const applyArgs = (p, skips) => ['apply', p.id, '--version', String(p.version)].concat(...skips.map((k) => ['--skip', k]));
   // Its Undo is of this write alone: `preset undo --at <the time the host wrote it>`, from the record it answered with, which the host refuses once
   // another apply came since (a shell's, another Board's). With no time in the answer the Undo names none either, and the host refuses it, so it never undoes another apply.
-  // A change sent from this panel, kept by project so the line above the list shows it (presetsPanel()).
-  const sent = (what, repo = S.d.repo) => {
+  // A change sent from this panel, kept by the project it was sent for once the host saved it (a step's saved: run()), so the line above the list
+  // shows it (presetsPanel()): a refused one leaves the last change's line and its Undo, and one answered after another project was picked keeps that one's.
+  const sent = (what, repo) => {
     const all = Object.assign(sentAll(), { [repo]: what });
     try { window.localStorage.setItem(SENT_KEY, JSON.stringify(all)); } catch { /* the line then shows for this visit's draws alone */ }
-    return what;
   };
   const changeTo = (steps, repo, what) => {
     const undo = ['undo', '--at', ''];
-    const one = steps.map(([a, args]) => [a, args, (res) => { const t = res && res.rec && res.rec.preset && res.rec.preset.at; undo[2] = typeof t === 'string' ? t : ''; }]);
-    return run(one, sent(what, repo), null, [['preset', undo]], repo === S.d.repo ? undefined : repo);
+    const one = steps.map(([a, args]) => [a, args, (res) => { const t = res && res.rec && res.rec.preset && res.rec.preset.at; undo[2] = typeof t === 'string' ? t : ''; sent(what, repo); }]);
+    return run(one, what, null, [['preset', undo]], repo === S.d.repo ? undefined : repo);
   };
   const applyTo = (p, skips, repo, what) => changeTo([['preset', applyArgs(p, skips)]], repo, what);
   // Put back <keys> of the preset in force in <repo> (none: every rule) to the values it applied, never a newer version's.
@@ -442,7 +442,7 @@
     sel.dataset.act = 'preset-over-pick'; sel.setAttribute('aria-label', `The preset of yours to overwrite with ${repo}'s rules`); sel.addEventListener('change', () => { P.over = sel.value || null; draw(); });
     [{ id: '', name: 'Choose a preset of yours' }, ...mine].forEach((x) => { const o = h('option', null, x.name); o.value = x.id; o.selected = x.id === (p ? p.id : ''); sel.append(o); });
     const b = guarded(`preset-over:${p ? p.id : ''}`, 'final', 'Overwrite', p ? `Click again to replace the rules of ${p.name} with ${repo}'s rules` : '', 'preset-overwrite', p ? `Save ${repo}'s rules over ${p.name}` : 'Choose a preset of yours first',
-      () => { const what = `saved ${repo}'s rules over ${p.name} as version ${p.version + 1}`; return run([['preset', ['save', p.name, '--id', p.id, '--version', String(p.version)], () => { sent(what); }]], what, null, null); });  // kept as sent once saved: a refusal leaves the last change's line
+      () => { const what = `saved ${repo}'s rules over ${p.name} as version ${p.version + 1}`; return run([['preset', ['save', p.name, '--id', p.id, '--version', String(p.version)], () => { sent(what, repo); }]], what, null, null); });  // kept as sent once saved, for the project it was sent from
     b.disabled = !p; box.append(sel, b); return box; }
   // The list: the built-ins in the snapshot's order, then yours by name. Find matches the name and what it does, in any case.
   const SHOW = [['all', 'All', () => true], ['built', 'Built-in', (p) => !!p.builtin], ['saved', 'Saved', (p) => !p.builtin]];
@@ -755,8 +755,8 @@
     // The set at the press counts a model typed since the last draw, and, with a cap in the preset, the lanes the editor shows (editCap); a save names the version opened, so a stale draft is refused.
     const setNow = () => withUnshown(toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null
       : k === 'lanes' && Array.isArray(e.set[k]) && e.on.has('cap') ? e.set[k].slice(0, editCap(e)) : e.set[k]])), e.keep);
-    const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id, '--version', String(e.version)] : [])]],
-      sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
+    const save = (asNew, what = `saved the preset ${e.name.trim()}`, repo = S.d.repo) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())]
+      .concat(e.id && !asNew ? ['--id', e.id, '--version', String(e.version)] : []), () => { sent(what, repo); }]], what, () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];
     // Save is on with a name, each seat in the preset with a CLI has its model, and an ssh suite machine has a target
     // the host takes: set as it is typed, with no redraw. A draw puts its Save buttons and hint on the page (parts/rules-place.js), and the mark is the last draw's.
@@ -785,7 +785,7 @@
     const h = S.ctx.h, ub = h('p', 'pre-usedby');
     ub.append(h('span', 'board-label', 'Used by'), ' ', used.length ? h('span', null, used.join(', ')) : h('span', 'board-from', 'no project'));
     // No raw JSON block: the file holds the rules above, and Copy gives it as it is at the press, a name typed since included.
-    const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
+    const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, what: e.what, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
     fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no issue number, but it can name accounts and the machine that runs the release suite: check them before you share it.'));
     return [ub, fb];
   }

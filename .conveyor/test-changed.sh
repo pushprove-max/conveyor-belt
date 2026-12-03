@@ -2574,6 +2574,12 @@ plugintest() { # <test file>
       SHARE_LOG=$log SHARE_FILE=$1 failstop --in "$1:" share_run "$p (claude plugin test, a share for each of its $n test files)" "$o.tmp/p" env "${mk[@]}" claude plugin test . ) || s=$?
     # A run that did not start is not kept: the next plugin test file tries it again.
     [ "$s" != "$SHARE_NOSTART" ] || { cat "$o.plugin" 2>/dev/null; rm -f "$o.plugin"; return "$s"; }
+    # Its wait for room (share_run logged `TESTRUN wait` for this file) is the wait of each later plugin test file too.
+    ! grep -qxF "TESTRUN wait"$'\t'"$1" "$log" 2>/dev/null || : > "$o.plugin.wait"
+  elif [ -e "$o.plugin.wait" ]; then
+    # A file of the kept run waited with it: its log says so, as hostwaited() (lib/testlist.sh) asks of each file
+    # that did not start for want of room.
+    printf 'TESTRUN wait\t%s\n' "$1" >> "$log"
   fi
   awk -v f="$1:" -v p="$p (" 'index($0, p) == 1 { next } $0 == f { on = 1; next } on && /^[^ (].*:$/ { exit } on' "$o.plugin" > "$o.part"
   cat "$o.part"

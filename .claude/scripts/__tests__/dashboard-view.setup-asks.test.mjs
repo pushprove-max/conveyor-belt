@@ -121,6 +121,8 @@ test('Setup asks: a box opened on every rule writes onboarded in another order t
   deliver(w, snap({ at: AT, rules: [] }));
   assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
   const ob = inLive((await finish(w)).find((b) => b.action === 'onboarded').args);
+  // Bug it catches too: a Finish that left push out passed, as indexOf gives -1 for it: both must be written.
+  assert.deepEqual(['push', 'land-as'].filter((k) => !ob.includes(k)), [], `the box on every rule writes push and land-as: ${JSON.stringify(ob)}`);
   assert.ok(ob.indexOf('push') < ob.indexOf('land-as'), `the box on every rule writes the Rules tab's order: ${JSON.stringify(ob)}`);
   assert.notDeepEqual(ob, LIVE, 'the box on every rule does not write the live record\'s list');
 });

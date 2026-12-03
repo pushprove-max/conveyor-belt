@@ -10,25 +10,29 @@ const test = cases(import.meta.url);
 const box = (w) => w.document.getElementById('onboard');
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
 
-// sample, not set up, every rule at control-defaults.json and then at here; the preset picked; the setup moved on to
-// Testing & checks (the step of the test rules), the changes sent before it dropped.
-// Bug it catches: it waited for a step named Limits, which the setup no longer has, so it walked past Testing & checks
-// and dropped the test rules' sends: the cases then checked Next on Automation & Foreman.
-async function presetLimits(here, preset) {
-  const w = boot({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
-  r.control = { ...clone(DEFAULTS), onboarded: null };
-  r.control.rules = { ...r.control.rules, ...here };
-  r.repoUrl = 'https://github.com/example/sample-project';
-  r.presets = { file: 'presets.json', unread: null, presets: [preset], skipped: [], here: null };
-  deliver(w, d);
-  startFrom(w, `preset:${preset.id}`);
-  await settle();
+// The setup moved on to Testing & checks, the step of the test rules, the changes sent before it dropped.
+async function toTesting(w) {
   for (let i = 0; i < 8 && !/Testing & checks/.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
     act(box(w), 'onboard-next').click();
     await settle(); await settle();
   }
   assert.match(box(w).querySelector('[aria-current="step"]').textContent, /Testing & checks/, 'the setup reached the step of the test rules');
   w.posts.splice(0);
+}
+// sample, not set up, every rule at control-defaults.json and then at here; the start picked; the setup moved on to
+// Testing & checks (toTesting). from: the start picked, the preset's by default ('' for Factory defaults).
+// Bug it catches: it waited for a step named Limits, which the setup no longer has, so it walked past Testing & checks
+// and dropped the test rules' sends: the cases then checked Next on Automation & Foreman.
+async function presetLimits(here, preset, from = `preset:${preset.id}`) {
+  const w = boot({ query: '?tab=rules&project=sample' }), d = full(), r = d.panels.rules.data;
+  r.control = { ...clone(DEFAULTS), onboarded: null };
+  r.control.rules = { ...r.control.rules, ...here };
+  r.repoUrl = 'https://github.com/example/sample-project';
+  r.presets = { file: 'presets.json', unread: null, presets: [preset], skipped: [], here: null };
+  deliver(w, d);
+  startFrom(w, from);
+  await settle();
+  await toTesting(w);
   return w;
 }
 
@@ -62,3 +66,20 @@ for (const [here, set, on, off, copied] of [
       `a click on ${copied} with ${JSON.stringify(here)} here and a preset's ${JSON.stringify(set)}: ${off}, then ${on}: ${JSON.stringify(rules)}`);
   });
 }
+
+// Bug it catches: with Test step solo and Only the Test step runs tests Off here, Keep this value on Only the Test step
+// runs tests, then a preset holding only Only the Test step runs tests On: Next sent teststep=on, the change that makes
+// room for the preset's On, though the kept Off stays and the saved pair needs no change.
+test('Setup: a preset\'s Only the Test step runs tests On does not change Test step once this project\'s Off is kept', async () => {
+  const w = await presetLimits({ teststep: 'solo', teststeponly: false }, { id: 'low', name: 'Low spend', from: null, version: 1, set: { rules: { teststeponly: true } } }, '');
+  act(box(w), 'onboard-keep-teststeponly').click();
+  await settle(); await settle();
+  startFrom(w, 'preset:low');
+  await settle();
+  await toTesting(w);
+  act(box(w), 'onboard-next').click();
+  await settle(); await settle();
+  const rules = w.posts.splice(0).map((p) => p.body).filter((p) => p.action === 'rules').flatMap((p) => p.args);
+  assert.ok(!rules.includes('teststep=on') && !rules.includes('teststeponly=on'),
+    `Next on Testing & checks with teststep solo here, its teststeponly Off kept, and Low spend's teststeponly On: ${JSON.stringify(rules)}`);
+});

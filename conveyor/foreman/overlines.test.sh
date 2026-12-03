@@ -82,14 +82,15 @@ t_origin() {
   lines=("- 2026-11-27 10:00 ET: once origin has ${b:0:12} check the release."
     '- 2026-11-27 10:00 ET: OWED: tell the owner once origin has 0123456789ab.'
     '- 2026-11-27 10:00 ET: OWED: once origin has it, tag the release.'
-    "- 2026-11-27 10:00 ET: OWED: once origin has \`${b:0:12}\`.")
+    "- 2026-11-27 10:00 ET: OWED: once origin has \`${b:0:12}\`."
+    "- 2026-11-27 10:00 ET: OWED: tag once origin has ${b:0:12}.") # a period right after the sha: it was not read
   # Before: origin's main is at the first commit, so the second is not on origin.
   r=$(over "${lines[@]}")
   [ -z "$r" ] || fail "state.md lines [${lines[*]}], origin/main at ${a:0:12} (before ${b:0:12}), refused the stop: $r"
   # After the fetch moves origin's main to the second commit, the line on it is over.
   git -C "$M" update-ref refs/remotes/origin/main "$b" || fail "the origin ref was not moved"
   r=$(over "${lines[@]}")
-  for l in "${lines[0]}" "${lines[3]}"; do
+  for l in "${lines[0]}" "${lines[3]}" "${lines[4]}"; do
     grep -qF "\"${l:0:50}\": ${b:0:12} is on origin" <<<"$r" \
       || fail "state.md line [$l], origin/main at ${b:0:12}, did not refuse the stop with the line and why: $r"
   done

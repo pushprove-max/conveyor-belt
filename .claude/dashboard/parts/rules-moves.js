@@ -283,11 +283,14 @@
         rare.includes(p), () => send('judge', to(LV.filter((x) => (x === p) !== rare.includes(x))), null, ['judge', to(rare)])))));
     return box;
   }
-  // The values a field offers to pick from (its list), or null when there is none to offer.
+  // The values a field offers to pick from (its list), or null when there is none to offer. Its id is <id>-<n>, new at
+  // each call: the setup draws the Rules tab's rows again beside the tab's own, and a field takes the first list in
+  // the page with its list's id, so a shared id gave the setup's field the tab's list (or the tab's field the setup's).
+  let pickSeq = 0;
   function pickList(id, values) {
     if (!values.length) return null;
     const dl = S.ctx.h('datalist');
-    dl.id = id;
+    dl.id = `${id}-${++pickSeq}`;
     values.forEach((v) => { const o = S.ctx.h('option'); o.value = v; dl.append(o); });
     return dl;
   }
@@ -480,6 +483,9 @@
   const usdWhole = (t) => { const v = String(t).trim(); return /^[1-9][0-9]{0,5}$/.test(v) && Number(v) <= 100000 ? Number(v) : null; };
   window.DASH_APP.usd = { whole: usdWhole, range: USD_RANGE };
   const USD_OTHER = new Map();  // by '<repo>|<row key>': {text: the field's text, bad: Set refused it}
+  // Closes the Other of the Rules tab's dollar row key, as its preset or Off does: for the setup, which takes a click on
+  // the pressed choice before the row's own click does (panels/rules.js). Whether one was open.
+  const usdShut = (key) => USD_OTHER.delete(`${S.d.repo}|${key}`);
   const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows
   const USD_ROWS = [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
     ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
@@ -556,6 +562,6 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl, usdShut };
   });
 })();

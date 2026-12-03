@@ -18,21 +18,26 @@ HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
 # not only the first. As the newest part goes first, the parts end in an order that is not their start order.
 hold_parts() {
   mkfifo "$T/ready" && exec {HOLD_READY_FD}<> "$T/ready" && mkdir "$T/on" || return 1
-  declare -gA HOLD_FD=(); HOLD_SEEN=0; HOLD_FREED=" "; local p fd
+  declare -gA HOLD_FD=(); HOLD_SEEN=0; HOLD_FREED=" "; HOLD_PIDS=" "; local p fd
   for p in "$@"; do mkfifo "$T/gate-$p" && exec {fd}<> "$T/gate-$p" || return 1; HOLD_FD[$p]=$fd; done
   read() { [ "$*" != "-r -u $PART_FD" ] || hold_next; builtin read "$@"; }
 }
 held() {
-  : > "$B/on/$1"; local on=("$B"/on/*); echo "${#on[@]}" >> "$B/most"
-  echo "$1" > "$B/ready"; builtin read -r _ < "$B/gate-$1"; rm -f "$B/on/$1"
+  : > "$B/on/$1"; local on=("$B"/on/*) me=$BASHPID; echo "${#on[@]}" >> "$B/most"
+  # The pid of the background job part started this part in (this subshell's parent), for hold_ready: me, as $BASHPID
+  # in the $() is the $()'s own.
+  echo "$1 $(ps -o ppid= -p "$me" | tr -d ' ')" > "$B/ready"; builtin read -r _ < "$B/gate-$1"; rm -f "$B/on/$1"
 }
-# hold_ready: waits until each part started so far has said it is held; a part that stopped before it, or never
-# started, fails the case (in $T/most.err) rather than waits for ever.
+# hold_ready: waits until each part started so far has said it is held, the newest job part started ($!) included,
+# though PARTS does not name it yet; a part that stopped before it, or never started, fails the case (in $T/most.err)
+# rather than waits for ever. Bug it catches: a part that started its job before its slot wait, and added itself to
+# PARTS after it, was not waited for, so a count of 2 passed while 3 parts ran.
 hold_ready() {
-  while [ "$HOLD_SEEN" -lt "${#PARTS[@]}" ]; do
-    builtin read -r -t "$(loadlimit 30)" -u "$HOLD_READY_FD" _ \
-      || { echo "only $HOLD_SEEN of the parts ${PARTS[*]} said they were held" >> "$T/most.err"; return 1; }
-    HOLD_SEEN=$((HOLD_SEEN + 1))
+  local last=$! pid
+  while [ "$HOLD_SEEN" -lt "${#PARTS[@]}" ] || [[ $HOLD_PIDS != *" $last "* ]]; do
+    builtin read -r -t "$(loadlimit 30)" -u "$HOLD_READY_FD" _ pid \
+      || { echo "only $HOLD_SEEN of the parts ${PARTS[*]} said they were held, or not the newest job started ($last)" >> "$T/most.err"; return 1; }
+    HOLD_SEEN=$((HOLD_SEEN + 1)); HOLD_PIDS+="$pid "
   done
 }
 hold_free() { printf 'go\n' >&"${HOLD_FD[$1]}"; HOLD_FREED+="$1 "; }

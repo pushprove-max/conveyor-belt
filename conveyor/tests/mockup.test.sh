@@ -110,6 +110,9 @@ t_mockupslice() {
   jq -cn '{number: 0, body: "Follow-up of #0: slice 1 of 2. Conveyor card c1 split #0 under the rule Split large issues."}' > "$d/zero.json"
   jq -cn '{number: 0, body: "a card with no issue\nFollow-up of #5: slice 1 of 2. Conveyor card c1 split #5"}' > "$d/plain.json"
   : > "$d/empty.json"; echo 'stale' > "$d/w-plain.mockup.html"
+  # Bug caught too: a copy left beside the worktree was kept when a mockup is stored (a skip when it is there), so own
+  # starts with a stale copy and must get issue 12's. t_mockupretry cannot show it: a retry has a new worktree path.
+  echo 'stale' > "$d/w-own.mockup.html"
   # <name> <issue number> <issue json file>: slice0, a card with no issue, and slice13, an issue with no mockup of its
   # own, get parent 5's; own, issue 12, its own; plain (a stale copy before it), zero and none get none; missing, its
   # worktree in a folder that is not there, cannot be copied.
@@ -137,8 +140,8 @@ EOF"
   [ "$(cat "$d/missing.rc")" = 1 ] && grep -qF "could not copy the approved mockup $ST/mockups/12.html" "$d/missing.out" \
     || fail "a copy into a missing folder did not fail with a reason (exit $(cat "$d/missing.rc")): $(cat "$d/missing.out")"
 }
-# Bug caught: the copy beside the worktree was made again before a review, or a retried card kept the old copy (a skip
-# when <worktree>.mockup.html is there). Mockup A is stored, and B is stored while the first card builds: that card's
+# Bug caught: the copy beside the worktree was made again before a review, or a retried card read the old copy, not
+# the one stored when it started (a skip when <worktree>.mockup.html is there: t_mockupslice). Mockup A is stored, and B is stored while the first card builds: that card's
 # build and review both read A, and it blocks (a NO-GO with no finding), keeping A with its patch; the retried card's
 # build and review read B.
 t_mockupretry() {

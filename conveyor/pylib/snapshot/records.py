@@ -3,17 +3,22 @@
 that copy and the set-aside of a bad line (check(), quarantine(), putback(), lib/views.sh), and the hold of new
 issues before the copy (adopt(), adopted(), lib/control.sh).
 
-The copy is the state database's answer to one call (pylib.state, in this process): the card lines, the retried
-lines, the pushes, the cards waiting for the owner's yes, the samples and the declined list, read in one transaction
-under the lock on <state>/cards.jsonl.checked.lock, as snapcopy() reads them. The main-red record's push entries are
-read with it, under that record's lock (redheld(), lib/views.sh). It is kept in memory: no copy file, row summary or
-line summary is written (the shell's $STATE.copy, .rows and the others stay its own), so the files of the state
-folder are the shell's, with the names it gives them."""
+The copy is the state database's answer to one call (pylib.state, in this process): the card lines added since the
+copy kept between builds (`since cards`), the retried lines, the pushes, the cards waiting for the owner's yes, the
+samples and the declined list, read in one transaction under the lock on <state>/cards.jsonl.checked.lock, as
+snapcopy() reads them. The main-red record's push entries are read with it, under that record's lock (redheld(),
+lib/views.sh). The kept copy is the shell's, in its names and formats: cards.jsonl.copy, .copy.at (`<end> <mark>
+<lineage> <bytes>`) and .copy.counts (`<count> TAB <card>`), so a bash build and a Python build can follow each
+other. It is always written anew to a file beside it and renamed into place, never added to in place, and this build
+reads it through its own link, cards.jsonl.copy.r<pid> (link()), which assemble.build() removes when the build ends."""
 import contextlib
 import fcntl
+import glob
 import gzip
 import json
 import os
+import re
+import shutil
 import time
 
 from .. import locks, state, tables
@@ -71,12 +76,12 @@ def ask(folder, qs):
     lines, as `stdb ask` gives them."""
     need = set()
     for q, a in qs:
-        need |= ({a[0]} if q in ("lines", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
+        need |= ({a[0]} if q in ("lines", "since", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
                                                           "limit": {"limit"}, "declined": {"declined"}}.get(q, {"cards"}))
     with turn(folder):
         db = tables.opened(folder, sorted(t for t in need if t in tables.TABLES))
         try:
-            return [state.answer(db, q, a) for q, a in qs]
+            return [state.since(db, folder, a) if q == "since" else state.answer(db, q, a) for q, a in qs]
         finally:
             db.commit()
             if os.environ.get("CONVEYOR_STDB_MEM") != "1":
@@ -517,17 +522,116 @@ class Copy:
     """What the snapshot reads of the state folder at one time: cards and retried (the lines, as text), pushes,
     yes ([(card, kept folder)]), samples, declined (the lines), redpush, ended (the ended list's text), archat (the
     archive files, each (path, size, inode)) and control (the control record's bytes, read before the card records; b"" when
-    there is none, None when it cannot be read)."""
+    there is none, None when it cannot be read). link is this build's link to the kept copy (link()); lineage is
+    (lineage, bytes) of it, None once check() dropped a line from cards (cards is then no longer the kept copy: the
+    shell's READG='', check())."""
 
     def __init__(self):
         self.cards, self.retried, self.declined, self.pushes, self.yes, self.samples = [], [], [], [], [], []
         self.redpush, self.ended, self.control = None, None, None
         self.archat = []
+        self.link, self.lineage = None, None
+
+
+def link(f):
+    """This build's link to the kept copy (the shell's $STATE.copy.r<pid>): one build at a time in a process
+    (assemble.LOCK), so the pid names it."""
+    return f"{f.state}.copy.r{os.getpid()}"
+
+
+def keptat(kp):
+    """(end, mark, lineage, bytes) of the kept copy's .at, as snapcopy() reads it; (0, "-", "", 0) when it, the copy or
+    its counts is missing or the line is not of that shape: the whole records are then read."""
+    p = (readtext(kp + ".at") or "").split("\n")[0].split()
+    if (len(p) == 4 and p[0].isdigit() and p[3].isdigit() and p[2].startswith("g") and os.path.isfile(kp)
+            and os.path.isfile(kp + ".counts")):
+        return int(p[0]), p[1], p[2], int(p[3])
+    return 0, "-", "", 0
+
+
+# A line counts for the card its text begins with (RECCOUNT, lib/snapshot.sh).
+CARDAT = re.compile(r'\{"card":"([^"]*)"')
+
+
+def recount(text, lines):
+    """RECCOUNT: the counts text (`<count> TAB <card>` a line) with each line's card added in."""
+    n = {}
+    for l in text.split("\n"):
+        c, tab, k = l.partition("\t")
+        if tab:
+            n[k] = n.get(k, 0) + (int(c) if c.isdigit() else 0)
+    for l in lines:
+        m = CARDAT.match(l)
+        if m:
+            n[m.group(1)] = n.get(m.group(1), 0) + 1
+    return "".join(f"{v}\t{c}\n" for c, v in n.items())
+
+
+def dropended(kp, r):
+    """The links to the kept copy kp of builds that ended (their process gone) removed, with what the shell's check left
+    beside one (<link>.kept); this build's own link r is kept."""
+    for l in glob.glob(glob.escape(kp) + ".r*"):
+        q = l.rsplit(".r", 1)[1].removesuffix(".kept")
+        if q.isdigit() and l != r:
+            try:
+                os.kill(int(q), 0)
+            except ProcessLookupError:
+                with contextlib.suppress(OSError):
+                    os.unlink(l)
+            except OSError:
+                pass
+
+
+def keepcopy(f, since):
+    """snapcopy()'s kept copy brought up to date with the database's `since` answer (its first line `<from> <end> <mark>
+    <bytes>`, then the lines), under the records' checked lock (the caller's): written anew beside it and renamed into
+    place, never added to in place, as a build still running reads it through its link. Then this build's link to it.
+    The lines of the link and (lineage, bytes); ValueError when the answer does not read."""
+    kp, r = f.state + ".copy", link(f)
+    _, _, g, b = keptat(kp)
+    p = since[0].split() if since else []
+    if len(p) != 4 or not p[0].isdigit() or not p[3].isdigit():
+        raise ValueError(f"the state database's since answer does not read: {since[:1]}")
+    frm, e, m, n = int(p[0]), p[1], p[2], int(p[3])
+    dropended(kp, r)
+    if frm == 0:
+        g, b = f"g{time.time_ns() // 1000}-{os.getpid()}", 0
+    if frm == 0 or n != 0:
+        new = since[1:]
+        for x in (kp + ".at", kp + ".new"):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(x)
+        if frm == 0:
+            counts = ""
+            with open(kp + ".new", "wb"):
+                pass
+        else:
+            counts = readtext(kp + ".counts") or ""
+            shutil.copyfile(kp, kp + ".new")
+        with open(kp + ".new", "ab") as o:
+            o.write("".join(x + "\n" for x in new).encode("utf-8"))
+        os.replace(kp + ".new", kp)
+        with open(kp + ".counts.new", "w", encoding="utf-8") as o:
+            o.write(recount(counts, new))
+        os.replace(kp + ".counts.new", kp + ".counts")
+        b += n
+        with open(f"{kp}.at.{os.getpid()}", "w", encoding="utf-8") as o:
+            o.write(f"{e} {m} {g} {b}\n")
+        os.replace(f"{kp}.at.{os.getpid()}", kp + ".at")
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(r)
+    try:
+        os.link(kp, r)
+    except OSError:
+        shutil.copyfile(kp, r)
+    with open(r, "rb") as fh:
+        lines = fh.read().decode("utf-8", "replace").split("\n")[:-1]
+    return lines, (g, b)
 
 
 def copy(f, issues, err):
     """snapcopy(): the copy, after adopt's holds of the issues (when they are given); (copy, rc): rc 3 when the
-    copy was taken and the hold could not be saved."""
+    copy was taken and the hold could not be saved. OSError or ValueError when the copy cannot be taken."""
     rc = 0
     if issues:
         try:
@@ -545,8 +649,9 @@ def copy(f, issues, err):
     _, yes, _ = f.names()
     with locks.held(f.state + ".checked.lock"):
         k.redpush = redpush(f)
-        k.cards, k.retried, pushes, ys, samples, k.declined = ask(
-            f.st, [("lines", ["cards"]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
+        e, m, _, _ = keptat(f.state + ".copy")
+        since, k.retried, pushes, ys, samples, k.declined = ask(
+            f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
                    ("lines", ["declined"])])
         arch = os.path.join(f.st, "archive")
         k.archat = []
@@ -555,20 +660,20 @@ def copy(f, issues, err):
             st = os.stat(p)
             k.archat.append((p, st.st_size, st.st_ino))
         k.ended = readtext(os.path.join(arch, "ended.jsonl"))
+        k.cards, k.lineage = keepcopy(f, since)
+        k.link = link(f)
+        # The counts of the kept copy, as the shell gives them (snapshot.json.records: SNAPCOUNTS).
+        if f.o.get("counts"):
+            n = (readtext(f.state + ".copy.counts") or "").rstrip("\n")
+            try:
+                with open(f.o["counts"], "w", encoding="utf-8") as o:
+                    o.write(n + "\n" if n else "")
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.unlink(f.o["counts"])
     k.pushes = loads(pushes)
     k.yes = [tuple(l.split("\t", 1)) for l in ys if "\t" in l]
     k.samples = loads(samples)
-    if f.o.get("counts"):
-        n = {}
-        for l in k.cards:
-            if l.startswith('{"card":"'):
-                c = l[9:].split('"', 1)[0]
-                n[c] = n.get(c, 0) + 1
-        try:
-            with open(f.o["counts"], "w", encoding="utf-8") as o:
-                o.write("".join(f"{v}\t{c}\n" for c, v in sorted(n.items())))
-        except OSError:
-            pass
     return k, rc
 
 
@@ -583,6 +688,8 @@ def check(f, k, err):
             times = [json.loads(k.cards[n - 1]).get("time") for n in drop]
             k.unknown = {"count": len(drop), "newest": max((t for t in times if isinstance(t, str)), default=None)} if drop else None
             k.cards = [l for i, l in enumerate(k.cards, 1) if i not in drop]
+            if drop:
+                k.lineage = None
             return True
         try:
             with waited(f.state, f.locklimit):
@@ -591,5 +698,6 @@ def check(f, k, err):
         except TimeoutError:
             return False
         k.cards = [l for i, l in enumerate(k.cards, 1) if i not in bad]
+        k.lineage = None
     print(f"conveyor: {f.state} still holds a line that is not a whole record of a known step after it was set aside; stopping", file=err)
     return False

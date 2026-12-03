@@ -93,14 +93,6 @@ rc=0; newlog; shimrun --check < "$T/in" || rc=$?
 exec 8>&-
 [ "$rc" = 0 ] || fail "the hook with a large input of session s1 that is not ended (status $rc) did not exit 0 before its input ended"
 
-# What waiter.sh --check itself runs: no jq read of stop_hook_active and no reidle.sh, which only a stop needs.
-CASE=checkreads
-: > "$T/jq.log"
-printf '%s' "$S1" | PATH="$T/bin:$PATH" bash -x "$SRC/waiter.sh" --check > /dev/null 2> "$T/trace"
-! grep -q stop_hook_active "$T/jq.log" || fail "waiter.sh --check read stop_hook_active with jq: $(cat "$T/jq.log")"
-grep -q 'lib\.sh$' "$T/trace" || fail "the trace of waiter.sh --check shows no load of lib.sh, so it proves nothing: $(head -n 20 "$T/trace")"
-! grep -q 'reidle\.sh' "$T/trace" || fail "waiter.sh --check loaded reidle.sh: $(grep 'reidle\.sh' "$T/trace")"
-
 # D3 (#2115): the Foreman's session with no waiter (waiter.lock free) goes on to waiter.sh, which starts one that
 # listens. Here it is the launcher's session before its mark (CONVEYOR_FOREMAN=1, no mark), which is the Foreman.
 CASE=free
@@ -112,6 +104,18 @@ CONVEYOR_FOREMAN=1 ran "$S1"; h=$(wpid) && isheld "$h" || fail "the hook with wa
 CASE=healthy
 echo 's1 2026-12-01T00:00:00Z' > "$FD/session"
 ended "$S1"; [ "$(wpid)" = "$h" ] && kill -0 "$h" || fail "the hook with a waiter running changed or ended it ($h): $(cat "$FD/waiter.pid")"
+
+# What waiter.sh --check itself runs for the marked session s1, its waiter running: no jq read of stop_hook_active and
+# no reidle.sh, which only a stop needs. Bug caught: the check ran with the mark naming another session, so the waiter
+# returned at its role check, and a read after that check, on the Foreman's own path, was never traced.
+CASE=checkreads
+: > "$T/jq.log"
+printf '%s' "$S1" | PATH="$T/bin:$PATH" bash -x "$SRC/waiter.sh" --check > /dev/null 2> "$T/trace"
+grep -q 'flock -n .*waiter\.lock' "$T/trace" \
+  || fail "for input $S1, the trace of waiter.sh --check does not reach the waiter.lock check after the role check, so it proves nothing: $(tail -n 20 "$T/trace")"
+! grep -q stop_hook_active "$T/jq.log" || fail "for input $S1, waiter.sh --check read stop_hook_active with jq: $(cat "$T/jq.log")"
+! grep -q 'reidle\.sh' "$T/trace" || fail "for input $S1, waiter.sh --check loaded reidle.sh: $(grep 'reidle\.sh' "$T/trace")"
+[ "$(wpid)" = "$h" ] && kill -0 "$h" || fail "for input $S1, waiter.sh --check changed or ended the running waiter ($h): $(cat "$FD/waiter.pid")"
 
 # D3 (#2115): the marked session whose waiter has ended (waiter.lock free) goes on to waiter.sh, which starts one that
 # listens. Bug caught: a shim that ended every hook of a marked session would leave it with no waiter.

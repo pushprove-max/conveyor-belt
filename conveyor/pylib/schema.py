@@ -41,6 +41,11 @@ from .jsontype import (
 
 __all__ = ["ControlRecord", "SchemaError", "SeatRecord", "load_control"]
 
+
+def span(v):
+    """A [from, to] pair, from no later than to (slotWaitAt)."""
+    return len(v) == 2 and v[0] <= v[1]
+
 WS = "[ \t\n\v\f\r]*"
 # jq's fromdate, as glibc's strptime("%Y-%m-%dT%H:%M:%SZ") reads it: spaces before each number, up to 4 digits of year
 # and 2 of each other number, each in its range, and spaces after.
@@ -539,6 +544,10 @@ class CardRecord(Shape):
     scope: Literal["whole", "fix", "reused"] = ABSENT
     wait: float | None = ABSENT
     slotWait: float | None = ABSENT
+    # When a test step waited for slots (testrec(), lib/testrun.sh): [from, to] pairs of epoch seconds.
+    slotWaitAt: Annotated[list[Annotated[list[float], span]], nonempty] | None = ABSENT
+    # When a test step's runs ended, epoch seconds (testrec(), lib/testrun.sh).
+    runEnd: float | None = ABSENT
     run: float | None = ABSENT
     slotsFree: float | None = ABSENT
     selected: Annotated[Selected, ALT] = ABSENT
@@ -656,6 +665,8 @@ def card_rules(r):
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),
         g("brokeMain") is None or step == "test",
+        g("slotWaitAt") is None or step == "test",
+        g("runEnd") is None or step == "test",
         g("class") is None or step == "blocked",
         g("waitsOn") is None or step == "blocked",
         g("before") is None or step == "test" or (step == "start" and of == "test"),
@@ -694,13 +705,16 @@ def good(r):
 
 def why(r):
     """check.jq's why: the field refused, in the order check.jq tries them: a name it does not know, a required one
-    left out, the first whose removal makes the line pass, a required one not of its type; else the step."""
+    left out, the first whose removal makes the line pass, a required one other than the step not of its type, on a
+    line of a step this schema does not know the first other field not of its type; else the step."""
     if not isinstance(r, dict):
         return "(not an object)"
     ks = sorted(r)
+    s = r.get("step")
     return next(itertools.chain((k for k in ks if k not in FIELDS), (k for k in NEED if k not in r),
                                 (k for k in ks if k not in NEED and good({x: v for x, v in r.items() if x != k})),
-                                (k for k in NEED if not needok(r, k))), "step")
+                                (k for k in NEED if k != "step" and not needok(r, k)),
+                                (k for k in ks if isinstance(s, str) and s not in STEPS and k not in NEED and not conform(FIELDS[k], r[k]))), "step")
 
 
 def kind(r):

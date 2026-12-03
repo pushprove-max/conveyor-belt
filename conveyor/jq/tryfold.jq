@@ -46,14 +46,16 @@ def took($p): .usage = $p.usage | ($p | split) as $s | if .stats == null and $s 
 # keepfirst($p): the cacheFirst of the earlier try $p, when it has one: a resumed try starts from the first try's context, so its own first answer says less.
 def keepfirst($p): if ($p.cacheFirst | type) == "object" then .cacheFirst = $p.cacheFirst else . end;
 # addapi($p): the API seconds (stats.apiSec) of the earlier try $p added to this try's, called before the fold adds $p's
-# sec. What must stay true: the step's sec less its apiSec is its tools' and hooks' time (perf_pipe(), lib/perf.sh), and
-# its apiSec is model time that was measured (perf_ai() reads model speed from it). So a try that ran for some seconds
-# with no apiSec (one that stalled before its result) makes the step's API time unknown: the line has no apiSec, as
-# neither try had one. A try with no seconds adds 0.
-def addapi($p): def api: (.stats.apiSec | numbers) // (if ((.sec | numbers) // 0) > 0 then null else 0 end);
+# sec. What must stay true: its apiSec is model time that was measured, and the seconds of a try with no apiSec (one
+# that stalled before its result) are neither model time nor tools' and hooks' time: they are stats.apiLessSec. The
+# step's sec less both is its tools' and hooks' time (perf_pipe(), lib/perf.sh); perf_ai() reads model speed only from
+# a line with no apiLessSec, as its tokens may be of the try with no API time. With neither try timed, the line has no
+# apiSec, as neither try had one. Bug: a try with no apiSec dropped the other's, so a stalled 60 s try and a 10 s one
+# with 8 s read as 70 s of AI wait and no Hooks & tools time.
+def addapi($p): def api: (.stats.apiSec | numbers) // 0;
+    def less: (.stats.apiLessSec | numbers) // (if (.stats.apiSec | type) == "number" then 0 else (.sec | numbers) // 0 end);
   if [.stats.apiSec, $p.stats.apiSec] | any(type == "number") | not then .
-  elif [api, ($p | api)] | all(type == "number") then .stats.apiSec = (api + ($p | api))
-  else del(.stats.apiSec) end;
+  else (less + ($p | less)) as $l | .stats.apiSec = (api + ($p | api)) | if $l > 0 then .stats.apiLessSec = $l else del(.stats.apiLessSec) end end;
 # addmisses($p): the misses of the earlier try $p (cachemisses(), lib/claudelast.sh) added to this try's, by cause, when
 # it has some: each try counts only its own answers, so the step's misses are the sum.
 def addmisses($p): if ($p.misses | type) == "object" then .misses as $m

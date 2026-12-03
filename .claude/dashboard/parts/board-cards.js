@@ -736,12 +736,15 @@
     const n = num(item.stalls);
     if (n) el.append(S.ctx.h('p', 'board-from board-stalls', `Stalled ${n === 1 ? 'once' : `${n} times`}: ended for no progress`));
   }
-  // What the rule Split large issues made of the card's issue (split {result, slices, filed}): with the rule On, the
-  // follow-ups it was split into; in shadow, how many slices the judge would have made. A kept issue shows nothing.
+  // What the rule Split large issues made of the card's issue (split {result, slices, filed, cards}): with the rule On,
+  // the follow-ups it was split into (issues filed, or cards with no issue under Split parts); in shadow, how many
+  // slices the judge would have made. A kept issue shows nothing.
   function splitNote(el, item) {
-    const s = item.split, f = issues(s && s.filed).filter((x) => num(x) !== null), n = num(s && s.slices);
+    const s = item.split, n = num(s && s.slices);
     if (!s || s.result !== 'split') return;
-    el.append(S.ctx.h('p', 'board-from board-split', f.length ? `Split into ${f.map((x) => `#${x}`).join(', ')}` : `Would have split into ${n}`));
+    const f = issues(s.filed).filter((x) => num(x) !== null).map((x) => `#${x}`);
+    const parts = f.length ? f : issues(s.cards).filter((x) => typeof x === 'string' && x);
+    el.append(S.ctx.h('p', 'board-from board-split', parts.length ? `Split into ${parts.join(', ')}` : `Would have split into ${n}`));
   }
   // A card with no Settings (a landed one, or one of another project) that the rule Pick settings picked (seats, from
   // pickjudge(), lib/modelpick.sh) shows the same list of its seats (seatList(), above), with no buttons. A card the

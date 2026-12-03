@@ -646,12 +646,13 @@ is.
   reads the other time ranges one time, when you pick one. When you pick a time range or leave the tab, the Board
   cancels the read that has not come back. The Board keeps the last reading of each time range for a short time. If you
   pick that range again in that time, the reading shows at once. When the host file names a build machine, pick
-  **Build machine** or **This machine** to read that machine. If a reading then says that the host file names no build
-  machine, the switcher goes and the tab reads the build machine. Under the tiles, callouts show a problem in the
+  **Build machine** or **This machine** to read that machine. The switcher also shows when the first read of the build
+  machine fails, so you can read this machine. If a reading then says that the host file names no build machine, the
+  switcher goes and the tab reads the build machine. Under the tiles, callouts show a problem in the
   reading. **AI provider: not this machine** shows retries after a 429 (rate limit) or 529 (overload) reply and a slow
-  first token. The AI provider causes these, so Machine tuning cannot help. **This machine is a bottleneck** shows a
-  busy CPU, a long wait for the disk, full memory, a full disk or slow hooks. Click **Open Machine tuning** to open the
-  **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
+  first token. The AI provider causes these, so Machine tuning cannot help. **The build machine is a bottleneck** (or
+  **This machine is a bottleneck**, for the machine you picked) shows a busy CPU, a long wait for the disk, full
+  memory, a full disk or slow hooks. Click **Open Machine tuning** to open the **Machine tuning** tab for the same machine. Then **Card wall-clock time** shows the
   time of the cards' steps in the time range as one bar: **AI wait**, **Tests**, **Hooks & tools**, **Git/worktree**
   and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
   **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
@@ -1190,7 +1191,8 @@ code blocks. Other markup in the text shows as typed. When Conveyor has no text 
 card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
 no **File on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already
-fixed**: its slices must land before Conveyor closes the issue. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
+fixed**: its slices must land before Conveyor closes the issue. The line under it says "Split into" and names the
+slices: the issues filed, or the card ids when the slices are cards with no GitHub issue. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
 commit to push, so its row has no **File on GitHub** either.
 
 ### Rules presets

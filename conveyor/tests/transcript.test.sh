@@ -204,17 +204,20 @@ t_missesstop() {
     || fail "a build stopped after a1 (tool call), its result 6 minutes later and a2 (cache write 1200), under 5m, gave: $(st 'select(.step == "build")')"
 }
 # Card c7's build (session(), in the background as the loop runs it) stopped by `control stop` (stopped(), called as
-# the loop calls it) in its second try, after that try wrote its init event and before it wrote an answer. The first
+# the loop calls it) in its second try, after that try wrote its init event and before it wrote an answer (with
+# <when> early: before it wrote its init event, its output still empty). The first
 # try writes a tool miss (a1, cache write 1200, 6 minutes after a0's tool call, under 5m) to the transcript, names a1
 # in its output and then ends as <first try's end> says: refused (the model API answers 429) or stalled (no output
 # for `stuck` seconds). FIFOs, not a poll, hold the second try until stopped() has written its line.
-msstoptry() { # <first try's end: refused or stalled>
+msstoptry() { # <first try's end: refused or stalled> [<when>: early]
   setup '[]'; tune '.tunables.apiPause = 0.02 | .tunables.stuck = 2 | .tunables.reviewPause = 1'; fx_wt : b.txt one
   msev 'a0 10:00:00 0 1000 tool' 'user 10:06:00 tool' 'a1 10:06:02 0 1200 tool' > "$STUB/ms1" && mkfifo "$STUB/up" "$STUB/go" || fail "the fixtures"
-  jq -cn '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"}}' > "$T/$CASE/settings.json"; echo "$1" > "$STUB/end"
+  jq -cn '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"}}' > "$T/$CASE/settings.json"; echo "$1" > "$STUB/end"; echo "${2:-}" > "$STUB/at"
   jq -cn '{card: "c7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "build"}' >> "$ST/cards.jsonl"
   cat > "$STUB/build" <<EOF
 n=\$(cat "\$STUB/tries" 2>/dev/null || echo 1); echo \$((n + 1)) > "\$STUB/tries"
+hold() { exec 4<> "\$STUB/go"; echo up > "\$STUB/up"; read -r -t 60 _ <&4; }
+[ "\$n" = 1 ] || [ "\$(cat "\$STUB/at")" != early ] || hold
 echo '{"type":"system","subtype":"init","session_id":"$TSID"}'
 if [ "\$n" = 1 ]; then
   d=\${CLAUDE_CONFIG_DIR:-\$HOME/.claude}/projects/\$(pwd -P | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "\$d" && cat "\$STUB/ms1" >> "\$d/$TSID.jsonl"
@@ -222,20 +225,24 @@ if [ "\$n" = 1 ]; then
   [ "\$(cat "\$STUB/end")" = refused ] || exec sleep 60 # sleep: a stalled try, which the engine ends after stuck seconds with no output
   echo '{"type":"result","is_error":true,"result":"API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Rate limited\"}}"}'; exit 1
 fi
-exec 4<> "\$STUB/go"; echo up > "\$STUB/up"; read -r -t 60 _ <&4
+[ "\$(cat "\$STUB/at")" = early ] || hold
 echo two >> a.txt; echo '{"type":"result","subtype":"success","is_error":false,"session_id":"$TSID","result":"done","usage":{"input_tokens":3,"output_tokens":1}}'
 EOF
   fx_in "export HOME=$T/$CASE/home CARD_SETTINGS=$T/$CASE/settings.json; session \"\$FXWT\" 'Build the issue.' > /dev/null & p=\$!
     read -r -t 60 _ <> '$STUB/up' || echo 'the second try never began'; stopped c7 7; echo go > '$STUB/go'; wait \$p"
   [ "$(cat "$STUB/tries")" = 3 ] || fail "the build did not run a second try after its first was $1: $(cat "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "build") | [.result, .misses]' | jq -cS .)" = "[\"stopped\",{\"prefix\":$MSNONE,\"tool\":{\"n\":1,\"tokens\":1200},\"wait\":$MSNONE}]" ] \
-    || fail "a build whose first try missed (a1: tool, 1200 under 5m) and was $1, stopped in its second try after its init event, gave: $(st 'select(.step == "build")')"
+    || fail "a build whose first try missed (a1: tool, 1200 under 5m) and was $1, stopped in its second try $([ "${2:-}" = early ] && echo before || echo after) its init event, gave: $(st 'select(.step == "build")')"
 }
 # Bug it catches: stopped() read the misses of the try running at the stop alone (the output names only its answers),
 # so a build the model API refused (429) after a miss, stopped as its retry began, had a stopped line with no misses.
 t_missesstopapi() { msstoptry refused; }
 # Bug it catches: the same, for a build stopped as the try after a stall began.
 t_missesstopstall() { msstoptry stalled; }
+# Bug it catches: a build the model API refused (429) after a miss, stopped as its retry began but before that retry
+# wrote its init event (its output emptied, the miss kept in <worktree>.out.tried), had no stopped line at all, as
+# stopped() found no output to read and returned.
+t_missesstopearly() { msstoptry refused early; }
 # Bug it catches: a stalled try's misses, or those of a session that asked the owner, were left off the step's line
 # when BOTHTRIES (lib/review.sh) folded that try into the next; or a fold of tries with no misses made one up.
 t_missesfold() {
@@ -251,20 +258,25 @@ false" ] || fail "BOTHTRIES of a first try with a tool miss into a try with a to
 # APIFOLD) added the earlier try's sec but kept the last try's stats.apiSec alone, so perf_pipe() counted the earlier
 # try's model time as Hooks & tools: a 60 s try with 50 s of API time and a 10 s one with 8 s read 8 s and 62 s, not 58
 # and 12. And: a 60 s try that stalled with no apiSec, folded into one with 8 s, recorded 68 s of API time, its wall time
-# taken as measured model time (perf_ai() model speed, perf_pipe() AI wait): a try with seconds and no apiSec makes the
-# line's apiSec unknown (none), whichever try it is; two with none give none; a try with no seconds adds 0.
+# taken as measured model time (perf_ai() model speed, perf_pipe() AI wait). And then (bug): such a fold dropped the
+# measured 8 s, so perf_pipe() read 70 s of AI wait and no Hooks & tools, though the 10 s try spent 2 s on them. The
+# seconds of a try with no apiSec are the line's apiLessSec, whichever try it is, in neither reading; two with none give
+# none; a try with no seconds adds 0. perf_ai() reads no model speed from a line with apiLessSec.
 t_apisecfold() {
   setup '[]'; local e='{"sec":60,"stats":{"apiSec":50}}' l='{"step":"build","sec":10,"tokens":{"claude":5,"codex":0},"usage":{"output":1},"stats":{"apiSec":8}}' line out
   fx_in "jq -c --argjson f '{\"reason\":\"r\",\"spent\":$e}' \"\$BOTHTRIES\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD\" <<<'$l'
-    jq -c --argjson f '{\"reason\":\"stalled\",\"spent\":{\"sec\":60}}' \"\$BOTHTRIES | .stats.apiSec\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD | .stats.apiSec\" <<<'{\"sec\":10}'
-    jq -c --argjson p '{\"sec\":60}' \"\$APIFOLD | .stats.apiSec\" <<<'{\"sec\":10}'; jq -c --argjson p '{\"sec\":0}' \"\$APIFOLD | .stats.apiSec\" <<<'$l'"
-  [ "$(sed -n '3,$p' "$T/$CASE/run.out" | tr '\n' ' ')" = 'null null null 8 ' ] \
-    || fail "BOTHTRIES of a stalled 60 s try with no apiSec into one with 8 s, APIFOLD of a try with 50 s into a 10 s one with none, of two with none, and of a 0 s try with none into one with 8 s, gave (want null null null 8): $(cat "$T/$CASE/run.out")"
-  for line in 1 2; do
-    out=$(sed -n "${line}p" "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' \
+    jq -c --argjson f '{\"reason\":\"stalled\",\"spent\":{\"sec\":60}}' \"\$BOTHTRIES\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD\" <<<'{\"sec\":10}'
+    jq -c --argjson p '{\"sec\":60}' \"\$APIFOLD\" <<<'{\"sec\":10}'; jq -c --argjson p '{\"sec\":0}' \"\$APIFOLD\" <<<'$l'"
+  [ "$(sed -n '3,$p' "$T/$CASE/run.out" | jq -c '[.stats.apiSec, .stats.apiLessSec]' | tr '\n' ' ')" = '[8,60] [50,10] [null,null] [8,null] ' ] \
+    || fail "BOTHTRIES of a stalled 60 s try with no apiSec into one with 8 s, APIFOLD of a try with 50 s into a 10 s one with none, of two with none, and of a 0 s try with none into one with 8 s, gave [apiSec, apiLessSec] (want [8,60] [50,10] [null,null] [8,null]): $(cat "$T/$CASE/run.out")"
+  for line in 1:58,12 2:58,12 3:8,2; do
+    out=$(sed -n "${line%:*}p" "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' \
       | perffn Linux "$T/$CASE" perf_pipe 2026-12-01T00:00:00Z null null null | jq -c '[.wallSec.aiWait, .wallSec.hooksTools]')
-    [ "$out" = '[58,12]' ] || fail "perf_pipe() of the folded line $line ($(sed -n "${line}p" "$T/$CASE/run.out")) gave [AI wait, Hooks & tools] $out, want [58,12]"
+    [ "$out" = "[${line#*:}]" ] || fail "perf_pipe() of the folded line ${line%:*} ($(sed -n "${line%:*}p" "$T/$CASE/run.out")) gave [AI wait, Hooks & tools] $out, want [${line#*:}]"
   done
+  echo '[]' > "$T/$CASE/streams"
+  out=$(sed -n 3p "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' | perffn Linux "$T/$CASE" perf_ai 2026-12-01T00:00:00Z "$T/$CASE/streams" | jq -c '.claude.outputTokPerSec')
+  [ "$out" = null ] || fail "perf_ai() read a model speed $out from a line with apiLessSec (a stalled try's tokens over the other's API time): $(sed -n 3p "$T/$CASE/run.out")"
 }
 # Bug it catches: the record check (jq/check.jq) did not know misses, so a Claude step's line that held it was set
 # aside and the step was gone from the card's records. A whole misses passes; a cause missing, a cause with no tokens,

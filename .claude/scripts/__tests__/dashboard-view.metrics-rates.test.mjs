@@ -182,6 +182,27 @@ test('metrics by running hour: the mockup\'s sections in order with the fixture\
   figures(w, FIGURES.h24);
 });
 
+// Bug it catches: the tiles' sparklines were read by no test, so a tile wrapper that drew none, or one with its class,
+// preserveAspectRatio or aria-label lost, passed. Each of the six tiles has its sparkline, one value a bucket, in either period.
+test('metrics by running hour: each period tile has its sparkline, its class, its aspect and its label', () => {
+  const w = boot();
+  deliver(w, data());
+  const TILES = [['rate', 'spark s1', 'Cards per running hour'], ['burn', 'spark s2', 'Cost per running hour'], ['cost', 'spark s2', 'Cost per landed card'],
+    ['cycle', 'spark', 'Cycle time'], ['go', 'spark', 'Passed first review'], ['block', 'spark', 'Block rate']];
+  const sparks = (period, n) => TILES.forEach(([k, cls, label]) => {
+    const svg = body(w).querySelector(`[data-tile="${k}"] svg`), what = `the ${period} tile ${k}`;
+    assert.ok(svg, `${what} has a sparkline`);
+    assert.equal(svg.getAttribute('class'), cls, `${what}: its class`);
+    assert.equal(svg.getAttribute('preserveAspectRatio'), 'none', `${what}: preserveAspectRatio`);
+    const aria = svg.getAttribute('aria-label') || '';
+    assert.ok(aria.startsWith(`${label}, last ${period}: `), `${what}: its aria-label names it and the period: ${aria}`);
+    assert.equal(aria.slice(`${label}, last ${period}: `.length).split(', ').length, n, `${what}: one value a bucket: ${aria}`);
+  });
+  sparks('7 days', 7);
+  periodTab(w, '24 hours').click();
+  sparks('24 hours', 24);
+});
+
 // Bug it catches: Most costly cards drew its rows as a .rows list, which the panel's length control counts as its own
 // rows: with five recent cards and two costly ones, the panel cut itself at the costly cards and said "5 of 7".
 test('metrics by running hour: Most costly cards are not counted as rows of the panel\'s length', () => {

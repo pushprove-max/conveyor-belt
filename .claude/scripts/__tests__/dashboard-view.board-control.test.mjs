@@ -363,11 +363,14 @@ test('the Board: Start now sends now only on the second click, and is not on an 
   b.held[0].umbrella = [90, 91];
   Object.assign(b.queue[1], { waitsFor: [99], forced: true });
   b.held.push({ repo: 'sample', card: null, issue: 77, title: 'Waits on one', url: `${P}/77`, reasons: [{ kind: 'you' }, { kind: 'waits', waitsFor: [99] }] },
-    { repo: 'sample', card: null, issue: 78, title: 'Held by you', url: `${P}/78`, reasons: [{ kind: 'you' }] });
-  b.control.held = [76, 77, 78];
+    { repo: 'sample', card: null, issue: 78, title: 'Held by you', url: `${P}/78`, reasons: [{ kind: 'you' }] },
+    { repo: 'sample', card: null, issue: 79, title: 'Held, forced', url: `${P}/79`, forced: true, waitsFor: [99], reasons: [{ kind: 'you' }, { kind: 'waits', waitsFor: [99] }] });
+  b.control.held = [76, 77, 78, 79];
   deliver(w, d);
   assert.deepEqual([act(bcard(w, 76), 'now'), act(bcard(w, 77), 'now')], [null, null], 'no Start now on umbrella #76 [90, 91] or held #77 waiting on #99');
   assert.ok(act(bcard(w, 21), 'now'), 'Start now on queued #21, forced past #99');
+  // The engine's snapshot keeps forced on a Held card (deps.test.sh t_depguard: queue.holding); its Start now stays.
+  assert.ok(act(bcard(w, 79), 'now'), 'Start now on held #79, forced past #99');
   act(bcard(w, 20), 'now').click();
   await settle();
   assert.deepEqual(w.posts, [], 'one click on Start now of #20 sends nothing');

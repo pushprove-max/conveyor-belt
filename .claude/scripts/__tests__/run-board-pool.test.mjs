@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { poolSize } from './run-board-pool.mjs';
+import { poolSize, pooled } from './run-board-pool.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HELP = pathToFileURL(path.join(HERE, 'dashboard-view.helpers.mjs')).href;
@@ -129,4 +129,15 @@ test('the pool sizes its threads by the cores and the memory, 2 to 16, and CONVE
   for (const bad of ['0', '-2', '2.5', 'four', ' 3', '3 4', '99999']) {
     assert.throws(() => poolSize(8, 16 * GB, bad), (e) => e.message.includes(`CONVEYOR_WORKER_THREADS is "${bad}", not a whole number`), `CONVEYOR_WORKER_THREADS="${bad}"`);
   }
+});
+
+// Bug: with no /proc (macOS) the pool kept a file whose cases start processes on its threads, and its time had none
+// of their CPU (kids() reads 0 there). Such a file runs alone, where testtime.sh counts its children.
+test('pooled(): a file of cases() that starts processes runs alone where there is no /proc', () => {
+  const kept = 'const test = cases(import.meta.url);\n', kid = `import { execFileSync } from 'node:child_process';\n${kept}`;
+  assert.equal(pooled(kept, false), true, 'a file of cases() with no child process, no /proc');
+  assert.equal(pooled(kid, true), true, 'a file that starts processes, with /proc');
+  assert.equal(pooled(kid, false), false, 'a file that starts processes, no /proc');
+  assert.equal(pooled(`import { test } from 'node:test';\n${kept}`, true), false, 'a file that names node:test');
+  assert.equal(pooled('', true), false, 'an empty file');
 });
