@@ -17,7 +17,7 @@
 # file on the commit itself (a release-prep's, or an earlier run's), no test runs and the run passes; with results on
 # an ancestor, only the files that failed there, those the commits since change and those the changed-tests command
 # selects for them run (the command is told the list by the file CONVEYOR_SUITE_FILES names), and the other files keep
-# that run's ok; else the whole suite runs. Its results go to $SUITES (suitekeep()), for the next run of any of them.
+# that run's ok; else the whole suite runs. Its results go to $SUITES (suitekeep()), for the next run of any of them. As release-prep tells its suite, the command is told the control record's suiteMode as CONVEYOR_SUITE_MODE (serial when it is neither serial nor parallel) and its suiteAtOnce as CONVEYOR_SUITE_AT_ONCE (unset when it is no whole number of 1 or more); a caller's own value of either is kept. Push anyway runs no test and sets neither.
 # The files that run go through fullcached() (lib/fullcache.sh): with the pack's test.cache "manifest", a file the test cache keeps as passed is not run, its line `-- ok <file> (cached)`; `full-test --no-cache` (nc) runs each file. Neither reuses an earlier run (suitereuse()): that would skip the manifest checks, the spot check and the files noCache or an impure read keep off.
 # A red run pushes nothing, but for Push landed's whose every failed case is judged flaky (below): that run, state
 # flaky, pushes as a green one does. Each case that failed (testfails(): "<file>: <case>", the file alone for a file that failed
@@ -311,14 +311,14 @@ fullpush() { # <commit> <card> <issue>
 }
 fullwait() { local _o=$CARDS/fulltest/step.out _r; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
-  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys
+  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa=''
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
     fullwait pushed fullpush "$sha" "$c" "$n"; fullline "$(jq -cn --arg s "$sha" --argjson p "$pushed" --arg by "$5" --slurpfile r <(printf '%s' "$6") \
       '$r[0] as $r | {kind: "anyway", push: true, sha: $s, state: $r.state, exit: $r.exit, cases: $r.cases, pushed: $p, by: $by}')"
     return
   fi
-  fullwait out eval '{ git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt" "$wt".*; git worktree prune
+  read -r sm sa < <(ctl 2>/dev/null | jq -r '[(if .suiteMode == "parallel" then "parallel" else "serial" end), (.suiteAtOnce | if type == "number" and . >= 1 and . == floor then floor else "" end)] | join(" ")' 2>/dev/null); export CONVEYOR_SUITE_MODE=${CONVEYOR_SUITE_MODE:-${sm:-serial}}; [ -z "${CONVEYOR_SUITE_AT_ONCE:-$sa}" ] || export CONVEYOR_SUITE_AT_ONCE=${CONVEYOR_SUITE_AT_ONCE:-$sa}; fullwait out eval '{ git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt" "$wt".*; git worktree prune
     git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null' && { out=$(slot_budget "$(ctl | jq '.suiteAtOnce | numbers | floor' 2>/dev/null)" "fulltest-$REPO") && export CONVEYOR_TEST_BUDGET=$out CONVEYOR_TEST_YIELD=$wt.yield; } && out=$(slot_pool 2>&1) || {
     git worktree remove --force "$wt" 2>/dev/null
     fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg r "nothing was tested: ${out:0:600}" \
