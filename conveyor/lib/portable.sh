@@ -272,6 +272,16 @@ p_started() { local s; s=$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null) || return
 # reaped by its parent, keeps its start time but does not run.
 p_alive() { [ -n "$2" ] && [ "$(p_started "$1")" = "$2" ] && [[ $(ps -o stat= -p "$1" 2>/dev/null) != *Z* ]]; } # <pid> <started>
 
+# bash 5.3 can list a job as running (`jobs -rp`) after its process has ended and been reaped, for good: one that
+# ends while a trapped signal (the loop's URG wake) cuts short a `wait -n`. A loop that counted such a job ran on with
+# no card and never ended. Sets P_JOBS: the pids of this shell's running jobs whose process is still this shell's
+# child, one a line (a pid used again by another process is no job of it). Call it in the shell that started the jobs.
+p_jobs() {
+  local j me=$BASHPID; P_JOBS=''; j=$(jobs -rp); [ -n "$j" ] || return 0
+  P_JOBS=$(LC_ALL=C ps -o pid= -o ppid= -p "${j//$'\n'/,}" 2>/dev/null | awk -v me="$me" '$2 == me { print $1 }')
+}
+p_jobruns() { [ -n "$1" ] && p_jobs && grep -qxF -- "$1" <<<"$P_JOBS"; } # <pid>: true when it is such a job (p_jobs)
+
 # A process held by a stop signal (SIGSTOP, SIGTSTP: state T) runs no more until it is given SIGCONT, and p_alive
 # still counts it as running. ps's stat starts with the state letter on Linux and macOS alike ("T", "Tl", "T+", "TN"),
 # after spaces on some; Linux's "t", stopped by a debugger, is not this: a SIGCONT does not resume it.

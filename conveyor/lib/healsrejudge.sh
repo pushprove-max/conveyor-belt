@@ -13,7 +13,7 @@ healsrejudgedue() { [ "$(cat "$HEALSHEALED" 2>/dev/null)" != 1 ] && { [ ! -e "$H
 # healsonce() runs the sort: the judge's call takes minutes, and the loop's turn (and its signal traps) never waits in it.
 healsrejudgeturn() {
   healsrejudgedue || return 0 # only to start no job at each turn once it is done: healsrejudge() reads it again under its lock
-  [ -z "$HEALSREJUDGER" ] || ! jobs -rp | grep -x "$HEALSREJUDGER" > /dev/null || return 0
+  [ -z "$HEALSREJUDGER" ] || ! p_jobruns "$HEALSREJUDGER" || return 0
   ( healsrejudge ) 8>&- < /dev/null & HEALSREJUDGER=$!
 }
 # healsrejudge(): each open entry of the self-heals list (no batch card holds it) of effect self-heals (an entry with no
@@ -92,7 +92,7 @@ healsfixeddue() { [ ! -e "$HEALSFIXEDTRY" ] || ! p_newer "$HEALSFIXEDTRY" 3600; 
 # runs, in the background: the judge's call takes minutes, and the loop's turn never waits in it.
 healsfixedturn() {
   healsfixeddue || return 0
-  [ -z "$HEALSFIXER" ] || ! jobs -rp | grep -x "$HEALSFIXER" > /dev/null || return 0
+  [ -z "$HEALSFIXER" ] || ! p_jobruns "$HEALSFIXER" || return 0
   ( healsfixed ) 8>&- < /dev/null & HEALSFIXER=$!
 }
 # healsfixed(): the landed card records (step landed, result ok, a card id the judge's answer can name) after the mark

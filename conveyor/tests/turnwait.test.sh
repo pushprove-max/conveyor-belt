@@ -60,6 +60,32 @@ t_turnwaitadopted() {
   [ "$w" -lt "$lim" ] || fail "the turn's wait did not end at once on an adopted card that had ended (${w} ms; limit $lim ms: 2000 ms times the load factor $CASE_LOAD)"
 }
 
+# Bug (decisionthird stalled after its card blocked): bash 5.3 can go on listing a job as running in `jobs -rp` after
+# its process has ended and been reaped (one that ends while the loop's URG wake cuts short `wait -n`). cardsrun()
+# counted it as a card, so running stayed 1 with no card left, and runends() never let the `run` end; a machine hold's
+# look (prober) so listed held it too. The jobs stand-in gives that list: the ended job, a card that still builds, and
+# pid 1, a pid used again by a process that is no job of this shell. Only the card counts, and the run may end once it
+# has ended.
+t_runghostjob() {
+  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p' "$SRC/lib/run.sh")"
+  declare -f cardsrun runends >/dev/null || fail "no cardsrun() or runends() in lib/run.sh"
+  # shellcheck disable=SC2034 # took, serve and waits are read by the cardsrun() and runends() under test
+  local -A mine=() took=()
+  # shellcheck disable=SC2034
+  local running runcards ghost card serve='' pusher='' waits='' prober
+  ( exit 0 ) & ghost=$!; wait "$ghost"
+  sleep 30 & card=$!; mine[$card]='c1-1 1' # sleep: a card that still builds
+  # shellcheck disable=SC2329 # called by p_jobs(), in the cardsrun() and runends() under test
+  jobs() { printf '%s\n' "$ghost" "$card" 1; }
+  cardsrun
+  kill "$card" 2>/dev/null; wait "$card" 2>/dev/null; mine=()
+  [ "$running" = 1 ] && [ "$runcards" = $'c1-1\n' ] \
+    || { unset -f jobs; fail "with an ended job and a pid of another process listed beside the card, cardsrun() counted running=$running, cards '${runcards//$'\n'/ }': want 1, c1-1"; }
+  prober=$ghost; cardsrun; unset -f jobs
+  [ "$running" = 0 ] || fail "with the card gone, cardsrun() still counted running=$running from an ended job and a pid of another process"
+  runends || fail "runends() kept the run going on a machine hold's look (prober) that had ended"
+}
+
 # Bug (1.12.0 release, serve): a `run` counted its cards running (cardsrun()) after its turn's turnended() had looked at
 # them, so a card whose job ended between the two was in no count and was not ended: the run ended with the card still
 # in mine, its <card>.exit left in the cards folder, and any process of it left holding the run lock. Here run() picks

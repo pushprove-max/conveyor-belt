@@ -766,7 +766,7 @@ healsparked() { # <old cards>
 }
 healsonce() {
   [ ! -s "$HEALSSORT" ] || return 0
-  { [ -n "${sorter:-}" ] && jobs -rp | grep -qx "$sorter"; } || [ $((SECONDS - HEALSTRIED)) -lt 60 ] \
+  { [ -n "${sorter:-}" ] && p_jobruns "$sorter"; } || [ $((SECONDS - HEALSTRIED)) -lt 60 ] \
     || { HEALSTRIED=$SECONDS; ( healssort ) 8>&- < /dev/null & sorter=$!; }
   return 1
 }
