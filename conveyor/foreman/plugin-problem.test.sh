@@ -88,12 +88,16 @@ t_home() {
 t_unfinishedscope() {
   fixture unfinishedscope "git@github.com:${OWN#https://github.com/}.git"
   local r
+  # Review E3, E5: two quoted offers before a plural possessive, or after one ending in " " or ":", were refused.
   for r in "I haven't checked which model each session ran." \
     "I didn't file it, because the rules say no follow-ups for rare cases." \
     'The hook matches phrases like "want me to" and `not yet sent`.' \
     $'The hook matches \xe2\x80\x9cwant me to\xe2\x80\x9d and \xe2\x80\x98not filed yet\xe2\x80\x99.' \
     "The hook matches 'shall I'." \
     "The hook matches 'shall I' in the maintainers' notes." \
+    "The hook matches 'shall I' and 'want me to' in the maintainers' notes." \
+    "The hook matches 'should I ' and 'not yet sent'." \
+    "The hook matches 'want me to file it:' and 'not yet sent'." \
     "The hook matches 'want me to file it:'." \
     "The hook matches 'want me to list files' in this reply." \
     "The hook matches 'should I ' before a verb." \
@@ -133,6 +137,7 @@ t_unfinishedscope() {
   # after a space ('/retry ') closed a pair, or opened one up to a possessive (maintainers'), and hid the same clause.
   # E3: a quote after "**" (**' .github'), or a possessive, closed the quote after "[" and hid the same clause.
   # E5: the same with a closing quote after "s" (.github/settings') read as a possessive.
+  # F1, E2, E4: status'Waiting read as an apostrophe let the quote after "[" open and hide the "but" clause.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
     "I haven't filed it since yesterday." \
@@ -170,6 +175,9 @@ t_unfinishedscope() {
     "The label reads status'Waiting ['/retry; I haven't filed it; see **' .github'**." \
     "The label reads status'Waiting ['/retry; I haven't filed it; see the maintainers' notes." \
     "The label reads status'Waiting ['/retry; I haven't filed it; see path=' .github/settings' for details." \
+    "The label reads status'Waiting ['/retry but I haven't filed it (see path=' .github')." \
+    "The label reads status'Waiting ['/retry but I haven't filed it (see **' .github/settings' for details)." \
+    "The label reads status'Waiting ['/retry but I haven't filed it (see the maintainers' notes on 'retries')." \
     'The pipe is 5" long. I'"'"'ll file it, and the log says ["when the queue clears"].'; do
     rm -f "$FD/reply-mark"
     out=$(turn u3 "$r")

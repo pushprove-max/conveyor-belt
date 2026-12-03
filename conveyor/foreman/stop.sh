@@ -527,7 +527,9 @@ fi
 # "_" that a space or the line's end follows (**"x"**.); a quote before a word (path='.github') opens and never
 # closes. So a quote that cannot open (status"Done., an inch mark 5") stops each later removal on
 # its line, and no quote's closing mark ever opens a pair (status"Waiting [". I haven't filed it. See ".github".
-# keeps its middle sentence). An apostrophe between letters ('I haven't filed it') is no quote at all, which leaves a
+# keeps its middle sentence). An apostrophe is a quote between a letter or digit and a word end "s", "t", "d", "m",
+# "ll", "re" or "ve" ('I haven't filed it', it's, we'll); it is no quote at all. Any other quote in a word is a quote
+# that cannot open (status'Waiting ['/retry but I haven't filed it. keeps its "but" clause), which leaves a
 # single quote unsure (a possessive, the maintainers' notes, or a stray quote, path=' .github', can look like its
 # closing mark), so a single quote's text is one clause: it never holds a sentence end (".", "!", "?") or a clause end
 # (";", ":", ",") before a space (status'Waiting ['. I haven't filed it. See ['.github']. keeps its middle sentence,
@@ -544,7 +546,7 @@ SQ="[^$LS$RS]|[[:alnum:]]${RS}[[:alnum:]]" AP=$'\x01' # a single quote's text: a
 # SC: a single quote's text (no sentence or clause end before a space); CQ: what may come after a straight quote that closes.
 OQ='^(([^"]*[[:space:]([])?[*_]*)' CQ='([]),.;:!?*_]*([[:space:]]|$))'
 SO=${OQ//\"/\'} SC="([^'.!?;:,]|[.!?;:,][^'[:space:]])*[;:,]?"
-SENT=$(sed -E "s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g; s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g
+SENT=$(sed -E "s/([[:alnum:]])'([sStTdDmM]|[lL][lL]|[rRvV][eE])([^[:alnum:]]|$)/\\1$AP\\2\\3/g
   s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
   s/${LQ}[^$LQ$RQ]*([.!?])$RQ/\\1/g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}($SQ)*([.!?])$RS/\\2/g; s/${LS}($SQ)*$RS//g
   :e
