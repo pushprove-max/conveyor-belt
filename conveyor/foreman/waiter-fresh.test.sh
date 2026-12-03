@@ -105,6 +105,27 @@ local out; out=$(bash -c '. "$1/lib.sh" && pending_run "$2"' _ "$SRC" "$T/ack")
 [ "$out" = "$w" ] || fail "for the kept wake of follow-up c2 of #7 blocked, pending_run did not relay it: $out"
 }
 
+# pending_run <ack> <checked> holds back a wake with an idle line that <checked> (idle-fresh.sh's list) does not name,
+# by the idle line's text $IDLETEXT, which waiter.sh reads at its start from idle.py (idle-fresh.sh --text), as
+# lib/reidle.sh is gone. Bugs caught: a text read wrong or not at all relayed an unchecked idle wake (the Foreman told
+# a project was idle with no fresh read) or held back every wake; and with no text (empty IDLETEXT), a wake relayed as
+# if none were idle: then every wake waits, and none is listed as relayed.
+t_runidletext() {
+fixture runidletext alpha
+local it out rc p=$FD/pending/20261119T100 run='. "$1/lib.sh" && IDLETEXT=$4 pending_run "$2" "$3"'
+it=$(bash "$SRC/idle-fresh.sh" --text) && [ -n "$it" ] || fail "idle-fresh.sh --text gave no idle text"
+printf '%s\n' 'Alert: disk low' > "${p}000Z-1-a.wake"
+printf '%s\n' 'Conveyor: alpha: idle' "alpha: $it" > "${p}100Z-1-b.wake"
+printf '%s\n' 'Conveyor: alpha: idle' "alpha: $it" > "${p}200Z-1-c.wake"
+out=$(bash -c "$run" _ "$SRC" "$T/ack" "${p}200Z-1-c.wake" "$it")
+[ "$out" = $'Alert: disk low\nConveyor: alpha: idle\nalpha: '"$it" ] && [ "$(cat "$T/ack")" = "${p}000Z-1-a.wake"$'\n'"${p}200Z-1-c.wake" ] \
+  || fail "for an alert wake, an idle wake not checked (b) and one checked (c), pending_run relayed [$out] and listed [$(cat "$T/ack")], not the alert and c"
+: > "$T/ack" || fail "the ack file was not emptied"
+out=$(bash -c "$run" _ "$SRC" "$T/ack" "" ""); rc=$?
+[ "$rc" != 0 ] && [ -z "$out" ] && [ ! -s "$T/ack" ] \
+  || fail "with an empty IDLETEXT, pending_run ended $rc, relayed [$out] and listed [$(cat "$T/ack")]: not every wake held back"
+}
+
 # Bug caught (issue 1659): the waiter counted the wakes pending_fresh took out by a list of the pending files made
 # before it, so a watcher's wake put while pending_fresh read health (a watcher of several projects puts one a project)
 # was taken out uncounted, and the watcher's exit 0 after it counted toward WATCHER DOWN. Here health's read puts #9's
@@ -247,7 +268,7 @@ for w in "Conveyor: alpha: blocked: #7$l" "Conveyor: alpha: push flaky: #102, x$
 done
 }
 
-cases=(freshnolist freshretrynote freshreminder freshown freshnoissue freshfollowups freshcount freshwaiting freshwaitingasof freshquestion freshquestionunread freshflaky freshflakylast freshflakylong freshflakyodd)
+cases=(freshnolist freshretrynote freshreminder freshown freshnoissue freshfollowups runidletext freshcount freshwaiting freshwaitingasof freshquestion freshquestionunread freshflaky freshflakylast freshflakylong freshflakyodd)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

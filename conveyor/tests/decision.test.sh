@@ -466,6 +466,19 @@ t_decisionwontauto() {
     || fail "option 1 answered by a decision not the owner's: the resumed build's message does not say so, or credits the owner: $(cat "$STUB/brief" 2>&1)"
 }
 
+# Bug it catches: a ledger answer not the owner's (CONVEYOR_DECIDEBY decision) that chose a regular option, not a
+# won't-fix one, told the resumed build the owner chose it, as askowner() cleared who chose with the wontfix.
+t_decisionregauto() {
+  local c=c20260101T000000-belt-7
+  setup "[$(issue 7 2026-01-01)]"
+  CONVEYOR_DECIDEBY=decision wfcard "$c" 7 '{"question": "Close the gap?", "options": ["Fix it", "WONT-FIX: leave the gap open"]}' 'Fixed nothing yet.'
+  [ "$(head -n 1 "$STUB/brief")" = '# The answer to your decision' ] \
+    && grep -qxF "An answer not the owner's (auto decide's or a Foreman's) chose option 1: Fix it" "$STUB/brief" \
+    && ! grep -qi 'the owner chose\|the owner.s decision' "$STUB/brief" \
+    && [ -z "$(st "select(.card == \"$c\" and .step == \"build\") | .wontfix // empty")" ] \
+    || fail "option 1 \"Fix it\" answered by a decision not the owner's: the resumed build's message does not say so, credits the owner, or the build line has a wontfix: $(cat "$STUB/brief" 2>&1) $(st "select(.card == \"$c\" and .step == \"build\") | .wontfix")"
+}
+
 # Issue 2676 (D2). Bug it would catch: a session with no change was closed as won't fix with no such answer. The
 # owner chose option 1, "Fix it in a.txt"; the asking session's fields held an earlier answer's wontfix, the session
 # wrote a <worktree>.wontfix file of its own, changed nothing, and its reply says WONT-FIX. Neither stands for the

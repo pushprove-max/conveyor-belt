@@ -1,0 +1,306 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The functions that foreman.sh's ask and its filing hooks use, ported from conveyor/foreman/lib.sh by the same
+names (ask, benefit_line and askfiling keep a bash twin there, which says why, for the waiter's health reads and pollwait.sh's note renewals): the
+whole ask (ask, with the checks of an issue the Foreman files,
+benefit_line, and askfiling), and the filing hooks' shared state in the folder of filings SF for the Bash call TID
+(ends, mark, unmark, kept_file, kept_put, kept_hold). SF and TID are set by the caller (main.py)."""
+import os
+import re
+import sys
+import time
+
+from ..snapshot.jqv import todate
+from . import common
+from .filing_donewhen import issueform
+
+SF: str = ""  # the folder of filings, beside the host file
+TID: str = ""  # the Bash call a filing or filed hook is for
+GHWAIT = 60  # gh_write()'s own limit on gh (lib/issues.sh): a filing ask's limit is the ask limit and this more
+LINK = re.compile(r"[^\s]*/issues/[0-9]+")
+
+
+def last_line(text):
+    """${text##*$'\\n'}: the text after its last newline."""
+    return text.rsplit("\n", 1)[-1]
+
+
+def _lines(path):
+    """The lines of the file as `while read -r` reads them (a last line with no newline is not read); [] with none."""
+    t = common._read(path, whole=True)
+    return t.split("\n")[:-1] if t else []
+
+
+def has(path, line):
+    """`grep -qxF -- <line> <path>`: whether a whole line of the file is line."""
+    t = common._read(path, whole=True)
+    return bool(t) and line in t.removesuffix("\n").split("\n")
+
+
+def benefit_line(body):
+    """Whether a line of body starts with `Benefit:` or `Guards:` and some text; else says so on stderr."""
+    if any(re.match(r"[ \t\r\f\v]*(Benefit|Guards):\s*\S", x) for x in body.split("\n")):
+        return True
+    print('foreman: not filed: the body has no line "Benefit: <the live case it fixes, or the gain as measured>" or '
+          '"Guards: <the risk>". Add one and file it again.', file=sys.stderr)
+    return False
+
+
+def _limit(lim):
+    """The ask limit as `timeout` reads it: whole seconds, else a fraction of them; 45 when it is neither."""
+    try:
+        return int(lim)
+    except ValueError:
+        try:
+            return float(lim)
+        except ValueError:
+            return 45
+
+
+def _bodies(args):
+    """The check of a filing ask's bodies: each must have a benefit line and pass issueform. The number of a split's
+    parts (`parts <parent> --new <title> <body>...`), 0 for one issue; None, said on stderr, when one fails."""
+    if args[0] != "parts":
+        if not benefit_line(args[-1]):
+            return None
+        ok, why, _ = issueform(args[-1])
+        if not ok:
+            print(f"foreman: not filed: {why}", file=sys.stderr)
+            return None
+        return 0
+    k = 0
+    for b in args[4::2]:
+        if not benefit_line(b):
+            return None
+        k += 1
+        ok, why, _ = issueform(b)
+        if not ok:
+            print(f"foreman: not filed: part {k}: {why}", file=sys.stderr)
+            return None
+    return k
+
+
+def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None):
+    """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
+    (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
+    err: this process's own by default). An issue it files (card, testissue, parts <parent> --new) is refused (exit
+    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, then runs as
+    askfiling. (exit, stdout)."""
+    e = dict(os.environ, **(envs or {}))
+    infile = e.get("ASK_IN") or None
+    lim = _limit(limit if limit is not None else e.get("ASK_LIMIT") or "45")
+    kw = {"merge": merge, "err": None if merge else err, "envs": envs, "infile": infile, "inherit": not capture}
+    if e.get("CONVEYOR_FOREMAN_ASK") or not common.files_issue(args):
+        return common.ask(repo, main, *args, limit=lim, files=True, **kw)
+    if not isinstance(lim, int):
+        print(f"foreman: ask: ASK_LIMIT {lim} is not a whole number of seconds", file=sys.stderr)
+        return 1, ""
+    k = _bodies(args)
+    if k is None:
+        return 2, ""
+    cmd = common.ask_line(main, args, e)
+    if args[0] == "parts" and k == 0:  # no body: nothing is filed, so it runs as any other ask
+        return common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True)
+    return askfiling(repo, cmd, lim, k, infile), ""
+
+
+def askfiling(repo, cmd, limit, parts, infile):
+    """lib.sh askfiling: a filing ask, stopped at the ask limit and GHWAIT more for each part (parts: a split's
+    number of parts, 0 for one issue). It prints the command's output; failed after the issue's link (or a split's
+    parts), it says what was filed and must not be filed again."""
+    lim = limit + GHWAIT * (parts or 1)
+    rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile)
+    out = out.rstrip("\n")
+    if out:
+        print(out, flush=True)
+    if rc == 0:
+        return 0
+    how = {124: f"was stopped at its {lim}-second limit", 137: f"was stopped at its {lim}-second limit",
+           255: "lost its connection to the host"}.get(rc, f"ended {rc}")
+    links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
+    if parts:  # `parts --new`: the parts filed before it stopped stay; only the rest are owed
+        u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)
+        if u:
+            print(f"foreman: the split {how} after it filed {u}: do not file those again. Check each is attached to the "
+                  "parent and held, file only the parts after them (each with a Depends on: line on the one before it), "
+                  f"and attach each one you file before you hold it, with foreman.sh ask {repo} parts <parent> <issue>...",
+                  file=sys.stderr)
+        elif rc in (124, 137, 255):
+            print(f"foreman: the split {how} before it printed an issue link: look for its parts in {repo} before you "
+                  "file them again", file=sys.stderr)
+        return rc
+    if links:  # a line that is the link alone: a title can end in one
+        u = links[-1]
+        print(f"foreman: the filing {how} after it filed {u}: do not file it again. Its hold may not be in: hold it "
+              f"(foreman.sh ask {repo} control hold {u.rsplit('/', 1)[1]}) unless the owner has said yes, and take its "
+              "built label off", file=sys.stderr)
+        return 0
+    if any(x.startswith("Card queued with no GitHub issue: ") for x in out.split("\n")):
+        print(f"foreman: the filing {how} after it queued its card with no GitHub issue: the card is in the record, do "
+              "not order it again", file=sys.stderr)
+        return 0
+    if rc in (124, 137, 255):
+        print(f"foreman: the filing {how} before it printed an issue link: look for the issue in {repo} before you "
+              "file it again", file=sys.stderr)
+    return rc
+
+
+def recmain(repo, recs):
+    """The main of the record named repo in recs, [(repo, main)]; "" with none."""
+    return next((m for r, m in recs if r == repo), "")
+
+
+def _ended(fin):
+    """ends' first part: each end left in $SF/ended takes the first line of fin that is it (its first 3 fields), and
+    is removed once fin is written."""
+    try:
+        ended = sorted(os.listdir(SF + "/ended"))
+    except OSError:
+        ended = []
+    for n in ended:
+        f = f"{SF}/ended/{n}"
+        if not os.path.isfile(f):
+            continue
+        end = common._read(f)
+        try:
+            with open(fin, encoding="utf-8", errors="surrogateescape") as o:
+                rows = o.read()
+        except OSError:
+            continue
+        rows = rows.removesuffix("\n").split("\n") if rows else []
+        i = next((j for j, x in enumerate(rows) if x == end or x.startswith(end + "\t")), None)
+        ins = "\n".join(rows if i is None else rows[:i] + rows[i + 1:]).rstrip("\n")
+        try:
+            with open(fin, "w", encoding="utf-8", errors="surrogateescape") as o:
+                o.write(ins + "\n" if ins else "")
+            os.unlink(f)
+        except OSError:
+            pass
+
+
+def ends():
+    """Under the shared lock: each end left in $SF/ended takes its line from $SF/in (its first 3 fields); a line added
+    over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the file's mtime) is dropped, said on
+    stderr (a call another hook refused gets no filed hook); a line kept is kept whole, as an older engine ends its own
+    by the whole line."""
+    fin = SF + "/in"
+    try:
+        m = int(os.stat(fin).st_mtime)
+    except OSError:
+        m = None
+    _ended(fin)
+    try:
+        rows = common._read(fin, whole=True)
+    except OSError:
+        rows = ""
+    if not rows or m is None:
+        return
+    now, keep, gone = common.filing_now(), [], []
+    for x in rows.removesuffix("\n").split("\n"):
+        f = x.split("\t")
+        at = int(f[3]) if len(f) > 3 and re.fullmatch(r"[0-9]+", f[3]) else m
+        if now - at > 600:
+            gone.append(f[0])
+        else:
+            keep.append(x)
+    if not gone:
+        return
+    try:
+        with open(fin, "w", encoding="utf-8", errors="surrogateescape") as o:
+            o.writelines(x + "\n" for x in keep)
+    except OSError:
+        return
+    print(f"foreman filing: a filing of session {' '.join(gone)} had no filed hook in 600 s (another hook refused its "
+          f"call, or its session ended); it no longer holds new issues ({SF}/in)", file=sys.stderr)
+
+
+def mark(repo, main):
+    """Before a command that may file an issue runs, marks the record (control filing on), listed in $SF/marked, so
+    its loop holds every issue opened from now on from its first sight, a follow-up too (adopted(), lib/control.sh),
+    which it otherwise passes over: else it could pick a follow-up the command filed before filed holds it. An engine
+    before the mark (the record's pin) refuses it as a usage error (2): its loop reads no mark and passes over a
+    follow-up, so that is not marked either. (0, "") once marked; else (the record command's status, 124 at the ask
+    limit, and why it is not marked)."""
+    rc, c = ask(repo, main, "control", "filing", "on", capture=True, merge=True)
+    c = c.rstrip("\n")
+    if rc != 0:
+        if rc == 2 and "usage: conveyor.sh control" in c:
+            c = "its engine has no control filing; update the engine it runs"
+        return rc, last_line(c)
+    f = SF + "/marked"
+    if not has(f, repo):
+        try:
+            with open(f, "a", encoding="utf-8", errors="surrogateescape") as o:
+                o.write(repo + "\n")
+        except OSError:
+            return 1, ""
+    return 0, ""
+
+
+def unmark():
+    """Under the shared lock, once no filing is in flight (queue_again): takes each listed mark off (control filing
+    off, which holds what was opened since it was set, a follow-up too); a record in $SF/held is passed over, as its
+    Queue (control start queue filed) takes the mark off too. The records whose mark stays, still listed, each a line."""
+    left = []
+    recs = common.records(quiet=True) or []
+    for repo in _lines(SF + "/marked"):
+        if not repo or has(SF + "/held", repo):
+            continue
+        main = recmain(repo, recs)
+        ok = False
+        if main:
+            rc, c = ask(repo, main, "control", "filing", "off", capture=True, merge=True)
+            ok = rc == 0 or rc == 2 and "usage: conveyor.sh control" in c
+        if not ok:
+            left.append(repo)
+    try:
+        if not left:
+            os.unlink(SF + "/marked")
+        else:
+            with open(SF + "/marked", "w", encoding="utf-8", errors="surrogateescape") as o:
+                o.writelines(x + "\n" for x in left)
+    except OSError:
+        pass
+    return "".join(x + "\n" for x in left)
+
+
+def kept_file():
+    """This filing's list of the records that started new issues held before it began (the owner's Held): the UTC
+    time it began on its first line, a record a line after. No filing ends that Held, so no Queue of filed's holds what
+    the command files there, and once its mark is off (unmark) the loop's own hold passes over a follow-up (adopted(),
+    lib/control.sh): kept_hold holds them."""
+    return f"{SF}/kept-{re.sub(r'[^A-Za-z0-9_-]', '_', TID)}"
+
+
+def kept_put(recs):
+    """Writes the list, timed now (CONVEYOR_NOW when it is a number), before the command runs; False when not."""
+    try:
+        t = float(os.environ.get("CONVEYOR_NOW", ""))
+    except ValueError:
+        t = time.time()
+    try:
+        with open(kept_file(), "w", encoding="utf-8", errors="surrogateescape") as o:
+            o.write(todate(t) + "\n" + "".join(x + "\n" for x in recs))
+    except OSError:
+        return False
+    return True
+
+
+def kept_hold(recs):
+    """In each record of the list, every open issue opened since the filing began is held (control adopt since); a
+    line for each record where it was not. The list is removed."""
+    k, out = kept_file(), []
+    t = common._read(k, whole=True)
+    if t:
+        rows = t.removesuffix("\n").split("\n")
+        for repo in rows[1:]:
+            main, c = recmain(repo, recs), "no record of that name"
+            if main:
+                rc, c = ask(repo, main, "control", "adopt", "since", rows[0], capture=True, merge=True)
+                if rc == 0:
+                    continue
+            out.append(f"the issues filed in {repo} since {rows[0]} ({last_line(c.rstrip(chr(10)))})")
+    try:
+        os.unlink(k)
+    except OSError:
+        pass
+    return out

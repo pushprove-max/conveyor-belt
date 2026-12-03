@@ -30,7 +30,8 @@ unblock() { # <issue>
   # The hold is taken off as it was put on: held alone, and the issue's entry in moved.json (the Board's history) as it
   # was, with the owner's release time the hold took out (released). A release would also mark the issue as released for good (startSeen), so an outside issue no one approved yet
   # would never be held for the owner's yes, and would date a move to Held that never stood.
-  retry "$1" >/dev/null || { [ "$was" = true ] || movedlocked unheld "$1" "$m" "$r"; return 1; }
+  # A refusal does not say the issue is held when the hold is this command's own, taken off again here.
+  OWNHOLD=$([ "$was" = true ] || echo 1) retry "$1" >/dev/null || { [ "$was" = true ] || movedlocked unheld "$1" "$m" "$r"; return 1; }
   splitunnote "$1"
   echo "conveyor: issue #$1 is held and its card is off the belt; its kept work is kept. Release it to build it again: conveyor.sh control release $1"
 }

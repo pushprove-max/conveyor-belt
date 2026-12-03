@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The functions of conveyor/foreman/lib.sh that the Foreman's ported scripts use, by the same names in snake case,
-each doing what its bash twin does (lib.sh says why); parts 2 to 4 of the port add to it. The bash copy of each stays
-in lib.sh while a bash file calls it.
+"""The Foreman's shared functions, ported from conveyor/foreman/lib.sh by the same names in snake case, with
+common_wake.py, common_claim.py (the claim of the role) and common_filing.py (the filing ask and the filing hooks'
+shared state). lib.sh keeps only the functions a bash file still calls (the hooks that stay bash: waiter.sh, its
+pollwait.sh, units-fetch.sh, rulings.sh); each of those does what its twin here does, and lib.sh says why. Each other
+function is here alone (issue 2685: pylib/tests/foreman/test_lib_callers.py fails on a lib.sh function no bash calls).
 
-init() is what sourcing lib.sh sets up: CONVEYOR_MAIN (exported), HOSTF, FD, NAME, MARK and PENDING. A script calls it
-first; a failure there exits 1, as `. lib.sh || exit 1` does. The tests set the globals directly."""
+init() sets what sourcing lib.sh sets up, CONVEYOR_MAIN (exported), HOSTF, FD, MARK and PENDING, and NAME, the
+Foreman's name (the host file's foreman.name, default "Foreman"). A script calls it first; a failure there exits 1, as
+`. lib.sh || exit 1` does. The tests set the globals directly."""
 import fcntl
 import json
 import os
@@ -83,7 +86,8 @@ def git_main():
 def init():
     """What sourcing lib.sh sets: CONVEYOR_MAIN (the launcher's, else this checkout's main, exported), HOSTF, FD (the
     Foreman's folder: CONVEYOR_FOREMAN_DIR, else `foreman` in the state folder of the first project mine names, when its
-    main is a folder here, else of CONVEYOR_MAIN), NAME, MARK and PENDING. Exits 1 when the state folder is not named."""
+    main is a folder here, else of CONVEYOR_MAIN), MARK and PENDING, and NAME. Exits 1 when the state folder is not
+    named."""
     global CONVEYOR_MAIN, HOSTF, FD, NAME, MARK, PENDING
     CONVEYOR_MAIN = _env("CONVEYOR_MAIN") or git_main()
     os.environ["CONVEYOR_MAIN"] = CONVEYOR_MAIN
@@ -212,8 +216,10 @@ def has_heading(text, title):
 
 
 def ledger(repo, main):
-    """The checkout whose .claude/metrics/decisions.jsonl is the record's ledger: main when it is a checkout here, else
-    this one when the record is named for its repository; None when neither is."""
+    """The checkout whose .claude/metrics/decisions.jsonl is the record's ledger: main when it is a checkout here (it
+    has .git: an empty folder at a path of the belt's host is none), else this one when the record is named for its
+    repository (mine matched it by repo_name: the Foreman writes and answers its decisions here); None when neither
+    is: its ledger is not on this machine."""
     if os.path.lexists(os.path.join(main, ".git")):
         return main
     if repo and repo == repo_name() and os.path.isdir(CONVEYOR_MAIN):
@@ -267,8 +273,10 @@ def marked():
 
 
 def cc_pid():
-    """The pid (a string) of the Claude Code process this runs under: the nearest ancestor with a sessions/<pid>.json;
-    None when there is none."""
+    """The pid (a string) of the Claude Code process this runs under: the nearest ancestor with a sessions/<pid>.json
+    (Claude Code's file for a running session); None when there is none. It reads the process table once and walks the
+    ancestors in it. Bug: one ps for each ancestor, each a read of every process, made a claim or start slow on a busy
+    machine (under the test step's strace, foreman-size.test.sh ran past its time limit)."""
     cc = _env("CLAUDE_CONFIG_DIR", _home() + "/.claude")
     try:
         ps = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], env=dict(os.environ, LC_ALL="C"),
@@ -329,23 +337,48 @@ def _hear(r, sink):
             sink(line.decode("utf-8", "surrogateescape").rstrip("\n"))
 
 
-def _limited(argv, limit=None, merge=False, env=None, err=None):
-    """Runs argv with no stdin, as `timeout -k 2 <limit>` does with a limit: in a process group of its own, which is
-    sent TERM at the limit (exit 124) and KILL 2 s after (exit 137); with no limit, in this process's group, as bash
-    runs a command, so a TERM to the group (a waiter's stop of the watcher, sent from an ask of the tests' seam too)
-    reaches both. (exit, stdout); stderr on stdout with merge, else to err: dropped (None), added to the file err
-    names, or each line given to the function err as it comes (`2> >(...)`)."""
-    w, r = (subprocess.STDOUT, None) if merge else (subprocess.DEVNULL, None) if err is None else _errpipe(err)
+INHERIT = object()  # err=INHERIT: the run's stderr is this process's own, as a bash command's is
+
+
+class _NoInput(OSError):
+    """The file a run's stdin comes from could not be opened: bash ends such a command 1, before it runs."""
+
+
+def _start(argv, infile, inherit, w, env, limit):
+    """Starts argv for _limited, its stdin the file infile names (else none), its stderr w, which is closed here once
+    the run has it, as is the stdin file."""
     try:
-        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=w, env=env,
-                             start_new_session=limit is not None)
-    except OSError:
-        if r is not None:
-            os.close(r)
-        return 127, ""
+        try:
+            sin = open(infile, "rb") if infile else subprocess.DEVNULL  # noqa: SIM115 - closed below, once the run has it
+        except OSError as e:
+            print(f"bash: {infile}: {e.strerror}", file=sys.stderr)
+            raise _NoInput(e.errno, e.strerror) from e
+        try:
+            return subprocess.Popen(argv, stdin=sin, stdout=None if inherit else subprocess.PIPE, stderr=w, env=env,
+                                    start_new_session=limit is not None)
+        finally:
+            if not isinstance(sin, int):
+                sin.close()
     finally:
         if isinstance(w, int) and w >= 0:
             os.close(w)
+
+
+def _limited(argv, limit=None, merge=False, env=None, err=None, infile=None, inherit=False):
+    """Runs argv with no stdin (or the file infile names, as `< "$ASK_IN"`), as `timeout -k 2 <limit>` does with a
+    limit: in a process group of its own, which is sent TERM at the limit (exit 124) and KILL 2 s after (exit 137);
+    with no limit, in this process's group, as bash runs a command, so a TERM to the group (a waiter's stop of the
+    watcher, sent from an ask of the tests' seam too) reaches both. (exit, stdout); with inherit, stdout is this
+    process's own and comes back "". stderr on stdout with merge, else to err: dropped (None), this process's own
+    (INHERIT), added to the file err names, or each line given to the function err as it comes (`2> >(...)`)."""
+    w, r = ((subprocess.STDOUT, None) if merge else (subprocess.DEVNULL, None) if err is None
+            else (None, None) if err is INHERIT else _errpipe(err))
+    try:
+        p = _start(argv, infile, inherit, w, env, limit)
+    except OSError as e:
+        if r is not None:
+            os.close(r)
+        return (1 if isinstance(e, _NoInput) else 127), ""
     hear = None
     if r is not None:
         hear = threading.Thread(target=_hear, args=(r, err), daemon=True)
@@ -367,15 +400,15 @@ def _limited(argv, limit=None, merge=False, env=None, err=None):
         LIVE.remove(p)
     if hear is not None:
         hear.join(2)  # a process left under the run can hold the pipe open: its lines after that are not waited for
-    return rc, out.decode("utf-8", "surrogateescape")
+    return rc, (out or b"").decode("utf-8", "surrogateescape")
 
 
-def askrun(cmd, limit=45, merge=False, err=None):
+def askrun(cmd, limit=45, merge=False, err=None, infile=None, inherit=False):
     """Runs the shell command where the record is (over ssh when the host file names a target), stopped at the limit.
-    (exit, stdout), stderr as _limited takes it."""
+    (exit, stdout); stdin, stdout and stderr as _limited takes them."""
     t = host_ssh()
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, cmd] if t else ["bash", "-c", cmd]
-    return _limited(argv, limit, merge, err=err)
+    return _limited(argv, limit, merge, err=err, infile=infile, inherit=inherit)
 
 
 def ask_limit():
@@ -386,24 +419,37 @@ def ask_limit():
         return 45.0
 
 
-def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None):
-    """`conveyor.sh <args>` of the record repo, whose main checkout is main, where the record is (askrun), or by
-    CONVEYOR_FOREMAN_ASK, the tests' seam, with no limit. (exit, stdout); stderr as _limited takes it. envs: variables
-    set for this ask alone, as `ASK_LIMIT=10 ask ...` sets them in bash (the seam sees them). The filing asks (card,
-    testissue, parts --new), which check the issue's form first, are lib.sh ask's alone: no ported script files."""
-    if args[0] in ("card", "testissue") or args[:1] == ("parts",) and len(args) > 2 and args[2] == "--new":
-        raise ValueError(f"ask {args[0]} files an issue: lib.sh ask runs it")
-    e = dict(os.environ, **(envs or {}))
+def files_issue(args):
+    """Whether the ask's arguments file an issue (card, testissue, parts <parent> --new), which the issue's form is
+    checked for first (common_filing.ask)."""
+    return args[0] in ("card", "testissue") or args[:1] == ("parts",) and len(args) > 2 and args[2] == "--new"
+
+
+def ask_line(main, args, e):
+    """The shell command an ask of args runs where the record is, in the environment e: the record's engine, with the
+    Foreman's mark for testissue and suite-plan, CONVEYOR_REVIEWRETRY when e sets it, and the Foreman's name as the
+    retry's for retry (lib.sh ask says why)."""
     fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan") else ""
     if e.get("CONVEYOR_REVIEWRETRY"):
         fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(e['CONVEYOR_REVIEWRETRY'])} "
     if args[0] == "retry":
         fm += "CONVEYOR_RETRYBY=foreman "
+    return f'{engine_at(main)} && {fm}CONVEYOR_MAIN={shlex.quote(main)} bash "$e"' + "".join(" " + shlex.quote(a) for a in args)
+
+
+def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None, infile=None, inherit=False, files=False):
+    """`conveyor.sh <args>` of the record repo, whose main checkout is main, where the record is (askrun), or by
+    CONVEYOR_FOREMAN_ASK, the tests' seam, with no limit. (exit, stdout); stdin, stdout and stderr as _limited takes
+    them. envs: variables set for this ask alone, as `ASK_LIMIT=10 ask ...` sets them in bash (the seam sees them).
+    An ask that files an issue (files_issue) is common_filing.ask's alone, which checks the issue's form first and
+    passes files=True: any other caller is refused."""
+    if files_issue(args) and not files:
+        raise ValueError(f"ask {args[0]} files an issue: common_filing.ask runs it")
+    e = dict(os.environ, **(envs or {}))
     if e.get("CONVEYOR_FOREMAN_ASK"):
         env = dict(e, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
-        return _limited(["bash", "-c", e["CONVEYOR_FOREMAN_ASK"]], None, merge, env, err)
-    cmd = f'{engine_at(main)} && {fm}CONVEYOR_MAIN={shlex.quote(main)} bash "$e"' + "".join(" " + shlex.quote(a) for a in args)
-    return askrun(cmd, limit, merge, err)
+        return _limited(["bash", "-c", e["CONVEYOR_FOREMAN_ASK"]], None, merge, env, err, infile, inherit)
+    return askrun(ask_line(main, args, e), limit, merge, err, infile, inherit)
 
 
 def _turn():
@@ -593,7 +639,9 @@ def host_slug(main):
 
 def plugin_home():
     """Whether one of the Foreman's projects (mine) is the plugin's own repository: its checkout's remote (ledger) is
-    the one this plugin's plugin.json names, owner and name alike."""
+    the one this plugin's plugin.json names, owner and name alike (case aside). A record whose main is on another host
+    (its belt runs there) is read from the checkout this runs for. There the Foreman files a plugin problem itself
+    (stop.py, context.py)."""
     try:
         with open(os.path.join(CODE, "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
             u = _field(json.loads(f.read()), "repository")
@@ -610,7 +658,7 @@ def plugin_home():
     return False
 
 
-# The open lines of state.md (owed.sh OPENAWK, archive.py's split): an item starts at a line beginning '- DONE', or
+# The open lines of state.md (archive.py's split): an item starts at a line beginning '- DONE', or
 # beginning '- ' and ending ' - DONE', and runs over the indented lines after it; those items are left out.
 DONE_ITEM = re.compile(rb"- DONE|- .* - DONE[ \t]*\Z")
 
@@ -639,8 +687,8 @@ def open_lines(path):
 
 
 def owed_is(line):
-    """owed.sh owed_is: whether the line names an owed check (the word OWED in capitals, and "check", "beside",
-    "compare" or "list differences", each a whole word)."""
+    """Whether the line names an owed check (common_wake.owed_lines): the word OWED in capitals, and "check",
+    "beside", "compare" or "list differences", each a whole word ("checklist" names no check)."""
     return bool(re.search(r"(?:^|[\W_])OWED(?:[\W_]|$)", line)
                 and re.search(r"(?:^|[\W_])(?:check|beside|compare|list differences)(?:[\W_]|$)", line.lower()))
 

@@ -113,8 +113,8 @@ same 'the lanes from the host file' "$(printf 'paths\t%s/research\t%s\tbakery\nf
 
 # The Foreman line (issue 47): read from the Foreman's folder in the project's state folder (conveyor.sh state-dir),
 # here the checkout's own conveyor/state/foreman. A stand-in waiter, started by a path that ends as the real one's
-# (versions/<commit>/conveyor/foreman/waiter.sh), holds waiter.lock, writes waiter.pid and runs its watchers as its
-# children; with "skip <name>" it leaves that watcher out. Bugs: the Foreman's waiter or a watcher was gone, or the
+# (versions/<commit>/conveyor/foreman/waiter.sh), holds waiter.lock, writes waiter.pid, runs its watchers as its
+# children and then writes watchers.pid; with "<name>" that watcher is gone, with "hold" it starts none. Bugs: the Foreman's waiter or a watcher was gone, or the
 # waiter ran on an old install, and nothing said so.
 A=$(printf 'a%.0s' {1..40})
 machine foreman
@@ -122,14 +122,23 @@ FD=$M/bakery/conveyor/state/foreman
 mkdir -p "$FD" "$M/bakery/.conveyor" "$M/v/$A/conveyor/foreman"
 echo "{\"plugin\": {\"commit\": \"$A\"}}" > "$M/bakery/.conveyor/project.json"
 hostfile --arg c "$M/clone" --arg b "$M/bakery" '{host: "lab", ssh: "lab", main: $c, records: [{repo: "bakery", main: $b}]}'
+# The stand-in and each stand-in watcher write a line to the FIFO $T/ready once ready (a watcher from its own command
+# line, after the exec of its bash): waiter reads one line from each, so no case polls for them.
+mkfifo "$T/ready"; exec 8<>"$T/ready"
 printf '%s\n' '#!/usr/bin/env bash' 'exec 7>>"$1/waiter.lock"; flock -n 7 || exit 1' \
+  ': > "$1/watchers.down"; printf "%s %s %s %s\n" "$$" "$2" "$PPID" s1 > "$1/waiter.pid"' \
+  "[ \"\${3:-}\" != hold ] || { sleep 60 & echo waiter >> $T/ready; wait; exit; }" \
   'for w in conveyor limit alerts idle; do [ "$w" = "${3:-}" ] && continue; bash "${0%/*}/watch-$w.sh" & done' \
-  'printf "%s %s %s %s\n" "$$" "$2" "$PPID" s1 > "$1/waiter.pid"' 'wait' > "$M/v/$A/conveyor/foreman/waiter.sh"
-for w in conveyor limit alerts idle; do echo 'sleep 60' > "$M/v/$A/conveyor/foreman/watch-$w.sh"; done
+  'printf "%s 1\n" 1 2 3 4 > "$1/watchers.pid"' "echo waiter >> $T/ready" 'wait' > "$M/v/$A/conveyor/foreman/waiter.sh"
+for w in conveyor limit alerts idle; do printf '%s\n' "echo $w >> $T/ready" 'sleep 60' > "$M/v/$A/conveyor/foreman/watch-$w.sh"; done
 echo 's1 2026-11-15T00:00:00Z' > "$FD/session"
-waiter() { # [<watcher left out>]: starts the stand-in in a process group of its own, once its watchers run
-  rm -f "$FD/waiter.pid"; set -m; bash "$M/v/$A/conveyor/foreman/waiter.sh" "$FD" "$A" "$@" & WP=$!; set +m
-  for _ in $(seq 100); do [ -s "$FD/waiter.pid" ] && [ "$(pgrep -P "$WP" | wc -l)" -ge $((4 - $#)) ] && return; sleep 0.05; done
+# [<watcher gone> | hold]: starts the stand-in in a process group of its own, once its watchers run and it wrote
+# watchers.pid (a line for each of the four, as the real waiter does after it started them all, one of them since
+# gone), after waiter.pid and an empty watchers.down; hold: it wrote waiter.pid and starts no watcher.
+waiter() {
+  rm -f "$FD/waiter.pid" "$FD/watchers.pid" "$FD/watchers.down"; set -m; bash "$M/v/$A/conveyor/foreman/waiter.sh" "$FD" "$A" "$@" & WP=$!; set +m
+  local n=$((5 - $#)); [ "${1:-}" != hold ] || n=1
+  for _ in $(seq "$n"); do read -r -t 10 -u 8 || echo "the stand-in waiter or a watcher was not ready (the FIFO $T/ready)"; done
 }
 trap 'kill -- -"${WP:-0}" 2>/dev/null; clean' EXIT
 foreman() { fetch "$M/bakery" feed | grep "^foreman$TAB" || echo 'no foreman line'; }
@@ -148,29 +157,56 @@ echo "2026-11-15T00:00:00Z $WP ended: the session's process 77 has ended" > "$FD
 same 'D3: a waiter.pid whose waiter has exited is no live waiter' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t0\t%s\t\tdown: the session'"'"'s process 77 has ended' "$WP" "$A" "$A")" "$(foreman)"
 waiter idle
-same 'a watcher that is not running is down' \
+# Issue 2703: watchers.pid is newer than waiter.pid here and names all four, so the watcher gone is down, not starting. Bug it
+# catches: a fetch that said starting for a watcher missing after the waiter started its watchers.
+same 'D1: a watcher that is not running after the waiter wrote watchers.pid is down' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 # A waiter of an older engine (the project pinned to it) writes no session's process: "<pid> <commit> <session>".
-# Bug: the session was read from a fourth field only, so /units lost it for that live waiter.
-echo "$WP $A s1" > "$FD/waiter.pid"
+# Bug: the session was read from a fourth field only, so /units lost it for that live waiter. watchers.pid is written
+# again after, as that waiter also writes it after waiter.pid.
+echo "$WP $A s1" > "$FD/waiter.pid"; touch "$FD/watchers.pid"
 same 'the waiter.pid of an older engine still names its session' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
+# Issue 2703: a new waiter writes waiter.pid before it starts its watchers (waiter.sh), and /units reads the Foreman
+# line at once when waiter.pid changes. Bug it catches: that read, in the gap, said "watcher down: conveyor" while
+# the watchers were about to start. watchers.pid missing, then older than waiter.pid (a stale one): starting.
+waiter hold
+same 'D1: a live waiter with no watchers.pid that runs no watcher yet prints each watcher starting' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:starting limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+# The stale one names all four, as a past waiter's did: only its age leaves them starting. Bug it catches (review
+# F1): a fetch that counted an older watchers.pid's rows said all four were down while they were about to start.
+printf '%s 1\n' 1 2 3 4 > "$FD/watchers.pid"; touch -t 200001010000 "$FD/watchers.pid"
+same 'D1: a live waiter whose watchers.pid is older than its waiter.pid prints each watcher not running starting' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:starting limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+# The waiter writes watchers.pid again after each watcher it starts: two of four started, newer than waiter.pid. Bug
+# it catches (review E1): a read after the first start and before the last said the watchers still to start were down.
+printf '%s 1\n' 1 2 > "$FD/watchers.pid"
+same 'D1: a watchers.pid that names fewer watchers than the waiter starts leaves each one not running starting' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:starting limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+# A held waiter that leaves conveyor out (CONVEYOR_FOREMAN_DOWN, named in watchers.down before waiter.pid). Bug it
+# catches (review E2): that watcher, down until the next stop, was said to be starting before watchers.pid was written.
+rm -f "$FD/watchers.pid"; echo watch-conveyor.sh > "$FD/watchers.down"
+same 'D1: a watcher the waiter leaves out is down while the others start' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:down limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+# Its three others started: watchers.pid names three, all the waiter starts, so one not running now is down.
+printf '%s 1\n' 1 2 3 > "$FD/watchers.pid"
+same 'a watchers.pid that names every watcher but the one left out marks the start done' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:down limit:down alerts:down idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+kill -- -"$WP"; wait "$WP" 2>/dev/null
 # Issue 2694: the limit, alerts and idle watchers exec into their Python module, as the real ones do, so their command
 # lines name only pylib.foreman.watch_<name>. Bug it catches: /units said those three were down while they ran.
-# Each stand-in writes a line to a FIFO from inside Python, so after its exec: the cases read one line a Python watcher
-# before they fetch, as a child count also counts a watcher still in its watch-<name>.sh (the old matcher's up).
-mkfifo "$T/ready"; exec 8<>"$T/ready"
+# Each stand-in writes its line to the FIFO from inside Python, so after its exec: a child count also counts a watcher
+# still in its watch-<name>.sh (the old matcher's up).
 for w in limit alerts idle; do
   printf '%s\n' "exec python3 -S -c 'import sys, time; open(sys.argv[2], \"w\").write(\"up\\n\"); time.sleep(60)' pylib.foreman.watch_$w \"$T/ready\"" \
     > "$M/v/$A/conveyor/foreman/watch-$w.sh"
 done
-pyup() { for _ in $(seq "$1"); do read -r -t 10 -u 8 || echo "no Python watcher started (the FIFO $T/ready)"; done; } # <how many>
-waiter; pyup 3
+waiter
 same 'watchers that run as their Python module are up' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
-waiter alerts; pyup 2
+waiter alerts
 same 'a watcher that runs as its Python module and is gone is down' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:down idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
@@ -190,7 +226,7 @@ same 'a set-up Foreman whose role no session holds still prints its line' \
 printf '# Plugin problems\n\n- 2026-11-16T10:00:00Z · card #7 · a · evidence: -\n- 2026-11-16T11:00:00Z · card - · b · evidence: -\n' > "$FD/plugin-bugs.md"
 same 'the plugin problems noted: how many, and the file' "$(printf 'pluginbugs\t2\t%s' "$FD/plugin-bugs.md")" "$(fetch "$M/bakery" feed | grep '^pluginbugs')"
 # Bug (#2693 review F1): a note that already names its issue ("filed as #<n>", with or without a space after the comma)
-# is not listed for the Foreman to file (foreman.sh context_notes), but /units counted it until it was filed again.
+# is not listed for the Foreman to file (context.py context_notes), but /units counted it until it was filed again.
 printf '# Plugin problems\n\n- 2026-11-20T09:20:00Z · card - · running cards keep the old engine code,filed as #449 · evidence: -\n- 2026-11-12T09:05:00Z · card - · No built-in price for claude-new-8: it is not priced · evidence: -\n- 2026-11-12T09:10:00Z · card - · No built-in price for claude-new-7: it is not priced, filed as #21 · evidence: -\n' > "$FD/plugin-bugs.md"
 same 'only the plugin problems with no issue are counted' "$(printf 'pluginbugs\t1\t%s' "$FD/plugin-bugs.md")" "$(fetch "$M/bakery" feed | grep '^pluginbugs')"
 # Issue 176: while the test map is made, the progress the engine writes beside it (conveyor/lib/testmap.sh) is read;

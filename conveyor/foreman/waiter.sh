@@ -19,7 +19,7 @@
 # then takes the lock), as that waiter would hold the lock and relay its wakes to no one. A session that goes on in
 # the same process (Claude Code's /restart) no longer reads its old hook: that hook's waiter ends at the first wake its
 # stderr does not take (deliver), its wake left pending; the next stop of the session replaces it, as a stop takes
-# over from any waiter that runs, and a claim of the session replaces it at once (lib.sh claim).
+# over from any waiter that runs, and a claim of the session replaces it at once (pylib/foreman/common_claim.py claim).
 # --start is the SessionStart hook (asyncRewake, issue 1172), which hooks.json runs as CONVEYOR_WAITER_START=1 with no
 # argument, so an older engine the shim selects runs it as a stop and never sends a usage error as a wake: a session
 # that Claude Code starts or resumes with no one typing runs no turn, so no other hook would start its waiter. It is the waiter that can wake the session, as the
@@ -32,7 +32,9 @@
 # wake (a held waiter tells a wake by that exit alone; a stop's waiter by that exit and a wake the freshness check took
 # out as stale, which is not counted); one that exits with nothing put died: it is started again
 # after 5 s, up to 3 times an hour each; past that one WATCHER DOWN wake names it, and it is
-# not started again until the next stop (a held waiter leaves it out too: CONVEYOR_FOREMAN_DOWN).
+# not started again until the next stop (a held waiter leaves it out too: CONVEYOR_FOREMAN_DOWN). watchers.down, in
+# the Foreman's folder, names each watcher the waiter that waiter.pid names leaves out, one a line (blank: none); it is
+# written before waiter.pid, so /units (hooks/units-fetch.sh) never reads a watcher left out as one still to start.
 # The hook is ended at its 86400 s timeout, and nothing would start it again in a day with no wake: after 23 hours
 # with nothing it wakes the session with one renew line.
 # The text relayed is never cut: every wake names every item (watch-conveyor.sh). It is kept as last-wake.txt, so the
@@ -72,12 +74,15 @@ AFTER=''
 [ -n "$MODE" ] || AFTER=$(jq -r '.stop_hook_active | booleans' <<<"$IN" 2>/dev/null)
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 0
-# reidle.sh: IDLETEXT, for pending_run, which --check never runs (it delivers nothing).
-[ "$MODE" = --check ] || . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || exit 0
+# IDLETEXT: idle.py's idle line text (idle-fresh.sh --text), for pending_run, which --check never runs. Read here at the
+# start, not at a relay: the install can be removed while the waiter runs, and its WATCHER DOWN wake must still go.
+# exec 7>&- first in the $(...) subshell: a --held waiter holds waiter.lock on fd 7, and neither the subshell nor the
+# read may hold it on past a TERM to the waiter (the next hook would find the lock held and start no waiter).
+[ "$MODE" = --check ] || { IDLETEXT=$(exec 7>&- 2>/dev/null; exec bash "$FHERE/idle-fresh.sh" --text) && [ -n "$IDLETEXT" ]; } || exit 0
 # The session's own SessionStart hook (foreman.sh start), which runs beside this one, may mark it the Foreman or claim
 # it again (the launcher's session, a resume or fork that adopts the mark, a /clear in the Foreman's process, a new
-# session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it (lib.sh
-# claim). So --start waits until that hook has ended, however the mark reads: the hook writes the session to
+# session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it
+# (common_claim.py claim). So --start waits until that hook has ended, however the mark reads: the hook writes the session to
 # $FD/started (lib.sh await_start), at most 10 s; then the mark is read once.
 [ "$MODE" != --start ] || [ -z "$SID" ] || await_start "$SID"
 foreman "$SID" || exit 0
@@ -124,12 +129,12 @@ fi
 held() { [[ $1 =~ ^[0-9]+$ ]] && ps -o args= -p "$1" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh --held'; }
 # waiter.pid (in the Foreman's folder, lib.sh FD), "<pid> <commit it runs from, - from a checkout> <session's process>
 # <session>", names
-# the live waiter: a claim by another session of the same Foreman stops it (lib.sh claim), and an update keeps that
+# the live waiter: a claim by another session of the same Foreman stops it (common_claim.py claim), and an update keeps that
 # commit's install. The session is last, as it may be empty. The mark is read again once waiter.pid is written: a claim or off
 # between the first check and then read the old waiter.pid, so it is this waiter that stands down.
 mkdir -p "$FD" || exit 0
 # --start takes waiter.lock under claim.lock (fd 9, freed by lockfree once waiter.pid names it), as a claim stops and starts the
-# session's waiter under it (lib.sh claim_): a claim beside this hook (foreman.sh start) ends before this reads
+# session's waiter under it (common_claim.py claim_): a claim beside this hook (foreman.sh start) ends before this reads
 # waiter.pid, or reads the waiter.pid this writes, never one this waiter is stopping. Each way out until then frees it
 # by lib.sh lockfree, which writes the free's turn first, so a claim's wait that ends as the lock changes hands goes on.
 [ "$MODE" != --start ] || { exec 9>>"$FD/claim.lock" && lockturn && trap lockfree EXIT; } || exit 0
@@ -153,8 +158,15 @@ else
       elif [ "$AFTER" = true ]; then log "the stop that follows a refused stop takes over from the waiter $old"
       else log "the stop takes over from the waiter $old of an earlier stop, whose hook the session may no longer read"; fi
     fi
+    # A waiter can take over 10 s to end on TERM (it stops its watchers, 5 s a group, or relays a wake): it gets KILL, as
+    # a stop that passes leaves no waiter. The watchers of a killed waiter stay in watchers.pid, which the orphans step
+    # below stops. The lock is still held 5 s after the KILL only by another process that inherited fd 7.
     kill -TERM "$old" 2>/dev/null
-    flock -w 10 7 || { log "the waiter $old did not stop in 10 s; this stop passes"; exit 0; }
+    if ! flock -w 10 7; then
+      [[ ${old:-} =~ ^[0-9]+$ ]] && kill -KILL "$old" 2>/dev/null
+      log "the waiter $old did not stop in 10 s: killed"
+      flock -w 5 7 || { log "waiter.lock is still held 5 s after the KILL of the waiter $old; this stop passes"; exit 0; }
+    fi
   fi
 fi
 # stop_groups <process group>...: each group is gone before it returns (TERM, then KILL after 5 s). The process that
@@ -188,6 +200,7 @@ rm -f "$FD/watchers.pid"
 handoff() {
   local p g
   (trap - TERM HUP INT; export CONVEYOR_FOREMAN_DOWN=${1:-}; p_execsid bash "$SELF" --held <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) & p=$!
+  printf '%s\n' "${1:-}" > "$FD/watchers.down"
   printf '%s %s %s %s\n' "$p" "${FROM:--}" "$CONVEYOR_FOREMAN_SESSION_PID" "$SID" > "$FD/waiter.pid"
   # Its group is its own once its setsid ran; until then it is this waiter's, so this waits for that, 2 s at most.
   for _ in $(seq 20); do g=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' '); [ "$g" = "$p" ] && break; sleep 0.1; done
@@ -204,6 +217,7 @@ fi
 # Listed for the prune of every project of this machine, whose own lists may not name this Foreman's folder.
 FOREMEN=${VERSIONS%/*}/foremen
 { grep -qxF "$FD" "$FOREMEN" || echo "$FD" >> "$FOREMEN"; } 2>/dev/null
+printf '%s\n' "${CONVEYOR_FOREMAN_DOWN:-}" > "$FD/watchers.down"
 printf '%s %s %s %s\n' "$$" "${FROM:--}" "$CONVEYOR_FOREMAN_SESSION_PID" "$SID" > "$FD/waiter.pid"
 # lockfree closes fd 9 (lib.sh); another mode closes any fd 9 it was started with.
 if [ "$MODE" = --start ]; then trap - EXIT; lockfree; else exec 9>&-; fi
@@ -272,7 +286,8 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
   lost=false
   if [ "$AFTER" = true ]; then
     { read -r sent < "$FD/sent-stop"; } 2>/dev/null || sent=''
-    [ -z "$sent" ] || ! grep -qxF -- "$sent" "$REFUSED" 2>/dev/null || lost=true
+    # refused-stops: the stops a hook refused (stop.sh: pylib/foreman/common.py refused_put), one stop_key a line.
+    [ -z "$sent" ] || ! grep -qxF -- "$sent" "$FD/refused-stops" 2>/dev/null || lost=true
   fi
   for f in "$PENDING"/*.wake.sent-*; do
     [ -f "$f" ] || continue
@@ -348,7 +363,7 @@ while :; do
     for t in ${TRIES[$w]:-}; do [ $((now - t)) -ge 3600 ] || kept+=("$t"); done
     if [ ${#kept[@]} -ge 3 ]; then
       echo "WATCHER DOWN: $w exited with nothing to report 4 times in an hour; it is not started again until the next stop" | pending_put
-      if [ "$MODE" = --held ]; then unset 'PID[$w]'; log "$w is down until the next stop"; continue; fi
+      if [ "$MODE" = --held ]; then unset 'PID[$w]'; echo "$w" >> "$FD/watchers.down"; log "$w is down until the next stop"; continue; fi
       deliver; why="$why (WATCHER DOWN: $w)"; stop_all; handoff "$w"; exit 2
     fi
     TRIES[$w]="${kept[*]} $now"

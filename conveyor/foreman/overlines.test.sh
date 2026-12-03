@@ -112,7 +112,7 @@ t_origin_away() {
     || fail "state.md line [$l], record main $T/away/alpha, the clone $M with origin/main at ${a:0:12}, did not refuse the stop: $r"
 }
 
-# An owed-check line (OWED and "check", "beside", "compare" or "list differences", owed.sh) is never named when its
+# An owed-check line (OWED and "check", "beside", "compare" or "list differences", common.py owed_is) is never named when its
 # issue closes, and stays in state.md until the Foreman marks it done ('- DONE' here). Bug (#2042): such a line was named as
 # over once its issue landed, so the check it owed was marked done and archived, never made. A line with OWED and none
 # of those words is still named, so the stop did judge #3. Each term is on a line of its own, so each is shown to

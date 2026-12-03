@@ -3408,6 +3408,14 @@ the owner what needs them. Set it up once with `/conveyor-belt:setup --foreman`,
 watchers start at the end of that turn. It stays the Foreman however it is continued or resumed (`claude --continue`,
 `claude --resume`, an IDE, a session manager) and after `/clear` in it; nothing needs to be set.
 
+The Foreman's commands and hooks run `conveyor/foreman/foreman.sh`, which is Python: the script runs
+`conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit status. The other Foreman scripts in
+`conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and `tell.sh`) are Python too, in
+`conveyor/pylib/foreman/`, each at its own path. These files stay bash: the waiter (`waiter.sh`), which
+runs after each tool call, at each prompt, at each session start and at each stop, the filing hook (`filing-hook.sh`),
+which runs before and after each Bash command, the session marks (`marks.sh`), the watcher's wait between two polls
+(`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
+
 The role also starts by itself. The plugin's SessionStart hook, in a new session (not a resumed or continued one)
 opened in a project's main checkout, on the owner's machine or the host:
 

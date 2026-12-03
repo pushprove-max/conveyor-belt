@@ -215,12 +215,18 @@ brief. When OpenCode or `agy` cannot find the session, the build runs one more t
 `resumeLost: true`. A build step resumes once at most for these causes. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
-A build session can also end with exit 0, an empty reply and no change in the worktree. It then continues once in the
-same session in the same way, and the card's line shows `resumedEmpty: true`. A session that ends with a reply, such as
+A build session can also end with exit 0, an empty reply and no change in the worktree, after it wrote some output
+tokens. It then continues once in the same session in the same way, and the card's line shows `resumedEmpty: true`. A session that ends with a reply, such as
 an `ALREADY-DONE` line, or that left a change, does not continue. When the continued session also ends with no reply
 and no change, the card blocks with this reason: `The build session ended with exit 0 and no reply after <n> turns,
 twice (resumed once).` `<n>` is the turn count of the last session. The card's kept folder holds the output of the two
 sessions.
+
+A build session that ends with exit 0, 0 output tokens, an empty reply and no change ran no model turn. A change that
+was already in the worktree before the session, such as a kept patch, counts as no change here. Conveyor tries
+it again as it does a session that the model API refuses, with the same number of tries and the same waits. When each
+try ends the same way, the card blocks with the class `api error` and a reason such as `build: the model call returned
+no output (claude, exit 0, 0 output tokens, no reply) at each of 5 tries`.
 
 The card's guard hooks check each Bash, Edit, Write and AskUserQuestion call of a build or fix session. Each guard
 hook that `onFailure: block` marks (all the guards of Conveyor, and each guard of `.conveyor/hooks.json` with that

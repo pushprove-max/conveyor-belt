@@ -24,6 +24,7 @@ PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/foreman/filing-donewhen.sh
 # unit: conveyor/foreman/check-issue.sh
 # unit: conveyor/foreman/watch-conveyor.sh
+# unit: conveyor/foreman/foreman.sh
 import json
 import os
 import shutil
@@ -33,7 +34,16 @@ import unittest
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 WRAPPERS = ("watch-alerts", "flaky-fresh", "watch-idle", "watch-limit", "note", "tell", "idle-fresh", "stop",
-            "filing-cause", "filing-target", "filing-exceptions", "filing-donewhen", "check-issue", "watch-conveyor")
+            "filing-cause", "filing-target", "filing-exceptions", "filing-donewhen", "check-issue", "watch-conveyor",
+            "foreman")
+# The module of a wrapper whose name is not its script's: foreman.sh, the entry, runs pylib/foreman/main.py.
+MODULE = {"foreman": "main"}
+
+
+def mod(w):
+    """The file name of the module wrapper w runs."""
+    return MODULE.get(w, w.replace("-", "_")) + ".py"
+
 # The stand-in module: what it was given and its pid as JSON on stdout, a line on stderr, and the exit code it was told.
 STAND_IN = """import json, sys, os
 print(json.dumps({"module": os.path.basename(__file__), "argv": sys.argv[1:], "stdin": sys.stdin.read(), "pid": os.getpid()}))
@@ -58,10 +68,14 @@ class Wrappers(unittest.TestCase):
         args = ["it's a \"quoted\"  arg", "", "*", "--once", "two\nlines"]
         for w in WRAPPERS:
             shutil.copy(f"{CODE}/foreman/{w}.sh", f"{tree}/foreman/{w}.sh")
-            with open(f"{tree}/pylib/foreman/{w.replace('-', '_')}.py", "w", encoding="utf-8") as f:
+            # Bug caught: a script left in bash, or grown past a wrapper's size (issue: at most 5 lines).
+            with open(f"{CODE}/foreman/{w}.sh", encoding="utf-8") as f:
+                n = len(f.read().splitlines())
+            self.assertLessEqual(n, 5, f"conveyor/foreman/{w}.sh has {n} lines, not a wrapper of at most 5")
+            with open(f"{tree}/pylib/foreman/{mod(w)}", "w", encoding="utf-8") as f:
                 f.write(STAND_IN)
             # A pylib/ in the caller's folder (a project checkout, the watch's cwd): it must never run.
-            with open(f"{t}/pylib/foreman/{w.replace('-', '_')}.py", "w", encoding="utf-8") as f:
+            with open(f"{t}/pylib/foreman/{mod(w)}", "w", encoding="utf-8") as f:
                 f.write('print("the caller\'s pylib ran")\n')
         for i, w in enumerate(WRAPPERS):
             with self.subTest(wrapper=w):
@@ -71,10 +85,10 @@ class Wrappers(unittest.TestCase):
                 out, err = p.communicate("in put\n\nlast", timeout=60)
                 given = f"bash {w}.sh {args!r} with stdin 'in put\\n\\nlast', run from a folder that holds a pylib/"
                 self.assertEqual(p.returncode, code, f"{given}: the module's exit {code} came back as {p.returncode}: {out} {err}")
-                self.assertEqual(json.loads(out), {"module": w.replace("-", "_") + ".py", "argv": args, "stdin": "in put\n\nlast", "pid": p.pid},
+                self.assertEqual(json.loads(out), {"module": mod(w), "argv": args, "stdin": "in put\n\nlast", "pid": p.pid},
                                  f"{given}: the module was given another script's name, other arguments or stdin, or ran in a"
                                  " process of its own (no exec: the pid is not the wrapper's)")
-                self.assertEqual(err, f"err of {w.replace('-', '_')}.py\n", f"{given}: stderr not passed through")
+                self.assertEqual(err, f"err of {mod(w)}\n", f"{given}: stderr not passed through")
         # Bug caught: a lib/records.sh with no PYMOD (an empty file) ran `python3 -c ""`, which exits 0 having run nothing.
         with open(f"{tree}/lib/records.sh", "w", encoding="utf-8"):
             pass

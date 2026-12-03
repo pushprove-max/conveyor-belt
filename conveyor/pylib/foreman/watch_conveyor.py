@@ -32,7 +32,7 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
     pushed wakes once, naming the commit it landed as, but while another awaited issue of the record is on the belt and not
     blocked, its wake is held, and the landings of the batch wake in one (holdlandings(); a restart of the waiter, or
     any other wake made from a snapshot, sends them). The Foreman only appends to it: what was dropped is counted in await-done-<repo>.txt
-    ("<issue> <its lines in await-<repo>.txt then>"), so a line appended later awaits it again; a line "-<issue>" it appends ends the wait for that issue with no wake, until a later line of the issue; and each issue an owed-check line of state.md names (owed.sh) landed: "a check is owed for #<n>: <the line>", once a line
+    ("<issue> <its lines in await-<repo>.txt then>"), so a line appended later awaits it again; a line "-<issue>" it appends ends the wait for that issue with no wake, until a later line of the issue; and each issue an owed-check line of state.md names (common_wake.owed_lines) landed: "a check is owed for #<n>: <the line>", once a line
   a whole-suite run (a release's or the full test's, snapshot suites) that ended: its result, commit, reasons and
     failed cases (a full test run whose process is gone, with no result: an error, with that reason)
   the fix cards of a red release run (its record's fixes): each has landed, once, with release-prep started again
@@ -634,8 +634,8 @@ def waitpoll():
 
 
 def setup():
-    """What the bash watcher read at its start: lib.sh (common.init), the Needs you kinds, the records and owed.sh's
-    def; exits 1 when one does not read."""
+    """What the bash watcher read at its start: lib.sh (common.init), the Needs you kinds, the records and the
+    standing words (heldin); exits 1 when one does not read."""
     common.init()
     R.SEEN, R.HELDF = common.FD + "/conveyor-reported.txt", common.FD + "/conveyor-held.txt"
     # The kinds of the Board's Needs you, the list the Board reads too: one that does not read stops the watcher here,
@@ -652,11 +652,10 @@ def setup():
         print(f"watch-conveyor: {R.KINDS} does not read as the list of Needs you kinds", file=sys.stderr)
         sys.exit(1)
     recs = common.mine()
-    owed = common._out(["bash", "-c", '. "$1" && owed_jq', "_", common.FHERE + "/owed.sh"])
-    if recs is None or not owed or not common_wake.heldin():
+    if recs is None or not common_wake.heldin():
         sys.exit(1)
     R.RECS, R.RECS_TEXT = recs, "\n".join(f"{r}\t{m}" for r, m in recs)
-    R.PROBLEMS = watch_jq.problems(owed)
+    R.PROBLEMS = watch_jq.problems()
 
 
 def main(argv):

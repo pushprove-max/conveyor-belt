@@ -1,14 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""pylib/foreman/idle.py, the idle rule of conveyor/lib/reidle.sh for the Python side (issue 2682): idle.py and
-reidle.sh give the same verdict and the same IDLETEXT on an idle snapshot, a busy one, one with each problem of
-the watcher's PROBLEMS (watch_jq.py), and one with each thing the rule reads as not idle. Bug it catches: the two drifting apart,
-so the watcher (reidle.sh) wakes on a project that idle-fresh.sh (idle.py) then takes out, or the reverse; and a port
-that reads jq's rule by Python's truth (1 == True, [] as false) or stops on no value where jq does not. Run by
-conveyor/unit/unit.sh when idle.py, reidle.sh or the watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m
-unittest."""
-# unit: conveyor/lib/reidle.sh
+"""pylib/foreman/idle.py, the idle rule of the Foreman (issue 2682; its one copy since lib/reidle.sh was removed,
+issue 2685): its verdict on an idle snapshot, a busy one, one with each problem of the watcher's PROBLEMS
+(watch_jq.py), and one with each thing the rule reads as not idle, each verdict the one jq gave by the rule's `def
+idle` (`jq -e`). Bug it catches: a port that reads jq's rule by Python's truth (1 == True, [] as false), stops on no
+value where jq does not, or reads a value other than the last. Run by conveyor/unit/unit.sh when idle.py or the
+watcher's PROBLEMS changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/pylib/foreman/watch_jq.py
-# unit: conveyor/foreman/owed.sh
 import calendar
 import json
 import os
@@ -46,6 +43,9 @@ SNAPS = (
     ("an idle value, then a busy one", IDLE + '\n{"belt": [1]}'),
     ("an idle value, then one jq stops on", IDLE + '\n{"belt": [], "queue": 3}'),
 )
+# The snapshots of SNAPS jq's rule reads as idle; it reads each other one as not idle.
+IDLE_NAMES = {"idle", "idle, from an engine with no recordsNewer or controlNewer", "idle, recordsNewer 1 (only true is a change)",
+              "a busy value, then an idle one (the last tells)"}
 T = "2026-12-03T08:00:00Z"
 NOW = calendar.timegm((2026, 12, 3, 10, 0, 0))  # two hours after T: past each wait, restart and push time
 # The fields of each health record (conveyor/lib/views.sh health()) that PROBLEMS needs: with no unpushed, its relfix
@@ -114,50 +114,43 @@ PROBLEM = (
     ("pick:7\t", snap(needsYou={"pick": [{"issue": 7, "title": "t"}]})),
     ("asks:7:c1\t", snap(needsYou={"asks": [{"issue": 7, "card": "c1", "question": "q"}]})),
 )
-# One bash for every snapshot, as the watcher's poll reads one: IDLETEXT, then for each snapshot jq -e's exit of
-# reidle.sh's IDLE and, for the PROBLEM ones, the key and kind of each row of the real PROBLEMS (watch_jq.problems()
-# with owed.sh's def, as the watcher makes it) under the watcher's arguments, its $idle reidle.sh's verdict; then
-# PROBLEMS itself, after GS.
-RUN = r'''. "$1" || exit 9
-PROBLEMS=$3
+# One bash for every PROBLEM snapshot, as the watcher's poll reads one: the key and kind of each row of the real
+# PROBLEMS (watch_jq.problems(), as the watcher makes it) under the watcher's arguments, its $idle idle.py's verdict
+# (given before each snapshot); then PROBLEMS itself, after GS.
+RUN = r'''PROBLEMS=$1
 [ -n "${PROBLEMS:-}" ] || exit 8
-kinds=$4 n=$5; shift 5
-printf '%s\n' "$IDLETEXT"
-i=0
-for s; do
-  jq -e "$IDLE idle" <<<"$s" >/dev/null 2>&1; rc=$? rows=''
-  [ "$i" -lt "$n" ] || rows=$(jq -r --argjson push 600 --argjson now "$NOW" --argjson poll 60 --argjson await '[[7, "a"], [8, "b"]]' \
+kinds=$2 idletext=$3; shift 3
+while [ $# -gt 0 ]; do
+  v=$1 s=$2; shift 2
+  rows=$(jq -r --argjson push 600 --argjson now "$NOW" --argjson poll 60 --argjson await '[[7, "a"], [8, "b"]]' \
     --argjson kept '[]' --argjson owed '[[7, "OWED: check the list beside #7", "123"]]' --slurpfile hist <(echo null) \
-    --argjson idle "$([ "$rc" = 0 ] && echo true || echo false)" --arg idletext "$IDLETEXT" \
+    --argjson idle "$v" --arg idletext "$idletext" \
     --slurpfile kinds "$kinds" "$PROBLEMS" <<<"$s" 2>&1 | cut -f1,2 | tr '\t\n' '\036\037')
-  printf '%s\t%s\n' "$rc" "$rows"
-  i=$((i + 1))
+  printf '%s\n' "$rows"
 done
 printf '\035\n%s' "$PROBLEMS"
 '''
 
 
 class Idle(unittest.TestCase):
-    def test_same_verdict_and_text_as_reidle_sh(self):
-        # Runs reidle.sh and the watcher's PROBLEMS in bash: the test is that the bash rule and idle.py agree.
-        snaps = SNAPS + tuple((f"problem {e!r}", s) for e, s in PROBLEM)
-        owed = subprocess.run(["bash", "-c", '. "$1" && owed_jq', "_", f"{CODE}/foreman/owed.sh"], capture_output=True, text=True, check=False)
-        r = subprocess.run(["bash", "-c", RUN, "_", f"{CODE}/lib/reidle.sh", "", watch_jq.problems(owed.stdout) if owed.stdout else "",
-                            KINDS, str(len(SNAPS)), *(s for _, s in snaps)],
+    def test_verdict_of_each_snapshot(self):
+        # Bug it catches: idle.py's verdict not jq's on a snapshot of SNAPS (IDLE_NAMES), or the same for all.
+        for name, s in SNAPS:
+            with self.subTest(snapshot=name):
+                self.assertEqual(idle.idle(s), name in IDLE_NAMES, f"snapshot {s!r}")
+        self.assertEqual(len(IDLE_NAMES & {n for n, _ in SNAPS}), len(IDLE_NAMES), "a name of IDLE_NAMES is no snapshot of SNAPS")
+
+    def test_problems_of_each_snapshot(self):
+        # Runs the watcher's PROBLEMS in jq, with idle.py's verdict as $idle, as the watcher gives it.
+        snaps = tuple((f"problem {e!r}", s) for e, s in PROBLEM)
+        r = subprocess.run(["bash", "-c", RUN, "_", watch_jq.problems(), KINDS, idle.IDLETEXT,
+                            *(x for _, s in snaps for x in (json.dumps(idle.idle(s)), s))],
                            capture_output=True, text=True, check=False, env=dict(os.environ, NOW=str(NOW)))
-        self.assertEqual(r.returncode, 0, f"reidle.sh, owed.sh or PROBLEMS of watch_jq.py did not load: {r.stderr}")
+        self.assertEqual(r.returncode, 0, f"PROBLEMS of watch_jq.py did not run: {r.stderr}")
         head, _, problems = r.stdout.partition("\x1d\n")
         out = head.split("\n")
-        self.assertEqual(idle.IDLETEXT, out[0], "idle.py IDLETEXT is not reidle.sh's")
-        self.assertEqual(len(out), len(snaps) + 2, f"not one verdict a snapshot: {head!r}")
-        rows = {}
-        for (name, s), line in zip(snaps, out[1:], strict=False):
-            rc, _, got = line.partition("\t")
-            rows[name] = [x.replace("\x1e", "\t") for x in got.split("\x1f") if x]
-            with self.subTest(snapshot=name):
-                self.assertEqual(idle.idle(s), rc == "0", f"snapshot {s!r}: idle.py says {idle.idle(s)}, reidle.sh's jq exit {rc}")
-        # Both kinds were read, so a rule that says the same of all would fail above.
-        self.assertEqual({idle.idle(s) for _, s in snaps}, {True, False})
+        self.assertEqual(len(out), len(snaps) + 1, f"not one line of rows a snapshot: {head!r}")
+        rows = {name: [x.replace("\x1e", "\t") for x in got.split("\x1f") if x] for (name, _), got in zip(snaps, out, strict=False)}
         # Each PROBLEM snapshot gives its problem in the real PROBLEMS, so the corpus holds the problem it names; the
         # first gives the idle row alone, so each other row comes from what its snapshot adds.
         for e, s in PROBLEM:
@@ -176,7 +169,7 @@ class Idle(unittest.TestCase):
         self.assertEqual(sorted((keys | kinds) - seen), [], "problems of PROBLEMS that no snapshot here gives")
         # Bug it catches: the watcher's own path (watch_record.problems()) passes PROBLEMS an $idle that is not idle.py's
         # verdict of the snapshot (false for each, say), so an idle project never wakes while the rows above, given
-        # reidle.sh's verdict directly, still pass.
+        # idle.py's verdict directly, still pass.
         args = ("--argjson", "push", "600", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
                 "--argjson", "await", '[[7, "a"], [8, "b"]]', "--argjson", "kept", "[]",
                 "--argjson", "owed", '[[7, "OWED: check the list beside #7", "123"]]', "--argjson", "hist", "[null]",
@@ -184,12 +177,12 @@ class Idle(unittest.TestCase):
         old = watch_record.PROBLEMS
         watch_record.PROBLEMS = problems
         try:
-            for name, s in snaps[len(SNAPS):]:
+            for name, s in snaps:
                 rc, got = watch_record.problems(s, *args)
                 with self.subTest(watcher=name):
                     self.assertEqual(rc, 0, f"snapshot {s!r}: watch_record.problems() exit")
                     self.assertEqual(["\t".join(x.split("\t")[:2]) for x in got], rows[name],
-                                     f"snapshot {s!r}: watch_record.problems() rows are not those of reidle.sh's verdict")
+                                     f"snapshot {s!r}: watch_record.problems() rows are not those of idle.py's verdict")
         finally:
             watch_record.PROBLEMS = old
 

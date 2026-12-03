@@ -41,8 +41,8 @@ ONE = r'''def one: tostring | gsub("\\s+"; " ") | .[0:240];'''
 # The command that resumes a stopped process health names ({pid, pids}): a SIGCONT to each stopped process of its
 # tree (pids), as one sent to it alone leaves those under it, the builder among them, stopped.
 # Its arguments: push, now, poll, await, hist (a slurped file, or [null]), kinds (dashboard_needs.json, slurped), idle
-# (idle.py's verdict of the snapshot), idletext (idle.py IDLETEXT), and, named, kept and owed. owed.sh's owed_jq comes
-# between ONE and this (problems()).
+# (idle.py's verdict of the snapshot), idletext (idle.py IDLETEXT), and, named, kept and owed. OWED comes between ONE
+# and this (problems()).
 PROBLEMS_BODY = r'''
   def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
   # $idle: the idle test of the snapshot (idle.py), which reidle() makes again before the wake at the end of the poll.
@@ -93,7 +93,7 @@ PROBLEMS_BODY = r'''
         | ["landed:\(.[0]):\(.[1])", $kind, "#\(.[0])", "#\(.[0]) landed\(if $sha == "" then "" else " as \($sha[0:12])" end): your step is due"]),
         ([$await[] | select(.[0] | IN($pushed[])) | "landed:\(.[0]):\(.[1])"] as $fresh
         | $ARGS.named.kept // [] | .[] | select(.key | IN($fresh[]) | not) | [.key, $kind, .issues, .text])),
-    owed($pushed), # an owed-check line of state.md whose issue landed (owed.sh), once a line
+    owed($pushed), # an owed-check line of state.md whose issue landed (OWED), once a line
     ($snap.suites | arrays | .[] | objects | select(.ended != null)
       | ["suite:\(.kind | tostring | gsub("\\s"; "-")):\(.ended)", "suite ended", "", suiteline($now) | gsub("\\s+"; " ")]),
     # The fix cards of a red release run (the release record's fixes, each {issue, state}, and restarted, which the
@@ -217,9 +217,16 @@ PROBLEMS_BODY = r'''
   | join("\t")'''
 
 
-def problems(owed_def):
-    """PROBLEMS, with the owed-check rows' def (owed.sh owed_jq) in its place."""
-    return SUITE + PUSHED + REF + ONE + owed_def + PROBLEMS_BODY
+# def owed($pushed): the wake rows of the owed-check lines of state.md (the named argument owed:
+# common_wake.owed_lines) whose issue is pushed, "<key> TAB check owed TAB #<n> TAB <text>"; none with no owed.
+OWED = r'''def owed($pushed): $ARGS.named.owed // [] | .[] | select(.[0] | IN($pushed[]))
+  | ["owed:\(.[0]):\(.[2])", # the issue and the cksum of the line: a line added above another takes none of its key
+    "check owed", "#\(.[0])", "a check is owed for #\(.[0]): \(.[1] | one)"];'''
+
+
+def problems():
+    """PROBLEMS, with the owed-check rows' def (OWED) in its place."""
+    return SUITE + PUSHED + REF + ONE + OWED + PROBLEMS_BODY
 
 
 # Whether the history must be asked for: an awaited issue, or an issue of an owed-check line, not pushed by the
@@ -241,7 +248,7 @@ ENGSTOP = r'''.health.stuck |= map(if .stopped.of? == "engine" then
 ENGPID = r'''.health.engineStopped | objects | select(.pid | numbers) | [.pid, .since // "an unknown time"] | @tsv'''
 
 # --status: each record's state now as short plain text (watch_conveyor.py status() says what each line is). Its
-# arguments: repo and now. lib.sh healsdef comes between REF and this (status()).
+# arguments: repo and now. common_wake.py HEALSDEF comes between REF and this (status()).
 STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   # A split issue (its parts, or its slices made cards with no GitHub issue: sliceCards; and its last card closed) is held by Conveyor until they finish; a release of it would
   # build nothing (the Board gives it no Queue), so its own hold adds no text and the split reason says what it waits for: the slice cards it still waits for, a shut one as shut (a landed one and one a plain shut ended are not: each so, umbrellas() closes it at the next turn).
@@ -283,7 +290,7 @@ STATUS_BODY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   # Each held issue with what holds it and the step that clears it, from its reasons (snapshot.sh, open.held), then when the owner released it (released, #1627); none: the number alone. Then each other open issue the owner released (control.released): one released into the queue.
   (.open.held | arrays | select(length > 0) | "held: " + (map(objects | . as $h | ([($h.reasons | arrays | .[] | objects | heldwhy($h)), ($h.released | strings | "you released it \(.)")] | join("; ")) as $w | ($h.issue | num) + (if $w == "" then "" else " (\($w))" end)) | join(" "))),
   ([.open.held | arrays | .[] | objects | .issue] as $hn | [.open.issues | arrays | .[] | objects | .issue] as $on | [.control.released | objects | to_entries[] | (.key | tonumber?) as $n | select(($n | IN($on[])) and ($n | IN($hn[]) | not)) | {n: $n, at: (.value | if type == "object" then .at else . end)}] | sort_by(.n) | select(length > 0) | "released by you: " + (map("\(.n | num) at \(.at)") | join(", "))),
-  (.selfheals | objects | healsline), # never a "needs you" (lib.sh healsdef)
+  (.selfheals | objects | healsline), # never a "needs you" (common_wake.py HEALSDEF)
   ([.suites | arrays | .[] | objects] as $s | ($s | map(select(.ended == null))) as $run
     | if $run != [] then $run[] | suiteline($now)
       else $s | map(select(.ended != null)) | max_by(.ended) | objects | "last " + suiteline($now) end),

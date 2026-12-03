@@ -7,8 +7,10 @@ when pylib/foreman/watch_alerts.py changes: PYTHONPATH=conveyor python3 -S -m un
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from pylib.foreman import common, watch_alerts
 
@@ -35,6 +37,16 @@ class Numbers(unittest.TestCase):
         self.assertEqual(lims, ['{"pct":1E+400,"n":1.50}'], "the limit is not written as jq -c writes it")
         # steps: one steps array a data file, each written into the rules' input by enc().
         self.assertEqual([watch_alerts.enc(s) for s in steps], ["[1E+400]"])
+        # Bug caught: rules() writing the steps into jq's input by a copy of the formatter (json.dumps), as Infinity.
+        sent = []
+
+        def run(cmd, **kw):
+            sent.append(kw["input"].decode())
+            return subprocess.CompletedProcess(cmd, 1, b"", b"")
+        with mock.patch.object(watch_alerts.subprocess, "run", run):
+            self.assertIsNone(watch_alerts.rules(lims[0], [], steps))
+        self.assertEqual(sent, [('{"limit": {"pct":1E+400,"n":1.50}, "needsMax": {"decisions": []}}\n'
+                                 '{"metrics":{"steps":[1E+400]}}\n')], "the input the alert rules' jq reads")
 
     def test_ledger_question_number_keeps_text(self):
         # Bug caught: a question that is the number 1e400 named "alpha: Infinity" in its alert line, not as jq's "\(.)".

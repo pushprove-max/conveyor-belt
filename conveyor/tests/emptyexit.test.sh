@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Engine cases: a build session that ends with exit 0, no reply and no change (session1(), lib/session.sh), resumed
-# once by its session id, then blocked by nochange() (lib/followups.sh) when it ends so again.
+# once by its session id, then blocked by nochange() (lib/followups.sh) when it ends so again; and one that ends so
+# with 0 output tokens, retried as a model API failure (apitries()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -106,4 +107,76 @@ EOT
   c3=$(sed -n '3s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions")
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [ "$c3" = 2 ] \
     || fail "after a stalled try spent \$1 and its resume \$2 with no reply, the empty-end resume's cap ('$c3') is not 2 of the card's \$5: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a stalled try spent $1 and its stall retry was refused by the API (429, no usage), so the step's
+# record was marked unread (BOTHTRIES); the caps priced it as an estimate and dropped it as $0. The API retry got
+# --max-budget-usd 5, not 4, and the empty-end resume after that retry spent $2 got 3, not 2.
+t_emptystallapiusd() {
+  local c3 c4
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one; tune '.tunables.stuck = 2 | .tunables.reviewPause = 1 | .tunables.apiPause = 0.02'
+  cat > "$STUB/build" <<'EOT'
+n=$(wc -l < "$STUB/sessions")
+[ "$n" != 1 ] || { echo '{"type":"assistant","session_id":"0aa1-b2","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":50000}}}'; exec sleep 60; } # sleep: a stalled try, ended by the engine
+[ "$n" != 2 ] || { echo '{"type":"result","is_error":true,"result":"API Error: 429 Too Many Requests"}'; exit 1; }
+echo '{"type":"assistant","session_id":"0aa1-b2"}'; [ "$n" != 4 ] || echo two >> a.txt
+jq -cn --arg r "$([ "$n" != 4 ] || echo Built.)" '{type: "result", is_error: false, result: $r, num_turns: 10, usage: {input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100000}}'; exit 0
+EOT
+  seatset model claude-opus-5-5; loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export CONVEYOR_CLAUDEHEADLESS=0001; f=$(session "$FXWT" "Build the issue.") && printf "line=%s\n" "$f"'
+  c3=$(sed -n '3s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions"); c4=$(sed -n '4s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions")
+  [ "$(wc -l < "$STUB/sessions")" = 4 ] && [ "$c3" = 4 ] && [ "$c4" = 2 ] \
+    || fail "a stalled try spent \$1, its retry was refused with no usage: the API retry's cap ('$c3') is not 4 or, after it spent \$2 with no reply, the empty-end resume's ('$c4') is not 2: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a try on claude-sonnet-5-5 spent $1 (100k output at $10/M) and was refused (429); staff changed the
+# builder model, and the next try on claude-opus-5-5 spent $2 (100k at $20/M) and was refused too. APIFOLD keeps the
+# first try in alsoUsed, which the pricer reads only with unread set, and the caps' floor (stepswork floor, apitries(),
+# session1()) deleted unread: the tries counted $2, not $3, so the next try's cap was $3 of $5, not $2.
+t_emptyfloormodels() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'p="{\"step\":\"build\",\"model\":\"claude-sonnet-5-5\",\"sec\":1,\"usage\":{\"input\":0,\"write\":0,\"write1h\":0,\"read\":0,\"output\":100000}}"
+    f=$(jq -c --argjson p "$p" "$APIFOLD" <<<"${p/sonnet/opus}") && printf "fold=%s\n" "$(jq -c "[(.unread | type), (.alsoUsed | length)]" <<<"$f")" \
+    && printf "floor=%s\n" "$(jq -cn --argjson f "$f" "[\$f]" | stepswork floor | jq -c "[.usd == 3, .state]")"'
+  grep -qx 'fold=\["string",1\]' "$T/$CASE/run.out" || fail "the fold of a sonnet try into an opus one is not unread with the sonnet try in alsoUsed: $(cat "$T/$CASE/run.out")"
+  grep -qx 'floor=\[true,"known"\]' "$T/$CASE/run.out" || fail "the floor of a \$1 sonnet try folded into a \$2 opus one is not \$3, known: $(cat "$T/$CASE/run.out")"
+}
+
+# The build stub's try that ran no model turn: a session id, then a result with no reply and 0 output tokens, exit 0
+# at once. Tries up to <empty> end so; a later one makes a change and replies, with output tokens.
+nooutbuild() { # <empty tries>
+  # shellcheck disable=SC2016 # expanded by the stub's shell, in the worktree
+  printf '%s\n' 'echo "{\"type\":\"assistant\",\"session_id\":\"0aa1-b2\"}"; n=$(wc -l < "$STUB/sessions")' \
+    "if [ \"\$n\" -le $1 ]; then jq -cn '{type: \"result\", is_error: false, result: \"\", num_turns: 1, usage: {input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0}}'; exit 0; fi" \
+    'echo two >> a.txt; jq -cn '\''{type: "result", is_error: false, result: "Built.", num_turns: 5, usage: {input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100}}'\''; exit 0' > "$STUB/build"
+}
+
+# Issue 2701. Bug it catches: a build try that ended with exit 0 at once, 0 output tokens, no reply and no change (no
+# model turn ran) was taken for a session that chose to do nothing: resumed once as an empty end (resumedEmpty), or
+# dropped and blocked. It is retried as a model API failure (apitries(): its wait says why), and the retry builds.
+# The build starts on a staged change (a kept patch, as cardbuild() gives a card that resumes a blocked one). Bug it
+# catches too: that change, still there after the empty try, was read as the try's own, so the try was not retried.
+t_emptynoout() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo kept > k.txt' b.txt one; tune '.tunables.apiPause = 0.02'; nooutbuild 1
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'sleep() { [ "${FUNCNAME[1]}" != apitries ] || cat "$FXWT.live" >> "$STUB/waits"; command sleep "$@"; }; f=$(session "$FXWT" "Build the issue.") && printf "line=%s\n" "$f"; echo "rc=$?"' # sleep: the engine's own wait, passed on unchanged, after its live record is kept
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -qx rc=0 "$T/$CASE/run.out" && grep -qx two "$FXWT/a.txt" \
+    || fail "a build that returned no output was not run again to build its change: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
+  jq -e '.step == "build" and (.action | startswith("waiting: the model call returned no output (claude, exit 0, 0 output tokens, no reply); trying again at "))' "$STUB/waits" >/dev/null 2>&1 \
+    || fail "the build that returned no output was not retried as a model API failure (apitries()'s wait): $(cat "$STUB/waits" 2>&1)"
+  [ "$(sed -n 's/^line=//p' "$T/$CASE/run.out" | jq -r '.resumedEmpty')" = null ] && ! grep -q 'no reply and no change: resumed once' "$T/$CASE/run.out" \
+    || fail "the build that returned no output was resumed as an empty session: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 2701. Bug it catches: a build that returned no output at each try blocked with the reason that the session
+# ended well but left no reply, which hides that no model turn ran. After apitries()'s 5 tries the card blocks with
+# the reason that the model call returned no output, with the CLI and its exit, in the class api error.
+t_emptynooutblock() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one; tune '.tunables.apiPause = 0.02'; nooutbuild 99
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 't=$(session "$FXWT" "Build the issue.") && exit 1; BLOCKCLASS=$(failclass "$t") block c7 7 "$FXWT" "build: $t"'
+  [ "$(wc -l < "$STUB/sessions")" = 5 ] || fail "a build that returned no output at each try was not run 5 times (apitries()): $(cat "$STUB/sessions")"
+  st 'select(.step == "blocked") | [.class, .reason] | join(" / ")' | head -n 1 \
+    | grep -qF 'api error / build: the model call returned no output (claude, exit 0, 0 output tokens, no reply) at each of 5 tries' \
+    || fail "the blocked reason does not say the model call returned no output, with the CLI and its exit: $(st 'select(.step == "blocked")') / $(cat "$T/$CASE/run.out")"
 }

@@ -100,7 +100,7 @@ early() {
 }
 check 'a moved note said in a read the waiter stops, and kept past the next stopped read, wakes once at the next full poll' early
 
-# The finding's input: a snapshot with a stuck card, which recheck() (lib.sh) reads health again for, and that health
+# The finding's input: a snapshot with a stuck card, which recheck() (common_wake.py) reads health again for, and that health
 # read says the moved note (over SSH its stderr is a channel, so qsay() marks it said). The waiter then stops the
 # watcher (TERM to its process group, as waiter.sh does) while that read still runs, as it does when an earlier
 # project woke it. The next poll's health reads say no note, and that poll wakes on the note once.
@@ -134,7 +134,7 @@ rechecked() {
 }
 check 'a moved note that the health read of a snapshot stuck card says, in a read the waiter stops, wakes once at the next poll' rechecked
 
-# The same for restuck() (lib.sh): alpha's stuck card wakes at its second poll a poll apart (the first holds it),
+# The same for restuck() (common_wake.py): alpha's stuck card wakes at its second poll a poll apart (the first holds it),
 # where restuck() checks it again from its kept snapshot after beta's read; only that health read of alpha, its third,
 # says the note, and the waiter stops the watcher in it. Bug caught: restuck() ran recheck() with the note dropped,
 # and then with the note held in a temporary file until the read ended, so the stop lost it.
@@ -149,17 +149,6 @@ restuck2() {
 }
 check 'a moved note that the health read of restuck() says, in a read the waiter stops, wakes once at the next poll' restuck2
 
-# setasidekeep() direct: a kept file with a note already woken (its key in the reported keys) and one not, and the
-# read's notes, two of them and one a copy of the kept one. Bug caught: a woken note kept on would never leave the
-# file, and one not woken dropped is lost; a note kept twice would be a second row. Then all woken, and no notes: the file goes.
-kept() (
-  . "$SRC/lib.sh" || exit 1
-  local f=$T/kept.txt k1 k2 n3="${N2/c7/c6}"
-  SEEN=$T/kept.seen; printf '%s\n' "$N1" "$N2" > "$f"
-  k1=$(setasiderows "$N1" | cut -f1) && k2=$(setasiderows "$N2" | cut -f1) && printf 'beta/%s\n' "$k1" > "$SEEN" || exit 1
-  setasidekeep "$f" beta "$N2"$'\n'"$n3" && [ "$(cat "$f")" = "$N2"$'\n'"$n3" ] || { wake="kept: $(cat "$f")"; exit 1; }
-  setasiderows "$n3" | cut -f1 | sed 's|^|beta/|' >> "$SEEN" && printf 'beta/%s\n' "$k2" >> "$SEEN" && setasidekeep "$f" beta '' && ! [ -e "$f" ]
-)
-check 'the kept notes drop each one woken, keep each one not, once, and the file goes with none left' kept
+# setasidekeep() direct: conveyor/pylib/tests/foreman/test_common_wake.py (its bash twin in lib.sh is gone).
 
 [ "$fails" = 0 ]

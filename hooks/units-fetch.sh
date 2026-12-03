@@ -48,7 +48,9 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 # folder holding a role mark (session) that names a session, or its launcher's settings (settings.json). The line:
 #   foreman <session the mark names> <waiter.pid's pid> <its commit, - from a checkout> <its session> <1 when that pid
 #   runs conveyor/foreman/waiter.sh, else 0> <the commit the project runs now, as waiter.sh moved() reads it, empty when
-#   none> <each watcher, name:up or name:down, while the waiter runs> <the waiter's state: listening, starting again
+#   none> <each watcher, name:up, name:down, or name:starting while the waiter has not started all
+#   its watchers yet (watchers.pid missing, older than waiter.pid or short of them; one watchers.down names is down),
+#   while the waiter runs> <the waiter's state: listening, starting again
 #   or down: <why>, as lib.sh waiter_state reads it from waiter.pid and waiter.log>
 # The waiter writes waiter.pid only once it holds waiter.lock, and holds it while it runs, so a live waiter.sh by that
 # pid holds the lock: the lock is not tried here, as a try that held it while a waiter started would make that waiter
@@ -57,7 +59,7 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 #   the waiter's end line, once, when waiter_state finds the waiter gone with no end line in waiter.log.
 # foremandir <FD> goes before it, and is printed in any Conveyor project (a checkout with .conveyor/project.json), with
 # no Foreman set up yet: the folder
-# whose role mark (session) and waiter.pid the mod looks at each second (hooks/units.tsx foremanTick), so a claim made
+# whose role mark (session), waiter.pid and watchers.pid the mod looks at each second (hooks/units.tsx foremanTick), so a claim made
 # after a poll that found none is seen at once. Mode `foreman` prints these lines alone.
 foreman_line() {
   fd='' wstate=''
@@ -75,8 +77,18 @@ foreman_line() {
       procs=$(p_procs)
       if awk -v p="$wpid" '$1 == p && index($0, "/conveyor/foreman/waiter.sh") { f = 1 } END { exit !f }' <<<"$procs"; then
         live=1
+        # The waiter writes waiter.pid, then watchers.pid again after each watcher it starts, a line for each one
+        # started (waiter.sh start). watchers.down, written before waiter.pid, names each watcher it leaves out
+        # (CONVEYOR_FOREMAN_DOWN): that one is down. Any other not running is starting while watchers.pid is missing,
+        # older than waiter.pid or names fewer watchers than the waiter starts; a waiter of an engine that writes no
+        # watchers.down is done starting once its watchers.pid is newer.
+        nw=$(p_mtimens "$fd/waiter.pid") nwp=$(p_mtimens "$fd/watchers.pid") out='' want=1 got=0
+        [ ! -f "$fd/watchers.down" ] || { out=$(cat "$fd/watchers.down" 2>/dev/null); want=4; }
+        for w in conveyor limit alerts idle; do ! grep -qxF "watch-$w.sh" <<<"$out" || want=$((want - 1)); done
+        [ -z "$nwp" ] || [ "$nwp" -lt "${nw:-0}" ] || got=$(grep -c '^[0-9]' "$fd/watchers.pid" 2>/dev/null)
+        gone=down; [ "${got:-0}" -ge "$want" ] || gone=starting
         for w in conveyor limit alerts idle; do
-          s=down
+          s=$gone; ! grep -qxF "watch-$w.sh" <<<"$out" || s=down
           # The script, or the Python module a ported watcher execs into (its command line then names only the module).
           awk -v p="$wpid" -v n="/watch-$w.sh" -v m="pylib.foreman.watch_${w//-/_} " \
             '$2 == p && (index($0, n) || index($0 " ", m)) { f = 1 } END { exit !f }' <<<"$procs" && s=up
@@ -216,7 +228,7 @@ fi
 foreman_line
 # The plugin problems the Foreman noted (conveyor/foreman/stop.sh, one "- " line each in plugin-bugs.md), printed only
 # when there is one: pluginbugs <how many> <the file>. A note that already names its issue ("filed as #<n>") is not
-# counted, as the Foreman's start-up text does not list it to file (foreman.sh context_notes, the same test).
+# counted, as the Foreman's start-up text does not list it to file (context.py context_notes, the same test).
 n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vciE '[ ,;]filed as #[1-9][0-9]*[[:space:]]*\.? · evidence: ') || n=0
 [ "$n" -eq 0 ] || printf 'pluginbugs\t%s\t%s\n' "$n" "$fd/plugin-bugs.md"
 # The test map of this checkout's project (`conveyor.sh testmap`, lib/testmap.sh mapstate()): testmap <its state, one

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# The Foreman's state hook (foreman.sh state, start-state.sh state()): its output for a session's SessionStart input,
+# The Foreman's state hook (foreman.sh state, context.py): its output for a session's SessionStart input,
 # in a project whose Foreman is the marked session sA. The hook is called directly: only its output is under test.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)

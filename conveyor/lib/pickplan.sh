@@ -52,7 +52,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
     if [ "$r" = plan ]; then # DAYSPENT: the commit prices the day once, under the lock, not from the turn's reading (dayspent(), lib/records.sh)
       r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=replay PICKPASS=commit PICKBACKF=$d/back DAYSPENT=$d/day lockedfor pick fresh pickrun "$@"); rc=$?
       [ ! -e "$d/missed" ] || { [ "$rc" = 0 ] && [ -n "$r" ] && [ "$r" != wait ]; } || { r=again rc=0; } # a read it lacked: what the commit chose without it is not the pick's
-      [ ! -s "$d/back" ] || [ "$r" = stale ] || [ "$r" = again ] || lockedfor "the pick's give-backs" tcback "$(cat "$d/back")" > /dev/null || : # only after a commit that asked for a card with no GitHub issue (testpick())
+      [ ! -s "$d/back" ] || [ "$r" = stale ] || [ "$r" = again ] || lockedfor "the pick's give-backs" tcback "$(cat "$d/back")" "${3:-[]}" > /dev/null || : # only after a commit that asked for a card with no GitHub issue (testpick())
       if [ "$r" = again ] && [ -n "$k" ] && [ -n "${PLANONLY:-}" ]; then rm -f "$d/key"; return 0; fi # after a wake the turn's plan is not made again: stale, it ends the turn's picks
       [ "$r" != again ] || continue
     else rc=0; fi
@@ -242,9 +242,11 @@ pickbackf() { [ -z "${PICKBACKF:-}" ] || [ -n "${TCPROBE:-}${TCKEEP:-}" ] || { i
 # part's wait on a shut sibling, depBlocks, as partfree() gives it back); then each card blocked the first time
 # (tcfirst(), lib/partwait.sh, with <keep>; not in a run limited by --only, as testpick() gives none back there); then,
 # but under a pause (a keep that is not null), each part whose shut sibling has landed since (partfree()), and each
-# part waiting on a sibling shut without landing is blocked (partshut()).
-tcback() { # <keep: tcfirst()'s, a json list or null>
-  local lock rec have c k l
+# part waiting on a sibling shut without landing is blocked (partshut()), a review follow-up by its parent issue's
+# `Depends on:` lines too (tcparents(), lib/partwait.sh, with <open issues>: the pick's). Bug: the follow-up was read
+# without them, so it was held by the pick but never blocked, with no record that offers Retry.
+tcback() { # <keep: tcfirst()'s, a json list or null> [the open issues json the pick was given]
+  local lock rec have c k l p
   [ -s "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards due to be given back wait for a later pick" >&2; return 1; }
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(stdb ask issue cards 0) && have=$l$'\n'$(endedrecs) || { exec {lock}>&-; return 1; }
@@ -254,7 +256,9 @@ tcback() { # <keep: tcfirst()'s, a json list or null>
   done < <(printf '%s\n%s\n' "$rec" "$l" | jq -Rrn "$CARDENDS"'input | fromjson as $r | cardends as $end
     | $r[] | (.depBlocks // []) as $d | (.was // [])[] | strings | select($end[.].step == "blocked") | if IN($d[]) then "\(.) dep" else . end')
   [ -n "${ONLY:-}" ] || for c in $(tcfirst "$rec" "$have" "$1"); do tcretry "$c"; done
-  [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && endedrecs) && have=$(partfree "$rec" "$have") && partshut "$rec" "$have" > /dev/null; }
+  [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && endedrecs) && have=$(partfree "$rec" "$have") \
+    && { p=$(tcparents "$rec" "${2:-[]}" "$have") || { p=$rec; echo "conveyor: the review follow-ups' parent issues could not be read; a follow-up that waits on a shut sibling by them is not blocked yet" >&2; }; } \
+    && partshut "$p" "$have" > /dev/null; }
   exec {lock}>&-
 }
 # In pickrun() (lib/pick.sh), for PICKEMPTY: true when no issue is ready (<the queue's lines>, its u) and, but in a pick

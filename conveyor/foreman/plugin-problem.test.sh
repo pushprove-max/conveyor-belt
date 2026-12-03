@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# A Foreman's "Plugin problem" line (stop.sh reply) and its start-up text (foreman.sh context), in the plugin's own
+# A Foreman's "Plugin problem" line (stop.sh reply) and its start-up text (context.py), in the plugin's own
 # repository and in any other project.
 # Bug (#450): in the plugin's own repository a plugin problem was only noted in plugin-bugs.md; the Foreman never
 # filed it, never saw the note again, and an entry stayed unfiled for hours until the owner asked.
@@ -269,11 +269,14 @@ t_split() {
 }
 
 # R57. Bug: an empty folder on this machine at the path of the record's main (on the belt's host) was taken as the
-# record's checkout (ledger): its remote did not read, so plugin_home never tried this checkout, the plugin's own.
+# record's checkout (ledger): its remote did not read, so plugin_home (pylib/foreman/common.py) never tried this
+# checkout, the plugin's own, and the stop passed a plugin problem with no issue number.
 t_splitempty() {
   fixture splitempty "git@github.com:${OWN#https://github.com/}.git" "${OWN##*/}"
   mkdir -p "$T/far/${OWN##*/}" || fail "the empty folder was not made"
-  (. "$SRC/lib.sh" && plugin_home) || fail "plugin_home was not 0 for a record whose main is an empty local folder and whose repo is this checkout's, the plugin's own: $(jq -c . "$XDG_CONFIG_HOME/conveyor/host.json")"
+  out=$(turn u1 "$LINE")
+  jq -e '.decision == "block" and (.reason | contains("filed as #<n>"))' <<<"$out" >/dev/null \
+    || fail "a plugin problem with no issue number passed in the plugin's repository, its record's main an empty local folder ($(jq -c . "$XDG_CONFIG_HOME/conveyor/host.json")): $out"
 }
 
 # D2: in another project the same line with no number passes, as before, and the owner files it: the start-up text
@@ -422,11 +425,11 @@ t_guessend() {
   ! grep -q '^- ' "$FD/plugin-bugs.md" || fail "the reply '$LINE, filed as #449' did not remove the note of '$LINE [likely]': $(cat "$FD/plugin-bugs.md")"
   # Bug (#2693 review F2): a [likely] tag on the first clause moved it behind the next clause ("it should pass, cause
   # not checked: setup fails"), so the note did not start with the command ("setup fails") and the filed line left it.
-  # The whole text before the fields now goes into the cause part in its order, and the note starts with the command.
+  # The note now starts with the command, and its cause part starts with it too.
   local pre='Plugin problem (for the conveyor-belt repo):'
   out=$(turn u3 "$pre setup fails [likely], it should pass, card -, evidence -"); [ -z "$out" ] || fail "the tagged plugin problem was refused: $out"
-  grep -q '^- .* · card - · cause not checked: setup fails, it should pass, card -, evidence - · ' "$FD/plugin-bugs.md" \
-    || fail "the reply 'setup fails [likely], it should pass, card -, evidence -' was not noted with its command first in the cause part: $(cat "$FD/plugin-bugs.md")"
+  grep -q '^- .* · card - · setup fails, it should pass, cause not checked: setup fails, card -, evidence - · ' "$FD/plugin-bugs.md" \
+    || fail "the reply 'setup fails [likely], it should pass, card -, evidence -' was not noted with its command first and in the cause part: $(cat "$FD/plugin-bugs.md")"
   out=$(turn u4 "$pre setup fails, it should pass, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
   ! grep -q '^- ' "$FD/plugin-bugs.md" \
     || fail "the reply 'setup fails, it should pass, card -, evidence -, filed as #12' did not remove the note of 'setup fails [likely], it should pass, card -, evidence -': $(cat "$FD/plugin-bugs.md")"
@@ -436,6 +439,12 @@ t_guessend() {
   out=$(turn u4c "$pre setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
   ! grep -q '^- ' "$FD/plugin-bugs.md" \
     || fail "the reply 'setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12' did not remove the note of 'setup fails [likely], it should pass, card -, evidence -': $(cat "$FD/plugin-bugs.md")"
+  # Bug: a tag on the command put the whole text before the fields in the cause part, so a checked observation showed
+  # as a cause not checked, and its log path was not read as the evidence (evidence: -).
+  out=$(turn u4d "$pre setup fails [likely], the log ~/cards/x.log confirms exit status 1, it should pass, card -, evidence -"); [ -z "$out" ] || fail "the tagged plugin problem was refused: $out"
+  grep -q '^- .* · card - · setup fails, the log ~/cards/x\.log confirms exit status 1, it should pass, cause not checked: setup fails, card -, evidence - · evidence: ~/cards/x\.log$' "$FD/plugin-bugs.md" \
+    || fail "the reply 'setup fails [likely], the log ~/cards/x.log confirms exit status 1, ...' put the checked observation in the cause part or lost its evidence: $(cat "$FD/plugin-bugs.md")"
+  out=$(turn u4e "$pre setup fails, it should pass, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
   # Bug (review E1 of the F2 fix): any note whose cause part started with the filed command matched, so filing
   # 'npm ci runs twice' erased the unfiled 'setup fails' note that only names it as its unchecked cause.
   out=$(turn u5 "$pre setup fails, it should pass, cause not checked: npm ci runs twice, card -, evidence -"); [ -z "$out" ] || fail "the plugin problem with a cause part was refused: $out"
@@ -477,6 +486,12 @@ t_filedmoved() {
   out=$(turn u1 "$pre setup fails, it should pass, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
   [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$keep" ] \
     || fail "the reply 'setup fails, it should pass, card -, evidence -, filed as #12' did not remove the older note 'it should pass, cause not checked: setup fails' alone: $(cat "$FD/plugin-bugs.md")"
+  # Bug: the older note matched only a filed line that said each of its clauses again, so a filed line that says the
+  # expected result in other words ("it should finish") left it in /units.
+  printf '%s\n' '- 2026-11-20T09:30:00Z · card - · exits with status 1, it should pass, cause not checked: setup fails, card -, evidence - · evidence: -' >> "$FD/plugin-bugs.md"
+  out=$(turn u2 "$pre setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$keep" ] \
+    || fail "the reply 'setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12' did not remove the older note 'exits with status 1, it should pass, cause not checked: setup fails' alone: $(cat "$FD/plugin-bugs.md")"
 }
 
 # Bug (#2693 review F4, F5): a note that already held "filed as #<n>" (the hook saved filed lines before #2693) was

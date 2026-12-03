@@ -39,7 +39,9 @@ PIN=0123456789abcdef0123456789abcdef01234567 PIN2=89abcdef0123456789abcdef012345
 fixture() { # <case>
 T=$B/$1
 export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/xstate HOME=$T/home
-mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME"
+# Bug: made by mkdir -p alone, $T took the host's umask; under umask 0002 it was group-writable, and the filing check
+# (filing_cause.py _safe) refused t_filing's body file below it. Mode 755 whatever the umask.
+mkdir -m 755 "$T" && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" || fail "the case folder $T was not made"
 # Two project checkouts: alpha is the main checkout the Foreman runs in, beta another record of the same host. Each
 # case writes to its own copy of the pair made once below (REPOS), not a git init and a pin of its own.
 cp -a "$REPOS/alpha" "$REPOS/beta" "$T/" || fail "the checkouts alpha and beta were not copied"
@@ -132,15 +134,15 @@ t_state_stop_done_end() {
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "4000 open bytes and 5000 bytes of items ending ' - DONE' blocked the stop; the input was {\"stop_hook_active\": false}: $out"
   [ "$(cat "$FD/state.md")" = "$open" ] || fail "the stop, input {\"stop_hook_active\": false}, left items ending ' - DONE' in state.md: $(grep -c ' - DONE' "$FD/state.md") left"
 }
-# Bug: the stop kept its own copy of the cap, so a change of CAP in foreman.sh left the stop on the old one. The stop runs
-# from a copy of the plugin with a changed CAP; the copy holds pylib, as archive.py syncs through pylib/tables.py.
+# Bug: the stop kept its own copy of the cap, so a change of CAP (pylib/foreman/run.py, which the start reads too) left
+# the stop on the old one. The stop runs from a copy of the plugin with a changed CAP; the copy holds pylib.
 t_state_stop_cap() {
   local out
   ready
   mkdir -p "$T/copy/conveyor" && cp -R "$SRC" "$T/copy/conveyor/foreman" && cp -R "$SRC/../lib" "$T/copy/conveyor/lib" \
     && cp -R "$SRC/../pylib" "$T/copy/conveyor/pylib"
-  sed -i.bak 's/^CAP=8000 /CAP=10000 /' "$T/copy/conveyor/foreman/foreman.sh"
-  grep -q '^CAP=10000 ' "$T/copy/conveyor/foreman/foreman.sh" || fail "the copy of foreman.sh has no CAP=10000"
+  sed -i.bak 's/^CAP = 8000$/CAP = 10000/' "$T/copy/conveyor/pylib/foreman/run.py"
+  grep -qx 'CAP = 10000' "$T/copy/conveyor/pylib/foreman/run.py" || fail "the copy of pylib/foreman/run.py has no CAP = 10000"
   lines 9000 '- open' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   jq -e '.decision == "block" and (.reason | test("8000-byte cap"))' <<<"$out" >/dev/null || fail "9000 open bytes under CAP=8000 did not block the input {\"stop_hook_active\": false}: $out"
@@ -216,7 +218,7 @@ t_state_stop_over() {
   # Bug: #12, the highest open issue, was closed by hand; the next snapshot names nothing above 7, so a line written
   # before that snapshot about #12 was let through as if #12 were filed after it. #12 is on an indented continuation,
   # which has the dated item's time (bug: such a line had no time, so #12 was let through). The item's first line is an
-  # owed-check line, which is never named itself (owed.sh) but still gives its time to the line under it.
+  # owed-check line, which is never named itself (common.py owed_is) but still gives its time to the line under it.
   jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}, landed: [{issue: 5}]}' > "$FD/conveyor-snapshot-alpha.json"
   printf '%s\n' '- 2026-11-27 10:06 ET: OWED: check its readers' '  after #12 lands.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
@@ -454,8 +456,8 @@ printf 'alpha\n' > "$FH"; : > "$T/calls"; mkdir -p "$T/state/lanes/research-file
 flock "$T/state/lanes/research-filer/filing.lock" sh -c "read x < '$T/turn'" & turn=$!
 until flock -n "$T/state/lanes/research-filer/filing.lock" true; [ $? = 1 ]; do sleep 0.1; done
 jq -cn --arg c "$cmd" '{hook_event_name: "PostToolUse", tool_input: {command: $c}, tool_response: {stdout: "", stderr: ""}}' \
-  | bash "$SRC/foreman.sh" filed > "$T/filed" 2>&1 & filed=$!
-wait_until 'under "$filed" flock || ! kill -0 "$filed" 2>/dev/null' # it waits at the turn's lock, or has ended
+  | LOCKAT=$T/state/lanes/research-filer/filing.lock LOCKED=$T/filed.at PYTHONPATH=$SRC/.. pylockat filed > "$T/filed" 2>&1 & filed=$!
+wait_until '[ -e "$T/filed.at" ] || ! kill -0 "$filed" 2>/dev/null' # it waits at the turn's lock (pylockat), or has ended
 ! grep -q 'start queue' "$T/calls" || { echo go > "$T/turn"; fail "the Foreman started new issues in the queue again while the lane's filer held its turn: $(cat "$T/calls")"; }
 echo go > "$T/turn"; wait "$turn"; wait "$filed"
 [ "$(cat "$T/calls")" = 'alpha control start queue filed' ] && [ ! -s "$FH" ] \
@@ -600,7 +602,7 @@ jq '.foreman.name = "Ada"' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv 
 unset CONVEYOR_FOREMAN
 rm -f "$FD"/pending/*.wake
 }
-# Over the 8,000-byte cap (CAP in foreman.sh), so a stop that runs the Foreman's hook is blocked.
+# Over the 8,000-byte cap (CAP in pylib/foreman/run.py), so a stop that runs the Foreman's hook is blocked.
 big() { head -c 9000 /dev/zero | tr '\0' x > "$FD/state.md"; }
 t_session() {
 CASE=session
@@ -684,10 +686,12 @@ out=$(sess s3 resume "$T/fork.jsonl" | bash "$SRC/foreman.sh" start)
 bash "$SRC/foreman.sh" claim s3 > /dev/null || fail "the claim back to s3 failed"
 # A resume that waits on the claim lock while off runs reads the mark only once it holds the lock: it never undoes off.
 exec 8>>"$FD/claim.lock"; flock 8
-sess s5 fork "$T/fork2.jsonl" | bash "$SRC/foreman.sh" start > /dev/null & rp=$!
-wait_until 'under "$rp" flock || ! kill -0 "$rp" 2>/dev/null' # it waits at the claim lock, or has ended
+sess s5 fork "$T/fork2.jsonl" | LOCKAT=$FD/claim.lock LOCKED=$T/rp.at PYTHONPATH=$SRC/.. pylockat start > /dev/null & rp=$!
+wait_until '[ -e "$T/rp.at" ] || ! kill -0 "$rp" 2>/dev/null' # it waits at the claim lock (pylockat), or has ended
+# Bug: a start that ended at the busy lock (with no wait, or an error) passed, as the case cleared the mark itself.
+[ -e "$T/rp.at" ] || { flock -u 8; exec 8>&-; wait "$rp"; fail "the fork's start ended ($?) without a wait at the held claim lock"; }
 : > "$FD/session"; flock -u 8; exec 8>&-
-wait "$rp"
+wait "$rp" || fail "the fork's start that waited at the claim lock failed ($?)"
 [ ! -s "$FD/session" ] || fail "a resume that waited on the lock undid off: $(cat "$FD/session")"
 bash "$SRC/foreman.sh" claim s3 > /dev/null || fail "the claim back to s3 after the resume failed"
 # off clears the mark, and the launcher's environment does not bring it back.
@@ -721,9 +725,10 @@ SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for one_case in $SEL; do case " ${cases[*]} " in *" $one_case "*) ;; *) echo "unknown case $one_case" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
 # side_<case>: the case on its own fixture, its output in $B/<case>.out, and $B/<case>.passed once it ran to its end.
-# Each name is one of the cases above, checked, so the eval runs no text from outside.
+# Each name is one of the cases above, checked, so the eval runs no text from outside. Each case runs under umask 0002
+# whatever the host's, so t_filing always runs the input of the fixture bug (fixture: a group-writable $T).
 for one_case in "${cases[@]}"; do
-  eval "side_$one_case() { (CASE=${one_case//_/-}; fixture $one_case; t_$one_case; : > \"\$B/$one_case.passed\") > \"\$B/$one_case.out\" 2>&1; }"
+  eval "side_$one_case() { (umask 0002; CASE=${one_case//_/-}; fixture $one_case; t_$one_case; : > \"\$B/$one_case.passed\") > \"\$B/$one_case.out\" 2>&1; }"
 done
 cases_side side_ "${cases[@]}"
 bad=0

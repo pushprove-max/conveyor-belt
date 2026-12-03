@@ -278,12 +278,13 @@ const nameFeedDir = ($: EngineInterface, cwd: string) => (naming ??= (async () =
 // at (the same ssh target, or one machine with none) and its record of this checkout is there with the stream live; else (the feed is of another
 // machine, its stream is down, or no feed record is this checkout) it reads the map as with no feed. fedAt: the feed file's write time when the board is the feed's. A feed folder not yet named is asked for
 // again; while it is unnamed the board is the host's, with a note that says so.
-// The Foreman's folder as the last fetch named it, and the write times of its role mark (session) and waiter.pid as the
-// last fetch or Foreman read left them: foremanTick reads the Foreman line again when either time changes.
+// The Foreman's folder as the last fetch named it, and the write times of its role mark (session), waiter.pid and
+// watchers.pid (written once the waiter started its watchers) as the last fetch or Foreman read left them: foremanTick
+// reads the Foreman line again when any of these times changes.
 let foremanDir = ''
 let foremanSeen: string | null = null
 const foremanKey = async ($: EngineInterface, dir: string) =>
-  (await Promise.all(['session', 'waiter.pid'].map(n => $.fs.stat(`${dir}/${n}`).then(st => String(st.mtimeMs), () => '')))).join(' ')
+  (await Promise.all(['session', 'waiter.pid', 'watchers.pid'].map(n => $.fs.stat(`${dir}/${n}`).then(st => String(st.mtimeMs), () => '')))).join(' ')
 const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fedAt: number | null; fedKey: string | null }> => {
   if (!feedDir) await nameFeedDir($, cwd)
   // Before the feed's board is built and the state is published: the notes and views write their times in the Board's
@@ -435,8 +436,9 @@ const feedTick = ($: EngineInterface) => {
   })().catch(() => undefined).finally(() => { feedBusy = false })
 }
 
-// Also once a second: the Foreman's role mark and waiter.pid are in the minute's fetch only, so a /clear (a new
-// session in the mark) showed up to a minute late. When the write time of either changed, the fetch's `foreman` mode
+// Also once a second: the Foreman's role mark, waiter.pid and watchers.pid are in the minute's fetch only, so a /clear
+// (a new session in the mark) showed up to a minute late, and a waiter's watchers, read before they started, showed as
+// starting until the next fetch. When the write time of any of them changed, the fetch's `foreman` mode
 // reads the Foreman line alone and the Foreman row is drawn at once, the rest of the state as it is. A second with
 // no change reads nothing. A read that fails leaves the row as it is for the minute's fetch.
 let foremanBusy = false

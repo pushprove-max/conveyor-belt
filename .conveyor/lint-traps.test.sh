@@ -53,6 +53,9 @@ check bashpid-bad bashpid-subshell 'me=$(f "$BASHPID")'
 check bashpid-good '' 'p=$BASHPID; me=$(f "$p")'
 # Bug: a line the author kept on purpose, with its why above it, was a finding.
 check optout '' '# lint-traps: the list holds one number, so it is JSON' 'jq -n --argjson ch "[${ch# }]" "\$ch"'
+# Bug: a marker followed only by a form feed or a vertical tab, which is no why, hid the finding.
+check optout-formfeed argjson-list $'# lint-traps:\f' 'jq -n --argjson ch "[${ch# }]" "\$ch"'
+check optout-vtab argjson-list $'# lint-traps: \v' 'jq -n --argjson ch "[${ch# }]" "\$ch"'
 
 # Bug: a raw GNU-only call passed the lint and failed only on a stock macOS host, where portable.sh's helper works.
 check realpath-bad raw-realpath 'd=$(realpath "$1")'

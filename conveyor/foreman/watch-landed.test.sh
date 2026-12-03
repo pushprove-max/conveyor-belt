@@ -187,7 +187,7 @@ check 'one wait of two ended, both landed: one wake' poll endedone
 check 'it names the landing still awaited' has endedone 'endedone: #2 landed as 100000000002: your step is due'
 check 'and not the one whose wait was ended' nope grep -qF '#1 landed' "$T/endedone.wake"
 
-# An owed-check line of state.md (owed.sh) whose issue lands wakes the Foreman, as an awaited issue does, with no
+# An owed-check line of state.md (common_wake.py owed_lines) whose issue lands wakes the Foreman, as an awaited issue does, with no
 # await line. Bug it catches (#2042): the landing ended such a line with no word, so the check it owed was never made.
 # A '- DONE' item, and a line that is no owed check, wake nothing. "compare" and "beside" are each on a line alone, so
 # each is shown to count by itself.

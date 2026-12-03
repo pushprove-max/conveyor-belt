@@ -227,7 +227,7 @@ exit 1
 }
 
 # Bugs: nothing runs the report weekly, puts its lines to the owner or files the card on a yes; the procedure's dated
-# item is not one the Foreman's start names when it is over 7 days old (state_old(), foreman/start-state.sh), so the
+# item is not one the Foreman's start names when it is over 7 days old (state_old(), pylib/foreman/context.py), so the
 # week passes with nothing to say so. The weekly run, the picker and the card are the Foreman's Claude session's,
 # steered only by `foreman.sh procedures`, so those are read from what it prints; the item is run through state_old.
 t_pitfallsforeman() {
@@ -242,7 +242,7 @@ t_pitfallsforeman() {
   [ -n "$item" ] || fail "the section Findings that repeat gives no dated item for the saved state: $s"
   d=$(TZ=America/New_York p_date "@$(($(date +%s) - 8 * 86400))" +%F)
   printf '%s\n' "${item/<date of the last run>/$d}" > "$T/$CASE/state.md"
-  note=$(. "$SRC/foreman/start-state.sh" && state_old "$T/$CASE/state.md")
+  note=$(PYTHONPATH=$SRC python3 -S -c 'import sys; from pylib.foreman.context import state_old; sys.stdout.write(state_old(sys.argv[1]))' "$T/$CASE/state.md")
   [ "$note" = "# Note: 1 open item(s) are older than 7 days: $d" ] \
     || fail "the start's old-item note over the item \"${item/<date of the last run>/$d}\" is: $note"
 }

@@ -44,10 +44,10 @@ def plug_untag(s):
 class _Cause:
     """plug_cause's state as it reads the clauses of a line in turn."""
 
-    def __init__(self, allcause=False):
+    def __init__(self):
         self.head, self.tail, self.cause = [], [], ""
         self.moved = self.incause = self.intail = self.tailtag = False
-        self.allcause = allcause  # the first clause, the command, is tagged: all text before the fields is the cause
+        self.fixed = 0  # the clauses at the head's start that stay there: a tagged first clause, already in the cause
 
     def tagged(self, c, p, before):
         """A clause that holds [likely]: the clause to keep in place, or None when it went into the cause."""
@@ -63,7 +63,7 @@ class _Cause:
         # it, so that clause is part of the same guess and goes into the cause too ("the cache, maybe, is stale"). A
         # one-word guess that is no hedge ("timeout") has its own subject: the clause before it stays outside.
         c = first = plug_untag(c)
-        while self.head and not self.intail and HEDGE.match(first.lower()):
+        while len(self.head) > self.fixed and not self.intail and HEDGE.match(first.lower()):
             first = self.head.pop()
             c = plug_join(first, c)
         self.cause = plug_join(self.cause, c)
@@ -72,12 +72,6 @@ class _Cause:
     def read(self, c):
         p = c.lower().split("[likely]", 1)[0]
         before = plug_join(c[:len(p)])
-        if self.allcause and not self.intail and not TAILRE.fullmatch(before):
-            # In order, so the note still starts with the line's command (command_of) after the cause label.
-            self.moved = True
-            s = c.split(":", 1)[1] if c.lower().startswith("cause not checked:") else c
-            self.cause = plug_join(self.cause, plug_untag(s))
-            return
         if c.lower().startswith("cause not checked:"):
             self.incause, self.cause = True, plug_join(self.cause, c.split(":", 1)[1])
             return
@@ -99,21 +93,26 @@ def plug_cause(text):
     are read). A text with neither [likely] nor that part is both, as it is. Clauses end at ", " or "; ". A card,
     evidence or filed clause is only one that has the field's own shape (a card id or "-", one path with a "/" or
     "-"), so a cause that says ", card lookups use old data" stays in the cause, and an empty field ends it.
-    When the first clause (the command or step) holds [likely], all the text before the fields goes into the part in
-    its own order, so the body starts with the line's command after the label and a filed line finds it (unnote)."""
+    When the first clause (the command or step) holds [likely], it stays first, untagged, so the body starts with the
+    line's command and a filed line finds it (unnote), and the cause part starts with it too; the clauses after it are
+    read as on any line, so an observation stays outside the cause and its evidence path is read from the base."""
     if "[likely]" not in text.lower() and "cause not checked:" not in text.lower():
         return text, text
     clauses = text.replace("; ", ", ").split(", ")
     first = clauses[0].lower()
     tagfirst = "[likely]" in first and not first.startswith("cause not checked:") \
         and not TAILRE.fullmatch(plug_join(clauses[0][:len(first.split("[likely]", 1)[0])]))
-    st = _Cause(tagfirst)
+    st, cmd = _Cause(), ""
+    if tagfirst:
+        cmd, st.moved, st.fixed = plug_untag(clauses.pop(0)), True, 1
+        st.head.append(cmd)
     for c in clauses:
         st.read(c)
     base = plug_join(*st.head, *st.tail)
     if not st.moved:
         return text, base
-    head, cause = ([], plug_join(*st.head, st.cause)) if st.tailtag else (st.head, st.cause)
+    # A tag after the fields puts the whole text before them in the cause, the command already at its start.
+    head, cause = ([], plug_join(*st.head, st.cause)) if st.tailtag else (st.head, plug_join(cmd, st.cause))
     return plug_join(*head, f"cause not checked: {cause or 'not stated'}", *st.tail), base
 
 
@@ -142,15 +141,16 @@ def command_of(text):
 def moved_command(text, what):
     """True when the note TEXT is the filed line WHAT as the hook before #2693 saved it with a [likely] first clause: that
     clause moved behind the clauses after it ("it should pass, cause not checked: setup fails" for "setup fails
-    [likely], it should pass"). Its cause part starts with the filed command, and each clause before that part is one of
-    the filed line's other clauses outside its own cause part: a note of another problem whose unchecked cause only
-    names that command ("git push fails, cause not checked: setup fails") stays, and so does one whose clauses the
-    filed line names only in its unchecked cause."""
+    [likely], it should pass"). Its cause part starts with the filed command, and its first clause (what the command
+    did) is one of the filed line's other clauses outside its own cause part; the clauses after it may be in other
+    words ("it should finish"). A note of another problem whose unchecked cause only names that command ("git push
+    fails, cause not checked: setup fails") stays, and so does one whose first clause the filed line names only in its
+    unchecked cause."""
     def cause_at(cs):
         return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
     note, line = (x.replace("; ", ", ").split(", ") for x in (text, what))
     k, own = cause_at(note), {c.strip() for c in line[1:cause_at(line)]}
-    return 0 < k < len(note) and command_of(note[k]) == command_of(what) and all(c.strip() in own for c in note[:k])
+    return 0 < k < len(note) and command_of(note[k]) == command_of(what) and note[0].strip() in own
 
 
 def unnote(notes, card, what):

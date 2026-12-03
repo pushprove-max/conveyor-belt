@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The idle rule of conveyor/lib/reidle.sh for the Foreman's Python side: its IDLE test (the jq `def idle` that
-watch-conveyor.sh's PROBLEMS and reidle() read a snapshot by) and its IDLETEXT, the same in each. reidle.sh says why
-each part of the test is there. reidle.sh stays for its bash callers; conveyor/pylib/tests/foreman/test_idle.py runs
-both on the same snapshots."""
+"""The idle test of the Foreman's Conveyor watcher (watch_conveyor.py: its PROBLEMS' $idle and reidle()) and of
+idle_fresh.py, and IDLETEXT, the idle row's text, which the waiter (waiter.sh) reads at its start by `idle-fresh.sh
+--text` for pending_run (lib.sh). Idle: nothing on the belt and nothing to pick. Not idle when the card records changed after the snapshot was
+made (recordsNewer, commands/snapshot.sh): its empty belt can leave out a card begun since (#1032); nor when the
+control record did (controlNewer): its next can leave out an issue released since (#1961).
+conveyor/pylib/tests/foreman/test_idle.py runs it on each form of snapshot."""
 from ..rowsview import g
 from ..snapshot.acts import values
 
@@ -21,7 +23,8 @@ def jq_e(text, f):
 
 
 def idle_of(v):
-    """`idle` of reidle.sh IDLE, of one value: an object with nothing on the belt and nothing to pick, and no card record
+    """The idle test of one value, as jq's `def idle: type == "object" and .belt == [] and (.queue.next // null) == []
+    and .recordsNewer != true and .controlNewer != true` reads it: an object with nothing on the belt and nothing to pick, and no card record
     or control record changed after it was made. JqError (rowsview g) where jq stops (a .queue that is no object)."""
     # `.queue.next // null == []` is `.next == []`: false and null both give null, which is not [].
     return (isinstance(v, dict) and v.get("belt") == [] and g(v, "queue", "next") == []

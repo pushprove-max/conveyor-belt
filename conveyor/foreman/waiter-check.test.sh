@@ -106,7 +106,8 @@ echo 's1 2026-12-01T00:00:00Z' > "$FD/session"
 ended "$S1"; [ "$(wpid)" = "$h" ] && kill -0 "$h" || fail "the hook with a waiter running changed or ended it ($h): $(cat "$FD/waiter.pid")"
 
 # What waiter.sh --check itself runs for the marked session s1, its waiter running: no jq read of stop_hook_active and
-# no reidle.sh, which only a stop needs. Bug caught: the check ran with the mark naming another session, so the waiter
+# no idle-fresh.sh (the idle line's text pending_run reads, and the fresh read of idle wakes), which only a stop needs.
+# Bug caught: the check ran with the mark naming another session, so the waiter
 # returned at its role check, and a read after that check, on the Foreman's own path, was never traced.
 CASE=checkreads
 : > "$T/jq.log"
@@ -114,7 +115,7 @@ printf '%s' "$S1" | PATH="$T/bin:$PATH" bash -x "$SRC/waiter.sh" --check > /dev/
 grep -q 'flock -n .*waiter\.lock' "$T/trace" \
   || fail "for input $S1, the trace of waiter.sh --check does not reach the waiter.lock check after the role check, so it proves nothing: $(tail -n 20 "$T/trace")"
 ! grep -q stop_hook_active "$T/jq.log" || fail "for input $S1, waiter.sh --check read stop_hook_active with jq: $(cat "$T/jq.log")"
-! grep -q 'reidle\.sh' "$T/trace" || fail "for input $S1, waiter.sh --check loaded reidle.sh: $(grep 'reidle\.sh' "$T/trace")"
+! grep -q 'idle-fresh\.sh' "$T/trace" || fail "for input $S1, waiter.sh --check ran idle-fresh.sh: $(grep 'idle-fresh\.sh' "$T/trace")"
 [ "$(wpid)" = "$h" ] && kill -0 "$h" || fail "for input $S1, waiter.sh --check changed or ended the running waiter ($h): $(cat "$FD/waiter.pid")"
 
 # D3 (#2115): the marked session whose waiter has ended (waiter.lock free) goes on to waiter.sh, which starts one that

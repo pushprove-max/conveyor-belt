@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the snapshot of a card blocked after it landed, the snapshot's use of the records' lock, and the
-# Foreman's notes on blocked cards in it.
+# Engine cases: the snapshot of a card blocked after it landed, the snapshot's use of the records' lock, the
+# Foreman's notes on blocked cards in it, and a blocked card retry gave back since the kept build.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -273,4 +273,58 @@ t_snapwaitson() {
   exec {lk}>&-
   [ "$out" = '[["c1","c20261101T000000-alpha-0"],["c2","c20261101T000000-alpha-0"],["c3",null],["c4",null]]' ] \
     || fail "with c1 blocked on c0 before the build, then c2 on c0, c3 on none and c4 on 7 after it, recordsNow's blocked [card, waitsOn] are: $out"
+}
+
+# Bug it catches (#2699): after a Foreman's `retry 7 --no-decision` of a card blocked on the owner's question (its
+# lines out of the records, the issue still held) and the owner's release, the kept snapshot still listed #7 as held
+# for its blocked card ("card blocked: retry" in `foreman status`) and c7 in Needs you until the next build, while
+# `retry 7` said #7 had no card and to release it: each sent the owner to the other. Here retry, while the control
+# record holds #7, names that record and not "has no card"; once released, the kept snapshot drops c7 from #7's
+# reasons and from Needs you, and the next pick starts a new card of #7.
+t_snapnodecision() {
+  ckpt after_nogo
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'block c7 7 "$FXWT" "build: ${NEEDSOWNER}a.txt or b.txt"'
+  [ "$RC" = 0 ] || fail "c7 could not be blocked: $(cat "$T/$CASE/run.out")"
+  loop control hold 7 > /dev/null || fail "control hold 7 failed"
+  local snap out rc lk c n
+  snap=$(loop snapshot --fresh) || fail "snapshot --fresh exited non-zero"
+  [ "$(jq -c '[.open.held[] | select(.issue == 7) | .reasons[] | select(.kind == "card") | [.step, .card]]' <<<"$snap")" = '[["blocked","c7"]]' ] \
+    || fail "before the retry, the snapshot does not hold #7 for its blocked card c7: $(jq -c '.open.held' <<<"$snap")"
+  out=$(CONVEYOR_RETRYBY=foreman loop retry 7 --no-decision 2>&1) && [ "$(jq -c '.held' "$ST/control.json")" = '[7]' ] \
+    || fail "retry 7 --no-decision by the Foreman did not give c7 back with #7 still held: $out"
+  out=$(loop retry 7 2>&1); rc=$?
+  [ "$rc" != 0 ] && [[ $out == *"issue #7 is held in the control record $ST/control.json"*"\`conveyor.sh control release 7\`"* ]] && [[ $out != *"has no card"* ]] \
+    || fail "retry 7, held in the control record with no card, did not name that record, or said it has no card (exit $rc): $out"
+  loop control release 7 > /dev/null || fail "control release 7 failed"
+  # The build is held off (its lock held), so the snapshot printed is the kept one, from before the retry.
+  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk" || fail "the kept lock could not be held"
+  snap=$(loop snapshot); exec {lk}>&-
+  [ "$(jq -c '[.recordsNewer, [.open.held[] | select(.issue == 7) | .reasons[] | select(.kind == "card")], [.needsYou.blocked[] | select(.card == "c7")]]' <<<"$snap")" = '[true,[],[]]' ] \
+    || fail "after retry 7 --no-decision and the release, the kept snapshot still holds #7 for c7 or lists c7 in Needs you: $(jq -c '[.recordsNewer, .open.held, [.needsYou.blocked[].card], .recordsNow.gone]' <<<"$snap")"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'locked pick "" "" "$(cat "$STUB/issues.json")"'
+  read -r c n _ < "$T/$CASE/run.out"
+  [ "$RC" = 0 ] && [ "$n" = 7 ] && [ "$c" != c7 ] || fail "the pick after the release did not start a new card of #7: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the kept snapshot dropped a card retry gave back from Needs you's blocked list but not from its
+# waiting list (a card stopped for the owner's yes), so c7 stayed in Needs you as waiting for the yes from the retry
+# until a new card of #7 started (another filter drops it then). No card of #7 is picked here, so only the kept
+# snapshot's filter of the cards retry gave back (GONENOW, commands/snapshot.sh) can drop c7.
+t_snapyesretried() {
+  ckpt after_nogo
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'block c7 7 "$FXWT" "${YES}a new button"'
+  [ "$RC" = 0 ] || fail "c7 could not be blocked for the owner's yes: $(cat "$T/$CASE/run.out")"
+  local snap out lk
+  snap=$(loop snapshot --fresh) || fail "snapshot --fresh exited non-zero"
+  [ "$(jq -c '[[.needsYou.waiting[].card], [.needsYou.blocked[].card]]' <<<"$snap")" = '[["c7"],[]]' ] \
+    || fail "before the retry, the snapshot does not list c7, blocked for the yes, in Needs you's waiting alone: $(jq -c '.needsYou' <<<"$snap")"
+  # The build is held off (its lock held), so the snapshot printed is the kept one, from before the retry.
+  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk" || fail "the kept lock could not be held"
+  out=$(loop retry 7 2>&1) || { exec {lk}>&-; fail "retry 7 of c7, blocked for the yes, exited non-zero: $out"; }
+  snap=$(loop snapshot); exec {lk}>&-
+  [ "$(jq -c '[.recordsNewer, [.belt[]? | select(.issue == 7)], [.needsYou.waiting[].card]]' <<<"$snap")" = '[true,[],[]]' ] \
+    || fail "after retry 7 and before a new card of #7 starts, the kept snapshot still lists c7 in Needs you's waiting: $(jq -c '[.recordsNewer, [.belt[]?.card], .needsYou.waiting, .recordsNow.gone]' <<<"$snap")"
 }

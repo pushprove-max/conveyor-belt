@@ -89,6 +89,62 @@ t_cliexitcodex() { ce_table build codex; }
 t_cliexitopencodev1() { ce_table build opencode-v1; }
 t_cliexitopencodev2() { ce_table build opencode-v2; }
 t_cliexitagy() { ce_table build agy; }
+
+# The table's runner of the build whose exit 0 ends with no output (0 output tokens, no reply, no change: session1()'s
+# nout, retried by apitries()): ce_run's, as on a failed exit (the step blocks, posting its reason), and the reason
+# names the model call that returned no output, with the CLI as the engine names it and its exit, after the 5 tries.
+ce_nooutrun() { # <cli> <stub> <record file> <exit>
+  local a=${1%-v[12]}; [ "$a" != agy ] || a=antigravity
+  ce_run "$1" "$2" "$3" 1 || return 1
+  grep -qF "build: the model call returned no output ($a, exit 0, 0 output tokens, no reply) at each of 5 tries" "$3" \
+    || { echo "ce_nooutrun: the build on $1 that returned no output did not block with that reason: $(head -c 300 "$3")" >&2; : > "$3"; return 1; }
+}
+# ce_noout <cli>: the table's row of <cli> at its exit 0 alone, the CLI's shared stub answering in that CLI's shape with
+# no reply and 0 output tokens, and changing nothing.
+ce_noout() {
+  # shellcheck disable=SC2034 # CR_CODES: the table's columns, read by cr_check (helpers/cliredact.sh): exit 0 alone here
+  local e CE_STEP=build CR_CODES=0
+  ce_row "$1" model
+  case $1 in
+    claude) : > "$STUB/build"; jq -cn '{type: "result", is_error: false, result: "", usage: {input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0}}' > "$STUB/claude-usage" ;;
+    codex) echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":0}}' > "$STUB/codex-usage" ;;
+    opencode-v1 | opencode-v2) : > "$STUB/opencode-answer"; echo '{"input":100,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}' > "$STUB/opencode-usage" ;;
+    # stub: agy is not installed where the tests run; this one ends a run with a SUCCESS result of no reply and 0 output tokens
+    agy) printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' '[ "$1" != conversations ] || exit 0' \
+        'cat > /dev/null; echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\",\"init\":{\"model\":\"gem-1\"}}"' \
+        'echo "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"\",\"num_turns\":1,\"usage\":{\"input_tokens\":30,\"output_tokens\":0}}}"' \
+        > "$STUB/agy.shared" || fail "the agy stub" ;;
+  esac
+  e=$(cr_check ce_nooutrun "$T/$CASE/table" "$1" 2>&1) || fail "the build on $1 that returned no output: $(tr '\n' ' ' <<<"$e")"
+}
+# Issue 2701. Bug it catches: a build whose CLI exited 0 at once with 0 output tokens and no reply (no model turn ran)
+# was taken for a session that chose to do nothing, and its reason hid that the model call returned nothing; and the
+# reason of the new end must not show the CLI's words, with their bearer token. A case for each CLI of the table.
+t_cliexitnooutclaude() { ce_noout claude; }
+t_cliexitnooutcodex() { ce_noout codex; }
+t_cliexitnooutopencodev1() { ce_noout opencode-v1; }
+t_cliexitnooutopencodev2() { ce_noout opencode-v2; }
+t_cliexitnooutagy() { ce_noout agy; }
+# Bug: a build the model API refused with a 429 at each of 5 tries (apitries(), lib/session.sh) put the API's words
+# under its reason with no cliwords(), so a bearer token in them went to the card's line and the comment on its issue.
+# The table's 401 ends a try at once and never reaches that reason. A case for each CLI of the table.
+# ce_apirun: ce_run's, and on exit 1 the reason is the fifth refusal's, so a build that stopped at the first 429 with
+# the ordinary failure (redacted, so the token checks pass) fails the cell.
+ce_apirun() { # <cli> <stub> <record file> <exit>
+  ce_run "$@" || return 1
+  [ "$4" != 1 ] || grep -qF 'build: the model API refused (429) at each of 5 tries' "$3" \
+    || { echo "ce_apirun: the build on $1 refused with a 429 (exit 1) did not block with the reason of the fifth try: $(head -c 300 "$3")" >&2; : > "$3"; return 1; }
+}
+ce_api() { # <cli>
+  local e CE_STEP=build
+  ce_row "$1" model
+  e=$(CR_STATUS=429 cr_check ce_apirun "$T/$CASE/table" "$1" 2>&1) || fail "the build on $1 refused with a 429: $(tr '\n' ' ' <<<"$e")"
+}
+t_cliexitapiclaude() { ce_api claude; }
+t_cliexitapicodex() { ce_api codex; }
+t_cliexitapiopencodev1() { ce_api opencode-v1; }
+t_cliexitapiopencodev2() { ce_api opencode-v2; }
+t_cliexitapiagy() { ce_api agy; }
 # Bug: a Claude review (claudereview()) or an agy review (antigravityreview(), lib/agy.sh) that failed put the CLI's
 # raw stderr, with its bearer token, in its reason, so in the card's line and the comment on its issue. A case for each
 # CLI of the table, as each has a review of its own.

@@ -445,7 +445,9 @@ you said yes to it, and takes the built label off it. When it is stopped or lose
 link, or GitHub did not answer in time, the Foreman looks for the issue in the project before it files again: GitHub
 can make the issue and still not answer. When the command printed `Card queued with no GitHub issue: <title>` before
 it stopped, the card is in the record and has no issue: the command ends with success and tells the Foreman not to
-order the card again.
+order the card again. When any other `foreman.sh ask` command is stopped at its time limit, it prints
+`foreman: <command> was stopped at its <n>-second limit` on stderr and ends with the exit of the stop. The time limit
+is the `ASK_LIMIT` environment value.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).
@@ -455,6 +457,13 @@ unless `XDG_DATA_HOME` says otherwise). Its path does not change when the engine
 `foreman.sh` of the engine the project runs, the one its hooks run. The start writes it again when it is not there
 or not up to date. When the start cannot write it, the start's text begins with a `# WARNING:` line that says so: the
 start's `foreman.sh` command then may not run, or may run the command that is already there.
+
+`foreman.sh` is Python: it runs `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit
+status. The other Foreman scripts in `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and
+`tell.sh`) are Python too, each at its own path. These files stay bash: the waiter (`waiter.sh`), which
+runs after each tool call, at each prompt, at each session start and at each stop, the filing hook (`filing-hook.sh`),
+which runs before and after each Bash command, the session marks (`marks.sh`), the watcher's wait between two polls
+(`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
 A card that moves from one step to the next, as from build to review, gives no wake.
 
@@ -525,14 +534,15 @@ The line says what the Foreman saw: the command or step, what it did and what th
 Foreman checked in the code or the logs goes in what it did, with where it checked. A cause that it did not check goes
 in the last part of the line before the card, as `cause not checked: <text>`. The line is never refused for that part.
 A clause that holds `[likely]` outside the part is noted inside it. When the command or step itself holds `[likely]`,
-all of the line before the card goes into the part. The report that you file from the Board shows the
+it stays first in the line and also starts the part. The other parts stay where they are. The report that you file from the Board shows the
 part on its own line, as `Cause (not checked): <text>`.
 
 Each such problem also goes into `plugin-bugs.md` in the Foreman's folder, one line each: the time, the card, what the
 Foreman saw and the evidence path. A line with `filed as #<n>` does not go into the file. It removes the line of
 the same card and the same command or step (the text before the first comma), and an older line of that problem that
 already has an issue number. It also removes an older line that has the command after `cause not checked:` and
-only other parts of the filed line before it, such as `it should pass, cause not checked: setup fails`. A part of
+starts with another part of the filed line, such as `exits with status 1, it should pass, cause not checked: setup
+fails` for a filed line that says `setup fails, exits with status 1, it should finish`. A part of
 the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. Upper and lower case in a command are
 different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
 the path of that file.
@@ -547,7 +557,8 @@ that the Foreman's watchers still use. A later update deletes it, after those wa
 `/units` and its pane show one Foreman line:
 
 - **Foreman listening**, in the colour for success: this session is the Foreman, its waiter runs from the Conveyor
-  version that the project uses now, and its four watchers run.
+  version that the project uses now, and its four watchers run. A new waiter that has not started its watchers yet
+  shows each of them as `starting`, and the line still says the Foreman is listening.
 - **Foreman not listening**, in the colour for a warning, with the reason:
   - `not the Foreman session`: another session has the Foreman role, or no session has it. In the Foreman's own
     session, run `/conveyor-belt:foreman` to take the role again.
@@ -557,7 +568,7 @@ that the Foreman's watchers still use. A later update deletes it, after those wa
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
   - `watcher down: <name>`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped and did not start
-    again.
+    again, after the waiter started its watchers.
 
 `/units` and the pane show one more line under it: the session that has the role, the waiter's process and its
 version, and the state of each watcher. A project where no session has the role and no Foreman is set up shows no

@@ -201,7 +201,7 @@ def accounts(cache_dir, now, usage_file=None):
             found.append((d, metadata(d)))
     # The folder in use is the one written last among all of them, the host file's too.
     in_use = active_folder(found)["folder"]
-    # This machine's Foreman sessions (conveyor/foreman/lib.sh's mark, one a project or group): each is `foreman/session`
+    # This machine's Foreman sessions (conveyor/pylib/foreman/common_filing.py's mark, one a project or group): each is `foreman/session`
     # in its project's state folder, which is the host file's stateDir for the host file's own checkout and the
     # checkout's conveyor/state for any other (conveyor.sh's ST). The projects are the host file's records and the
     # main checkout of the one this script is in (a linked worktree's Foreman is its main checkout's). A group's mark

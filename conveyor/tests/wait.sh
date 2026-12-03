@@ -76,6 +76,23 @@ lockwaits() {
   for k in $(pgrep -P "$1"); do lockwaits "$k" && return 0; done
   return 1
 }
+# pylockat <foreman.sh command> <arg>...: the Foreman command (pylib/foreman/main.py, the module foreman.sh runs;
+# PYTHONPATH names conveyor/) whose each wait at the lock file $LOCKAT (common._flock_wait on that file) first makes
+# the file $LOCKED. A Python command takes its lock in its own process (fcntl.flock), with no flock child for under()
+# to see, and no process state says on every system that it waits at that lock (a sleeping process may wait on
+# anything): the test waits for $LOCKED, made once the command has done all it does before the lock. Not through
+# foreman.sh: the wait is a call inside the command's own process, which no stub on PATH reaches.
+pylockat() {
+  python3 -S -c 'import os, sys
+from pylib.foreman import common, main
+real = common._flock_wait
+def wait(fd, sec):
+    if os.fstat(fd).st_ino == os.stat(os.environ["LOCKAT"]).st_ino:
+        open(os.environ["LOCKED"], "a").close()
+    return real(fd, sec)
+common._flock_wait = wait
+sys.exit(main.main(sys.argv[1:]))' "$@"
+}
 # cases_side <prefix> <case>...: runs <prefix><case> for each case in a background shell, at most 8 at a time,
 # starting the next when one ends, then waits for the rest. Returns 1 when a case failed. Only its own shells are
 # counted and waited for: a background job the caller started before is left alone.

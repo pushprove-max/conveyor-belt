@@ -352,7 +352,7 @@ t_autohoststop() {
 }
 
 # Bug (#1571, review): `auto send` did nothing while auto was off, so an item the owner took out of the profile after
-# auto off stayed in the host's rulings.jsonl, and the watcher there (foreman/lib.sh retryable(), by `auto reserved`)
+# auto off stayed in the host's rulings.jsonl, and the watcher there (pylib/foreman/common_wake.py retryable(), by `auto reserved`)
 # kept holding the review blocks the owner's standing review-retry must retry. The send after auto off carries [].
 t_autohostoff() {
   local out; autohost

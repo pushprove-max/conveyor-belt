@@ -63,7 +63,7 @@ t_standingrelfix() {
 }
 
 # Bug: when `auto reserved` fails on the card's host (an owner's profile there that cannot be read), the watcher wakes
-# the Foreman with the block's own reason and runs no retry (retryable(), foreman/lib.sh). A review-retry rule that
+# the Foreman with the block's own reason and runs no retry (retryable(), pylib/foreman/common_wake.py). A review-retry rule that
 # names only a failed retry and a reserved-word block lets the Foreman tell the owner a retry failed when none ran.
 # Bug: reviewretry() (foreman/watch-conveyor.sh) also wakes the Foreman after a retry that worked when
 # `auto act review-retry` fails ("was retried (review-retry), but the act was not logged"); a rule that calls every

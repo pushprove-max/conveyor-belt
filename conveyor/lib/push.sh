@@ -1010,12 +1010,12 @@ trialflag() {
 }
 clean() { tidy "$1"; leftkeep "$1"; rm -f "$1".out "$1".out.first "$1".out.first-* "$1".outerr.first "$1".outerr.first-* "$1".out.unpriced "$1".reply.kept "$1".reply.kept-* "$1".err "$1".review "$1".test "$1".withdrawn "$1".fucards "$1".fulow "$1".outside "$1".effects "$1".outfiled "$1".approvals "$1".spent "$1".trailers "$1".waits "$1".waits.cap "$1".waits.cap.*; rm -rf "$1".testlog "$1".rounds; }
 # The class of a failed build session (session()'s reason), for its blocked line (block()'s BLOCKCLASS) and the
-# metrics: api error (refused at each try, apitries()), stall (stalled twice, session1()), timeout (the time limit's
+# metrics: api error (refused, or no output, at each try, apitries()), stall (stalled twice, session1()), timeout (the time limit's
 # exit 124, exitsaid()), else nothing: the metrics then read the class from the reason (blockclass, jq/metrics.jq:
 # prompt too long, engine error, else session failed), as they read no change. A proof check is named where it blocks (cardbuild()).
 failclass() { # <reason>
   case $1 in
-    'the model API refused'*) echo 'api error' ;;
+    'the model API refused'*|'the model call returned no output'*) echo 'api error' ;;
     'stalled twice at '*) echo stall ;;
     'session failed (exit 124'*) echo timeout ;;
   esac

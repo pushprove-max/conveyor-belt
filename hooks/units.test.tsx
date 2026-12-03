@@ -1640,6 +1640,16 @@ test('a snapshot that cannot be read still shows the Foreman indicator in /units
   expect(await draw($, 'Pane')).toContain('role: other')
 })
 
+// Issue 2703: a new waiter writes waiter.pid before it starts its watchers, and the fetch then says each one is
+// starting. Bug it catches: /units said "watcher down: conveyor" after each stop of the Foreman while every watcher ran.
+const STARTING = 'conveyor:starting limit:starting alerts:starting idle:starting'
+test('D2: a fetch line with every watcher starting draws the Foreman as listening, with no watcher down', async ($, on) => {
+  const { text } = await foremanWorld($, on, withForeman(['me', '4242', COMMIT_A, 'me', '1', COMMIT_A, STARTING]))
+  expect(text).toContain('\nForeman listening\n  role: me (this one) · waiter 4242 on aaaaaaa · watchers: conveyor starting, limit starting,\n    alerts starting, idle starting\n')
+  expect(text).not.toContain('watcher down')
+  expect(await draw($, 'Pane')).toContain('Foreman listening')
+})
+
 // A /clear gives the Foreman's folder a new role mark, and /units showed it only at the next fetch (a minute, or a slow
 // one's 75 s later). The mod looks at the write times of `session` and waiter.pid each second and, on a change, reads
 // the Foreman line alone. The folder is the one the fetch's foremandir line names.
@@ -1715,6 +1725,32 @@ test('a waiter.pid that changes is read within a second as well', async ($, on) 
   await w.clock.advance(1000)
   expect(foremanReads(w).length).toBe(2)
   expect(await draw($, 'Pane')).toContain('Foreman not listening: waiter down: ended')
+})
+
+// Issue 2703: the waiter writes watchers.pid once its watchers run, after waiter.pid. Bug it catches: only the role
+// mark and waiter.pid were watched, so a read in the gap before the watchers started (each one starting) stayed until
+// the minute's fetch.
+test('D2: a watchers.pid that changes makes the tick read the Foreman line again within a second', async ($, on) => {
+  const w = await clearWorld($, on)
+  w.fetch = inFolder(['me', '4242', COMMIT_A, 'me', '1', COMMIT_A, 'conveyor:up limit:up alerts:up idle:down'])
+  w.files.set(PID, { text: '4243 a me', at: NOW + 500 })
+  await w.clock.advance(1000)
+  expect(foremanReads(w).length).toBe(2)
+  expect(await draw($, 'Pane')).toContain('Foreman not listening: watcher down: idle')
+  // Only watchers.pid changes now: the row is drawn from a new read.
+  w.fetch = MINE
+  w.files.set(`${FD}/watchers.pid`, { text: '4300 1\n', at: NOW + 1500 })
+  await w.clock.advance(1000)
+  expect(foremanReads(w).length).toBe(3)
+  expect(await draw($, 'Pane')).toContain('Foreman listening')
+  // The waiter writes watchers.pid again each time it starts a watcher: a rewrite of the file that is already there is
+  // read too. The rewrite keeps the file's size, so only its write time changes. Bug it catches: a key that changed
+  // only when watchers.pid came or went, or that was built from its size rather than its write time (review F2).
+  w.fetch = inFolder(['me', '4242', COMMIT_A, 'me', '1', COMMIT_A, 'conveyor:up limit:up alerts:down idle:up'])
+  w.files.set(`${FD}/watchers.pid`, { text: '4301 1\n', at: NOW + 2500 })
+  await w.clock.advance(1000)
+  expect(foremanReads(w).length).toBe(4)
+  expect(await draw($, 'Pane')).toContain('Foreman not listening: watcher down: alerts')
 })
 
 // Issue 1449 (R441). Bug it catches: the changed record was dropped from the ones to build fresh when its fetch failed,

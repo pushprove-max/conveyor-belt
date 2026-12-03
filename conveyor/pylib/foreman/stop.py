@@ -2,7 +2,7 @@
 """stop.sh state | reply -- the Foreman's Stop hooks (the Foreman session only; every other session passes).
 state: each stop first archives the '- DONE' items of the saved state ($FD/state.md), with their indented lines
   (archive.py; a failure blocks the stop once with its error). While the open lines (all but those items:
-  common.open_lines) are over the cap (CAP in foreman.sh), the stop is blocked once with their size and a request to cut
+  common.open_lines) are over the cap (CAP in run.py, which the start reads too), the stop is blocked once with their size and a request to cut
   them to TRIM bytes; the second stop (stop_hook_active) passes, so it never loops. A warning at startup alone was
   ignored. So are open lines that wait on something that is over (overlines.py), with each line and why. First, each
   stop sends the owner's profile items to the build hosts when they changed since last sent (`conveyor.sh auto send`);
@@ -36,6 +36,7 @@ from ..snapshot.jqv import JqError, each, enc, g, jin, opt, truth
 from . import common
 from .overlines import overlines
 from .plugin_notes import PLUG, Notes, note_lines
+from .run import CAP, field_of
 from .unreported import unreported
 
 TRIM = 5500  # over the cap, the open lines are cut well under it, so the next turns have room before it refuses again
@@ -51,15 +52,7 @@ class Hook:
 
     def field(self, key, strings=False, default=None):
         """jq -r '.<key> // <default> [| strings]' of the input: each value's line, joined."""
-        out = []
-        for v in self.vals:
-            if v is not None and not isinstance(v, dict):
-                continue  # jq stops on that value, and goes on to the next
-            x = opt(v, key)
-            x = x if truth(x) else default
-            if x is not None and (isinstance(x, str) or not strings):
-                out.append(x if isinstance(x, str) else enc(x))
-        return "\n".join(out)
+        return field_of(self.vals, key, default, strings)
 
     def block(self, reason):
         """Refuses the stop, noted by its stop_key, so the waiter relays again a wake it relayed at it."""
@@ -108,11 +101,7 @@ def state(hook):
         hook.block("The owner's profile items (owner-way.md) did not reach a build host, so the engine there can still "
                    f"decide what a new item holds, until a later stop sends them: {sent.replace(chr(10), ' ')} Tell the "
                    "owner.")
-    m = re.search(r"^CAP=([0-9]+)[ ;]", common._read(os.path.join(common.FHERE, "foreman.sh")), re.MULTILINE)
-    if not m:
-        print("stop.sh: no CAP=<bytes> line in foreman.sh", file=sys.stderr)
-        return 2
-    cap, data = int(m.group(1)), common.open_lines(common.FD + "/state.md") or b""
+    cap, data = CAP, common.open_lines(common.FD + "/state.md") or b""
     msg = arch
     if len(data) > cap:
         msg = _join(msg, f"state.md has {len(data)} bytes of open lines, over its {cap}-byte cap: cut them to {TRIM} "

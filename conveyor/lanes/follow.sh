@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # follow.sh -- sourced, never run: how a lane's session start brings the lane to the project's current main (issue
 # 1908). Used by lanes/research.sh start (the research lane, which moves itself: follow there) and
-# foreman/foreman.sh fastlane (the fast lane: fastfollow, below); this file fetches main and words the start text's line.
+# foreman.sh start (start.py fastlane: the fast lane: fastfollow, below); this file fetches main and words the start text's line.
 # lanefetch <worktree> <main checkout>: fetches the main checkout's pack's defaultBranch from the pack's remote (a
 #   remote the repository has, never a URL) into refs/remotes/<remote>/<branch>, 20 s at most, and sets FROM to
 #   <remote>/<branch> and TO to its commit. When the pack cannot be read, the main checkout is another repository's,
@@ -40,7 +40,7 @@ lanestay() { # <worktree> <reason>
 
 lanemoved() { printf '# Your code is main at %s.\n' "$(git -C "$1" rev-parse --short HEAD)"; } # <worktree>
 
-# fastfollow <the fast lane's worktree>: the fast lane's move (foreman/foreman.sh fastlane, at a session's start, not
+# fastfollow <the fast lane's worktree>: the fast lane's move (start.py fastlane, at a session's start, not
 # after a compaction, which is no new session). The lane fast-forwards to main only when it holds no work of the
 # owner's: no change to a tracked file, staged or not, no new file git does not ignore, and no commit main lacks. It never rebases, merges or pushes;
 # with the owner's work it stays and the line says how far behind main it is. Bug (issue 1908): nothing moved the lane,

@@ -1,0 +1,439 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Foreman's role at a session's start and by claim: foreman.sh start, claim, off and words (main.py says what
+each does). The marked Foreman is gone when no running Claude process holds its session id (Claude Code's
+sessions/<pid>.json naming it, that pid running), or when its transcript (projects/*/<id>.jsonl) has not been written
+for GONE seconds: 24 hours, as its waiter wakes a live Foreman at least every 23 (waiter.sh)."""
+import contextlib
+import glob
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+from ..snapshot.jqv import opt, timegm, tostring
+from ..snapshot.timesplan import bashq
+from . import common, run
+from .common_claim import claim, claim_, claude_rec, told
+from .context import context
+
+GONE = 86400
+
+
+def plugin_root():
+    """The plugin's folder: CLAUDE_PLUGIN_ROOT, else the one this engine is in."""
+    return os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.realpath(os.path.join(common.CODE, ".."))
+
+
+def _first(path):
+    """`read -r x < <path>`: the file's first line, its outer blanks dropped; "" when it does not read."""
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return f.readline().strip(" \t\n")
+    except OSError:
+        return ""
+
+
+def _json(path):
+    """The first JSON value of the file; None when it does not read."""
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return json.JSONDecoder().raw_decode(f.read().lstrip())[0]
+    except (OSError, ValueError):
+        return None
+
+
+def _alive(pid):
+    """`kill -0 <pid>`: whether pid (a string) is a process this user may signal."""
+    if not re.fullmatch(r"[0-9]+", pid or ""):
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except OSError:
+        return False
+    return True
+
+
+def _date(t, fmt="%Y-%m-%d %H:%M %Z"):
+    """p_date of epoch seconds t, in local time."""
+    return time.strftime(fmt, time.localtime(t))
+
+
+# --- whether the marked session runs ------------------------------------------------------------------------------
+
+def holders(sid):
+    """[(pid, started in epoch seconds or "")] for each running Claude process holding the session."""
+    out = []
+    for f in sorted(glob.glob(glob.escape(run.cc()) + "/sessions/*.json")):
+        if f'"{sid}"' not in run.cat(f):
+            continue
+        v = _json(f)
+        p = opt(v, "pid")
+        if not isinstance(v, dict) or v.get("sessionId") != sid or not isinstance(p, (int, float)) or isinstance(p, bool) \
+                or p <= 0:
+            continue
+        s = v.get("startedAt")
+        st = str(int(s // 1000)) if isinstance(s, (int, float)) and not isinstance(s, bool) else ""
+        pid = tostring(p)
+        if _alive(pid) and "Z" not in (common._out(["ps", "-o", "stat=", "-p", pid]) or ""):
+            out.append((pid, st))
+    return out
+
+
+def written(sid):
+    """When the session's transcript was last written (epoch seconds), None with none."""
+    n = 0
+    for f in glob.glob(glob.escape(run.cc()) + "/projects/*/" + glob.escape(sid) + ".jsonl"):
+        try:
+            n = max(n, int(os.stat(f).st_mtime))
+        except OSError:
+            pass
+    return n or None
+
+
+def running(sid):
+    """Whether the session is not gone."""
+    if not holders(sid):
+        return False
+    w = written(sid)
+    return w is None or int(time.time()) - w <= GONE
+
+
+# --- names ----------------------------------------------------------------------------------------------------------
+
+def title():
+    """The Foreman session's name, "<first project mine names> - foreman" (a group's Foreman takes its first
+    project's)."""
+    m = common.mine(quiet=True)
+    return f"{m[0][0] if m else run.MAIN.rsplit('/', 1)[-1]} - foreman"
+
+
+def titled(sid):
+    """Notes in $FD/titled that Conveyor has named the session, so the words hook names a session that took the role
+    by claim (a Bash command, which no hook output can name) once, at its next prompt, and no later one."""
+    if not sid:
+        return
+    t = f"{common.FD}/titled.{os.getpid()}"
+    try:
+        os.makedirs(common.FD, exist_ok=True)
+        with open(t, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(sid + "\n")
+        os.replace(t, common.FD + "/titled")
+    except OSError:
+        pass
+
+
+def named():
+    """The Foreman's name in brackets, only when the host file gives it one other than "Foreman", so a start line
+    never reads "the Foreman (Foreman)"."""
+    return "" if common.NAME == "Foreman" else f" ({common.NAME})"
+
+
+# --- start ----------------------------------------------------------------------------------------------------------
+
+def start():
+    """start writes the session to $FD/started when it ends, marked or not, so the waiter's SessionStart hook beside it
+    (waiter.sh --start) reads the mark only once this hook's claim has ended, and ends at once in a session not marked."""
+    rc = start_()
+    if run.SID:
+        t = f"{common.FD}/started.{os.getpid()}"
+        try:
+            os.makedirs(common.FD, exist_ok=True)
+            with open(t, "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(run.SID + "\n")
+            os.replace(t, common.FD + "/started")
+        except OSError:
+            pass
+    return rc
+
+
+def _launched():
+    """Whether this is the launcher's first start: its launch file, consumed here."""
+    lid = os.environ.get("CONVEYOR_FOREMAN_LAUNCH", "")
+    if lid and common._read(common.FD + "/launch") == lid:
+        try:
+            os.unlink(common.FD + "/launch")
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def _take(sid, src):
+    """The claim, adoption or clear the start makes for the session: 0, or 1 when it failed. The launcher's first start
+    marks its session, fresh or opened by --resume or --continue; a /clear, a compaction or a /resume later in that
+    session, after a claim elsewhere or off, does not."""
+    launched = _launched()
+    if os.environ.get("CONVEYOR_FOREMAN") == "1" and sid and (src == "startup" or launched):
+        return 1 if claim(sid) != 0 else 0
+    if src in ("resume", "fork") and sid:
+        return 1 if common.locked(adopt_, sid, run.field("transcript_path")) != 0 else 0
+    if src == "clear" and sid:
+        return 1 if common.locked(cleared_, sid) != 0 else 0
+    return 0
+
+
+def start_():
+    sid, src = run.SID, run.field("source")
+    if _take(sid, src):
+        return 1
+    if common.foreman(sid):
+        run.say({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": run.sub(context()),
+                                        "sessionTitle": title()}})
+        titled(sid)
+        return 0
+    if sid and sid in common._read(common.FD + "/former", whole=True).split("\n"):
+        # Plain stdout at SessionStart reaches only Claude: systemMessage shows the owner the line too.
+        m = ("This session is no longer the Foreman: the role moved to another session or was turned off. "
+             "/conveyor-belt:foreman makes it the Foreman again.")
+        run.say({"systemMessage": m, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "# " + m}})
+        return common.locked(told, sid)
+    if fastlane():
+        return 0
+    if (src == "startup" and re.fullmatch(r"[A-Za-z0-9-]+", sid) and not os.environ.get("CONVEYOR_CARD")
+            and not os.environ.get("CONVEYOR_LANE") and inmain()):
+        return auto()
+    return 0
+
+
+def fastlane():
+    """Whether the session's folder (the hook input's cwd) is in the project's fast lane, a worktree with the lane's
+    push refusal in its own config (lib/lane.sh laneseal), once it printed the line that tells the session how to send
+    the Foreman a message (`conveyor.sh lane fast tell`, tell.sh). Bug (issue 1641): the lane had no way to. The command
+    runs through the plugin's shim, which finds the project's engine at each call: this install's path could be pruned
+    (lib/install.sh prune) while the session is open. The lane's line on where its code is: lanes/follow.sh."""
+    d = run.field("cwd") or "."
+    if common._out(["git", "-C", d, "config", "--worktree", "--get", "protocol.allow"]) != "never":
+        return False
+    at = ""
+    if run.field("source") != "compact":
+        try:
+            r = subprocess.run(["bash", "-c", '. "$1/../lanes/follow.sh" && fastfollow "$(git -C "$2" rev-parse --show-toplevel)"',
+                                "_", common.FHERE, d], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=False)
+            at = run.sub(r.stdout.decode("utf-8", "surrogateescape"))
+        except OSError:
+            pass
+    c = f"{bashq(plugin_root())}/shim.sh conveyor/conveyor.sh lane fast tell"
+    run.say({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
+             f"# Fast lane: send a message to the project's {common.NAME} (a finding, a question, a card to file or watch) "
+             f"with {c} '<message>'. It reaches the {common.NAME} in its next wake, named as the fast lane's."
+             + (f"\n{at}" if at else "")}})
+    return True
+
+
+def inmain():
+    """Whether this runs in a project's main checkout (one with a pack, .conveyor/project.json), never a worktree (a
+    card's, a lane's)."""
+    top = common._out(["git", "rev-parse", "--show-toplevel"])
+    if not top or not os.path.isdir(top) or not os.path.isdir(run.MAIN):
+        return False
+    return os.path.realpath(top) == os.path.realpath(run.MAIN) and os.path.isfile(run.MAIN + "/.conveyor/project.json")
+
+
+def auto_(sid):
+    """(under claim.lock) (0, the marked session) when it is live; else claims the role for this one: (its status, "")."""
+    m = common.marked()
+    if m and m != sid and running(m):
+        return 0, m
+    return claim_(sid), ""
+
+
+def auto():
+    """A new session in the main checkout takes the role, or is told to ask the owner whether to take it over."""
+    r = common.locked(auto_, run.SID)
+    if r == 1 or r[0] != 0:
+        m = (f"foreman: this session could not take the Foreman role at its start ({common.MARK}); /conveyor-belt:foreman "
+             "tries again.")
+        run.say({"systemMessage": m, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "# " + m}})
+        return 1
+    m = r[1]
+    if not m:
+        out = (f"This session is now the Foreman{named()}: no live session held the role, so it took it at its start; its "
+               "watchers start at once, with no turn needed.\n\n" + run.sub(context()))
+        run.say({"systemMessage": out.split("\n", 1)[0], "hookSpecificOutput": {
+            "hookEventName": "SessionStart", "additionalContext": out, "sessionTitle": title()}})
+        titled(run.SID)
+        return 0
+    st = next((s for _, s in holders(m) if s), "")
+    if st:
+        st = _date(int(st))
+    else:
+        at = (common._read(common.MARK).split("\n")[0].split(None, 1) + ["", ""])[1].strip()
+        try:
+            st = _date(timegm(at)) if at else _date(time.time())  # the claim's time, as claim_ writes it
+        except ValueError:
+            st = "unknown"
+    w = written(m)
+    w = _date(w) if w else "unknown"
+    p = ", ".join(r for r, _ in common.mine(quiet=True) or []) or "this project"
+    cmd = f"{bashq(plugin_root())}/shim.sh conveyor/foreman/foreman.sh claim {bashq(run.SID)}"
+    out = ("# Foreman: another live session holds the role, so this session did not take it. As your first act, before "
+           "anything else, ask the owner by the picker (AskUserQuestion), with this question and two options, \"Take "
+           "over\" and \"Leave it\":\n"
+           f"Session {m[:8]} (started {st}, last active {w}) is the Foreman of {p}. Make this session the Foreman instead?\n"
+           f"- On \"Take over\": run `{cmd}`. Its first line says this session is now the Foreman (the other session's "
+           "watchers stop): reply with that one line, and with the line on the prompt cache time when there is one, and "
+           "from then on work by the rest of its output as the Foreman. When it fails, show its message and stop.\n"
+           "- On \"Leave it\": this session stays a normal session; do not ask again in it.\n"
+           "Then go on with what the owner asked, if anything.")
+    run.say({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": out}})
+    return 0
+
+
+def _holds(transcript, m):
+    """Whether a JSON line of the transcript is the session m's, or forked from it (forkedFrom); False at a value that
+    does not read, or is no object, before one is, as jq stops there."""
+    try:
+        with open(transcript, encoding="utf-8", errors="surrogateescape") as f:
+            text = f.read()
+    except OSError:
+        return False
+    dec, i = json.JSONDecoder(), 0
+    while True:
+        while i < len(text) and text[i] in " \t\n\r":
+            i += 1
+        if i >= len(text):
+            return False
+        try:
+            v, i = dec.raw_decode(text, i)
+        except ValueError:
+            return False
+        if v is not None and not isinstance(v, dict):
+            return False
+        if opt(v, "sessionId") == m or opt(opt(v, "forkedFrom"), "sessionId") == m:
+            return True
+
+
+def adopt_(sid, transcript):
+    """(under claim.lock, so an off or a claim made meanwhile is never undone) A resume or a fork (--fork-session,
+    source fork) that gave the session a new id takes the mark when its transcript holds the Foreman session's
+    entries, copied (forkedFrom). A session that held the role and lost it (former) gets it back only by a claim. The
+    marked session itself reopened in a new Claude process moves the process record to that process only when the
+    recorded process no longer runs it; any other session opened in the recorded process (a /resume there) ends the
+    record, so a /clear after it never takes the role (cleared_)."""
+    m = common.marked()
+    if m and m == sid:
+        rec = _first(common.FD + "/claude.pid")
+        # The record stays with a running process that still holds the marked session, so a second process that
+        # reopens it (and may end first) never takes the record from the Foreman.
+        v = _json(f"{run.cc()}/sessions/{rec}.json") if _alive(rec) else None
+        if not (isinstance(v, dict) and v.get("pid") == int(rec) and v.get("sessionId") == m):
+            claude_rec()
+        return 0
+    former = [(x.split() or [""])[0] for x in common._read(common.FD + "/former").split("\n")]
+    if m and os.path.isfile(transcript) and sid not in former and _holds(transcript, m):
+        return claim_(sid)
+    rec = _first(common.FD + "/claude.pid")
+    if rec and rec == common.cc_pid():
+        try:
+            os.unlink(common.FD + "/claude.pid")
+        except OSError:
+            pass
+    return 0
+
+
+def cleared_(sid):
+    """(under claim.lock, as adopt_) A /clear (source clear) gives the session a new id in the same Claude Code
+    process; the new one takes the mark when that process (cc_pid) holds the marked Foreman: its sessions/<pid>.json
+    still names the marked session, or, as Claude Code writes it before this hook runs, names the new one while the
+    process is the one recorded at the mark ($FD/claude.pid). A /clear in any other process, or after off, changes
+    nothing."""
+    m = common.marked()
+    if not m or m == sid:
+        return 0
+    p = common.cc_pid()
+    if not p:
+        return 0
+    rec = _first(common.FD + "/claude.pid")
+    v = _json(f"{run.cc()}/sessions/{p}.json")
+    if not (isinstance(v, dict) and v.get("pid") == int(p)
+            and (v.get("sessionId") == m or v.get("sessionId") == sid and rec == p)):
+        return 0
+    return claim_(sid)
+
+
+# --- claim, off and words -------------------------------------------------------------------------------------------
+
+def claim_cmd(sid, claim_add=0):
+    """claim <session id> (/conveyor-belt:foreman): this session becomes the Foreman; its watchers start at its next
+    stop. A session that was not the Foreman before asks board_open to open the Board, which opens it at most once per
+    Claude Code process (a claim after a /clear, or in a process whose start opened it, opens no tab), and never with
+    boardAutoOpen false or Open at start Off. The Foreman's own session does not ask. When the Board is not running,
+    one line says so and the Board is started from this checkout (conveyor.sh board), then opened; the claim stands.
+    claim_add: the bytes a caller adds around the output (words), which the start's text leaves room for."""
+    was = common.marked()
+    if claim(sid) != 0:
+        run.out(f"foreman: this session could not be made the Foreman ({common.MARK})\n")
+        return 1
+    pre = f"This session is now the Foreman{named()}: its watchers start at the end of this turn."
+    # A claimed session keeps the cache time it started with; setup's settings.local.json gives a restarted one 1h.
+    ttl = os.environ.get("CLAUDE_CODE_PROMPT_CACHE_TTL", "")
+    if ttl and ttl != "1h":
+        pre += (f"\nThe Foreman runs with the prompt cache time {ttl}, not 1h: a restart of this session takes the 1-hour "
+                f"cache from {run.MAIN}/.claude/settings.local.json, which /conveyor-belt:setup --foreman writes.")
+    if was != sid:
+        try:
+            r = subprocess.run(["bash", "-c", '. "$1" && board_open "$2"', "_",
+                                os.path.join(common.CODE, "..", ".claude/hooks/lib/board-open.sh"), run.MAIN],
+                               stdin=subprocess.DEVNULL, capture_output=True, check=False)
+            sys.stderr.write(r.stderr.decode("utf-8", "surrogateescape"))
+            b = run.sub(r.stdout.decode("utf-8", "surrogateescape"))
+        except OSError:
+            b = ""
+        if b:
+            pre += "\n" + b
+    run.out(pre + "\n\n")
+    if claim_add:
+        run.CTX_LIMIT -= claim_add + run.nb(pre + "\n\n")
+    run.out(context())
+    return 0
+
+
+def off():
+    """off (/conveyor-belt:foreman off): ends the role."""
+    if claim("") != 0:
+        run.out(f"foreman: Foreman mode could not be turned off ({common.MARK})\n")
+        return 1
+    run.out("Foreman mode is off: no session is the Foreman, and its watchers have stopped.\n")
+    return 0
+
+
+def words():
+    """In a project's main checkout, the owner's words for the role claim it: its reply the claim's first line and its
+    cache-time line if any (a prompt hook's additionalContext), and the session's name with it; any other prompt names,
+    once, a Foreman session that start did not name (title), and says nothing else."""
+    if not inmain():
+        return 0
+    if run.WORDS:
+        if not common.foreman(run.SID) or common._read(common.FD + "/titled") == run.SID:
+            return 0
+        titled(run.SID)
+        run.say({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title()}})
+        return 0
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        rc = claim_cmd(run.SID, run.WORDS_ADD)
+    out = run.sub(buf.getvalue())
+    if rc == 0:
+        # The claim's line on a cache time other than 1h is part of the reply, so the owner sees it; it comes only there
+        # (bug: said again below, it took the room of the saved state).
+        ttl = next((x for x in out.split("\n") if x.startswith("The Foreman runs with the prompt cache time ")), "")
+        n = "these two lines" if ttl else "this one line"
+        rest = out.split("\n", 1)[1] if "\n" in out else out
+        if ttl:
+            rest = rest.removeprefix(ttl + "\n")
+        out = (f"The owner asked, in words, for this session to be the Foreman, and it now is. Reply with only {n}: "
+               f"{out.split(chr(10), 1)[0]}" + (f"\n{ttl}" if ttl else "")
+               + "\nFrom this turn on, work by the rest of this as the Foreman.\n\n" + rest)
+        run.say({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": out,
+                                        "sessionTitle": title()}})
+        titled(run.SID)
+    else:
+        # A failed claim makes no Foreman, so it names no session.
+        run.say({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext":
+                 "The owner asked, in words, for this session to be the Foreman, and the claim failed. Show the owner "
+                 "this and stop: " + out}})
+    return 0
+

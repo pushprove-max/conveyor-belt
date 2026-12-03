@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The rest of common.py, kept apart for the size of a file: the twins of the lib.sh functions and defs of the wake,
+"""The rest of common.py, kept apart for the size of a file: the functions and defs of the wake ported from lib.sh,
 the lines it puts (FRESH, the acts and the auto log's questions, read by unreported.py) and the Foreman's Conveyor
 watcher's poll (watch_conveyor.py and the modules it imports). common.init() sets the globals they read (common.FD)."""
 import os
@@ -78,8 +78,8 @@ def fresh_gone(line, now, wnow=None):
 
 
 def act_row(v):
-    """ACTROW (lib.sh): a standing act's row of a ruling log, not void, and not the engine's log of a follow-up (its
-    findings can name any card)."""
+    """A standing act's row of a ruling log (lib/standing.sh standinglog), not void, and not the engine's log of a
+    follow-up (lib/fufile.sh: its findings can name any card), by "engine" or, from an older pin, unmarked."""
     if not isinstance(v, dict) or v.get("source") != "standing" or v.get("void") is True or v.get("by") == "engine":
         return False
     a = v.get("answer")
@@ -193,8 +193,11 @@ def healsdef():
     return HEALSDEF
 
 
-# The snapshot as the status reads its problems: while it is behind the card records (recordsNow), its health's blocked
-# and waiting cards are the ones the records hold blocked now (lib.sh says why).
+# The snapshot as the status reads its problems: while it is behind the card records (recordsNow, commands/snapshot.sh),
+# its health's blocked and waiting cards are the ones the records hold blocked now, and of them those stopped for the
+# owner's yes, so a card blocked or stopped for the yes since the snapshot was made is named as such, and one retried
+# or landed since is not (#1101); being read now, their lines carry no "(as of <time>)" (blockedNow). The watcher's
+# polls read the snapshot's own: a card it holds blocked is later waiting or not.
 NOWBLOCKED = r'''(if ((.recordsNow | objects | [.blocked, .waiting] | all(type == "array")) // false) and (.health | type) == "object" then
     .health.blocked = [.recordsNow.blocked[] | objects | select(.card | type == "string")]
     | .health.waiting = [.recordsNow.waiting[] | objects | select(.card | type == "string")] | .blockedNow = true
@@ -207,9 +210,16 @@ RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == tru
 
 
 def recheck(repo, main, rec, err):
-    """The snapshot rec with its blocked and stuck cards as `conveyor.sh health`, read now, still lists them (lib.sh
-    recheck says when); rec itself when health is not needed or the snapshot does not read so. Health's stderr goes to
-    err, as _limited takes it: a file its notes are added to, or a function given each line as it comes."""
+    """The snapshot rec with only the blocked and stuck cards that `conveyor.sh health`, read now from the card records,
+    the retried lines and the live records, still lists so: blocked ones when the records changed after the snapshot
+    was made (recordsNewer; #1114: a card retried since was named blocked again), stuck ones always, as new live output
+    (.live) changes no card record (#1784: a card in its test step was named stuck from an older snapshot), and only at
+    the step the snapshot names: one stuck since at a newer step is not the stuck card the snapshot's line names. When
+    health does not read, the blocked cards the snapshot's recordsNow (commands/snapshot.sh) holds and, of a snapshot
+    older than the records, the stuck ones with no line since (recordsNow's lines); rec itself when health is not
+    needed or the snapshot does not read so. Health's stderr goes to err, as _limited takes it: a file its notes are
+    added to, or a function given each line as it comes: its read marks a moved card's note said (qsay(),
+    lib/views.sh; over ssh too), and only a file the next poll reads (heard()) keeps one a stop mid-read cuts."""
     if jq(RECHECK_NEED, rec, "-e")[0] != 0:
         return rec
     rc, h = ask(repo, main, "health", limit=ask_limit(), err=err)
@@ -263,8 +273,10 @@ def setasidekeep(path, repo, notes, seen):
 
 def restuck(last, rows, recs, seen):
     """rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck or stopped card, not
-    reported yet, of a record read before last that recheck() of its kept snapshot, made now, no longer lists stuck
-    (lib.sh restuck says why); each set-aside note that recheck's health read said adds its row once."""
+    reported yet, of a record read before last that recheck() of its kept snapshot, made now, no longer lists stuck at
+    the same step: the reads of the records after it can take minutes, in which the card can land or move on. A record
+    whose kept snapshot does not read keeps its rows. recheck()'s stderr goes to the record's error file, which the next
+    poll keeps the notes of (setasidekeep()); each set-aside note that recheck's health read said adds its row once."""
     for repo, main in recs:
         if repo == last:
             continue
@@ -308,8 +320,17 @@ def heldin():
 def retryable(text, path, repo, main, err, seen):
     """The cards of the blocked list at path (".blocked" of a health text, ".health.blocked" of a snapshot's) that the
     standing kind review-retry gives back, each "<card> TAB <issue>", and of all its review's blocks those that hold a
-    word of auto.reserved or an item of the owner's profile, "<card> TAB held TAB <the words>" (lib.sh retryable says
-    which and why). The asks' stderr goes to the file err."""
+    word of auto.reserved or an item of the owner's profile, "<card> TAB held TAB <the words>". Given back: blocked by
+    its review ("the fix for [P1] ... did not hold after <n> rounds", a reason card.sh no longer writes since issue
+    1670, so only a block already in the card records matches; as the Board's reviewWhy reads it, with any notes
+    block() adds after it in brackets, lib/push.sh), with an issue, its reason holding no word of `conveyor.sh auto
+    reserved` (case-insensitive, on word boundaries: HELDIN, lib/standing.sh), and not reported yet (seen). Such a card
+    whose reason holds one is left for the owner: it is given held, reported or not, so its wake and each 30-minute
+    reminder of it say so and name the words. Not a card that came after a review-retry of its issue (health's
+    reviewRetried, lib/views.sh): review-retry gives an issue back once, and the second block waits for the owner, who
+    has it in Needs you (lib/needsask.sh needsask), or the engine lands it while auto is on (needsland()). None unless
+    the kind is on in the pack now, as `conveyor.sh auto standing` on the record's host reads it: a kept snapshot's
+    standing can be from before the owner turned it off, and health has none. The asks' stderr goes to the file err."""
     _, cards = jq(path + RETRYABLE, text, "-r")
     s = lines_of(seen)
     c = [(f[0], fld(f, 1), "" if f"{repo}/blocked:{f[0]}" in s else "new") for f in (x.split("\t") for x in cards.split("\n")) if f[0]]
@@ -399,6 +420,72 @@ def waiter_state():
     if int(time.time()) - t <= 60:
         return "starting again"
     return "down: " + _cut(line, ".*? .*? ended: ")
+
+
+# The issue references of an owed-check line, each the leftmost and then the longest of: "<project or owner/name>",
+# "'s", " issue" and "#<n>" (the blanks before "issue" and "#" may be more than one, as the stop's matcher,
+# unreported.py names(), reads them); a link ".../<owner>/<name>/issues/<n>"; "#<n>". OWED_LINK and OWED_REF then read
+# the project or repository (empty for none) and the issue of one.
+OWED_FINDS = (re.compile(r"(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+(?:'s)?(?:[ \t\n\v\f\r]+issue)?[ \t\n\v\f\r]*#[1-9][0-9]*"),
+              re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/issues/[1-9][0-9]*"), re.compile(r"#[1-9][0-9]*"))
+OWED_LINK = re.compile(r"(.+)/issues/([0-9]+)")
+OWED_REF = re.compile(r"([A-Za-z0-9./_-]*)(?:'s)?(?:[ \t\n\v\f\r]+issue)?[ \t\n\v\f\r]*#([0-9]+)")
+
+
+def _owed_refs(line):
+    """Each issue reference of the line (OWED_FINDS), in its order."""
+    i = 0
+    while i < len(line):
+        m = max((p.match(line, i) for p in OWED_FINDS), key=lambda x: x.end() if x else -1)
+        if m:
+            yield m.group()
+            i = m.end()
+        else:
+            i += 1
+
+
+def _owed_of(w, repo, recs, of):
+    """Whether an issue reference with the project or repository w (empty for none) is of the project repo: of each
+    project with none, or with a name no record of recs has; of that record alone with a record's name; with a
+    repository (owner/name), of the record that holds its issues alone (common.record_of, read once a repository in
+    of)."""
+    if "/" in w:
+        if w not in of:
+            r = common.record_of(w, recs)
+            of[w] = r[0] if r else ""
+        return of[w] == repo
+    return not w or w == repo or w not in {r for r, _ in recs}
+
+
+def owed_lines(path, repo, recs):
+    """[[<issue>, <line>, <sum>], ...]: each issue (#<n>, n > 0) of the project repo that an open owed-check line
+    (common.open_lines, common.owed_is) of the state file at path names, in the file's order, with the line and its
+    cksum, so each line of an issue has a wake of its own that stays with the line when lines are added or moved; []
+    when there are none or the file does not read. An issue with a project of the group (recs, [(repo, main)]) before it
+    ("beta #5", "beta's #5", "beta issue #5") is of that project alone; one of a repository ("example/beta#5",
+    "example/beta #5", a link ".../example/beta/issues/5") is of the record that holds that repository's issues
+    (common.record_of) alone, and of none when no record does; any other is of each project. An owed-check line names a
+    check the Foreman owes once an issue lands: the landing does not end it (overlines.py never names it as over), and
+    the landing of each issue it names wakes the Foreman (watch_jq.py OWED). Bug (#2042): such a line was named as over
+    when its issue landed, so the check was marked done and never made."""
+    text = common.open_lines(path)
+    if text is None:
+        return []
+    of, out, seen = {}, [], set()
+    for b in text.split(b"\n")[:-1]:
+        line = b.decode("utf-8", "replace")
+        if not common.owed_is(line):
+            continue
+        s = cksum(b).split(" ")[0]
+        for ref in _owed_refs(line):
+            x = OWED_LINK.fullmatch(ref) or OWED_REF.fullmatch(ref)
+            if not x or not _owed_of(x.group(1), repo, recs, of):
+                continue
+            n = x.group(2)
+            if (n, s) not in seen:
+                seen.add((n, s))
+                out.append([int(n), line, s])
+    return out
 
 
 def status_tail():

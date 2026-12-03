@@ -214,7 +214,7 @@ EOF
     echo "auto: $(jq -nR '[inputs | fromjson | select(.source == "ask")] | length' "$AD/rulings.jsonl") ruling(s) and $(jq -nR '[inputs | fromjson | select(.source == "profile") | .held[]] | unique | length' "$AD/rulings.jsonl") item(s) of the owner's profile from the owner's machine kept in $AD/rulings.jsonl" ;;
   send)
     # Not only while auto is on: the host's watcher holds review blocks by the items it last got (`auto reserved`,
-    # foreman/lib.sh retryable()) whatever the mode, so an item the owner takes out must stop holding there too.
+    # pylib/foreman/common_wake.py retryable()) whatever the mode, so an item the owner takes out must stop holding there too.
     h=$(profileheld) || die "the owner's profile could not be read, so it was not sent to the hosts"
     # A host not reached keeps deciding by the items it last got, so the caller (the Stop hook) is told: it fails.
     rc=0

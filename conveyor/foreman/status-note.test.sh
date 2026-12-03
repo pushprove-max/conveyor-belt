@@ -24,7 +24,7 @@ export CONVEYOR_FOREMAN_ASK="cat $T/snap; echo '$N' >&2"
 OUT=$(CONVEYOR_MAIN=$M bash "$SRC/watch-conveyor.sh" --status 2>/dev/null) || fail "the status failed: $OUT"
 grep -qxF "alpha: $N" <<<"$OUT" || fail "the status of a snapshot that read with the note '$N' on its stderr does not show it on its output: $OUT"
 grep -q 'a new one failed' <<<"$OUT" && fail "the status of a snapshot that read says it failed: $OUT"
-# A snapshot with a stuck card, which recheck() (lib.sh) reads health again for, and that health read says the note
+# A snapshot with a stuck card, which recheck() (common_wake.py) reads health again for, and that health read says the note
 # (over ssh its stderr is a channel, so qsay() marks it said). Bug caught: recheck() sent health's stderr to /dev/null,
 # so the status, the one later read that could, did not show the note.
 jq '.health.stuck = [{card: "c5", issue: 5, step: "build", since: "2026-12-01T03:00:00Z"}]' "$T/snap" > "$T/snap5" \

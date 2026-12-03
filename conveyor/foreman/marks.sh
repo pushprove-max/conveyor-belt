@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The machine's index of marked Foreman sessions, sourced by lib.sh: MARKS holds a file for each session id (letters,
-# digits, _ and - only, at most 128) that holds the Foreman's folder (FD) it was last marked in. lib.sh claim_ writes a
+# digits, _ and - only, at most 128) that holds the Foreman's folder (FD) it was last marked in. A claim
+# (pylib/foreman/common_claim.py claim_, the twin of markindex and markdrop) writes a
 # session's file before its mark (markindex) and takes away the file of the session the mark moved from after it
 # (markdrop), so no mark names a session with no file: shim.sh (waitercheck), which runs no engine and reads no host
 # file, ends the hook `waiter.sh --check` of a session with no file at once. shim.sh reads the same folder and id form.
