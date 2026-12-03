@@ -129,7 +129,8 @@ test('paused by the daily limit: a warn pill "Paused by daily limit" and a line 
   // with an estimate in it, or with no estimate count (an older snapshot), is not the guard's: the line names none.
   const guard = 'today\'s spend $9.00 is 90% or more of the $10 daily limit';
   const limitOnly = 'Paused: today\'s spend reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.';
-  for (const [est, what] of [[1, 'spend 11 with 1 estimated step'], [undefined, 'spend 11, estimate count not given']]) {
+  // Two estimated steps: a check that reads only an estimate of exactly 1 as "has an estimate" shows $11 here.
+  for (const [est, what] of [[1, 'spend 11 with 1 estimated step'], [2, 'spend 11 with 2 estimated steps'], [undefined, 'spend 11, estimate count not given']]) {
     const d = day(11, 10, est, guard);
     if (est === undefined) { delete d.panels.board.data.todayEstimate; delete d.panels.machine.data.projects[0].todayEstimate; }
     next(w, d);

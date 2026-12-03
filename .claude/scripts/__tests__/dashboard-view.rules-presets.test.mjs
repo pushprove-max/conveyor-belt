@@ -607,9 +607,9 @@ test('Presets: a save keeps no lane past the editor\'s Cards at once', async () 
   tick(w, 'preset-in-cap', true);
   act(edOf(w), 'Cards at once-down').click();
   assert.equal(row().querySelector('[data-act="lane-3"]'), null, 'two lanes shown');
-  act(row(), 'lanes-shape-open').click();
+  // No other lane edit before Save (Open lanes put a new two-lane draft, so a save that kept hidden lanes passed).
   const set = await saved(w);
-  assert.deepEqual([set.cap, set.lanes], [2, [[], []]], 'Card 3 and its Test fixes are not saved');
+  assert.deepEqual([set.cap, set.lanes], [2, [['issue'], []]], `Card 3 and its Test fixes are not saved: ${JSON.stringify(set.lanes)}`);
 });
 
 // Bug this guards (review): Discard changes left the draft's controls open in the next editor: an Other dollar limit

@@ -20,7 +20,7 @@
   const EVERY = 2500;
   const KEEP = 60; // the readings kept for the sparklines of the tiles with no trend
   const NONE = '—';
-  const S = { on: false, ctx: null, el: null, range: '5m', target: 'host', avail: false, lens: 'all', paused: false, busy: false, started: 0, data: null, error: null, got: [], timer: null, gen: 0, ask: null };
+  const S = { on: false, ctx: null, el: null, range: '5m', target: 'host', avail: null, lens: 'all', paused: false, busy: false, started: 0, data: null, error: null, got: [], timer: null, gen: 0, ask: null };
   const obj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
   const num = (x) => typeof x === 'number' && Number.isFinite(x);
   // A number as the reading rounds it (lib/perf.sh PERF_ROUND): whole from 100 up, else to one decimal place.
@@ -169,7 +169,8 @@
     const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, ram = obj(d.ramGB) ? d.ramGB : {};
     const api = CLIS.filter(([k]) => obj(d.ai[k])).flatMap(([k, name]) => {
       const c = d.ai[k], r = obj(c.retries) ? c.retries : {}, n = sum(...['429', '529'].map((x) => (over(r[x], 1) ? r[x] : null)));
-      return [n && `${name} retried ${f(n)} requests (${retries(r)}): the AI provider limited the rate or was overloaded.`,
+      // n counts tries, not requests: two retries of one request are 2.
+      return [n && `${name} retried ${f(n)} ${n === 1 ? 'time' : 'times'} (${retries(r)}): the AI provider limited the rate or was overloaded.`,
         over(c.ttftSec, SLOW.ttftSec) && `${name} waited ${u(c.ttftSec, ' s')} for the first token: the AI provider is slow.`];
     });
     const busy = sum(cpu.user, cpu.sys), full = num(ram.used) && num(ram.total) && ram.total > 0 ? (ram.used / ram.total) * 100 : null;
@@ -194,7 +195,9 @@
       return b;
     };
     if (api.length) block('api', 'AI provider: not this machine', [...api, 'Machine tuning does not change this.']);
-    if (host.length) block('host', 'This machine is a bottleneck', host).append(button(ctx, 'Open Machine tuning', () => tune(ctx, S.target)));
+    // Named as the switcher names the machine read: the build machine only when the host file names one (S.avail).
+    const which = S.target === 'host' && S.avail === true ? 'The build machine' : 'This machine';
+    if (host.length) block('host', `${which} is a bottleneck`, host).append(button(ctx, 'Open Machine tuning', () => tune(ctx, S.target)));
     return box.children.length ? box : null;
   }
   // The cards' wall-clock time of the range (the reading's pipeline.wallSec, perf_pipe in lib/perf.sh, in seconds) as
@@ -313,9 +316,10 @@
     const p = button(ctx, S.paused ? 'Resume' : 'Pause', pause, S.range !== '5m');
     p.setAttribute('aria-pressed', String(S.paused));
     p.classList.add('perf-pause');
-    // Shown only while the last reading says the host file names a build machine (a reading of this machine that says
-    // no more takes the tab back to the build machine: read).
-    if (S.avail) {
+    // Shown while the last reading says the host file names a build machine (a reading of this machine that says
+    // no more takes the tab back to the build machine: read), and, before any reading (S.avail null), when the build
+    // machine gave no reading or this machine is picked: this machine's read runs apart from it (as Machine tuning's).
+    if (S.avail === true || (S.avail === null && (S.error || S.target === 'local'))) {
       const m = bar(ctx, 'Machine', targets, S.target, (id) => pick(S.range, id));
       m.dataset.key = 'targets';
       head.append(m);
