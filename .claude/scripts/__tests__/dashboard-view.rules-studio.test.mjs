@@ -3,7 +3,7 @@
 // with a live count, a search of every rule and the preset in force; ?view= and ?rule= pick the view, #grid's
 // data-rules-view names it, and the project choice (All projects) hides the bar. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, panel, clone, cssRule, cssBlock, cssVars, cases, iso, T0, pickProject, contrast, STORE } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, panel, clone, css, cssRule, cssBlock, cssVars, cases, iso, T0, pickProject, contrast, STORE } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const grid = (w) => w.document.getElementById('grid');
@@ -421,6 +421,14 @@ test('Rules Undo bar: shows with an Undo in each view, and asks again before it 
   // its line), not at the foot of the window; fixed pins it there, and #grid leaves room under the panels for it.
   assert.deepEqual([cssRule('.rules-undo-bar').position, cssRule('.rules-undo-bar').bottom], ['fixed', '0'], 'pinned to the window');
   assert.ok(cssRule('#grid:has(+ .rules-undo-bar:not([hidden]))')['padding-bottom'], 'room under the panels');
+  // Bug: a long preset name wrapped the bar on a phone to more than the room left for it, so it covered the last
+  // controls even at the foot of the page; the bar is never taller than that room, and scrolls in itself.
+  assert.deepEqual([cssRule('.rules-undo-bar')['max-height'], cssRule('.rules-undo-bar')['overflow-y']],
+    [cssRule('#grid:has(+ .rules-undo-bar:not([hidden]))')['padding-bottom'], 'auto'], 'the bar is at most as tall as the room under the panels');
+  // The two share one variable; with it not set, both rules are invalid and neither holds (jsdom draws no layout, so
+  // the stylesheet text is what this can check).
+  const room = /^var\(--([a-z0-9-]+)\)$/.exec(cssRule('.rules-undo-bar')['max-height']);
+  assert.match(String(room && cssVars(css)[room[1]]), /^\d+(\.\d+)?rem$/, 'the room under the panels is a set height');
   const p2 = () => act(rulesP(w), 'rule-P2');
   p2().click();
   assert.deepEqual(await sent(w, () => p2().click()), [{ action: 'rules', args: ['P2=off'], repo: 'sample' }]);

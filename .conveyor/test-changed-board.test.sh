@@ -114,9 +114,12 @@ git -C "$R" reset -q && git -C "$R" checkout -q -- . && rm -rf "$R/.conveyor/pro
 for t in "$D/dashboard-view.rules-index.test.mjs" "$D/dashboard-server-plugin.test.sh" docs-claims.test.sh; do
   grep -qxF "$t" <<<"$ran" || no "a card's list (listcmd()) for a change to docs/board.md alone leaves out $t, which reads it: $(tr '\n' ' ' <<<"$ran")"
 done
-# Bug: a card's run of docs/board.md ran only its links, none of the tests that name the page and are not linked.
-grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"$ran" | grep -q "^$D/" \
-  || no "a card's list (listcmd()) for a change to docs/board.md alone holds its links alone, none of its other tests: $(tr '\n' ' ' <<<"$ran")"
+# Bug: a card's run of docs/board.md ran only its links, none of the tests that read the page and are not linked. A
+# test that names the page only in a fixture (dashboard-view.declined-heals.test.mjs) does not count: a reader of
+# the page calls guide('board.md'), which reads docs/board.md.
+grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"$ran" | grep "^$D/" \
+  | (cd "$ROOT" && xargs -r grep -lF "guide('board.md')" --) | grep -q . \
+  || no "a card's list (listcmd()) for a change to docs/board.md alone holds no test that reads the page beyond its links: $(tr '\n' ' ' <<<"$ran")"
 
 # Bug: a retired word in dashboard-view.selfheals.test.mjs broke main, as dashboard-local.test.sh scans that file for
 # retired words; the link named conveyor/tests/healsact.test.sh instead, so a card that changed the selfheals test

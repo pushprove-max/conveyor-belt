@@ -421,6 +421,7 @@
   // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so), what this project has, Put back with rules changed since,
   // and the actions that start from the rules now or from nothing. Overwrite (overwrite(), with a preset of yours) saves the rules now over the one chosen (P.over)
   // as its next version: `preset save <name> --id <id> --version <n>`, no --set, which the host refuses after a save since. A built-in is not in its menu: the host refuses one.
+  // Overwrite's box is last, where a phone draws it on a line of its own (app.css), so the keyboard reaches it last too.
   function inUseLine(rec, f) {
     const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!f;
     b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(named(f), 'info') : S.ctx.chip('None', 'quiet'));
@@ -432,9 +433,8 @@
     const pick = h('input'), mine = ordered().filter((p) => !p.builtin); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
     pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
     b.append(button('Save its rules as a preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
-      ...(mine.length ? [overwrite(mine, repo)] : []), button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')),
-      button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
-      button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), pick);
+      button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')), button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
+      button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), ...(mine.length ? [overwrite(mine, repo)] : []), pick);
     return b;
   }
   function overwrite(mine, repo) {

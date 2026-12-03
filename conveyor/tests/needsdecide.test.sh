@@ -103,10 +103,15 @@ t_needsdecideanswer() {
 # of 498 to 500 characters (the old limit), got no ledger decision on any pass: its number made that option over the
 # ledger's 500 (review of #2541). Such an option, 498 or 500 characters, goes to the ledger whole and with no number,
 # the others numbered, and its answer gives the card that option. One that then reads as another option's numbered
-# form leaves every option unnumbered. A card whose two such options are the same gets no decision whose answer could
-# name either, and the pass says why.
+# form leaves every option unnumbered. Options the same in both lists are each numbered, alone: c4 is c3 with two short
+# options the same once the marker is cut; c5 is c3 with its second option twice, of which only the third is numbered,
+# as the second's number would make it the first; c2's two same 500-character options are numbered and cut to 500.
+# Bug: all were numbered, a long one then over 500 characters, and the ledger refused the decision, so the card waited
+# for good. c6, whose every numbering makes two the same, gets no decision whose answer could name either, and the pass
+# says why.
 t_needsdecideold() {
-  local dec=$SRC/../.claude/scripts/decision.sh x c1=c20261201T090000-main-5 c2=c20261201T090500-main-6 c3=c20261201T091000-main-7
+  local dec=$SRC/../.claude/scripts/decision.sh x c1=c20261201T090000-main-5 c2=c20261201T090500-main-6 c3=c20261201T091000-main-7 c4=c20261201T091500-main-8
+  local c5=c20261201T092000-main-9 c6=c20261201T092500-main-10
   setup '[]'; export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl; mkdir -p "$ST"
   x=$(printf 'x%.0s' $(seq 497))
   ndcard "$c1" 5 2026-12-01T09:00:00Z 'Old long?' "${x}500" "${x}9" 'short (Recommended)'
@@ -114,16 +119,28 @@ t_needsdecideold() {
   # c3: its first option (498 characters) reads as its second numbered, "2. " and the same 495 characters (review of
   # this card: the decision was refused, its first option then numbered to 501 characters).
   ndcard "$c3" 7 2026-12-01T09:10:00Z 'Old collide?' "2. ${x:2}" "${x:2}"
+  ndcard "$c4" 8 2026-12-01T09:15:00Z 'Old collide twice?' "2. ${x:2}" "${x:2}" keep 'keep (Recommended)'
+  ndcard "$c5" 9 2026-12-01T09:20:00Z 'Old collide thrice?' "2. ${x:2}" "${x:2}" "${x:2}" keep
+  ndcard "$c6" 10 2026-12-01T09:25:00Z 'Old collide always?' "2. ${x:2}" "${x:2}" "${x:2}" "3. ${x:2}"
   nask
+  jq -e --arg a "2. ${x:2}" --arg b "${x:2}" '.[0].options == [$a, $b, "3. " + $b, "keep"] and length == 1' <<<"$(ndrows "$c5")" > /dev/null \
+    || fail "$c5, its second option twice and its first that second numbered, has not one decision with only its third numbered: $(ndrows "$c5") $(cat "$T/$CASE/run.out")"
+  jq -e --arg a "2. ${x:2}" --arg b "${x:2}" 'length == 1 and (.[0] | .proposedDefault == "4. keep" and .options == [$a, $b, "3. keep", "4. keep"])' <<<"$(ndrows "$c4")" > /dev/null \
+    || fail "$c4, its long option reading as its second numbered and two options \"keep\", has not one decision with all four apart: $(ndrows "$c4") $(cat "$T/$CASE/run.out")"
   jq -e --arg a "${x}500" --arg b "${x}9" 'length == 1 and (.[0] | .proposedDefault == "3. short" and .options == [$a, $b, "3. short"])' <<<"$(ndrows "$c1")" > /dev/null \
     || fail "$c1, with options of 500 and 498 characters, has not one decision with them whole: $(ndrows "$c1") $(cat "$T/$CASE/run.out")"
-  [ "$(ndrows "$c2")" = '[]' ] && grep -q "decision ask-$c2 could not be put to the owner" "$T/$CASE/run.out" \
-    || fail "$c2, whose two options are the same, got a decision whose answer names either, or no word of why: $(ndrows "$c2") $(cat "$T/$CASE/run.out")"
+  jq -e --arg a "${x:0:496}…" 'length == 1 and (.[0].options == ["1. " + $a, "2. " + $a])' <<<"$(ndrows "$c2")" > /dev/null \
+    || fail "$c2, whose two 500-character options are the same, has not one decision with both numbered and cut to 500: $(ndrows "$c2") $(cat "$T/$CASE/run.out")"
+  [ "$(ndrows "$c6")" = '[]' ] && grep -q "decision ask-$c6 could not be put to the owner" "$T/$CASE/run.out" \
+    || fail "$c6, whose every numbering makes two options the same, got a decision whose answer names either, or no word of why: $(ndrows "$c6") $(cat "$T/$CASE/run.out")"
   jq -e --arg a "2. ${x:2}" --arg b "${x:2}" 'length == 1 and (.[0].options == [$a, $b])' <<<"$(ndrows "$c3")" > /dev/null \
     || fail "$c3, whose 498-character option reads as its second numbered, has not one decision with both whole and apart: $(ndrows "$c3") $(cat "$T/$CASE/run.out")"
   bash "$dec" answer "ask-$c1" "${x}9" --by owner > /dev/null && bash "$dec" answer "ask-$c3" "${x:2}" --by owner > /dev/null \
-    || fail "the answers to ask-$c1 and ask-$c3 were not recorded"
+    && bash "$dec" answer "ask-$c4" '4. keep' --by owner > /dev/null && bash "$dec" answer "ask-$c5" "3. ${x:2}" --by owner > /dev/null \
+    && bash "$dec" answer "ask-$c2" "2. ${x:0:496}…" --by owner > /dev/null || fail "the answers to ask-$c1, ask-$c2, ask-$c3, ask-$c4 and ask-$c5 were not recorded"
   nask
+  [ "$(cat "$T/$CASE/cards/$c4.decided" "$T/$CASE/cards/$c5.decided" "$T/$CASE/cards/$c2.decided" 2>&1 | tr '\n' ' ')" = '4 3 2 ' ] \
+    || fail "the ledger's answers \"4. keep\", c5's \"3. ...\" and c2's \"2. ...\" did not give $c4 option 4, $c5 option 3 and $c2 option 2: $(cat "$T/$CASE/cards/$c4.decided" "$T/$CASE/cards/$c5.decided" "$T/$CASE/cards/$c2.decided" 2>&1)"
   [ "$(cat "$T/$CASE/cards/$c1.decided" 2>&1)" = 2 ] && [ "$(cat "$T/$CASE/cards/$c3.decided" 2>&1)" = 2 ] \
     || fail "the ledger's answers of $c1's 498-character option and $c3's second option did not give each its option 2: $(cat "$T/$CASE/cards/$c1.decided" "$T/$CASE/cards/$c3.decided" 2>&1) $(cat "$T/$CASE/run.out")"
 }
@@ -138,7 +155,11 @@ t_needsdecideauto() {
   local n9=c20261201T101000-main-9 w
   setup '[]'; ndinit
   ndcard "$n9" 9 2026-12-01T10:10:00Z 'Drop the old table?' 'delete it (Recommended)' 'keep it'
-  naauto on; najob; najob
+  naauto on; najob
+  # Bug: a job that did not run needsask again after needsauto left ND7's auto answer for the next pass to send.
+  [ "$(cat "$T/$CASE/cards/$ND7.decided" 2>&1)" = 2 ] \
+    || fail "one run of the job did not send auto's answer to $ND7: $(cat "$T/$CASE/cards/$ND7.decided" 2>&1) $(ndrows "$ND7") $(cat "$T/$CASE/run.out")"
+  najob
   w=$(awk '/^## Waiting for the owner$/ { on = 1; next } on' "$AUTOLOG")
   awk '/^## Decisions$/ { on = 1 } /^## Waiting for the owner$/ { on = 0 } on' "$AUTOLOG" | grep -q "^### [0-9][0-9]:[0-9][0-9] ask-$ND7: " \
     && [ "$(ndrows "$ND7" | jq -r 'last.answer')" = '2. people' ] && [ "$(cat "$T/$CASE/cards/$ND7.decided" 2>&1)" = 2 ] \

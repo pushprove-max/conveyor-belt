@@ -1214,8 +1214,8 @@ longer in the list, the line names it by its id and says **no longer in the list
 works. The buttons **Save its
 rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
 
-**Overwrite** saves the rules of this project over one of your presets. Choose the preset in the menu beside **Save its
-rules as a preset**. The menu shows only your presets. A built-in preset is not in it. Until you choose a preset,
+**Overwrite** saves the rules of this project over one of your presets. Choose the preset in the menu after **New
+preset**. The menu shows only your presets. A built-in preset is not in it. Until you choose a preset,
 **Overwrite** is off. The first click asks again and names the preset. The second click saves the rules as the next
 version of the preset. The preset keeps its 20 newest versions, and a save after the 20th removes the oldest. The line above the list then says "saved <repo>'s
 rules over <name> as version <n>". When another save made a newer version of the preset since the page showed it, the

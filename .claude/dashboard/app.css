@@ -216,6 +216,9 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .btn-cost[aria-pressed="true"] { background: var(--warn-bg); border-style: solid; }
 .btn-final[aria-pressed="true"], .board-danger[aria-pressed="true"] { background: var(--bad-bg); }
 .btn, .btn-undo { max-width: 100%; white-space: normal; text-align: left; }
+/* An option of a decision keeps its spaces: two options that differ only in them are two answers, which white-space:
+   normal draws the same. */
+.btn-option { white-space: pre-wrap; }
 .btn-undo { min-height: 28px; padding: 0 var(--sp-2); }
 .undo-line { overflow-wrap: anywhere; }
 /* An action the host took, waiting for the loop: greyed in place, its buttons gone, until it leaves or is refused. */
@@ -274,11 +277,15 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .rules-tile { display: grid; justify-items: start; gap: 2px; text-align: left; white-space: normal; }
 .rules-tile-name { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); }
 .rules-tile-value { overflow-wrap: anywhere; }
-/* The Undo bar: the last change made here and its Undo, pinned to the bottom of the window while it has an Undo. */
-.rules-undo-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 var(--sp-5); background: var(--bg); color: var(--text); border-top: 1px solid var(--border); }
+/* The Undo bar: the last change made here and its Undo, pinned to the bottom of the window while it has an Undo. It is
+   never taller than the room the page leaves for it (--undo-room): a line that wraps more (a long preset name on a
+   phone) scrolls in the bar. */
+:root { --undo-room: 5rem; }
+.rules-undo-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; padding: 0 var(--sp-5); background: var(--bg); color: var(--text); border-top: 1px solid var(--border);
+  max-height: var(--undo-room); overflow-y: auto; }
 .rules-undo-bar[hidden] { display: none; }
 /* The page leaves room under the panels for the bar, so it covers no rule at the foot of the page. */
-#grid:has(+ .rules-undo-bar:not([hidden])) { padding-bottom: 5rem; }
+#grid:has(+ .rules-undo-bar:not([hidden])) { padding-bottom: var(--undo-room); }
 #grid[data-rules-view] > .panel[data-view-off],
 #onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"])) { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
@@ -1256,8 +1263,8 @@ strong.text-pill { font-weight: 700; }
   .pre-diff .pre-hit { min-width: 44px; min-height: 44px; height: 100%; }
   .pre-diff .pre-rule { grid-column: 2 / -1; }
 }
-/* Phone (under 600px): Overwrite's menu and button take a line of their own, under the other buttons. */
-@media (max-width: 599px) { .pre-bar .pre-over { flex-basis: 100%; order: 1; } }
+/* Phone (under 600px): Overwrite's menu and button, last in the line (rules-presets.js), take a line of their own. */
+@media (max-width: 599px) { .pre-bar .pre-over { flex-basis: 100%; } }
 .rules-refused { flex-basis: 100%; font-size: var(--fs-sm); color: var(--bad); }
 .rules-suite, .rules-suite-kinds { flex-basis: 100%; display: grid; gap: var(--sp-1); }
 .rules-suite-kinds { grid-template-columns: repeat(auto-fit, minmax(18ch, 1fr)); }

@@ -18,7 +18,7 @@
     const form = h('div', 'answer'), note = h('p', 'answer-note');
     note.setAttribute('aria-live', 'polite');
     const buttons = x.options.map((o, i) => {
-      const b = ctx.text.fill(h('button', 'btn'), o, null, new Set(), 'why');
+      const b = ctx.text.fill(h('button', 'btn btn-option'), o, null, new Set(), 'why');
       b.type = 'button'; b.dataset.option = String(i + 1);
       b.setAttribute('aria-label', `Option ${i + 1}: ${o}`);
       return b;

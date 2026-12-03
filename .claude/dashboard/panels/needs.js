@@ -697,7 +697,7 @@ window.DASH_APP.panel({
       if (!options.length && x.proposedDefault) options = [x.proposedDefault];
       const typed = h('button', 'btn btn-primary', 'Answer'), controls = [field, typed];
       options.forEach((o) => {
-        const b = h('button', 'btn', o === x.proposedDefault ? `${o} (default)` : o);
+        const b = h('button', 'btn btn-option', o === x.proposedDefault ? `${o} (default)` : o);
         b.type = 'button';
         b.addEventListener('click', () => send(x, o, note, controls));
         form.append(b);

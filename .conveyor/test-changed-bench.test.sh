@@ -27,18 +27,23 @@ cp "$ROOT/conveyor/lib/code.awk" "$R/conveyor/lib/"; cp "$ROOT/conveyor/jq/links
 printf '%s\n' '{"outside": "conveyor/conveyor.sh"}' '{"outside": "conveyor/lib/code.awk"}' '{"outside": "conveyor/jq/linkslive.jq"}' \
   "{\"outside\": \"$PY\"}" '{"area": "bench", "file": "conveyor/bench/swe.sh"}' '{"area": "bench", "file": "conveyor/bench/swe_arms.sh"}' \
   '{"area": "bench", "test": "swebench.test.sh"}' > "$R/.conveyor/engine-areas.json"
-# The links as the checkout holds them: each script links the Python file.
-jq -n --arg p "$PY" '{"conveyor/bench/swe.sh": [$p], "conveyor/bench/swe_arms.sh": [$p], "tests/test_x.py": [$p]}' > "$R/.conveyor/test-links.json"
-mkdir -p "$R/tests" && printf 'import unittest\n' > "$R/tests/test_x.py"
+# The links as the checkout holds them: each script links the Python file. tests/test_x.py links $GONE too, a file the
+# listing runs but no test file by the pack's patterns (the stub's testpaths, below), with a pass on record, so
+# linkslive.jq drops its link: the last case tells by it that livelinks read the links through linkslive.jq, not the
+# raw links it falls back to when that read fails.
+GONE=conveyor/bench/swe_lock.test.sh
+jq -n --arg p "$PY" --arg g "$GONE" '{"conveyor/bench/swe.sh": [$p], "conveyor/bench/swe_arms.sh": [$p], "tests/test_x.py": [$p, $g]}' > "$R/.conveyor/test-links.json"
+mkdir -p "$R/tests" && printf 'import unittest\n' > "$R/tests/test_x.py" && printf 'true\n' > "$R/$GONE"
 printf 'swe_trial() {\n  echo trial\n}\n' > "$R/conveyor/bench/swe_arms.sh"
 printf 'swe_main() {\n  echo main\n}\n' > "$R/conveyor/bench/swe.sh"
 printf 'import unittest\n' > "$R/$PY"
 printf 't_swebench() {\n  :\n}\n' > "$R/conveyor/tests/swebench.test.sh"
 # The state folder the script reads its passes from (conveyor.sh state-dir), with a pass of the Python file on record.
-# Its testpaths stands for the pack's tests.patterns (lib/issues.sh testpaths()): *.test.* files and tests/test_*.py.
+# Its testpaths stands for the pack's tests.patterns (lib/issues.sh testpaths()) of a pack of Python tests: *.test.py
+# files and tests/test_*.py.
 printf '#!/usr/bin/env bash\n[ "${1:-}" != state-dir ] || echo "%s"\n[ "${1:-}" != testpaths ] || grep -E %s || :\n' \
-  "$S" "'(^|/)[^/]+\\.test\\.[^/]+\$|^tests/test_[^/]+\\.py\$'" > "$R/conveyor/conveyor.sh"
-printf 'h1\tc0\t%s\tconveyor/bench/swe_harness.py\n' "$PY" > "$S/testpasses.tsv"
+  "$S" "'(^|/)[^/]+\\.test\\.py\$|^tests/test_[^/]+\\.py\$'" > "$R/conveyor/conveyor.sh"
+printf 'h1\tc0\t%s\tconveyor/bench/swe_harness.py\n' "$PY" "$GONE" > "$S/testpasses.tsv"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init || { echo "not ok - the scratch repo could not be made"; exit 1; }
 rc=0
 # The input holds the bug's state: with the pass on record, linkslive.jq drops both links. Without it, the cases below
@@ -62,5 +67,8 @@ printf 'import os\n' >> "$R/tests/test_x.py"
 (cd "$R" && CONVEYOR_TEST_LIST=$T/list bash .conveyor/test-changed.sh) > "$T/out" 2>&1
 if grep -qxF "$PY" "$T/list" 2>/dev/null; then echo "ok - a change to tests/test_x.py alone, a test file by the pack's patterns, lists $PY through its link"
 else echo "not ok - a change to tests/test_x.py alone, a pass of $PY on record and the stub's testpaths naming both test files: listed '$(paste -sd' ' "$T/list" 2>&1)', not $PY: $(tail -n 5 "$T/out")"; rc=1; fi
+# Bug: livelinks fell back to the raw links (its linkslive.jq read failed), and the case above passed through them.
+if [ -s "$T/list" ] && ! grep -qxF "$GONE" "$T/list"; then echo "ok - a change to tests/test_x.py alone does not list $GONE, whose link linkslive.jq drops"
+else echo "not ok - a change to tests/test_x.py alone listed '$(paste -sd' ' "$T/list" 2>&1)': $GONE, a pass on record and no test file, is there, so livelinks read the raw links: $(tail -n 5 "$T/out")"; rc=1; fi
 git -C "$R" checkout -q -- tests/test_x.py
 exit "$rc"

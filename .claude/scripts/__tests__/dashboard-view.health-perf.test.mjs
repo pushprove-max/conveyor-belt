@@ -438,6 +438,8 @@ test('Health Performance: a local bottleneck callout opens Machine tuning on the
   const n = asks(w).length;
   await click(go);
   assert.equal(tab(w, 'Health', 'Machine tuning').getAttribute('aria-selected'), 'true', 'the button opens the Machine tuning tab');
+  // Bug: the redraw removed the focused button and the keyboard focus fell to the page body.
+  assert.equal(w.document.activeElement, tab(w, 'Health', 'Machine tuning'), 'the Machine tuning tab has the focus after the callout opens it');
   assert.deepEqual(w.tuningAsks, ['tuning?target=local'], 'Machine tuning reads the machine the callout read');
   await due(w);
   assert.equal(asks(w).length, n, 'Live stops when Machine tuning opens');

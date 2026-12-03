@@ -2,7 +2,7 @@
 // The dashboard page's cards: the answers the owner gives from Needs you, the page's writes to the host and how a
 // refusal or an unreadable reply is shown. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, panel, deliver, next, later, settle, key, P, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, panel, deliver, next, later, settle, key, P, full, cases, cssRule } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -111,6 +111,19 @@ test("Needs you: each open decision names its project, and a ledger that was not
   assert.equal(warn.dataset.tip, 'Details: no ledger for widgetshop at /nowhere/decisions.jsonl');
   assert.deepEqual(Array.from(group().querySelectorAll('li.row')).map((li) => li.dataset.key), ['decision:bookshop:q-ship@2026-11-09T10:00:00Z'], 'and the decision that was read is still listed beside it');
   assert.doesNotMatch(panel(w, 'needs').textContent, /Nothing needs you/, 'a ledger not read is never "nothing"');
+});
+
+// Bug it catches: two options of a decision that differ only in their spaces ("Use a b", "Use a  b") drew two buttons
+// that read the same, as .btn's white-space: normal collapses the spaces, so the owner could not tell which answer each
+// sends. jsdom lays nothing out, so the stylesheet rule stands for what the owner sees.
+test('Needs you: options that differ only in their spaces are drawn with their spaces kept', () => {
+  const w = boot();
+  const d = full();
+  d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-space', askedAt: '2026-11-09T10:00:00Z', question: 'Which spacing?', options: ['Use a b', 'Use a  b'], proposedDefault: null, source: 'main' }];
+  deliver(w, d);
+  const opts = Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-space@2026-11-09T10:00:00Z"] .answer .btn-option'));
+  assert.deepEqual(opts.map((b) => b.textContent), ['Use a b', 'Use a  b'], 'each option is a button of its own, its text whole');
+  assert.equal(cssRule('.btn-option')['white-space'], 'pre-wrap', 'an option button draws its spaces as they are');
 });
 
 // An answer goes to its own project's ledger: the page names the record, and two projects' decisions with the same id

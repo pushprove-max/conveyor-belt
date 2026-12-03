@@ -323,6 +323,21 @@ t_presetundolanes() {
     || fail "preset undo at cap 3 did not put back the three lanes: $(jq -c '{cap, lanes, preset}' <<<"$out")"
 }
 
+# Bug it catches: the lane check of an undo (presetlanesbad(), lanesbad() of pylib/control/presets.py) ran only when
+# the undo wrote the lanes, so the undo of a preset that changed the cap alone put back cap 1 under three lanes set
+# since; or the shell and pylib.control disagree.
+t_presetundocap() {
+  local out before
+  setup '[]'
+  loop control cap 1 > /dev/null && loop control lanes '[["issue"]]' > /dev/null || fail "control cap 1 and one lane were refused"
+  loop preset save Wide --set '{"cap": 3}' > /dev/null || fail "preset save Wide failed"
+  loop preset apply wide > /dev/null && loop control lanes '[["issue"],["test"],["red"]]' > /dev/null && before=$(loop control) \
+    || fail "apply of Wide, then three lanes, failed"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset undo 2>&1); [ $? = 2 ] && [[ $out == *"preset undo: the record would have 3 lanes, more than its cap of 1; nothing changed"* ]] \
+    || fail "preset undo of Wide's cap 3 back to cap 1, under three lanes, was not refused: $out"
+  [ "$(loop control)" = "$before" ] || fail "the refused preset undo of Wide changed the record: $(loop control | jq -c '{cap, lanes}')"
+}
+
 # Bug it catches: apply wrote an account the host file does not list, a devbox suite machine on a machine with no
 # devbox command, or a fix or testFix seat whose CLI is not installed, or its diff did not list each as kept; or the
 # shell and pylib.control disagree on it. Each of the five is set away from its default first, so an apply that
