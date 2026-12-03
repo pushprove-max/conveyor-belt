@@ -617,11 +617,12 @@ redcases() { # <card>
 # Appends <closed line>, which closes main-red fix card <card> as already done (card.sh greenclose(), followups.sh
 # nochange()), under the records' lock (locked(): the caller takes it) and then the main-red record's lock, the order
 # pick() takes them in (mainred.sh redpick()), only while its entry holds no case but those the run that closes it ran
-# (REDRAN: redproof(), redgreen()). A case mainred() added to the entry while they ran never ran, and the closed line
-# would end the entry's hold on it (mainred.sh redlisted()). Nor while its entry holds a push block: redfix.sh pushred()
-# may add one, under the same lock, after the caller's read (card.sh cardbuild(), bugproof(), nochange()) and while the
+# (REDRAN: redproof(), redgreen()); an entry of a push block alone holds none. A case mainred() added to the entry while they ran never ran, and the closed line
+# would end the entry's hold on it (mainred.sh redlisted()). Nor while its entry holds a push block but REDPUSH (the
+# block, as JSON, whose check passed on main: redfix.sh rednochange(), issue 2724): redfix.sh pushred()
+# may add one, or a new failure of it, under the same lock, after the caller's read (card.sh cardbuild(), bugproof(), nochange()) and while the
 # cases ran, and the cases passing does not make its check pass. Nor, when <commit> is given (redfix.sh rednochange():
-# the commit main was at when its cases ran, REDSHA), while main is at another commit or one that cannot be read: a
+# the commit main was at when its cases or push check ran, REDSHA), while main is at another commit or one that cannot be read: a
 # landing while the cases ran may have broken a case again. Else nothing is written, and it prints why, exit 1 (R86);
 # when main moved, that text starts with REDMOVED, whatever else also stopped the close.
 # Once closed, each case that passed in each run (REDPASS of redproof() or redgreen(), only those of REDRAN: this card's)
@@ -633,12 +634,13 @@ REDMOVED='The card was not closed: main moved' # redfix.sh rednochange() reads i
 redclosed() { # <card> <closed line> [<commit>]
   local lock add rc=1 e now='' moved='' pre='The card was not closed:'
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "The main-red record could not be locked, so the card was not closed."; return 1; }
-  add=$(redcases "$1" | jq -r --argjson r "${REDRAN:-[]}" '[.[] | select(IN($r[]) | not) | "`\(.name)`"] | join(", ")' 2>/dev/null) || add='its cases could not be read'
+  add=$({ redcases "$1" || jq -ce --arg c "$1" '[.reds[]? | select(.card == $c)] | select(. != [] and all(.cases == [])) | []' "$MAINRED"; } 2>/dev/null \
+    | jq -r --argjson r "${REDRAN:-[]}" '[.[] | select(IN($r[]) | not) | "`\(.name)`"] | join(", ")' 2>/dev/null) || add='its cases could not be read'
   [ $# -lt 3 ] || now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || now=''
   [ $# -lt 3 ] || { [ -n "$3" ] && [ "$now" = "$3" ]; } \
-    || { moved="$REDMOVED from ${3:0:12} to ${now:0:12} while its cases ran, so they did not run on main as it is now."; pre="$moved Also,"; }
+    || { moved="$REDMOVED from ${3:0:12} to ${now:0:12} while its $([ -n "${REDRAN:-}" ] && echo "cases ran, so they" || echo "push check ran, so it") did not run on main as it is now."; pre="$moved Also,"; }
   if [ -n "$add" ]; then echo "$pre a case joined its entry in the main-red record while its cases ran, and did not run: $add."
-  elif ! jq -e --arg c "$1" 'all(.reds[]?; .card != $c or .push == null)' "$MAINRED" >/dev/null 2>&1; then
+  elif ! jq -e --arg c "$1" --argjson p "${REDPUSH:-null}" 'all(.reds[]?; .card != $c or .push == null or .push == $p)' "$MAINRED" >/dev/null 2>&1; then
     echo "$pre a push block joined its entry in the main-red record while its cases ran, and its cases passing does not make that check pass."
   elif [ -n "$moved" ]; then
     echo "$moved"

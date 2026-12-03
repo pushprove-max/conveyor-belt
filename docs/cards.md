@@ -329,7 +329,12 @@ files its issue, and card test steps keep the case off.
 
 A "Push blocked" fix card (see Push, below) is not a main-red fix card here, also when main is red at its commit.
 Its cases passing on main do not close it, as its push check can still fail. Before its build session it runs no
-case. Its change is checked as a bug card's change. When its session changes no file, it goes the way below.
+case. Its change is checked as a bug card's change. When its session changes no file, the push's check runs again
+on main as it is now: main's pre-push hook, run in the card's worktree as a push of main runs it, under
+`tunables.pushTimeout`. When the check passes, and any cases of the card also pass on main, the card ends as
+`closed`, and its `closed` line names the check and main's commit. When the check fails, the card is blocked. Its
+reason names each failing test that the run names, whatever the session's reply says, and the push block stays.
+When main has no pre-push hook that can run, the card is blocked and its reason says so.
 
 Any other build session that changes no file blocks the card with "the session made no change", unless
 its reply ends with one of two lines:

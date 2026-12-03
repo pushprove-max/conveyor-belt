@@ -106,10 +106,13 @@ redtitles() {
 # Whether <card> is a Tests page card ($TACARDS; one that cannot be read names none) about the file of a case on its
 # input, one a line (`<file>: <name>`, or a file): the fix a Foreman files for main, so the case is its own to fix
 # (mainred.sh redhere(), cardland.sh redelse()).
-# A session of a main-red fix card (issue 0, its entry in the main-red record, no push block) that left no change:
-# its build session (followups.sh nochange()) or the session that brought its change onto main (claim.sh settle(),
-# issue 2623). Its cases run again on main as it is now (bugproof.sh redproof(), issue 323; a push block's, with or
-# without cases: pushred(), goes as any card, as its cases passing does not make the push check pass): when every case
+# A session of a main-red fix card (issue 0, its entry in the main-red record) that left no change: its build session
+# (followups.sh nochange()) or the session that brought its change onto main (claim.sh settle(), issue 2623). A push
+# block's entry (pushred()) first runs the push's check on main as it is now (redpushrun(), issue 2724), as its cases
+# passing does not make the check pass: when it fails, or cannot run, the card is blocked with <reason> and why, naming
+# each failing test that run names, and the entry keeps the block; when it passes and the entry holds no case, the card
+# closes as not needed, its closed line naming the check and main's commit. Its cases run again on main as it is now
+# (bugproof.sh redproof(), issue 323): when every case
 # passes there, main is no longer red for them, and the card closes as not needed, its closed line saying so; so too
 # when the pack's test command cannot run them alone (no test.fileCommand: #1275), as then nothing shows main red the
 # pack's way. When newer fix cards hold each of its cases (bugproof.sh redreplaced(), issue 1666), it closes as
@@ -117,23 +120,75 @@ redtitles() {
 # with <reason> (its first sentence) and the result of that run, which names each case that still fails, then <words>
 # (followups.sh ncblock()). Returns 1, doing nothing, for any other card.
 rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
-  local c=$1 n=$2 wt=$3 t=${4%.} why=$5 res err=''
-  [ "$n" = 0 ] && jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 || return 1
+  local c=$1 n=$2 wt=$3 t=${4%.} why=$5 res err='' push cases pr=''
+  [ "$n" = 0 ] && push=$(jq -c --arg c "$c" '[.reds[]? | select(.card == $c)] | select(. != []) | map(.push | objects) | first // null' "$MAINRED" 2>/dev/null) \
+    && [ -n "$push" ] && cases=$(jq -r --arg c "$c" 'any(.reds[]?; .card == $c and .cases != [])' "$MAINRED" 2>/dev/null) || return 1
   [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
-    || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its cases again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return 0; }
-  redproof "$c" "$wt"
-  [ $? = 3 ] || { t+=".$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
-    [ -n "${6:-}" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return 0; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return 0; }
-  res="Not needed: the session made no change, and its cases were checked again on main. $(head -n 1 "$wt.unfixed")"
-  # Written only while its entry holds no case that did not run and no push block, and main is still the commit the
-  # cases ran on (REDSHA; bugproof.sh redclosed()): else it stays open, its reason not "Not needed". When main moved,
-  # the reason says the cases passed on the earlier commit, not that main is no longer red.
-  err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$res" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$c" "$res" "${REDSHA:-}") \
-    || { res=$(head -n 1 "$wt.unfixed"); res=${res/, so the card closes as already done/}
-      if [[ $err == "$REDMOVED"* && $res == "Main is no longer red for "* ]]; then res=${res#Main is no longer red for }; t+=". Its cases ran on main before it moved: ${res/: they pass / pass }"
+    || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its $([ "$push" = null ] && echo cases || echo "push check") again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return 0; }
+  if [ "$push" != null ]; then
+    redpushrun "$wt" "$(jq -r '.check // "the pre-push hook"' <<<"$push")" || { ncblock "$c" "$n" "$wt" "$t. $REDPUSHWHY" "$why"; return 0; }
+    pr=${REDPUSHWHY%.}; res="Not needed: the session made no change, and ${pr,}."
+  fi
+  if [ "$push" = null ] || [ "$cases" = true ]; then
+    redproof "$c" "$wt"
+    [ $? = 3 ] || { t+="${pr:+. $pr}.$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
+      [ -n "${6:-}" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return 0; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return 0; }
+    res="Not needed: the session made no change, ${pr:+${pr,}, }and its cases were checked again on main. $(head -n 1 "$wt.unfixed")"
+  fi
+  # Written only while its entry holds no case that did not run and no push block but the one whose check passed here
+  # (REDPUSH), and main is still the commit the check and cases ran on (REDSHA; bugproof.sh redclosed()): else it stays
+  # open, its reason not "Not needed". When main moved, the reason says the cases passed on the earlier commit, not
+  # that main is no longer red.
+  err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$res" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(REDPUSH=$push locked redclosed "$c" "$res" "${REDSHA:-}") \
+    || { t+="${pr:+. $pr}"
+      if [ "$push" != null ] && [ "$cases" != true ]; then : # no case ran: no result of them to name
+      elif res=$(head -n 1 "$wt.unfixed"); res=${res/, so the card closes as already done/}; [[ $err == "$REDMOVED"* && $res == "Main is no longer red for "* ]]; then res=${res#Main is no longer red for }; t+=". Its cases ran on main before it moved: ${res/: they pass / pass }"
       else t+=".$NCRED$res"; fi
       ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return 0; }
   clean "$wt"
+}
+# The push check of a push block's fix card that left no change (rednochange()): main's pre-push hook (`git rev-parse
+# --git-path hooks/pre-push` in main) runs in <worktree>, at main as it is now, as git runs it for the push of main
+# (pushone(), lib/push.sh): its stdin line gives main's commit as the local one and the remote's copy of the branch
+# Land as pushes to (pushto(): LANDING with Land as pr) as the remote's, and its second argument is the URL the push
+# goes to (the remote's push URL as git reads it under push.env, from the worktree, as theirs() reads it). It gets the
+# pack's push.env and the load factor, under pushTimeout times that factor, on a test slot, as pushgaterun()
+# (lib/contract.sh) runs it for a card's change; while it waits and runs, <worktree>.live says so (pushgatelive()), so
+# the loop does not take the card for one with no process of its step (stuckcard(), lib/run.sh) and stop it before
+# its time limit. Sets REDSHA (the commit
+# it ran on), and unsets REDRAN and REDPASS (no case ran: redclosed()). Sets REDPUSHWHY to the result. 0: it passed:
+# "The push check <check> passed on main at <commit>.". 1: it failed, ran past its time limit, or cannot run on this
+# machine (no pre-push hook that can run, the rule Land as, push.env or the test slots cannot be had): why; a failure names each failing
+# test the hook's output names (each "FAILED <name>" that is not a count, and each test file hookfiles() reads), then
+# the excerpt of its output (hookexcerpt(), lib/pushrun.sh) on the lines after it.
+redpushrun() { # <worktree> <check>
+  local p sha r to u e=() pf lim out rc k cant="The push check $2 cannot run on this machine, so the engine cannot show it passes on main:"
+  REDSHA='' REDPUSHWHY=''; unset REDRAN REDPASS
+  p=$(cd "$MAIN" && git rev-parse --git-path hooks/pre-push 2>/dev/null) && [ -n "$p" ] && { [[ $p == /* ]] || p=$MAIN/$p; } && [ -x "$p" ] \
+    || { REDPUSHWHY="$cant main has no pre-push hook that can run."; return 1; }
+  sha=$(git -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || { REDPUSHWHY="$cant the commit of main in the card's worktree cannot be read."; return 1; }
+  to=$(pushto) || { REDPUSHWHY="$cant the rule Land as cannot be read."; return 1; }
+  r=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$to^{commit}" 2>/dev/null) || r=${sha//?/0}
+  pushenv e || { REDPUSHWHY="$cant the pack's push.env cannot be read."; return 1; }
+  u=$(cd "$1" && env "${e[@]}" git remote get-url --push "$REMOTE" 2>/dev/null) && [ -n "$u" ] || u=$REMOTE
+  slot_pool 2>/dev/null || { REDPUSHWHY="$cant the test slots folder cannot be made."; return 1; }
+  if [ -z "$SLOT_HOME" ]; then until slot_try || slot_wait; do pushgatelive "$1" "$(slot_waiting)"; done; fi
+  pushgatelive "$1" "running main's pre-push hook on main at ${sha:0:12}"
+  pf=$(loadfactor); lim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || lim=$PUSH_TIMEOUT
+  out=$(exec 2>&1 8>&-; cd "$1" && { [ -n "$SLOT_HOME" ] || slot_mine; } \
+    && exec env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" timeout --kill-after=30 "$lim" "$p" "$REMOTE" "$u" <<<"refs/heads/$BRANCH $sha refs/heads/$to $r"); rc=$?
+  [ -n "$SLOT_HOME" ] || slot_free
+  rm -f "$1.live"
+  REDSHA=$sha
+  [ $rc != 0 ] || { REDPUSHWHY="The push check $2 passed on main at ${sha:0:12}."; return 0; }
+  out=$(tr -d '\000' <<<"$out")
+  if [ $rc = 124 ] || [ $rc = 137 ]; then REDPUSHWHY="The push check $2 ran past its time limit of ${lim}s on main at ${sha:0:12}, so it did not show it passes."
+  else
+    k=$({ jq -Rr '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")[0] | select(test("=") | not)] | .[]' <<<"$out"; hookfiles "$sha" "$out"; } | awk 'NF && !s[$0]++ { printf "%s`%s`", (n++ ? ", " : ""), $0 }')
+    REDPUSHWHY="The push check $2 still fails on main at ${sha:0:12} (exit $rc)$([ -n "$k" ] && echo ", failing $k" || echo "; its output names no failing test")."
+  fi
+  REDPUSHWHY+=$'\n'$(hookexcerpt "$out")
+  return 1
 }
 redtacard() { # <the card's id>; the cases on its input
   [ -s "${TACARDS:-}" ] && jq -Rne --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f | any($t[0].cards[]? | objects; .card == $c and (.file | strings | IN($f[])))' >/dev/null 2>&1

@@ -326,15 +326,66 @@ t_pushredbuild() {
     || fail "cardbuild on fix card cfix (cases pass on main, push block typecheck-web) closed it, or started no build session: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }
 # Bug it catches: nochange() ran the cases of a fix card with no change again on main, found them passing and closed it
-# as not needed while the push check still failed. It is blocked, as any card with no change.
+# as not needed while the push check still failed. With no pre-push hook in main (the fixture has none), the check
+# cannot run on this machine (redpushrun()): it is blocked, saying so.
 t_pushrednochange() {
   local out
   pushredcases
   jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
     && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD || fail "the fix card's worktree could not be made"
   out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
-  [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] && [ -n "$(st 'select(.card == "cfix" and .step == "blocked")')" ] \
-    || fail "nochange on fix card cfix (no change; cases pass on main, push block typecheck-web) closed it, or did not block it: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+  [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
+    && [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') == *'The push check typecheck-web cannot run on this machine'*'no pre-push hook'* ]] \
+    || fail "nochange on fix card cfix (no change; cases pass on main, push block typecheck-web, no pre-push hook) closed it, or did not block it saying the check cannot run: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}
+# Issue 2724. A push block's entry alone (pushred() on main's commit, no case), its fix card cfix's session making no
+# change and ending with an ALREADY-DONE line. Land as is pr, origin's copy of LANDING is a commit of its own (land),
+# and push.env alone sets the push URL. The card's worktree is made, then main moves a commit on. Main's pre-push hook,
+# a stand-in, notes its stdin in $STUB/hookin, and in $STUB/hookat its folder, that folder's commit, its arguments and
+# whether the card's live record is there; it names 4 tests, of which 2 fail and it exits 1 with <fails> given
+# ($STUB/hook-fails), else none fail and it exits 0. Then nochange() on cfix, as the build ends it. Sets out, its
+# output, sha, main's commit, and land.
+pushnochange() { # [fails]
+  setup '[]'
+  [ -z "${1:-}" ] || : > "$STUB/hook-fails"
+  tune '.push.landAs = "pr" | .push.env = {GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.origin.pushurl", GIT_CONFIG_VALUE_0: "../../pushed.git"}'
+  printf '%s\n' '#!/usr/bin/env bash' 'cat > "$STUB/hookin"; f=PASSED; [ ! -e "$STUB/hook-fails" ] || f=FAILED' \
+    'printf "%s\n" "$(pwd -P)" "$(git rev-parse HEAD)" "$1 $2" "$([ -e "$PWD.live" ] && echo live || echo none)" > "$STUB/hookat"' \
+    'printf "%s\n" "PASSED tests/a_test.py::test_one" "$f tests/b_test.py::test_two" "PASSED tests/c_test.py::test_three" "$f tests/d_test.py::test_four"' \
+    '[ "$f" = PASSED ]' > "$R/.git/hooks/pre-push" && chmod +x "$R/.git/hooks/pre-push" \
+    && land=$(git -C "$R" commit-tree 'HEAD^{tree}' -m landing) && git -C "$R" update-ref refs/remotes/origin/conveyor/landing "$land" \
+    && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD && echo '{"type":"result","result":"ALREADY-DONE: main fixes it"}' > "$T/$CASE/cards/cfix.out" \
+    && git -C "$R" commit -q --allow-empty -m 'main moves' && sha=$(git -C "$R" rev-parse HEAD) \
+    && eng "pushred $sha typecheck-web c1 1" && jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
+    || fail "the push block's entry, its hook or the fix card's worktree could not be made"
+  out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
+}
+# Done when 1. Bug it catches: the fix card went to the ALREADY-DONE review, which read only the session's claim, and
+# closed while main still failed the push check, leaving the push blocked with no fix card. It is blocked naming the 2
+# failing tests of the check's run on main, with no review, and the entry keeps the block and the card.
+# The hook is run as git runs it for the push: in the card's worktree moved to main as it is now, not at the commit the
+# card started on nor in main's checkout; given origin's LANDING (Land as pr), not origin's main, as the remote's
+# commit, and push.env's push URL, not the fetch URL; with the card's live record there while it runs, so the loop
+# does not stop the card as one with no process, and gone after.
+t_pushrednochangefails() {
+  local out sha land
+  pushnochange fails
+  [ "$(cat "$STUB/hookin" 2>&1)" = "refs/heads/main $sha refs/heads/conveyor/landing $land" ] \
+    && [ "$(cat "$STUB/hookat" 2>&1)" = "$(cd "$T/$CASE/cards" && pwd -P)/cfix"$'\n'"$sha"$'\n'"origin ../../pushed.git"$'\n'live ] \
+    && [ ! -e "$T/$CASE/cards/cfix.live" ] \
+    && [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | head -n 1) == *"The push check typecheck-web still fails on main at ${sha:0:12} (exit 1), failing \`tests/b_test.py::test_two\`, \`tests/d_test.py::test_four\`."* ]] \
+    && [ -z "$(st 'select(.card == "cfix" and (.step | IN("closed", "review")))')" ] \
+    && [ "$(jq -r '.reds[0] | "\(.card) \(.push.check)"' "$ST/mainred.json")" = "cfix typecheck-web" ] \
+    || fail "nochange on cfix (no change, ALREADY-DONE; the hook fails 2 of 4 tests on main at $sha, given $(cat "$STUB/hookin" 2>&1), run as $(cat "$STUB/hookat" 2>&1), live record left: $(ls "$T/$CASE/cards/cfix.live" 2>&1)) did not run the hook as git does, did not block it naming the 2 tests, went to review, or the entry lost the block: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,) $(cat "$ST/mainred.json")"
+}
+# Done when 2. Bug it catches: a fix card whose push check passes on main went to the ALREADY-DONE review or was
+# blocked, as no case shows main red. It closes as not needed, its closed line naming the check and main's commit.
+t_pushrednochangepasses() {
+  local out sha land
+  pushnochange
+  [ "$(st 'select(.card == "cfix" and .step == "closed") | .reason')" = "Not needed: the session made no change, and the push check typecheck-web passed on main at ${sha:0:12}." ] \
+    && [ -z "$(st 'select(.card == "cfix" and (.step | IN("blocked", "review")))')" ] \
+    || fail "nochange on cfix (no change, ALREADY-DONE; the hook passes on main at $sha) did not close it as not needed: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
 # Bug it catches: bugproof() proved the fix card's change by its cases (redproof()), which pass on main without it, so
 # exit 3 closed the card as already done while the push check still failed. It is checked as any bug card.
