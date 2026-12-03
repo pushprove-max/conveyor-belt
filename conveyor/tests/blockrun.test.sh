@@ -93,18 +93,20 @@ t_blockrunwrite() {
     || fail "three blocks in a row, a write jq fails, a write to a folder that cannot be written (blockstep, then append), and a write with a temp file of 2026-01-01 and a new one beside it, are not $want: $(cat "$T/$CASE/run.out")"
 }
 
-# blockstep() under set -u in a shell with no OWNSHUT (lib/issues.sh not sourced): a landed line still sets the count
-# back to none, with no word on stderr; a blocked line is refused, saying so, and the count is left as it was. Bugs it
-# catches (#2730): OWNSHUT was read bare, so the landed line died with "OWNSHUT: unbound variable" and the count stood;
-# with a plain default, an empty OWNSHUT would make every blocked reason start with it, so no block would count.
+# blockstep() under set -u in a shell with no OWNSHUT (lib/issues.sh not sourced): a blocked line is refused, saying
+# so, and the count of two cards is left as it was; a landed line still sets the count back to none, with no word on
+# stderr. Bugs it catches (#2730): OWNSHUT was read bare, so the landed line died with "OWNSHUT: unbound variable" and
+# the count stood; with a plain default, an empty OWNSHUT would make every blocked reason start with it, so no block
+# would count. The blocked line runs first, while the count holds [1,2], so a refusal that also cleared or changed the
+# count fails here.
 t_blockrununset() {
   setup '[]'
   fx_in "$BLOCKREC"'rec c1 1 blocked x; rec c2 2 blocked x; unset OWNSHUT; set -u
-    blockstep c3 3 landed "{}"; echo "landed: $? $(bln)"
-    blockstep c4 4 blocked "{\"reason\":\"x\"}"; echo "blocked: $? $(bln)"; set +u'
-  local want="landed: 0 []|conveyor: card c4: its blocked line has no YES, LINTYES or OWNSHUT to read (names() did not run, or lib/issues.sh was not sourced)|blocked: 1 []|"
+    blockstep c4 4 blocked "{\"reason\":\"x\"}"; echo "blocked: $? $(bln)"
+    blockstep c3 3 landed "{}"; echo "landed: $? $(bln)"; set +u'
+  local want="conveyor: card c4: its blocked line has no YES, LINTYES or OWNSHUT to read (names() did not run, or lib/issues.sh was not sourced)|blocked: 1 [1,2]|landed: 0 []|"
   [ "$RC" = 0 ] && [ "$(tr '\n' '|' < "$T/$CASE/run.out")" = "$want" ] \
-    || fail "blockstep of a landed line, then of a blocked line, under set -u with OWNSHUT unset, is not $want (exit $RC): $(cat "$T/$CASE/run.out")"
+    || fail "blockstep of a blocked line over a count of two, then of a landed line, under set -u with OWNSHUT unset, is not $want (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # The loop log says the pause once as it begins and once as it ends (blockhold(), at each turn). Bug it catches: a log
