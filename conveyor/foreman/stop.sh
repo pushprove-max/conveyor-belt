@@ -523,8 +523,9 @@ fi
 # the split still ends its sentence there. Quoted text whose reading is unsure is never taken out (and gives no
 # reason, see bare). A straight quote opens only when no quote of its kind is left before it on the line (each pair
 # comes out from the left), and only at a line's start or after a space, "(" or "["; it closes at the next quote of
-# its kind, only at a line's end or before a space, ")", "]", ",", ".", ";", ":", "!" or "?"; a run of "*" or "_" may
-# stand between (**"x"**). So a quote that cannot open (status"Done., an inch mark 5") stops each later removal on
+# its kind, only at a line's end or before a space, or before a run of ")", "]", ",", ".", ";", ":", "!", "?", "*" or
+# "_" that a space or the line's end follows (**"x"**.); a quote before a word (path='.github') opens and never
+# closes. So a quote that cannot open (status"Done., an inch mark 5") stops each later removal on
 # its line, and no quote's closing mark ever opens a pair (status"Waiting [". I haven't filed it. See ".github".
 # keeps its middle sentence). An apostrophe between letters ('I haven't filed it') is no quote at all, which leaves a
 # single quote unsure, so a single quote's text never holds a sentence end before a space (status'Waiting ['. I
@@ -539,7 +540,7 @@ LQ=$'\xe2\x80\x9c' RQ=$'\xe2\x80\x9d' LS=$'\xe2\x80\x98' RS=$'\xe2\x80\x99'
 SQ="[^$LS$RS]|[[:alnum:]]${RS}[[:alnum:]]" AP=$'\x01' # a single quote's text: an apostrophe in a word stays in it (as AP while quotes come out)
 # OQ: the line up to a straight double quote that opens (no such quote before it); SO: the same for a single quote;
 # SC: a single quote's text (no sentence end before a space); CQ: what may come after a straight quote that closes.
-OQ='^(([^"]*[[:space:]([])?[*_]*)' CQ='([*_]*[]),.;:!?[:space:]]|[*_]*$)'
+OQ='^(([^"]*[[:space:]([])?[*_]*)' CQ='([]),.;:!?*_]*([[:space:]]|$))'
 SO=${OQ//\"/\'} SC="([^'.!?]|[.!?][^'[:space:]])*"
 SENT=$(sed -E "s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g; s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g
   s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
@@ -566,11 +567,12 @@ SENT=$(sed -E "s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g; s/([[:alnum:]])'([[:al
 # "since (only) you or the owner <can, must, ...>" ("since only you can approve it"), never a time ("since your
 # last message"). A clause with a straight quote left in (its reading was unsure, so it did not come out) gives no
 # reason: a quoted "because" never excuses a deferral (5" long. I haven't filed it, and the log says ["because ..."]).
+QLEFT="\"|(^|[^[:alnum:]])'|'([^[:alnum:]]|\$)" # a straight quote left in (not an apostrophe between letters)
 bare() {
   local c
   c=$(sed -E "s/[[:space:]]*;[[:space:]]*|,?[[:space:]]+([Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)([[:space:],]+|$)/\\
 /g")
-  { grep -nE "\"|(^|[^[:alnum:]])'|'([^[:alnum:]]|$)" <<<"$c"; grep -nviE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b" <<<"$c"; } \
+  { grep -nE "$QLEFT" <<<"$c"; grep -nviE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b" <<<"$c"; } \
     | sort -t: -k1,1n -u | cut -d: -f2-
 }
 UNDONE=$(bare <<<"$SENT")
@@ -579,8 +581,11 @@ HIT=$({ grep -oiE "want me to|shall i|should i |if you'?d like|i can (also )?(fi
   # An "I'll <verb>" is undone work only in a sentence that ties it to no later event or standing rule ("When the
   # queue empties, I'll release", "Until #361 lands, I'll check ... on every wake" leave nothing undone now). Each line
   # (a list item) and each sentence in it is judged alone, so a later event in one never hides a deferral in another.
-  # The later event is read in the whole sentence, the reason in its own clause (bare).
-  grep -viE '\b(when|whenever|once|after|until|as soon as|each|every|at the next|if)\b' <<<"$SENT" | bare \
+  # The later event is read in the whole sentence, the reason in its own clause (bare). A sentence with a straight
+  # quote left in gives no later event, as its "when" may be quoted text (5" long. I'll file it, and the log says
+  # ["when the queue clears"]).
+  { grep -nE "$QLEFT" <<<"$SENT"; grep -nviE '\b(when|whenever|once|after|until|as soon as|each|every|at the next|if)\b' <<<"$SENT"; } \
+    | sort -t: -k1,1n -u | cut -d: -f2- | bare \
     | grep -oiE "\bi('ll| will) (file|fix|send|check|retry|open|run|hold|release)"; } | head -3 | paste -sd'|' -)
 [ -z "$HIT" ] || refuse "Unfinished work in your reply ($HIT). If it is yours to do (file, check, retry, fix), do it now and say it is done. Keep the line only when it truly needs the owner, and say why in the same sentence."
 exit 0

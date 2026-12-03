@@ -119,6 +119,9 @@ t_unfinishedscope() {
   # Review E2: an inch mark (5") made a count of quotes keep ["because ..."] in, where it read as the reason.
   # Review E3: the quote of status"Waiting ["/ opened before "/" and closed after "=" (path=".github"), hiding the
   # deferral between. E4: a quote whose text starts with "." stayed in, and its "because" excused the deferral.
+  # Follow-up F1: the quote after "=" (path='.github') opens before a word, so it must not close the quote after "["
+  # and hide the ";" clause between. F2: a quote left in after an inch mark (["when ..."]) read as the later event
+  # that ties "I'll file it" to the future.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
     "I haven't filed it since yesterday." \
@@ -148,7 +151,9 @@ t_unfinishedscope() {
     'I haven'"'"'t filed it, and the log says [".github is locked because the queue is held"].' \
     "I haven't filed it, and the log says ['.github is locked because the queue is held']." \
     'I haven'"'"'t filed it, and the log says ["because the queue is held"].' \
-    "I haven't filed it, and the log says ['because the queue is held']."; do
+    "I haven't filed it, and the log says ['because the queue is held']." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see path='.github'." \
+    'The pipe is 5" long. I'"'"'ll file it, and the log says ["when the queue clears"].'; do
     rm -f "$FD/reply-mark"
     out=$(turn u3 "$r")
     jq -e '.decision == "block" and (.reason | contains("Unfinished work"))' <<<"$out" >/dev/null \
