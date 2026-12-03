@@ -110,11 +110,14 @@ t_ghlimitturn() {
     tturn "{\"until\": \"2020-01-01T00:00:00Z\"}"
     tturn "{}"
     tturn none
-    rm -f "$STUB/ratelimit"; tturn none'
+    rm -f "$STUB/ratelimit"; tturn none
+    # That turn picks too: a read that succeeds after the reset but no pick of #5 would leave the loop idle.
+    cardrun() { echo "started: issue $2"; }; left=5 pct="" started=0; turnpick; wait'
   [ "$(cat "$T/$CASE/run.out")" = 'asking= waits=1 stays
 asking=failed waits= ends
 asking=failed waits= ends
 asking=failed waits= ends
-asking=1 waits= ends' ] || fail "turnask with \$ST/ghlimit until a time to come, one passed, {} and none (the stub refusing gh issue list, then not): not a wait that keeps the run, then asks again:
+asking=1 waits= ends
+started: issue 5' ] || fail "turnask with \$ST/ghlimit until a time to come, one passed, {} and none (the stub refusing gh issue list, then not), then turnpick: not a wait that keeps the run, then asks again and starts #5:
 $(cat "$T/$CASE/run.out")"
 }

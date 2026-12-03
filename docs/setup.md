@@ -168,8 +168,10 @@ a file that Conveyor changed, Conveyor cannot know which file it changed. The up
 file and show the record, the file name and the file the link goes to. When an older version of
 Conveyor saved your answer and the record's `added` list names a setting, Conveyor cannot know which files it
 changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
-in that case, take away only the settings that `added` names from the file that Conveyor changed. When `added`
-names `serena:web_dashboard`, set Serena's line back to `web_dashboard: true`. Keep your other changes in that file.
+in that case, take away only the settings that `added` names and that still have the value that Conveyor wrote
+(above) from the file that Conveyor changed. A setting that you changed since then stays. When `added` names
+`serena:web_dashboard` and Serena's line is `web_dashboard: false`, set it back to `web_dashboard: true`. Keep your
+other changes in that file.
 Then remove the record. When `added` is empty, the updates and the undo work as they do for a new record. `conveyor.sh
 doctor` shows your answer, and each setting as `set`, `set by the user` or `missing`.
 

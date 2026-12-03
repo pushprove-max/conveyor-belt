@@ -560,11 +560,11 @@ t_benefitowner() {
 # words written as one, where the one word is a fix of either word alone with a letter of the other kept, gives no
 # yes (#4: `cache dd` to `cached`, which a rule that the one word is no fix of either word alone released; #5:
 # `cachee e` to `cache`, `cach` and the `e` of the second word, which that rule released because `cachee` alone also
-# shortens to `cache`).
+# shortens to `cache`). #6, `cache` split into `cachee e`, is the split branch of fits(), which #5 does not reach.
 t_benefitjoined() {
   setup "$(jq -cn --argjson base "$(issue 0 2026-01-01)" '"Speed up the cache.\n\nNot measured." as $a
     | [[1, false, "dd, ddrescue", "ddrescue"], [2, false, "ddrescue", "dd, ddrescue"], [3, false, "d, ddrescue", "ddrescue"], [4, true, "cache dd", "cached"],
-       [5, true, "cachee e", "cache"]]
+       [5, true, "cachee e", "cache"], [6, true, "cache", "cachee e"]]
     | map(.[0] as $n | .[1] as $h | (.[2:] | map("\($a)\n\nBenefit approved: \(.) timings measured.")) as [$c, $o]
       | $base + {number: $n, title: "title \($n)", body: $o, held: $h, author: "c", authorAssociation: "COLLABORATOR",
         edits: [{by: "c", text: $c, at: "2026-11-01T00:00:00Z"}, {by: "o", text: $o, at: "2026-11-02T00:00:00Z"}]})')"

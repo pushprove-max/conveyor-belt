@@ -129,6 +129,28 @@ t_leanlinktarget() {
   grep -qF "Claude settings: not read, the record $r names a file that is now a link; Serena config: not read" "$T/$CASE/lean.out" \
     || fail "leandoctor, on a record whose saved files are now links, read the files they lead to: $(cat "$T/$CASE/lean.out")"
 }
+# Bug it catches: t_leanlinktarget makes both saved files links, so the Claude file's refusal stops the update and the
+# undo before either looks at Serena's. Here only the saved Serena file is now a link: the update and the undo still
+# refuse and name it, and change no file (the undo took the Claude keys away first when only the Claude file was
+# checked) and no record.
+t_leanlinkserena() {
+  local d=$T/$CASE/dots r f
+  leanhome; mkdir -p "$d" "$SERENA_HOME" || fail "the case's folders were not made"; r=$XDG_DATA_HOME/conveyor/lean-settings.json
+  echo '{"theme": "dark"}' > "$d/a.json"; echo 'web_dashboard: true' > "$d/a.yml"
+  ln -s "$d/a.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -s "$d/a.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not made"
+  leanrun leanset yes; [ "$RC" = 0 ] || fail "leanset yes, through the links, exited $RC: $(cat "$T/$CASE/lean.out")"
+  echo 'web_dashboard: false' > "$d/b.yml"
+  mv "$d/a.yml" "$d/a.yml.moved" && ln -s "$d/b.yml" "$d/a.yml" || fail "the saved Serena file was not replaced with a link"
+  cp "$r" "$T/$CASE/rec"; for f in a.json a.yml.moved b.yml; do cp "$d/$f" "$T/$CASE/was.$f"; done
+  for f in leansettings 'leanset no'; do
+    # shellcheck disable=SC2086 # the command and its argument, each a word
+    leanrun $f
+    [ "$RC" != 0 ] && grep -qF "the lean settings' record $r names the serena file $d/a.yml, which is now a link to $d/b.yml" "$T/$CASE/lean.out" \
+      || fail "$f, on a record whose saved Serena file alone is now a link, did not refuse and name it (exit $RC): $(cat "$T/$CASE/lean.out")"
+  done
+  for f in a.json a.yml.moved b.yml; do cmp -s "$d/$f" "$T/$CASE/was.$f" || fail "the update or the undo with the saved Serena file now a link changed $d/$f: $(cat "$d/$f"); $(cat "$T/$CASE/lean.out")"; done
+  cmp -s "$r" "$T/$CASE/rec" || fail "the update or the undo with the saved Serena file now a link changed the record: $(cat "$r")"
+}
 # Bug (follow-up of #1825): the older engine's record names each file by its link's own name, and the update that
 # installs this engine runs the older engine's lean.sh, which keeps that record. After the user pointed the links at
 # other files, the new engine's update saved the new targets as the files Conveyor wrote, and the undo took the
@@ -150,8 +172,9 @@ t_leanold() {
     || fail "leansettings, on an older record naming links that now lead to the user's files, saved those files as Conveyor's or did not name the record (exit $RC): $(cat "$r"); $(cat "$T/$CASE/lean.out")"
   leanrun leanset no
   # The way out it names keeps the user's later edits (copying a whole backup back would drop them) and changes only
-  # what the record's added names (a dashboard the user turned off, never in added, stays off).
-  [ "$RC" != 0 ] && cmp -s "$r" "$T/$CASE/rec" && grep -qF "the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names (for serena:web_dashboard, set web_dashboard back to true) and keep your other changes, then remove $r" "$T/$CASE/lean.out" \
+  # what the record's added names (a dashboard the user turned off, never in added, stays off). Bug it catches too: it
+  # said to take away each key added names, so a skillListingMaxDescChars the user changed from 400 to 300 went too.
+  [ "$RC" != 0 ] && cmp -s "$r" "$T/$CASE/rec" && grep -qF "the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names and that still have the value Conveyor wrote (env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION \"false\", env.CLAUDE_CODE_ENABLE_AWAY_SUMMARY \"0\", skillListingMaxDescChars 400; for serena:web_dashboard, set web_dashboard back to true while it is false) and keep your other changes, then remove $r" "$T/$CASE/lean.out" \
     || fail "leanset no, on an older record naming links, did not refuse with the record unchanged (exit $RC): $(cat "$r"); $(cat "$T/$CASE/lean.out")"
   for f in a.json a.yml b.json b.yml; do cmp -s "$d/$f" "$T/$CASE/was.$f" || fail "the update or the undo on an older record naming links changed $d/$f: $(cat "$d/$f"); $(cat "$T/$CASE/lean.out")"; done
   ! compgen -G "$d/*.bak" >/dev/null || fail "the update or the undo on an older record naming links backed up a file: $(ls "$d")"

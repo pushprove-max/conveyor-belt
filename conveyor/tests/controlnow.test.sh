@@ -40,6 +40,22 @@ t_controlnowbeyond() {
   loop check >/dev/null || fail "the record check refuses a picked line with beyond \"control now\""
 }
 
+# Bug it catches: the beyond-cap pick of the now list (NOWONLY) passed the daily dollar limit by. The rule dayusd at
+# $10 and the turn's reading of today's spend (dayspend, its file as turnopen() leaves it) at $9.50: the turn of
+# t_controlnowbeyond starts nothing and #5 stays in now. With the reading at $8.99, under 90%, the next turn starts #5.
+t_controlnowdayusd() {
+  nowsetup "$(jq -cs . <(issue 1 2026-01-01 P1) <(issue 5 2026-01-05 P1))"
+  ctl cap 1 >/dev/null && ctl rules dayusd=10 >/dev/null && ctl now 5 >/dev/null || fail "cap 1, dayusd=10 or now 5 was refused"
+  fx_in 'cd "$R" || exit 8; append "$(line c1 1 picked ok "{}")" || exit 8
+    cardrun() { echo "started: issue $2"; }
+    declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= ctl=$(ctl)
+    left=5 pct= serve=1 pusher= started=0 dayspend=$T/$CASE/day
+    for usd in 9.5 8.99; do echo "{\"usd\": $usd, \"unpriced\": 0}" > "$dayspend"; echo "spent: $usd"
+      turnask >/dev/null 2>&1; turnpick; wait; done'
+  [ "$(cat "$T/$CASE/run.out")" = $'spent: 9.5\nspent: 8.99\nstarted: issue 5' ] \
+    || fail "the turn at the cap with #5 in now and dayusd 10 started a card at \$9.50 spent today, or none at \$8.99: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: with the cap and the NOWMAX slots beyond it full, the turn asked for no open issues (turnask()), so
 # no pick dropped #7, closed since `control now 7`, from now, and #7 kept its now priority once opened again. Cap 1,
 # the loop's own c1 under the cap and c2, c3 and c4 beyond it for control now; the turn read the record with now [7]
