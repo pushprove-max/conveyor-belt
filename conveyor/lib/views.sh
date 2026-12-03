@@ -447,11 +447,13 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # were most of the bytes it read. A test line's times only as whether they are an object (untimed). The pick order
 # (upnext.jq) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
 # slices are cards and the slices' dependsOn: without them the Board listed a slice of a plan not recorded as ready, which the pick does not take.
+# It reads a picked line's entry too: without it the Board's order did not tie a card picked again for an entry (retry
+# --fresh, then land-branch) to that entry, so an issue whose Depends on: line names the entry waited there for good.
 # linesum() runs it as the view health of pylib.views (pyview(), lib/records.sh), which makes the same lines; this jq
 # names that view to linesum() and keys its kept summary.
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
-    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
+    elif .step == "picked" then {mainRed, testFile, noIssue, entry} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
 # (commands/retry.sh), review-retry for the standing review-retry's (needsretry(), lib/needsask.sh, and the Foreman's

@@ -238,7 +238,7 @@ def rows(lines, maxr, nodeps, yes, lintyes, shut, ownshut, engshut, kept=None):
 
 
 HEALTHBY = {"worktree": ("pid", "started"), "blocked": ("reason", "retriedAt", "retriedBy"), "landed": ("sha",),
-            "push": ("sha", "reason", "kind", "check", "log"), "pushed": ("pr", "flaky"), "picked": ("mainRed", "testFile", "noIssue"),
+            "push": ("sha", "reason", "kind", "check", "log"), "pushed": ("pr", "flaky"), "picked": ("mainRed", "testFile", "noIssue", "entry"),
             "test": ("refused", "reused", "ended", "selected")}
 
 

@@ -22,7 +22,13 @@
       | from_entries) as $entryof
     | ([$cards[], $retried[] | select((.card | type) == "string" and (.issue | type) == "number" and .issue > 0) | {key: .card, value: .issue}]
       | from_entries) as $issueof
-    | ([$cards[] | select(tadone) | .card | strings | select($splitc[.] == null)]) as $donec
+    # A landed line of a card with no GitHub issue whose commit main does not hold ($off: offmain(), lib/lane.sh, of
+    # those lines) is not done, as slicetake(), umbrellas() and the Board's split cards read it. Bug: with push off and
+    # defaultBranch set to a branch from before a split part landed, the Board showed the part waiting while the pick
+    # let an issue that depends on it go ahead.
+    | ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $offc
+    | ([$cards[] | select(tadone and ((.step == "landed" and $offc[(.sha | strings) // ""] != null) | not)) | .card | strings
+      | select($splitc[.] == null)]) as $donec
     | ([$donec[] | ., ($entryof[.] // empty)] | INDEX(.)) as $carddone
     | ([$donec[] | select($issueof[.] != null) | {k: ($issueof[.] | tostring), t: .[1:16]}] | group_by(.k) | map({key: .[0].k, value: (map(.t) | max)})
       | from_entries) as $issuedone

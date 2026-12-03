@@ -454,16 +454,26 @@ t_healsfixeddiff() {
     || fail "h-a, after c9-9 dropped its line and c10-10 fixed the count, was not closed as fixed by c10-10 (rc $RC): dropped $(fxfixed); asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
 }
 
-# Two judge calls in one pass (1 entry a call): h-a and h-c, both fixed by c10-10, are asked one in each call, and each
-# call can read c9-9's and c10-10's changes, so both are closed as fixed by c10-10. Bug: the changes were written once
-# before the first call, and the judge call's clean of the worktree (git clean, judgecall()) deleted them, so the
-# second call named files that were gone and h-c stayed open.
+# Two judge calls in one pass (1 entry a call): h-a (a.sh) and h-c (b.sh), both fixed by c10-10, which changes both
+# files, are asked one in each call. The first call can read c9-9's and c10-10's changes, the second c10-10's alone
+# (c9-9 changed only a.sh), and both are closed as fixed by c10-10. Bug: the changes were written once before the first
+# call, and the judge call's clean of the worktree (git clean, judgecall()) deleted them, so the second call named files
+# that were gone and h-c stayed open; or the folder was not emptied between calls, so the second call's judge also read
+# c9-9's change, which no entry of that call is asked with.
 t_healsfixeddiffcalls() {
-  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|a.sh:1 the count is wrong. Proof: At a.sh:1: `old_x=1`'
-  fxcount c10-10 2026-12-02T11:00:00Z; fxjudging
+  local s9 s10
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|b.sh:1 the b is wrong. Proof: At b.sh:1: `old_b=1`'
+  fxcount c10-10 2026-12-02T11:00:00Z b.sh; s9=$(git -C "$R" rev-parse HEAD~1) s10=$(git -C "$R" rev-parse HEAD)
+  # each call's folder of changes, listed: the folder is the one the call's first Landed card line names; the call's
+  # count read with `wc -l | tr -d ' '`, as macOS wc pads it with spaces (landed.1, not landed.      1)
+  fxlanded() { ls "$(sed -n 's/^  Landed card: .* is the file \(.*\)\/[^/]*$/\1/p' "$STUB/judge-asked" | head -1)" > "$STUB/landed.$(wc -l < "$STUB/judges" | tr -d ' ')"; }
+  echo "$(declare -f fxjudge fxlanded); fxlanded; fxjudge" > "$STUB/judge-cmd"
   fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=2; healsfixed'
+  unset -f fxlanded
   [ "$RC" = 0 ] && [ "$(rjcalls)" = 2 ] && [ "$(fxfixed)" = 'h-a:c10-10 h-c:c10-10' ] \
-    || fail "h-a and h-c, asked in two calls of 1 entry after c10-10 fixed the count, were not both closed as fixed by c10-10 (rc $RC, calls $(rjcalls)): dropped $(fxfixed); last asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+    && [ "$(paste -sd' ' "$STUB/landed.1")" = "$(printf '%s\n' "$s9.diff" "$s10.diff" | sort | paste -sd' ' -)" ] \
+    && [ "$(paste -sd' ' "$STUB/landed.2")" = "$s10.diff" ] \
+    || fail "h-a (a.sh) and h-c (b.sh), asked in two calls of 1 entry after c10-10 fixed the count, were not both closed as fixed by c10-10 with the second call's folder holding c10-10's change alone ($s10.diff) (rc $RC, calls $(rjcalls)): dropped $(fxfixed); folders $(paste -sd' ' "$STUB/landed.1" 2>&1) | $(paste -sd' ' "$STUB/landed.2" 2>&1); last asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
 }
 
 # As t_healsfixeddiffcalls, with the second call's first try stalled: the watch ends it after STUCK seconds and

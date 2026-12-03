@@ -182,7 +182,7 @@ t_arearulesonce() {
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.board.${p//\//_}" || ok=
     done && [ -n "$ok" ] \
     && cardrules "{\"title\": \"t\", \"body\": \"board.js and hooks/sources.ts break\"}" > "$T/$CASE/rules.notail" \
-    && for p in conveyor/foreman/stop.sh conveyor/foreman/watch-conveyor.sh conveyor/lib/machine.sh; do
+    && for p in conveyor/foreman/stop.sh conveyor/foreman/watch-conveyor.sh conveyor/foreman/watch-idle.sh conveyor/lib/machine.sh; do
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.foreman.${p##*/}" || ok=
     done && [ -n "$ok" ]'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
@@ -245,7 +245,7 @@ t_arearulesonce() {
   done
   # Bug it catches: the Foreman stop and watch paths and conveyor/lib/machine.sh were mapped to no area rule, so a card
   # on them missed the pid-and-start-time check and the second-actor test rule. Each brief must hold the whole file, and
-  # the file must keep its three rules: a brief cut short, or a file that lost rule 2 or 3, fails here.
+  # the file must keep its three rules: a brief cut short, a file that lost rule 2 or 3, or watch-*.sh mapped as one file, fails.
   h=$(head -n 1 "$R/.conveyor/rules/foreman-process.md"); w=$(cat "$R/.conveyor/rules/foreman-process.md")
   for x in 'pid and start time' 'comes from the code that starts those processes' 'with a second actor'; do
     grep -qF -- "$x" <<<"$w" || fail ".conveyor/rules/foreman-process.md lost the rule with the words '$x': $w"
@@ -254,7 +254,7 @@ t_arearulesonce() {
     [ "$(grep -cxF -- "$h" "$f")" = 1 ] && [[ $(cat "$f") == *"$w"* ]] \
       || fail "an issue naming ${f##*/rules.foreman.} did not get the whole of .conveyor/rules/foreman-process.md exactly once: $(cat "$f")"
   done
-  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.foreman.*' | wc -l)" = 3 ] || fail "the card rules were not made for all three Foreman paths"
+  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.foreman.*' | wc -l | tr -d ' ')" = 4 ] || fail "the card rules were not made for all four Foreman paths"
 }
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,

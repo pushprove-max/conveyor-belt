@@ -343,6 +343,17 @@ class PickList(unittest.TestCase):
         # A reader that did not go through ownbodied() stops rather than read the note as the issue's own.
         with self.assertRaises(AssertionError):
             jq(quoted("lib/grow.sh", "BODYLINES") + " map(bodylines)", [{"number": 1, "body": bodies[0]}])
+    def test_card_wait_offmain(self):
+        # Bug it catches, as t_pwissueoffmain: a landed line whose commit main does not hold (off, offlanded()) read as
+        # done, so an issue that depends on that card went ahead while the Board's split cards showed it waiting. Another
+        # landed commit off main (h2) changes nothing; with off empty (main holds it) the wait ends.
+        a, a2, h = "c20261101T000000-ex-0", "c20261101T000003-ex-0", "a" * 40
+        xs = [{"number": 1, "title": "a", "body": f"Depends on: {a}", "labels": []}]
+        back = [{"card": a, "issue": 0, "step": "picked", "entry": a}]
+        done = [{"card": a2, "issue": 0, "step": "picked", "entry": a}, {"card": a2, "issue": 0, "step": "landed", "sha": h}]
+        self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": [h, "b" * 40]})], [[a]])
+        self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": ["b" * 40]})], [[]])
+        self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": []})], [[]])
 
     def test_issue_card_wait(self):
         # Bug it catches (#2621, review E1 and E2), as t_pwissuecard: a card of a GitHub issue has no entry, so one given

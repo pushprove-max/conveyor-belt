@@ -13,6 +13,7 @@
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/session.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
+. "$HERE/lib/lane.sh" || exit 1 # now's queue (upread(), lib/pick.sh) reads the landings off main (offmain())
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1

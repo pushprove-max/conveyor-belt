@@ -172,6 +172,12 @@ def branchon(f, tip, base):
     return held(br, mn)
 
 
+def offlanded(f, shas):
+    """upread()'s off (lib/pick.sh): of shas, those main does not hold (offmain()); [] when main cannot be read."""
+    mc = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+    return offmain(f, mc, shas) if mc and shas else []
+
+
 def offmain(f, mc, shas):
     ids = list(dict.fromkeys(s for s in shas if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", s)))
     if not ids:

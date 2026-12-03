@@ -91,7 +91,7 @@ def ownlines(body):
 class Ctx:
     """What upnext.jq works out once of the card lines."""
 
-    def __init__(self, cards, retried, issues, shuts):
+    def __init__(self, cards, retried, issues, shuts, off=None):
         both = cards + retried
         self.takenk = {str(x.get("issue")) for x in cards}
         self.open = [x.get("number") for x in issues]
@@ -104,7 +104,10 @@ class Ctx:
         self.entryof = {x["card"]: x["entry"] for x in both
                         if x.get("step") == "picked" and isinstance(x.get("card"), str) and isinstance(x.get("entry"), str)}
         self.issueof = {x["card"]: x["issue"] for x in both if isinstance(x.get("card"), str) and isnum(x.get("issue")) and x["issue"] > 0}
-        donec = [x["card"] for x in cards if tadone(x, shuts) and isinstance(x.get("card"), str) and x["card"] not in splitc]
+        # A landed line whose commit main does not hold (off: offlanded(), parts.py, as upread()'s off) is not done.
+        off = set(off or [])
+        donec = [x["card"] for x in cards if tadone(x, shuts) and not (x.get("step") == "landed" and x.get("sha") in off)
+                 and isinstance(x.get("card"), str) and x["card"] not in splitc]
         self.carddone = {y for c in donec for y in (c, self.entryof.get(c)) if y is not None}
         self.issuedone = {}
         for c in donec:
@@ -202,8 +205,8 @@ def rule(x, k, o):
 def upnext(issues, cards, retried, o):
     """The pick list of the open issues. cards: the card lines (landed list, ended list and records, as health reads
     them), retried the retried ones; o: {mode, all, ctl, sh, ow, fu, prio, area, np, guarded, nobenefit, built, now,
-    shuts}."""
-    k = Ctx(cards, retried, issues, o["shuts"])
+    shuts, off (optional: the landed commits main does not hold)}."""
+    k = Ctx(cards, retried, issues, o["shuts"], o.get("off"))
     ctl = o["ctl"] if isinstance(o["ctl"], dict) else {}
     o = {**o, "ctl": ctl, "again": unique([x.get("issue") for x in retried]),
          "cyc": [y for c in cyclesof(k.g) for y in c] if o["all"] != "" else [],
