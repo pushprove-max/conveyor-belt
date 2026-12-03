@@ -166,6 +166,9 @@ t_arearulesonce() {
     && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none" \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/healsrejudge.sh breaks\"}" > "$T/$CASE/rules.heals" \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/claim.sh breaks\"}" > "$T/$CASE/rules.claim" \
+    && ok=1 && for p in lib/pick.sh lib/lane.sh lib/card.sh lib/cardland.sh jq/upnext.jq; do
+      cardrules "{\"title\": \"t\", \"body\": \"conveyor/$p breaks\"}" > "$T/$CASE/rules.${p#*/}" || ok=
+    done && [ -n "$ok" ] \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/tests/cardrules.test.sh and .claude/scripts/__tests__/dashboard-view.health.test.mjs break\"}" > "$T/$CASE/rules.tests" \
     && ok=1 && for p in conveyor/tests/helpers/swebench.sh .claude/scripts/__tests__/dashboard_handlers.py \
       conveyor/pylib/tests/test_snapshot_more.py README.test.sh hooks/units.test.mjs hooks/units.test.tsx; do
@@ -197,11 +200,14 @@ t_arearulesonce() {
   # Bug it catches (#2669): the map lost conveyor/lib/healsrejudge.sh or conveyor/lib/claim.sh, so a card on it misses
   # the records-state rules (the (time, id) cursor rule, the lock before the read). Each is mapped by its own line.
   h=$(head -n 1 "$R/.conveyor/rules/records-state.md")
-  for f in heals:healsrejudge claim:claim; do
+  # The same bug for the files that read the control record, the card records and the issues around the pick lock:
+  # pick.sh, lane.sh, card.sh, cardland.sh and upnext.jq.
+  for f in heals:lib/healsrejudge.sh claim:lib/claim.sh pick.sh:lib/pick.sh lane.sh:lib/lane.sh card.sh:lib/card.sh \
+    cardland.sh:lib/cardland.sh upnext.jq:jq/upnext.jq; do
     [ "$(grep -cxF -- "$h" "$T/$CASE/rules.${f%%:*}")" = 1 ] \
-      || fail "an issue naming conveyor/lib/${f#*:}.sh did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.${f%%:*}")"
+      || fail "an issue naming conveyor/${f#*:} did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.${f%%:*}")"
     grep -qF '(time, id)' "$T/$CASE/rules.${f%%:*}" \
-      || fail "an issue naming conveyor/lib/${f#*:}.sh did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.${f%%:*}")"
+      || fail "an issue naming conveyor/${f#*:} did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.${f%%:*}")"
   done
   # Bug it catches: the Markdown gate readers (the benefit hold, the approval line, the Done-when check) were not
   # mapped to .conveyor/rules/guards.md, so a card on them missed the heading-outside-a-fence and allowlist rules. The
