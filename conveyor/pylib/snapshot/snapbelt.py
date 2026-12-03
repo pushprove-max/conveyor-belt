@@ -91,13 +91,21 @@ def belt(s):
                                     *[c for c in s.c if g(c, "x", "after") is not None and c["x"]["after"] != "wait"]]]
 
 
-def unserved(c, cap0, mx, queued):
-    """unserved($c; $cap0; $max; $queued): each kind of the cards queued that no free lane takes."""
+def lanekinds(c, cap0, mx):
+    """The kinds each lane up to the cap takes ([] for an open lane: one the record does not name, or past the lanes
+    limit $max), Card 1 first; [] with lending on, no record or a cap under 2, as then no lane keeps a kind back."""
     if not isinstance(c, dict) or c.get("laneLend") is True:
         return []
     cap = alt(c.get("cap"), cap0)
-    ls = alt(c.get("lanes"), []) if cap >= 2 else []
-    k = [alt(ls[n - 1] if n - 1 < len(ls) else None, []) if n <= mx else [] for n in range(1, int(cap) + 1)]
+    ls = alt(c.get("lanes"), [])
+    if not isinstance(cap, (int, float)) or cap < 2 or not isinstance(ls, list):
+        return []
+    return [alt(ls[n - 1] if n - 1 < len(ls) else None, []) if n <= mx else [] for n in range(1, int(cap) + 1)]
+
+
+def unserved(c, cap0, mx, queued):
+    """unserved($c; $cap0; $max; $queued): each kind of the cards queued that no free lane takes."""
+    k = lanekinds(c, cap0, mx)
     if k == [] or any(y == [] for y in k):
         return []
     take = unique([y for z in k for y in z])
@@ -108,6 +116,27 @@ def unserved(c, cap0, mx, queued):
     return [{"kind": kd, "count": len(v), "cards": v} for kd, v in sort_by(list(out.items()), lambda e: e[0])]
 
 
+def lanebusy(c, cap0, mx, queued, cs, gone):
+    """Each kind of the cards queued (not held, not waiting on an issue or a card: queue() leaves those out) that waits
+    only because every lane that takes it holds a card on the belt (the belt card's lane, beltrow()), with lending off,
+    a cap of 2 or more and a lane up to the cap that names kinds, as {kind, count, cards, lanes}, lanes the numbers
+    (Card 1 is 1) that take it. A kind in unserved (gone) is not in it."""
+    k = lanekinds(c, cap0, mx)
+    if not any(y != [] for y in k):
+        return []
+    held = {g(x, "x", "lane") for x in cs if x.get("result") == "" and g(x, "x", "after") is None}
+    out = {}
+    for q in queued:
+        if not jin(q.get("kind"), [e.get("kind") for e in gone]):
+            out.setdefault(q.get("kind"), []).append(q["id"])
+    busy = []
+    for kd, v in sort_by(list(out.items()), lambda e: e[0]):
+        ln = [n for n, y in enumerate(k, 1) if y == [] or jin(kd, y)]
+        if ln and all(n in held for n in ln):
+            busy.append({"kind": kd, "count": len(v), "cards": v, "lanes": ln})
+    return busy
+
+
 def room(s, e):
     r = s.h.get("room")
     return {"room": g(r, "reason")} if g(r, "issue") == e.get("issue") else {}
@@ -115,7 +144,8 @@ def room(s, e):
 
 def queue(s):
     """queue: next, order, holding, skipped and waiting (cards.queue(), cards.waitson()) with each issue's umbrella and
-    who opened it, the cards with no GitHub issue (cards.queuecards()), the main-red fixes and the kinds no lane takes."""
+    who opened it, the cards with no GitHub issue (cards.queuecards()), the main-red fixes, the kinds no lane takes and
+    the kinds whose lanes are all busy."""
     i = s.i
     q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"]), {})
     nx, ordr = i["next"], q.get("order")
@@ -129,8 +159,12 @@ def queue(s):
            "skipped": None if sk is None else [{**e, **s.umbrella(e), **s.byof(e)} for e in sk],
            "waiting": None if wt is None else [{**e, **s.umbrella(e), **s.byof(e)} for e in wt],
            "cards": cs, "red": i["rq"]}
-    qd = [{"id": e.get("issue"), "kind": e.get("cardKind")} for e in alt(out["order"], [])] \
-        + [{"id": e.get("card"), "kind": e.get("cardKind")} for e in alt(cs, []) if not truth(e.get("held")) and e.get("rule") is None] \
-        + [{"id": e.get("sha"), "kind": "red"} for e in alt(i["rq"], [])]
+    od = [{"id": e.get("issue"), "kind": e.get("cardKind")} for e in alt(out["order"], [])]
+    rd = [{"id": e.get("sha"), "kind": "red"} for e in alt(i["rq"], [])]
+    qc = [e for e in alt(cs, []) if not truth(e.get("held")) and e.get("rule") is None]
+    qd = od + [{"id": e.get("card"), "kind": e.get("cardKind")} for e in qc] + rd
     out["unserved"] = unserved(i["control"], i["cap0"], i["lmax"], qd)
+    # A card that waits for an issue or a card (waitsFor) does not start when a lane is free, so laneBusy leaves it out.
+    ready = od + [{"id": e.get("card"), "kind": e.get("cardKind")} for e in qc if alt(e.get("waitsFor"), []) == []] + rd
+    out["laneBusy"] = lanebusy(i["control"], i["cap0"], i["lmax"], ready, s.c, out["unserved"])
     return out
