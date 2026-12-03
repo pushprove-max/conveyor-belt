@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseparts.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -97,16 +98,6 @@ t_relpartvalidate() {
   wait_until '[ -s "$STUB/rc" ]' || fail "the run did not end after the stop"
   [ "$(cat "$STUB/rc")" = 143 ] && [ ! -e "$pkg" ] \
     || { rm -rf "$pkg"; fail "the stopped run did not exit 143 (it exited $(cat "$STUB/rc")), or left the unpacked plugin $pkg: $(cat "$T/$CASE/run.out")"; }
-}
-
-# A stand-in run under way for `release-run stop`: a process whose command line names conveyor.sh, as releasestop()
-# requires of the record's pid, sleeping until the stop ends it, and its record (version 1.1.0) with the jq <changes>
-# made to it. Its pid is in FAKE.
-fakerun() { # [<jq changes>]
-  ( exec -a "bash conveyor.sh release-run 1.1.0" sleep 60 ) & FAKE=$! # sleep: the stand-in run, ended by the stop
-  RUN=$T/$CASE/cards/release/run.json
-  mkdir -p "${RUN%/*}" && jq -n --argjson p "$FAKE" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-01-01T00:00:00Z", ended: null,
-    state: "running", sha: null, pid: $p, reasons: [], done: 0, failed: 0} | '"${1:-.}" > "$RUN" || fail "the fixture could not be made"
 }
 
 # The box's run of a stopped run, named in its record: a box over ssh whose run has not ended.
