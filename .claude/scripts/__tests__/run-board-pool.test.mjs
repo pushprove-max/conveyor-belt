@@ -81,11 +81,10 @@ test('the pool runs several files in one process, with each file\'s result and t
       assert.equal(l.at(-1), `-- ${want[f]} ${f}`, `${f}: ${said}`);
     }
     const of = (f) => blocks.find((b) => b.startsWith(`== ${f}\n`));
-    // The CPU of the process e's case started counts in e's time where /proc gives it (Linux); macOS has no /proc.
-    if (fs.existsSync('/proc/self/stat')) {
-      const cpu = Number(of('dashboard-view.e.test.mjs').match(/^TESTRUN sec\t.*\t([\d.]+)$/m)[1]);
-      assert.ok(cpu >= 0.6, `e's CPU seconds are ${cpu}, under the 0.6 its case's process used: ${said}`);
-    }
+    // The CPU of the process e's case started counts in e's time: from /proc on Linux, from testtime.sh where e runs
+    // alone with no /proc (macOS).
+    const cpu = Number(of('dashboard-view.e.test.mjs').match(/^TESTRUN sec\t.*\t([\d.]+)$/m)[1]);
+    assert.ok(cpu >= 0.6, `e's CPU seconds are ${cpu}, under the 0.6 its case's process used: ${said}`);
     assert.match(of('dashboard-view.a.test.mjs'), /a said this\n✔ a leaves a page and a global behind \([\d.]+ms\)\n/, said);
     assert.match(of('dashboard-view.b.test.mjs'), /✔ b sees no page or global of a \([\d.]+ms\)\n/, said);
     assert.match(of('dashboard-view.c.test.mjs'), /✔ c passes \([\d.]+ms\)\n✖ c fails \([\d.]+ms\)\n[\s\S]*expected: 2/, said);
@@ -96,6 +95,37 @@ test('the pool runs several files in one process, with each file\'s result and t
     const ran = [...of('dashboard-view.h.test.mjs').matchAll(/^h ran on thread (\d+)$/gm)].map((m) => m[1]);
     assert.equal(ran.length, 6, `h's 6 cases each said their thread: ${said}`);
     assert.equal(new Set(ran).size, 3, `h's 6 cases ran on ${new Set(ran).size} threads, not the 3 CONVEYOR_WORKER_THREADS=3 sets: ${said}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Bug: with no /proc (macOS) the pool's caller of pooled() could keep a file whose case starts a process on its
+// threads (pooled(text, true)), and the file's time dropped that process's 0.6 CPU seconds. The pool runs here with
+// /proc hidden (fs.existsSync of it false, set before the pool loads), so a Linux run takes the macOS route; the case
+// runs the pool's process, as the route and the time are chosen in its main program, which no function of it returns.
+test('with no /proc the pool runs a file whose case starts a process alone, and its time has that process\'s CPU', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'board-noproc-'));
+  try {
+    const hide = path.join(dir, 'no-proc.mjs');
+    fs.writeFileSync(hide, "import fs from 'node:fs';\nconst real = fs.existsSync;\nfs.existsSync = (p) => p !== '/proc/self/stat' && real(p);\n");
+    const file = 'dashboard-view.e.test.mjs';
+    fs.writeFileSync(path.join(dir, file), [`import { cases } from '${HELP}';`, "import { execFileSync } from 'node:child_process';",
+      'const test = cases(import.meta.url);',
+      "test('e starts a process', () => { console.log(`e ran in process ${process.pid}`); execFileSync(process.execPath, ['-e', 'const t = process.cpuUsage(); while (process.cpuUsage(t).user < 6e5);']); });"].join('\n'));
+    const p = spawn(process.execPath, ['--import', pathToFileURL(hide).href, path.join(HERE, 'run-board-pool.mjs')], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+    let text = '', err = '';
+    p.stdout.on('data', (d) => { text += d; });
+    p.stderr.on('data', (d) => { err += d; });
+    p.stdin.end(`${file}\n`);
+    const code = await new Promise((res) => p.on('close', res));
+    const said = `the pool (pid ${p.pid}) given ${file} with /proc hidden printed:\n${text}${err}`;
+    assert.equal(code, 0, said);
+    assert.match(text, new RegExp(`^-- ok ${file.replace(/\./g, '\\.')}$`, 'm'), said);
+    const ran = text.match(/^e ran in process (\d+)$/m);
+    assert.ok(ran && Number(ran[1]) !== p.pid, `e's case ran in the pool's own process, not alone: ${said}`);
+    const cpu = Number(text.match(/^TESTRUN sec\t.*\t([\d.]+)$/m)[1]);
+    assert.ok(cpu >= 0.6, `e's CPU seconds are ${cpu}, under the 0.6 its case's process used: ${said}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
