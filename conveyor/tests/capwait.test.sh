@@ -249,9 +249,10 @@ EOF
 # marking the card passed, caphold() and settle() stand-ins that say they ran: it waits for room before settle().
 t_caplandturn() {
   setup '[]'; mkdir -p "$T/$CASE/cards"
-  # The engine's commands are a here-document, as in t_capholdnoloop.
+  # The engine's commands are a here-document, as in t_capholdnoloop. The first line sets the locals card() gives
+  # cardland() (lib/card.sh); tskip is empty, as for a card whose Test step ran.
   fx_in "$(cat <<'EOF'
-c=c1-1 n=1 wt=$CARDS/c1-1 br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" cmsg="m" mates=() t=""
+c=c1-1 n=1 wt=$CARDS/c1-1 br="" sprompt="" issue="" last="" ups="" left="" dec="" yesfrom="" ro="[]" cmsg="m" mates=() t="" tskip=""
 echo '{}' > "$wt.claim"
 releasewait() { :; }; landwait() { :; }; redbrief() { :; }; began() { :; }; landextra() { :; }
 locked() { [ "$1" = land ] || { "$@"; return; }; jq -c '.passed = true' "$wt.claim" > "$wt.claim.new" && mv -f "$wt.claim.new" "$wt.claim"; echo "$TURNHELD"; return 1; }
