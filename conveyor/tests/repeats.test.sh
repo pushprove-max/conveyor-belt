@@ -205,6 +205,16 @@ t_repeatgone() {
   for c in 7 8 9 10 11 12; do mkdir -p "$T/$CASE/cards" && echo '[P1] a.sh:1 wrong' > "$T/$CASE/cards/c20261101T000000-x-$c.review"; done
   echo 'echo "held by the stub" >&2; exit 3' > "$STUB/comment-cmd"
   rpblocks c20261101T000000-x-7 "$g" c20261101T000000-x-8 "$g" c20261101T000000-x-9 "$g"
+  # A kept patch and no review findings: block() posts the comment for the patch, and its held note says "this", not
+  # "the review's findings". Bug it catches: gonestop() without the "this" form counts these privacy-held stops again.
+  for c in 13 14 15; do
+    git init -q "$T/$CASE/cards/c20261101T000000-x-$c" && git -C "$T/$CASE/cards/c20261101T000000-x-$c" commit -q --allow-empty -m base \
+      && echo change > "$T/$CASE/cards/c20261101T000000-x-$c/a.txt" || fail "the worktree of card $c with a change could not be made"
+  done
+  rpblocks c20261101T000000-x-13 "$g" c20261101T000000-x-14 "$g" c20261101T000000-x-15 "$g"
+  [ -s "$ST/kept/c20261101T000000-x-15/c20261101T000000-x-15.patch" ] \
+    && [ "$(st 'select(.card == "c20261101T000000-x-15" and .step == "blocked") | .reason')" = "$g [this not posted on the issue: held by the stub]" ] \
+    || fail "block() of a card with a kept patch and no findings did not keep the patch or add its held note: $(st 'select(.card == "c20261101T000000-x-15" and .step == "blocked") | .reason')"
   echo 'exit 1' > "$STUB/comment-cmd"
   rpblocks c20261101T000000-x-10 "$g" c20261101T000000-x-11 "$g" c20261101T000000-x-12 "$g"
   rm -f "$STUB/comment-cmd"
