@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The time limit of the first pass of the Board's full run (fullrun(), lib/fulltest.sh), given to its run as
 # TEST_TIMEOUT in place of the card's testTimeout: a full run runs every file, which takes longer than a limit sized
-# for a card's test step; and what a pass stopped at its limit records (fullcut()). Sourced by lib/fulltest.sh;
+# for a card's test step; what a pass stopped at its limit records (fullcut()); and the judge of a pass that ended by
+# itself, each failed case under its own file (fullown()). Sourced by lib/fulltest.sh;
 # release-prep's relsuite() uses its fullwall(). A release's suite run (release-prep's relsuite()) keeps its own.
 # fulllimit: 2 times the wall seconds of the last whole run on record in $SUITERUNS (suiterec(), lib/testlist.sh: a line
 # whose wall is a whole number; a run of some files only has wall null and is none), at least FULL_LIMIT_MIN; with no
@@ -47,4 +48,26 @@ fullcut() {
     | {reason: "stopped at its time limit, \($s) s, after \($d)\(if $o != null then " of \($o) cases; \($o - $d) not run" else " cases; the cases not run are not known" end)",
        notRun: (if $o != null then $o - $d else null end),
        cases: map({case: .name, line, runs: [], together: false, verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
+}
+# fullown <worktree> <commit> <command> <testfails() of the run>: the judge of a full test pass that ended by itself
+# (fullrun()), as fulljudge() prints it. A failed case of no file (testfails() gives a run whose command wrote no file
+# list, as .conveyor/test-full.sh writes test-full.log only once every file has ended, the command as its one file; a
+# case no file has, the file "") is judged under the file its case's record names: a line {file, case, result: "fail"}
+# in results/ of the run's log folder (tests/lib.sh run_case), read as testfails() reads them (RECJQ), of a file git
+# lists at the commit tested. Each other one is listed, verdict unconfirmed, why "file not known", and does not run;
+# so is the command's failure that names no case, unless a record names a file of the run.
+# Bug (#2719): with no test-full.log, the judge ran its one failed case alone under the suite's command: the whole
+# suite again, for one case.
+fullown() {
+  local f k
+  f=$(jq -c --arg cmd "$3" --slurpfile rec <(cat "$1.testlog"/results/* 2>/dev/null | jq -cR 'fromjson? | objects') \
+    --rawfile git <(git -C "$1" ls-files 2>/dev/null) "$RECJQ"'($git | split("\n") - [""]) as $git | [.files[].file] as $had
+    | [$rec[] | select(.result == "fail" and (.file | type) == "string" and (.case | type) == "string" and IN(.file; $git[]) and (IN(.file; $had[]) | not))] as $fr
+    | ([$fr[].file] | unique) as $new
+    | .files += [$new[] | {file: ., cases: []}] | recs($fr; {files: $new}) | del(.oks)
+    | .noFile = {files: [.files[] | select(.file == $cmd or .file == "") | .cases |= map(select(IN(.name; $fr[].case) | not)) | select(.cases != [] or $fr == [])]}
+    | .files |= map(select(.file != $cmd and .file != ""))' <<<"$4") || return 1
+  k='[]'
+  if jq -e '.files != [] or .timeout.file != null' <<<"$f" > /dev/null; then k=$(fulljudge "$1" "$2" "$3" "$(jq -c 'del(.noFile)' <<<"$f")") || return 1; fi
+  fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, line, runs: [], together: false, verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
 }

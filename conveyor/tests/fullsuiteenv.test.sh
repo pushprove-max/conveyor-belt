@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the mode and the most files at once that the Board's full test run (fullrun(), lib/fulltest.sh) tells
 # its test command, from the control record's suiteMode and suiteAtOnce, as release-prep tells its suite; and the
-# time limit of its first pass, sized from the last whole run on record (fulllimit(), lib/fulllimit.sh).
+# time limit of its first pass, sized from the last whole run on record (fulllimit(), lib/fulllimit.sh); a pass cut at
+# that limit (fullcut()); and the judge of a pass with no file list, each failed case under its own file (fullown()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -28,7 +29,7 @@ fserun() {
     mkdir -p "$CARDS/fulltest" && printf '%s\n' "$rec" > "$CONTROL" || exit 1 # the folder fulltest() makes before it calls fullrun()
     deps() { :; }; slot_pool() { :; }; suitereuse() { return 1; }; suitekeep() { return 1; }
     [ -z "${fselimit:-}" ] || fulllimit() { echo "$fselimit"; }
-    fullrun run "$(git rev-parse HEAD)" 'test.full' '' ) > "$out.run" 2>&1
+    fullrun run "$(git rev-parse HEAD)" "${fsecmd:-$c}" '' ) > "$out.run" 2>&1 # the command, as fulltest() gives it
 }
 
 # Bug caught (#2708): fullrun() read suiteAtOnce only for its slot budget and told the test command neither the mode
@@ -116,6 +117,53 @@ t_fullcutcount() {
     got=$(export STATE=$T/$CASE/state.jsonl; . "$SRC/lib/fulltest.sh" && fullcut "$wt" test.full "$f" 7 | jq -c '[.reason, .notRun, [.cases[] | [.case, .verdict]]]')
     [ "$got" = '["stopped at its time limit, 7 s, after 2 cases; the cases not run are not known",null,[["a.test.sh","cut"],["b.test.sh: bb","cut"]]]' ] \
       || fail "fullcut() with the count '${e%%:*}' (${e#*:}) and no limit file gave $got"
+  done
+}
+
+# Bug caught (#2719): a pass that ended by itself with no file list (the suite writes test-full.log only once every
+# file has ended) had its failed case under the suite's command, and its judge ran that case alone as the command: the
+# whole suite again. The real fullrun() runs a stand-in suite that fails one case and writes its record naming its
+# file b.test.sh, and no file list: each run alone is told to run that case of b.test.sh, and the suite runs once.
+t_fullownfile() {
+  setup '[]'; mkdir -p "$T/$CASE"
+  local d=$T/$CASE
+  : > "$R/b.test.sh" && git -C "$R" add b.test.sh && git -C "$R" commit -qm 'b.test.sh' || fail "the fixture could not be made"
+  # A run alone is the one given a `fail` line (fullalone()): it keeps the list it was given and passes.
+  local fsecmd="r=\"../\${PWD##*/}.rerun\"; if grep -q '^fail' \"\$r\" 2>/dev/null; then grep '^fail' \"\$r\" >> '$d/alone'; exit 0; fi; echo run >> '$d/runs'
+    mkdir -p \"\$CONVEYOR_TEST_LOG/cases/failed\" \"\$CONVEYOR_TEST_LOG/results\" && : > \"\$CONVEYOR_TEST_LOG/cases/failed/two\" \
+      && echo '{\"file\": \"b.test.sh\", \"case\": \"two\", \"result\": \"fail\"}' > \"\$CONVEYOR_TEST_LOG/results/two\"; echo 'FAIL [two]: it broke'; exit 1"
+  fserun "$d/env" '{}' CONVEYOR_LOAD_FACTOR=1
+  [ "$(wc -l < "$d/runs" 2>&1)" = 1 ] || fail "the suite command ran $(wc -l < "$d/runs" 2>&1) times, not once: $(cat "$d/alone" 2>&1) $(tail -c 400 "$d/env.run")"
+  [ "$(sort -u "$d/alone" 2>&1)" = $'fail\tb.test.sh\ttwo' ] || fail "the runs alone were not told to run case two of b.test.sh only: $(cat "$d/alone" 2>&1) $(tail -c 400 "$d/env.run")"
+  [ "$(ftl '[.cases[] | [.case, .verdict]]')" = '[["b.test.sh: two","flaky"]]' ] || fail "the failed case was not judged under b.test.sh: $(ftl .cases)"
+}
+
+# Bug caught (#2719 odd data): fullown() must judge only the failed cases a record puts in a file git lists, and list
+# each other one as "file not known" with no run: a case with no record, one whose record names a file not in git,
+# one whose record says it passed (stale), and the command's failure that names no case with no records at all (no
+# results folder, or an empty one). Two cases of two files are both judged under their files.
+t_fullownodd() {
+  local wt=$T/$CASE/wt got want m
+  git init -q "$wt" && : > "$wt/b.test.sh" && : > "$wt/c.test.sh" && git -C "$wt" add . && mkdir -p "$wt.testlog/results" || fail "the fixture could not be made"
+  printf '%s\n' '{"file": "b.test.sh", "case": "two", "result": "fail"}' '{"file": "c.test.sh", "case": "three", "result": "fail"}' 'not json' \
+    '{"file": "gone.test.sh", "case": "four", "result": "fail"}' '{"file": "b.test.sh", "case": "five", "result": "ok"}' > "$wt.testlog/results/all"
+  local f='{"files": [{"file": "cmd", "cases": [{"name": "two", "line": "FAIL [two]: x"}, {"name": "three", "line": null}, {"name": "four", "line": "y"}, {"name": "five", "line": "z"}, {"name": "six", "line": "w"}]}]}'
+  # In a subshell: the libraries set globals the next case in this shell must not see. The judge is a stand-in that
+  # keeps what it was given, so the case sees which cases would run alone and under which file.
+  got=$(export STATE=$T/$CASE/state.jsonl; . "$SRC/lib/testrun.sh" && . "$SRC/lib/fulltest.sh" || exit 1
+    fulljudge() { jq -c '[.files[] | [.file, [.cases[] | [.name, .line]]]]' <<<"$4" > "$T/$CASE/judged"; echo '[{"case": "judged"}]'; }
+    fullown "$wt" abc cmd "$f" | jq -c '[.[] | [.case, .verdict, .why]]')
+  want='[["judged",null,null],["five","unconfirmed","file not known: not run again"],["four","unconfirmed","file not known: not run again"],["six","unconfirmed","file not known: not run again"]]'
+  [ "$got" = "$want" ] || fail "fullown() of 5 cases (2 with a record of a file in git, 1 of a file not in git, 1 passed, 1 with no record) gave $got"
+  [ "$(cat "$T/$CASE/judged" 2>&1)" = '[["b.test.sh",[["two","FAIL [two]: x"]]],["c.test.sh",[["three","FAIL [three]: its record says it failed"]]]]' ] \
+    || fail "fullown() did not judge two and three under their own files: $(cat "$T/$CASE/judged" 2>&1)"
+  for m in missing empty; do
+    rm -rf "$wt.testlog" "$T/$CASE/judged"; [ "$m" = missing ] || mkdir -p "$wt.testlog/results"
+    got=$(export STATE=$T/$CASE/state.jsonl; . "$SRC/lib/testrun.sh" && . "$SRC/lib/fulltest.sh" || exit 1
+      fulljudge() { touch "$T/$CASE/judged"; echo '[]'; }
+      fullown "$wt" abc cmd '{"files": [{"file": "cmd", "cases": [], "fail": "boom"}]}' | jq -c '[.[] | [.case, .verdict, .why]]')
+    [ "$got" = '[["cmd","unconfirmed","file not known: not run again"]]' ] && [ ! -e "$T/$CASE/judged" ] \
+      || fail "fullown() with the results folder $m and the command failed naming no case gave $got, judged: $([ -e "$T/$CASE/judged" ] && echo yes || echo no)"
   done
 }
 

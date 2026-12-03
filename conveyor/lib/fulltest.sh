@@ -357,7 +357,7 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     jq -c --slurpfile p <(suiteprog "$wt") '. + {counts: $p[0]}' "$FULLTEST.running" > "$FULLTEST.running.new" 2>/dev/null && mv -f "$FULLTEST.running.new" "$FULLTEST.running"
     # A pass stopped at its time limit (124) is cut (fullcut(), #2719): its cases not run are counted, and no case runs again.
     if [ $rc = 124 ]; then state='cut'; cut=$(fullcut "$wt" "$3" "$f" "$lim") || cut=null; cases=$(jq -c '.cases // []' <<<"$cut")
-    else fullwait cases fulljudge "$wt" "$sha" "$3" "$f" || cases='[]'; fi
+    else fullwait cases fullown "$wt" "$sha" "$3" "$f" || cases='[]'; fi # each failed case under its own file (lib/fulllimit.sh)
     # Push landed pushes a red run whose every failed case passed alone each time (flaky, on the flaky-test record):
     # the code passed, only the run did not (#1079 item 1). The run's state is flaky.
     if [ "$how" = push ] && jq -e 'length > 0 and all(.verdict == "flaky")' <<<"$cases" > /dev/null 2>&1; then

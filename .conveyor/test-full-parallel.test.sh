@@ -69,10 +69,16 @@ failsof() { ( eval "$(sed -n '/^testfails() {/,/^}/p' "$HERE/../conveyor/lib/tes
   TEST_TIMEOUT=600 testfails "$1" "$2" test.full ); } # <output file> <exit>: the engine's failures of a run of the suite
 # Bug (#1007): the engine put each failed case of a red suite under the suite's command, so its run alone ran the
 # suite whole. In parallel, each file's output is printed once it ends: each failed case is still under its own file.
-printf '%s\n' 'echo "FAIL [three]: wrong"; echo "FAIL [four]: wrong"; exit 1' > "$R/conveyor/tests/fx-c.test.sh"
+printf '%s\n' 'echo "FAIL [three]: wrong"; echo "FAIL [four]: wrong"' \
+  'mkdir -p "$CONVEYOR_TEST_LOG/results" && echo "{\"file\": \"conveyor/tests/fx-c.test.sh\", \"case\": \"three\", \"result\": \"fail\"}" > "$CONVEYOR_TEST_LOG/results/three"; exit 1' > "$R/conveyor/tests/fx-c.test.sh"
 git -C "$R" add -A && git -C "$R" commit -qm red
 suite "$T/red"
 got=$(failsof "$T/red.test" 1 | jq -c '[.files[] | .file as $f | .cases[] | "\($f) \(.name)"]')
 [ "$got" = '["conveyor/tests/fx-c.test.sh three","conveyor/tests/fx-c.test.sh four"]' ] \
   || no "a red parallel suite's failed cases are not each under their case file: $got $(cat "$T/red.test")"
+# Bug (#2719): a parallel worker's case records (results/) stayed in its own log folder, gone with the run, so a run
+# with no test-full.log could not find a failed case's file and its judge (fullown()) could not run that case alone.
+got=$(cat "$T/red.testlog"/results/* 2>/dev/null | jq -sc 'map(select(.case != null) | [.file, .case, .result])')
+[ "$got" = '[["conveyor/tests/fx-c.test.sh","three","fail"]]' ] \
+  || no "a red parallel suite's run log does not hold the case record its file wrote: $got $(cd "$T/red.testlog" && find . -type f)"
 exit $fails

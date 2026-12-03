@@ -361,12 +361,16 @@ if [ ${#files[@]} -gt 0 ] && o=$(printf '%s\n' "${files[@]}" | jq -rRn --slurpfi
   mapfile -t files <<<"$o"
 fi
 # The case names <file log> (a file's own log folder) holds, copied into <run log>: each name alone, as another file's
-# copy may make the same folder of the run's log at the same time. Fails when one could not be copied.
+# copy may make the same folder of the run's log at the same time. Its case records (results/, tests/lib.sh run_case)
+# are copied too, each under the name of <file log> and its own, as two files may name a record the same: the judge
+# of a run with no test-full.log finds a failed case's file in them (fullown(), lib/fulllimit.sh), as in serial mode.
+# Fails when one could not be copied.
 casecopy() { # <file log> <run log>
   local f d st=0
-  for f in "$1"/cases/*/*; do
-    [ -f "$f" ] || continue; d=${f%/*}; d=$2/cases/${d##*/}
-    mkdir -p "$d" && cp "$f" "$d/" || { echo "test-full: $f could not be copied into the run's test log" >&2; st=1; }
+  for f in "$1"/cases/*/* "$1"/results/*; do
+    [ -f "$f" ] || continue; d=${f%/*}
+    case $d in */results) d=$2/results; mkdir -p "$d" && cp "$f" "$d/${1##*/}.${f##*/}" ;; *) d=$2/cases/${d##*/}; mkdir -p "$d" && cp "$f" "$d/" ;; esac \
+      || { echo "test-full: $f could not be copied into the run's test log" >&2; st=1; }
   done
   return $st
 }

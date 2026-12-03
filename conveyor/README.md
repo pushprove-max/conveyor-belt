@@ -2472,6 +2472,9 @@ limit is not such a run. A release's suite run keeps its own limits.
 A run that stops at its time limit ends as cut. Its line says "stopped at its time limit, <s> s, after <done> of <of>
 cases; <n> not run". `foreman status` and the snapshot's `fullTest` show that line. A cut run lists its failed cases,
 but runs none of them alone and does not run the suite again.
+A run that ends by itself with no list of its files (`test-full.log`) runs each failed case alone in the file that the
+case's record names. A failed case with no such file is listed as "file not known", not confirmed as a code bug, and
+does not run again. Such a run does not run the whole suite again.
 
 - **Run full test suite** (`full-test`) runs it and shows the result, passed or failed with each failed case, and
   pushes nothing.
