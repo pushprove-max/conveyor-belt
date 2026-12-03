@@ -721,7 +721,7 @@
     S.at.set(id, { el, ctx });
     // The panel acted in last (S.from), for the line that says what the action did (say): heard before the control's own handler.
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
-    const view = ctx.project(d), read = readOf(view, ctx), key = bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null);
+    const view = ctx.project(d), read = readOf(view, ctx), key = `${bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null)}\n${agedMark(view, read, ctx)}`;
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) { if (!(drawn && S.idle === d)) draw(id, true); return; }
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
     if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged || S.depSaid.size)) { S.idle = d; return; }
@@ -755,7 +755,7 @@
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
   ['board-rows', 'board-filters', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
+  const { pushTest, agedMark, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:

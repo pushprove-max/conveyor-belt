@@ -1477,6 +1477,11 @@ test file. The files that run go on. A run that waited shows "Waited <time> for 
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
 (`conveyor/README.md`, The full test suite).
 
+The newest run shows under **Run full test suite**, with its age at the end, for example "2 h 00 min ago". A run that
+ended with no result shows an `error` chip for 24 hours. After that, it shows as plain grey text with no chip: "The last
+full test, 18 days ago, ended without a result: <reason>". The Board counts the 24 hours to the time Conveyor read
+the project. A failed run keeps its `failed` chip at any age.
+
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
 commit, the next runs no test: Push landed pushes at once, and the result says "Reused the green run of <time> on
 <commit>". After a run on an earlier commit, the files that failed there run again, and so do the files that the

@@ -4,7 +4,7 @@
 // Needs you. Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, later, full, act, rulesP, ruled, panel, board, pushP, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, later, full, act, rulesP, ruled, panel, board, pushP, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED, T0, iso } from './dashboard-view.helpers.mjs';
 
 const A = 'a'.repeat(40);
 const RED = { time: '2026-11-14T08:00:00Z', id: '0123456789ab', kind: 'run', push: true, sha: A, state: 'failed', exit: 1, pushed: null, cases: [
@@ -240,6 +240,58 @@ test('Control: a run that reused an earlier run says "Reused the green run of" i
   assert.equal(scope().textContent, 'Reran 1 file, reused 2 passed files from bbbbbbbbbbbb');
   next(w, data({ fullTest: { command: true, why: null, running: null, last: { ...green, reused: null } } }));
   assert.equal(scope(), null, 'a whole suite run names no reuse');
+});
+
+// Bug this guards (#2690): the newest full test run showed no time, so a run that ended with no result 18 days ago
+// kept its error chip and "Did not run on" every day, as if it were a current error. Now each newest-run line says its
+// age; an error run over 24 hours old is a muted line with no chip; a recent error and a red run of any age keep theirs.
+test('Control: an old full test run with no result is a muted line with its age; a recent one and a red run keep their chip', () => {
+  const w = boot({ tab: 'control' }), MIN = 60000, H = 60 * MIN, DAY = 24 * H;
+  const lost = { time: iso(T0 - 18 * DAY), id: '0123456789ab', kind: 'run', push: false, sha: A, state: 'error', exit: null, pushed: null, cases: [],
+    reason: 'the run ended without a result: its process is gone, and it left its running marker' };
+  const box = () => part(w, 'full-test').querySelector('.board-push-last');
+  // The project's snapshot time (its readAt) is the page's clock (T0) unless a case moves it; the page's time is 2 min
+  // later, as the live feed can date it, so a cutoff read at the page's time shows apart from one read at readAt.
+  const ft = (last, read = T0) => {
+    const d = data({ fullTest: { command: true, why: null, running: null, last } });
+    d.panels.board.data.readAt = iso(read);
+    return { ...d, updatedAt: iso(read + 2 * MIN) };
+  };
+  deliver(w, ft(lost));
+  assert.equal(box().querySelector('.chip'), null, `an error run 18 days old (time ${lost.time}) shows no chip: ${box().outerHTML}`);
+  assert.equal(box().querySelector('.board-from').textContent, `The last full test, 18 days ago, ended without a result: ${lost.reason}`,
+    `an error run 18 days old (time ${lost.time}) is a muted line with its age`);
+  const recent = { ...lost, time: iso(T0 - 2 * H) };
+  next(w, ft(recent));
+  assert.equal(box().querySelector('.chip').textContent, 'error', `an error run 2 hours old (time ${recent.time}) keeps its chip`);
+  assert.match(box().querySelector('.board-push-head').textContent, /^Did not run on aaaaaaaaaaaa: the run ended without a result.* 2 h 00 min ago$/,
+    `an error run 2 hours old (time ${recent.time}) says its age`);
+  // A record with no time has no age to judge: it keeps its chip, and its line says no "time not read".
+  next(w, ft({ ...lost, time: null }));
+  assert.equal(box().querySelector('.chip').textContent, 'error', 'an error run with time null keeps its chip');
+  assert.equal(box().querySelector('.board-push-head').textContent, `Did not run on aaaaaaaaaaaa: ${lost.reason}`, `an error run with time null shows no age: ${box().outerHTML}`);
+  const red = { ...RED, time: iso(T0 - 18 * DAY) };
+  next(w, ft(red));
+  assert.equal(box().querySelector('.chip').textContent, 'failed', `a red run 18 days old (time ${red.time}) keeps its chip: only a run with no result goes muted`);
+  assert.match(box().querySelector('.board-push-head').textContent, / 18 d 0 h ago$/, `a red run 18 days old (time ${red.time}) says its age`);
+  // Every newest-run line says its age, a passed and a flaky one too.
+  for (const state of ['passed', 'flaky']) {
+    const run = { ...RED, state, cases: state === 'flaky' ? [RED.cases[1]] : [], pushed: { ok: true, reason: null }, time: iso(T0 - 3 * H) };
+    next(w, ft(run));
+    assert.match(box().querySelector('.board-push-head').textContent, / 3 h 00 min ago$/, `a ${state} run 3 hours old (time ${run.time}) says its age`);
+  }
+  // Bug: the cutoff read the page's time, 2 min after the project's snapshot, so a run 23 h 59 min old at that
+  // snapshot lost its chip 2 min early.
+  const edge = { ...lost, time: iso(T0 - DAY + MIN) };
+  next(w, ft(edge));
+  assert.equal(box().querySelector('.chip').textContent, 'error', `an error run 23 h 59 min before the project's readAt (time ${edge.time}) keeps its chip`);
+  // Bug: a snapshot that changed only its readAt drew nothing, so the chip stayed past the cutoff, and a muted line
+  // kept its first day count.
+  next(w, ft(edge, T0 + 2 * MIN));
+  assert.equal(box().querySelector('.chip'), null, `an error run (time ${edge.time}) read 24 h 01 min after it, with only readAt changed, loses its chip`);
+  assert.match(box().querySelector('.board-from').textContent, /^The last full test, 1 day ago, ended without a result: /, `an error run (time ${edge.time}) 1 day old is muted`);
+  next(w, ft(edge, T0 + DAY + 2 * MIN));
+  assert.match(box().querySelector('.board-from').textContent, /^The last full test, 2 days ago, /, `an error run (time ${edge.time}) read a day later, with only readAt changed, counts 2 days`);
 });
 
 // Bugs this guards: a push that failed its check reached the owner only after a retry failed too, and Needs you then
