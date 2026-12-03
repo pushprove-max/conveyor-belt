@@ -128,6 +128,24 @@ t_picklocksec() {
     || fail "#7's picked line (another writer holding the lock $h s first, the now-list write waiting 1 s) has no lockSec from 1 s to under $h s: $out"
   [ "$(jq -c .now "$ST/control.json")" = '[]' ] || fail "#7 stayed in now after its card was picked: $(jq -c . "$ST/control.json")"
 }
+# Bug it catches: t_picklocksec reads #7's picked line alone, so a pick of a card with no GitHub issue that wrote its
+# picked line with no lockSec (lockstamp() dropped from testpick() or redpick()) passed. Each pick here runs under the
+# pick's lock (lockedfor, as pick() takes it) and its picked line of issue 0 must carry a lockSec that is a number.
+# picklocksec0 <commands that pick one card of issue 0>
+picklocksec0() {
+  fx_in "$1"' && jq -c "select(.step == \"picked\" and .issue == 0) | {lockSec}" "$STATE"'
+  [ "$RC" = 0 ] && [ "$(jq -s 'length == 1 and (.[0].lockSec | type == "number")' "$T/$CASE/run.out" 2>/dev/null)" = true ] \
+    || fail "$1 (exit $RC) wrote no one picked line of issue 0 with a lockSec that is a number: $(cat "$T/$CASE/run.out")"
+}
+t_testpicklocksec() {
+  setup '[]'; mkdir -p "$ST/testactions"
+  echo '{"cards": [{"title": "card cA", "body": "Do it.", "time": "2026-11-01T00:00:00Z", "id": "cA", "card": null, "label": "Card"}]}' > "$ST/testactions/cards.json"
+  picklocksec0 'lockedfor pick testpick "[]" > /dev/null'
+}
+t_redpicklocksec() {
+  setup '[]'
+  picklocksec0 "mainred c1 'a.test: one' a.test $(git -C "$R" rev-parse HEAD) && lockedfor pick redpick > /dev/null"
+}
 
 # Bug it catches: lockstamp() put a lockSec on a line it could not time, or broke the line. With no lock clock, with
 # one that is not a number, or one later than now, the line is as it was; two objects stay two lines, as given; one

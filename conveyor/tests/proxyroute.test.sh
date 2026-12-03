@@ -234,7 +234,7 @@ case ${1:-} in debug|login) exit 1 ;; esac
 case "$*" in *'model_provider="conveyor-proxy"'*) echo "proxy $(grep -o 'base_url = "[^"]*"' <<<"$*")" >> "$STUB/reviews" ;; *) echo subscription >> "$STUB/reviews" ;; esac
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
 cat > /dev/null
-[ "$(tail -n 1 "$STUB/reviews")" != subscription ] || { echo '{"type":"turn.failed","error":{"message":"401 Unauthorized: not logged in, run codex login"}}'; exit 1; }
+[ "$(tail -n 1 "$STUB/reviews")" != subscription ] || { sleep 2; echo '{"type":"turn.failed","error":{"message":"401 Unauthorized: not logged in, run codex login"}}'; exit 1; } # sleep: codexreview() times the failed login by SECONDS, which only real time moves
 cat "$STUB/review.1" > "$out"; echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}'
 EOF
   # The review call alone (review(), which card() reaches through reviewed()) of a card's worktree; its fields in
@@ -243,6 +243,9 @@ EOF
     || fail "the Codex review failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$STUB/reviews")" = "subscription"$'\n'"proxy base_url = \"$PXURL/v1\"" ] || fail "the Codex review did not run again with the proxy as its provider: $(cat "$STUB/reviews")"
   [ "$(jq -r .route "$T/$CASE/review")" = proxy ] || fail "the review's fields do not say it ran through the proxy: $(cat "$T/$CASE/review")"
+  # Bug: codexreview() gave the proxy retry's sec alone (no retrysec()), so bookSec held the 2 s failed login as time
+  # outside the calls; the retry alone reads 1 s at most.
+  [ "$(jq '.sec >= 2' "$T/$CASE/review")" = true ] || fail "the Codex review's sec after a 2 s failed login and a proxy retry did not count the failed call: $(cat "$T/$CASE/review")"
 }
 
 # Issue 184. Bug: with a proxy route that needs no key (no key variable, none found), a session and a route check
@@ -319,7 +322,9 @@ pxone() { # <the engine command>
 #!/usr/bin/env bash
 cat > /dev/null; echo "${ANTHROPIC_BASE_URL:-subscription}" >> "$STUB/routes"
 [ -n "${ANTHROPIC_BASE_URL:-}" ] || [ -z "${PXSLOW:-}" ] || sleep "$PXSLOW" # sleep: judgecall() times the failed login by its shell's SECONDS, which only real time moves
+[ -z "${ANTHROPIC_BASE_URL:-}" ] || [ -z "${PXSLOWPX:-}" ] || sleep "$PXSLOWPX" # sleep: the proxy retry is timed by SECONDS too
 [ -n "${ANTHROPIC_BASE_URL:-}" ] || { echo '{"type":"result","is_error":true,"result":"OAuth session expired and could not be refreshed","num_turns":1}'; exit 1; }
+[ -z "${PXFAILPX:-}" ] || { echo '{"type":"result","is_error":true,"result":"API Error: 500 Internal server error","num_turns":1}'; exit 1; }
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
 EOF
   chmod +x "$STUB/claude"; pxeng "$1"
@@ -329,21 +334,32 @@ pxtwice() { [ "$(cat "$STUB/routes" 2>/dev/null)" = "subscription"$'\n'"$PXURL" 
 # Bug: with the proxy as the reviewer's fallback and an expired login, the default Claude judge ran once on the
 # subscription and failed, so every finding stood unjudged.
 # Bug: the retry's sec counted the proxy call alone, so bookSec held the failed first call as time outside the calls.
-# The failed login takes 2 s of real time (PXSLOW): judgecall() times its calls by the shell's SECONDS, which no stub can move.
+# The failed login and the proxy retry take 2 s of real time each (PXSLOW, PXSLOWPX): judgecall() times its calls by
+# the shell's SECONDS, which no stub can move. Each call alone reads 3 s at most, so a sec of 4 or more counts both.
 t_pxjudge() {
-  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && PXSLOW=2 judgecall "$w" judge "F1 a finding"' || fail "the judge call failed: $(cat "$T/$CASE/out")"
+  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && PXSLOW=2 PXSLOWPX=2 judgecall "$w" judge "F1 a finding"' || fail "the judge call failed: $(cat "$T/$CASE/out")"
   pxtwice "the judge"
-  [ "$(tail -n 1 "$T/$CASE/out" | jq '.sec >= 2' 2>/dev/null)" = true ] \
-    || fail "the judge's sec after a 2 s failed login and a proxy retry did not count the failed call: $(cat "$T/$CASE/out")"
+  [ "$(tail -n 1 "$T/$CASE/out" | jq '.sec >= 4' 2>/dev/null)" = true ] \
+    || fail "the judge's sec after a 2 s failed login and a 2 s proxy retry did not count both calls: $(cat "$T/$CASE/out")"
 }
 # Bug: a Claude review's retry through the proxy after a failed login gave the proxy call's sec alone, so bookSec held
-# the failed first call as time outside the calls. The same 2 s failed login (PXSLOW) as t_pxjudge's.
+# the failed first call as time outside the calls. The same 2 s failed login and 2 s retry as t_pxjudge's.
 t_pxreviewsec() {
-  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && PXSLOW=2 claudereview "$w" brief instructions m low' \
+  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && PXSLOW=2 PXSLOWPX=2 claudereview "$w" brief instructions m low' \
     || fail "claudereview \"\$w\" brief instructions m low failed: $(cat "$T/$CASE/out")"
   pxtwice "the Claude review"
-  [ "$(tail -n 1 "$T/$CASE/out" | jq '.sec >= 2' 2>/dev/null)" = true ] \
-    || fail "claudereview's sec after a 2 s failed login and a proxy retry did not count the failed call: $(cat "$T/$CASE/out")"
+  [ "$(tail -n 1 "$T/$CASE/out" | jq '.sec >= 4' 2>/dev/null)" = true ] \
+    || fail "claudereview's sec after a 2 s failed login and a 2 s proxy retry did not count both calls: $(cat "$T/$CASE/out")"
+}
+# Bug: a proxy retry that failed too left its own sec alone in the review's spent file (retrysec(), lib/review.sh),
+# so bookSec held the failed first call as time outside the calls. The failed login takes 2 s (PXSLOW) and the proxy
+# retry fails at once (PXFAILPX): the spent line's sec must be 2 or more, as the retry alone reads 1 s at most.
+t_pxreviewfailsec() {
+  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && { PXSLOW=2 PXFAILPX=1 claudereview "$w" brief instructions m low; echo "rc=$?"; cat "$w.spent"; }' \
+    || fail "claudereview \"\$w\" brief instructions m low with a failing proxy retry wrote no spent file: $(cat "$T/$CASE/out")"
+  pxtwice "the Claude review"
+  grep -qx 'rc=[1-9][0-9]*' "$T/$CASE/out" && [ "$(tail -n 1 "$T/$CASE/out" | jq '.step == "review" and .sec >= 2' 2>/dev/null)" = true ] \
+    || fail "the spent line of a review whose 2 s failed login was followed by a failed proxy retry did not count the failed call: $(cat "$T/$CASE/out")"
 }
 # Bug: the same-file check (askmodel()) on an expired login never tried the builder's fallback proxy.
 t_pxask() {

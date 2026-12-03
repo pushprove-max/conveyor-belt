@@ -87,6 +87,10 @@ t_fullcachehit() {
   [ "$got" = 't/f1.test.sh|t/f2.test.sh|t/f3.test.sh|t/f4.test.sh' ] || fail "full-test --no-cache: want each file run with no tracer, got '$got'"
   ! grep -q '(cached)' "$ST/fulltest.jsonl.log" || fail "full-test --no-cache kept a file off: $(cat "$ST/fulltest.jsonl.log")"
   grep -qF 'the test cache is not used: full-test --no-cache' "$ST/fulltest.jsonl.log" || fail "full-test --no-cache does not say why the cache is not used: $(cat "$ST/fulltest.jsonl.log")"
+  # Bug it catches: a run with no cache list at all (--no-cache writes none) ran every file and was not timed, so the
+  # Suite speed box kept an older run as the newest full-suite run.
+  [ "$(jq -sc 'map(.wall | type)' "$ST/suiteruns.jsonl" 2>&1)" = '["number","null","number"]' ] \
+    || fail "the wall times of the full run, the run with t/f4 kept off and the run with --no-cache: want [number, null, number], got: $(cat "$ST/suiteruns.jsonl" 2>&1)"
 }
 
 # Bug it catches (#2055 D2): a kept pass that no longer holds (t/f2 fails on an input the tracer cannot see) kept the
@@ -130,6 +134,9 @@ t_fullcachefile() {
     grep -qxF -- "-- ok $f (cached)" "$ST/fulltest.jsonl.log" || fail "the run's log has no line '-- ok $f (cached)': $(cat "$ST/fulltest.jsonl.log")"
   done
   [ "$(ftl 'select(.kind == "run") | .state' | tail -n 1)" = '"passed"' ] || fail "the run with test.fileCommand did not pass: $(cat "$ST/fulltest.jsonl")"
+  # Bug it catches: a run whose cache list holds more than one file (here three) was timed as a run of every file.
+  [ "$(jq -sc 'map(.wall | type)' "$ST/suiteruns.jsonl" 2>&1)" = '["number","null"]' ] \
+    || fail "the wall times of the full run and of the run with three files kept off: want [number, null], got: $(cat "$ST/suiteruns.jsonl" 2>&1)"
 }
 
 # Bug it catches: the kept files' lines went into a file of the run's empty log folder, so the suite's progress
