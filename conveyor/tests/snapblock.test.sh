@@ -307,3 +307,24 @@ t_snapnodecision() {
   read -r c n _ < "$T/$CASE/run.out"
   [ "$RC" = 0 ] && [ "$n" = 7 ] && [ "$c" != c7 ] || fail "the pick after the release did not start a new card of #7: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: the kept snapshot dropped a card retry gave back from Needs you's blocked list but not from its
+# waiting list (a card stopped for the owner's yes), so c7 stayed in Needs you as waiting for the yes from the retry
+# until a new card of #7 started (another filter drops it then). No card of #7 is picked here, so only the kept
+# snapshot's filter of the cards retry gave back (GONENOW, commands/snapshot.sh) can drop c7.
+t_snapyesretried() {
+  ckpt after_nogo
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'block c7 7 "$FXWT" "${YES}a new button"'
+  [ "$RC" = 0 ] || fail "c7 could not be blocked for the owner's yes: $(cat "$T/$CASE/run.out")"
+  local snap out lk
+  snap=$(loop snapshot --fresh) || fail "snapshot --fresh exited non-zero"
+  [ "$(jq -c '[[.needsYou.waiting[].card], [.needsYou.blocked[].card]]' <<<"$snap")" = '[["c7"],[]]' ] \
+    || fail "before the retry, the snapshot does not list c7, blocked for the yes, in Needs you's waiting alone: $(jq -c '.needsYou' <<<"$snap")"
+  # The build is held off (its lock held), so the snapshot printed is the kept one, from before the retry.
+  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk" || fail "the kept lock could not be held"
+  out=$(loop retry 7 2>&1) || { exec {lk}>&-; fail "retry 7 of c7, blocked for the yes, exited non-zero: $out"; }
+  snap=$(loop snapshot); exec {lk}>&-
+  [ "$(jq -c '[.recordsNewer, [.belt[]? | select(.issue == 7)], [.needsYou.waiting[].card]]' <<<"$snap")" = '[true,[],[]]' ] \
+    || fail "after retry 7 and before a new card of #7 starts, the kept snapshot still lists c7 in Needs you's waiting: $(jq -c '[.recordsNewer, [.belt[]?.card], .needsYou.waiting, .recordsNow.gone]' <<<"$snap")"
+}
