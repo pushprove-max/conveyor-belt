@@ -204,14 +204,14 @@ pushone() { # <card> <issue> [<commit>]
   # commit, so the loop does not push again until main moves: checkheld()), or transport, anything else (git, the
   # network, the remote, the timeout), which a later try may get past. A failed check gets its fix card (pushred(), lib/mainred.sh).
   # A failed check names the test the output names failed (its last "FAILED <name>"), else the pre-push hook (pcheck,
-  # for pushlast()); the push line names the push's log too. A check failure's reason ends with where the hook's tests
-  # failed (failat(), lib/failat.sh: the push worktree's files, read from the commit), one line each.
+  # for pushlast()); the push line names the push's log too. A check failure's reason ends with where the hook's tests failed (failat(), lib/failat.sh: the
+  # push worktree's files, read from the commit), one line each; its excerpt is the failed test files' part of the hook's output (hookexcerpt(), lib/pushrun.sh), which health's pushError and the Foreman's push blocked wake and status show.
   [ $rc = 0 ] || { a=transport; [ $rc = 124 ] || [ $rc = 137 ] || ! hookfailed "$wt.trace" || a=check; rm -f "$wt.trace"
     [ $a != check ] || pcheck=$(tail -c 20000 <<<"$out" | tr -d '\000' | jq -Rrs '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")] | last[0] // "the pre-push hook" | .[0:100]')
     m=''; [ "$a" != check ] || m=$(failat "$wt" "$sha" <<<"$out" | sed 's/^/conveyor: a test of the hook failed at /')
     record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" \
-    --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
-      + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
+    --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
+      + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
   # Pushed over a hook that failed under load: each pushed line says so (flaky: {files, issues}).
   [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }

@@ -232,6 +232,24 @@ hookfiles() { # <commit> <the hook's output>
     | [$o | join("\n") | scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\([^()=\\n]+\\)|[^\\s(]\\S*)") | .[0] | sub("^\\((?<n>.*)\\)$"; "\(.n)") | sub("::.*$"; "") | sub("[:,.]$"; "")] as $checks
     | if $hit != [] and all($checks[]; . as $c | any($hit[]; . == $c or ($c | endswith("/" + .)))) then $hit[] else empty end'
 }
+# The excerpt of a failed pre-push hook's output that a push block shows (pushone(), lib/push.sh), colour codes out:
+# the output of each file the hook's runner ended failed (`-- FAIL <file>` or `-- timeout <file>`), read from under its
+# `== <file>` line as a card's Test step reads a failed file's (failout(), lib/failat.sh: its last 30 lines, at most
+# 1500 characters), each after its `== <file>` line; so files that passed after it are not in it. When no failed file
+# has such lines (a hook whose runner prints no `== <file>` lines), the end of the whole output: its last 40 lines.
+# Either way, at most its last 2000 characters; nothing for an output with none.
+hookexcerpt() { # <the hook's output>
+  local o j x=''
+  o=$(printf '%s\n' "$1" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r')
+  j=$(jq -cRn '[inputs] as $l | {all: ([$l[] | capture("^== (?<f>.*\\S)\\s*$").f] | unique),
+    failed: ([$l[] | capture("^-- (FAIL|timeout) (?<f>.*\\S)\\s*$").f] | unique)}' <<<"$o") || j='{"all":[],"failed":[]}'
+  if [ "$(jq '.failed | length' <<<"$j")" != 0 ]; then
+    x=$(failout <(printf '%s\n' "$o") "$(jq -c '{files: [.failed[] | {file: ., cases: []}]}' <<<"$j")" "$(jq -c '{files: .all}' <<<"$j")" 2>/dev/null \
+      | jq -r '[.files[] | select(.output) | "== \(.file)\n\(.output)"] | join("\n")' 2>/dev/null) || x=''
+  fi
+  [ -n "$x" ] || x=$(tail -n 40 <<<"$o")
+  jq -rRs 'sub("\\s+$"; "") | .[-2000:]' <<<"$x"
+}
 # Each test file a failed pre-push hook names (hookfiles()) run again alone, once, on <commit>, as the run before the
 # push runs one (pushfile(); in a worktree of the commit, $CARDS/pushhook, its output in $CARDS/pushhook.log, on one
 # test slot). Prints the files, one a line, when every one passed alone. Fails when the hook names none (printing

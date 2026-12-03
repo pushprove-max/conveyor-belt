@@ -22,6 +22,14 @@ pheld() {
 # cases of rules.flakyheld on need no push, only what the function holds.
 fnow() { pnow flakypush "$l1" "$(cat "$STUB/hook-says")" lib/a.test.sh; }
 origin() { git -C "$T/$CASE/origin" rev-parse main; }
+# `foreman status` (watch-conveyor.sh --status) of the engine's own snapshot now, kept in $T/$CASE/snap.json: the
+# Foreman's wake is made of the same lines.
+pfstatus() {
+  local snap=$T/$CASE/snap.json
+  loop snapshot --fresh > "$snap" || { echo "the snapshot failed"; return 1; }
+  mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || { echo "the host file could not be written"; return 1; }
+  XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $snap" CONVEYOR_MAIN=$R bash "$SRC/foreman/watch-conveyor.sh" --status 2>&1
+}
 
 # Done when 1. Bug it catches: a hook that failed on a busy machine naming a test file that passes alone held the
 # push until someone ran the tests again by hand; or the push went on with nothing recorded, or filed one issue a file.
@@ -42,6 +50,10 @@ t_pushflaky() {
   [ "$(st 'select(.step == "pushed") | .flaky' | jq -c .)" = '{"files":["lib/a.test.sh"],"issues":[100101]}' ] && [ -z "$(st 'select(.step == "push")')" ] \
     || fail "the pushed line does not name the flaky file and its issue, or a push failed: $(st 'select(.step | startswith("push"))')"
   loop check || fail "the record check refuses the pushed line"
+  # Issue 2707 D2. Bug it catches: a push whose failing file passed alone was told as a block that "will not pass on a
+  # retry", so the Foreman took a flaky test for a real failure.
+  c=$(pfstatus) && grep -qF 'push went on: the pre-push hook failed naming lib/a.test.sh, flaky: passed alone' <<<"$c" && ! grep -qF 'will not pass on a retry' <<<"$c" \
+    || fail "foreman status of the push of c1 over a hook that failed naming lib/a.test.sh, which passed alone: no flaky line, or one says it will not pass on a retry: $c"
   # health pushFlaky's held (lib/views.sh) is the push's issues the control record holds now, which the Foreman
   # (watch-conveyor.sh) alone says are held for the owner. Bug it catches: every issue of the push was said held,
   # though with the rule off none was; or the push's own hold was kept, so an issue the owner released since (or one
@@ -90,6 +102,52 @@ t_pushflakyred() {
   st 'select(.step == "push") | "\(.kind) \(.reason)"' | grep -qF 'check ' && st 'select(.step == "push") | .reason' | grep -qF 'lib/a.test.sh, which fails alone too' \
     || fail "the push line does not hold the push naming the file: $(st 'select(.step == "push")')"
   [ ! -e "$STUB/filed" ] && [ ! -s "$ST/flaky.json" ] || fail "a red file was recorded flaky: $(cat "$STUB/filed" "$ST/flaky.json" 2>&1)"
+}
+
+# Issue 2707 D1. Bug it catches: a push held by its check kept none of the check's output, so the Foreman's wake and
+# `foreman status` said the check will not pass on a retry with nothing to judge the failure by. And (review E1) an
+# excerpt cut from the end of the whole output showed the files that passed after the failed one in place of its
+# output. The hook's runner prints, each under its `== <file>` line, lib/a.test.sh (40 lines, then its failure, in
+# colour) failed, lib/b.test.sh (45 lines) passed, lib/c.test.sh (20 lines) failed: the push line keeps the failed
+# files' parts, with no colour code and none of lib/b.test.sh's lines, cut to their last 2000 characters; health's
+# pushError (of `health` and of the snapshot) and the status line show them.
+t_pushblockexcerpt() {
+  local base l1 x out i
+  pfix; touch "$STUB/a-fails"
+  { echo '== lib/a.test.sh'; for i in {10..49}; do printf 'a line %s %s\n' "$i" "$(printf '.%.0s' {1..50})"; done
+    printf '%s\n' $'\e[31mnot ok 1 - adds two\e[0m' 'actual: false expected: true' '-- FAIL lib/a.test.sh' '== lib/b.test.sh'
+    for i in {10..54}; do echo "b passes $i"; done; printf '%s\n' '-- ok lib/b.test.sh' '== lib/c.test.sh'
+    for i in {10..29}; do printf 'c line %s %s\n' "$i" "$(printf '.%.0s' {1..50})"; done; printf '%s\n' '-- FAIL lib/c.test.sh' 'FAILED (failures=1)'
+  } > "$STUB/hook-says" || fail "the hook's output could not be written"
+  pnow
+  [ "$(origin)" = "$base" ] || fail "a commit whose test file fails alone too was pushed: $(cat "$T/$CASE/push.out")"
+  x=$(st 'select(.step == "push") | .excerpt | tojson')
+  jq -e 'length == 2000 and (contains("\u001b") | not) and (contains("b passes") | not) and (contains("FAILED (failures=1)") | not)
+    and contains("a line 49 ") and contains("\nnot ok 1 - adds two\nactual: false expected: true\n== lib/c.test.sh\nc line 10 ")
+    and endswith("c line 29 " + ("." * 50))' <<<"$x" > /dev/null \
+    || fail "the push line's excerpt is not the last 2000 characters of the failed files' parts of the hook's output, with no colour code and no line of the file that passed: $x"
+  [ "$(loop health | jq -c .pushError.excerpt)" = "$x" ] || fail "health pushError.excerpt is not the push line's: $(loop health | jq -c .pushError)"
+  out=$(pfstatus) || fail "foreman status failed: $out"
+  [ "$(jq -c .health.pushError.excerpt "$T/$CASE/snap.json")" = "$x" ] || fail "the snapshot's pushError.excerpt is not the push line's: $(jq -c .health.pushError "$T/$CASE/snap.json")"
+  grep -E '^needs you: push blocked: .* failed after #1; it will not pass on a retry; .*; the end of its output: .*a line 49 \.+ not ok 1 - adds two actual: false expected: true == lib/c\.test\.sh c line 10 .*c line 29 \.+$' <<<"$out" > /dev/null \
+    || fail "foreman status of the push held by lib/a.test.sh: no push blocked line that ends with the failed files' output: $out"
+}
+
+# Issue 2707 D1, odd data. Bug it catches: an excerpt of a hook whose output has no `== <file>` part for a failed file
+# was empty, or kept colour codes and the end's white space. Such an output gives its last 40 lines, at most the last
+# 2000 characters; an empty one gives none.
+t_hookexcerptplain() {
+  local x i
+  x=$( . "$SRC/lib/failat.sh" && . "$SRC/lib/pushrun.sh" && hookexcerpt "$(for i in {1..45}; do echo "line $i"; done; printf '\e[31mFAILED\e[0m (fast-checks)\n\n')") \
+    || fail "hookexcerpt of a plain output failed: $x"
+  jq -en --arg x "$x" '$x | startswith("line 7\n") and endswith("line 45\nFAILED (fast-checks)") and (contains("\u001b") | not)' > /dev/null \
+    || fail "hookexcerpt of 45 lines and a coloured FAILED line, with no == part: not its last 40 lines, colour and end space out: $x"
+  x=$( . "$SRC/lib/failat.sh" && . "$SRC/lib/pushrun.sh" && hookexcerpt "$(printf '%s\n' '== lib/a.test.sh' '-- FAIL lib/a.test.sh'; printf 'y%.0s' {1..2500})") \
+    || fail "hookexcerpt of a failed file with no lines failed: $x"
+  jq -en --arg x "$x" '$x == ("y" * 2000)' > /dev/null \
+    || fail "hookexcerpt of a failed file with no lines of its own, then 2500 characters: not the last 2000 characters of the output: $x"
+  x=$( . "$SRC/lib/failat.sh" && . "$SRC/lib/pushrun.sh" && hookexcerpt '') || fail "hookexcerpt of an empty output failed: $x"
+  [ -z "$x" ] || fail "hookexcerpt of an empty output is not empty: $x"
 }
 
 # Bug it catches: a hook that failed a check that is no test file (FAILED fast-checks) as well as a test file that

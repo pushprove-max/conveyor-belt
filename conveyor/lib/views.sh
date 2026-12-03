@@ -299,7 +299,7 @@ cards() {
 # wait began, waitsOn as stuck's): every open card waiting at its claim (the live record of the step it is running names
 # the card it waits on and was brought up to date within STUCK seconds); unpushed (card, issue, sha, since): the landed commits in main that neither the last push that worked nor
 # origin's main as last seen here holds; pushError (time, sha, reason, kind: check or transport, check: the check that
-# failed, card and issue, and log, the push's log, when its push line names one: the landing it was pushed for; and, of a
+# failed, card and issue, and log, the push's log, and excerpt, the failed test files' part of a failed check's output (hookexcerpt(), lib/pushrun.sh), when its push line names them: the landing it was pushed for; and, of a
 # failed check, fix: its fix card, {card, issue, state} as a card waited on is named (state queued, card null, when the loop
 # has not picked it yet), the card of the last push entry of that check in the main-red record (redfix.sh pushred()),
 # else null, and needsYou: whether the owner must act (no loop runs to pick it or push it; or it is blocked, closed or
@@ -452,7 +452,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # linesum() runs it as the view health of pylib.views (pyview(), lib/records.sh), which makes the same lines; this jq
 # names that view to linesum() and keys its kept summary.
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
-    elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
+    elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log, excerpt} elif .step == "pushed" then {pr, flaky}
     elif .step == "picked" then {mainRed, testFile, noIssue, entry} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
@@ -773,7 +773,7 @@ health() {
          # A card whose process or engine is stopped says which, on each of its entries; one whose own process is alive names it (alive).
          | map(. + ($stopped.cards[.card] // null | if . then {stopped: .} else {} end) + ($own[.card] // null | if . then {alive: {pid: .}} else {} end))), engineStopped: $stopped.engine,
        waitingOnCard: [$c[] | select(.end == null and atclaim) | $live[.card] as $v | {card, issue, since: $v.at, waitsOn: holder($v.waits.on)}],
-       unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (.kind // null), check: (.check // null), card, issue} + (if .log then {log} else {} end)
+       unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (.kind // null), check: (.check // null), card, issue} + (if .log then {log} else {} end) + (if .excerpt then {excerpt} else {} end)
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
            | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and $state != "running") or (. == "landed" and $ctl.rules.push == false)))} end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried} | del(.base) end), pushLast: $pushlast,
        pushWaits: (($pw[0] // null) as $w | ($un | last) as $u

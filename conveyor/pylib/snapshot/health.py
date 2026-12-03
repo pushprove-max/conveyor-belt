@@ -243,6 +243,8 @@ def pusherror(rec, old, ahead, red, ctx):
          "check": alt(x.get("check"), None), "card": x.get("card"), "issue": x.get("issue")}
     if truth(x.get("log")):
         o["log"] = x["log"]
+    if truth(x.get("excerpt")):
+        o["excerpt"] = x["excerpt"]
     if x.get("kind") == "check":
         o["fix"] = fixof(x.get("check"), red, cards(rec), old, ctx)
     return o

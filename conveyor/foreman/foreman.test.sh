@@ -408,9 +408,9 @@ t_pushwake() {
 CASE=pushwake
 ready
 mkdir -p "$T/ask"; snap '[]' '[]' > "$T/ask/beta"
-pushfail() { # <kind> <since> <sha>: alpha's health at 12:00 holds a push failing since then
-  snap '[]' '[]' | jq -c --arg k "$1" --arg s "$2" --arg sha "$3" '.health += {pushFailingSince: $s, pushError: {time: $s, sha: $sha, reason: "push-checks: FAILED typecheck-web",
-    kind: $k, check: (if $k == "check" then "typecheck-web" else null end), card: "c12", issue: 12}}' > "$T/ask/alpha"
+pushfail() { # <kind> <since> <sha> [<excerpt>]: alpha's health at 12:00 holds a push failing since then
+  snap '[]' '[]' | jq -c --arg k "$1" --arg s "$2" --arg sha "$3" --arg x "${4:-}" '.health += {pushFailingSince: $s, pushError: ({time: $s, sha: $sha, reason: "push-checks: FAILED typecheck-web",
+    kind: $k, check: (if $k == "check" then "typecheck-web" else null end), card: "c12", issue: 12} + (if $x == "" then {} else {excerpt: $x} end))}' > "$T/ask/alpha"
 }
 pushfail check 2026-11-11T12:00:00Z a1
 bash "$SRC/watch-conveyor.sh" --once || fail "a push that failed its check did not wake at the first poll"
@@ -421,6 +421,14 @@ rm -f "$FD"/pending/*.wake
 bash "$SRC/watch-conveyor.sh" --once && fail "a check failure already reported woke again: $(cat "$FD"/pending/*.wake)"
 pushfail check 2026-11-11T12:00:00Z b2
 bash "$SRC/watch-conveyor.sh" --once || fail "the check failing on a later commit did not wake"
+rm -f "$FD"/pending/*.wake
+# Issue 2707 D1. Bug it catches: the push blocked wake gave none of the check's output (pushError.excerpt), so the
+# Foreman could not judge the failure with no run again. Its lines come on the wake's one line, as single spaces,
+# before the note that it repeats the block of a1 (pushblock.py).
+pushfail check 2026-11-11T12:00:00Z d4 $'-- FAIL lib/a.test.sh\n\tnot ok 1 - adds two\n'
+bash "$SRC/watch-conveyor.sh" --once || fail "the check failing with an excerpt did not wake"
+grep -qxF "alpha: push blocked: typecheck-web failed after #12; it will not pass on a retry; the end of its output: -- FAIL lib/a.test.sh not ok 1 - adds two; the same check and error as the push block of a1 after #12 (since 2026-11-11T12:00:00Z): a repeat of that block, not a new one" "$FD"/pending/*.wake \
+  || fail "pushError.excerpt '-- FAIL lib/a.test.sh\\n\\tnot ok 1 - adds two\\n': the wake does not have it on one line, before the note that it repeats the block of a1: $(cat "$FD"/pending/*.wake)"
 rm -f "$FD"/pending/*.wake
 pushfail transport 2026-11-11T11:51:00Z c3
 bash "$SRC/watch-conveyor.sh" --once && fail "a transport failure of 9 minutes woke: $(cat "$FD"/pending/*.wake)"

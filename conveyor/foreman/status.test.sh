@@ -582,6 +582,13 @@ snap '.health.loop = true | .health.state = "paused" | .health.pushFailingSince 
 out=$(cd "$M" && bash "$SRC/../conveyor.sh" foreman status 2>&1) || fail "foreman status failed: $out"
 grep -qxF 'needs you: push blocked: typecheck-web failed after #12; it will not pass on a retry; its fix card is not picked yet, and the loop is paused, so it picks no card: resume the loop' <<<"$out" \
   || fail "health loop true, state paused, pushError.fix queued with no card, needsYou true: no needs-you line saying resume the loop in: $out"
+# Issue 2707 D1. Bug it catches: the push blocked line gave none of the check's output (pushError.excerpt), so the
+# Foreman could not tell a real failure from one only beside the other tests without a run again. Its lines and their
+# tab and newlines come on the one line, as single spaces.
+snap '.health.loop = true | .health.state = "paused" | .health.pushFailingSince = "2026-11-15T11:59:00Z" | .health.pushError = {time: "2026-11-15T11:59:00Z", sha: "a1", reason: "push-checks: FAILED typecheck-web", kind: "check", check: "typecheck-web", card: "c12", issue: 12, excerpt: "-- FAIL lib/a.test.sh\n\tnot ok 1 - adds two\n\nFAILED (failures=1)", fix: {card: null, state: "queued", needsYou: true}}'
+out=$(cd "$M" && bash "$SRC/../conveyor.sh" foreman status 2>&1) || fail "foreman status failed: $out"
+grep -qxF 'needs you: push blocked: typecheck-web failed after #12; it will not pass on a retry; its fix card is not picked yet, and the loop is paused, so it picks no card: resume the loop; the end of its output: -- FAIL lib/a.test.sh not ok 1 - adds two FAILED (failures=1)' <<<"$out" \
+  || fail "pushError.excerpt of three lines, a tab and a blank line: the needs-you line does not end with them on one line in: $out"
 }
 
 cases=(status statusheld statusbenefit wake suite suitedead mainred prmerge building slowlive slowdown nosnapanew nosnapquiet nosnaplast healthwake outageslow outageother outagestop polllog stopped resumed resumedhost askhost diskfloor pushfix)
