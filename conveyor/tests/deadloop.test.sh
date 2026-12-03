@@ -59,30 +59,38 @@ t_deadloopreap() {
 
 # What must stay true: a loop that has just taken the run lock, and not yet written loop.json, is never taken for one a
 # gone loop left (runreap() runs under the start lock, which a loop holds from before the lock to its loop.json). The
-# other writer is that loop's start: the case holds the start lock as it does, with the lock held by a process that
-# runs `conveyor.sh serve` and loop.json still naming a gone loop; the real `run` is started, and once it waits on the
-# start lock, loop.json is written naming that process, as the starting loop's sayself() does, and the start lock let
-# go. Bug it catches: a reap with no start lock, which ended a loop starting beside it. The run refuses, and the
-# process lives.
+# other writer is a second `run`. Both are real runs, with loop.json naming the gone loop D. A ps stub first on their
+# PATH holds the first run (A) at its own start time's read (p_started $$), the last step before its sayself() writes
+# loop.json, once it has the run lock (after it ends D's card process K); a flock stub says whether the second run (B)
+# finds the start lock held as it asks for it; A is then let go. Bug it catches: a run that lets go of its start lock
+# before sayself(): B finds the start lock free, takes loop.json's gone loop for A's, and ends A.
 t_deadloopstart() {
-  local D sp rp f=$T/$CASE t
+  local D ap arc rp f=$T/$CASE b word fl ps
   setup '[]'; mkdir -p "$ST"
   deadloop
-  # The starting loop's hold of the start lock, in a process of its own (sp): the checks below run in subshells of
-  # this shell, which would hold it too. It lets go once go is written.
-  mkfifo "$f/go" || fail "the case's fifo was not made"
-  ( exec 9>>"$ST/cards.jsonl.runstart" && flock 9 && read -r _ < "$f/go" ) & sp=$!
-  wait_until "! kill -0 $sp 2>/dev/null || ! flock -n '$ST/cards.jsonl.runstart' true" || fail "the start lock was not taken"
-  # loop: the run's wait on the start lock is in run()'s own start, which no direct call reaches with its lock fd
-  loop run > "$f/run.out" 2>&1 & rp=$!
-  # A poll of the real run: its wait on the start lock shows only as its hold of the start file open; it sends no event.
-  wait_until "! kill -0 $rp 2>/dev/null || ( . '$SRC/lib/portable.sh'; p_holders '$ST/cards.jsonl.runstart' ) | grep -vqx '$sp'" \
-    || fail "the run neither waited on the start lock nor ended"
-  t=$( . "$SRC/lib/portable.sh"; p_started "$K") && [ -n "$t" ] || fail "ps gave no start time for $K"
-  jq -cn --argjson p "$K" --arg t "$t" '{pid: $p, started: $t, state: "running", reason: null}' > "$ST/loop.json" || fail "loop.json could not be written"
-  echo > "$f/go"; wait "$sp"
-  ! wait "$rp" || fail "run started beside the starting loop $K: $(cat "$f/run.out")"
-  grep -qF 'a loop is already running here' "$f/run.out" || fail "run did not refuse with the loop running: $(cat "$f/run.out")"
-  kill -0 "$K" 2>/dev/null || fail "run ended the process $K of a loop that had just taken the run lock: $(cat "$f/run.out")"
-  kill "$K"; trap - EXIT
+  b=$f/fbin; fl=$(command -v flock) && ps=$(command -v ps) || fail "flock or ps is not on PATH"
+  mkdir -p "$b" && mkfifo "$f/paused" "$f/start" "$f/go" && : > "$f/pause" || fail "the case's fifos were not made"
+  # shellcheck disable=SC2016 # expanded by the stubs
+  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1 $2 $3" = "-o lstart= -p" ] && [ -e "$DLF/pause" ]; then' \
+    '  q=$PPID; while [ "${q:-0}" -gt 1 ] && [ "$q" != "$4" ]; do q=$("$DLF_PS" -o ppid= -p "$q" | tr -d " "); done' \
+    '  [ "$q" != "$4" ] || ! rm "$DLF/pause" 2>/dev/null || { echo > "$DLF/paused"; read -r _ < "$DLF/go"; }' \
+    'fi' 'exec "$DLF_PS" "$@"' > "$b/ps" && chmod +x "$b/ps" || fail "the ps stub was not written"
+  # shellcheck disable=SC2016 # expanded by the stubs
+  printf '%s\n' '#!/usr/bin/env bash' 'fd=${!#}' \
+    'if [ "$*" = "-w 30 $fd" ] && [ "/dev/fd/$fd" -ef "$DLF_ST/cards.jsonl.runstart" ] && rm "$DLF/ask" 2>/dev/null; then' \
+    '  if "$DLF_FLOCK" -n "$fd"; then echo free > "$DLF/start"; exit 0; fi; echo held > "$DLF/start"' \
+    'fi' 'exec "$DLF_FLOCK" "$@"' > "$b/flock" && chmod +x "$b/flock" || fail "the flock stub was not written"
+  # loop: the start lock's hold is in run()'s own start, from before the run lock to sayself(), which no direct call reaches
+  PATH=$b:$PATH DLF=$f DLF_ST=$ST DLF_FLOCK=$fl DLF_PS=$ps loop run > "$f/a.out" 2>&1 & ap=$!
+  timeout "$(loadlimit 60)" bash -c 'read -r _ < "$1"' _ "$f/paused" || fail "the first run was not held with the run lock taken: $(cat "$f/a.out")"
+  : > "$f/ask" || fail "the stub's ask flag was not made"
+  # loop: as above, for the second run's ask for the start lock
+  PATH=$b:$PATH DLF=$f DLF_ST=$ST DLF_FLOCK=$fl DLF_PS=$ps loop run > "$f/b.out" 2>&1 & rp=$!
+  word=$(timeout "$(loadlimit 60)" bash -c 'read -r w < "$1" && echo "$w"' _ "$f/start")
+  timeout "$(loadlimit 10)" bash -c 'echo > "$1"' _ "$f/go"
+  wait "$ap"; arc=$?; wait "$rp"
+  [ "$word" = held ] || fail "the second run found the start lock ${word:-not asked for} while the first run held the run lock and had not written loop.json: $(cat "$f/b.out")"
+  ! grep -qF 'still held its run lock' "$f/b.out" || fail "the second run ended the first, a loop that had just taken the run lock: $(cat "$f/b.out")"
+  [ "$arc" = 0 ] || fail "the first run ended with $arc: $(cat "$f/a.out")"
+  trap - EXIT
 }
