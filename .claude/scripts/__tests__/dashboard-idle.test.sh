@@ -23,11 +23,15 @@ IDLE='{"idle":true,"since":"2027-01-15T08:05:00Z"}' AWAKE='{"idle":false,"since"
 ! idle || fail "idle_with_no_file_is_not_idle: with no $OUT/idle.json, idle said idle"
 printf '%s\n' "$IDLE" > "$OUT/idle.json"
 idle || fail "idle_reads_a_fresh_flag: given $IDLE, idle said not idle"
-# The issue's 30 s, as fixed ages and not read from IDLE_FRESH: a cutoff changed to 60 s fails the 35 s check.
-touch -d "25 seconds ago" "$OUT/idle.json"
-idle || fail "idle_reads_a_flag_under_30_s_old: given $IDLE, 25 s old, idle said not idle"
-touch -d "35 seconds ago" "$OUT/idle.json"
-! idle || fail "idle_drops_a_flag_over_30_s_old: given $IDLE, 35 s old, idle said idle"
+# The issue's 30 s, as fixed ages and not read from IDLE_FRESH, on a fixed clock (date stubbed) so the edge is exact:
+# a cutoff of 29 s fails the 30 s check, and one of 31 s (or more) fails the 31 s check.
+NOW=1800000000
+date() { echo "$NOW"; }
+touch -d "@$((NOW - 30))" "$OUT/idle.json"
+idle || fail "idle_reads_a_flag_30_s_old: given $IDLE, 30 s old, idle said not idle"
+touch -d "@$((NOW - 31))" "$OUT/idle.json"
+! idle || fail "idle_drops_a_flag_31_s_old: given $IDLE, 31 s old, idle said idle"
+unset -f date
 # alive (dashboard.sh's heartbeat): idleSec is IDLE_CYCLE while idle, else null. Bug caught: the page showed Stale
 # after 300 s on a healthy idle Board, as nothing told it the cycle had slowed to 600 s.
 eval "$(sed -n '/^alive() {/,/^}/p' "$SOURCE/.claude/scripts/dashboard.sh")"

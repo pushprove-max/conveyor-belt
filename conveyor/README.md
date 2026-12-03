@@ -2705,7 +2705,8 @@ the commits that the dossier read go to `<id>.shas`. The session gets the dossie
 First, a line for each pattern:
 `PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <summary>`. The tier is one of `LINT`,
 `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`, `REFACTOR` and `RULE-AUDIT`. No field holds a `|`. The target is a path
-of the repository with no `.` or `..` part, no `//` and no `/` at its end. Then a block for each card: a
+of the repository with no `.` or `..` part, no `//` and no `/` at its end. The signature is `none` or the id of a
+diff signature that the dossier gives. Then a block for each card: a
 `CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
 
 A scan of the self-heals also gives the model the dossier's `selfHeals.escalationRadar`, and tells it to put the

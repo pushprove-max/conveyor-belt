@@ -150,14 +150,15 @@ test('Needs you: the proposed default is marked by a chip, not by text an option
 // and the label added to tell them apart showed the answer with its backticks, not as a code span.
 test('Needs you: options that differ only in spaces look apart, with code spans and no backticks', async () => {
   const w = boot();
-  const d = full(), opts = ['Use `CSV`', 'Use ` CSV ` ', 'Use CSV', 'Use CSV '];
+  // 'Use ` CSV `' (no space after it) is the pair the old renderer drew exactly as 'Use `CSV`'.
+  const d = full(), opts = ['Use `CSV`', 'Use ` CSV ` ', 'Use ` CSV `', 'Use CSV', 'Use CSV '];
   d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-pad', askedAt: '2026-11-09T10:00:00Z', question: 'Which?', options: opts, proposedDefault: null, source: 'main' }];
   deliver(w, d);
   const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
   const btns = Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-pad@2026-11-09T10:00:00Z"] .answer .btn-option'));
-  assert.equal(btns.length, 4, 'a button an option');
-  assert.deepEqual(btns.map((b) => b.textContent), ['Use CSV', 'Use  CSV ␣', 'Use CSV', 'Use CSV␣'], `options ${JSON.stringify(opts)}: each space shows, one at the end as ␣`);
-  assert.deepEqual(btns.map((b) => Array.from(b.querySelectorAll('code'), (c) => c.textContent)), [['CSV'], [' CSV '], [], []],
+  assert.equal(btns.length, 5, 'a button an option');
+  assert.deepEqual(btns.map((b) => b.textContent), ['Use CSV', 'Use  CSV ␣', 'Use  CSV ', 'Use CSV', 'Use CSV␣'], `options ${JSON.stringify(opts)}: each space shows, one at the end as ␣`);
+  assert.deepEqual(btns.map((b) => Array.from(b.querySelectorAll('code'), (c) => c.textContent)), [['CSV'], [' CSV '], [' CSV '], [], []],
     `options ${JSON.stringify(opts)}: text in backticks is one code span with its padding, never the backticks`);
   assert.equal(w.getComputedStyle(btns[1].querySelector('code')).whiteSpace, 'pre-wrap', 'the padding of a code span in a button is not collapsed');
   btns[1].click();

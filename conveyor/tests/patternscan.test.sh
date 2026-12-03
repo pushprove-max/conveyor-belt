@@ -90,6 +90,7 @@ pstext() { # <text file>: writes it, and PSWANT
     'PATTERN: core-case | BRIEF-HINT | P2 | conveyor/rules/CARD-CORE.md | none | 1 | the core in other case'
   add 'PATTERN: bad-tier | NOPE | P1 | a.sh | none | 1 | x'; PSWANT+=("$l PATTERN bad-tier has the tier NOPE, not one of LINT, AREA-RULE, BRIEF-HINT, TEST-INVARIANT, REFACTOR, RULE-AUDIT")
   add 'PATTERN: short | LINT | P1 | a.sh'; PSWANT+=("$l $PSWHY")
+  add 'PATTERN: sig-typo | LINT | P1 | a.sh | raw-fsyn | 1 | x'; PSWANT+=("$l PATTERN sig-typo has the signature raw-fsyn, which no diff signature of the dossier gives")
   add 'PATTERN: lint-fsync | LINT | P1 | a.sh | none | 1 | x'; PSWANT+=("$l a second PATTERN lint-fsync")
   add 'PATTERN: up-path | LINT | P1 | ../a.sh | none | 1 | x'; PSWANT+=("$l PATTERN up-path has the target ../a.sh, not a path in the repository")
   # The core rules by a second spelling (its card was kept at the cap), and a field too many (kept, summary and all).
@@ -114,7 +115,7 @@ pstext() { # <text file>: writes it, and PSWANT
 # The record, dossier and range of a scan <id> in $TESTACTS: <mode> and <diffSpec> of the record, <words> of card-core.md.
 psfix() { # <id> <mode> <diffSpec or null> <words or null>
   jq -cn --arg id "$1" --arg m "$2" --argjson d "$3" '{id: $id, action: "pattern-scan", mode: $m, diffSpec: $d, area: null}' > "$TESTACTS/$1.json"
-  jq -cn --argjson w "$4" '{headSha: null, defenses: {cardCoreWords: $w}}' > "$TESTACTS/$1.facts"
+  jq -cn --argjson w "$4" '{headSha: null, defenses: {cardCoreWords: $w}, diffSignatures: [{id: "raw-fsync"}, {id: "lock-race"}]}' > "$TESTACTS/$1.facts"
   printf '%s\n' "$PSA" "$PSB" "$PSC" "$PSD1" "$PSD2" > "$TESTACTS/$1.shas"
 }
 # psparse() as tarun() calls it at a scan's end (psend()), in the engine as commands/testaction.sh loads it (its
@@ -131,12 +132,15 @@ psread() { # <text file>:<id>...
 # of the range in PROOF (a SHA out of the range, or one prefix of two commits, counted), a FOR of no kept pattern, a
 # PROOF that is no SHAs, or an addition to card-core.md at its 1600-word cap, by its path in any case; a pattern kept
 # with a tier of none of the six, missing fields, a field too many, a second id, a path out of the repository or a
-# second spelling of a path (//); any of these left out with no line or the wrong line in skipped.
+# second spelling of a path (//); any of these left out with no line or the wrong line in skipped. And a signature
+# the dossier's diffSignatures does not give (raw-fsyn for raw-fsync) kept, so its landed pattern waited for ever for a
+# rate no scan measures.
 t_psparse() {
   setup '[]'; local d=$T/$CASE TESTACTS=$T/$CASE/acts out want
   mkdir -p "$TESTACTS" || fail "no test actions' folder"
   pstext "$d/scan.txt"; : > "$d/empty.txt"
   psfix 0000000000a1 history null 1600; psfix 0000000000a2 history null 1599; psfix 0000000000a3 history null null
+  echo '{"headSha": null, "defenses": {"cardCoreWords": null}}' > "$TESTACTS/0000000000a3.facts" # a3: a dossier with no diffSignatures
   psfix 0000000000a4 diff "\"$PSA\"" 1600; psfix 0000000000a5 diff "\"$PSA..$PSB\"" 1600
   # A range with no list (.shas gone) keeps no card: e1 is a1 with no list.
   psfix 0000000000e1 history null 1600; rm -f "$TESTACTS/0000000000e1.shas"; cp "$TESTACTS/0000000000a1.json" "$TESTACTS/0000000000e2.json"
@@ -157,6 +161,8 @@ t_psparse() {
   [ "$out" = '[12,16]' ] || fail "a card that adds to card-core.md at 1599 words was not kept: $out"
   out=$(jq -r '.skipped[] | select(.why | startswith("CARD 12")) | .why' "$d/0000000000a3.out")
   [ "$out" = 'CARD 12 adds to conveyor/rules/card-core.md, which has an unknown number of words: 1600 or more' ] || fail "a card that adds to card-core.md was kept with no word count in the dossier: $out"
+  out=$(jq -r '.skipped[] | select(.why | startswith("PATTERN lint-fsync")) | .why' "$d/0000000000a3.out")
+  [ "$out" = 'PATTERN lint-fsync has the signature raw-fsync, which no diff signature of the dossier gives' ] || fail "a signature was kept from a dossier with no diffSignatures: $out"
   # A scan of one commit (--diff <sha>) takes 1 commit in PROOF; a range (--diff <base>..<head>) takes 2.
   out=$(jq -c '[.cards[] | .n]' "$d/0000000000a4.out")
   [ "$out" = '[1,2,3,4,5,6,10,11]' ] || fail "a scan of one commit did not keep the cards that cite 1 commit of it: $out"

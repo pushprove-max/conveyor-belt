@@ -219,7 +219,9 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # field is given and each id is known; one of each id or cluster id. A pattern's healIds are the self-heal ids its kept
 # cards cite. A PATTERN line reads when it has its 7 fields, none with a |: an id of lower-case letters,
 # digits and hyphens (one PATTERN of an id) that the owner has not dismissed (psgone()), a tier of PSTIERS, a severity P0 to P3, a target that is a path in the
-# repository in its one spelling (no . or .. part, no // and no / at its end), a signature id or none (null), a number
+# repository in its one spelling (no . or .. part, no // and no / at its end), the id of a diff signature that the
+# dossier gives (its diffSignatures: one it does not give, such as a misspelling, is never measured once landed) or
+# none (null), a number
 # per week and a summary; the first PSMAXPATTERNS that read are kept. A CARD block (numbered from 1 in the order of its
 # CARD lines) reads when it ends with END CARD and has a title, one FOR line that names a kept pattern (whose tier and
 # target it takes), one PROOF line of commit SHAs and self-heal ids of which at least psmin() are commits of the range
@@ -263,6 +265,7 @@ PSPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
       elif ($m.severity | test("^P[0-3]$") | not) then skip($l; "PATTERN \($m.id) has the severity \($m.severity), not P0 to P3")
       elif ($m.target | test("^[A-Za-z0-9_.][A-Za-z0-9_./-]*$") | not) or ("/\($m.target)/" | test("/\\.\\.?/|//")) then skip($l; "PATTERN \($m.id) has the target \($m.target), not a path in the repository")
       elif ($m.signature | test("^([a-z0-9][a-z0-9-]{0,63}|none)$") | not) then skip($l; "PATTERN \($m.id) has the signature \($m.signature), not an id or none")
+      elif $m.signature != "none" and ($sigs | index($m.signature)) == null then skip($l; "PATTERN \($m.id) has the signature \($m.signature), which no diff signature of the dossier gives")
       elif ($m.per | test("^[0-9]{1,4}(\\.[0-9]+)?$") | not) then skip($l; "PATTERN \($m.id) has \($m.per) per week, not a number")
       elif any(.patterns[]; .id == $m.id) then skip($l; "a second PATTERN \($m.id)")
       elif (.patterns | length) >= $maxp then skip($l; "PATTERN \($m.id) is over the limit of \($maxp) patterns a scan")
@@ -318,7 +321,7 @@ PSPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
         else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), body}] end)
   | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches}'
 psparse() { # <text file> <the record>
-  local id f plan ccw gone heals n t b why x bad='{}'
+  local id f plan ccw gone heals sigs n t b why x bad='{}'
   id=$(jq -r '.id | strings' <<<"$2") && [[ $id =~ ^[0-9a-f]{12}$ ]] || return 1
   f=$TESTACTS/$id
   ccw=$(jq -c '.defenses.cardCoreWords | numbers' "$f.facts" 2>/dev/null) && [ -n "$ccw" ] || ccw=null
@@ -326,11 +329,13 @@ psparse() { # <text file> <the record>
   # dossier with no selfHeals, or one that does not read.
   heals=$(jq -c --arg hid "$PSHEALID" '[.selfHeals | objects | ((.promoteHarm, .dropStale) | arrays | .[] | objects | .id, .keptId),
     (.clusters | arrays | .[] | objects | .sampleIds | arrays | .[]) | strings | select(test($hid))] | unique' "$f.facts" 2>/dev/null) && [ -n "$heals" ] || heals='[]'
+  # The ids of the dossier's diffSignatures, which a PATTERN's signature must be one of; none from a dossier with none.
+  sigs=$(jq -c '[.diffSignatures | arrays | .[] | objects | .id | strings]' "$f.facts" 2>/dev/null) && [ -n "$sigs" ] || sigs='[]'
   # The patterns dismissed when the scan ends (psgone()); none from a store that does not read, which psstore() then
   # does not write.
   gone=$(psgone) && [ -n "$gone" ] || gone='[]'
   plan=$(jq -Rnc --argjson tiers "$PSTIERS" --argjson min "$(psmin "$2")" --argjson ccw "$ccw" --argjson maxp "$PSMAXPATTERNS" --arg core "$PSCARDCORE" --argjson coremax "$PSCARDCOREMAX" \
-    --argjson gone "$gone" --argjson heals "$heals" --arg hid "$PSHEALID" --argjson maxb "$PSMAXBATCH" --slurpfile shas <(jq -Rc 'select(test("^[0-9a-f]{40,64}$"))' "$f.shas" 2>/dev/null) "$PSPARSE" "$1") || return
+    --argjson gone "$gone" --argjson heals "$heals" --argjson sigs "$sigs" --arg hid "$PSHEALID" --argjson maxb "$PSMAXBATCH" --slurpfile shas <(jq -Rc 'select(test("^[0-9a-f]{40,64}$"))' "$f.shas" 2>/dev/null) "$PSPARSE" "$1") || return
   # A card whose text issueform() refuses (gh_write() files no such issue), or that psprivate() refuses, is left out,
   # named by its CARD line.
   while IFS=$'\t' read -r n x t b; do

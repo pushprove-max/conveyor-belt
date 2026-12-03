@@ -284,7 +284,10 @@ q '[.panels.health.data.records[] | .unchecked] == [2, null] and .panels.rules.d
 # the pin's answer or after it: this check fails then.
 pin=$(( $(jq -rn '"2026-11-05T00:00:02Z" | fromdate') - 1 ))  # the pin's answer, 12:00:01 by this machine's clock
 early() { jq -e --argjson pin "$pin" "($1 | fromdate) as \$r | \$r < \$pin and \$r >= \$pin - 59" <(json) >/dev/null; }
-q '[.panels.health.data.records[] | .snapshotAt] == ["2026-11-05T00:00:02Z", null]' "the kept snapshot's time reaches Health; a snapshot that does not say has none"
+q '.panels.health.data.records[1].snapshotAt == null' "a snapshot that does not say when it was made has no snapshotAt in Health"
+# Bug it catches too: Health dated the snapshot by the host's raw snapshotAt, so a host clock behind this one showed
+# Old before the next read was due. Health's snapshotAt is the record's readAt, by this machine's clock.
+early .panels.health.data.records[0].snapshotAt || fail "with the host 2 s ahead and its reply 2 s slow, Health's snapshotAt is not before the pin's answer at snapshotAt 2026-11-05T00:00:02Z less 1 s (nor within 60 s of it): $(json | jq -c '.panels.health.data.records[0].snapshotAt')"
 # Bug it catches: the stream's snapshotEvery (the seconds to its next read) did not reach Health, which then showed an
 # unchanged snapshot as Old a minute after each read; a snapshot with none gives null (Old after a minute).
 q '[.panels.health.data.records[] | .snapshotEvery] == [300, null]' "the stream's snapshotEvery reaches Health; a snapshot with none has null"
