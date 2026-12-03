@@ -555,7 +555,8 @@ time limit of a card's whole test run (`testTimeout`) and the time limit of a pu
 (`pushTimeout`) by the factor. When a card's test run goes past its multiplied limit, the reason of the card gives
 that multiplied limit. The push check runs each file alone with `testTimeout` as its limit, and
 multiplies that limit by the factor too. When a file runs past it, the reason of the held push gives the limit and the
-factor.
+factor. Conveyor gives the weekly Claude limit reading of the usage guard 30 seconds times the factor, so a busy machine
+does not stop that reading before it gets an answer.
 
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another

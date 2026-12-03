@@ -207,13 +207,19 @@ t_seatissuesbig() {
 # seat lookup reads that account, so a reading of it in the limit record shows turnask() asked for #10's seat. The
 # turn is called whole (turnask() through guardread), not seatissues() alone, which t_seatissuesbig covers. The setup
 # is reviewacctsetup's (reviewacct.test.sh's, in helpers/reviewacct.sh, which this file sources).
+# Bug it catches too: reading() gave the limit command a fixed 30 s, so on a busy machine (the full test, 8 files at
+# once) the question was cut off, no reading was kept and this case failed. The turn runs at load factor 3, as on a
+# machine at the most load, and the timeout() wrapper records the limit each question got: 90 s (30 s times 3).
 t_turnaskbig() {
   reviewacctsetup "[$(issue 10 2026-01-04), $(issue 13 2026-01-05)]"
   ctl reviewer default >/dev/null; ctl review-account second >/dev/null; ctl card 10 reviewer claude-sonnet-5-5 >/dev/null
   jq -c 'map(if .number == 13 then .body = ("x" * 143360) else . end)' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"
   [ "$(wc -c < "$STUB/issues.json")" -gt 131072 ] || fail "the open list over 128 KiB was not made"
-  fx_in 'declare -A shuts=() mine=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard=1 waits= issues= ctl=$(ctl)
+  fx_in 'export CONVEYOR_LOAD_FACTOR=3; timeout() { [ "${4:-}" != "$LIMIT_CMD" ] || echo "$1" >> "$STUB/limsec"; command timeout "$@"; }
+    declare -A shuts=() mine=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard=1 waits= issues= ctl=$(ctl)
     turnask >/dev/null 2>&1; echo "${#issues}"; ACCT=second lastread | jq -r .pct'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 95 ] && [ "$(sed -n '$!p' "$T/$CASE/run.out" | tail -n 1)" -gt 131072 ] \
     || fail "turnask() with an open list over 128 KiB did not ask for the seat of #10 (exit $RC): $(tail -c 400 "$T/$CASE/run.out")"
+  [ -s "$STUB/limsec" ] && [ "$(sort -u "$STUB/limsec")" = 90 ] \
+    || fail "at load factor 3 the limit questions did not get 90 s each: $(tr '\n' ' ' < "$STUB/limsec" 2>/dev/null)"
 }

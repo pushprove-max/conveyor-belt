@@ -160,9 +160,13 @@ notwhole() { echo "$CONTROL is not a whole control record; nothing is picked whi
 # unless that asker began after this call did: a card that ends within LIMIT_TTL of its before reading would
 # otherwise end on that same reading and show no use of the limit. A snapshot of `watch` (GITHUB set) never asks.
 # The reading is the account's in use (ACCT): each account is asked for on its own, and its line names it.
+# The question has 30 s times the load factor (loadfactor(), LOADSCALE: lib/testrun.sh), as a push has its pushTimeout:
+# on a busy machine a fixed 30 s cut off a question that would have answered, and left no reading. A fresh caller waits
+# 10 s more than that for an asker already at it. Where testrun.sh is not loaded, the limit stays 30 s.
 reading() { # [fresh]
   local t0 asked=$LIMIT.asked${ACCT:+.$ACCT}; t0=$(date +%s)
-  [ -n "$GITHUB" ] || ( if [ "${1:-}" = fresh ]; then flock -w 40 7 || exit 0; [ "$(cat "$asked" 2>/dev/null || echo 0)" -le "$t0" ] || exit 0
+  [ -n "$GITHUB" ] || ( lim=$(awk -v n=30 -v f="$(loadfactor 2>/dev/null)" "${LOADSCALE:-}" 2>/dev/null) && [[ $lim =~ ^[0-9]+$ ]] || lim=30
+    if [ "${1:-}" = fresh ]; then flock -w $((lim + 10)) 7 || exit 0; [ "$(cat "$asked" 2>/dev/null || echo 0)" -le "$t0" ] || exit 0
     else flock -n 7 || exit 0; [ $(($(date +%s) - $(cat "$asked" 2>/dev/null || echo 0))) -ge "$LIMIT_TTL" ] || exit 0; fi
     date +%s > "$asked"
     # An account the host file no longer lists has no folder to read: no reading. The default login is ~/.claude, the
@@ -170,7 +174,7 @@ reading() { # [fresh]
     # CLAUDE_CONFIG_DIR the engine inherited: the Board marks ~/.claude as the default.
     if [ -n "$ACCT" ]; then CLAUDE_CONFIG_DIR=$(acctdir "$ACCT") || exit 0; else CLAUDE_CONFIG_DIR=$HOME/.claude; fi
     export CLAUDE_CONFIG_DIR
-    pct=$(CODE=$CODE timeout 30 bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -e '.seven_day.utilization | numbers' 2>/dev/null) || exit 0
+    pct=$(CODE=$CODE timeout "$lim" bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -e '.seven_day.utilization | numbers' 2>/dev/null) || exit 0
     jq -cn --argjson p "$pct" --arg a "$ACCT" '{time: (now | todate), pct: $p} + (if $a == "" then {} else {account: $a} end)' | stdb append limit
     stdb keep limit 4000 2000
   ) 7>>"$LIMIT.lock"
