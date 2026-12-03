@@ -244,6 +244,15 @@
       },
       {
         "files": [
+          "*.py"
+        ],
+        "triggers": [
+          ".conveyor/lint-py-traps.py"
+        ],
+        "run": "python3 .conveyor/lint-py-traps.py {files}"
+      },
+      {
+        "files": [
           "*.sh",
           ".conveyor/size-exempt.txt",
           ":(exclude).conveyor/lint-funcs.sh",
@@ -326,7 +335,8 @@
       "ty.toml",
       ".conveyor/lint-js.sh",
       "eslint.config.js",
-      ".conveyor/lint-traps.sh"
+      ".conveyor/lint-traps.sh",
+      ".conveyor/lint-py-traps.py"
     ]
   }
 }
