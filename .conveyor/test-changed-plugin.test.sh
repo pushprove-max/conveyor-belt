@@ -94,6 +94,19 @@ p_noroom() {
     && ok "a plugin run that did not start for want of room makes each plugin test file a host problem, not a failure" \
     || no "no room for the plugin run's shares: '$got', runs $(runs 2>&1), exit $(cat "$T/rc"): $(cat "$R/log/test-changed.log" "$T/out")"
 }
+# The same with a wait for room (testTmpWaitSec 2: the wait counts whole seconds, so 1 can end at the next tick, with
+# no wait): the one plugin run waits, for both files, so the log names the wait of each (`TESTRUN wait`), as the
+# engine's hostwaited() asks of each file it logs `TESTRUN host`. Bug it catches: only the first file got its wait
+# line, and hostwaited() read the run as one with no wait.
+p_noroomwait() {
+  mkdir -p "$T/config/conveyor" && echo '{"testTmpMB": 9999999, "testTmpWaitSec": 2}' > "$T/config/conveyor/host.json"
+  got=$(CONVEYOR_TEST_SLOTS=$T/noslots XDG_CONFIG_HOME=$T/config run "$PASS" hooks/a.test.tsx hooks/b.test.tsx)
+  [ "$got" = "-- notrun hooks/a.test.tsx|-- notrun hooks/b.test.tsx" ] && [ ! -e "$R/runs" ] \
+    && [ "$(grep -c $'^TESTRUN host\thooks/[ab]\\.test\\.tsx\t' "$R/log/test-changed.log")" = 2 ] \
+    && [ "$(grep -cE $'^TESTRUN wait\thooks/[ab]\\.test\\.tsx$' "$R/log/test-changed.log")" = 2 ] \
+    && ok "a plugin run that waited for room and did not start logs the wait of each plugin test file it held" \
+    || no "no room for the plugin run's shares after a wait of 2 s: '$got', runs $(runs 2>&1): $(cat "$R/log/test-changed.log" "$T/out")"
+}
 
 # Bug (review of #1662): when the plugin run's temp folder could not be made (a full /tmp, or one out of inodes, where
 # no .noroom file can be written either), each plugin test file failed. A mkdir shim on PATH fails for that folder
@@ -120,6 +133,6 @@ p_noout() {
     || no "no output file for the plugin run (hooks/a.test.tsx and hooks/b.test.tsx changed): '$got', runs $(runs 2>&1), exit $(cat "$T/rc"): $(cat "$R/log/test-changed.log" "$T/out")"
 }
 
-for p in source perfile missing share noroom nodir noout; do part "$p"; done
+for p in source perfile missing share noroom noroomwait nodir noout; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do cat "$T/$p.res"; grep -q '^ok' "$T/$p.res" || echo "not ok - part $p checked nothing"; done | awk '{ sub(/^ok -/, "ok " NR " -"); sub(/^not ok -/, "not ok " NR " -"); print } /^not ok/ { f = 1 } END { exit f }'

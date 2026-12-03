@@ -6,7 +6,9 @@
 # each wait until both have begun run on two persistent workers, beside a file run alone, and the output and the run's
 # log have each file's lines as a file run alone has them. A pool command with no files named for it runs nothing.
 # With no pool command set, the Board's test files run on one Board pool that holds no slot, and a run of a failed
-# case alone runs it by node, off the pool. With no room for a share of the temp space, the pool does not start.
+# case alone runs it by node, off the pool. With no room for a share of the temp space, the pool does not start, and
+# one that writes past its share fails. A pool file is stopped at its own time limit, and the output keeps no line of
+# a file the suite did not select.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
@@ -55,6 +57,24 @@ out=$(cd "$R" && CONVEYOR_SUITE_POOL="bash $T/pool.sh" bash .conveyor/test-full.
 [ $rc = 2 ] && grep -qF 'CONVEYOR_SUITE_POOLFILES is not' <<<"$out" && [ "$(wc -l < "$T/workers")" = 2 ] \
   || no "a pool command with no CONVEYOR_SUITE_POOLFILES did not stop the run with the reason (exit $rc): $out"
 
+# Two more pool files, run alone in a suite of their own (CONVEYOR_SUITE_FILES): lib/t.slow.test.sh has a time limit of
+# 1 s of its own (its `# timeout: 1` line, as engine case files have) and would sleep 30 s; lib/n.slow.test.sh prints
+# the `TESTRUN sec` and `-- ok` lines of lib/inner.test.sh, a file the suite did not select, as a file that runs a
+# suite of its own does. Bugs it catches: the pool gave its files no time limit of their own (fileeach() was given no
+# FILELIMIT), so t.slow ran its 30 s and passed; and the pool's output kept another file's lines, so the suite
+# reported a time for lib/inner.test.sh.
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/testrun.sh" "$R/conveyor/lib/"
+printf '%s\n' '# timeout: 1' 'sleep 30 # sleep: a file that runs past its own time limit' > "$R/lib/t.slow.test.sh"
+printf '%s\n' 'printf "TESTRUN sec\tlib/inner.test.sh\t9.9\t9.9\n-- ok lib/inner.test.sh\n"' > "$R/lib/n.slow.test.sh"
+git -C "$R" add -A && git -C "$R" commit -qm slow && printf '%s\n' lib/t.slow.test.sh lib/n.slow.test.sh > "$T/slow.list"
+(cd "$R" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_LOG CONVEYOR_SUITE_MODE && XDG_CONFIG_HOME=$T/config \
+  CONVEYOR_SUITE_FILES=$T/slow.list CONVEYOR_SUITE_POOL="bash $T/pool.sh" CONVEYOR_SUITE_POOLFILES='*.slow.test.sh' \
+  timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/sout" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q '^conveyor: lib/t\.slow\.test\.sh timed out: it ran past its time limit' "$T/sout" \
+  && grep -qxF -- '-- FAIL lib/t.slow.test.sh' "$T/sout" && grep -qxF -- '-- ok lib/n.slow.test.sh' "$T/sout" \
+  || no "a pool file with a # timeout: 1 line that sleeps 30 s was not stopped at its own limit (exit $rc; 124: the suite's own limit): $(cat "$T/sout")"
+! grep -q 'lib/inner' "$T/sout" || no "the pool's output kept the lines of lib/inner.test.sh, a file the suite did not select: $(cat "$T/sout")"
+
 # With no pool command set, the Board's test files (.claude/scripts/__tests__/*.test.mjs) run through one Board pool
 # (run-board-pool.mjs) even in parallel mode on two slots, and it holds no slot; another file still runs alone. Bug
 # (#2049): each Board file started node and loaded jsdom again. A stand-in pool notes each start, the slot it was given,
@@ -63,6 +83,7 @@ B=$T/b; D=$B/.claude/scripts/__tests__; mkdir -p "$B/.conveyor" "$B/conveyor/lib
 cp "$R/.conveyor/test-full.sh" "$R/.conveyor/test-share.sh" "$B/.conveyor/" && cp "$R/conveyor/lib/fileeach.sh" "$B/conveyor/lib/"
 printf '%s\n' "import fs from 'node:fs'; import readline from 'node:readline';" \
   "fs.appendFileSync('$T/board', \`\${process.pid} \${process.env.CONVEYOR_TEST_SLOT || 'no slot'}\\n\`);" \
+  "if (process.env.POOL_FILL) for (const i of [1, 2]) fs.writeFileSync(\`\${process.env.TMPDIR}/f\${i}\`, Buffer.alloc(614400));" \
   'for await (const f of readline.createInterface({ input: process.stdin })) {' \
   "  fs.appendFileSync('$T/board.files', \`\${f}\\n\`); console.log(\`== \${f}\\nTESTRUN sec\\t\${f}\\t0.1\\t0.0\\n-- ok \${f}\`);" \
   '}' > "$D/run-board-pool.mjs"
@@ -96,5 +117,13 @@ mkdir -p "$T/noroom/conveyor" && echo '{"testTmpMB": 9999999}' > "$T/noroom/conv
 [ $rc = 1 ] && [ ! -s "$T/board" ] && grep -q "^test-full: the pool's files did not start: .*testTmpMB, 9999999 MB" "$T/bout" \
   && grep -qxF -- '-- FAIL .claude/scripts/__tests__/p.test.mjs' "$T/bout" && grep -qxF -- '-- FAIL .claude/scripts/__tests__/q.test.mjs' "$T/bout" \
   || no "with no room for a share (testTmpMB 9999999), the Board pool started or its files did not fail with the reason (exit $rc; pool starts: $(wc -l < "$T/board")): $(cat "$T/bout")"
+# A share of 1 MB, and a Board pool that writes two files of 600 KB in its temp folder once it has started (POOL_FILL):
+# the guard of its share fails the pool's files with the reason. Bug it catches: the pool's files ran outside the
+# share's guard once they had room to start (no share_run), so a pool past its share passed.
+mkdir -p "$T/one/conveyor" && echo '{"testTmpMB": 1}' > "$T/one/conveyor/host.json"
+(cd "$B" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES \
+  && POOL_FILL=1 XDG_CONFIG_HOME=$T/one timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/bout" 2>&1; rc=$?
+[ $rc = 1 ] && [ -s "$T/board" ] && grep -qE "^test-full: the pool's files wrote [0-9]+ KB in its temp folder, and its share of the space under .* is 1024 KB \\(the host file's testTmpMB, 1 MB\\): it fails\$" "$T/bout" \
+  || no "a Board pool that wrote 1,200 KB in its temp folder past its share of 1 MB did not fail with the reason (exit $rc; pool starts: $(wc -l < "$T/board")): $(cat "$T/bout")"
 [ "$fails" = 0 ] && echo "ok - files named for a pool command run on its persistent workers, each printed as a file run alone"
 exit $fails
