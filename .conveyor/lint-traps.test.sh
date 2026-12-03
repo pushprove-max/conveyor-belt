@@ -3,7 +3,8 @@
 # The lint script for three bash traps (lint-traps.sh), each found before only by a model review at P1: a
 # space-joined list given to `jq --argjson` as `"[${x# }]"` (invalid JSON for two or more items), a pipe reader that
 # exits early under pipefail (the writer dies of SIGPIPE and the pipe fails), and `$BASHPID` inside `$(...)` (it names
-# the subshell, which has exited). Each bad line must be a finding the engine reads; its good form, and a bad line
+# the subshell, which has exited); and four portability traps (raw realpath, sha256sum, GNU stat -c or date -d, and a
+# bashism in sh code), each found before only on a macOS host or under dash. Each bad line must be a finding the engine reads; its good form, and a bad line
 # with `# lint-traps: <why>` above it, must not.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
@@ -50,6 +51,36 @@ check bashpid-bad bashpid-subshell 'me=$(f "$BASHPID")'
 check bashpid-good '' 'p=$BASHPID; me=$(f "$p")'
 # Bug: a line the author kept on purpose, with its why above it, was a finding.
 check optout '' '# lint-traps: the list holds one number, so it is JSON' 'jq -n --argjson ch "[${ch# }]" "\$ch"'
+
+# Bug: a raw GNU-only call passed the lint and failed only on a stock macOS host, where portable.sh's helper works.
+check realpath-bad raw-realpath 'd=$(realpath "$1")'
+# Bug: a call after a word that runs the next one, as `command`, passed the lint.
+check realpath-command raw-realpath 'cd "$1" && d=$(command /usr/bin/realpath .)'
+check realpath-good '' 'd=$(p_realpath "$1"); echo "no realpath here" # realpath in a comment'
+check sha256-bad raw-sha256sum 'h=$(sha256sum < "$f" | cut -d" " -f1)'
+check sha256-good '' 'h=$(p_sha256 < "$f")'
+check conveyor/lib/stat-bad raw-gnu-stat-date 's=$(stat -c %Y "$f")'
+check .claude/hooks/date-bad raw-gnu-stat-date 'e=$(date -u -d "$t" +%s)'
+check conveyor/commands/stat-good '' 's=$(p_stat "$f"); e=$(p_date "$t" +%s); d=$(date -u +%s)'
+# Bug: the rule is for engine and hook code only; a stat -c outside those folders was a finding.
+check scripts/stat-outside '' 's=$(stat -c %Y "$f")'
+# Bug: a bashism in a /bin/sh file, or in an `sh -c` string, passed the lint; dash fails on it.
+PRE='#!/bin/sh' check sh-dbracket sh-bashism 'if [[ -n "$x" ]]; then echo y; fi'
+PRE='#!/bin/sh' check sh-epoch sh-bashism 'echo "$EPOCHSECONDS"'
+PRE='#!/bin/sh' check sh-mapfile sh-bashism 'mapfile -t a < f'
+PRE='#!/bin/sh' check sh-localA sh-bashism 'f() { local -A m; }'
+check sh-c-realtime sh-bashism 'sh -c "t=\${EPOCHREALTIME}; echo \$t"'
+check sh-c-multiline sh-bashism "sh -c '" 'x=1' "[[ -n \$x ]] && echo y'"
+# Bug: POSIX code in a /bin/sh file (a [[:space:]] class is not `[[`) or a bash file's `[[`, was a finding.
+PRE='#!/bin/sh' check sh-good '' "[ -n \"\$x\" ] && grep -q '[[:space:]]' f"
+check bash-good '' 'if [[ -n "$x" ]]; then mapfile -t a < f; fi; bash -c "[[ -n \$EPOCHSECONDS ]]"'
+# Bug: portable.sh, which holds the raw calls, and test files, were findings.
+check conveyor/lib/portable '' 'p_realpath() { realpath -m -- "$1"; }' 'p_stat() { stat -c "%s %Y" "$@"; }'
+check conveyor/lib/x.test '' 'h=$(sha256sum < f); d=$(date -d "$t" +%s)'
+# Bug: a line the author kept on purpose, with its why above it, was a finding for one of the new rules.
+PRE='#!/bin/sh' check conveyor/lib/optout-new '' '# lint-traps: runs in a Linux container' 'd=$(realpath "$1")' \
+  '# lint-traps: runs in a Linux container' 'h=$(sha256sum < f)' '# lint-traps: runs in a Linux container' \
+  's=$(stat -c %Y f)' '# lint-traps: runs under bash in the container' '[[ -n "$x" ]]'
 
 # Bug: a file that cannot be read looked like a pass.
 rc=0; out=$(cd "$T" && bash "$HERE/lint-traps.sh" gone.sh 2>&1) || rc=$?

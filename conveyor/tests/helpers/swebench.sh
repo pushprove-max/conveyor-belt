@@ -144,7 +144,7 @@ swe() {
   export SWE_FX=$T/$CASE/fx XDG_DATA_HOME=$T/$CASE/data; cp -a "$FIXTURE.swe/." "$SWE_FX/" || fail "the fixture was not copied"
   export CONVEYOR_BENCH_PYTHON=$SWE_FX/py CONVEYOR_BENCH_SOURCE=file://$SWE_FX/eng.git B=$ST/bench/swe SWE_SRC=$SRC
   trap 'chmod -R u+w "$T/$CASE"' EXIT
-  EA=$(git -C "$SWE_FX/eng.git" rev-parse 'v1.0.0^{commit}'); EB=$(git -C "$SWE_FX/eng.git" rev-parse main); TL=$B/tasks.$(jq -r .revision "$SRC/bench/swe.json").$(jq -j .seed "$SRC/bench/swe.json" | sha256sum | cut -c1-12).jsonl
+  EA=$(git -C "$SWE_FX/eng.git" rev-parse 'v1.0.0^{commit}'); EB=$(git -C "$SWE_FX/eng.git" rev-parse main); TL=$B/tasks.$(jq -r .revision "$SRC/bench/swe.json").$(jq -j .seed "$SRC/bench/swe.json" | p_sha256 | cut -c1-12).jsonl
   # Docker is the stand-in, the arms the fixture's, and the logins made-up files: the builder's account (`control
   # account`) holds a Claude login, CODEX_HOME a Codex one.
   export PATH=$SWE_FX/bin:$PATH CONVEYOR_BENCH_ARMS=$SWE_FX/arms CODEX_HOME=$T/$CASE/codex
@@ -167,7 +167,7 @@ swe() {
   done
 }
 # The tasks in the pinned order: sha256 of "<seed>:<id>", as swe.json's seed (or the seed given) gives it.
-sweorder() { local s=${1:-} t; [ -n "$s" ] || s=$(jq -r .seed "$SRC/bench/swe.json"); for t in proj__a-1 proj__b-2; do printf '%s %s\n' "$(printf '%s:%s' "$s" "$t" | sha256sum | cut -c1-64)" "$t"; done | sort | cut -d ' ' -f 2; }
+sweorder() { local s=${1:-} t; [ -n "$s" ] || s=$(jq -r .seed "$SRC/bench/swe.json"); for t in proj__a-1 proj__b-2; do printf '%s %s\n' "$(printf '%s:%s' "$s" "$t" | p_sha256 | cut -c1-64)" "$t"; done | sort | cut -d ' ' -f 2; }
 
 # A release of the fixture engine: a new commit on main, tagged <tag> (an annotated tag, which ls-remote lists twice).
 swerelease() { # <tag>

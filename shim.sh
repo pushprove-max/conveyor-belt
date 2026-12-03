@@ -221,6 +221,7 @@ if [ -n "$look" ] && [ -f "$dir/conveyor/conveyor.sh" ] && [ -z "$(find "$look" 
   bgtake "$dir/conveyor/conveyor.sh" "$commit"
 fi
 # The path must stay inside the version folder once resolved, so neither a .. segment nor a symlink escapes it.
+# lint-traps: the path must exist, so plain realpath, which fails on a missing one; p_realpath resolves it
 real=$(realpath "$dir/$1") && root=$(realpath "$dir") && [[ $real == "$root"/* ]] \
   || { echo "conveyor: the path $1 leaves the plugin" >&2; exit 2; }
 # A main checkout the caller names is kept.

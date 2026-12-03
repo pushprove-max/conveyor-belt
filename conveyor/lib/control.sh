@@ -858,6 +858,7 @@ routekeysh_() { # <route JSON> [service]
 keyfile() { # <path>
   local m
   KEY_V='' KEY_FROM="the key file $1"
+  # lint-traps: GNU stat, which p_tools puts first on macOS as p_stat needs; portable.sh has no mode and owner helper
   m=$(stat -L -c '%a %u' -- "$1" 2>/dev/null) && [ -f "$1" ] || { KEY_FROM="the key file $1 is not there"; return 1; }
   [ "${m#* }" = "$(id -u)" ] || { KEY_FROM="the key file $1 is not yours"; return 1; }
   (( (8#${m%% *} & 8#077) == 0 )) || { KEY_FROM="the key file $1 has mode ${m%% *}, which lets others read or write it: run chmod 600 on it"; return 1; }
