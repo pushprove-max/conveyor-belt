@@ -30,37 +30,40 @@ HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
 def single(text, i, arg):
-    """(the '...' or $'...' at i, kept as code between ; marks when arg, else its newlines alone, the index after)."""
+    """(the '...' or $'...' at i, as code (unquote) between ; marks when arg, else its newlines alone, the index
+    after)."""
     ansi = text[i] == "$"
     j = i + 2 if ansi else i + 1
     start = j
     while j < len(text) and text[j] != "'":
         j += 2 if ansi and text[j] == "\\" else 1
     body = text[start:j]
-    return (";" + body + ";" if arg and not ansi else "\n" * body.count("\n")), j + 1
+    return (";" + unquote(body)[0] + ";" if arg and not ansi else "\n" * body.count("\n")), j + 1
 
 
 def double(text, i, arg):
-    """(the "..." at i, kept whole between ; marks when arg; else only its $(...) and `...`, and its newlines, the
-    index after)."""
+    """(the "..." at i, as code when arg: the text bash passes on, its \\" a ", read by unquote between ; marks;
+    else only its $(...) and `...`, and its newlines, the index after)."""
     out, n = [], len(text)
     i += 1
     while i < n and text[i] != '"':
         if text[i] == "\\":
-            out.append(text[i:i + 2] if arg else "")
+            esc = text[i + 1:i + 2]
+            out.append((esc if esc and esc in '"\\$`' else text[i:i + 2]) if arg else "")
             i += 2
         elif text.startswith("$(", i):
-            inner, i = unquote(text, i + 2, True)
-            out.append(";" + inner + ";")
+            inner, j = unquote(text, i + 2, True)
+            out.append(text[i:j] if arg else ";" + inner + ";")
+            i = j
         elif text[i] == "`":
             j = text.find("`", i + 1)
             j = n if j < 0 else j
-            out.append(";" + unquote(text[i + 1:j])[0] + ";")
+            out.append(text[i:j + 1] if arg else ";" + unquote(text[i + 1:j])[0] + ";")
             i = j + 1
         else:
             out.append(text[i] if arg or text[i] == "\n" else "")
             i += 1
-    return (";" if arg else "") + "".join(out) + (";" if arg else ""), i + 1
+    return (";" + unquote("".join(out))[0] + ";" if arg else "".join(out)), i + 1
 
 
 def heredoc(text, i, line):
@@ -177,6 +180,28 @@ class Uncalled(unittest.TestCase):
                    "echo \"the owner's $(sub)\" \"`tick`\"\ntrap 'trapped' EXIT\nbash -c \". x && dqc\"\nafter\n",
                    "echo \"$(case $m in '') echo stop ;; *) echo \"owner's\" ;; esac) at\"\ncased\n")
         self.assertEqual(uncalled(lib, callers), ["ansi", "dq", "here", "sq"], f"lib: {lib!r}, callers: {callers!r}")
+
+    def test_data_quoted_inside_code_is_no_call(self):
+        # Bug caught: the script of a bash -c (or a trap's command) kept whole as code, so a name in a quote inside it
+        # (: "unused; sqd") counted as a call after its ; mark. A call in that script, after such a quote or in its
+        # $(...), still counts.
+        names = ("sqd", "dqd", "trapd", "sqc", "dqc", "subc")
+        lib = "".join(f"{n}() {{ :; }}\n" for n in names)
+        callers = ("bash -c '. x && : \"unused; sqd\" && sqc' _\n",
+                   "bash -c \". x && : \\\"unused; dqd\\\" && : '; dqd' && dqc $(subc)\"\n",
+                   "trap 'log \"ended; trapd\"' EXIT\n")
+        self.assertEqual(uncalled(lib, callers), ["dqd", "sqd", "trapd"], f"lib: {lib!r}, callers: {callers!r}")
+
+    def test_proof_quoted_launcher_in_auto_is_no_call(self):
+        # Bug caught (the review's proof input): with launcher in auto.sh's bash -c script replaced by
+        # : "unused; launcher", nothing calls launcher, yet the check counted it. It reads the real files, as the
+        # proof is an edit of auto.sh's own text.
+        auto = read("conveyor/commands/auto.sh")
+        self.assertIn("&& launcher &&", auto, "auto.sh's bash -c script no longer calls launcher: update this proof")
+        callers = [read(p) for p in SOURCERS if p != "conveyor/commands/auto.sh"]
+        callers.append(auto.replace("&& launcher &&", '&& : "unused; launcher" &&'))
+        self.assertIn("launcher", uncalled(read("conveyor/foreman/lib.sh"), callers),
+                      'auto.sh with launcher replaced by : "unused; launcher" in its bash -c script')
 
     def test_sources(self):
         # Bug caught: a file of SOURCERS that no longer sources lib.sh still counted as a bash caller.
