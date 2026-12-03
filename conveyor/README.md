@@ -288,6 +288,11 @@ goes turn after turn. Each turn calls these functions in this order:
   restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
   loop after the turn read its list of issues. With no wake, the turn fills every free slot, however old that list is. The next turn then starts at once
   and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
+  In a `serve`, an idle turn makes no pick. An idle turn is a turn with none of the loop's cards in progress, where
+  the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
+  GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
+  no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
+  300 seconds, and at the first turn after one of the inputs changes.
 
 A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, and it asks
 GitHub what the queue needs. Then it takes the lock and chooses again from the records, the control record and the

@@ -414,6 +414,8 @@ MISSING='def bare: if .agent == "opencode" then .model | ltrimstr("opencode:") e
 SAMPLES=${STATE%/*}/samples.jsonl # the loop's and the host's samples, one a minute (README.md)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/archive.sh
 TURNLOG=${STATE%/*}/turns.jsonl   # the seconds of each part of each loop turn (lib/turns.sh), kept ARCHIVE_DAYS days
+# shellcheck disable=SC2034 # read by lib/turns.sh
+PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
 PUSHED=${STATE%/*}/pushed         # the last push that worked: "<commit> <remote> <branch>"
 # Any push's record (Push now's and Push landed's too), from its start to its end, with its stage and its log too:
 # push() and pushing(), lib/push.sh.

@@ -93,6 +93,78 @@ t_turnstats() {
   out=$(loop history turns 2>&1); [ $? = 1 ] && [[ $out == *"no turn is recorded"* ]] || fail "history turns with an empty turns.jsonl did not say no turn is recorded: $out"
 }
 
+# Idle mode (pickidle(), lib/turns.sh). Bugs: an empty turn of a `serve` whose pick inputs did not change picks again
+# (the idle loop spends a host core on picks that pick nothing); or one skips its pick although the card records, the
+# control record, the record of the cards with no GitHub issue or GitHub's open-issues answer changed since the last
+# pick (a new card, order or issue waits); or the skip goes on for 300 seconds with no full pick, or a full pick comes
+# before that (a limit of another length). run() is called directly as a `serve`, its pick counted, with one open issue
+# whose readAt (CONVEYOR_NOW) is new at each turn, as each read gives it (a fresh readAt alone made every turn pick);
+# each turn's end (runends()) makes the change the next turn must see, and the ninth ends the loop.
+t_pickidle() {
+  setup '[{"number": 8, "title": "held", "labels": [], "body": ""}]'
+  fx_in '
+    turnside() { :; }; turnwait() { :; }; idlemerge() { :; }
+    TURNS=0 NOW0=$((EPOCHSECONDS + 10)); export CONVEYOR_NOW=$NOW0
+    turnpicks() { echo "pick $((TURNS + 1))"; TURNEND=empty; return 1; }
+    runends() {
+      TURNS=$((TURNS + 1)) CONVEYOR_NOW=$((NOW0 + TURNS + 1)); local t h
+      case $TURNS in
+        2) touch -t 200001010000 "$STATE" ;;
+        4) touch "$CONTROL" ;;
+        5) mkdir -p "${TACARDS%/*}" && touch "$TACARDS" ;;
+        6) echo "[{\"number\": 9, \"title\": \"t\", \"labels\": [], \"body\": \"\"}]" > "$STUB/issues.json" ;;
+        7) read -r t h < "$PICKINPUTS" && echo "$((t - 290)) $h" > "$PICKINPUTS" ;;
+        8) read -r t h < "$PICKINPUTS" && echo "$((t - 10)) $h" > "$PICKINPUTS" ;;
+      esac
+      [ "$TURNS" -ge 9 ]
+    }
+    run -1 serve'
+  [ -s "$ST/pickinputs" ] || fail "no pickinputs line was kept in the state folder after an empty turn's pick: $(cat "$T/$CASE/run.out")"
+  local p; p=$(grep '^pick ' "$T/$CASE/run.out" | cut -d' ' -f2 | paste -sd' ' -)
+  case $p in
+    '1 3 5 6 7 9') ;;
+    '1 2'*) fail "the second empty turn, with the same issue read again (a new readAt) and no record changed, picked again (picks in turns: $p): $(cat "$T/$CASE/run.out")" ;;
+    *) fail "picks in turns '$p', not '1 3 5 6 7 9': turn 3 follows a card record change, 5 a control record change, 6 a change to the record of the cards with no GitHub issue, 7 a new GitHub answer, 8 has a kept line 290 s old (no pick) and 9 one 300 s old: $(cat "$T/$CASE/run.out")" ;;
+  esac
+}
+
+# Bugs: the same open issues read twice (each read stamps a new readAt) hash as other inputs, so an idle turn picks;
+# a changed issue hashes as the same; a read in the card records' last write second, or an answer that is no list of
+# issues, gives inputs that can be kept (a split slice upnext.jq holds for that read stays held up to 300 s).
+t_pickinputs() {
+  setup '[]'
+  fx_in '
+    touch -t 200001010000 "$STATE"
+    a=$(pickinputs "[{\"number\": 8, \"title\": \"x\", \"readAt\": \"2026-12-01T00:00:00Z\"}]")
+    b=$(pickinputs "[{\"number\": 8, \"title\": \"x\", \"readAt\": \"2026-12-01T00:05:00Z\"}]")
+    c=$(pickinputs "[{\"number\": 8, \"title\": \"y\", \"readAt\": \"2026-12-01T00:05:00Z\"}]")
+    [ -n "$a" ] && [ "$a" = "$b" ] && echo "readAt left out"; [ -n "$c" ] && [ "$c" != "$b" ] && echo "title counted"
+    touch "$STATE"; pickinputs "[{\"number\": 8, \"readAt\": \"2000-01-01T00:00:00Z\"}]" || echo "old read refused"
+    for x in "{}" "[1]" ""; do pickinputs "$x" || echo "refused $x."; done'
+  local o=$T/$CASE/run.out
+  grep -q '^readAt left out$' "$o" || fail "two reads of the same issue that differ only in readAt gave other pick inputs: $(cat "$o")"
+  grep -q '^title counted$' "$o" || fail "an issue whose title changed gave the same pick inputs: $(cat "$o")"
+  grep -q '^old read refused$' "$o" || fail "a read older than the card records' last write gave pick inputs that can be kept: $(cat "$o")"
+  [ "$(grep -c '^refused ' "$o")" = 3 ] || fail "an answer that is an object, a list of numbers or nothing gave pick inputs: $(cat "$o")"
+}
+
+# Bugs: the kept pickinputs line is trusted in a shape the reader does not know (empty, two lines, no time, a short
+# hash) or from a time ahead of the clock, and the turn skips its pick; or an odd file is refused with no error that
+# names its line.
+t_pickfresh() {
+  setup '[]'
+  local h; h=$(printf '%064d' 7)
+  fx_in "h=$h"'
+    for l in "" "$EPOCHSECONDS $h\n$EPOCHSECONDS $h" "$h" "$EPOCHSECONDS abc" "$((EPOCHSECONDS + 60)) $h" "$EPOCHSECONDS $h"; do
+      printf "$l\n" > "$PICKINPUTS"; pickfresh "$h" 2>&1; echo "rc $?"
+    done
+    rm -f "$PICKINPUTS"; pickfresh "$h"; echo "rc $?"'
+  [ "$(grep -c '^rc 1$' "$T/$CASE/run.out")" = 6 ] && [ "$(grep '^rc ' "$T/$CASE/run.out" | sed -n 6p)" = 'rc 0' ] \
+    || fail "pickfresh did not refuse each odd kept line and a missing file, and take only the one fresh line of these inputs: $(cat "$T/$CASE/run.out")"
+  [ "$(grep -c 'pickinputs is not one line .*line 1: ' "$T/$CASE/run.out")" = 4 ] \
+    || fail "the four odd kept lines (empty, two lines, no time, a short hash) were not each refused with an error that names line 1: $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: the archive run leaves a turn line over ARCHIVE_DAYS days old live, or moves a newer one or a line with no time;
 # writes the moved lines to no month's file, or out of order; or rewrites turns.jsonl when it has nothing to move.
 t_turnarchive() {
