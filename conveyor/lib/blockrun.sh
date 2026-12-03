@@ -30,17 +30,19 @@ blockledger() {
 # starts again from this line. A count that cannot be written returns 1, its temp file removed, and append() says it;
 # the line stays written. Each write first removes the temp files (blockrun.json.<pid>) left over 1 hour old, never
 # the lock, in the state folder whether or not it is a symbolic link. Only a blocked line reads YES and LINTYES (names(),
-# lib/prompts.sh): a landed or closed line is written in shells that never set them. Bug (#2567): `shut` of an open card
-# set them only in its shutopen() subshell, and its own closed line then failed here, as YES was not set. A blocked line
-# in a shell where they are not set fails, saying so: an empty form would let no blocked line count.
+# lib/prompts.sh) and OWNSHUT (lib/issues.sh): a landed or closed line is written in shells that never set them, set -u
+# or not. Bug (#2567): `shut` of an open card set them only in its shutopen() subshell, and its own closed line then
+# failed here, as YES was not set; bug (#2730): OWNSHUT was read bare, so under set -u with no lib/issues.sh a landed
+# line failed too. A blocked line in a shell where they are not set fails, saying so: an empty form would let no
+# blocked line count.
 blockstep() { # <card> <issue> <step> <the line>
-  local sh='' tmp="$BLOCKRUNF.$BASHPID" yes=${YES-} lintyes=${LINTYES-}
-  [ "$3" != blocked ] || { [ -n "$yes" ] && [ -n "$lintyes" ]; } || { echo "conveyor: card $1: its blocked line has no YES or LINTYES to read (names() did not run)" >&2; return 1; }
+  local sh='' tmp="$BLOCKRUNF.$BASHPID" yes=${YES-} lintyes=${LINTYES-} own=${OWNSHUT-}
+  [ "$3" != blocked ] || { [ -n "$yes" ] && [ -n "$lintyes" ] && [ -n "$own" ]; } || { echo "conveyor: card $1: its blocked line has no YES, LINTYES or OWNSHUT to read (names() did not run, or lib/issues.sh was not sourced)" >&2; return 1; }
   [ ! -e "$CARDS/$1.shut" ] || sh=1
   ( flock 7 || exit 1
     find -H "${BLOCKRUNF%/*}" -maxdepth 1 -type f -name "${BLOCKRUNF##*/}.*" ! -name "${BLOCKRUNF##*/}.lock" -mmin +60 -exec rm -f {} + 2>/dev/null
     b=$(blockledger) || b='[]'
-    jq -c --argjson b "$b" --arg c "$1" --argjson n "$2" --arg s "$3" --arg sh "$sh" --arg yes "$yes" --arg lintyes "$lintyes" --arg shut "$OWNSHUT" \
+    jq -c --argjson b "$b" --arg c "$1" --argjson n "$2" --arg s "$3" --arg sh "$sh" --arg yes "$yes" --arg lintyes "$lintyes" --arg shut "$own" \
       '((.reason | strings) // "") as $r | ((.waitsOn | type) == "string") as $w
        | if $s == "landed" then [] else $b | map(select(.card != $c))
          + (if $s == "blocked" and $sh == "" and ($w | not) and ($r | startswith($yes) or startswith($lintyes) or startswith($shut) | not)
