@@ -78,7 +78,7 @@ EOF
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   c=$(st 'select(.step == "picked") | .card'); wt=$T/$CASE/cards/$c
   # Bug guarded: --mode auto, which fails on a host with no sandbox, in place of agy's prompts off and settings that ask nothing.
-  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 900s --model gem-1 --effort high --dangerously-skip-permissions" ] \
+  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p  --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 900s --model gem-1 --effort high --dangerously-skip-permissions" ] \
     && [ "$(cat "$STUB/agy-dir")" = "$wt" ] || fail "agy was not run headless, with slash commands and permission prompts off, on the model and effort in the worktree with the step's time limit: $(cat "$STUB/agy-args" "$STUB/agy-dir")"
   p=$(jq -sr 'select(length == 1 and .[0].event == "user") | .[0].message.content' "$STUB/agy-in")
   head -n 1 <<<"$p" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' <<<"$p" || fail "agy was not given the card's prompt as one stream-JSON message on stdin: $(head -c 300 "$STUB/agy-in")"
@@ -149,7 +149,7 @@ t_agysignin() {
   fx_in 'agysignin; echo "rc=$?"'
   grep -qF 'missing: a sign-in for antigravity (agy): it has no cached credentials and no Gemini API key; fix: run agy in a terminal and sign in' "$T/$CASE/run.out" \
     && grep -qx 'rc=1' "$T/$CASE/run.out" || fail "agysignin with agy signed out is not missing with the command that signs in: $(cat "$T/$CASE/run.out")"
-  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 60s --sandbox" ] \
+  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p  --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 60s --sandbox" ] \
     && jq -e '.message.content == "Reply with the one word OK."' "$STUB/agy-in" >/dev/null || fail "agysignin did not ask agy headless and read-only (agyro()): $(cat "$STUB/agy-args" "$STUB/agy-in")"
   [[ $(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' "$STUB/agy-hooks") == *' --readonly '* ]] \
     || fail "agysignin's agy call ran without the read-only guard hook (agyready readonly): $(cat "$STUB/agy-hooks" 2>&1)"
@@ -195,7 +195,7 @@ t_agydoctor() {
 t_agystartcheck() {
   agysetup '[]'; printf '%s\n' 'cp .agents/hooks.json "$STUB/agy-hooks"' 'echo OK' > "$STUB/agy-cmd"
   fx_in 'startcheck "{\"seat\": \"builder\", \"cli\": \"antigravity\", \"model\": \"gem-2\", \"account\": \"\"}"; echo "rc=$?"'
-  grep -qx 'rc=0' "$T/$CASE/run.out" && [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 120s --model gem-2 --sandbox" ] \
+  grep -qx 'rc=0' "$T/$CASE/run.out" && [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p  --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 120s --model gem-2 --sandbox" ] \
     || fail "startcheck {cli: antigravity, model: gem-2} did not ask agy read-only (agyro()) on that model: $(cat "$T/$CASE/run.out" "$STUB/agy-args" 2>&1)"
   # Bug: startcheck() sends agy an empty message; the stub still says OK, so only the one user message on stdin shows it.
   jq -se 'length == 1 and .[0].event == "user" and .[0].message.content == "Reply with the one word OK."' "$STUB/agy-in" >/dev/null \
@@ -259,7 +259,7 @@ EOF
   # Bug guarded: --mode auto in place of agy's slash commands off and settings that ask nothing, and a review or judge
   # whose staged change in <worktree>.rv was not among agy's folders (no --add-dir). Each line its time limit cut out;
   # the judge's answer form (--json-schema) is t_agyjudgeschema's (antigravity-opt.test.sh).
-  a="-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout Ns --model"
+  a="-p  --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout Ns --model"
   [ "$(sed 's/--print-timeout [0-9]*s/--print-timeout Ns/; 2s/ --json-schema {.*}$//' "$STUB/agy-calls")" = "$a gem-1 --effort high --sandbox --add-dir $wt.rv"$'\n'"$a gem-2 --sandbox --add-dir $wt.rv" ] \
     || fail "the review (gem-1 high) and the judge (gem-2, no effort) did not run agy headless with slash commands off, its settings, --sandbox and --add-dir $wt.rv: $(cat "$STUB/agy-calls")"
   # Bug guarded: the agy review was given AGENTS.md in its prompt too, though agy reads the worktree's by itself.

@@ -32,10 +32,9 @@ agystopped() { # <worktree> <build|fix|rebase|review> <model> <effort> <seconds>
 # The answer of an agy run: the response of its last result, its white space at the end cut (verdict() reads the last
 # line); nothing when it has none.
 AGYANSWER='[inputs | fromjson? // empty | objects | select(.event == "result") | .result.response? | strings] | last // "" | sub("\\s+$"; "") | select(. != "")'
-# The word -p is given: in stream-JSON input agy takes the prompt from stdin and drops the one a flag gives.
-AGYP='The task is in the message on stdin.'
 # One agy run, headless (agy -p), in the folder it is called in: the prompt on stdin, given to agy as one user message
-# of stream-JSON input (stdin then ends, so agy ends after that turn), its events as stream-JSON lines on stdout, on
+# of stream-JSON input (stdin then ends, so agy ends after that turn), with an empty -p prompt, as agy refuses a prompt
+# of words with stream-JSON input and takes the next flag for the prompt when -p has no value, its events as stream-JSON lines on stdout, on
 # the model, at the effort when one is given (else agy's default for the model), then the flags given after it. Slash
 # commands are off, and its settings (AGYSETTINGS) ask nothing of a user: in print mode nobody answers. Its time limit
 # (--print-timeout) is the one given, under which timeout also ends it, as it ends the other CLIs: a tool call that
@@ -46,7 +45,7 @@ agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin
   local m e=() mo=() t=$1; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
   [ -z "$2" ] || mo=(--model "$2"); [ -z "${3:-}" ] || e=(--effort "$3")
   shift $(($# < 3 ? $# : 3))
-  exec "${KEEP[@]}" timeout --kill-after=30 "$t" agy -p "$AGYP" --input-format stream-json --output-format stream-json \
+  exec "${KEEP[@]}" timeout --kill-after=30 "$t" agy -p '' --input-format stream-json --output-format stream-json \
     --disable-slash-commands --settings "$AGYSETTINGS" --print-timeout "${t}s" "${mo[@]}" "${e[@]}" "$@" <<<"$m"
 }
 # One agy build, fix or rebase session (builder(), lib/session.sh), run as a Claude one is: in the worktree, its
