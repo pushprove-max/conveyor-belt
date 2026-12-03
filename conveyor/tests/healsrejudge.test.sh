@@ -356,6 +356,20 @@ t_healsfixedoldmark() {
     || fail "a mark of the time 2026-12-02T10:00:00Z alone did not let the pass ask h-a of c9-9, landed at that time (rc $RC, calls $(rjcalls)): mark $(paste -sd' ' "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
 }
 
+# A partial mark as older code wrote it: the time, then a line of an id alone for each entry it asked (`h-a`, `h-n`).
+# The upgraded pass drops those lines, asks the landing's entries again (limit 1: h-a) and writes the new shape
+# `c9-9 h-a`. Bug: without the bare-id branch at healsrejudge.sh's mark reader, the first pass after the upgrade failed
+# on line 2 with no call and touched selfheals.fixedtry, so the pass stalled at every hour with no one told.
+t_healsfixedoldpart() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-n|a.sh:1 the count is off, with no quote'
+  printf '%s\n' '2026-12-01T00:00:00Z' 'h-a' 'h-n' > "$ST/selfheals.fixedmark"
+  echo 'h-a OPEN' > "$STUB/judge.1"
+  fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && grep -q '^h-a: ' "$STUB/judge-asked" && [ ! -e "$ST/selfheals.fixedtry" ] \
+    && [ "$(paste -sd' ' "$ST/selfheals.fixedmark")" = '2026-12-01T00:00:00Z c9-9 h-a' ] \
+    || fail "a pass of limit 1 on the old partial mark '2026-12-01T00:00:00Z|h-a|h-n' did not ask h-a again and write the line 'c9-9 h-a' (rc $RC, calls $(rjcalls)): mark $(paste -sd' ' "$ST/selfheals.fixedmark"); try $([ -e "$ST/selfheals.fixedtry" ] && echo written) $(cat "$T/$CASE/run.out")"
+}
+
 fxfixed() { jq -r 'select(.dropped.why == "fixed") | "\(.id):\(.dropped.filed)"' "$ST/healsdropped.jsonl" 2>/dev/null | sort | paste -sd' ' -; } # each closed entry and the card it names, by id
 fxland() { # <card> <time> <sha>: a landed line of the card log
   jq -cn --arg c "$1" --arg t "$2" --arg s "$3" '{card: $c, issue: 8, step: "landed", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: ""}' >> "$ST/cards.jsonl"
