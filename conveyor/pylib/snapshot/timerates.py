@@ -14,6 +14,7 @@ from .jqv import (
     group_by,
     isnum,
     jcmp,
+    jround,
     todate,
     tostring,
     truth,
@@ -38,17 +39,37 @@ def lday(t):
     return time.strftime("%Y-%m-%d", time.localtime(t))
 
 
-def spans(b, e, hp):
-    """Each hour a step from b to e ran in, with the share of its seconds in it."""
-    if e <= b:
-        return [{"h": hstart(e), "f": 1}]
-    out, h = [], max(hstart(b), hp)
-    while h < e:
-        o = min(h + 3600, e) - max(h, b)
-        if o > 0:
-            out.append({"h": h, "f": o / (e - b)})
-        h += 3600
-    return out
+def spans(iv, hp):
+    """Each hour a step that ran in the stretches iv ([[from, to], ...]) ran in, with the share of its seconds in it."""
+    t = add([e - b for b, e in iv])
+    if t <= 0:
+        return [{"h": hstart(iv[-1][1]), "f": 1}]
+    os = {}
+    for b, e in iv:
+        h = max(hstart(b), hp)
+        while h < e:
+            o = min(h + 3600, e) - max(h, b)
+            if o > 0:
+                os.setdefault(h, []).append(o)
+            h += 3600
+    return [{"h": h, "f": add(os[h]) / t} for h in sorted(os)]
+
+
+def runs(b, e, w):
+    """The stretches a step from b to e ran in: the time between its waits for a test slot w (its waitAt), None when it
+    has none or they leave none."""
+    if not isinstance(w, list):
+        return None
+    at, iv = b, []
+    for f, t in sorted(w, key=lambda x: x[0]):
+        if t <= at or f >= e:
+            continue
+        if f > at:
+            iv.append([at, f])
+        at = t
+    if at < e:
+        iv.append([at, e])
+    return iv or None
 
 
 def ran(s):
@@ -68,7 +89,7 @@ def livestep(c, now):
     except ValueError:
         return None
     u = None if lv.get("usd") is None and lv.get("usage") is not None else alt(lv.get("usd"), 0)
-    return {"e": now, "b": b, "usd": u, "est": False, "k": lv.get("step")}
+    return {"e": now, "iv": [[b, now]], "usd": u, "est": False, "k": lv.get("step")}
 
 
 def steps(cs, now, t0p):
@@ -78,13 +99,15 @@ def steps(cs, now, t0p):
             if not ran(s):
                 continue
             r = alt(s.get("ran"), s.get("sec"))
-            sec = (r if isnum(r) else 0) - (s["wait"] if isnum(s.get("wait")) else 0)
-            sec = max(0, sec)
+            al = r if isnum(r) else 0
+            sec = max(0, al - (s["wait"] if isnum(s.get("wait")) else 0))
             if s.get("step") == "test" and not (sec > 0 and s.get("result") != "skipped"):
                 continue
             e = fromdate(s.get("time"))
-            out.append({"e": e, "b": e - sec, "usd": s.get("usd"), "est": s.get("usd") is not None and s.get("estimate") is not None, "k": s.get("step"),
-                        "o": origin(c), "c": c.get("card")})
+            # A test's seconds end at its runEnd, no later than its line's time (metrics.jq's $re).
+            re = min(s["runEnd"], e) if isnum(s.get("runEnd")) else e
+            out.append({"e": e, "iv": runs(re - al, re, s.get("waitAt")) or [[re - sec, re]], "usd": s.get("usd"),
+                        "est": s.get("usd") is not None and s.get("estimate") is not None, "k": s.get("step"), "o": origin(c), "c": c.get("card")})
         lv = livestep(c, now)
         if lv is not None:
             out.append({**lv, "o": origin(c), "c": c.get("card")})
@@ -101,9 +124,9 @@ def table(st, ended, hp):
     """$tab: by hour, the dollars, running steps, landed cards, unpriced and estimated steps and the dollars by kind."""
     tab = {}
     for s in st:
-        sp = spans(s["b"], s["e"], hp)
-        for i, x in enumerate(sp):
-            u = 0 if s["usd"] is None else r4(r4(add([y["f"] for y in sp[:i + 1]]) * s["usd"]) - r4(alt(add([y["f"] for y in sp[:i]]), 0) * s["usd"]))
+        sp = spans(s["iv"], hp)
+        for x in sp:
+            u = 0 if s["usd"] is None else x["f"] * s["usd"]
             t = bump(tab, x["h"], "usd", u)
             t["run"] += 1
             k = KIND.get(s["k"])
@@ -119,6 +142,15 @@ def table(st, ended, hp):
         if landed(c):
             bump(tab, c["_h"], "landed", 1)
     return tab
+
+
+def r4parts(xs):
+    """r4parts: each of xs cut to 4 places so that they add up to their sum cut to 4 places (largest remainder)."""
+    u = [jround(x * 10000 * 1000000) / 1000000 for x in xs]
+    f = [math.floor(v) for v in u]
+    k = int(max(jround(alt(add(xs), 0) * 10000) - sum(f), 0))
+    up = set(sorted(range(len(u)), key=lambda i: f[i] - u[i])[:k])
+    return [(f[i] + (1 if i in up else 0)) / 10000 for i in range(len(u))]
 
 
 def fig(hs):
@@ -152,21 +184,27 @@ def byorigin(hs, ld, cards, src):
     spent = {tostring(x["c"]) for x in st if x["e"] >= ws and x["usd"] != 0}
     into = [origin(c) for c in cs if tostring(c.get("card")) in spent
             or any(alt(fromdate_or(y.get("time")), 0) >= ws for y in each(g(c, "x", "log"), True))]
+    op = r4parts([alt(add([alt(h["org"].get(o), 0) for h in hs]), 0) for o in ORIGINS])
     return {o: {"cards": into.count(o), "landed": sum(origin(c) == o for c in ld),
                 "blocked": sum(c.get("step") == "blocked" and origin(c) == o for c in cards),
-                "usd": r4(alt(add([alt(h["org"].get(o), 0) for h in hs]), 0))} for o in ORIGINS}
+                "usd": op[i]} for i, o in enumerate(ORIGINS)}
 
 
 def window(n, hs, bk, cards, tot, full, src=None):
     ld, f = [c for c in cards if landed(c)], fig(hs)
-    by = {}
-    for k in ("build", "review", "judge", "fix"):
-        u = alt(add([alt(h["by"].get(k), 0) for h in hs]), 0)
-        by[k] = {"usd": r4(u), "perLandedUsd": None if f["landed"] == 0 else r4(u / f["landed"])}
+    ks = ("build", "review", "judge", "fix")
+    bu = [alt(add([alt(h["by"].get(k), 0) for h in hs]), 0) for k in ks]
+    bp = r4parts(bu)
+    by = {k: {"usd": bp[i], "perLandedUsd": None if f["landed"] == 0 else r4(bu[i] / f["landed"])} for i, k in enumerate(ks)}
+    kp = r4parts([alt(add([h["usd"] for h in b["hs"]]), 0) for b in bk])
+    bks = [bucket(b, full) for b in bk]
+    for i, x in enumerate(bks):
+        if "usd" in x:
+            x["usd"] = kp[i]
     out = {"hours": n, **f, "totals": tot, "byStep": by,
            "landedAfter": {"1": sum(c.get("reviews") == 1 for c in ld), "2": sum(c.get("reviews") == 2 for c in ld),
                            "3": sum(c.get("reviews") == 3 for c in ld), "more": sum(jcmp(c.get("reviews"), 3) > 0 for c in ld)},
-           "buckets": [bucket(b, full) for b in bk]}
+           "buckets": bks}
     if full:
         out["stepSec"] = {k: spread([g(c, "metrics", v) for c in ld if isnum(g(c, "metrics", v))]) for k, v in STEPSEC.items()}
         out["byOrigin"] = byorigin(hs, ld, cards, src)

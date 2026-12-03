@@ -368,7 +368,7 @@ waitlap() { # <card> <worktree> [name] [new]
 # and sec say how), else 0. Each merge here (a clean three-way one, a union one, or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, trc, sec, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp out mt cf tf docs dp onto stk rd rt
+  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp bw bwa be out mt cf tf docs dp onto stk rd rt
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
@@ -394,13 +394,20 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # Taken into a batch (gather()): it waits for the card that took it, which lands it (3) or finds it breaks the
     # batch's tests (4). A batch whose card is gone takes it no more.
     if [ -e "$3.batch" ]; then
-      # Its fields from one read (#595): whether landed and fail are set, fail's value, sec and pid; none set and pid 0
-      # when it is not one JSON object.
-      IFS=$'\x1f' read -r bl bf bt bs bp < <(jq -r 'objects | [(.landed | . != null and . != false), (.fail | . != null and . != false), (.fail | tostring), (.sec // 0 | tostring), (.pid // 0 | tostring)] | join("\u001f")' "$3.batch" 2>/dev/null) \
+      # Its fields from one read (#595): whether landed and fail are set, fail's value, sec, pid, and the run's wait for
+      # a slot, when it was and when the run ended (wait, waitAt, end: batch()); none set and pid 0 when it is not one
+      # JSON object.
+      IFS=$'\x1f' read -r bl bf bt bs bp bw bwa be < <(jq -r 'objects | [(.landed | . != null and . != false), (.fail | . != null and . != false), (.fail | tostring), (.sec // 0 | tostring), (.pid // 0 | tostring), (.wait // "" | tostring), (.waitAt // "" | tostring), (.end // "" | tostring)] | join("\u001f")' "$3.batch" 2>/dev/null) \
         || { bl=false bf=false bp=0; }
       [ "$bl" != true ] || { rm -f "$3.idle"; return 3; }
-      # That run was the batch card's: its wait and run are not known here (testrec()).
-      [ "$bf" != true ] || { trc=$bt; sec=$bs; TEST_OWNSKIP=''; TEST_WAIT=''; stepwait none; TEST_RUN=''; TEST_FREE=''; rm -f "$3.batch" "$3.idle"; locked waitlap "$1" "$3" || :; capowed "$1" "$2" "$3" "$5"; return 4; }
+      # That run was the batch card's: its command's wait and run are not known here (testrec()); its seconds hold its
+      # wait for a slot, which is the step's slot wait (slotWait, slotWaitAt), and end when it ended (runEnd). Bug: the
+      # run's seconds came with no wait, so the running hours (rates(), jq/metrics.jq) counted an hour it only waited
+      # for a slot. Bug: they were placed back from the test line's time, which cardfailed() writes after its check on
+      # main, so a run that ended at 09:02 and was written at 10:00 read as 09:03 to 10:00.
+      [[ $bw =~ ^[0-9]+$ ]] || bw=''; [[ $bwa =~ ^([0-9]+:[0-9]+\ )*$ ]] || bwa=''; [[ $be =~ ^[0-9]+$ ]] || be=''
+      # shellcheck disable=SC2034 # TEST_STEPWAIT, TEST_STEPWAITAT and TEST_STEPEND are read by testrec() (lib/testrun.sh) for card()'s test line
+      [ "$bf" != true ] || { trc=$bt; sec=$bs; TEST_OWNSKIP=''; TEST_WAIT=''; stepwait none; TEST_STEPWAIT=$bw TEST_STEPWAITAT=$bwa TEST_STEPEND=$be; TEST_RUN=''; TEST_FREE=''; rm -f "$3.batch" "$3.idle"; locked waitlap "$1" "$3" || :; capowed "$1" "$2" "$3" "$5"; return 4; }
       if kill -0 "$bp" 2>/dev/null; then [ -n "$w" ] || { : > "$3.idle"; sleep "$LIVE"; continue; }; else rm -f "$3.batch"; fi
     fi
     # Told to wait, it is stacked on that card instead when it can be (stackto()): fitted below onto the stack's base
@@ -886,7 +893,8 @@ batchpass() { # <card> <worktree> <units json> <cases> <the run's cards>
 # check that fails are red runs. A card red alone on top of what passed for its lint leaves the batch with no test
 # failure (lintleave(): by apart when it is the card, else unbatched), its landing gate dealing with it on main. A second half whose first half passed whole
 # is what just failed, so it is split with no run of its own (a single card is still run, for its output). A card red
-# alone on top of what passed is the one that breaks it: a card it took is told its exit, given that run's output
+# alone on top of what passed is the one that breaks it: a card it took is told its exit, its seconds, its wait for a
+# slot, when it was and when the run ended (<worktree>.batch: fail, sec, wait, waitAt, end), given that run's output
 # and coverage (<worktree>.test, .uncovered), and goes to its fix as if its own tests failed. Sets mates (the cards that passed, the card among
 # them, in order; none when no other card passed); the card's worktree is left as it was, the output of the run that
 # judged the card in <worktree>.test (its coverage in .uncovered), and TEST_BATCH (for the selected of its test line: {cases: 0, kept} when what
@@ -899,7 +907,7 @@ batchpass() { # <card> <worktree> <units json> <cases> <the run's cards>
 # longer holds. A run with none of those left runs nothing, and passes. Given up for it: two changes that each passed
 # alone can fail together in a case only one of them selects; the whole test on main is the net.
 batch() { # <card> <worktree> <the batch's cards, in order, the card among them>; returns the exit of the run that judged the card
-  local c=$1 wt=$2 m s t out rc lrc=1 id half split=0 whole='' todo=() in=() good=() k=() lost='' bw='' br='' bf='' bz='' keep bt bb='' lr
+  local c=$1 wt=$2 m s t tw ta te out rc lrc=1 id half split=0 whole='' todo=() in=() good=() k=() lost='' bw='' br='' bf='' bz='' keep bt bb='' lr
   shift 2; mates=(); apart=''; TEST_BATCH=''
   # From here the worktree may hold the batch's changes, not the card's own: <worktree>.lent names the commit the
   # card's change (<worktree>.bpatch) goes on, for a card whose process is gone meanwhile (revive()); card() removes it.
@@ -937,7 +945,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
     if [ "$half" = 1 ] && [ "$whole" = "$id" ] && [ ${#in[@]} = ${#s[@]} ] && [ ${#in[@]} -gt 1 ]; then rc=1
     else
       k=("${good[@]}" "${in[@]}"); echo "conveyor: card $c tests a batch of ${#k[@]}: ${k[*]}"
-      t=$SECONDS
+      t=$SECONDS tw=${TEST_SLOTS:-0} ta=${#TEST_SLOTSAT}
       # The lint gate for a batch first (lintbatch(), lib/lint.sh): a finding or an execution error is a red run (lr)
       # for the split only; the card it finds leaves the batch (lintleave(), below).
       if ! lintbatch "$c" "$wt" "${k[@]}"; then rc=1; lr=1; norun "$wt" "the lint check failed on the change of ${k[*]}"
@@ -963,7 +971,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
         fi
         [ $rc != 0 ] || [ ! -s "$wt.passed" ] || batchpass "$c" "$wt" "$(jq -c .units "$wt.passed")" "$(jq .cases "$wt.passed")" "${k[@]}"
       fi
-      rm -f "$wt.passed"; t=$((SECONDS - t))
+      rm -f "$wt.passed"; t=$((SECONDS - t)) tw=$((${TEST_SLOTS:-0} - tw)) ta=${TEST_SLOTSAT:ta} te=$EPOCHSECONDS
     fi
     whole=''; [ $rc != 0 ] || [ ${#in[@]} != ${#s[@]} ] || whole=$id
     if [ $rc != 0 ] && [ ${#in[@]} -gt 1 ]; then split=$((split + 1)); m=$((${#in[@]} / 2)); todo=("$split 0 ${in[*]:0:m}" "$split 1 ${in[*]:m}" "${todo[@]}"); continue; fi
@@ -973,7 +981,7 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
       if [ -n "$lr" ]; then lintleave "$c" "$wt" "$m"
       elif [ "$m" = "$c" ]; then lrc=$rc; keeprun "$wt" "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult"; bw=$TEST_WAIT br=$TEST_RUN bf=$TEST_FREE bz=$TEST_REFUSED bb=$bt
       elif [ $rc != 0 ]; then
-        keeprun "$wt" "$CARDS/$m.test" "$CARDS/$m.testlog" "$CARDS/$m.first" "$CARDS/$m.uncovered" "$CARDS/$m.noresult" && jq -c --argjson r "$rc" --argjson s "$t" '. + {fail: $r, sec: $s}' "$CARDS/$m.batch" > "$CARDS/$m.batch.new" && mv -f "$CARDS/$m.batch.new" "$CARDS/$m.batch"
+        keeprun "$wt" "$CARDS/$m.test" "$CARDS/$m.testlog" "$CARDS/$m.first" "$CARDS/$m.uncovered" "$CARDS/$m.noresult" && jq -c --argjson r "$rc" --argjson s "$t" --argjson w "${tw:-0}" --arg a "${ta:-}" --argjson e "${te:-null}" '. + {fail: $r, sec: $s, wait: $w, waitAt: $a, end: $e}' "$CARDS/$m.batch" > "$CARDS/$m.batch.new" && mv -f "$CARDS/$m.batch.new" "$CARDS/$m.batch"
       fi
     done
   done

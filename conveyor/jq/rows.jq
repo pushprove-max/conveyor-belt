@@ -185,8 +185,11 @@ def stepline($pt): firstused | {step, time, sec: (if .step | IN("judge", "warm")
       # alsoUsed: the usage an earlier try on another model counted (BOTHTRIES, APIFOLD), priced at its own model.
       # wait: a test line's seconds of waiting for test slots (testrec(), lib/testrun.sh), part of its sec but no
       # running time (rates(), jq/metrics.jq): its slotWait, the step's over all its runs, else (a line from before
-      # slotWait) its last run's wait.
+      # slotWait) its last run's wait; waitAt: when that wait was, its slotWaitAt ([[<from>, <to>], ...]), none on a line
+      # from before it, whose wait rates() takes as the step's first seconds; runEnd: when its runs ended, its runEnd,
+      # none on a line from before it, whose seconds rates() places back from its time.
       + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route, wait: (if .step == "test" then .slotWait // .wait else null end),
+          waitAt: (if .step == "test" then .slotWaitAt else null end), runEnd: (if .step == "test" then .runEnd else null end),
           judgeWrites: (.judge | if type == "object" and (.usage | type) == "object" and ((.usage.write | numbers // 0) + (.usage.write1h | numbers // 0)) > 0
             then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end)} | with_entries(select(.value != null)));
 # The session or review a blocked line says failed (spent): a step like the others, result fail.

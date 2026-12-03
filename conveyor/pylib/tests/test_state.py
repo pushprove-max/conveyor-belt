@@ -243,14 +243,15 @@ class Check(Folder):
 
     def test_refuses_a_newer_engines_line_with_a_known_field_of_the_wrong_type(self):
         """Bug: a line of a step only a newer engine knows was unknown whatever its known fields held, so sec "9" was
-        kept unread and state.py check exited 0. Such a line is bad (the quarantine sets it aside) in check.jq too."""
+        kept unread and state.py check exited 0. Such a line is bad (the quarantine sets it aside) in check.jq too.
+        Bug: both named the step as the field that broke it, which the Board shows, and not sec."""
         texts = [json.dumps(line("future", sec="9")), json.dumps(line("future", sec=9))]
         with open(os.path.join(self.folder, "cards.jsonl"), "w", encoding="utf-8") as f:
             f.write("".join(t + "\n" for t in texts))
-        self.assertEqual(self.call("check", "cards"), (1, "1\tstep\tbad\n2\tstep\tunknown\n", ""), f"state.py check of {texts}")
+        self.assertEqual(self.call("check", "cards"), (1, "1\tsec\tbad\n2\tstep\tunknown\n", ""), f"state.py check of {texts}")
         jq = subprocess.run(["jq", "-Rrn", "-f", os.path.join(CONVEYOR, "jq", "check.jq")], input="".join(t + "\n" for t in texts),
                             capture_output=True, text=True, check=True).stdout
-        self.assertEqual(jq, "1\tstep\tbad\n2\tstep\tunknown\n", f"check.jq of {texts}")
+        self.assertEqual(jq, "1\tsec\tbad\n2\tstep\tunknown\n", f"check.jq of {texts}")
 
 
 class Declined(Folder):

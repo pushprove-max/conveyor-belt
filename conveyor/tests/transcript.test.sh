@@ -251,20 +251,25 @@ false" ] || fail "BOTHTRIES of a first try with a tool miss into a try with a to
 # APIFOLD) added the earlier try's sec but kept the last try's stats.apiSec alone, so perf_pipe() counted the earlier
 # try's model time as Hooks & tools: a 60 s try with 50 s of API time and a 10 s one with 8 s read 8 s and 62 s, not 58
 # and 12. And: a 60 s try that stalled with no apiSec, folded into one with 8 s, recorded 68 s of API time, its wall time
-# taken as measured model time (perf_ai() model speed, perf_pipe() AI wait): a try with seconds and no apiSec makes the
-# line's apiSec unknown (none), whichever try it is; two with none give none; a try with no seconds adds 0.
+# taken as measured model time (perf_ai() model speed, perf_pipe() AI wait). And then (bug): such a fold dropped the
+# measured 8 s, so perf_pipe() read 70 s of AI wait and no Hooks & tools, though the 10 s try spent 2 s on them. The
+# seconds of a try with no apiSec are the line's apiLessSec, whichever try it is, in neither reading; two with none give
+# none; a try with no seconds adds 0. perf_ai() reads no model speed from a line with apiLessSec.
 t_apisecfold() {
   setup '[]'; local e='{"sec":60,"stats":{"apiSec":50}}' l='{"step":"build","sec":10,"tokens":{"claude":5,"codex":0},"usage":{"output":1},"stats":{"apiSec":8}}' line out
   fx_in "jq -c --argjson f '{\"reason\":\"r\",\"spent\":$e}' \"\$BOTHTRIES\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD\" <<<'$l'
-    jq -c --argjson f '{\"reason\":\"stalled\",\"spent\":{\"sec\":60}}' \"\$BOTHTRIES | .stats.apiSec\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD | .stats.apiSec\" <<<'{\"sec\":10}'
-    jq -c --argjson p '{\"sec\":60}' \"\$APIFOLD | .stats.apiSec\" <<<'{\"sec\":10}'; jq -c --argjson p '{\"sec\":0}' \"\$APIFOLD | .stats.apiSec\" <<<'$l'"
-  [ "$(sed -n '3,$p' "$T/$CASE/run.out" | tr '\n' ' ')" = 'null null null 8 ' ] \
-    || fail "BOTHTRIES of a stalled 60 s try with no apiSec into one with 8 s, APIFOLD of a try with 50 s into a 10 s one with none, of two with none, and of a 0 s try with none into one with 8 s, gave (want null null null 8): $(cat "$T/$CASE/run.out")"
-  for line in 1 2; do
-    out=$(sed -n "${line}p" "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' \
+    jq -c --argjson f '{\"reason\":\"stalled\",\"spent\":{\"sec\":60}}' \"\$BOTHTRIES\" <<<'$l'; jq -c --argjson p '$e' \"\$APIFOLD\" <<<'{\"sec\":10}'
+    jq -c --argjson p '{\"sec\":60}' \"\$APIFOLD\" <<<'{\"sec\":10}'; jq -c --argjson p '{\"sec\":0}' \"\$APIFOLD\" <<<'$l'"
+  [ "$(sed -n '3,$p' "$T/$CASE/run.out" | jq -c '[.stats.apiSec, .stats.apiLessSec]' | tr '\n' ' ')" = '[8,60] [50,10] [null,null] [8,null] ' ] \
+    || fail "BOTHTRIES of a stalled 60 s try with no apiSec into one with 8 s, APIFOLD of a try with 50 s into a 10 s one with none, of two with none, and of a 0 s try with none into one with 8 s, gave [apiSec, apiLessSec] (want [8,60] [50,10] [null,null] [8,null]): $(cat "$T/$CASE/run.out")"
+  for line in 1:58,12 2:58,12 3:8,2; do
+    out=$(sed -n "${line%:*}p" "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' \
       | perffn Linux "$T/$CASE" perf_pipe 2026-12-01T00:00:00Z null null null | jq -c '[.wallSec.aiWait, .wallSec.hooksTools]')
-    [ "$out" = '[58,12]' ] || fail "perf_pipe() of the folded line $line ($(sed -n "${line}p" "$T/$CASE/run.out")) gave [AI wait, Hooks & tools] $out, want [58,12]"
+    [ "$out" = "[${line#*:}]" ] || fail "perf_pipe() of the folded line ${line%:*} ($(sed -n "${line%:*}p" "$T/$CASE/run.out")) gave [AI wait, Hooks & tools] $out, want [${line#*:}]"
   done
+  echo '[]' > "$T/$CASE/streams"
+  out=$(sed -n 3p "$T/$CASE/run.out" | jq -c '{card: "c1", time: "2026-12-01T00:10:00Z"} + .' | perffn Linux "$T/$CASE" perf_ai 2026-12-01T00:00:00Z "$T/$CASE/streams" | jq -c '.claude.outputTokPerSec')
+  [ "$out" = null ] || fail "perf_ai() read a model speed $out from a line with apiLessSec (a stalled try's tokens over the other's API time): $(sed -n 3p "$T/$CASE/run.out")"
 }
 # Bug it catches: the record check (jq/check.jq) did not know misses, so a Claude step's line that held it was set
 # aside and the step was gone from the card's records. A whole misses passes; a cause missing, a cause with no tokens,

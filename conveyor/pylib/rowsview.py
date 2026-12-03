@@ -363,6 +363,7 @@ def stepline(x, pt):
         out["model"] = x["model"]
     more = {k: x.get(k) for k in ("result", "effort", "counts", "tests", "stats", "unread", "alsoUsed")}
     more.update(ran=x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
+                waitAt=x.get("slotWaitAt") if _step(x) == "test" else None, runEnd=x.get("runEnd") if _step(x) == "test" else None,
                 judgeWrites=_writes(x.get("judge")))
     return {**out, **nonull(more)}
 

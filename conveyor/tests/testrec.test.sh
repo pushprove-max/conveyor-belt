@@ -24,7 +24,7 @@ recline() { # <result>
   local w=$T/$CASE/wt rc; mkdir -p "$w.testlog"
   (cd "$T/$CASE" && CONVEYOR_TEST_LOG=$w.testlog exec bash cmd > "$w.test" 2>&1 < /dev/null); rc=$?
   ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"
-      sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+      sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^SLOTWAITAT=/p' "$SRC/lib/testcache.sh")"
     testrec "$w" "$rc" 1 ) | jq -c --arg r "$1" '{card: "c1", issue: 7, step: "test", result: $r, reason: "", sha: "", time: "2026-01-01T00:00:00Z",
       tokens: {claude: 0, codex: 0}} + .'
 }
@@ -104,7 +104,7 @@ t_passlistkept() {
   passlisted() {
     printf '%s\n' "$1" > "$w.testlog/test-changed.log"
     ( eval "$(sed -n '/^passlist() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^testrec() {/,/^}/p;/^testfails() {/,/^}/p' "$SRC/lib/testrun.sh"
-        sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+        sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^SLOTWAITAT=/p' "$SRC/lib/testcache.sh")"
       passlist "$w" ) || fail "passlist() failed for the run with the log: $1"
   }
   passlisted $'TESTRUN files=0\nTESTRUN kept=3'
@@ -220,7 +220,7 @@ t_testreccasesempty() {
 # Bug it catches: a run with no output file (a step that ended before its command wrote one) failed its record or gave a total.
 t_testreccasesgone() {
   local got; mkdir -p "$T/$CASE/wt.testlog"; printf 'TESTRUN files=1\n' > "$T/$CASE/wt.testlog/files"
-  got=$( ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+  got=$( ( eval "$(sed -n '/^testrec() {/,/^}/p' "$SRC/lib/testrun.sh"; sed -n '/^testcounts() {/,/^}/p' "$SRC/lib/records.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^SLOTWAITAT=/p' "$SRC/lib/testcache.sh")"
     set -o pipefail; testrec "$T/$CASE/wt" 0 1 ) | jq -c '[.selected.cases, has("caseTotal")]')
   [ "$got" = '[null,false]' ] || fail "a run with no output file and a files log with no count: [selected, has caseTotal] is $got, not [null,false]"
 }
@@ -407,6 +407,39 @@ t_testreckeptretry() {
     [ "$(jq -cS .why "$T/$CASE/line")" = "$(jq -cS . <<<"$want")" ] \
       || fail "with .keptat $k, on a retry of the same change on the same HEAD whose list keeps no pass of r.test.sh, the run stopped before r.test.sh and the line's why is not $want: $(cat "$T/$CASE/line" "$w.keptat" "$T/$CASE/run.out" 2>&1)"
   done
+}
+
+# A card's Test step whose run waits 60 seconds for a slot (SLOT_HOME empty, so the real tests() calls testslot(), a
+# stand-in that moves bash's clock on 60 seconds; slot_pool, slot_free, slot_mine and slot_left stand in for the pool), then a
+# reused pass whose mutation check waits 12 seconds more at [500, 512] (mutgate(), a stand-in, as mutone() relays a
+# wait). Bug it catches: a test line said how long the step waited for a slot (slotWait) but not when, so the running
+# hours (rates(), jq/metrics.jq) took the wait from its start and counted an hour it only waited. Its slotWaitAt says
+# when: one stretch for the run, and the check's stretch after it on the reused pass's line.
+# Bug it catches: the line did not say when the step's runs ended (runEnd), so the running hours placed them back from
+# the line's time, written later; both lines here carry it, from the step's end or the mutation check's.
+# Bug it catches: check.jq took any slotWaitAt on a test line ([9] among them), which the rates reader then reads as pairs.
+t_testrecslotat() {
+  local l e r
+  setup '[]'; echo 'echo "ran $CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
+  fx_wt 'echo seven >> a.txt' b.txt base
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'SLOT_HOME=""; slot_pool() { :; }; testslot() { SECONDS=$((SECONDS + 60)); }; slot_free() { :; }; slot_mine() { :; }; slot_left() { :; }
+    stepwait start; t0=$EPOCHSECONDS; tests "$FXWT"; rc=$?; stepwait end; testrec "$FXWT" "$rc" 61 | jq -c --argjson t0 "$t0" ". + {t0: \$t0}"
+    mutgate() { TEST_SLOTS=$((${TEST_SLOTS:-0} + 12)); TEST_SLOTSAT+="500:512 "; return 0; }; echo "{\"issue\": 7}" > "$FXWT.ready"
+    sec=5; mutstep "$FXWT" && reusedrec "$FXWT" "$sec"'
+  l=$(grep '"t0"' "$T/$CASE/run.out")
+  jq -e '.t0 as $t | .slotWait == 60 and (.slotWaitAt | length == 1 and .[0][0] >= $t and .[0][1] >= .[0][0] and .[0][1] - .[0][0] < 60) and .runEnd >= .slotWaitAt[0][1]' <<<"$l" > /dev/null \
+    || fail "a run that waited 60 seconds for a slot: its line has no slotWait 60 with one stretch from when it began, and a runEnd after it: $l ($(cat "$T/$CASE/run.out"))"
+  r=$(jq -c 'del(.t0) | {card: "c1", issue: 7, step: "test", result: "pass", reason: "", sha: "", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}} + .' <<<"$l")
+  e=$(refused "$r"); [ -z "$e" ] || fail "$e"
+  # Each: the change to the good line, then the field the check must name as bad.
+  for x in '.slotWaitAt = [9]|slotWaitAt' '.slotWaitAt = [[2, 1]]|slotWaitAt' '.slotWaitAt = []|slotWaitAt' '.runEnd = "9"|runEnd'; do
+    e=$(jq -c "${x%|*}" <<<"$r" | jq -Rrn -f "$SRC/jq/check.jq")
+    [ "$e" = $'1\t'"${x#*|}"$'\tbad' ] || fail "the record check did not name ${x#*|} as bad on the test line $(jq -c "${x%|*}" <<<"$r"): it gave: $e"
+  done
+  l=$(sed -n '$p' "$T/$CASE/run.out")
+  jq -e '.reused == true and .slotWait == 72 and (.slotWaitAt | length == 2 and .[1] == [500, 512]) and (.runEnd | type == "number")' <<<"$l" > /dev/null \
+    || fail "a reused pass whose mutation check waited 12 seconds more at [500, 512]: its line does not add that stretch to its slotWaitAt, or has no runEnd: $l"
 }
 
 # A card's run whose test list takes 3 seconds (the real listcmd(), with bash's clock moved on 3 seconds) on the slot

@@ -365,8 +365,10 @@ t_ghwrite() {
   # nor a REST read, two gh api calls on one line, a method or a mutation. A REST read is the endpoint alone, then at
   # most a 2> redirect and the end of the line or of its $( ): a field or --input after it makes gh send a POST
   # (landingprs(), lib/push.sh, reads its pull requests so). An expansion in the endpoint must be in double quotes: an
-  # unquoted one can split into field words that post, as conveyor/foreman/files.test.sh says. A comment line calls nothing.
-  local rest='api[[:space:]]+("repos/[^[:space:]"]*"|repos/[^[:space:]"$`]*)([[:space:]]+2>(&1|/dev/null))?[[:space:]]*(\)|$)'
+  # unquoted one can split into field words that post, as conveyor/foreman/files.test.sh says. An unquoted endpoint has no
+  # backslash: one at its end continues the line, and bash joins the next line's words (an expansion, a field) to it,
+  # which the scan, a line at a time, does not see. A comment line calls nothing.
+  local rest='api[[:space:]]+("repos/[^[:space:]"]*"|repos/[^[:space:]"$`\\]*)([[:space:]]+2>(&1|/dev/null))?[[:space:]]*(\)|$)'
   flagged() {
     grep -nHE "$w" "$1"
     if grep -qE "${g}api" "$1"; then
@@ -382,12 +384,15 @@ t_ghwrite() {
   # The examples go through the same scan (#1435: they were matched against `gh api` alone, which a graphql read matches
   # too, so a scan that flagged every gh api call passed). The REST calls flagged: one with a field (gh sends a POST),
   # one with --input, a REST read with a write after it on its line, and (review F1 of #2063) a REST endpoint with an
-  # unquoted $ or backtick expansion, which word splitting can make into fields. The reads not flagged: graphql, graphql with -i
+  # unquoted $ or backtick expansion, which word splitting can make into fields. The backtick one has no space in it, so
+  # only the endpoint's backtick rule refuses it (bug: with a space, a scan that let backticks in still flagged it). And
+  # an unquoted endpoint that a backslash continues onto a line with an expansion (bug: the scan read the first line as
+  # a read). The reads not flagged: graphql, graphql with -i
   # (ghreset(), lib/ghlimit.sh), a REST endpoint alone (landingprs(), lib/push.sh) and a comment.
   mkdir -p "$T/$CASE"; f=$T/$CASE/example
   for x in 'gh --repo owner/repo issue comment 7 --body x' 'gh -R o/r pr edit 1' 'gh --repo o/r api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/issues --input body.json' 'out=$(gh api repos/o/r/pulls 2>&1) && gh api repos/o/r/issues -f title=x' \
-    'gh api repos/o/r/x$X' 'gh api repos/o/r/x`echo y`' 'gh api "repos/o/r/x"$X'; do
+    'gh api repos/o/r/x$X' 'gh api repos/o/r/x`y`' 'gh api "repos/o/r/x"$X' $'gh api repos/o/r/x\\\n$X'; do
     printf '%s\n' "$x" > "$f"; [ -n "$(flagged "$f")" ] || fail "the guard misses: $x"
   done
   for x in "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { issue(number: 7) { id } } }'" \

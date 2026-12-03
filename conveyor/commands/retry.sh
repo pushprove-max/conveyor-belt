@@ -261,8 +261,19 @@ stuckalive() { # <issue | card id>
     | .stuck[]? | objects | select((.card | IN($k[])) and (.alive.pid | type) == "number" and .alive.shut == true) | "\(.card)\t\(.alive.pid)"' 2>/dev/null
   rm -rf "$f"; return 0
 }
+# The open cards of <issue | card id> whose own process runs in a step that `conveyor.sh shut` leaves open (shutends(),
+# lib/run.sh: its land step, its filing of follow-ups or slices), "<card> TAB <step>" a line: retry() refuses such a
+# card naming no shut, as that shut would end nothing. Bug: retry told the operator to run `conveyor.sh shut <issue>`
+# for a card filing its follow-ups. Read before the lock, as stuckalive() is.
+shutleaves() { # <issue | card id>
+  local c s how
+  [ -n "${NAMED:-}" ] || names || return 0
+  if [[ $1 =~ ^[0-9]+$ ]]; then c=$(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); else c=$1; fi
+  for c in $c; do read -r _ s how < <(stuckcard "$c" any) && [ "$how" = running ] && ! shutends "$c" "$s" >/dev/null 2>&1 && printf '%s\t%s\n' "$c" "$s"; done
+  return 0
+}
 # shellcheck disable=SC2034 # read by retry() in lib/issues.sh
-STUCKALIVE=$(stuckalive "$2")
+STUCKALIVE=$(stuckalive "$2") SHUTLEAVES=$(shutleaves "$2")
 # Who runs this retry, kept as the blocked line's retriedBy (retry(), lib/issues.sh): review-retry for the standing
 # review-retry's (CONVEYOR_REVIEWRETRY, the card id it gives back: the watcher's, over ssh too, and needsretry()'s); review-land for needsland()'s
 # (CONVEYOR_REVIEWLAND); CONVEYOR_RETRYBY when set

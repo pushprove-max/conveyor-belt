@@ -188,7 +188,7 @@ keeprun() { # <worktree> <output file to> <log folder to> <first run's record to
 
 # The fields of a test record of a run (README.md, The test step): sec (all the step took), usage (none), tests
 # (testcounts()), wait and run (tests(): the seconds it waited for its slot and the seconds its command ran, null when
-# not known), slotWait (stepwait(), lib/testcache.sh: the step's wait for test slots over all its runs, part of sec), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
+# not known), slotWait (stepwait(), lib/testcache.sh: the step's wait for test slots over all its runs, part of sec), slotWaitAt (when those waits were: [[<from>, <to>], ...] in epoch seconds, left out with none, SLOTWAITAT), runEnd (when the step's runs ended, epoch seconds: TEST_STEPEND, stepwait(); left out when not known), slotsFree, selected ({files, filesOf, cases, casesOf, kept}: what the runner selected and out of how many, from
 # its log lines `TESTRUN files=<n> of=<m>` and `TESTRUN cases=<n> of=<m>`, and the cases that passed in the last run
 # and were kept as passed, not run (`TESTRUN kept=<n>`), summed over its logs; files is testcounts()'s
 # when no log names it; a count nothing gives is null); caseTotal, the cases the run counted as it ran them: the sum of
@@ -212,7 +212,7 @@ testrec() { # <worktree> <exit> <seconds>
   [ "$oc" = null ] || [ ! -d "$1.testlog/cases" ] || { dc=$(($(find "$1.testlog/cases/ok" "$1.testlog/cases/failed" -maxdepth 1 -type f 2>/dev/null | wc -l))); oc=$dc; [ "$dc" != 0 ] || oc=null; } # as testdone() (lib/session.sh): a timed-out case is in failed too
   dc=$(cat "${logs[@]}" /dev/null 2>/dev/null | awk -F'\t' '$1 == "TESTRUN case" && $2 !~ /^\// && $2 !~ /(^|\/)\.\.(\/|$)/ { print $2 }' | sort -u | while IFS= read -r l; do [ ! -f "$1/$l" ] || sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1/$l" | jq -cR --arg f "$l" '{f: $f, c: .}'; done | jq -cs 'group_by(.f) | map({key: .[0].f, value: map(.c)}) | from_entries') || dc='{}'
   for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done | jq -cRn --argjson rc "$2" --argjson s "$3" --argjson k "$k" --argjson oc "${oc:-null}" --argjson dc "${dc:-"{}"}" \
-    --arg w "${TEST_WAIT:-}" --arg sw "${TEST_STEPWAIT:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" '
+    --arg w "${TEST_WAIT:-}" --arg sw "${TEST_STEPWAIT:-}" --arg swa "${TEST_STEPWAITAT:-}" --arg re "${TEST_STEPEND:-}" --arg r "${TEST_RUN:-}" --arg f "${TEST_FREE:-}" --arg z "${TEST_REFUSED:-}" "$SLOTWAITAT"'
     [inputs] as $in
     | [$in[] | capture("^TESTRUN why\t(?<f>[^\t]+)\t(?<w>.+)$")] as $why
     | [$in[] | capture("^TESTRUN case\t(?<f>[^\t]+)\t(?<c>[^\t]+)$")] as $cs
@@ -226,7 +226,7 @@ testrec() { # <worktree> <exit> <seconds>
        wait: ($w | tonumber? // null), slotWait: ($sw | tonumber? // null), run: ($r | tonumber? // null), slotsFree: ($f | tonumber? // null), selected: $sel,
        ended: (if $rc == 0 then (if $sel.files == 0 then "nothing selected" else "passed" end) elif $rc == 124 then "timed out"
          elif $rc > 128 then "killed" else "failed" end)}
-    + if $oc == null then {} else {caseTotal: $oc} end
+    + ($swa | slotwaitat) + ($re | runend) + if $oc == null then {} else {caseTotal: $oc} end
     + if $whys == {} then {} else {why: $whys} end
     + if any($in[]; . == "TESTRUN whole-suite") then {wholeSuite: true} else {} end
     + ($ran | unique | if . == [] then {} else {ran: .} end)
@@ -251,7 +251,7 @@ testrec() { # <worktree> <exit> <seconds>
 # suite (fulltest()), the pack's test.full.
 # Sets TEST_WAIT (the seconds it waited for its slot), TEST_RUN (the seconds the command ran, its run again included)
 # and TEST_FREE (the slots of the pool free beside its own as the command started), each empty when the command did
-# not start (testrec()). Adds its wait in testslot() alone to TEST_SLOTS, a running sum no run clears (stepwait(), lib/testcache.sh).
+# not start (testrec()). Adds its wait in testslot() alone to TEST_SLOTS, a running sum no run clears (stepwait(), lib/testcache.sh), and when it was, "<from>:<to> " in epoch seconds, to the list TEST_SLOTSAT.
 # A card's run (test.command) that ends with cases that did not pass (failed, or never finished: killed or timed out)
 # runs once more, still holding the slot, for those cases alone (the owner, 2026-11-13: a failure goes to a fix
 # session only when it fails again). What passed is not run again: <worktree>.rerun, which CONVEYOR_TEST_RERUN names
@@ -303,7 +303,7 @@ testrec() { # <worktree> <exit> <seconds>
 # ends it, <worktree>.wide) does not run again and fails with <worktree>.stop saying why. card() blocks a card whose
 # run left <worktree>.stop.
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
-  local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST=''
+  local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS ws wa t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST=''
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
@@ -344,7 +344,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # check that is not a card's Test step's (MUT_RUN, lib/mutate.sh mutone()) makes none. Once it holds its slot, its
   # ask says so (slot_served): the Board's full run, which gives way to an ask not served, starts its files again.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
-  ws=$SECONDS; [ -n "$SLOT_HOME" ] || testslot "$1"; ws=$((SECONDS - ws)); TEST_SLOTS=$((${TEST_SLOTS:-0} + ws)); slot_served # ws, TEST_SLOTS: the wait in testslot() alone, not the list before it
+  ws=$SECONDS wa=$EPOCHSECONDS; [ -n "$SLOT_HOME" ] || testslot "$1"; ws=$((SECONDS - ws)); TEST_SLOTS=$((${TEST_SLOTS:-0} + ws)); [ "$ws" = 0 ] || TEST_SLOTSAT+="$wa:$EPOCHSECONDS "; slot_served # ws, TEST_SLOTS: the wait in testslot() alone, not the list before it; TEST_SLOTSAT: when
   # A pretest checks main again once it holds the slot. A nested test run chooses its own mode.
   if [ "${3:-}" = pretest ] && ! pretestok; then [ -z "$mw" ] || printf '%s\n' "$mw" > "$1.whole"
     [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; fi
