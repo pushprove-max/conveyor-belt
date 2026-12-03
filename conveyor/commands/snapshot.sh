@@ -38,12 +38,17 @@ case ${2-} in
 esac
 # Whether an input of the kept snapshot changed after its build began (KEPT's time is when that build began). The map's
 # folder (M) counts by its own time as well as by its map files': a run's progress file that is removed (mapend(), as
-# `testmap stop` ends a build) is newer than nothing, but its removal dates the folder.
+# `testmap stop` ends a build) is newer than nothing, but its removal dates the folder. The host file (testTmpfs, read
+# by spnow(), lib/suiteplan.sh), the suite's timings (SUITERUNS, lib/testlist.sh) and the test actions' records and
+# output (TESTACTS, lib/testaction.sh: a suite plan's progress) are named here as those files name them: their libs
+# are not loaded yet. Of the test actions' folder, its files count but not the folder's own time or neverloads, which
+# the build itself writes (testfiles.sh), so a build would make the next one due.
 snapinputs() {
-  local M=$MAIN/.conveyor
-  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$CARDS" "$CARDS/mainrun" "$M")
+  local M=$MAIN/.conveyor ta=${STATE%/*}/testactions
+  local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$CARDS" "$CARDS/mainrun" "$M"
+    "$HOST" "${STATE%/*}/suiteruns.jsonl" "$ta")
   [ -z "$GITHUB" ] || f+=("$GITHUB/issues")
-  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" -o -path "$CARDS/mainrun" -o -name '*.live' \
+  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" -o -path "$CARDS/mainrun" -o -name '*.live' \
     -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" \) -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
 snapdue() { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }

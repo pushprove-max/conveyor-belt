@@ -20,7 +20,8 @@ type Presses = { armed: { addr: string; at: number } | null; said: Record<string
 export const presses = atom({ plugin: 'conveyor-belt', key: 'presses' } as const, { armed: null, said: {}, undoRow: null } as Presses)
 // A first press of a two-press action is forgotten after ARM_MS, as the Board's ARM_MS.
 export const ARM_MS = 5000
-// An action waits up to 200 s on the host (units-fetch.sh act); this leaves it room to answer.
+// An action waits on the host as long as the Board's server gives it (units-fetch.sh act, control_timeout): 190 s at
+// most for the actions of actions.json (approve and decline); this leaves it room to answer.
 const ACT_MS = 210_000
 
 // .claude/dashboard/actions.json, read once a load; a file that does not read or parse is read again at the next draw.

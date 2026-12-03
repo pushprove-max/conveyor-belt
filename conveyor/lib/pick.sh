@@ -495,7 +495,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
-  [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$4" --argjson b "$c" --argjson d "$CAP0" '($b.cap // $d) >= ($a.cap // $d)' > /dev/null 2>&1 || { echo wait; return 0; } # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count. Not a pick beyond the cap (BEYOND)
+  [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$4" --argjson b "$c" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' > /dev/null 2>&1 || { echo wait; return 0; } # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count, unless it still has a slot free for the turn's cards on the belt (TURNBUILDING, turnpick()). Not a pick beyond the cap (BEYOND)
   s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || [ -n "${NOWONLY:-}" ] || [ -n "$(blocknow "$c")" ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now pick (NOWONLY: it has no lanes), nor while the pause after cards blocked in a row stands (blocknow(), below)
   [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
@@ -627,7 +627,7 @@ turnpicks() {
   done
   case $r in 1) TURNEND=${TURNWHY:-none} ;; 2) TURNEND=stale ;; esac; [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
 }
-turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; turnpick; } # one pick of turnpicks(), above
+turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNWHY=wake; return 1; }; turnpick; } # one pick of turnpicks(), above; its pick again after a stale answer is a pick after the first, so a wake since the turn's issue read stops it as it stops turnpicks()
 
 # The same-file check before a pick (docs/commands.md, Issues), run by the loop outside the records' lock, as a model
 # call takes seconds and every card's line waits on that lock. Cards on the belt that change the same lines of a file

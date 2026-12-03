@@ -134,7 +134,7 @@ t_mutresumesec() {
 # the fields with mutationResumes 2, or fails with "resume broke" once $STUB/mutfail is there; checked() and block()
 # print what they were given.
 # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-MBSTUBS='checked() { echo "checked $6 $7"; }; block() { echo "block $4"; }; session() { printf "%s\n" "$2" > "$STUB/sessprompt"; echo "{\"ok\":true,\"s\":1}"; }; mutsession() { printf "%s\n" "$4" > "$STUB/mutprompt"; echo "$5 $6 $7" > "$STUB/mutargs"; [ ! -e "$STUB/mutfail" ] || { echo "resume broke"; return 1; }; jq -c ". + {mutationResumes: 2}" <<<"$7"; }'
+MBSTUBS='checked() { echo "checked $6 $7"; }; block() { echo "block $4"; }; session() { printf "%s\n" "$2" > "$STUB/sessprompt"; echo "{\"type\": \"result\", \"result\": \"the first reply\"}" > "$1.out"; echo "{\"ok\":true,\"s\":1}"; }; mutsession() { printf "%s\n" "$4" > "$STUB/mutprompt"; echo "$5 $6 $7" > "$STUB/mutargs"; [ ! -e "$STUB/mutfail" ] || { echo "resume broke"; return 1; }; echo "{\"type\": \"result\", \"result\": \"the resume reply\"}" > "$3.out"; jq -c ". + {mutationResumes: 2}" <<<"$7"; }'
 # The stage of the case ran mutsession() once on <step> and <seat> with the session's fields and its whole prompt,
 # which holds <text>, and checked() wrote the step's line from the fields mutsession() printed.
 mbstaged() { # <step> <seat> <text>
@@ -166,11 +166,15 @@ t_mutcardfix() {
   git -C "$R" worktree add -q --detach "$FXWT" || fail "the card's worktree could not be made"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'c=c7 n=7 br="" mode="" wt=$FXWT issue=$ISSUE sprompt="the build brief" rline="" res=NO-GO pass=1 rounds=0 rep="" priv="" p1="" fixed=0 go=end; '"$MBSTUBS"'
-    afterreview() { after=fix; }; locked() { :; }; began() { :; }; numbered() { echo E1; }; fixlines() { echo "E1 [P2] a finding"; }; bugunlock() { :; }
-    fixprompt() { echo "the fix prompt: $2"; }; fixattempt() { :; }; rounded() { :; }
-    cardfix; echo "go=$go"'
+    afterreview() { after=fix; }; locked() { :; }; began() { :; }; numbered() { echo "{\"id\": \"E1\", \"line\": \"[P2] a finding\"}"; }; fixlines() { echo "E1 [P2] a finding"; }; bugunlock() { :; }
+    fixprompt() { echo "the fix prompt: $2"; }; fixattempt() { echo "attempt $7"; }; rounded() { :; }
+    cardfix; echo "go=$go"; : > "$STUB/mutfail"; cardfix'
   mbstaged fix fix 'E1 [P2] a finding'
   grep -qx 'go=next' "$T/$CASE/run.out" || fail "cardfix did not go on to the next pass: $(cat "$T/$CASE/run.out")"
+  # Bug caught: the attempts entry kept the fix session's first reply, written before a mutation resume made the
+  # tests stronger and said so; a resume that fails still leaves the entry, before the block.
+  [ "$(grep -E '^(attempt|checked|block) ' "$T/$CASE/run.out" | cut -c1-30)" = "$(printf '%s\n' 'attempt the resume reply' 'checked fix {"ok":true,"s":1,"mu' 'attempt the first reply' 'block fix: resume broke' | cut -c1-30)" ] \
+    || fail "cardfix's attempts entries, after a mutation resume and after one that broke: $(cat "$T/$CASE/run.out")"
 }
 
 # Done-when 3 through the test fix stage: cardfailed() of fix card cA (redcycle(): its own case fails, so it goes to a

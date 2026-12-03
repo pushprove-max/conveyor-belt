@@ -120,15 +120,28 @@ t_pickplantwice() {
 }
 
 # Bug it catches: the commit took the project's cap as the turn read it, so a `control cap` during the plan's GitHub
-# read did not hold the pick. Here the cap goes from the seed's to 1 during the read: #7 is not picked.
+# read did not hold the pick. Here the cap goes from 2 to 1 during the read, with one card on the belt: #7 is not picked.
 t_pickplancap() {
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  loop control cap 2 > /dev/null || fail "control cap 2 was refused"
   ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
-  ppturn 'locked control cap 1 > /dev/null; echo "cap: $?"'
+  ppturn 'locked control cap 1 > /dev/null; echo "cap: $?"' 'cap=2 building=1'
   local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
   grep -q '^cap: 0$' <<<"$out" || fail "control cap 1 during the plan failed: $out"
-  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] || fail "the cap, lowered during the plan, did not hold the pick of #7: started $(cat "$T/$CASE/started" 2>&1): $out"
+  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] || fail "the cap, lowered during the plan to the one card on the belt, did not hold the pick of #7: started $(cat "$T/$CASE/started" 2>&1): $out"
+}
+# Bug it catches: the commit waited whenever the cap read under the lock was lower than the turn's, though a slot was
+# still free. Here the cap goes from 2 to 1 during the read, with no card on the belt: #7 is picked on this turn.
+t_pickplancapfree() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  loop control cap 2 > /dev/null || fail "control cap 2 was refused"
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn 'locked control cap 1 > /dev/null; echo "cap: $?"' 'cap=2'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^cap: 0$' <<<"$out" || fail "control cap 1 during the plan failed: $out"
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] && [ "$(ppcount 7)" = 1 ] || fail "the cap, lowered during the plan to 1 with no card on the belt, held the pick of #7: started $(cat "$T/$CASE/started" 2>&1): $out"
 }
 
 # Bug it catches: the commit priced the day from the turn's reading (DAYSPENT, run.sh turnpick()), so priced work a

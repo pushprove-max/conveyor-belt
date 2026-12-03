@@ -326,8 +326,9 @@ def cmdkind(words):
 def cmdrunners(repo, cmd):
     """The runners the test command <cmd> of <repo> runs, as `conveyor.sh setup` reads them to give it case progress
     (lib/setup.sh progresstexts(): past environment values, env and wrapper scripts, into package.json scripts and
-    the shell scripts it names): a list of (runner, folder) for node, pytest, vitest and jest, the folder the runner
-    runs in as a path from the checkout ('.' for the checkout itself); then (kind, None) for each part of <cmd> that
+    the shell scripts it names): a list of (runner, folder) for node, pytest, vitest and jest, the folder as the path
+    from the folder the runner runs in back to the checkout (lib/setup.sh progressrel(): '../' for `cd svc && pytest`,
+    '.' when it runs in the checkout itself); then (kind, None) for each part of <cmd> that
     runs go test or cargo test (cmdkind()). None when the reader fails."""
     try:
         p = subprocess.run(['bash', '-c', CMDRUNNERS, 'cmdrunners', os.path.dirname(FILERUN), cmd], cwd=repo,
@@ -361,11 +362,12 @@ while IFS= read -r p; do printf 'part\t%s\n' "$(progresslead "$p")"; done < <(pr
 
 
 def filekind(repo, tst, f):
-    """The runner a card runs the test file <f> of <repo> with, and the folder it runs in (a path from the checkout,
-    '.' for the checkout itself, None when not known): (kind, folder), the kind as cmdkind() names it. From the
-    pack's test.fileCommand when it is set (cmdrunners(): a card runs it in the checkout with the path at its end;
-    one runner only), else from the command that lib/filerun.sh --which gives, which a card runs when the pack sets
-    none (lib/testlist.sh ownrunner()). (None, None) when neither can be read."""
+    """The runner a card runs the test file <f> of <repo> with, and where it runs ('.' for the checkout itself, None
+    when not known): (kind, folder), the kind as cmdkind() names it. From the pack's test.fileCommand when it is set
+    (cmdrunners(): a card runs it in the checkout with the path at its end; one runner only), the folder as the path
+    from the runner's folder back to the checkout ('../' for `cd svc && pytest`); else from the command that
+    lib/filerun.sh --which gives, which a card runs when the pack sets none (lib/testlist.sh ownrunner()), the folder
+    as the path from the checkout to the runner's folder ('svc'). (None, None) when neither can be read."""
     cmd = tst.get('fileCommand')
     if cmd is not None:
         try:

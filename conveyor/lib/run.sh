@@ -687,7 +687,7 @@ turnask() {
 # shellcheck disable=SC2034 # TURNWHY is read by turnpicks() in lib/pick.sh
 turnpick() {
   # A queued card a card on the belt waits on (urgent) goes first, past the cap; the rest only below the cap. Each pick plans outside the records' lock and holds it for LOCKLIMIT seconds at most (lockedfor) to commit (lib/pickplan.sh): one stopped there fails as any failed pick. Below the cap each pick, and the same-file check, is given the lanes the loop's cards hold (lh: lanestaken(), lib/cardlanes.sh; - when the records cannot be read): there the urgent card starts on a free lane that runs its kind, and with none only when the pick below starts nothing (else no card would end its wait). The urgent pick's lanes read the kinds of the queue the pick below reads, the run's --only too (LANEMODE, LANEONLY: lanequeue()).
-  local lh='' lo=${ONLY:-} ovl='' nx='' qe='' && local -x DAYSPENT=${dayspend:-}; [ "$asking" != 1 ] || [ "$building" -ge "$cap" ] || lh=$(lanestaken "$(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done)") || lh=-; picked=''
+  local lh='' lo=${ONLY:-} ovl='' nx='' qe='' && local -x DAYSPENT=${dayspend:-} TURNBUILDING=$building; [ "$asking" != 1 ] || [ "$building" -ge "$cap" ] || lh=$(lanestaken "$(for p in "${!mine[@]}"; do echo "$p ${mine[$p]% *}"; done)") || lh=-; picked=''
   [ "$asking" != 1 ] || [ -z "$urgent" ] || [ "$lh" = - ] || { picked=$(LANESHELD=$lh LANEMODE=$([ "$left" != 0 ] || echo retried) LANEONLY=$lo ONLY=$urgent fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
   # With the cap reached, a main-red fix card takes the one slot beyond it: red's commit's, else a Tests page card of redtc (pick.sh redtests()); no queued issue does. Then a ready card or issue of the record's now list (`control now`, NOWONLY) goes ahead of the queue, with no lane or same-file check, beyond the cap (BEYOND) when no slot is free: NOWMAX cards of it beyond the cap at most (nowroom(), lib/control.sh). A pause still holds it (pick()).
   [ -n "$picked" ] || [ "$asking" != 1 ] || [ -z "$red${redtc:-}" ] || { picked=$(BEYOND='main is red' REDONLY=$red REDFILES=${redtc:-} fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
@@ -703,7 +703,7 @@ turnpick() {
   read -r c n again <<<"$picked"; [ -z "$ovl" ] || { [ "$n" = 0 ] || [ -z "${OVLN:-}" ] || OVLN=$((OVLN - 1)); { [ "$n" != 0 ] && [ "${OVLN:-1}" -gt 0 ]; } || [ "${OVLTURN:-}" != 'done' ] || { OVLTURN=${PICKTURN:+again}; OVLTURN=${OVLTURN:-open}; }; }
   # The pick may have written the control record (adopt()): read again in this shell, so the card starts with it kept and does not check it again at each of its reads (#1542).
   local CTL_V; ctlread 2>/dev/null || :
-  local on; on=$(cardon); PICKTURN='' DAYSPENT='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] && [ -z "${RANCOPY:-}" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the turn's day's spend (turnopen()); the card reads its own, as the turn's is old long before it ends
+  local on; on=$(cardon); PICKTURN='' DAYSPENT='' TURNBUILDING='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] && [ -z "${RANCOPY:-}" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the turn's day's spend (turnopen()); the card reads its own, as the turn's is old long before it ends
   [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
 }
 run() { # [max-cards] [serve]

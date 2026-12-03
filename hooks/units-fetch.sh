@@ -148,18 +148,20 @@ rssh() { # <seconds> <command> [<ssh option>...]: the command on the build machi
 # checks it and prints the command the Board's server runs for it; that command runs here or over ssh (rssh), as the
 # snapshots are asked. Exit 0 with the host's answer on stdout: done. Any other exit: refused or not done, with the
 # reason on stderr: control_cli.py's, or the host's (the last line of the command's stderr, as the Board shows it).
-# The wait is 200 s: the longest the server gives one of these actions (control_timeout: approve and decline).
+# The wait is the one the server gives the action (control_timeout), which control_cli.py --timeout prints first.
 if [ "$mode" = act ]; then
   [ $# -ge 2 ] || { echo 'usage: units-fetch.sh act <repo> <action> [<arg>...]' >&2; exit 2; }
   [ -e "$cfg" ] && [ "$ok" = 0 ] || { echo 'units-fetch: conveyor/host.json is missing or not understood; nothing changed' >&2; exit 1; }
   py=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
   [ -x "$py" ] || { echo "units-fetch: the Board's python $py is not there: run conveyor.sh setup; nothing changed" >&2; exit 1; }
   repo=$1 act=$2; shift 2
-  c=$(CONVEYOR_MAIN=$here "$py" "${BASH_SOURCE[0]%/*}/../.claude/scripts/control_cli.py" "$act" "$repo" "$@") || exit
+  c=$(CONVEYOR_MAIN=$here "$py" "${BASH_SOURCE[0]%/*}/../.claude/scripts/control_cli.py" --timeout "$act" "$repo" "$@") || exit
+  lim=${c%%$'\n'*} c=${c#*$'\n'}
+  [[ $lim =~ ^[1-9][0-9]*$ ]] || { echo "units-fetch: control_cli.py gave no time limit for $act (first line: $lim); nothing changed" >&2; exit 1; }
   # The host's shell can be sh: the command goes to bash quoted for any shell, and its stderr is kept apart.
   w="e=\$(mktemp) || exit 1; o=\$(bash -c '${c//\'/\'\\\'\'}' 2> \"\$e\"); r=\$?; if [ \"\$r\" = 0 ]; then printf '%s\\n' \"\$o\"; else tail -n 1 \"\$e\"; fi; rm -f \"\$e\"; exit \"\$r\""
-  if [ "$remote" = 0 ]; then out=$(timeout -k 2 200 bash -c "$w"); rc=$?
-  else out=$(rssh 200 "$w"); rc=$?; fi
+  if [ "$remote" = 0 ]; then out=$(timeout -k 2 "$lim" bash -c "$w"); rc=$?
+  else out=$(rssh "$lim" "$w"); rc=$?; fi
   [ "$rc" != 0 ] || { printf '%s\n' "$out"; exit 0; }
   [ "$remote" = 0 ] || [ "$rc" != 255 ] || out="$host did not answer"
   [ "$rc" != 124 ] || out="$host did not finish in time; the change may or may not have been made"

@@ -52,6 +52,16 @@ same 'outside the records: over ssh to the host file target, quotes and all' \
   "$(printf 'conveyor: issue #12 is held; it is not built until it is released\nERR \nexit 0')" "$(act "$M/other" bakery decline 12)"
 same 'over ssh: the build machine was asked, and its engine checked, retried and held issue 12' \
   "$(printf 'lab\n---\nbakery health\nbakery retry 12\nbakery control hold 12')" "$(cat "$M/bin/targets"; echo ---; cat "$M/log")"
+# Bug caught: the act waited 200 s for every action, where the Board's server waits control_timeout() of it (pause
+# 100 s, decline 190 s), here and over ssh. The timeout on PATH notes each wait it is given, then runs the real one.
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$M/waits'" "exec '$(command -v timeout)' \"\$@\"" > "$M/bin/timeout" && chmod +x "$M/bin/timeout"
+act "$M/bakery" bakery pause > /dev/null
+same 'pause here: the wait the server gives pause' '-k 2 100 bash' "$(grep -o '^-k 2 [0-9]* bash' "$M/waits")"
+act "$M/other" bakery decline 12 > /dev/null
+w=$(grep -o '^-k 2 [0-9]* ssh' "$M/waits" | cut -d' ' -f3)
+# rssh takes the seconds its connect check used off the wait: at most a second or two here.
+same "decline over ssh: the wait the server gives decline (got ${w:-none})" yes "$([ "${w:-0}" -ge 188 ] && [ "$w" -le 190 ] && echo yes)"
+rm "$M/bin/timeout"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 255' > "$M/bin/ssh"
 same 'a build machine that does not answer: said so, not done' "$(printf '\nERR lab did not answer\nexit 255')" "$(act "$M/other" bakery pause)"
 [ "$fails" = 0 ]

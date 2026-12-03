@@ -563,6 +563,19 @@ t_snapkepthour() {
   snapkeptidleold '{state: "paused", cards: []}' 3700
   snapkeptidlewait && [ -s "$log" ] || fail "an idle belt's snapshot dated in an earlier hour was kept, not built again"
 }
+# Bug: on a paused belt the Board kept a stale tmpfs chip after Apply (the host file), old suite timings
+# (suiteruns.jsonl) and a suite plan with no progress (its output in the test actions' folder) for up to SNAPIDLE s:
+# snapinputs() watched none of them. Each, written after the kept snapshot's build began, gets a build.
+t_snapkeptidleinputs() {
+  local log=$T/$CASE/builds at f
+  snapkept_setup; snapkept_py "echo build >> '$log'"
+  for f in "$XDG_CONFIG_HOME/conveyor/host.json" "$ST/suiteruns.jsonl" "$ST/testactions/0123456789ab.txt"; do
+    snapkeptidleold '{state: "paused", cards: []}'; : > "$log"
+    mkdir -p "${f%/*}" && touch -t 200001010000 "$ST/testactions" && printf '{"testTmpfs": false}\n' > "$f" || fail "$f could not be written"
+    snapkeptidlewait && [ -s "$log" ] || fail "an idle belt's snapshot was kept, not built again, after $f changed"
+    touch -t 200001010000 "$f" || fail "$f could not be dated"
+  done
+}
 # Each self-heals entry reaches the Board with the file the snapshot groups it by (healssnap(), lib/snapshot.sh). Bug
 # it catches: a projection that dropped `file` put every entry of the live Board in the no-file group, while the
 # healssnap cases and the jsdom cases, which give `file` themselves, still passed.

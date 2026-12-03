@@ -479,6 +479,21 @@ class Cli(unittest.TestCase):
         self.assertEqual((got["reasons"], got["cases"]), ({"t/c.test.sh": "cov:src/h.sh", "t/a.test.sh": "cov:src/h.sh"},
                                                           [{"file": "t/c.test.sh", "case": "history"}]))
 
+    def test_coverage_cases_of_a_linked_file_are_kept(self):
+        # Catches the CLI listing a file whole, its map cases dropped, when a link of the change also names it (its
+        # reason link:, not cov:), as .conveyor/test-changed-lines.test.sh's linked a.test.sh runs only c01 and c02.
+        # A link of main's (mainChanged) still lists it whole: main's change is not in the map's cases.
+        self.put("hlinks.json", json.dumps({"src/h.sh": ["t/c.test.sh"], "main:src/m.sh": ["t/c.test.sh"]}))
+        cov = {"map": f"{self.wt}/cov.jsonl", "files": [{"file": "src/h.sh", "fns": ["f"], "ranges": {"f": [4, 8]},
+                                                         "hunks": [[5, 1]], "main": [], "guards": {"5": [6]}}]}
+        req = {"changes": [["M", "src/h.sh"]], "fs": ["t/a.test.sh"], "coverage": cov, "links": f"{self.wt}/hlinks.json"}
+        got = self.select(**req)
+        self.assertEqual((got["reasons"]["t/c.test.sh"], got["cases"]), ("link:src/h.sh", [{"file": "t/c.test.sh", "case": "history"}]))
+        os.makedirs(os.path.join(self.wt, "src"), exist_ok=True)
+        open(os.path.join(self.wt, "src/m.sh"), "w").close()
+        got = self.select(**req, mainChanged=["src/m.sh"])
+        self.assertEqual((got["reasons"].get("t/c.test.sh"), got.get("cases", [])), ("link:src/h.sh", []), got)
+
     def test_cov_gives_covof_its_units_rules_and_drift(self):
         # Catches covof's math (.conveyor/test-changed.sh covpy) losing the hub line's branch rule, the drift of a row
         # whose sum moved, or a map said to hold a function it lists no case for.

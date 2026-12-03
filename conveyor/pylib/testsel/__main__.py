@@ -420,8 +420,11 @@ def select(req: dict) -> dict:
     pairs = live + [(f, "main:" + c) for c in req.get("mainChanged", []) for f in ml if f in (links.get("main:" + c) or [])]
     rs = _reasons(req, lst.fs, pairs, lst.radd, set(alsof), readers_of) if lst.fs else {}
     whole_cov = {f for f, c in cov or [] if not c}
-    for f, c in cov or []:  # a file the map selects by its cases alone, and no other rule lists, runs those cases
-        if c and f not in whole_cov and rs.get(f, "").startswith("cov:") and (f, c) not in lst.cases:
+    # A file the map selects by its cases alone, and no other rule lists, runs those cases; so does one a link of the
+    # change also lists (the map holds its cases: .conveyor/test-changed-lines.test.sh). A link of main's lists it whole.
+    for f, c in cov or []:
+        r = rs.get(f, "")
+        if c and f not in whole_cov and (r.startswith("cov:") or r.startswith("link:") and f not in ml) and (f, c) not in lst.cases:
             lst.cases.append((f, c))
     rn = [p for p in paths if p in set(req.get("testRunners", []))]
     # listcmd(): a card with test files of its own is by own with no map age; only one with none takes testsel()'s by

@@ -124,6 +124,20 @@ t_turnstalepin() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && grep -qx "due \[/.*/$pin/conveyor/conveyor\.sh\]" "$T/$CASE/picks" \
     || fail "a serve from an install whose code went stale after the turn's first start, with the pinned commit installed and verified, did not start #3 in the same turn on the pin's conveyor.sh: started $(started), picks and due: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
 }
+# Bug caught: turnpicked()'s pick again after a stale answer had no wake check, so a release that woke the loop while
+# turndue() verified the pin let the retry start #3 from the turn's old issue list. As t_turnstalepin, with a wake
+# during turndue(): the turn starts #2 alone, and its line ends wake.
+t_turnstalewake() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 3
+  local pin=0123456789012345678901234567890123456789
+  turnrun "$turnline"'stale() { [ -e "$T/$CASE/stale" ]; }; FOLLOW=""; enginepin() { printf -v "$1" %s '"$pin"'; }
+    installed() { [ "$1" = '"$pin"' ] && [ "$2" = ro ]; }; machined() { [ "$1" = "$VERSIONS/'"$pin"'/conveyor/conveyor.sh" ]; }
+    eval "$(declare -f turndue | sed "1s/^turndue /realturndue /")"; turndue() { realturndue; nudged=${nudged:-0}1; }
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; realturnpick; r=$?; : > "$T/$CASE/stale"; return $r; }'
+  [ "$(started)" = "2 " ] && [ "$(turnend)" = "wake " ] \
+    || fail "a wake while turndue() verified the pin did not stop the turn's pick again after its stale answer: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+}
 # Bug (issue 2565): engine code that landed in the checkout of a `serve` loop run from it (FOLLOW) during a turn made
 # the turn's next pick answer stale and end the turn; the next turn then set due and picked on the same stale code
 # anyway, after its start-up (85 to 145 s more for the free slots). The checkout's HEAD moves to a commit that changes

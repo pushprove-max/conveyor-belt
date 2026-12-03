@@ -11,7 +11,8 @@ machine-pause and machine-resume are POST /machine's pause and resume, which nam
 as the server checks it (control_ok, machine_ok), the repo must be a record of the host file, and the command is the
 server's own (control_script, machine_script), for the Board user "this device" (LOCAL), as a request from the
 Board's own machine is. The host file is read for CONVEYOR_MAIN, else for this checkout (board_main()).
-Exit 0 with the command on stdout; exit 2 with the reason on stderr when the action is refused. It imports the Board's
+Exit 0 with the command on stdout; exit 2 with the reason on stderr when the action is refused. With --timeout first,
+the command comes after one line: the seconds the server gives the action (control_timeout). It imports the Board's
 server, so it runs with the Board's python (its virtualenv), as dashboard.sh runs the server.
 """
 import datetime
@@ -84,12 +85,26 @@ def command(ds, name, repo, args):
     return ds.control_script(action, body['args'], main, today, record, ds.LOCAL)
 
 
+def limit(ds, name):
+    """The seconds the server gives the action (control_timeout), by the action it posts as."""
+    if name in MACHINE:
+        return ds.control_timeout('machine')
+    action = POSTS.get(name, (name, []))[0]
+    return ds.control_timeout(LEADS.get(name, (action, []))[0])
+
+
 def main(argv):
+    wait = argv[:1] == ['--timeout']
+    argv = argv[1:] if wait else argv
     if len(argv) < 2:
-        print('usage: control_cli.py <action> <repo> [<arg>...]', file=sys.stderr)
+        print('usage: control_cli.py [--timeout] <action> <repo> [<arg>...]', file=sys.stderr)
         return 2
     try:
-        print(command(server(), argv[0], argv[1], argv[2:]))
+        ds = server()
+        c = command(ds, argv[0], argv[1], argv[2:])
+        if wait:
+            print(limit(ds, argv[0]))
+        print(c)
     except Refused as e:
         print(f'control_cli.py: {e}; nothing changed', file=sys.stderr)
         return 2

@@ -169,11 +169,14 @@ t_codexfastpath() {
   grep -qF 's mcp__serena__replace_symbol_body {"name_path":"f","body":"x"} spawns 0 rc=2 conveyor: the tool mcp__serena__replace_symbol_body is not one a card session may use' <<<"$out" \
     && grep -qF 's mcp__other__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__other__find_symbol is not one a card session may use' <<<"$out" \
     || fail "mcp__serena__replace_symbol_body, or mcp__other__find_symbol, was let through: $out"
-  # SERENAREAD as the hook cannot read it: no line, an empty list, two lines.
-  for v in '' 'SERENAREAD=()' $'SERENAREAD=(find_symbol)\nSERENAREAD=(replace_symbol_body)'; do
-    grep -v '^SERENAREAD=' "$SRC/lib/serena.sh" > "$e/lib/serena.sh"; [ -z "$v" ] || printf '%s\n' "$v" >> "$e/lib/serena.sh"
-    o=$(call s mcp__serena__find_symbol '{"name_path":"f"}'); grep -qF "spawns 0 rc=2 conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in $e/lib/serena.sh) cannot be read" <<<"$o" \
-      || fail "with lib/serena.sh's SERENAREAD lines [$v], mcp__serena__find_symbol was not refused: $o"
+  # SERENAREAD as the hook cannot read it: no line, an empty list, two lines. The refusal names the line it rejects
+  # (bug caught: one message for all three, with no line number, so a duplicate could not be found).
+  grep -v '^SERENAREAD=' "$SRC/lib/serena.sh" > "$d/rest"; n=$(($(wc -l < "$d/rest") + 1))
+  for v in "|no line sets it" "SERENAREAD=()|line $n is \"SERENAREAD=()\"" \
+    $'SERENAREAD=(find_symbol)\nSERENAREAD=(replace_symbol_body)'"|lines $n and $((n + 1)) each set it"; do
+    cp "$d/rest" "$e/lib/serena.sh"; [ -z "${v%|*}" ] || printf '%s\n' "${v%|*}" >> "$e/lib/serena.sh"
+    o=$(call s mcp__serena__find_symbol '{"name_path":"f"}'); grep -qF "spawns 0 rc=2 conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in $e/lib/serena.sh) cannot be read (${v#*|})" <<<"$o" \
+      || fail "with lib/serena.sh's SERENAREAD lines [${v%|*}], mcp__serena__find_symbol was not refused naming (${v#*|}): $o"
   done
 }
 

@@ -37,10 +37,14 @@ const TOOLS = {
 // command or changes Serena, and is refused; so is every MCP call when that line cannot be read.
 const serenaread = () => {
   const src = join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "serena.sh")
-  let lines
-  try { lines = readFileSync(src, "utf8").split("\n").filter((l) => l.startsWith("SERENAREAD=")) } catch { lines = [] }
-  const m = lines.length === 1 ? /^SERENAREAD=\(([a-z_]+(?: [a-z_]+)*)\)$/.exec(lines[0]) : null
-  if (!m) no(`conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in ${src}) cannot be read, so no MCP tool may be used: refused`)
+  let lines, why
+  try {
+    lines = readFileSync(src, "utf8").split("\n").map((l, i) => [i + 1, l]).filter(([, l]) => l.startsWith("SERENAREAD="))
+    why = lines.length ? `lines ${lines.map(([i]) => i).join(" and ")} each set it` : "no line sets it"
+  } catch (e) { lines = []; why = `the file does not read: ${e.code || e.message}` }
+  const m = lines.length === 1 ? /^SERENAREAD=\(([a-z_]+(?: [a-z_]+)*)\)$/.exec(lines[0][1]) : null
+  if (lines.length === 1 && !m) why = `line ${lines[0][0]} is ${JSON.stringify(lines[0][1])}`
+  if (!m) no(`conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in ${src}) cannot be read (${why}), so no MCP tool may be used: refused`)
   return m[1].split(" ").map((t) => `mcp__serena__${t}`)
 }
 
