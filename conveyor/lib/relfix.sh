@@ -149,7 +149,7 @@ relyes() { # <issue> <the issue json>
 relhist() { # <issue>
   local q
   q=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
-    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
+    repository(owner: \$owner, name: \$repo) { owner { login } i$1: issue(number: $1) { number body createdAt author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } } } } }") \
     && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" && printf '%s\n' "$q"
 }
 # relv(<the issue of relhist()>): its versions oldest first, [{by, at, gone, text}] (with no edit, the text as opened;

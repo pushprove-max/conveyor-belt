@@ -75,58 +75,74 @@ ownerback() { # <issue>
   jq -cs --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" "$OWNERQ" <<<"$l"
 }
 # The jq filter of a body's sections under a heading written by hand, `## Owner decision` or `## Owner decisions` (any
-# case, a colon after it too), each up to the next heading of level 1 or 2, joined by a blank line ("" with none). Its
+# case, a colon after it too), each up to the next heading of level 1 or 2, a JSON array of their texts ([] with none). Its
 # input is the body as unfenced() marks it (lib/issueform.sh, the one fence reader): a line of a fenced code block
 # (\001 or \002 before it) is no heading, and is kept as text without its mark. Bug: a heading in a fenced example was
 # read as the owner's answer, and a heading line in a fenced example in the answer cut it.
 OWNSECJQ='split("\n") as $l
   | [range(0; $l | length) | select($l[.] | test("^##[ \t]+owner decisions?[ \t]*:?[ \t]*$"; "i")) as $i | $l[$i + 1:]
     | (first(range(0; length) as $j | select(.[$j] | test("^#{1,2}[ \t]")) | $j) // length) as $e
-    | .[:$e] | map(sub("^[\u0001\u0002]"; "")) | join("\n") | sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != "")] | join("\n\n")'
+    | .[:$e] | map(sub("^[\u0001\u0002]"; "")) | join("\n") | sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != "")]'
 # The owner's answer in an issue's body, of <its versions> (relv(), RELVJQ in lib/relfix.sh: oldest first) and <the
-# owner's logins>, a JSON array: {at, text, body: true}, the sections OWNSECJQ reads in the body as it is now, with the
-# time and author of the oldest version of the run of versions up to now that each hold that same text: the one that
-# wrote it. Nothing when the body has no such section, a login not the owner's wrote it, or that run reaches a deleted
-# version or one the fence reader refuses (who wrote it is then not known). Bug: the body's last editor was taken for
-# the section's author, so another login's section the owner only fixed a typo in became the owner's decision, and the
-# owner's section another login edited after was dropped. A body now that names an owner decision (any case) and that
-# the fence reader refuses fails, printing `refused: <the reader's refusal, which names the line>`.
+# owner's logins>, a JSON array of {at, text, body: true}: each section OWNSECJQ reads in the body as it is now, with
+# the time and author of the oldest version of the run of versions up to now that each hold a section of that same
+# text: the one that wrote it. A section is left out when a login not the owner's wrote it, or its run reaches a deleted
+# version or one the fence reader refuses (who wrote it is then not known); [] with none. Bugs: the body's last editor
+# was taken for the section's author, so another login's section the owner only fixed a typo in became the owner's
+# decision; and all sections were read as one text, credited to the author of the newest change to any of them, so
+# another login's section became the owner's decision when the owner added one after it, and the owner's was dropped
+# when another login added one after it. A body now that names an owner decision (any case) and that the fence reader
+# refuses fails, printing `refused: <the reader's refusal, which names the line>`. The body's text goes to jq on its
+# input, never as an argument: the process list shows arguments to other local accounts.
 ownbodysec() { # <versions json> <logins json>
-  local n i t m s sec='' by='' at=''
+  local n i t m s run=''
   n=$(jq length <<<"$1") || return 1
   for ((i = n - 1; i >= 0; i--)); do
-    t=$(jq -er --argjson i "$i" '.[$i].text | strings' <<<"$1") || { by=''; break; }
-    if ! m=$(unfenced 0 "" "$t" 1); then
-      if [ "$i" = $((n - 1)) ] && grep -qi 'owner decision' <<<"$t"; then printf 'refused: %s\n' "$(unfenced 0 "" "$t")"; return 1; fi
-      by=''; break
+    s=null
+    if t=$(jq -er --argjson i "$i" '.[$i].text | strings' <<<"$1"); then
+      if m=$(unfenced 0 "" "$t" 1); then s=$(jq -Rsc "$OWNSECJQ" <<<"$m") || return 1
+      elif [ "$i" = $((n - 1)) ] && grep -qi 'owner decision' <<<"$t"; then printf 'refused: %s\n' "$(unfenced 0 "" "$t")"; return 1; fi
     fi
-    s=$(jq -Rsr "$OWNSECJQ" <<<"$m") || return 1
-    if [ "$i" = $((n - 1)) ]; then [ -n "$s" ] || return 0; sec=$s; elif [ "$s" != "$sec" ]; then break; fi
-    by=$(jq -r --argjson i "$i" '.[$i].by // ""' <<<"$1") && at=$(jq -r --argjson i "$i" '.[$i].at' <<<"$1") || return 1
+    # run: [{text, by, at, ver, pos, open}], each section of the body now with the author, time, place in the history
+    # (ver) and place among its sections (pos) of the oldest version so far that holds it; open while each version back
+    # to this one holds it. A version of no known sections ends each run and leaves its author unknown ("").
+    run=$(printf '%s\n' "${run:-null}" "$s" "$1" | jq -cn --argjson i "$i" 'input as $r | input as $s | input as $v
+      | if $r == null then [$s // [] | to_entries[] | {text: .value, by: ($v[$i].by // ""), at: $v[$i].at, ver: $i, pos: .key, open: true}]
+        else $r | map(.text as $x | if .open | not then . elif $s != null and ($x | IN($s[])) then .by = ($v[$i].by // "") | .at = $v[$i].at | .ver = $i | .pos = ($s | index($x))
+          else .open = false | if $s == null then .by = "" else . end end) end') || return 1
+    jq -e 'any(.[]; .open)' >/dev/null <<<"$run" || break
   done
-  jq -cn --argjson w "$2" --arg by "$by" --arg at "$at" --arg s "$sec" '{at: $at, text: $s, body: true} | select($by != "" and ($by | IN($w[])))'
+  # In the order the owner wrote them: by the place in the history of the version that wrote each, then by its place in
+  # that version; never by time, the label only (bugs: sections the owner wrote in one edit kept the order of the body
+  # now, which another login could change; and of two edits in one second, the older answer came last).
+  jq -c --argjson w "$2" 'sort_by(.ver, .pos) | map(select(.by != "" and (.by | IN($w[]))) | {at, text, body: true})' <<<"${run:-[]}"
 }
-# What the owner said on <issue>, {at, said}: at, the times of the owner's edits of its body and of the owner's comments
-# on it, as GitHub gives them; said, [{at, text}], each such comment's time and text, then the owner's answer in the
-# body (ownbodysec() above), with body true and the time of the version that wrote it (empty when the body was never
-# edited). When ownbodysec() refuses the body: refused, its refusal. Fails when GitHub cannot be read. The owner is the
+# What the owner said on <issue>, {at, edited, said}: at, the times of the owner's edits of its body and of the owner's
+# comments on it, as GitHub gives them; edited, the times of those edits alone; said, [{at, text}], each such comment's
+# time and text, then the owner's answers in the body (ownbodysec() above), with body true and the time of the version
+# that wrote each (when the body was never edited, the time the issue was opened: bug, an answer in the body as opened
+# was dated at the retry, so it came after the owner's later comment that corrects it). When ownbodysec() refuses the
+# body: refused, its refusal. Fails when GitHub cannot be read. The owner is the
 # account gh is signed in as (GitHub's viewer, the one the
 # Foreman answers with: in an organization's repository the owner login is the organization's), the repository's owner
 # or a login of the pack's owners (PACKOWNERS), and a comment of the OWNER association. The engine's own block comment ("**Blocked: ", blockcomment(),
 # lib/push.sh), which the same account can post, is no decision. Read before the lock: a GitHub call can take as long
 # as the network does.
 ownersaid() { # <issue>
-  local h c w v b
+  local h c w v b r=null
   names && h=$(relhist "$1") && c=$(timeout 60 gh issue view "$1" --json comments) || return 1
   w=$(jq -c --argjson ow "${PACKOWNERS:-[]}" '[.data.viewer.login?, .data.repository.owner.login? | strings] + [$ow[]? | strings]' <<<"$h") \
-    && v=$(jq -c --arg k "i$1" "$RELVJQ"'relv(.data.repository[$k]?) // []' <<<"$h") || return 1
-  b=$(ownbodysec "$v" "$w") || [[ $b == refused:* ]] || return 1
-  jq -cen --argjson h "$h" --argjson c "$c" --argjson who "$w" --arg k "i$1" --arg b "$b" '
-    [($c.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
+    && v=$(jq -c --arg k "i$1" "$RELVJQ"'.data.repository[$k]? as $i | relv($i) // []
+      | map(if .at == "" then .at = ($i.createdAt | if type == "string" then . else error("no createdAt") end) else . end)' <<<"$h") || return 1
+  if b=$(ownbodysec "$v" "$w"); then :; elif [[ $b == refused:* ]]; then r=$(printf %s "${b#refused: }" | jq -Rs .) && b='[]' || return 1; else return 1; fi
+  # The history, the comments and the body's answer go to jq on its input, never as arguments: the process list shows
+  # arguments to other local accounts, and a private issue's text is not theirs to read.
+  printf '%s\n' "$h" "$c" "$b" "$r" | jq -cen --argjson who "$w" --arg k "i$1" 'input as $h | input as $c | input as $b | input as $r
+    | [($c.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
         | select(.body | strings | startswith("**Blocked: ") | not) | {at: (.createdAt | strings), text: .body}] as $cm
-    | {at: ([($h.data.repository[$k].userContentEdits.nodes? // [])[] | select(.editor.login? | IN($who[])) | .editedAt | strings] + [$cm[].at]),
-      said: ([$cm[] | select(.text | test("\\S"))] + [$b | select(. != "" and (startswith("refused: ") | not)) | fromjson])}
-    + if $b | startswith("refused: ") then {refused: $b[9:]} else {} end'
+    | [($h.data.repository[$k].userContentEdits.nodes? // [])[] | select(.editor.login? | IN($who[])) | .editedAt | strings] as $ed
+    | {at: ($ed + [$cm[].at]), edited: $ed, said: ([$cm[] | select(.text | test("\\S"))] + $b)}
+    + if $r != null then {refused: $r} else {} end'
 }
 # Under the lock: retry of a card blocked on the owner's question (ownerblock()) goes on only with a decision kept after
 # that block: of a GitHub issue, an edit of its body or a comment of the owner since (OWNERSAID, read before the lock);
@@ -142,13 +158,16 @@ ownerdecided() { # <issue | card id>
     [ "$OWNERSAID" != unread ] || { echo "conveyor: card $c of issue #$1 waits for the owner's decision, and issue #$1 could not be read on GitHub to find one given since it blocked at $t; nothing changed: try again, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`" >&2; return 1; }
     # The owner's answers it goes on with, kept on the blocked line that retry() moves (SAIDCARD, SAIDFILE: MOVETAG,
     # lib/issues.sh) for the next card's brief (saidbody(), lib/lane.sh): each comment since the block, and the body's
-    # section of the owner's decision, dated now when the body was never edited. A body the fence reader refuses
-    # (refused, ownbodysec()) keeps nothing: its line is named.
+    # sections of the owner's decision, each dated by the version that wrote it. A body the fence reader refuses
+    # (refused, ownbodysec()) keeps nothing from the body. When the owner edited that body since the block, the answer
+    # may be there: its line is named and nothing changes; else the owner's comments since go on (bug: a body the
+    # owner never touched since the block refused a valid answer in a comment).
     if jq -e --arg t "$t" 'any(.at[]; . > $t)' <<<"$OWNERSAID" >/dev/null; then
-      d=$(jq -r '.refused // empty' <<<"$OWNERSAID")
+      d=$(jq -r --arg t "$t" 'select(any(.edited[]; . > $t)) | .refused // empty' <<<"$OWNERSAID") \
+        || { echo "conveyor: the owner's answers on issue #$1 could not be read; nothing changed" >&2; return 1; }
       [ -z "$d" ] || { echo "conveyor: card $c of issue #$1 waits for the owner's decision, and the fence reader cannot read the body of issue #$1 ($d), so an owner decision in it could not be kept for its next card; nothing changed: change that line, then retry, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`" >&2; return 1; }
       # shellcheck disable=SC2034 # SAIDCARD is read by retry()'s MOVETAG (lib/issues.sh)
-      SAIDCARD=$c; jq -c --arg t "$t" --arg now "$(clock)" '[.said[] | select(.body == true or .at > $t) | {at: (if .at == "" then $now else .at end), text}]' <<<"$OWNERSAID" > "$SAIDFILE" \
+      SAIDCARD=$c; jq -c --arg t "$t" '[.said[] | select(.body == true or .at > $t) | {at, text}]' <<<"$OWNERSAID" > "$SAIDFILE" \
         || { echo "conveyor: the owner's answers on issue #$1 could not be kept for its next card; nothing changed" >&2; return 1; }
       return 0
     fi

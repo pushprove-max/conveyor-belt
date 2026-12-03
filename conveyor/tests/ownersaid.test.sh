@@ -8,15 +8,15 @@
 
 # saidsetup <jq update of issue #12>: #12 open, its card c0-12 blocked at 2026-11-01T00:01:00Z on its build's question
 # (ASKSOWNER, as asks() blocks it), and #12 in the gh stub changed by the update ($at: a minute after the block). Then
-# the owner's `retry 12`, and the brief of #12's next card, c1-12 (brief(), cardissueof(): what card() gives its build),
+# the owner's `retry 12` (with [folder] first on its PATH), and the brief of #12's next card, c1-12 (brief(), cardissueof(): what card() gives its build),
 # in $T/$CASE/run.out.
-saidsetup() {
+saidsetup() { # <jq update> [folder]
   local out
   setup "[$(issue 12 2026-01-06)]"
   jq -cn '{card: "c0-12", issue: 12, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: the session changed nothing and asks the owner: Where does the timeline go?"}' >> "$ST/cards.jsonl"
   jq -c --arg at 2026-11-01T00:02:00Z "map(if .number == 12 then $1 else . end)" "$STUB/issues.json" > "$STUB/issues.new" \
     && mv "$STUB/issues.new" "$STUB/issues.json" || fail "the owner's answer on #12 could not be put in the gh stub"
-  out=$(CONVEYOR_NOW=1761955500 loop retry 12 2>&1) || fail "the owner's retry of #12 after the owner's answer failed: $out"
+  out=$(PATH=${2:+$2:}$PATH CONVEYOR_NOW=1761955500 loop retry 12 2>&1) || fail "the owner's retry of #12 after the owner's answer failed: $out"
   fx_in 'brief c1-12 "$(cardissueof c1-12 12 "" "")" header'
   [ "$RC" = 0 ] || fail "the brief of #12's next card could not be made: $(cat "$T/$CASE/run.out")"
 }
@@ -101,4 +101,89 @@ t_saidbodyrefused() {
   [ "$rc" = 1 ] && [[ $out == *"fence reader cannot read the body of issue #12 (line 3: "*"; nothing changed"* ]] \
     || fail "retry 12 of a body the fence reader refuses, with an owner decision in it, did not refuse naming line 3 (rc $rc): $out"
   [ "$(st 'select(.card == "c0-12") | .step' | tail -n 1)" = blocked ] || fail "retry 12 refused, yet card c0-12 is no longer blocked: $(st 'select(.card == "c0-12")')"
+}
+
+# F1 of the review follow-up of #2722. Bug it catches: `retry` credited all the body's "## Owner decision" sections to
+# the author of the newest change to their joined text, so another login's section, followed by the owner's own, both
+# reached the brief as the owner's decision. Only the owner's section does, dated by the owner's version.
+t_saidbodytwo() {
+  local out b=$'body of 12\n\n## Owner decision\n\nUse b.txt.'
+  saidsetup '.body = "'"${b//$'\n'/\\n}"'" + "\n\n## Owner decision\n\nUse a.txt." | .edits = [{at: "2026-01-06T00:00:00Z", by: "o", text: "body of 12"},
+      {at: $at, by: "x", text: "'"${b//$'\n'/\\n}"'"}, {at: "2026-11-01T00:03:00Z", by: "o", text: .body}]'
+  out=$(cat "$T/$CASE/run.out")
+  [[ $out == *"### The owner's decision of 2026-11-01T00:03:00Z"$'\n\n'"> Use a.txt."* && $out != *"> Use b.txt."* ]] \
+    || fail "the brief of #12's next card, after another login's ## Owner decision section and then the owner's own, does not give only the owner's section as the owner's decision: $out"
+}
+
+# F1 of the review follow-up of #2722. Bug it catches: another login appended a "## Owner decision" section after the
+# owner's, and `retry` credited both to that login, so the owner's answer was dropped. The owner's section stays,
+# dated by the owner's version; the other login's does not.
+t_saidbodytwoother() {
+  local out b=$'body of 12\n\n## Owner decision\n\nUse a.txt.'
+  saidsetup '.body = "'"${b//$'\n'/\\n}"'" + "\n\n## Owner decision\n\nUse b.txt." | .edits = [{at: "2026-01-06T00:00:00Z", by: "o", text: "body of 12"},
+      {at: $at, by: "o", text: "'"${b//$'\n'/\\n}"'"}, {at: "2026-11-01T00:03:00Z", by: "x", text: .body}]'
+  out=$(cat "$T/$CASE/run.out")
+  [[ $out == *"### The owner's decision of 2026-11-01T00:02:00Z"$'\n\n'"> Use a.txt."* && $out != *"> Use b.txt."* ]] \
+    || fail "the brief of #12's next card, after the owner's ## Owner decision section and then another login's, does not keep only the owner's section as the owner's decision: $out"
+}
+
+# Review E1 of the follow-up of #2722. Bug it catches: the owner wrote two "## Owner decision" sections in one edit,
+# another login swapped them, and the brief kept the swapped order (both have the time of that edit), so the owner's
+# first answer came last and read as the one that holds. They keep the order of the owner's version.
+t_saidbodyswap() {
+  local out a='## Owner decision\n\nUse a.txt.' b='## Owner decision\n\nUse b.txt instead.' # \n: jq's, in its string
+  saidsetup '.body = "'"body of 12\n\n$b\n\n$a"'" | .edits = [{at: "2026-01-06T00:00:00Z", by: "o", text: "body of 12"},
+      {at: $at, by: "o", text: "'"body of 12\n\n$a\n\n$b"'"}, {at: "2026-11-01T00:03:00Z", by: "x", text: .body}]'
+  out=$(cat "$T/$CASE/run.out")
+  [[ $out == *"### The owner's decision of 2026-11-01T00:02:00Z"$'\n\n'"> Use a.txt."$'\n\n'"### The owner's decision of 2026-11-01T00:02:00Z"$'\n\n'"> Use b.txt instead."* ]] \
+    || fail "the brief of #12's next card, after the owner's two sections of one edit and another login's swap of them, does not keep the owner's order: $out"
+}
+
+# Review E2 of the follow-up of #2722. Bug it catches: the owner saved three sections ending in `Use c.txt.`, then, in
+# the same second, `Use c.txt.` and its correction `Use d.txt instead.`; `retry` sorted by time, then by place in the
+# version that wrote each, so the correction (place 1) came before the older answer (place 2), and the old answer came
+# last. They keep the order of the versions that wrote them.
+t_saidbodytie() {
+  local out a='## Owner decision\n\nUse a.txt.' b='## Owner decision\n\nUse b.txt.' c='## Owner decision\n\nUse c.txt.' d='## Owner decision\n\nUse d.txt instead.' # \n: jq's
+  saidsetup '.body = "'"body of 12\n\n$c\n\n$d"'" | .edits = [{at: "2026-01-06T00:00:00Z", by: "o", text: "body of 12"},
+      {at: $at, by: "o", text: "'"body of 12\n\n$a\n\n$b\n\n$c"'"}, {at: $at, by: "o", text: .body}]'
+  out=$(cat "$T/$CASE/run.out")
+  [[ $out == *"> Use c.txt."$'\n\n'"### The owner's decision of 2026-11-01T00:02:00Z"$'\n\n'"> Use d.txt instead."* ]] \
+    || fail "the brief of #12's next card, after two owner edits of one second, the second correcting the first, does not put the correction last: $out"
+}
+
+# F2 of the review follow-up of #2722. Bug it catches: the owner opened the issue with a "## Owner decision" section and
+# never edited it, then corrected it in a comment after the block; `retry` dated the unedited body at the retry, so the
+# brief put the old answer after the comment that corrects it. The body's answer is dated when the issue was opened.
+t_saidbodyopened() {
+  local out b=$'body of 12\n\n## Owner decision\n\nUse a.txt.'
+  saidsetup '.body = "'"${b//$'\n'/\\n}"'" | .comments = [{author: {login: "o"}, authorAssociation: "OWNER", createdAt: $at, body: "Use b.txt instead."}]'
+  out=$(cat "$T/$CASE/run.out")
+  [[ $out == *"### The owner's decision of 2026-01-06"$'\n\n'"> Use a.txt."$'\n\n'"### The owner's decision of 2026-11-01T00:02:00Z"$'\n\n'"> Use b.txt instead."* ]] \
+    || fail "the brief of #12's next card, after the owner's answer in the body as opened and a later comment that corrects it, does not put the body's answer first, dated when #12 was opened: $out"
+}
+
+# F3 of the review follow-up of #2722. Bug it catches: the body, never edited since the block, holds an HTML comment
+# (a line the fence reader refuses) and the words "owner decision", and `retry` refused the owner's valid answer in a
+# comment after the block because of it. The comment reaches the brief.
+t_saidbodyrefusedcomment() {
+  local out
+  saidsetup '.body = "body of 12\n\n<!-- a note -->\n\nThe owner decision goes in a comment." | .comments = [{author: {login: "o"}, authorAssociation: "OWNER", createdAt: $at, body: "Use a.txt."}]'
+  out=$(cat "$T/$CASE/run.out")
+  [[ $out == *"### The owner's decision of 2026-11-01T00:02:00Z"$'\n\n'"> Use a.txt."* ]] \
+    || fail "the brief of #12's next card, after the owner's answer in a comment on an issue whose body the fence reader refuses, does not hold that answer: $out"
+}
+
+# F4 of the review follow-up of #2722. Bug it catches: `retry` gave jq the issue's history, comments and body answer
+# as command-line arguments, which other local accounts can read in the process list (/proc/<pid>/cmdline). A jq
+# first on PATH logs each argument it gets, then runs the real jq: no argument holds the issue's text.
+t_saidargs() {
+  local j b=$'body of 12 secretbody\n\n## Owner decision\n\nUse secretanswer.txt.'
+  j=$(type -P jq) && mkdir -p "$T/$CASE/bin" && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >> %q\nexec %q "$@"\n' "$T/$CASE/jqargs" "$j" > "$T/$CASE/bin/jq" \
+    && chmod +x "$T/$CASE/bin/jq" || fail "the jq that logs its arguments could not be made"
+  saidsetup '.body = "'"${b//$'\n'/\\n}"'" | .edits = [{at: "2026-01-06T00:00:00Z", by: "o", text: "body of 12 secretbody"}, {at: $at, by: "o", text: .body}]
+    | .comments = [{author: {login: "o"}, authorAssociation: "OWNER", createdAt: $at, body: "Use secretcomment.txt."}]' "$T/$CASE/bin"
+  [[ $(cat "$T/$CASE/run.out") == *"> Use secretcomment.txt."* ]] || fail "the brief of #12's next card does not hold the owner's comment: $(cat "$T/$CASE/run.out")"
+  [ -s "$T/$CASE/jqargs" ] || fail "the jq that logs its arguments was not run by retry"
+  ! grep -n 'secretbody\|secretanswer\|secretcomment' "$T/$CASE/jqargs" || fail "retry gave jq the issue's text in its arguments, which the process list shows (lines above, of $T/$CASE/jqargs)"
 }
