@@ -434,7 +434,7 @@ t_batchcoverage() {
 t_batchnoresult() {
   bmain; bwt 7 'echo seven > 7.txt' 200 true; bwt 8 'echo eight > 8.txt' 100
   echo '{"by":"c7-7","pid":1}' > "$CARDS/c8-8.batch"
-  bfx 'tests() { rm -f "$1.noresult"; echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE=""
+  bfx 'tests() { rm -f "$1.noresult"; echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE="" TEST_OWNSKIP=""
       git -C "$1" diff --cached --quiet -- 8.txt || { echo fail > "$1.test"; return 1; }
       echo "seven: its filter ran no case" > "$1.noresult"; }
     batch c7-7 "$W" c7-7 c8-8; echo "batch: $?"
@@ -449,7 +449,7 @@ t_batchnoresult() {
 t_batchmatenoresult() {
   bmain; bwt 7 'echo seven > 7.txt' 200 true; bwt 8 'echo eight > 8.txt' 100
   echo '{"by":"c7-7","pid":1}' > "$CARDS/c8-8.batch"
-  bfx 'tests() { rm -f "$1.noresult"; echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE=""
+  bfx 'tests() { rm -f "$1.noresult"; echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE="" TEST_OWNSKIP=""
       git -C "$1" diff --cached --quiet -- 8.txt && return 0
       echo "eight: its filter ran no case" > "$1.noresult"; echo "no result" > "$1.test"; return 1; }
     batch c7-7 "$W" c7-7 c8-8; echo "batch: $?"
