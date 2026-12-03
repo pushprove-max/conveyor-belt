@@ -432,3 +432,20 @@ t_slicesdoneparts() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
     || fail "umbrellas() did not close and release #7 once its part #8 landed and its last slice C ended (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }
+
+# #2674. Bug it catches: the parts branch of umbrellas() closed a parent once its GitHub sub-issues were each closed,
+# without reading its split line, so a slice card with no GitHub issue and no landed line did not hold it, and an
+# issue that depends on the parent read it as met. sdclose's umbrella #7 (C blocked) with the part #8, closed on
+# GitHub (not in the open list): #7 stays open and held; once C lands on main, the next turn closes it.
+t_slicesdonepartsclosed() {
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  echo '7 8' > "$STUB/subs"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    || fail "umbrellas() closed or released #7, whose part #8 is closed, while its slice C had no landed line (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+  sdline "$SDC" landed "$(jq -cn --arg h "$(git -C "$R" rev-parse HEAD)" '{sha: $h, product: false}')" >> "$ST/cards.jsonl"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && grep -qF 'each part of this issue is closed or landed (#8), so this issue is closed too.' "$STUB/close-comments" \
+    && [ "$(jq -c .held "$ST/control.json")" = '[]' ] \
+    || fail "umbrellas() did not close and release #7 once its part #8 was closed and its last slice C landed on main (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
