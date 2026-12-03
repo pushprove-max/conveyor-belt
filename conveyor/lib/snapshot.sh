@@ -1105,6 +1105,26 @@ blockwhy() {
     '{ownshut: $o, gone: ([$g, $st, $sk] | map(select(. != ""))), stall: "stalled twice at ",
       asks: ([$a, $n, $f, "asked more than ", "but only a Claude build session can ask"] | map(select(. != "")))}'
 }
+# The facts pylib.snapshot is asked with, into SNAPARGS: each <key>=<value> from its one source in the shell, as
+# pylib/snapshot/facts.py names them (remote, branch and owner left out: it reads them from the pack, as names() does).
+# The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
+# lib/views.sh).
+snapfacts() {
+  local k cb bw
+  cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
+    | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
+  # shellcheck disable=SC2034 # read by the caller of pylib.snapshot (snapfresh, tests/helpers/snapboth.sh)
+  SNAPARGS=("main=$MAIN" "cards=$CARDS" "repo=$REPO" "host=$HOST" "home=$HOME" "github=${GITHUB:-}" "now=${CONVEYOR_NOW:-}"
+    "tz=${TZ:-}" "notes=${SNAPNOTES:-}" "counts=${SNAPCOUNTS:-}" "versions=$VERSIONS" "shut=$SHUT" "ownshut=$OWNSHUT"
+    "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=$MAX_REVIEWS"
+    "efforts=$EFFORTS" "snapkeep=$SNAPKEEP" "pushkeep=$PUSHKEEP" "flakydays=$FLAKY_DAYS" "locklimit=$LOCKLIMIT"
+    "tamax=$TAMAX" "tadebugmax=$TADEBUGMAX" "tadebuglimit=$TADEBUGLIMIT" "nodeps=$NODEPS" "lanekinds=$LANEKINDS"
+    "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "models0=$MODELS0" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
+    "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
+    "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
+    "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
+    "snaphook=${CONVEYOR_SNAP_HOOK:-}")
+}
 snapshot() (
   next=null; built=null; queue=null; yes=$YES
   lintyes=$LINTYES

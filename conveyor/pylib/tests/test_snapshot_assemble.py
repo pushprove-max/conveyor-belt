@@ -162,7 +162,10 @@ class Assemble(unittest.TestCase):
         """Bug caught: the Python build has no pause points, so a case that holds the build through CONVEYOR_SNAP_HOOK
         (snaphook(), lib/views.sh) never holds it. The hook must run with one argument at copied, rows, health and
         cardruns, in that order, and the build must wait for it: here it is held at copied until the case lets it go.
-        An empty CONVEYOR_SNAP_HOOK runs nothing."""
+        Bug caught too: the hook was read from the build's own environment, which the daemon's build (stdb_rpc -m
+        snapshot) has not, so a case held no daemon build (snapshotlate, pushblockpickafter): the hook is the fact
+        snaphook, here with no CONVEYOR_SNAP_HOOK in the environment. An empty fact, or none, runs nothing, though the
+        environment names a hook."""
         with tempfile.TemporaryDirectory() as d:
             log, at, go, hook = (os.path.join(d, n) for n in ("log", "at", "go", "hook"))
             os.mkfifo(at)
@@ -170,11 +173,11 @@ class Assemble(unittest.TestCase):
             write(hook, f'#!/bin/sh\necho "$#:$1" >> {shlex.quote(log)}\n'
                         f'[ "$1" != copied ] || {{ echo > {shlex.quote(at)}; read -r _ < {shlex.quote(go)}; }}\n')
             os.chmod(hook, 0o755)
-            os.environ["CONVEYOR_SNAP_HOOK"] = hook
+            os.environ.pop("CONVEYOR_SNAP_HOOK", None)
             got = []
 
             def build():
-                got.append(self.run_(self.args))
+                got.append(self.run_([*self.args, f"snaphook={hook}"]))
                 # A build that never reached the hook lets the case's read of at end (no reader: nothing to free).
                 with contextlib.suppress(OSError):
                     os.close(os.open(at, os.O_WRONLY | os.O_NONBLOCK))
@@ -195,9 +198,10 @@ class Assemble(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             with open(log, encoding="utf-8") as f:
                 self.assertEqual(f.read().split(), ["1:copied", "1:rows", "1:health", "1:cardruns"])
-            os.environ["CONVEYOR_SNAP_HOOK"] = ""
+            os.environ["CONVEYOR_SNAP_HOOK"] = hook
             with mock.patch.object(procs.subprocess, "run") as run:
-                procs.snaphook("rows")
+                procs.snaphook(assemble.Facts(self.st, assemble.parse([*self.args, "snaphook="])), "rows")
+                procs.snaphook(assemble.Facts(self.st, assemble.parse(self.args)), "rows")
             run.assert_not_called()
 
     def test_pushed_red_fix_with_empty_remote_facts(self):
@@ -527,7 +531,7 @@ class Kept(unittest.TestCase):
         """Bug caught (snapcopyheld under the Python build): a build reads the kept copy through its link
         (cards.jsonl.copy.r<pid>), the same file. A second build that adds a new line while the first still runs must
         write the copy anew, never add to it in place, or the first build's copy changes under it. The first build is
-        held at rows through CONVEYOR_SNAP_HOOK, in a thread; the second runs as a process of its own (one build at a
+        held at rows through the fact snaphook, in a thread; the second runs as a process of its own (one build at a
         time in a process: assemble.LOCK), so what is checked is the real link of a held build."""
         self.build()
         self.add(line(OPEN, 5, "build", "02:10:00"))
@@ -541,11 +545,10 @@ class Kept(unittest.TestCase):
                         f'echo > {shlex.quote(at)}; read -r _ < {shlex.quote(go)}\n')
             os.chmod(hook, 0o755)
             write(hold, "")
-            os.environ["CONVEYOR_SNAP_HOOK"] = hook
             got = []
 
             def first():
-                got.append(run_in(self.st, self.args))
+                got.append(run_in(self.st, [*self.args, f"snaphook={hook}"]))
                 with contextlib.suppress(OSError):
                     os.close(os.open(at, os.O_WRONLY | os.O_NONBLOCK))
             t = threading.Thread(target=first)

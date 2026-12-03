@@ -538,7 +538,9 @@ redheld() { # <file> <command> [<arg>...]
 # the point's name as its one argument, and waited for: copied (just after the copy of the card records is read), rows
 # (just before the rows), health (just before health reads the free disk) and cardruns (just before the card runs are
 # read) (snapshot(), lib/snapshot.sh, and health() below). Its output is not the snapshot's, and its exit is not read.
-# With it not set, nothing runs. The Python build calls the same points (snaphook(), pylib/snapshot/procs.py).
+# With it not set, nothing runs. The Python build calls the same points (snaphook(), pylib/snapshot/procs.py), with
+# CONVEYOR_SNAP_HOOK given as its fact snaphook (snapfacts(), lib/snapshot.sh): the daemon's build has not this
+# environment.
 snaphook() { [ -z "${CONVEYOR_SNAP_HOOK:-}" ] || "$CONVEYOR_SNAP_HOOK" "$1" > /dev/null || :; } # <point>
 
 # READCHECKED, when set, says READ is a copy that check() has already passed and nothing appends to (the snapshot's):
