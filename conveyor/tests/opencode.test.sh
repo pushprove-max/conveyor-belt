@@ -244,8 +244,8 @@ t_opencodeguardrules() {
 }
 
 # The 1.x plugin's fast path (unguarded, screen.mjs): a read, search or todo call no hook and no deny rule covers runs
-# with no spawn of guard.sh. Bugs: such a call still spawns guard.sh (no fast path); a read the deny rules cover, or a
-# tool a hook's matcher names, runs on the fast path unrefused; a settings shape the fast path does not know (a regex
+# with no spawn of guard.sh. Bugs: such a call still spawns guard.sh (no fast path); a read the deny rules cover (Grep(private):
+# by its worktree path alone), or a tool a hook's matcher names, runs on the fast path unrefused; a settings shape the fast path does not know (a regex
 # matcher, a bracket glob, hooks that are no object, a missing file) runs on it in place of guard.sh's refusal. The
 # plugin is called directly, as OpenCode calls it; a `bash` first on PATH counts each spawn of guard.sh.
 t_opencodefastread() {
@@ -257,7 +257,7 @@ t_opencodefastread() {
   chmod +x "$d/deny.sh" "$d/bin/bash"; : > "$d/spawns"
   hook() { jq -n --arg m "$1" --arg c "$d/deny.sh" '{matcher: $m, hooks: [{type: "command", command: $c}]}'; }
   jq -n --argjson e "$(hook 'Edit|Write')" --argjson b "$(hook Bash)" \
-    '{permissions: {deny: ["Read(**/secret.txt)", "Grep(**/private)"]}, hooks: {PreToolUse: [$e, $b]}}' > "$d/s.json"
+    '{permissions: {deny: ["Read(**/secret.txt)", "Grep(private)"]}, hooks: {PreToolUse: [$e, $b]}}' > "$d/s.json"
   jq -n --argjson r "$(hook 'Edit|Read')" '{hooks: {PreToolUse: [$r]}}' > "$d/read.json"
   jq -n --argjson r "$(hook '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
   jq -n '{permissions: {deny: ["Read(**/[s]ecret.txt)"]}}' > "$d/bracket.json"
@@ -282,8 +282,8 @@ for (const [s, tool, args] of calls) {
     grep -qxF "s $c spawns 0 allowed" <<<"$out" || fail "the call $c, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
   done
   grep -qxF "s read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
-    && grep -qxF "s grep {\"pattern\":\"x\",\"path\":\"private\"} spawns 1 refused: conveyor: the card's settings deny Grep(**/private): $w/private is not to be read or written in a card session" <<<"$out" \
-    || fail "read {filePath: sub/secret.txt} or grep {path: private}, which s.json denies, was not refused through guard.sh: $out"
+    && grep -qxF "s grep {\"pattern\":\"x\",\"path\":\"private\"} spawns 1 refused: conveyor: the card's settings deny Grep(private): $w/private is not to be read or written in a card session" <<<"$out" \
+    || fail "read {filePath: sub/secret.txt} or grep {path: private} (denied by its worktree path alone), which s.json denies, was not refused through guard.sh: $out"
   grep -qxF 's bash {"command":"ls"} spawns 1 refused: hooked' <<<"$out" \
     && grep -qxF 'read read {"filePath":"a.txt"} spawns 1 refused: hooked' <<<"$out" \
     || fail "bash {command: ls} under s.json, or read {filePath: a.txt} under read.json's Edit|Read hook, was not refused by the hook through guard.sh: $out"

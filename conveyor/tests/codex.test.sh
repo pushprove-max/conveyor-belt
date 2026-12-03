@@ -141,6 +141,7 @@ t_codexfastpath() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
   d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib"
   cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$e/lib/" || fail "the engine copy could not be made"
+  eval "$(grep '^SERENAREAD=' "$SRC/lib/serena.sh")" && [ "${#SERENAREAD[@]}" -gt 1 ] || fail "lib/serena.sh has no SERENAREAD of more than one tool"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hooked\"}}"' > "$d/deny.sh"
   # A bash that counts each run of guard.sh, then runs the real one.
   printf '#!/bin/sh\ncase "$1" in */guard.sh) echo x >> %q;; esac\nexec %q "$@"\n' "$d/spawns" "$(command -v bash)" > "$d/bin/bash"
@@ -157,15 +158,16 @@ t_codexfastpath() {
   }
   out=$(call s update_plan '{"plan":[{"step":"x","status":"pending"}]}'; call s view_image '{"path":"a.png"}'
     call s view_image '{"path":"sub/secret.txt"}'; call todo update_plan '{"plan":[]}'; call regex view_image '{"path":"a.png"}'
-    call s mcp__serena__find_symbol '{"name_path":"f"}'; call todo mcp__serena__find_symbol '{"name_path":"f"}'
+    for t in "${SERENAREAD[@]}"; do call s "mcp__serena__$t" '{"name_path":"f"}'; done; call todo mcp__serena__find_symbol '{"name_path":"f"}'
     call s mcp__serena__replace_symbol_body '{"name_path":"f","body":"x"}'; call s mcp__other__find_symbol '{"name_path":"f"}')
   grep -qxF 's update_plan {"plan":[{"step":"x","status":"pending"}]} spawns 0 rc=0 ' <<<"$out" && grep -qxF 's view_image {"path":"a.png"} spawns 0 rc=0 ' <<<"$out" \
     || fail "update_plan, or view_image {path: a.png}, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
   grep -qxF "s view_image {\"path\":\"sub/secret.txt\"} spawns 1 rc=2 conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
     && grep -qxF 'todo update_plan {"plan":[]} spawns 1 rc=2 hooked' <<<"$out" && grep -qxF 'regex view_image {"path":"a.png"} spawns 1 rc=2 hooked' <<<"$out" \
     || fail "view_image {path: sub/secret.txt} under s.json's Read(**/secret.txt), update_plan under todo.json's TodoWrite hook, or view_image under regex.json's .* hook, was not refused through guard.sh: $out"
-  grep -qxF 's mcp__serena__find_symbol {"name_path":"f"} spawns 1 rc=0 ' <<<"$out" && grep -qxF 'todo mcp__serena__find_symbol {"name_path":"f"} spawns 1 rc=2 hooked' <<<"$out" \
-    || fail "mcp__serena__find_symbol {name_path: f} was refused under s.json, or not refused by todo.json's hook on it: $out"
+  # Each of Serena's search tools, not the first one alone (Bug caught: a hook that reads one name of SERENAREAD).
+  for t in "${SERENAREAD[@]}"; do grep -qxF "s mcp__serena__$t {\"name_path\":\"f\"} spawns 1 rc=0 " <<<"$out" || fail "mcp__serena__$t {name_path: f} was refused under s.json: $out"; done
+  grep -qxF 'todo mcp__serena__find_symbol {"name_path":"f"} spawns 1 rc=2 hooked' <<<"$out" || fail "mcp__serena__find_symbol {name_path: f} was not refused by todo.json's hook on it: $out"
   grep -qF 's mcp__serena__replace_symbol_body {"name_path":"f","body":"x"} spawns 0 rc=2 conveyor: the tool mcp__serena__replace_symbol_body is not one a card session may use' <<<"$out" \
     && grep -qF 's mcp__other__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__other__find_symbol is not one a card session may use' <<<"$out" \
     || fail "mcp__serena__replace_symbol_body, or mcp__other__find_symbol, was let through: $out"

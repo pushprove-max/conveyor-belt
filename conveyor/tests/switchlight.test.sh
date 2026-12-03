@@ -115,6 +115,17 @@ t_codesweep() {
     || fail "the sweep did not keep the 20 newest commits, ${n[3]} to ${n[22]}, alone: $(ls "$c" | paste -sd,) $out"
 }
 
+# Bug it catches: a loop start that makes no sweep (run(), lib/run.sh, no longer calls codesweep()), so the copy of a
+# card whose process is gone (c-9.code, its .code.pid naming a start time this process does not have) stays.
+# t_codecopy (adopt.test.sh) calls codesweep() itself to time it against a card's load, so it cannot show this.
+t_codesweeprun() {
+  local c=$T/$CASE/cards
+  setup '[]'; mkdir -p "$c/c-9.code" && ln -s "$$"$'\tMon Jan  1 00:00:00 2001' "$c/c-9.code.pid" || fail "the stale copy was not made"
+  # loop: the sweep is a step of the loop's start; only a real start shows that run() makes it
+  loop run > "$STUB/log" 2>&1
+  [ ! -e "$c/c-9.code" ] && [ ! -L "$c/c-9.code.pid" ] || fail "a loop start left c-9.code or c-9.code.pid, whose card's process is gone: $(ls "$c") $(cat "$STUB/log")"
+}
+
 # Bug it catches: a card that a loop on $A starts on $B (cardload(), lib/install.sh) loaded $B's engine files from the
 # shared copy, but each file those files source ($HERE/lib/..., as card.sh sources slices.sh) from the checkout. A card
 # that lands commit C in the checkout before the load (here C adds slicemark() to lib/slices.sh) gave the new card C's

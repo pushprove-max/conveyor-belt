@@ -365,7 +365,9 @@ class Control(unittest.TestCase):
             'file-budget-clear a.test.sh', 'slow-mark a.test.sh', 'slow-mark-clear -x.test.sh', 'slow-issues yes', 'slow-mark-clear /etc/x',
             'survey', 'survey daily', 'survey true', 'survey Weekly', 'survey weekly monthly', 'survey-hour', 'survey-hour 24',
             'survey-hour -1', 'survey-hour 05', 'survey-hour 3.5', 'survey-hour x', 'survey-hour 1 2')]
-            + [act('test-settings', 'slow-mark', 'a.test.sh', 'two\nlines')], 'test_settings_take_only_their_shapes')
+            + [act('test-settings', 'slow-mark', 'a.test.sh', 'two\nlines')]
+            # An empty value, which .split() above cannot give: a check that took "" sent the command no setting.
+            + [act('test-settings', k, '') for k in ('survey', 'survey-hour')], 'test_settings_take_only_their_shapes')
         # The Rules tab's standing kinds reach `conveyor.sh auto standing <kind> on|off` (#715: review-retry too).
         self.runs(f'CONVEYOR_MAIN={HM} auto standing review-followup on', act('standing', 'review-followup', 'on'), 'standing_reaches_conveyor')
         self.runs(f'CONVEYOR_MAIN={HM} auto standing review-retry off', act('standing', 'review-retry', 'off'), 'standing_reaches_conveyor')

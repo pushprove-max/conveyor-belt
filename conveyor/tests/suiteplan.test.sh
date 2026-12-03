@@ -99,7 +99,8 @@ t_spsession() {
   # A suite of 20 node:test files that a card runs with node --test (test.fileCommand), as main's whole suite, so that
   # the real facts give the built-in worker's toggle (tools/suiteaudit.py pooladvice()) and the finished plan must keep it.
   mkdir -p "$R/web" && echo '{}' > "$R/web/package.json" || fail "no web package"
-  for i in $(seq 0 19); do echo "import test from 'node:test'; test('a', () => {});" > "$R/web/f$i.test.mjs"; done
+  # Each case on a line of its own, where the engine's case scan counts it: f0, the one timed file, is the floor.
+  for i in $(seq 0 19); do printf '%s\n' "import test from 'node:test'" "test('a', () => {})" > "$R/web/f$i.test.mjs"; done
   git -C "$R" rm -q tests/x.test.sh a.test.sh && git -C "$R" add web && git -C "$R" commit -qm 'node:test files' || fail "the node:test files could not be committed"
   tune '.test.fileCommand = "node --test"' || fail "the pack's test.fileCommand could not be set"
   jq -cn '{time: "2026-11-03T00:00:00Z", how: "full", sha: "", files: {"web/f0.test.mjs": {result: "ok", sec: 50, cpu: 45.5}}}' > "$ST/suiteruns.jsonl"
@@ -124,8 +125,11 @@ t_spsession() {
   [ "$(tarec "$id" '.toggles[1:] | tojson')" = "$(jq -c '[.poolAdvice.toggle]' "$f")" ] \
     || fail "the plan of the suite plan does not keep the poolAdvice toggle of $f: $(cat "$ST/testactions/$id.json")"
   out=$(cat "$STUB"/ta-prompt.*)
-  grep -qF 'Target: 7 minutes.' <<<"$out" && grep -qF "$(jq -c '.slowest[0]' "$f")" <<<"$out" && grep -qF '"file":"web/f0.test.mjs"' <<<"$out" \
-    && grep -qF "The smallest file of one case: $(jq -r 'if .floor == null then "none" else .floor | tojson end' "$f")" <<<"$out" \
+  # Bug caught: the slowest-files section left out (the facts below still name the file), or the smallest one-case file
+  # given as a fixed "none": the facts here have a slowest file and a floor, and each section is read whole in its place.
+  [ "$(jq -c '[(.slowest | length > 0), .floor != null]' "$f")" = '[true,true]' ] || fail "the fixture is wrong: the facts $f have no slowest file or no floor: $(jq -c '{slowest, floor}' "$f")"
+  grep -qF 'Target: 7 minutes.' <<<"$out" && grep -qF '"file":"web/f0.test.mjs"' <<<"$out" \
+    && [[ $out == *$'\n'"The 5 slowest files:"$'\n'"$(jq -r '.slowest[:5] | map(tojson) | join("\n")' "$f")"$'\n\n'"The smallest file of one case: $(jq -c .floor "$f")"$'\n'* ]] \
     && grep -qF "The worker pool to recommend: $(jq -r 'if .poolAdvice == null then "none" else .poolAdvice | tojson end' "$f")" <<<"$out" \
     && [[ $out == *"The facts of the suite:"$'\n'"$(jq -c . "$f")"* ]] && grep -qF 'TOGGLE: <setting> | <value> | <one-line reason>' <<<"$out" && grep -qF 'END CARD' <<<"$out" \
     || fail "the prompt does not give the target, the slowest files, the smallest 1-case file, the worker pool to recommend, the facts of $f and the plan's form: $out"
