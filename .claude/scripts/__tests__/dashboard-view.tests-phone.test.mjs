@@ -14,44 +14,45 @@ const css = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url
 // A phone's width in px. These cases read the rules that apply at it.
 const PHONE = 390;
 // Each style rule of app.css with the at-rules it sits in: [{ sels, body, at: ['@media (max-width: 700px)', ...] }].
-const rules = (() => {
+function parse(sheet) {
   const out = [], at = [];
   let sels = null;
-  for (const [, text, ch] of css.matchAll(/([^{}]*)([{}])/g)) {
+  for (const [, text, ch] of sheet.matchAll(/([^{}]*)([{}])/g)) {
     if (ch === '{') { if (text.trim().startsWith('@')) at.push(text.trim()); else sels = text; }
     else if (sels !== null) { out.push({ sels, body: text, at: [...at] }); sels = null; }
     else at.pop();
   }
   return out;
-})();
+}
+const rules = parse(css);
 // The Board's named containers, each the body of one panel: { name: the panel's id }, from the rules of app.css that
 // make a panel's body a container (`.panel[data-panel="<id>"] > .panel-body { container: <name> / inline-size; }`).
 const CONTAINERS = Object.fromEntries([...css.matchAll(/\.panel\[data-panel="([a-z-]+)"\]\s*>\s*\.panel-body\s*\{\s*container:\s*([a-z][a-z0-9-]*)\s*\/\s*inline-size;?\s*\}/g)]
   .map(([, panel, name]) => [name, panel]));
-// The panels of the Tests page: the Tests panel and Test settings (PART in panels/tests.js).
-const TESTS_PANELS = ['tests', 'tests-settings'];
-// Whether at-rule q holds on a phone. Only the shapes known here are read: a @media or @container of (min-width: Npx)
-// and (max-width: Npx) parts joined by "and" (a container with no name is taken as the phone's width; a named one is
-// too when it is the body of a Tests page panel, and never holds when it is another panel's, as nothing of the Tests
-// page is in it), and a @media of prefers-color-scheme: dark or prefers-reduced-motion: reduce (a phone at its
-// default: no). Any other throws with it: a word after @media (not, only, screen), a container name of not, and, or,
-// only or none among them, and a container name that no panel body of app.css is.
-function holds(q) {
+// Whether at-rule q holds on a phone for an element drawn in the panel with id `panel` (tests or tests-settings, PART
+// in panels/tests.js). Only the shapes known here are read: a @media or @container of (min-width: Npx) and
+// (max-width: Npx) parts joined by "and" (a container with no name is taken as the phone's width; a named one is too
+// when it is the body of that panel, and never holds when it is another panel's, as the element is not in it), and a
+// @media of prefers-color-scheme: dark or prefers-reduced-motion: reduce (a phone at its default: no). Any other
+// throws with it: a word after @media (not, only, screen), a container name of not, and, or, only or none among them,
+// and a container name that no panel body of app.css is.
+function holds(q, panel) {
   const m = /^@(media|container(?: (?!(?:not|and|or|only|none) )[a-z][a-z0-9-]*)?) (\(.+)$/.exec(q);
   const [kind, name] = m ? m[1].split(' ') : [];
   if (kind === 'media' && /^\((prefers-color-scheme: dark|prefers-reduced-motion: reduce)\)$/.test(m[2])) return false;
   const parts = m ? m[2].split(' and ').map((p) => /^\((min|max)-width: (\d+)px\)$/.exec(p)) : [null];
   if (parts.some((p) => !p) || (name && !Object.hasOwn(CONTAINERS, name))) throw new Error(`app.css: an at-rule these cases cannot read: ${q}`);
-  if (name && !TESTS_PANELS.includes(CONTAINERS[name])) return false;
+  if (name && CONTAINERS[name] !== panel) return false;
   return parts.every(([, k, n]) => (k === 'min' ? PHONE >= Number(n) : PHONE <= Number(n)));
 }
-// The declarations on a phone of every rule whose selector list names `sel` exactly, merged in order (a later one
-// wins): a rule in an at-rule that does not hold on a phone is left out.
-function decls(sel) {
+// The declarations on a phone of every rule (of `from`, parse() of a sheet) whose selector list names `sel` exactly,
+// for `sel` drawn in the panel `panel`, merged in order (a later one wins): a rule in an at-rule that does not hold
+// there is left out.
+function decls(sel, panel = 'tests', from = rules) {
   const out = {};
-  for (const { sels, body, at } of rules) {
+  for (const { sels, body, at } of from) {
     if (!sels.split(',').map((s) => s.trim()).includes(sel)) continue;
-    if (at.some((q) => q.startsWith('@keyframes')) || !at.every(holds)) continue;
+    if (at.some((q) => q.startsWith('@keyframes')) || !at.every((q) => holds(q, panel))) continue;
     for (const d of body.split(';')) {
       const i = d.indexOf(':');
       if (i > 0) out[d.slice(0, i).trim()] = d.slice(i + 1).trim();
@@ -65,7 +66,7 @@ const grids = () => [...new Set([...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
   .filter(([, , body]) => /(^|;)\s*display:\s*grid\s*(;|$)/.test(body))
   .flatMap(([, sels]) => sels.split(',').map((s) => s.trim()))
   .filter((s) => /^\.tests(-[a-z-]+)?$/.test(s)))].sort();
-const shrinks = (sel) => /^minmax\(0,[^)]*\)$/.test(decls(sel)['grid-template-columns'] || '');
+const shrinks = (sel, panel, from) => /^minmax\(0,[^)]*\)$/.test(decls(sel, panel, from)['grid-template-columns'] || '');
 
 // Bug: .tests had no column template, so its one column took the min-content width of the table. .tests-scroll grew
 // to the table's full width, its overflow-x never took effect, and the whole page scrolled sideways.
@@ -100,6 +101,10 @@ const HOLDS = {
   '.tests-speed-plan': 'the drawer of a plan: its settings and .tests-speed-cards',
   '.tests-speed-cards': 'the cards of a plan, each with its title and text fields',
 };
+// The panels a grid of HOLDS is drawn in, where not the Tests panel only: the panels' box (.tests, rootOf in
+// parts/tests-rows.js) and Auto-file (autofile in parts/tests-actions.js) are in Test settings. A phone override must
+// apply in each of them.
+const DRAWN_IN = { '.tests': ['tests', 'tests-settings'], '.tests-preview': ['tests', 'tests-settings'], '.tests-rule': ['tests-settings'] };
 const TEXT_ONLY = {
   '.tests-results-list': 'one line of text an action or an Optimize issue',
   '.tests-runs': 'one line of text a run or an event',
@@ -109,8 +114,10 @@ const TEXT_ONLY = {
 };
 test('Tests on a phone: each grid on the Tests page that holds a table, a <pre> or a scrolling block has a shrinkable column', () => {
   for (const sel of Object.keys(HOLDS)) {
-    assert.equal(decls(sel).display, 'grid', `${sel} is a grid`);
-    assert.ok(shrinks(sel), `${sel} (${HOLDS[sel]}) has one column of minmax(0, …)`);
+    for (const panel of DRAWN_IN[sel] || ['tests']) {
+      assert.equal(decls(sel, panel).display, 'grid', `${sel} is a grid in ${panel}`);
+      assert.ok(shrinks(sel, panel), `${sel} (${HOLDS[sel]}) has one column of minmax(0, …) in ${panel}`);
+    }
   }
   assert.deepEqual(grids(), [...Object.keys(HOLDS), ...Object.keys(TEXT_ONLY)].sort(), 'every grid of the Tests page is in HOLDS or TEXT_ONLY');
 });
@@ -125,15 +132,29 @@ test('Tests on a phone: holds() refuses an at-rule with a word it cannot read, a
   assert.equal(holds('@media (max-width: 700px)'), true, 'holds("@media (max-width: 700px)")');
   assert.equal(holds('@media (min-width: 701px)'), false, 'holds("@media (min-width: 701px)")');
   assert.equal(holds('@media (min-width: 380px) and (max-width: 700px)'), true, 'holds("@media (min-width: 380px) and (max-width: 700px)")');
-  assert.equal(holds('@container test-settings (max-width: 520px)'), true, 'holds("@container test-settings (max-width: 520px)")');
+  assert.equal(holds('@container test-settings (max-width: 520px)', 'tests-settings'), true, 'holds("@container test-settings (max-width: 520px)", "tests-settings")');
+  // Bug: any Tests page panel's container held, so it held for a grid of the Tests panel, which is not in Test
+  // settings' body: an override there applies nowhere on that grid.
+  assert.equal(holds('@container test-settings (max-width: 520px)', 'tests'), false, 'holds("@container test-settings (max-width: 520px)", "tests")');
   assert.equal(holds('@container (max-width: 380px)'), false, 'holds("@container (max-width: 380px)")');
   // Bug: a named container was taken as the phone's width whatever panel it is, so a phone override of a Tests page
   // grid put under `@container rules-panel (...)`, the Rules panel's body, passed these cases and applied nowhere on
   // the Tests page. A container that is no panel body of app.css is a name not read, so it throws.
-  assert.equal(holds('@container rules-panel (max-width: 520px)'), false, 'holds("@container rules-panel (max-width: 520px)"): the Rules panel holds nothing of the Tests page');
+  assert.equal(holds('@container rules-panel (max-width: 520px)', 'tests'), false, 'holds("@container rules-panel (max-width: 520px)", "tests"): the Rules panel holds nothing of the Tests page');
   assert.throws(() => holds('@container tests-nowhere (max-width: 520px)'), (e) => e.message.includes('@container tests-nowhere (max-width: 520px)'),
     'holds("@container tests-nowhere (max-width: 520px)") throws and names it');
   assert.equal(holds('@media (prefers-color-scheme: dark)'), false, 'holds("@media (prefers-color-scheme: dark)")');
+});
+
+// Bug: the .tests-debug-cols phone override moved into `@container test-settings (...)` still passed, though the
+// debug grid is drawn in the Tests panel (parts/tests-debug.js), not in Test settings' body, so the override applies
+// nowhere on it. This runs that sheet.
+test('Tests on a phone: a phone override of a Tests panel grid under Test settings\' container does not count', () => {
+  const from = '@media (max-width: 700px) { .tests-debug-cols {', to = '@container test-settings (max-width: 520px) { .tests-debug-cols {';
+  assert.ok(css.includes(from), `app.css has "${from}"`);
+  const moved = parse(css.replace(from, to));
+  assert.ok(shrinks('.tests-debug-cols', 'tests'), '.tests-debug-cols shrinks in tests with app.css as it is');
+  assert.equal(shrinks('.tests-debug-cols', 'tests', moved), false, `.tests-debug-cols with its override moved to "${to}"`);
 });
 
 // Bug (issue 74): a judge's text ran the page's width in a monospace box. jsdom lays nothing out, so this reads the
