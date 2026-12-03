@@ -281,14 +281,15 @@ t_cardloadnames() {
   out=$(serveeng "$D/conveyor" 'jq() { case "$*" in *"map(rx)"*) echo >> "$STUB/names" ;; esac; command jq "$@"; }
     try() { : > "$STUB/names"; ( RAN=$2; cardload "$B" "$3" && echo "$1 reads $(wc -l < "$STUB/names") built $BUILT code ${CODE#"$T/$CASE/cards/"}" || echo "$1 did not load" ); }
     echo "loop built $BUILT"; try same "$B" c-5
+    try other "$A" c-7 # before the pack changes: each try is a subshell, so after it packok() would clear NAMED by itself
     jq ".labels.built = \"shipped\"" "$R/.conveyor/project.json" > "$STUB/p.new" && mv "$STUB/p.new" "$R/.conveyor/project.json" || exit 9
-    try changed "$B" c-6
-    try other "$A" c-7' 2>&1)
+    try changed "$B" c-6' 2>&1)
   b=$(sed -n 's/^loop built //p' <<<"$out"); [ -n "$b" ] && [ "$b" != shipped ] || fail "the loop's names did not name a built label other than shipped: $out"
   grep -qxF "same reads 0 built $b code c-5.code/$B/conveyor" <<<"$out" \
     || fail "a card loaded on a copy of RAN read the pack's names again with the loop's code and pack, or did not run on its copy: $out"
   grep -qxF "changed reads 1 built shipped code c-6.code/$B/conveyor" <<<"$out" \
     || fail "a card loaded on a copy of RAN kept the loop's names after the pack changed (labels.built now shipped): $out"
-  grep -qxF "other reads 1 built shipped code c-7.code/$B/conveyor" <<<"$out" \
+  # The pack is still the loop's here, so only cardload() clearing NAMED for a commit other than RAN gives the read.
+  grep -qxF "other reads 1 built $b code c-7.code/$B/conveyor" <<<"$out" \
     || fail "a card loaded on a commit other than RAN did not read the pack's names with its new code: $out"
 }
