@@ -481,6 +481,14 @@ t_decisionnousage() {
   grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the build did not go on with the answer: $(cat "$T/$CASE/run.out")"
   grep -q -- '--resume b1-2' "$STUB/sessions" && grep -qx 'The owner chose option 1: one' "$STUB/answer" \
     || fail "decide $c 1 did not resume session b1-2 with option 1: $(cat "$STUB/sessions") / $(cat "$STUB/answer" 2>&1)"
+  # Bug it catches: claudelast() saving ctx 0, not null, for that no-usage session: fixresume() and warmdue() would take
+  # the 0 as a known context under the limit, so a fix would resume, and a ping would warm, a session of unknown context.
+  # The record's own model and account are given, so only its ctx can keep it out.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'FIXWARMPING=60; w=$CARDS/'"$c"'; jq -c "{ctx}" "$w.claudelast"
+    echo "fix=[$(fixresume "$w" "$(jq -r .model "$w.claudelast")" "$(jq -r .account "$w.claudelast")")]"; warmdue "$w" > /dev/null && echo "warm: due" || echo "warm: none"'
+  grep -qx '{"ctx":null}' "$T/$CASE/run.out" && grep -qx 'fix=\[\]' "$T/$CASE/run.out" && grep -qx 'warm: none' "$T/$CASE/run.out" \
+    || fail "the no-usage session b1-2 is not kept out of a fix resume and a warm ping: $(cat "$T/$CASE/run.out")"
 }
 
 # Picked card <card> of issue <n> asks <decision json> and gets option 1 (askdirect()). Its worktree is main with no
