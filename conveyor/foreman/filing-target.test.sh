@@ -42,9 +42,10 @@ case_() {
     > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
 # hook <filing|filed> <command> [<issue link>]: runs that hook in alpha's main for the command, as Claude Code gives it.
+. "$SRC/tests/hookout-helper.sh"
 hook() {
   jq -cn --arg c "$2" --arg l "${3:-}" --arg d "$T/alpha" '{session_id: "s1", tool_use_id: "x", cwd: $d, hook_event_name: "PostToolUse",
-      tool_input: {command: $c}, tool_response: {stdout: "\($l)\n", stderr: ""}}' | (cd "$T/alpha" && bash "$SRC/foreman.sh" "$1") 2>&1
+      tool_input: {command: $c}, tool_response: {stdout: "\($l)\n", stderr: ""}}' | hook_stdout "$T/alpha" bash "$SRC/foreman.sh" "$1"
 }
 
 # D1: an issue filed in alpha, from alpha's checkout with no -R, leaves beta's control record (start, filing) as it was,

@@ -24,9 +24,10 @@ case_() {
 WHY='Not run: each issue you file needs one "## Done when" section'
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it in M. The record
 # asks (control) go to the tests' seam, which answers that new issues start in the queue.
+. "$SRC/tests/hookout-helper.sh"
 hook() {
-  (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' \
-    | CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac" bash "$SRC/foreman.sh" filing 2>&1)
+  jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' \
+    | hook_stdout "$M" env CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac" bash "$SRC/foreman.sh" filing
 }
 nodonewhen() { # <command>: the hook refuses it with the Done-when refusal
   out=$(hook "$1")

@@ -26,7 +26,7 @@ case_() {
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
-. "$SRC/tests/tplgit-helper.sh"
+. "$SRC/tests/tplgit-helper.sh"; . "$SRC/tests/hookout-helper.sh"
 ALPHA=$B/.alpha; tpl_init "$ALPHA" || { echo "FAIL: the checkout alpha was not made" >&2; exit 1; }
 # A fix issue's body that passes every check.
 GOOD='## What happens now
@@ -39,7 +39,7 @@ Benefit: the pane shows the board in the live case.
 # body <name> <text>: the text in the temp folder's file <name>; prints its path.
 body() { printf '%s\n' "$2" > "$TMPDIR/$1" && printf '%s' "$TMPDIR/$1"; }
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
-hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
+hook() { jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | hook_stdout "$M" env CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing; }
 # filed <command>: the hook lets the command through, with no word.
 filed() { out=$(hook "$1"); [ -z "$out" ] || fail "a good filing command was refused; command: $1; output: $out"; }
 # denied <command> <text>...: the hook denies the command with a reason that holds each text.

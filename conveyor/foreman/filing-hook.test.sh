@@ -29,15 +29,16 @@ case_() {
     && printf '#!/usr/bin/env bash\necho "$*" >> %q\nexec bash %q/"$1" "${@:2}"\n' "$T/marks" "$ROOT" > "$P/shim.sh" && chmod +x "$P/shim.sh" \
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
-run() { (cd "$M" && sh -c "$1" <<<"$2" 2>&1); } # <hook line> <input>: as Claude Code runs a hook
+. "$SRC/tests/hookout-helper.sh"
+run() { hook_stdout "$M" sh -c "$1" <<<"$2"; } # <hook line> <input>: as Claude Code runs a hook; its stdout only
 
 # D1: a Bash call that files no issue: each of the three lines exits 0, prints nothing and starts no engine.
 t_quiet() {
 CASE=quiet; case_ quiet
 for e in PreToolUse PostToolUse PostToolUseFailure; do
   h=$(line "$e") || fail "no one filing or filed Bash hook line of $e in hooks.json"
-  out=$(run "$h" "$(input ls "{hook_event_name: \"$e\"}")"); rc=$?
-  [ "$rc" = 0 ] && [ -z "$out" ] || fail "the $e line for ls did not end quietly (exit $rc): $out"
+  out=$(run "$h" "$(input ls "{hook_event_name: \"$e\"}")" 2>"$T/err"); rc=$?
+  [ "$rc" = 0 ] && [ -z "$out" ] && [ ! -s "$T/err" ] || fail "the $e line for ls did not end quietly (exit $rc): $out; stderr: $(cat "$T/err")"
 done
 [ ! -e "$T/marks" ] || fail "a Bash call that files no issue started the engine: $(cat "$T/marks")"
 [ ! -e "$T/calls" ] || fail "a Bash call that files no issue reached a record: $(cat "$T/calls")"
@@ -59,6 +60,17 @@ grep -qx 'alpha control adopt 41' "$T/calls" || fail "the issue filed is not hel
 jq -e '.hookSpecificOutput.additionalContext | test("Held in Conveyor \\(alpha: 41\\)")' <<<"$out" >/dev/null || fail "filed did not say the issue is held: $out"
 out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_input: {command: $c, run_in_background: true}}')")
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "a filing command run in the background was not refused: $out"
+}
+
+# Bug caught: the hook runner of the filing tests (hook_stdout, tests/hookout-helper.sh) took the hook's stderr in with
+# its stdout, so a deny printed only to stderr passed each check that a filing was refused, though Claude Code reads a
+# PreToolUse deny on stdout only. A hook line that prints a deny on stderr gives no output, and the deny is on stderr.
+t_stderr() {
+CASE=stderr; case_ stderr
+local h='printf %s\\n "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}" >&2'
+out=$(run "$h" '{}' 2>"$T/err")
+[ -z "$out" ] || fail "a deny printed to stderr was taken as the hook's output; hook line: $h; output: $out"
+jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$T/err" >/dev/null || fail "the hook's stderr was not passed on; hook line: $h; stderr: $(cat "$T/err")"
 }
 
 # A testissue command files through the engine, not gh: its filing hook still starts foreman.sh filing (which refuses a
@@ -126,15 +138,15 @@ refused() {
   # Bug: a line written with no time never ages out; the filing hook adds its line with the time it was added.
   [ "$(cut -f3,4 "$in")" = "x1"$'\t'"$now" ] || fail "the filing hook did not add its line with its time $now; command: $c; in: $(cat "$in")"
   [ "${2:-}" != legacy ] || { cut -f1-3 "$in" > "$in.new" && mv "$in.new" "$in" && touch -d "@$now" "$in"; } || fail "the older engine's line was not made"
-  out=$(CONVEYOR_NOW=$((now + $1)) run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x2"}')")
+  out=$(CONVEYOR_NOW=$((now + $1)) run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x2"}')" 2>>"$T/err")
   case $out in *permissionDecision*) fail "the second filing was refused; command: $c; output: $out" ;; esac
-  out+=$(CONVEYOR_NOW=$((now + $1)) run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse", tool_use_id: "x2"}')")
+  out+=$(CONVEYOR_NOW=$((now + $1)) run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse", tool_use_id: "x2"}')" 2>>"$T/err")
 }
 # D1: a refused filing 601 s old no longer holds start: the next filing's end sets it back to queue, and says so.
 t_refusedold() {
 CASE=refusedold; case_ refusedold; refused 601
 [ "$(cat "$T/start")" = queue ] || fail "a refused filing 601 s old kept start held after another filing ended; command: gh issue create; output: $out; in: $(cat "$XDG_CONFIG_HOME/conveyor/filing/in"); calls: $(cat "$T/calls")"
-case $out in *'session s1 had no filed hook'*) ;; *) fail "dropping the refused filing's line was not said with its session; output: $out" ;; esac
+case $(cat "$T/err") in *'session s1 had no filed hook'*) ;; *) fail "dropping the refused filing's line was not said with its session on stderr; command: gh issue create; stderr: $(cat "$T/err")" ;; esac
 [ ! -s "$XDG_CONFIG_HOME/conveyor/filing/in" ] || fail "the refused filing's line was not dropped: $(cat "$XDG_CONFIG_HOME/conveyor/filing/in")"
 }
 # A refused filing 599 s old may still be in flight: start stays held.
@@ -167,7 +179,7 @@ out=$(unset CONVEYOR_LANE; run "$(line PostToolUse)" "$(input "$c" '{hook_event_
 [ "$(cat "$T/start")" = queue ] || fail "filed of a session no longer filing did not end its filing; command: $c; output: $out; calls: $(cat "$T/calls")"
 }
 
-cases=(quiet files testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved)
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
