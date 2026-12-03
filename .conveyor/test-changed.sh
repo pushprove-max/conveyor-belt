@@ -436,7 +436,7 @@ spdxcheck() {
 }
 # checks: the checks every run makes (the unit cases of the changed engine files, the map check, the test lint, no browser
 # tests, no records split, no function name the engine's test runner loads twice, the SPDX line of the changed source
-# files, shellcheck, the plugin's validate when the change touches it), printing what they
+# files, the docs checks of .conveyor/checks/, shellcheck, the plugin's validate when the change touches it), printing what they
 # find; exit 1 when one fails. In one-file mode in a test step they run once a tree (below), not on every run.
 checks() {
 local rc=0 scfiles scrc scout keep new f pv pvout moved pvhead pvmain
@@ -454,6 +454,12 @@ bash .conveyor/no-browser-tests.sh || rc=1
 bash .conveyor/no-records-split.sh || rc=1
 fnclashcheck || rc=1
 spdxcheck || rc=1
+# The docs checks (issue 2716): the pages against the code, on every card whatever it changes, as a change to code (a
+# new command or setting) makes their gap. Each prints its own FAIL line. As with the scanners above (scannerhere), a
+# repository with no such check at HEAD or here has none; one the change removes fails.
+for f in readme readme-pages claude-md no-actions; do
+  scannerhere ".conveyor/checks/$f.sh"; case $? in 0) bash ".conveyor/checks/$f.sh" || rc=1 ;; 2) rc=1 ;; esac
+done
 # The shellcheck of each changed .sh file, with the map check too (issue 525): a warning or error (-S warning) on a
 # line the change added or changed (every line of a new file) fails the run, printed with its file and line; one on a line it
 # did not touch does not (the engine's files hold old ones). shellcheck runs through .conveyor/lint-shell.sh, the
@@ -1881,19 +1887,6 @@ mapcases() {
   [ -n "$COVCASES" ] && [ -f "$1" ] \
     && [ -z "$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$1" | LC_ALL=C sort -u | LC_ALL=C comm -23 - <(printf '%s\n' "$COVCASES"))" ]
 }
-# addedsrc <file>: whether spdx.test.sh is here and the file is a source file the change adds (none at HEAD), of the
-# kinds spdx.test.sh checks; pick() then selects spdx.test.sh and puts it in DOCALSO, which the list mode hands the
-# loop (CONVEYOR_TEST_ALSO), as no map or link gives it the loop. Bug: only a traced pass of it named the folders as
-# inputs; a full-suite run traces nothing, so with no such pass no map, link or name selected it, and a new
-# hooks/new.sh with no SPDX line ran no test that fails on it.
-addedsrc() {
-  [ -f spdx.test.sh ] && [ -f "$1" ] && ! git cat-file -e "HEAD:$1" 2>/dev/null || return 1
-  case $1 in
-    .claude/dashboard/vendor/*) return 1 ;;
-    *.sh | *.py | *.js | *.mjs | *.cjs | *.ts | *.tsx | *.css | *.html | .github/*.yml | .github/*.yaml) return 0 ;;
-    *) [[ ${1##*/} != *.* ]] && [ "$(head -c 2 "$1")" = '#!' ] ;;
-  esac
-}
 # The tests of the changed files <file>...: into run (test files), area (engine case files) and all (the whole engine
 # test), then (but in textonly's pick) pick's cases (the engine runner's cases, none for all of them) and run[the runner].
 pick() {
@@ -1923,7 +1916,6 @@ for f; do
     case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1 ;; esac
     linked[$t$'\t'$f]=1
   done <<<"$LINKS"
-  [ -n "$NOTEXT" ] || ! addedsrc "$f" || { run[spdx.test.sh]=1; DOCALSO+=spdx.test.sh$'\n'; }
   [ -z "$co" ] || continue
   # A page: the tests that name its path (doctests), whatever else selects.
   [ -n "$NOTEXT" ] || case $f in *.md) doctests "$f" ;; esac

@@ -92,8 +92,7 @@
   "docs/commands.md": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh"
+    ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   "docs/configuration.md": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -102,14 +101,12 @@
     ".claude/scripts/__tests__/dashboard-view.overview.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh",
     "conveyor/tests/landmerge.test.sh"
   ],
   "docs/setup.md": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh"
+    ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   ".claude/dashboard/app.css": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -190,8 +187,7 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   ".conveyor/spdx.sh": [
-    ".conveyor/test-changed-map.test.sh",
-    "spdx.test.sh"
+    ".conveyor/test-changed-map.test.sh"
   ],
   ".conveyor/test-changed-areas.test.sh": [
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
@@ -222,9 +218,6 @@
     ".conveyor/test-full-share.test.sh",
     ".conveyor/test-full-tmp.test.sh",
     ".conveyor/test-share-fds.test.sh"
-  ],
-  "AGENTS.md": [
-    "CLAUDE.test.sh"
   ],
   "CLAUDE.md": [
     "conveyor/tests/snapexec.test.sh"
@@ -464,7 +457,6 @@
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard-view.rules-index.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh",
     "conveyor/tests/landmerge.test.sh",
     "docs-claims.test.sh"
   ],
@@ -573,7 +565,6 @@
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh",
     "conveyor/foreman/foreman.test.sh"
   ],
   "conveyor/foreman/waiter.sh": [
@@ -838,11 +829,7 @@
   "docs/cards.md": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh",
     "conveyor/foreman/foreman.test.sh"
-  ],
-  "docs/releases.md": [
-    "README-pages.test.sh"
   ],
   "conveyor/lib/modelpick.sh": [
     "conveyor/tests/batch.test.sh"
@@ -861,8 +848,7 @@
     ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   "docs/units.md": [
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh"
+    ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   "hooks/sources.test.tsx": [
     ".claude/scripts/__tests__/dashboard.test.sh",
@@ -1228,15 +1214,6 @@
     ".claude/hooks/__tests__/git-safety-quoted-options.refute.test.sh",
     ".claude/hooks/__tests__/git-safety.test.sh",
     ".claude/hooks/__tests__/plugin-hooks.test.sh"
-  ],
-  "docs/benchmarks.md": [
-    "README-pages.test.sh"
-  ],
-  "docs/credits.md": [
-    "README-pages.test.sh"
-  ],
-  "docs/lanes.md": [
-    "README-pages.test.sh"
   ],
   "conveyor/tests/*.test.sh": [
     "conveyor/tests/testcountrunner.test.sh#casefnclash"

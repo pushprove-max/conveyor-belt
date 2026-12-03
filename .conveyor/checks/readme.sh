@@ -10,7 +10,7 @@
 # and docs/*.md, which the README links for the rest): each part of the belt, every command conveyor.sh takes, named,
 # and each slash command they name one of the plugin's commands.
 set -uo pipefail
-SRC=$(cd "$(dirname "$0")" && pwd -P)
+SRC=$(cd "$(dirname "$0")/../.." && pwd -P)
 fail() { echo "FAIL [readme]: $*" >&2; exit 1; }
 
 # A reader finds each part of the belt named on a page, the sections in the front page's order, the real account in

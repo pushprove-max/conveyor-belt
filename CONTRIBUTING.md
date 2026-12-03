@@ -24,9 +24,9 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 
 - Every source file the project writes (shell, Python, JavaScript, TypeScript, CSS, HTML and the YAML under
   `.github/`) starts with `SPDX-License-Identifier: Apache-2.0` in that language's comment form, after the shebang
-  or the HTML doctype where there is one. Vendored files keep their own license. `spdx.test.sh` fails, naming the
-  file, on a source file without it, and the checks of each card (`bash .conveyor/test-changed.sh --checks`) fail on
-  a source file the change adds or changes without it.
+  or the HTML doctype where there is one. Vendored files keep their own license. The checks of each card
+  (`bash .conveyor/test-changed.sh --checks`) fail, naming the file, on a source file the change adds or changes
+  without it.
 - The smallest change that fully solves the issue; no feature flags, no compatibility code for old data.
 - shellcheck is the linter of the shell files: the pack's `lint` field runs `.conveyor/lint-shell.sh` on each changed
   `.sh` file, and `bash .conveyor/test-changed.sh` fails on a warning on a line the change added or changed. A file

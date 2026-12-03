@@ -18,7 +18,7 @@
 # Then fixtures: a paragraph with three tells, a page set missing one name, a page with each leftover and a dead
 # reference, and a front page and a docs page with each internal must each fail, naming what failed.
 set -uo pipefail
-SRC=$(cd "$(dirname "$0")" && pwd -P)
+SRC=$(cd "$(dirname "$0")/../.." && pwd -P)
 W=$(mktemp -d) || exit 1; trap 'rm -rf "$W"' EXIT
 git -C "$SRC" ls-files -co --exclude-standard > "$W/files" || { echo "FAIL [pages]: git cannot list the files" >&2; exit 1; }
 # The command and setting names a user types that the README named before the move (issue 622), one a line.
@@ -390,7 +390,7 @@ fails += ["no page names %s" % n for n in missing_names([texts[p] for p in user]
 def ref_files(files):
     """The files whose references to a page heading are read: not this test, nor a binary or lock file, nor the release
     notes (docs/releases/*.md): `conveyor.sh release` writes them as the owner saved them, and no card can change them."""
-    return [rel for rel in files if rel != "README-pages.test.sh" and not rel.startswith("docs/releases/")
+    return [rel for rel in files if rel != ".conveyor/checks/readme-pages.sh" and not rel.startswith("docs/releases/")
             and not rel.endswith((".gif", ".mp4", ".svg", ".png", ".lock", "package-lock.json"))]
 
 for rel in ref_files(tracked):

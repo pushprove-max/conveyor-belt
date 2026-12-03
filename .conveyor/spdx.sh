@@ -5,8 +5,8 @@
 # from the working folder), or with none, of every file git tracks here. The source files are the shell, Python,
 # JavaScript, TypeScript, CSS and HTML files, the YAML under .github/ and any file with no extension that starts with a
 # shebang; the vendored files (.claude/dashboard/vendor/) keep their own license, and a named file of another kind is
-# skipped. Exit 1 when a file is named, 2 when a named file is not there or the files cannot be read. spdx.test.sh runs
-# it on the whole repository; test-changed.sh's checks() runs it on the files a change adds or changes.
+# skipped. Exit 1 when a file is named, 2 when a named file is not there or the files cannot be read. test-changed.sh's
+# checks() runs it on the files a change adds or changes.
 set -uo pipefail
 src=()
 for f in "$@"; do [ -f "$f" ] || { echo "spdx.sh: no such file: $f" >&2; exit 2; }; done

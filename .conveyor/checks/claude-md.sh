@@ -7,7 +7,7 @@
 # - AGENTS.md missing, or a second copy of CLAUDE.md that can drift from it: it is a link to CLAUDE.md, so Codex (which
 #   reads AGENTS.md by itself) and the reviews given the worktree's AGENTS.md (conveyor/lib/review.sh) read the same text.
 set -uo pipefail
-SRC=$(cd "$(dirname "$0")" && pwd -P)
+SRC=$(cd "$(dirname "$0")/../.." && pwd -P)
 fail() { echo "FAIL [claude-md]: $*" >&2; exit 1; }
 cd "$SRC" || exit 1
 
