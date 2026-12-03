@@ -239,7 +239,9 @@ is slower meanwhile), which adds `--machine local` to the command, so that this 
 as it is. With the rule on this machine, the Foreman does not ask this question.
 
 A watcher wakes the Foreman when something needs it. The wake holds the outcome, so the Foreman does not have to look
-it up:
+it up. The Conveyor watcher reads each project every 60 seconds. While the Board on the same machine is idle (see
+[The Board](board.md)), it reads them every 600 seconds, and within 60 seconds after the Board stops being idle, every 60
+seconds again:
 
 - A card that the Foreman waits for lands: the wake names its commit. While another card that the Foreman waits for
   is still on the belt and not blocked, the wake is held. When the last of them lands, one wake names each landing and

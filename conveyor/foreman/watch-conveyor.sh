@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# watch-conveyor.sh [--once | --status [<project>]] -- the Foreman's Conveyor watcher, run by waiter.sh. Once a minute it asks the
+# watch-conveyor.sh [--once | --status [<project>]] -- the Foreman's Conveyor watcher, run by waiter.sh. Once a minute (every 10 minutes while the Board is idle: waitpoll()) it asks the
 # Foreman's own record, or each record of its group (lib.sh mine), never another project's, for `conveyor.sh
 # snapshot` (lib.sh ask), or, when that read fails or is slow, `conveyor.sh health` for the blocked, waiting and
 # before entries (record()), and, on any NEW problem, puts one wake in pending and
@@ -71,11 +71,11 @@
 # --status prints the records' state for the Foreman to read, and reports nothing as seen (STATUS, below).
 # For tests: CONVEYOR_FOREMAN_ASK (lib.sh), CONVEYOR_FOREMAN_NOW (the clock, epoch seconds), --once (one poll: exit 0 with a wake put, 1 with nothing new).
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pushblock.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pushblock.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pollwait.sh" || exit 1
 SEEN=$FD/conveyor-reported.txt HELDF=$FD/conveyor-held.txt
 # The poll log, and this poll's outcome a record a line (record(), for the poll log): see the main loop, below.
 PLOG=$FD/conveyor-polls.log POLLF=$FD/conveyor-poll.now PLOG_MAX=1000
-POLL=60 DOWN_S=120 SLOW_S=150 PUSH_S=600
+POLL=60 DOWN_S=120 SLOW_S=150 PUSH_S=600 GAP=$POLL # GAP: the last wait between two polls (waitpoll(), pollwait.sh)
 # The kinds of the Board's Needs you, the list the Board reads too: one that does not read stops the watcher here,
 # never as a record read as unreachable.
 KINDS=$FHERE/../../.claude/scripts/dashboard_needs.json
@@ -545,7 +545,7 @@ record() { # <repo> <main> <now> <await>
   local fails
   read -r first last fails 2>/dev/null < "$down" || first=
   local goes=1
-  [[ $first =~ ^[0-9]+$ ]] && [[ $last =~ ^[0-9]+$ ]] && [ $((now - last)) -le $((POLL * 3)) ] || { first=$now goes='' fails=0; }
+  [[ $first =~ ^[0-9]+$ ]] && [[ $last =~ ^[0-9]+$ ]] && [ $((now - last)) -le $((GAP * 3)) ] || { first=$now goes='' fails=0; }
   [[ $fails =~ ^[0-9]+$ ]] || fails=0
   # A failed read that would make the record unreachable is read once more with the longer wait SLOW_S first (#241):
   # under a high machine load a live engine's snapshot can take longer than the first wait. An engine that fails
@@ -605,7 +605,7 @@ record() { # <repo> <main> <now> <await>
     thirdpoll() { # <key> <its file>: the key left in cur only on the third poll in a row that lists it
       local n t r
       grep -q "^$1"$'\t' <<<"$cur" || { rm -f "$2"; return; }
-      read -r n t r 2>/dev/null < "$2" && [[ $n =~ ^[0-9]+$ ]] && [[ $t =~ ^[0-9]+$ ]] && [ $((now - t)) -le $((POLL * 3)) ] || n=0
+      read -r n t r 2>/dev/null < "$2" && [[ $n =~ ^[0-9]+$ ]] && [[ $t =~ ^[0-9]+$ ]] && [ $((now - t)) -le $((GAP * 3)) ] || n=0
       { [ -n "$hread" ] && [ "$n" != 0 ] && [ "$r" = "$hread" ]; } || n=$((n + 1))
       [ "$n" -lt 3 ] || return 0
       printf '%s %s %s\n' "$n" "$now" "$hread" > "$2"; cur=$(grep -v "^$1"$'\t' <<<"$cur")
@@ -735,7 +735,7 @@ poll() { # 0 when a wake was put in pending; 2 when one was due but the session'
     local r f a l c
     while IFS=$'\t' read -r r _; do
       for f in "$FD/conveyor-down-$r.txt" "$FD/conveyor-ghreach-$r.txt" "$FD/conveyor-ghout-$r.txt"; do
-        read -r a l c 2>/dev/null < "$f" && [[ $l =~ ^[0-9]+$ ]] && [ $((now - l)) -le $((POLL * 3)) ] \
+        read -r a l c 2>/dev/null < "$f" && [[ $l =~ ^[0-9]+$ ]] && [ $((now - l)) -le $((GAP * 3)) ] \
           && echo "$a $((now + EPOCHSECONDS - p0)) $c" > "$f"
       done
     done <<<"$RECS"
@@ -796,5 +796,5 @@ while :; do
     [ "$(wc -l < "$PLOG")" -le "$PLOG_MAX" ] || { tail -n $((PLOG_MAX / 2)) "$PLOG" > "$PLOG.tmp" && mv "$PLOG.tmp" "$PLOG"; }; } 2>/dev/null
   [ "$rc" != 0 ] && [ "$rc" != 2 ] || exit 0
   [ "${1:-}" != --once ] || exit 1
-  sleep "$POLL"
+  waitpoll
 done

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard.sh, sourced by it, never run: the user service (--install, --restart, --update, --uninstall),
-# the wait of its --loop between two cycles (pause) and the page server's certificate.
+# the wait of its --loop between two cycles (pause) and the page server's certificate. The Foreman's watcher
+# (conveyor/foreman/pollwait.sh) sources it too, for idle and pause, with OUT the Board's folder.
 
 # The idle flag: idle.json beside data.js, {idle, since}, which dashboard_stream.py writes at least every 10 s. One
 # older than IDLE_FRESH s (no feed writes it), or of any other shape, reads as not idle.
@@ -14,10 +15,11 @@ idle() {
 }
 # pause -- --loop's wait between two cycles: one 60 s tick, then more while idle, up to IDLE_CYCLE s in all; the first
 # tick after the flag clears ends it. Each sleep is waited for in the background: a foreground sleep would hold off the
-# TERM trap that stops the server.
-pause() {
+# TERM trap that stops the server. A command given runs at each tick that goes on waiting (the Foreman's watcher renews
+# its notes there: pollwait.sh); the Board gives none.
+pause() { # [<command> [args]]
   local w=0
-  while sleep 60 & wait $!; w=$((w + 60)); [ "$w" -lt "$IDLE_CYCLE" ] && idle; do :; done
+  while sleep 60 & wait $!; w=$((w + 60)); [ "$w" -lt "$IDLE_CYCLE" ] && idle; do "$@"; done
 }
 
 # The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX): --restart and --uninstall find the job by it.

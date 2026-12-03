@@ -388,6 +388,9 @@ When the feed is live and no card changes for 300 seconds, the Board goes idle. 
 more before it says **Stale**. A new issue, a Board action and a card change
 show on the page as before. The first card change clears the flag, and the Board reads those parts again within 60
 seconds. When the stream from the build machine is down, or the feed stops, the Board does not go idle.
+The Foreman's Conveyor watcher on the same machine reads the same flag. While the Board is idle, the watcher asks the
+build machine for its state every 600 seconds, not every 60 seconds. Within 60 seconds after the flag clears, it asks
+every 60 seconds again.
 
 Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
 this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
