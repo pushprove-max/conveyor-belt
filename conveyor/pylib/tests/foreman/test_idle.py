@@ -89,6 +89,9 @@ PROBLEM = (
     ("noloop\t", snap({"loop": False})),
     ("push\t", snap({"pushFailingSince": T, "pushError": {"reason": "r"}})),
     ("push:abc\t", snap({"pushFailingSince": T, "pushError": {"kind": "check", "sha": "abc"}})),
+    # The push block's fix card in a step of the belt, with a loop running: its own row and kind, not push blocked.
+    ("push:abc:c9:flight\tpush fix in flight", snap({"pushFailingSince": T, "pushError": {
+        "kind": "check", "sha": "abc", "fix": {"card": "c9", "state": "build", "needsYou": False}}})),
     (f"pushflaky:{T}\t", snap({"pushFlaky": {"time": T, "issues": [7], "files": ["a.test.sh"]}})),
     (f"refused:c1:{T}\t", snap({"refused": [dict(CARD, reason="r")]})),
     (f"machine:{T}\t", snap({"machineHold": {"since": T, "controls": ["x"]}})),
@@ -159,10 +162,11 @@ class Idle(unittest.TestCase):
             with self.subTest(problem=e):
                 self.assertTrue(any(x.startswith(e) for x in got), f"snapshot {s!r}: PROBLEMS gave {got}, not {e!r}")
         self.assertEqual(rows[f"problem {PROBLEM[0][0]!r}"], ["idle\tidle"], f"snapshot {PROBLEM[0][1]!r}")
-        # Bug it catches: a problem of PROBLEMS with no snapshot here (a key it names, or a Needs you kind of KINDS),
-        # so D3's "each problem" goes untested; a new problem must come with its snapshot.
+        # Bug it catches: a problem of PROBLEMS with no snapshot here (a key it names, a fixed end of a key such as
+        # push's ":flight", or a Needs you kind of KINDS), so D3's "each problem" goes untested; a new problem must come
+        # with its snapshot.
         seen = {p for got in rows.values() for x in got for p in re.split("[:\t]", x)}
-        keys = set(re.findall(r'\["([A-Za-z]+)[:"]', problems))
+        keys = set(re.findall(r'\["([A-Za-z]+)[:"]', problems)) | set(re.findall(r'\):([a-z]+)"', problems))
         with open(KINDS, encoding="utf-8") as f:
             kinds = {k["kind"] for k in json.load(f)} - {"waiting", "before", "blocked", "stopped"}
         self.assertGreater(len(keys), 20, f"no problem keys read from PROBLEMS: {problems[:200]!r}")
