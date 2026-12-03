@@ -29,8 +29,12 @@ OCIDRE='^[0-9A-Za-z_-]+$'
 OCSESSID='first(inputs | fromjson? | objects | .sessionID | strings | select(test("'"$OCIDRE"'")))'
 # OCANSWERED: whether an OpenCode output holds an answer of the model: a text, a tool call or a finished step.
 OCANSWERED='any(inputs | fromjson? | objects; .type | IN("text", "tool_use", "step_finish"))'
+# CPDEFS: the jq tests of a line that shows a session compacting its context: cpclaude, a Claude output's
+# compact_boundary event; cpcodex, a Codex session file's compacted line. claudelast() and perf_streamread()
+# (lib/perf.sh, which adds Claude's trigger auto) both read them.
+CPDEFS='def cpclaude: .type == "system" and .subtype == "compact_boundary"; def cpcodex: .type == "compacted"; '
 # CPBOUND: whether a Claude output shows its session compacting its context.
-CPBOUND='any(inputs | fromjson? | objects; .type == "system" and .subtype == "compact_boundary")'
+CPBOUND=$CPDEFS'any(inputs | fromjson? | objects; cpclaude)'
 # CLCTX: the context of a Claude output's last answer (input, cache read and cache write tokens); nothing when none.
 CLCTX='[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
   | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add'
@@ -57,7 +61,7 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
     # so its session file stays for apitries()'s resume of a build; no fix resumes it (fixresume()).
     codex) id=$(cxthread "$1.out") && roll=$(cxroll "$id") && [ -n "$roll" ] \
       && ctx=$(grep '"token_count"' "$roll" | tail -n 1 | jq -r '.payload.info.last_token_usage.input_tokens | numbers' 2>/dev/null) \
-      && cp=$(jq -Rn 'any(inputs | fromjson? | objects; .type == "compacted")' "$roll" 2>/dev/null)
+      && cp=$(jq -Rn "$CPDEFS"'any(inputs | fromjson? | objects; cpcodex)' "$roll" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || ctx=null ;;
   esac
   [[ $cp =~ ^(true|false)$ ]] || cp=null

@@ -105,13 +105,12 @@ mapredo() { # <dir> <folder> [<to>]
     esac
   done < "$o/diff" > "$o/changes" || return 1
   jq -r 'select(startswith("gone\t")) | ltrimstr("gone\t")' -R "$o/changes" > "$o/gone" || return 1
-  jq -r --rawfile d "$o/changes" --rawfile ts <(maptests "$d" "$(jq -r '.language // ""' "$f")") '
+  jq -r --rawfile d "$o/changes" --rawfile ts <(maptests "$d" "$(jq -r '.language // ""' "$f")") "$GOPKGDIR"'
     def ls: split("\n") | map(select(. != ""));
-    def dir: if test("/") then sub("/[^/]*$"; "") else "." end;
     ($ts | ls | INDEX(.)) as $t | [$d | ls[] | split("\t") | select(length == 2)] as $d | .sources as $s | .language as $l
     | [($d[] | select(.[0] == "new") | .[1]), ($d[] | select(.[0] != "new") | $s[.[1]][]?)] | map(select($t[.])) as $r
     | if $l == "go" then
-        ([$r[], ($d[] | select(.[0] == "gone") | .[1] | select(endswith("_test.go")))] | map(dir) | INDEX(.)) as $p
-        | [$t | keys[] | select($p[dir])]
+        ([$r[], ($d[] | select(.[0] == "gone") | .[1] | select(endswith("_test.go")))] | map(gopkgdir) | INDEX(.)) as $p
+        | [$t | keys[] | select($p[gopkgdir])]
       else $r end | unique[]' "$f" > "$o/run"
 }

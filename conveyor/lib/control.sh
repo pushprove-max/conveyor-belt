@@ -22,7 +22,8 @@
 # released is when the owner last released each issue the record or a label held (`control release`, the Board's
 # Queue, its "Remove the label and queue it"), keyed
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
-# hold of the issue takes its entry out; a closed issue keeps it, so the release still shows if the issue is reopened.
+# hold of the issue takes its entry out, unless a split holds it as its umbrella (control hold, below); a closed issue
+# keeps it, so the release still shows if the issue is reopened.
 # The entry of an issue not the owner's (openedby's role collaborator or outside, lib/paths.sh) is {at, sum: the sha256
 # of its body then}, the body and its title then kept in RELBODIES (relsums(); after the same-file check's own Depends on line, the new
 # body and its sum: relkeep(), lib/pick.sh); changed is added, the login of who changed the body after
