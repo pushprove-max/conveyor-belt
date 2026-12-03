@@ -17,6 +17,12 @@
 # Usage: shim.sh <path in the plugin> [<arg>...]
 set -uo pipefail
 [ $# -ge 1 ] || { echo "usage: shim.sh <path in the plugin> [<arg>...]" >&2; exit 2; }
+# Every git the shim and the hook it runs start reads core.fsmonitor=false (conveyor/lib/nofsmonitor.sh): with a
+# monitor daemon that hung, the guard's `git ls-files` waited past the hook's 30 s limit, and Claude Code blocked the
+# call with no reason. A count that is not a number is left as it is: git then refuses each call, and a hook does
+# nothing (below).
+here=.; [[ ${BASH_SOURCE[0]} != */* ]] || here=${BASH_SOURCE[0]%/*}
+. "$here/conveyor/lib/nofsmonitor.sh" 2>/dev/null && nofsmonitor
 top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
 # waitercheck: the hook `waiter.sh --check` (each tool call and prompt of every session runs it) ends here, before the
 # shim reads the pack or runs the engine, when it has nothing to do; else it returns and the hook goes on. The session
