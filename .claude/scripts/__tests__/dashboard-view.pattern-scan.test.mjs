@@ -5,7 +5,7 @@
 // newest scan that ended done, whose Dismiss and File are the only controls that send. Shared setup:
 // dashboard-view.helpers.mjs (TA.snap()).
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, act, cases, clone, pickProject, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp, rec, type, pick, said, reply, ID1 } = TA;
@@ -100,8 +100,117 @@ test('Commit patterns: each mode sends its exact flags, an empty area or diff se
     type(act(box(w), `pattern-${mode}`), '  ');
     act(box(w), 'pattern-run').click();
     assert.equal(w.posts.length, 0, `an empty ${mode} is not sent`);
-    assert.equal(said(w), why);
+    assert.equal(box(w).querySelector('.tests-refused').textContent, why, `the refusal of an empty ${mode} shows under Run scan`);
   }
+});
+
+// The answer to Run scan, held until the test releases it with the reply r.
+function hold(w) {
+  let go;
+  w.reply = new Promise((r) => { go = r; });
+  return (r) => { go(r); return settle(); };
+}
+const liveOf = (w) => box(w).querySelector('.tests-patterns-live');
+const TOLD = 'Started. Its text shows here as it comes.';
+
+// Bug it guards (#2680): Run scan showed nothing in its box from the click until the next data refresh brought the
+// running scan, about 2 minutes on: the answer went to the panel's note, far below, and the button stayed as it was.
+test('Commit patterns: Run scan shows the sending box at once, then Started with the answer, until the data shows the scan running', async () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, withScan({}, EMPTY));
+  const answer = hold(w);
+  act(box(w), 'pattern-run').click();
+  assert.equal(posts(w).length, 1, 'the click sends pattern-scan');
+  assert.ok(liveOf(w), 'the box shows before the answer comes');
+  assert.equal(act(box(w), 'pattern-run'), null, 'no Run scan while it waits');
+  assert.equal(liveOf(w).querySelector('.board-label').textContent, 'Commit pattern scan');
+  assert.equal(liveOf(w).querySelector('progress').getAttribute('aria-label'), 'Sending: Commit pattern scan');
+  assert.equal(liveOf(w).querySelector('.board-from').textContent, 'sent to the build machine, waiting for its answer.');
+  await answer(reply('conveyor: pattern scan 0123456789ab queued'));
+  assert.ok(liveOf(w).querySelector('progress'), 'the bar stays after the answer');
+  assert.equal(liveOf(w).querySelector('pre.tests-out').textContent, TOLD);
+  assert.equal(liveOf(w).querySelector('.board-from').textContent, 'pattern scan 0123456789ab queued', 'the answer shows under it');
+  assert.equal(act(box(w), 'pattern-run'), null, 'no Run scan before the data shows the scan');
+  next(w, withScan({}, EMPTY));
+  assert.equal(liveOf(w).querySelector('pre.tests-out').textContent, TOLD, 'a refresh with no running scan keeps the started box');
+  next(w, withScan({}, { ...EMPTY, running: rec({ action: 'pattern-scan', file: null }) }));
+  assert.equal(liveOf(w).querySelector('progress').getAttribute('aria-label'), 'Time used: Commit pattern scan', 'runBox() takes over');
+  assert.ok(act(liveOf(w), 'pattern-stop'), 'with its Stop');
+  next(w, withScan({}, EMPTY));
+  assert.equal(liveOf(w), null, 'the sending state is gone: the scan that ended does not bring it back');
+  assert.ok(act(box(w), 'pattern-run'), 'Run scan is back');
+});
+
+// Bug it guards (#2680): a refused Run scan said why only in the panel's note, out of sight below the box; and with
+// the reason under the button, the note still said it again as "Not done:".
+test('Commit patterns: a refused Run scan brings the button back with Not started: <why> in the box', async () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, withScan({}, EMPTY));
+  const answer = hold(w);
+  act(box(w), 'pattern-run').click();
+  await answer({ ok: false, status: 409, text: () => Promise.resolve('no ref `v9` here') });
+  assert.equal(liveOf(w), null, 'no live box after a refusal');
+  assert.ok(act(box(w), 'pattern-run'), 'Run scan is back');
+  const no = box(w).querySelector('.tests-refused');
+  assert.equal(no.textContent, 'Not started: no ref v9 here');
+  assert.equal(no.querySelector('code') && no.querySelector('code').textContent, 'v9', 'the reason is drawn by the shared text parts: its code span as code');
+  assert.equal(said(w), '', 'the panel\'s note does not say the refusal again');
+});
+
+// Bug it guards (#2680): Run scan's state of one project showed in another: its Started box hid that project's own
+// Run scan.
+test('Commit patterns: a Run scan of one project does not show in another', async () => {
+  const w = boot({ tab: 'tests' }), d = withScan({}, EMPTY), t = d.panels.tests.data;
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  Object.assign(t, { repos: ['sample', 'widgetshop'], others: { widgetshop: { repo: 'widgetshop', tests: clone(t.tests), machine: t.machine, control: t.control } } });
+  deliver(w, d);
+  pickProject(w, 'sample');
+  w.reply = reply('queued');
+  act(box(w), 'pattern-run').click();
+  await settle();
+  assert.equal(liveOf(w).querySelector('pre.tests-out').textContent, TOLD, 'sample shows its started scan');
+  pickProject(w, 'widgetshop');
+  assert.equal(liveOf(w), null, 'widgetshop shows no box of sample\'s scan');
+  assert.ok(act(box(w), 'pattern-run'), 'widgetshop has its own Run scan');
+});
+
+// Bug it guards (#2680): a scan the build machine took but never showed running kept the sending box for good (a
+// refresh with the same data draws nothing, so only the page's own timer can end it), and a scan that ran and ended
+// between two refreshes kept it too, as no refresh showed it running.
+// The 5 minutes count from the answer, not the click (an answer 10 s late gave the box only 4 min 50 s), and the
+// store's start, kept in whole seconds, counts a scan begun later in the click's own second as begun after it.
+test('Commit patterns: a started scan not shown running 5 minutes on gives Run scan back with a line; one that ended at once clears it', async () => {
+  const w = boot({ tab: 'tests' }), LATE = 5 * 60 * 1000;
+  deliver(w, withScan({}, EMPTY));
+  let answer = hold(w);
+  w.timeouts.splice(0);
+  act(box(w), 'pattern-run').click();
+  w.clock += 10000;
+  await answer(reply('queued'));
+  const timer = w.timeouts.filter((t) => t.ms === LATE);
+  assert.equal(timer.length, 1, 'the started answer sets one 5-minute timer');
+  w.clock += LATE - 1;
+  next(w, withScan({}, { ...EMPTY, commitsSinceWatermark: 1 }));
+  assert.equal(liveOf(w).querySelector('pre.tests-out').textContent, TOLD, 'just under 5 minutes the box still waits');
+  w.clock += 1;
+  timer[0].fn();
+  assert.equal(liveOf(w), null, '5 minutes on, the box is gone');
+  assert.ok(act(box(w), 'pattern-run'), 'Run scan is back');
+  assert.match(box(w).querySelector('.tests-refused').textContent, /^The build machine took the scan at \d{1,2}:\d{2}( [AP]M)?, but the Board has not shown it running\.$/);
+
+  w.posts.splice(0);
+  w.clock = Math.floor(w.clock / 1000) * 1000 + 250;
+  const second = new Date(w.clock - 250).toISOString().replace(/\.\d+Z$/, 'Z');
+  answer = hold(w);
+  act(box(w), 'pattern-run').click();
+  await answer(reply('queued'));
+  assert.equal(liveOf(w).querySelector('pre.tests-out').textContent, TOLD, 'a new click starts again');
+  next(w, withScan({}, { ...EMPTY, latest: { ...LATEST, start: new Date(w.clock - 60000).toISOString().replace(/\.\d+Z$/, 'Z') } }));
+  assert.equal(liveOf(w).querySelector('pre.tests-out').textContent, TOLD, 'a scan of the store begun before the click\'s second keeps it');
+  next(w, withScan({}, { ...EMPTY, latest: { ...LATEST, start: second } }));
+  assert.equal(liveOf(w), null, `a scan of the store begun in the click's second (${second}) clears it`);
+  assert.equal(box(w).querySelector('.tests-refused'), null, 'with no line');
+  assert.ok(act(box(w), 'pattern-run'));
 });
 
 // Bugs it guards: a running scan showed no bar, no text, no Stop or no Copy; its text stayed the first one sent while

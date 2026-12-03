@@ -1837,7 +1837,11 @@ the Self-heals list, its dropped entries and the docs list. It does not change t
 
 The scan runs on the Tests model. To use a different model for one scan, pick a CLI, a model and an effort in
 **Model**. **Run scan** starts the scan (`conveyor.sh testaction pattern-scan`, in [commands](commands.md)). It changes
-nothing. With no Tests model and no model picked, the button is off and says why. While the scan runs, the box shows a
+nothing. With no Tests model and no model picked, the button is off and says why. When you click **Run scan**, the box
+shows a bar at once, with "sent to the build machine, waiting for its answer." When the build machine starts the scan,
+the box shows "Started." with its answer, until the scan shows as running. If the build machine refuses the scan,
+**Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
+after it started, **Run scan** comes back with a line that gives the time the build machine took the scan. While the scan runs, the box shows a
 bar of the time used, the text of the session as it comes, **Stop** and **Copy**. Only an admin can start or stop a
 scan.
 

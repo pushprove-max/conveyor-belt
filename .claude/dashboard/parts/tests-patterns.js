@@ -11,7 +11,9 @@
 // Diff scan (the engine's default with --diff, lib/patternscan.sh) and Commits + Self-heals else. CLI, Model and Effort pick a model for
 // this run alone (--model <cli>:<model>:<effort>), from the lists of the Debug a case box (parts/tests-debug.js); with
 // none picked, the Tests model runs it. Run scan sends POST control {action: pattern-scan, args: [the flags]}
-// (`conveyor.sh testaction pattern-scan`); with no Tests model and no model picked it is disabled and says so. While a
+// (`conveyor.sh testaction pattern-scan`); with no Tests model and no model picked it is disabled and says so. From its
+// click until the data shows the scan, the box shows a bar and the sending state, then the answer (S.psSent, sentBox());
+// a refusal shows under Run scan (#2680). While a
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
 // The newest scan that ended done (latest) opens in a drawer: its patterns by tier, each with its severity, how often
 // it recurs a week, its status in the store and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
@@ -37,7 +39,7 @@
 (function () {
   'use strict';
   let S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-    modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, NAME;
+    modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME, NAME;
   const WHY_MAX = 300;  // a reason to dismiss, as dashboard_server.py's said_ok (MAX_SAID) takes it
   const MODES = [['incremental', 'Incremental'], ['30d', 'Last 30d'], ['all', 'All commits'], ['area', 'Area / file'], ['diff', 'Diff scan']];
   const SOURCES = [['both', 'Commits + Self-heals'], ['commits', 'Commits only'], ['selfheals', 'Self-heals only']];
@@ -116,7 +118,7 @@
     return [mode, src, model];
   }
   // The flags of Run scan, or why it cannot start (a string). A path or range typed goes as typed: the build machine
-  // checks it (dashboard_server_patterns.py) and its refusal shows in the note.
+  // checks it (dashboard_server_patterns.py) and its refusal shows under Run scan (runRow()).
   function scanArgs() {
     const f = S.psForm, out = [], area = f.area.trim(), diff = f.diff.trim(), m = f.model.trim();
     if (f.mode === '30d' || f.mode === 'all') out.push('--since', f.mode);
@@ -129,17 +131,48 @@
     }
     return out;
   }
-  function runRow() {
+  // Run scan's state from its click until the data shows the scan (#2680), kept on this page alone: S.psSent,
+  // {at: the click's ms, state: sending, started or refused, text: the answer or why, took: the ms the started answer
+  // came}. Sending and started show the live box at once (sentBox()); a refusal shows under Run scan, and not in the
+  // panel's note. It goes when the data shows the scan running, or a scan of the store begun at or after the click's
+  // second (one that ran and ended between two refreshes: the store keeps whole seconds); a started scan not shown so
+  // LATE_MS after its answer gives Run scan back with a line that says so. It is of one project: take() (panels/tests.js)
+  // drops it when another project shows.
+  const LATE_MS = 5 * 60 * 1000;
+  const late = (s) => s.state === 'started' && S.ctx.now() - s.took >= LATE_MS;
+  function sent(a) {
+    const s = S.psSent, l = latest(), t = l && typeof l.start === 'string' ? Date.parse(l.start) : NaN;
+    // A send whose answer was for another project (send() calls no then on it) leaves sending with nothing busy.
+    if (s && (a || (s.state === 'started' && t >= Math.floor(s.at / 1000) * 1000) || (s.state === 'sending' && !S.busy))) S.psSent = null;
+    return S.psSent;
+  }
+  function runRow(s) {
     const h = S.ctx.h, row = h('div', 'tests-act-row'), can = !!(S.psForm.cli || tmodel());
     const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', () => {
-      const args = scanArgs();
-      if (typeof args === 'string') { say(`Not started: ${args}`); return; }
-      send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim());
+      const args = scanArgs(), at = S.ctx.now(), back = (state, text) => { S.psSent = { at, state, text, took: S.ctx.now() }; };
+      if (typeof args === 'string' || S.busy) { back('refused', typeof args === 'string' ? args : WAIT); draw(); return; }
+      back('sending', '');
+      // A refresh with the same data draws nothing, so the line of a scan not shown LATE_MS on is drawn by a timer.
+      const wait = () => { const s = S.psSent; setTimeout(() => { if (S.psSent === s) draw(); }, LATE_MS); };
+      // The refusal shows under Run scan alone: no gives send() an empty note in place of its "Not done:".
+      send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim(), (t) => { back('started', t.replace(/^conveyor: /, '')); wait(); },
+        (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; });
     });
     b.disabled = !can;
     row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing. Admins only.'
       : `${NO_SEAT} Or pick a CLI, a model and an effort for this scan.`));
-    return row;
+    if (!s) return [row];
+    return [row, filled('p', 'tests-fact tests-refused', s.state === 'refused' ? `Not started: ${s.text}`
+      : `The build machine took the scan at ${S.ctx.stamp(s.took)}, but the Board has not shown it running.`, null)];
+  }
+  // Run scan sent and not yet shown in the data: runBox()'s look, with a bar that goes on, and the build machine's answer.
+  function sentBox(s) {
+    const h = S.ctx.h, el = h('div', 'tests-box tests-patterns-live'), head = h('div', 'tests-box-head');
+    head.append(h('span', 'board-label', NAME), progress(`${s.state === 'sending' ? 'Sending' : 'Started'}: ${NAME}`));
+    if (s.state === 'sending') head.append(h('span', 'board-from', SENDING));
+    el.append(head);
+    if (s.state === 'started') el.append(h('pre', 'tests-out', 'Started. Its text shows here as it comes.'), ...(s.text ? [filled('p', 'board-from', s.text, null)] : []));
+    return el;
   }
   // A scan that runs or waits: a bar of its time used, its text as it comes, Stop and Copy.
   function runBox(a) {
@@ -391,9 +424,11 @@
   }
 
   function patternsPart() {
-    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), done = landed();
+    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), done = landed(), s = sent(a);
     el.append(h('h3', 'board-head', 'Commit patterns'), ...facts(), ...form());
-    el.append(a ? runBox(a) : runRow());
+    if (a) el.append(runBox(a));
+    else if (s && s.state !== 'refused' && !late(s)) el.append(sentBox(s));
+    else el.append(...runRow(s));
     if (l) el.append(drawer(l));
     if (done) el.append(done);
     return el;
@@ -401,9 +436,9 @@
 
   window.DASH_APP.part('tests-patterns', function (shared) {
     ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
-      modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw } = shared);
+      modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map() });
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: null });
     return { patternsPart };
   });
 })();

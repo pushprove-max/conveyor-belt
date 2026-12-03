@@ -714,6 +714,7 @@
     if (S.repo !== undefined && view.repo !== S.repo) {
       S.open.clear(); S.filter = 'all'; S.query = ''; S.refused = null; S.ask = null;
       S.sel.clear(); S.answers = null; S.menu = null; S.edit.clear(); S.mapSent = null; S.mapRefused = null;
+      S.psSent = null;  // Run scan's state (parts/tests-patterns.js) is of the project it was sent for
     }
     Object.assign(S, { raw: d, ctx, d: view, read, repo: view.repo });
     if (view.repo !== null) {
