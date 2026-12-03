@@ -284,11 +284,22 @@
         partOut.delete(k);
         if (app.last !== from) return;  // a newer snapshot: it asks again for what it lacks
         if (why) partFailed.set(k, why);
-        redrawAll();
+        redrawParts(PARTS_OF[tab]);
       };
       window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then((r) => (r.ok ? r.json() : r.text().then((t) => { throw new Error(String(t).trim() || `the Board answered ${r.status}`); })))
         .then((x) => done(app.last === from ? keepPart(x, tab, repo) : ''), (e) => done(String((e && e.message) || e)));
     });
+  }
+  // Draws again, whole, the panels of the parts ids an ask's answer changed (or that waited for it), and the tabs' marks
+  // and the head: a panel of another part is left as it was, so the Self-heals answer leaves the Belt card's issue link
+  // that has the focus in place (redrawAll drew every panel whole). The part keeps its rev, so each panel of it on
+  // another tab is marked to draw whole when its tab opens.
+  function redrawParts(ids) {
+    panels.forEach((p, id) => { if (ids.includes(partOf(id))) p.drawn = undefined; });
+    if (app.last) idsOf(app.tab).filter((id) => ids.includes(partOf(id))).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
+    drawTabs();
+    drawHead();
+    arrangeSoon();
   }
   // Puts the answer to one ask into the parts the page holds; gives back what is wrong with it ('' when nothing).
   function keepPart(x, tab, repo) {

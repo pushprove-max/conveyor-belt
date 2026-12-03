@@ -488,6 +488,8 @@ is.
   or blocked.
 - **An open decision.** An open decision in a project's ledger shows its question, one button for each option, a
   field and **Answer**. The button of the option that the decision proposes as its default has a **Default** chip.
+  When two options look the same on their buttons, each of those buttons also shows the answer it sends, as it is
+  written.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click

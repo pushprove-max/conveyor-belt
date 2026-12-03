@@ -696,12 +696,12 @@ window.DASH_APP.panel({
       let options = Array.isArray(x.options) ? x.options : [];
       if (!options.length && x.proposedDefault) options = [x.proposedDefault];
       const typed = h('button', 'btn btn-primary', 'Answer'), controls = [field, typed];
+      // An option's text is one span (its sentences run on and wrap); one drawn alike another (a code span's padding is dropped) shows its answer as written too.
+      const said = options.map((o) => ctx.text.fill(h('span', 'option-said'), o, null, new Set(), 'why'));
       options.forEach((o, i) => { // The default has a chip: a text mark can be another option's own text.
-        const b = ctx.text.fill(h('button', 'btn btn-option'), o, null, new Set(), 'why'), mine = o === x.proposedDefault;
-        b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
-        b.addEventListener('click', () => send(x, o, note, controls));
-        form.append(b);
-        controls.push(b);
+        const b = h('button', 'btn btn-option'), mine = o === x.proposedDefault, alike = options.some((p, j) => p !== o && said[j].innerHTML === said[i].innerHTML);
+        b.append(said[i], ...(alike ? [h('code', 'why-code option-sent', o)] : [])); b.type = 'button'; b.setAttribute('aria-label', `Option ${i + 1}: ${o}${mine ? ', the proposed default' : ''}`); if (mine) b.append(ctx.chip('Default', 'info'));
+        b.addEventListener('click', () => send(x, o, note, controls)); form.append(b); controls.push(b);
       });
       typed.type = 'button';
       typed.addEventListener('click', () => send(x, field.value.trim(), note, controls));

@@ -218,7 +218,10 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .btn, .btn-undo { max-width: 100%; white-space: normal; text-align: left; }
 /* An option of a decision keeps its spaces: two options that differ only in them are two answers, which white-space:
    normal draws the same. */
-.btn-option { white-space: pre-wrap; }
+.btn-option { white-space: pre-wrap; flex-wrap: wrap; }
+/* An option's sentences run on in one item of the button's row, so a long text wraps between its words on a phone. */
+.option-said { min-width: 0; overflow-wrap: anywhere; }
+.option-said .why-line { display: inline; }
 .btn-undo { min-height: 28px; padding: 0 var(--sp-2); }
 .undo-line { overflow-wrap: anywhere; }
 /* An action the host took, waiting for the loop: greyed in place, its buttons gone, until it leaves or is refused. */
@@ -1381,6 +1384,9 @@ strong.text-pill { font-weight: 700; }
    it, so Status is read with no sideways scroll. Each chip and each line in it wraps (a wholeOnly file's cost sentence
    was one nowrap line wider than the panel), so the column is as narrow as its 16ch: File's 24ch and Status fit. */
 .tests-table .tests-status { position: sticky; right: 0; min-width: 16ch; background: var(--surface); box-shadow: -1px 0 0 var(--surface-2); }
+/* A sticky cell is a stacking context of its own: the Status heading's hint (.tests-hint, below it) stays at the
+   heading's level, so the heading stacks above the rows' Status cells, which would paint over the hint. */
+.tests-table th.tests-status { z-index: 1; }
 .tests-table .tests-status .chip { white-space: normal; border-radius: var(--radius-sm); }
 .tests-table .tests-status .tests-quiet { white-space: normal; overflow-wrap: anywhere; }
 .tests-untimed { color: var(--muted); }

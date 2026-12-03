@@ -99,3 +99,20 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
   assert.ok(rowOf(w, X).querySelector('.tests-status .tests-whole-cost'), 'the wholeOnly row shows its cost sentence');
   assert.ok(rowOf(w, E2E).querySelector('.tests-status .tests-proxy-why'), 'the proxy row shows its why');
 });
+
+// Bug it catches: the sticky Status heading is a stacking context of its own, so its hint (below it, z-index 5) is held
+// at the heading's level, and the sticky Status cells of the rows after it (the same level, later in the page) painted
+// over the hint. The heading must stack above those cells. jsdom lays nothing out: the case reads the computed z-index.
+test('Tests proxy: the Status heading stacks above the sticky Status cells, so its hint shows over the rows', () => {
+  const w = boot({ tab: 'tests', width: 1440 });
+  deliver(w, snap());
+  const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
+  setSize(w, 'tests', 'small');
+  const table = panel(w, 'tests').querySelector('.tests-scroll > .tests-table');
+  const head = table.querySelector('thead th.tests-status'), cells = Array.from(table.querySelectorAll('tbody tr.tests-row > td.tests-status'));
+  assert.ok(head && head.querySelector('.tests-hint'), 'the Status heading has its hint');
+  assert.ok(cells.length >= 2, `two or more file rows have a Status cell: ${cells.length}`);
+  const z = (el) => { const v = w.getComputedStyle(el).zIndex; return v === 'auto' || v === '' ? 0 : Number(v); };
+  assert.equal(w.getComputedStyle(head).position, 'sticky', 'the heading stays sticky');
+  cells.forEach((c) => assert.ok(z(head) > z(c), `the heading (z-index ${z(head)}) stacks above ${c.parentNode.dataset.file}'s Status cell (z-index ${z(c)})`));
+});

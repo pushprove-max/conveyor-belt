@@ -96,6 +96,19 @@ test('a snapshot asks for the Self-heals list once, on any tab: the tab counts i
   assert.equal(healAsks(w).length, 1, 'the list kept: opening the tab again asks nothing');
 });
 
+// Bug it catches: the Self-heals answer drew every panel of the tab whole (redrawAll), so the Belt, whose part had not
+// changed, replaced the issue link that held the keyboard focus.
+test('the Self-heals answer leaves an unchanged Belt card\'s focused issue link in place', async () => {
+  const w = await live(two()), link = () => panel(w, 'belt').querySelector('li[data-key="sample:c3-63"] a');
+  const was = link();
+  was.focus();
+  assert.deepEqual(healAsks(w), ['part?repo=sample&tab=heals'], 'the list is asked for while the link has the focus');
+  await settle(); await settle();
+  assert.equal(tabBtn(w, 'selfheals').querySelector('.tab-count').textContent, '· 1', 'the answer came: the tab counts it');
+  assert.ok(link() === was, 'the Belt keeps its issue link node');
+  assert.equal(w.document.activeElement, was, `the focus stays on the link, not on ${w.document.activeElement.tagName}`);
+});
+
 // Bug it catches: Presets' "Also apply to" and Set up a project's copy list each project of the Rules part's others;
 // with the snapshot's empty others they offered no other project.
 test('the Rules tab asks for the Rules part of each project the snapshot left out, then lists it in Presets', async () => {
