@@ -124,6 +124,17 @@ t_closurepyrel() {
   ! grep -qxF conveyor/pylib/zzout.py "$o" || fail "the set holds conveyor/pylib/zzout.py, which no file imports"
 }
 
+# Bug: the Foreman's wrappers (foreman/tell.sh and the rest) ran their module by its path, and it imported common by
+# its full name (from pylib.foreman import common), which the walk does not follow: the set shipped no
+# pylib/foreman/common.py nor its __init__.py, and each ported Foreman command failed at its start.
+t_closureforeman() {
+  local o=$T/$CASE.out f
+  (cd "$SRC/.." && bash conveyor/tools/closure.sh) > "$o" || fail "closure.sh failed on this checkout: $(head -c 500 "$o")"
+  for f in __init__ common tell note watch_alerts flaky_fresh watch_idle watch_limit; do
+    grep -qxF "conveyor/pylib/foreman/$f.py" "$o" || fail "the release set misses conveyor/pylib/foreman/$f.py, which a Foreman wrapper runs or its module imports"
+  done
+}
+
 # Bug (issue 1756): the engine runs its Python modules by name (PYTHONPATH="$HERE" python3 -S -m pylib.state), which
 # names no path, so the set shipped without pylib/ and every stdb() call failed in the install. Each module a file of
 # the set runs that way is in the set with the package's __init__.py; a standard library module (py_compile) adds
@@ -142,9 +153,11 @@ t_closuremodules() {
   closurefails 'closure: conveyor/report.sh: python3 -m pylib.extra runs conveyor/pylib/extra.py, but it is missing or untracked' \
     "a module run by name is untracked"
   git -C "$c" add -A && git -C "$c" rm -qf conveyor/pylib/__init__.py || fail "cannot remove the package's __init__.py"
-  # Each engine file that runs a module names it; the walk's order picks which one fails first.
+  # Each engine file that runs a module names it; the walk's order picks which one fails first: it can be a Foreman
+  # wrapper (conveyor/foreman/watch-alerts.sh: python3 -m pylib.foreman.watch_alerts), with a - in its name and a module
+  # in a package of pylib.
   ! bash "$c/conveyor/tools/closure.sh" "$c" > /dev/null 2> "$o" || fail "closure.sh passed with no conveyor/pylib/__init__.py"
-  grep -qxE 'closure: conveyor/[a-z/]+\.sh: python3 -m pylib\.[a-z]+ runs conveyor/pylib/__init__\.py, but it is missing or untracked' "$o" \
+  grep -qxE 'closure: conveyor/[a-z/_-]+\.sh: python3 -m pylib(\.[a-z_]+)+ runs conveyor/pylib/__init__\.py, but it is missing or untracked' "$o" \
     || fail "closure.sh did not name a file that runs a pylib module and the missing __init__.py: $(cat "$o")"
 }
 

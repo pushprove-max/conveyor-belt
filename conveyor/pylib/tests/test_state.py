@@ -201,6 +201,9 @@ TAKEN = {f"{s} {f}" for s, fs in {
             " -times -times.a -verdicts -wait -wholeSuite -why -why.a",
     "warm": "-pingedAt",
 }.items() for f in fs.split()}
+# The generated() tags of a line with one CLI's token count left out, taken on every step: a session runs on one CLI,
+# so its line has that CLI's count alone (schema.py Tokens).
+ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line, as check.jq did; it takes each other one so.
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
@@ -290,11 +293,12 @@ class Check(Folder):
         # below miss it, as they name only some EXTRA lines; or it no longer reads a time or a tip as jq read it.
         extra = set(range(len(texts) - len(EXTRA) + 1, len(texts) + 1))
         self.assertEqual({texts[i - 1] for i in extra - refused}, EXTRATAKEN, "the EXTRA fixture lines the check took")
-        # Bug caught: the check takes a generated() line check.jq refused (a GOOD line with tokens.claude left out, or
-        # a field of the wrong type), or one on step future; or it refuses one check.jq took (TAKEN, NULLBAD, FALSEBAD).
+        # Bug caught: the check takes a generated() line check.jq refused (a GOOD line with card left out, or a field
+        # of the wrong type), or one on step future; or it refuses one check.jq took (TAKEN, ONECLI, NULLBAD,
+        # FALSEBAD).
         gen = generated()
         fut = range(len(GOOD) + len(gen) + 1, len(texts) - len(EXTRA) + 1)
-        want = {len(GOOD) + j + 1 for j, (tg, _) in enumerate(gen) if tg not in TAKEN and not (
+        want = {len(GOOD) + j + 1 for j, (tg, _) in enumerate(gen) if tg not in TAKEN and not tg.endswith(ONECLI) and not (
             tg.startswith("null ") and tg[5:] not in NULLBAD or tg.startswith("false ") and tg[6:] not in FALSEBAD)} | set(fut)
         own = set(range(len(GOOD) + 1, len(GOOD) + len(gen) + 1)) | set(fut)
         tag = {len(GOOD) + j + 1: tg for j, (tg, _) in enumerate(gen)}

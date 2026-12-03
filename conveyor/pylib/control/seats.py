@@ -387,9 +387,10 @@ def modeleffs(m, g, e, h):
 
 def byagy(ok, e, h):
     """SETTINGS' byagy(ok): {<model>: its efforts (modeleffs)} for each Antigravity model of ok and of the report h,
-    each of the report's by its slug and by its name with no effort at its end."""
-    out, cut = {}, "-(" + "|".join(e["antigravity"]) + ")$"
-    for m in ok["antigravity"] + [y for x in agylisted(h) if isinstance(x, str) for y in (x, re.sub(cut, "", x))]:
+    each of the report's by its slug and by its name with no effort at its end. EFFORTS' antigravity list is read only
+    for a model, as the jq reads it: efforts with no antigravity key and no Antigravity model give {}."""
+    out, cut = {}, lambda: "-(" + "|".join(e["antigravity"]) + ")$"
+    for m in ok["antigravity"] + [y for x in agylisted(h) if isinstance(x, str) for y in (x, re.sub(cut(), "", x))]:
         out[m] = modeleffs(m, "antigravity", e, h)
     return out
 

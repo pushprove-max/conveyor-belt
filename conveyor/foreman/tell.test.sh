@@ -12,9 +12,10 @@ SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d) || exit 1
 # The lane runs from a copy of the engine at a path with a space in it, and the case runs the command the start prints
 # as printed. Bug: the start printed the path unquoted, so the shell split it and the command was not found.
-# The copy holds conveyor.sh and its state-dir command: tell.sh finds the Foreman's folder with them.
+# The copy holds conveyor.sh and its state-dir command: tell.sh finds the Foreman's folder with them. It holds pylib,
+# which tell.sh runs (pylib/foreman/tell.py).
 E="$B/eng ine" LN="$B/eng ine/lanes"
-mkdir -p "$E/commands" && cp -R "$SRC/../lanes" "$SRC/../foreman" "$SRC/../lib" "$SRC/../conveyor.sh" "$E/" \
+mkdir -p "$E/commands" && cp -R "$SRC/../lanes" "$SRC/../foreman" "$SRC/../lib" "$SRC/../pylib" "$SRC/../conveyor.sh" "$E/" \
   && cp "$SRC/../commands/state-dir.sh" "$E/commands/" || { echo "FAIL [research]: the engine copy could not be made" >&2; exit 1; }
 unset CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN CONVEYOR_FOREMAN_WATCHERS CONVEYOR_FOREMAN_DOWN CONVEYOR_FOREMAN_END CONVEYOR_FOREMAN_STOP CONVEYOR_LANE
 export XDG_CONFIG_HOME=$B/config XDG_DATA_HOME=$B/data XDG_STATE_HOME=$B/state HOME=$B/home

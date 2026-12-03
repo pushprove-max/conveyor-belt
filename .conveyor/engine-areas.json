@@ -1,5 +1,6 @@
 {"outside": "conveyor/README.md"}
 {"outside": "conveyor/foreman/"}
+{"outside": "conveyor/pylib/foreman/"}
 {"outside": "conveyor/lanes/"}
 {"outside": "conveyor/commands/foreman.sh"}
 {"outside": "conveyor/tools/closure.sh"}
