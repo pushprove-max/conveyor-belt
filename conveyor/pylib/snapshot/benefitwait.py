@@ -23,6 +23,12 @@ def marked(t):
                           capture_output=True, text=True, check=True).stdout.rstrip("\n")
 
 
+def benefithtml(t):
+    """t holds HTML (a < before a letter, !, / or ?): GitHub reads no fence inside an HTML block or comment, and
+    unfenced() does not know them, so the fences of t are not read (lib/benefit.sh)."""
+    return test(t, "<[A-Za-z!/?]")
+
+
 def benefitclaim(s):
     return test(s, "^(Benefit|Guards):[[:space:]]") and test(s, "not measured|no live case", "i")
 
@@ -32,6 +38,7 @@ def benefitclaims(t):
 
 
 def benefitwait(x):
-    """benefitwait of the issue x."""
+    """benefitwait of the issue x: a claim in a text with HTML in it counts wherever it is (benefitmarked() gives it no
+    benefitmarked)."""
     b = x.get("body") or ""
-    return benefitclaims(b) and benefitclaims(marked(b)) and x.get("benefitYes") is not True
+    return benefitclaims(b) and (benefithtml(b) or benefitclaims(marked(b))) and x.get("benefitYes") is not True

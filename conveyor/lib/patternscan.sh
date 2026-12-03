@@ -23,7 +23,7 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature,
-# baselinePerWeek, healIds}], landedSha, afterPerWeek, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
+# baselinePerWeek, healIds, area}], landedSha, afterPerWeek, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
 # are objects, each with an id; else nothing (psstore() and pssnap() read it so).
 PSSTORE=patterns.json PSLOCK=patterns.lock
@@ -166,17 +166,31 @@ psgone() {
 # SHA of the newest landed line (step landed, result ok, a full SHA) of the card records of any of its filedIssues (or
 # its filedIssue, in a store written before filedIssues), each an issue's number; or, for a card with no GitHub issue,
 # of the Tests page's card it names ($TESTACTS/cards.json: its id, the card it started as, or one it was before). The
-# pattern takes the signature, baselinePerWeek and healIds that filedEvidence keeps for the link of that landed line,
-# so its rates measure the card that landed. A pattern of a card that has not landed stays filed. Card records or a store
-# that do not read change nothing: the scan goes on with the store as it is.
+# pattern takes the signature, baselinePerWeek, healIds and area (the scan's) that filedEvidence keeps for the link of
+# that landed line, so its rates measure the card that landed over the area of the scan that gave that baseline
+# (evidence kept before it held the area keeps the pattern's). A pattern of a card that has not landed stays filed.
+# The landed lines are those of the ended list (endedrecs(), lib/records.sh: a card the archive run moved out) and of
+# the card records, each only while main (refs/heads/$BRANCH, which commitaudit.py measures) holds its commit
+# (offmain(), lib/lane.sh): a landing off main sets nothing, and a pattern set landed at a commit main does not hold
+# (by an engine before this rule) takes a landing on main as a filed one does. Bugs: a landing archived before the next scan was never
+# seen, so its pattern stayed filed; a landing off main set the pattern landed at a commit no rate is measured from,
+# and its later landing on main was never read; a pattern filed by two scans of other areas paired one's baseline
+# with the other's area; the landed lines, which grow with each archive run, went to jq as an argument, which Linux
+# refuses over 128 KiB, so no pattern was set landed again (they go as files now). Card records, main or a store that
+# do not read change nothing: the scan goes on with the store as it is.
 psland() {
-  local f=$TESTACTS/$PSSTORE lock cur new lines tc
+  local f=$TESTACTS/$PSSTORE lock cur new lines tc b off
   [ -e "$f" ] || return 0
-  lines=$(stdb ask lines cards 2>/dev/null | jq -cs '[.[] | objects | select(.step == "landed" and .result == "ok" and (.sha | type) == "string") | select(.sha | test("^[0-9a-f]{40,64}$"))]' 2>/dev/null) || return 0
+  lines=$({ endedrecs && echo && stdb ask lines cards; } 2>/dev/null | jq -cs '[.[] | objects | select(.step == "landed" and .result == "ok" and (.sha | type) == "string") | select(.sha | test("^[0-9a-f]{40,64}$"))]' 2>/dev/null) || return 0
   [ -n "$lines" ] && [ "$lines" != '[]' ] || return 0
+  b=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) && [ -n "$b" ] || return 0
   tc=$(jq -c '[.cards | arrays | .[] | objects | {id, ids: ([.id, .card, (.was | arrays | .[])] | map(strings))}]' "${TACARDS:-$TESTACTS/cards.json}" 2>/dev/null) && [ -n "$tc" ] || tc='[]'
   { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 0
-  if cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) && new=$(jq -c --argjson l "$lines" --argjson tc "$tc" '.patterns |= map(if .status != "filed" then . else
+  if cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) \
+    && off=$({ jq -r '.[].sha' <<<"$lines" && jq -r '.patterns[] | select(.status == "landed") | .landedSha | strings' <<<"$cur"; } | (cd "$MAIN" && offmain "$b")) \
+    && new=$(jq -c --slurpfile l <(printf '%s\n' "$lines") --slurpfile tc <(printf '%s\n' "$tc") --rawfile off <(printf '%s' "$off") \
+      '($off | split("\n") - [""]) as $off | $tc[0] as $tc | [$l[0][] | select(.sha | IN($off[]) | not)] as $l
+      | .patterns |= map(if .status != "filed" and (.status != "landed" or (.landedSha | IN($off[]) | not)) then . else
       [((.filedIssues | arrays) // [])[], .filedIssue] as $vs
       | [$vs[] | numbers] as $nums
       | [$vs[] | strings | . as $v | (first($tc[] | select(.id == $v) | .ids) // [$v])[]] as $ids
@@ -185,7 +199,8 @@ psland() {
         | ([.filedEvidence | arrays | .[] | objects | select(((.ref | type) == "number" and .ref == $x.issue)
             or ((.ref | type) == "string" and (.ref as $v | (first($tc[] | select(.id == $v) | .ids) // [$v]) | any(.[]; . == $x.card))))] | .[-1]) as $e
         | .status = "landed" | .landedSha = $x.sha
-        | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds end end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
+        | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds
+          | if $e | has("area") then .area = $e.area else . end end end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
     taput "$f" "$new"
   fi
   exec {lock}>&-
@@ -411,7 +426,7 @@ psstopok() { # <id>
 # One pattern's status set in the store, under its lock, as psstore() writes it: filed, with filedIssue the issue's
 # number of a ref #<n>, else the card id of a card with no GitHub issue, added to filedIssues, which keeps each card
 # filed for the pattern so that psland() finds the landing of any of them, and to filedEvidence, which keeps the
-# signature, baselinePerWeek and healIds of the scan <id> for that link (a landed pattern keeps its status, and its
+# signature, baselinePerWeek, healIds and area of the scan <id> for that link (a landed pattern keeps its status, and its
 # measure; a dismissed one, dismissed while its card was filed, keeps the owner's dismissal and its reason); or
 # dismissed, with dismissReason. A pattern the store lacks is added from the record of the scan <id>, and a proposed
 # one set filed takes that record's entry (a later scan's proposal held there would drop this card's evidence). A
@@ -430,7 +445,7 @@ psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
         | (if .status == "landed" or .status == "dismissed" then . else .status = "filed" end)
         | .filedIssues = reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
         | .filedEvidence = ((.filedEvidence | arrays) // [])
-        | (if any(.filedEvidence[]; .ref == $r) then . else .filedEvidence += [{ref: $r} + (if $p == null then . else $p.p end | {signature, baselinePerWeek, healIds: ((.healIds | arrays) // [])})] end)
+        | (if any(.filedEvidence[]; .ref == $r) then . else .filedEvidence += [{ref: $r} + (if $p == null then . else $p.p + {area: $p.a} end | {signature, baselinePerWeek, healIds: ((.healIds | arrays) // []), area})] end)
         | .filedIssue = $r end)' <<<"$cur"); then
     taput "$f" "$new" && rc=0
   fi

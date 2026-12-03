@@ -203,13 +203,16 @@ mutstep() { # <worktree>
   # A check that took seconds ends the step's runs (TEST_STEPEND) when it ended. A wait between stepwait end and its
   # start (g, settle()'s records lock) is added to sec, and when it was to TEST_STEPWAITAT, so the running hours place
   # the runs before it and the check after it. It is not added to the slot wait (TEST_STEPWAIT, the test line's
-  # slotWait): no test slot was waited for, and the Board's Health reads that field as test-slot waits. A check that
+  # slotWait): no test slot was waited for, and the Board's Health reads that field as test-slot waits. It is noted as
+  # the card's wait records (waitnote(), lib/records.sh: its test line's waits), so the Health panel (perf_pipe(),
+  # lib/perf.sh) counts it as Slot/lock wait and takes it out of the test time. Bug: those seconds counted as test
+  # time and as no wait. A check that
   # took none (Mutation checks off) leaves the end and sec alone: an end moved by that wait placed the step's runs that
   # much later.
   # shellcheck disable=SC2034 # TEST_STEPEND is read by testrec() (lib/testrun.sh) and reusedrec() (lib/testcache.sh)
   [ -z "${TEST_STEPWAIT:-}" ] || {
     [ "$s" = 0 ] || [[ ! ${TEST_STEPEND:-} =~ ^[0-9]+$ ]] || {
-      [ "$c" -le "$TEST_STEPEND" ] || { g=$((c - TEST_STEPEND)); TEST_STEPWAITAT+="$TEST_STEPEND:$c "; sec=$((sec + g)); }
+      [ "$c" -le "$TEST_STEPEND" ] || { g=$((c - TEST_STEPEND)); TEST_STEPWAITAT+="$TEST_STEPEND:$c "; sec=$((sec + g)); waitnote "${1##*/}" records "$g" || :; }
       TEST_STEPEND=$((TEST_STEPEND + g + s)); }
     TEST_STEPWAIT=$((TEST_STEPWAIT + ${TEST_SLOTS:-0} - w)); TEST_STEPWAITAT+=${TEST_SLOTSAT:a}; }
   [ $x != 1 ] || printf 'conveyor: %s\n' "$MUTWHY" >> "$1.test"

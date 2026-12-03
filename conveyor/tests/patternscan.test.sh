@@ -366,10 +366,10 @@ echo '[]' > "$TESTACTS/patterns.json"; psstore "$(rec 0000000000d1 null history)
 out=$(psend /dev/null "$(rec 0000000000d1 null history)" done); echo "end done $? $out"
 out=$(psend /dev/null "$(rec 0000000000d1 null history)" stopped); echo "end stopped $? $out $(cat "$TESTACTS/patterns.json")"
 rm -f "$TESTACTS/patterns.json"; echo "snap none $(pssnap)"
-# e1 ended done last, its card 1 filed as #5 (the Board offers it again unless latest.filed says so; card 2's ref of no
+# e1 ended done last, with one skipped line (a reader that drops skipped shows), its card 1 filed as #5 (the Board offers it again unless latest.filed says so; card 2's ref of no
 # string shape is left out); e4 ended done before it, though its file is read after e1's; d3 wrote the store (psstore()) but
 # its record does not say done yet, as between psend() and the runner's last write.
-jq -cn '{id: "0000000000e1", action: "pattern-scan", state: "done", start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z", commit: "c1", patterns: [{id: "p"}], cards: [{n: 1}, {n: 2}], filed: {"1": "#5", "2": 7}}' > "$TESTACTS/0000000000e1.json"
+jq -cn '{id: "0000000000e1", action: "pattern-scan", state: "done", start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z", commit: "c1", patterns: [{id: "p"}], cards: [{n: 1}, {n: 2}], skipped: [{line: 3, why: "CARD 2 names no pattern"}], filed: {"1": "#5", "2": 7}}' > "$TESTACTS/0000000000e1.json"
 jq -cn '{id: "0000000000e4", action: "pattern-scan", state: "done", start: "2025-06-01T00:00:00Z", end: "2025-06-02T00:00:00Z", commit: "c4"}' > "$TESTACTS/0000000000e4.json"
 jq -cn '{id: "0000000000e2", action: "pattern-scan", state: "failed", start: "2099-01-01T00:00:00Z", end: "2099-01-02T00:00:00Z"}' > "$TESTACTS/0000000000e2.json"
 jq -cn '{id: "0000000000e3", action: "suite-plan", state: "done", start: "2099-01-01T00:00:00Z", end: "2099-01-02T00:00:00Z"}' > "$TESTACTS/0000000000e3.json"
@@ -396,7 +396,7 @@ bad 1 []
 end done 1 the patterns of the scan could not be kept in $st/patterns.json
 end stopped 0 {\"patterns\":[],\"cards\":[],\"skipped\":[],\"promoteHarm\":[],\"dropStale\":[],\"clusterBatches\":[]} []
 snap none {\"running\":null,\"latest\":null,\"watermarkSha\":null,\"commitsSinceWatermark\":null,\"lastScanId\":null,\"lastScanAt\":null,\"patterns\":[],\"tracked\":[]}
-snap [\"0000000000d3\",\"0000000000e1\",\"c1\",[{\"n\":1},{\"n\":2}],[],1,true,2,\"0000000000d3\",3,{\"1\":\"#5\"}]
+snap [\"0000000000d3\",\"0000000000e1\",\"c1\",[{\"n\":1},{\"n\":2}],[{\"line\":3,\"why\":\"CARD 2 names no pattern\"}],1,true,2,\"0000000000d3\",3,{\"1\":\"#5\"}]
 snap failed [\"0000000000e1\",\"0000000000e2\",null]
 snap bad {\"running\":\"0000000000d3\",\"latest\":\"0000000000e1\",\"watermarkSha\":null,\"commitsSinceWatermark\":null,\"lastScanId\":null,\"lastScanAt\":null,\"patterns\":null,\"tracked\":null}" ] \
     || fail "the watermark moved back, moved after a scan of one area, a range, the last days, from a later commit or with no watermark to start from, or stuck on a commit that is gone; a store that does not read was written over; a scan that did not end done wrote the store; or pssnap() is not the store with the scan running (d3) and the one that ended done last (e1, not the store's lastScanId d3 that is not done yet, nor e4 read after it) with its commit, cards and skipped, the commits on main since its watermark (null for one main does not hold), the empty store's keys with no store, or null keys for a store that does not read (with the running and latest scans still given): $(cat "$T/$CASE/run.out")"

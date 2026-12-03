@@ -15,7 +15,11 @@
 # version of the text means the owner's line can be a fix of it, so the text gives no yes.
 # $fe (benefitfences()): each text that has an approval line, with its lines as benefitmarked() marks them (a line in a
 # code fence starts \001 or \002, so it is no approval line). Only an approval line with no mark gives a yes: an
-# owner's example of the line in a code fence (in a comment or the text) is no yes.
+# owner's example of the line in a code fence (in a comment or the text) is no yes. A text with HTML in it
+# (benefithtml: a `<` before a letter, `!`, `/` or `?`) has each line marked \001, so it gives no yes: GitHub reads no
+# fence inside an HTML block or comment, and unfenced() does not know those, so a fence line hidden in `<!-- -->` made
+# it read the real opener as a closer and an approval line in a fence as outside it. Likewise a claim in such a text
+# counts wherever it is (benefitmarked() gives that issue no benefitmarked, so it stays held).
 # ownadd($v; $who; $fe): an approval line outside a code fence that a version saved by the owner put in as a new line,
 # and that each later version kept outside a code fence. The owner's version only puts lines in (benefitadded): the
 # version before is its lines with some taken out, in order, and each line taken out is an approval line outside a
@@ -30,6 +34,7 @@ def benefitclaims: [splits("\r?\n") | select(benefitclaim)] != [];
 def benefitapproval: length <= 500 and test("^Benefit approved:[[:space:]]+[^[:space:]]");
 def benefitapproves: [splits("\r?\n") | select(benefitapproval)] != [];
 def benefitlf: [splits("\r?\n")] | join("\n") | gsub("\u0000"; "");
+def benefithtml: test("<[A-Za-z!/?]");
 def benefitlike: (test("^Benefit:[[:space:]]") | not) and (ascii_downcase | gsub("[^a-z]"; "") | startswith("benefit"));
 def benefitadded($p; $o): reduce $o[] as $l ({i: 0, new: []}; if . == null then null
     elif .i < ($p | length) and $p[.i] == $l then .i += 1 elif $l == "" or $l == "\u0001" or ($l | benefitapproval) then .new += [$l] else null end)
@@ -86,7 +91,8 @@ benefityes() { # <open issues json>
       | if $i == null then . else .benefitYes = ($i | bycomment($who) or bylabel($who) or bytext($who)) end)' <<<"$1"
 }
 # The code fences in the text the benefit hold reads (benefitwait, which upread() in lib/pick.sh gives the issues this
-# way): each issue with a claim in its text (benefitclaims) gets benefitmarked, that text as unfenced()
+# way): each issue with a claim in its text (benefitclaims) and no HTML in it (benefithtml: that one gets none, so
+# it stays held) gets benefitmarked, that text as unfenced()
 # (foreman/filing-cause.sh, the one reader of code fences) marks it: \001 before each line in a block, \002 before its
 # opening fence, so no line there starts `Benefit:` or `Guards:`. Each line end is first made a \n (GitHub saves \r\n,
 # and a closing fence with \r after it closes nothing), and a NUL in the text is taken out, as bash takes it out of the
@@ -94,7 +100,7 @@ benefityes() { # <open issues json>
 . "${BASH_SOURCE[0]%/*}/../foreman/filing-cause.sh" || return 1
 benefitmarked() { # <open issues json>
   local ts m
-  ts=$(jq -c "$BENEFIT"' .[] | .body // "" | if benefitclaims then benefitlf else null end' <<<"$1") || return 1
+  ts=$(jq -c "$BENEFIT"' .[] | .body // "" | if benefitclaims and (benefithtml | not) then benefitlf else null end' <<<"$1") || return 1
   [[ $ts == *'"'* ]] || { printf '%s\n' "$1"; return 0; } # no issue with a claim: the list as it is
   m=$(benefitunfenced <<<"$ts") || return 1
   jq -c --slurpfile m <(printf '%s\n' "$m") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {benefitmarked: .[1]} end)' <<<"$1"
@@ -108,14 +114,16 @@ benefitunfenced() {
   done
 }
 # $fe of benefityes() from GitHub's answer (stdin): each text in it (an issue's text, a version of it or a comment) that
-# has an approval line, with its lines as benefitunfenced() marks them, as benefitmarked() does ({} when no text has
-# one). Only those texts run awk, one each; a jq or awk that fails fails it.
+# has an approval line, with its lines as benefitunfenced() marks them, as benefitmarked() does, or each marked \001
+# in a text with HTML in it (benefithtml) ({} when no text has one). Only those texts run awk, one each; a jq or awk
+# that fails fails it.
 benefitfences() {
   local ts m
   ts=$(jq -c "$BENEFIT"' [.data.repository // {} | .[] | objects | .body, (.userContentEdits.nodes // [] | .[].diff),
     (.comments.nodes // [] | .[].body) | strings | select(benefitapproves)] | unique[]') || return 1
   [ -n "$ts" ] || { echo '{}'; return 0; }
   m=$(jq -c "$BENEFIT benefitlf" <<<"$ts") && m=$(benefitunfenced <<<"$m") || return 1
-  jq -cn "$BENEFIT"' [$t, $m] | transpose | map({key: .[0], value: [.[1] | splits("\n")]}) | from_entries' \
+  jq -cn "$BENEFIT"' [$t, $m] | transpose | map({key: .[0], value: (if .[0] | benefithtml then [.[0] | benefitlf | sub("\n+$"; "") | splits("\n") | "\u0001" + .]
+    else [.[1] | splits("\n")] end)}) | from_entries' \
     --slurpfile t <(printf '%s\n' "$ts") --slurpfile m <(printf '%s\n' "$m")
 }

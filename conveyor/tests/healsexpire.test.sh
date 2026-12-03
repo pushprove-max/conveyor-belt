@@ -94,6 +94,21 @@ t_healsdays() {
     || fail "with healsdays=10 the 11-day-old entry did not leave and the 9-day-old one stay (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 
+# A parked cleanup entry (harmentry, lib/healsharmbatch.sh: P2BATCH, FULOW, PIPEHEAL, PIPERES or FUCAP) 31 days old
+# stays, as a harm one does: it stands for a follow-up that the owner's batch files. Bug it catches: it expired after
+# rules.healsdays, so `heals batch` could no longer take it. Odd data: a cleanup entry with another why still leaves.
+t_healsexpireparked() {
+  local w=() i=0 n
+  judging '[]'
+  hrun 'printf "%s\n" "$P2BATCH" "$FULOW" "$PIPEHEAL" "$PIPERES" "$(printf "$FUCAPAT" 3)"'
+  mapfile -t w < "$T/$CASE/run.out"; [ "${#w[@]}" = 5 ] || fail "the five parked reasons were not read: ${w[*]}"
+  for n in p2b low pipe res cap; do hline "h-$n" "[P3][cleanup] a.txt:1 $n" "$(jq -cn --arg w "${w[i]}" '{why: $w, effect: "cleanup", time: "2026-10-31T00:00:00Z"}')"; i=$((i + 1)); done > "$ST/selfheals.jsonl"
+  hline h-other '[P3][cleanup] a.txt:1 other' '{"effect": "cleanup", "time": "2026-10-31T00:00:00Z"}' >> "$ST/selfheals.jsonl"
+  hrun healsexpire
+  [ "$RC" = 0 ] && [ "$(hids "$ST/selfheals.jsonl")" = 'h-p2b h-low h-pipe h-res h-cap' ] && [ "$(hids "$ST/healsdropped.jsonl")" = h-other ] \
+    || fail "healsexpire at 31 days dropped a parked cleanup entry (P2BATCH, FULOW, PIPEHEAL, PIPERES, FUCAP), or kept the judge's cleanup entry h-other (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+}
+
 # A finding whose Proof says it was seen in real logs is ruled harm and goes to no list, yet it is the finding of an
 # entry of the list seen again: the entry's days start over, and it is of the card that saw it. The entry was listed with
 # a Proof that names code, and a line was added above the code since (a.txt:2 is a.txt:3), so the finding is told by its

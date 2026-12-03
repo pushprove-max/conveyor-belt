@@ -22,16 +22,25 @@ HEALSHARMED=-1000000
 # shellcheck disable=SC2034 # read by healssweepopen() (lib/heals.sh) and healsended() (lib/snapshot.sh)
 HEALSENDEDJQ='def healscardsended: group_by(.card) | length > 0 and all(any(.step | IN("landed", "closed")));'
 # jq: harmentry, of an entry of the self-heals list, whether a harm batch card takes it (healsharmbatch(); the open
-# check, healssweepopen(), lib/heals.sh): effect harm, or effect cleanup with the reason of a finding parked there in
-# place of a follow-up (FULOW or P2BATCH, lib/followups.sh, or FUCAP at any cap: fucapwhy), which followups() and
-# capheals() write as cleanup for its [cleanup] mark (cleanmark(), lib/followups.sh). fucapwhy, of a reason: FUCAP
-# under any rule Follow-up depth (FUCAPAT, lib/paths.sh). Its arguments: harmargs <array name>. Bug: a parked cleanup
-# entry was never filed by the loop, so with p2followups batch and harmbatch on it waited for a batch by hand.
+# check, healssweepopen(), lib/heals.sh; the expiry, healsexpiry(), which never drops one): effect harm, or effect
+# cleanup with the reason of a finding parked there in place of a follow-up (parkedwhy: FULOW, P2BATCH, PIPEHEAL or
+# PIPERES, lib/followups.sh, or FUCAP at any cap: fucapwhy), which followups() and capheals() write as cleanup for its
+# [cleanup] mark (cleanmark(), lib/followups.sh). cleanfinding, of an entry: its finding is a P2 or P3 (its first
+# [P<n>]) marked [cleanup] as cleanmark() reads it, the one jq form of that test. cleanparked, of an entry: a parked
+# one of such a finding written as harm or self-heals before cleanmark(), which healsparked() (lib/heals.sh) sets to
+# cleanup and healsbatch() files as cleanup before that turn has run. fucapwhy, of a reason: FUCAP under any rule
+# Follow-up depth (FUCAPAT, lib/paths.sh). Its arguments: harmargs <array name>. Bug: a parked cleanup entry was never
+# filed by the loop, so with p2followups batch and harmbatch on it waited for a batch by hand. Bug: a parked cleanup
+# entry expired after rules.healsdays, so the owner's batch could no longer take it.
 # shellcheck disable=SC2034 # read by lib/heals.sh
 HEALSHARMJQ='def fucapwhy: type == "string" and startswith($capa) and endswith($capc) and (ltrimstr($capa) | rtrimstr($capc) | test("^[0-9]+$"));
-  def harmentry: .effect == "harm" or (.effect == "cleanup" and (.why | IN($fulow, $p2batch) or fucapwhy));'
+  def parkedwhy: .why | IN($fulow, $p2batch, $pipeheal, $piperes) or fucapwhy;
+  def cleanfinding: (.finding | type == "string") and (.finding | test("^(\\[[^\\]]*\\][[:space:]]*)*\\[cleanup\\]"; "i"))
+    and ([.finding | match("\\[P([0-3])\\]") | .captures[0].string][0] | IN("2", "3"));
+  def cleanparked: (.effect | IN("self-heals", "harm")) and parkedwhy and cleanfinding;
+  def harmentry: .effect == "harm" or (.effect == "cleanup" and parkedwhy);'
 # shellcheck disable=SC2034 # harmargv: a name for the caller's array, which it fills
-harmargs() { local -n harmargv=$1; harmargv=(--arg fulow "$FULOW" --arg p2batch "$P2BATCH" --arg capa "${FUCAPAT%%"%s"*}" --arg capc "${FUCAPAT#*"%s"}"); }
+harmargs() { local -n harmargv=$1; harmargv=(--arg fulow "$FULOW" --arg p2batch "$P2BATCH" --arg pipeheal "$PIPEHEAL" --arg piperes "$PIPERES" --arg capa "${FUCAPAT%%"%s"*}" --arg capc "${FUCAPAT#*"%s"}"); }
 healsharmbatch() {
   [ -s "$SELFHEALS" ] && [ $((SECONDS - HEALSHARMED)) -ge 60 ] || return 1
   HEALSHARMED=$SECONDS

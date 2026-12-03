@@ -6,7 +6,7 @@ the jq function it stands for."""
 import functools
 import re
 
-from .benefitwait import benefitclaims, marked
+from .benefitwait import benefitclaims, benefithtml, marked
 from .jqv import key, test
 
 LABEL = "benefit-approved"
@@ -26,9 +26,14 @@ def benefitapproves(t):
 
 @functools.cache
 def marks(t):
-    """$fe[t] of benefityes() (benefitfences(), lib/benefit.sh): the lines of t as marked() marks them, or None when t
-    has no approval line."""
-    return marked(t).split("\n") if benefitapproves(t) else None
+    """$fe[t] of benefityes() (benefitfences(), lib/benefit.sh): the lines of t as marked() marks them, each marked
+    \\x01 when t holds HTML (benefithtml: its fences are not read, so it gives no yes), or None when t has no approval
+    line."""
+    if not benefitapproves(t):
+        return None
+    if benefithtml(t):
+        return ["\x01" + y for y in "\n".join(lines(t)).replace("\0", "").rstrip("\n").split("\n")]
+    return marked(t).split("\n")
 
 
 def fenced(t):

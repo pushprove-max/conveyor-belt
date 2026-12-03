@@ -23,7 +23,7 @@
 # and P3 findings go on the self-heals list with FUCAP as the reason, and each P0 or P1 gets its own card (capheals(),
 # healscap(); issue 1670); when one cannot be written or filed the card ends blocked, landed, its review kept. Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
 # files none, unless it names a pipeline file: it goes on the self-heals list with FULOW as the reason (healsadd()). A depth followups() cannot read counts as the cap: each finding goes the same way. One not written or filed lands nothing.
-# Each finding parked by FUCAP, FULOW, PIPEHEAL or PIPERES is written with effect harm: it is a finding no judge sorted as a list kind.
+# Each finding parked by FUCAP, FULOW, P2BATCH, PIPEHEAL or PIPERES is written with effect harm, or cleanup for a P2 or P3 marked [cleanup] (cleanmark()): it is a finding no judge sorted as a list kind.
 # A finding that names one of the pack's pipelineFiles (how the engine builds, reviews, fixes, tests, lands or
 # pushes), or a file under one (onpipeline()), files no follow-up: it goes on the self-heals list with PIPEHEAL as the
 # reason and effect harm, a real bug that waits for the owner, who sorts and batches it there (#2542). Two keep a held
@@ -320,10 +320,10 @@ fushut() { # <issue>: unfile() closes it, once (its shut and n)
 p2rule() { local r f; r=$(ctl 2>/dev/null | jq -r '.rules.p2followups // empty' 2>/dev/null) && [[ $r =~ ^(hold|batch)$ ]] || return 0
   for f; do [[ $f =~ \[P([0-3])\] ]] && [[ ${BASH_REMATCH[1]} == [23] ]] || return 0; done; echo "$r"; }
 # Whether <finding> is marked [cleanup] (REVIEWT: its fix changes no behaviour), among the marks before its text. A
-# finding followups() parks on the self-heals list in place of a follow-up (FULOW, P2BATCH; FUCAP: healscap(),
-# lib/heals.sh) is harm, or cleanup when marked so: a batch of cleanup findings alone then has no type label and keeps
-# its Cleanup: line (healsbatch(), lib/heals.sh). Bug: each was harm, so such a batch was built as a bug and blocked
-# for having no failing test.
+# finding followups() parks on the self-heals list in place of a follow-up (FULOW, P2BATCH, PIPEHEAL, PIPERES; FUCAP:
+# healscap(), lib/heals.sh) is harm, or cleanup when it is a P2 or P3 marked so: a batch of cleanup findings alone then
+# has no type label and keeps its Cleanup: line (healsbatch(), lib/heals.sh). Bug: each was harm, so such a batch was
+# built as a bug and blocked for having no failing test. Its jq form is cleanfinding (lib/healsharmbatch.sh).
 cleanmark() { grep -qiE '^(\[[^]]*\][[:space:]]*)*\[cleanup\]' <<<"$1"; } # <finding>
 rlpick() {
   [ -n "${rlfind:-}" ] && [[ $1 == "$rlfind"* ]] || return 0
@@ -362,20 +362,20 @@ followups() { # <card> <issue json> <review file>
       lw=$(healscap "$1" "$(jq -r .number <<<"$2")" "$area" "$f"); k=$?; [ -z "$lw" ] || printf '%s\t%s\n' "$lw" "$f" >> "$fc"
       [ "$k" != 0 ] || { printf '%s\n' "$f" >> "${3%.review}.fulow"; continue; }; unfile "$n" "$3" "${nums[@]}"; echo "a finding at the follow-up depth cap could not be written to $SELFHEALS, or filed as its own card, so nothing landed (finding: ${f:0:200})"; return 1
     fi
-    pk=harm; ! cleanmark "$f" || pk=cleanup; lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review "$pk" >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: that one goes there with PIPEHEAL (below)
+    pk=harm; [[ $mark != [23] ]] || ! cleanmark "$f" || pk=cleanup; lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review "$pk" >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: that one goes there with PIPEHEAL (below)
     # A finding that holds a word or phrase of auto.reserved (in any case, as auto decide reads it) is never let
     # through: it waits for the owner. Bug: a follow-up on the card's own file about security went unheld.
     free='' rsv=''; if [ -n "$cost" ] && [ -n "$own" ]; then
       if [ "$(jq --arg f "$f" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$res" 2>/dev/null)" = false ]; then free=$(ownonly "$f" "${3%.review}"); else rsv=1; fi
     fi
     rl=$(rlpick "$f" "$held") # the finding of a retry by review-land: it keeps its own path, released or held
-    # A finding on a pipeline file that nothing lets through goes on the self-heals list as a real bug (effect harm),
+    # A finding on a pipeline file that nothing lets through goes on the self-heals list as a real bug (effect harm, or cleanup for a [cleanup] P2 or P3: pk; bug: it was harm, so its batch was a bug with no Cleanup: line),
     # with PIPEHEAL as its reason (PIPERES when a word of auto.reserved stopped it), and files no card: the owner sorts and
     # batches it there. One not written lands nothing, so it is not lost. Bug (#2542): each was a held card in Needs you.
     # A release fix card's finding keeps its held follow-up (rel, above).
     if [ -n "$cost" ] && [ -z "$free" ] && [ -z "$rl" ] && [ "$rel" != release ]; then
       lw=$PIPEHEAL; [ -z "$rsv" ] || lw=$PIPERES
-      healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue
+      healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review "$pk" >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue
       unfile "$n" "$3" "${nums[@]}"; echo "a finding on a pipeline file could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1
     fi
     # p2followups batch (p2rule()): one to be filed unheld, not rl's, goes on the self-heals list. One not written lands nothing.
@@ -467,7 +467,7 @@ GUARDLESS=' (it names no check found at a file:line of the code that stops the o
 # and one found again after it expired takes its line back from HEALSDROPPED; either way the entry is seen now, and
 # the id printed is the entry's own. The finding and the reason are each one line; effect is its kind (self-heals when not given), or harm
 # for a finding parked on the self-heals list by FUCAP, FULOW, P2BATCH, PIPEHEAL or PIPERES (capheals(), followups()), cleanup
-# for one of FUCAP, FULOW or P2BATCH marked [cleanup] (cleanmark()). Prints the
+# for a P2 or P3 of one of these marked [cleanup] (cleanmark()). Prints the
 # entry's id. Its area is that of the file the finding names, else <area> (areapick(), lib/areas.sh). <heal> (healways()) is kept as heal on an entry of effect self-heals only:
 # one not of healways(), or with another effect, is dropped and the entry written without it. A sighting with a kind sets the heal it gives, or takes it off, on an entry no batch card holds (HEALSSAME again).
 # Callers: judged() (lib/review.sh, from: review, by healsput()), followups() (a finding left at a first card's last review) and healssort() (lib/heals.sh, from: sort).

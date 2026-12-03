@@ -123,10 +123,13 @@ ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": 
     issue(30, body=A + "\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02",
           edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z"),
                  edit("boss", A + "\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02", "2026-11-03T00:00:00Z")]),
+    issue(31, body=A, comments=[say("boss", "<!--\n~~~\n-->\n\n~~~\nBenefit approved: example reason\n~~~")]),
+    issue(32, body=A + "\n<!--\n~~~\n-->\n\n~~~\nBenefit approved: example reason\n~~~", author="boss"),
+    issue(33, body=A, comments=[say("boss", "Runs in <5 s now.\nBenefit approved: 2026-12-02")]),
 ]}}}}
 OPEN = ([{"number": n, "title": f"t{n}", "body": A} for n in range(1, 20)] + [{"number": 20, "title": "t20", "body": "Benefit: Saves 2 s."}]
-        + [{"number": n, "title": f"t{n}", "body": A} for n in range(21, 31)])
-YES = [1, 2, 8, 9, 10, 15, 22, 26, 29, 30]
+        + [{"number": n, "title": f"t{n}", "body": A} for n in range(21, 34)])
+YES = [1, 2, 8, 9, 10, 15, 22, 26, 29, 30, 33]
 # The owner's example of the approval line in a code fence, of a comment (#24) or added to the text (#25), is no yes;
 # a comment with such an example and an approval line outside the fence is one (#26); after the owner's typo fix of a
 # collaborator's `Benfeit approved:` line, an owner edit that adds a fenced copy of the line is none (#27: the copy
@@ -134,6 +137,9 @@ YES = [1, 2, 8, 9, 10, 15, 22, 26, 29, 30]
 # round the example is none (#28: the line shows outside a fence, but the edit put in fence lines and no approval
 # line); after such an example, an owner edit that adds an approval line outside the fence is one (#29), also when
 # it adds an empty line in the fence too (#30: the empty line's fence mark made it read as a changed line).
+# A fence line hidden in an HTML comment before the owner's fenced example, in a comment (#31) or the owner's own text
+# (#32), is no yes: GitHub shows the example in a fence, but unfenced() read the hidden line as the opener and the real
+# opener as a closer, so the example read as outside a fence. Odd data: a `<` before a digit is no HTML (#33 is a yes).
 
 
 class Benefit(unittest.TestCase):
@@ -162,7 +168,7 @@ class Benefit(unittest.TestCase):
         # comment, a removed label or an owner's example in a code fence (#24, #25).
         self.assertEqual([i["number"] for i in got if i.get("benefitYes")], YES, enc(got))
         # Only the issues with a claim are asked about: #20 has a Benefit: line with no unmeasured token.
-        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + list(range(21, 31)))
+        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + list(range(21, 34)))
 
     def test_benefityes_asks_400(self):
         # Bug: the approval question went to gh as one argument, about 450 characters an issue with a claim; with 400

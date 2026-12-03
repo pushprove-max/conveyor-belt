@@ -86,6 +86,11 @@ BODIES = [
     # that quote, counted `security` as a benefit and freed the claim with no approval.
     ("Speed up the cache.\n\nBenefit: No live case known. This fix does not change the warning that reads Write failed"
      " because the security check rejected the writes’ today."),
+    # #19: a fence line hidden in an HTML comment before the claim; unfenced() read it as an opener, so the claim read
+    # as fenced and the issue was not held, though GitHub shows the claim as plain text. #20: a `<` before a digit is no
+    # HTML, so its fenced claim is still none.
+    "Fix the docs.\n\n<!--\n~~~\n-->\nBenefit: Not measured.",
+    "Fix the docs in <5 s.\n~~~\nBenefit: Not measured.\n~~~",
 ]
 
 
@@ -109,7 +114,7 @@ class Hold(unittest.TestCase):
         # marks or NULs in the text that hid a claim; #17, a risk word in the guard's time phrase or a fence that freed
         # the claim, in the snapshot (this port) or the picker (the jq above, BENEFIT of lib/benefit.sh); #18, an
         # unmatched closing quote after `s` that hid a word and freed the claim.
-        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 17, 18, 99], enc(got))
+        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 17, 18, 19, 99], enc(got))
 
     def test_marked_keeps_the_body_out_of_arguments(self):
         # Bug: marked() passed the issue body as an argument of bash, which any local account reads with ps; a private

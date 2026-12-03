@@ -95,10 +95,11 @@ def state(d, st, s1, s2, s3):
     write(os.path.join(ta, "p3.json"), json.dumps({**plan, "id": "p3", "start": "2026-11-09T00:00:00Z", "state": "running"}))
     write(os.path.join(ta, "j.json"), json.dumps({"id": "j", "action": "judge", "state": "done", "start": "2026-11-10T00:00:00Z"}))
     # Pattern scans: a1 started first and ended last, so the store's lastScanId is a1; a2 started later and ended done
-    # first; the newest failed. a1 is taken as the one that ended done last (its patterns false: [], its skipped null:
-    # []); the store as psstore() writes it, with a key the snapshot leaves out.
+    # first; the newest failed. a1 is taken as the one that ended done last (its patterns false: []; its skipped one
+    # entry, so a reader that drops them shows); the store as psstore() writes it, with a key the snapshot leaves out.
     scan = {"action": "pattern-scan", "state": "done", "commit": s1, "cli": "claude", "model": "m", "effort": "low", "mode": "history",
-            "since": "all", "area": None, "diffSpec": None, "diffs": "hotspots", "patterns": False, "cards": [{"n": 1}], "skipped": None}
+            "since": "all", "area": None, "diffSpec": None, "diffs": "hotspots", "patterns": False, "cards": [{"n": 1}],
+            "skipped": [{"line": 3, "why": "CARD 2 names no pattern"}]}
     # a1 has the self-heal triage of a scan of both sources (its clusterBatches false: []), and its dossier a
     # selfHeals with a key the snapshot leaves out.
     write(os.path.join(ta, "0000000000a1.json"), json.dumps({**scan, "id": "0000000000a1", "start": "2026-11-04T00:00:00Z", "end": "2026-11-06T02:00:00Z",
@@ -258,7 +259,8 @@ class Same(unittest.TestCase):
         s = py["patternScan"]
         self.assertEqual((s["latest"]["id"], s["latest"]["patterns"], s["lastScanId"], [p["id"] for p in s["patterns"]], "other" in s),
                          ("0000000000a1", [], "0000000000a1", ["p1", "p2", "p3", "p4", "p5"], False))
-        self.assertEqual((s["latest"]["commit"], s["latest"]["cards"], s["latest"]["skipped"]), (s["watermarkSha"], [{"n": 1}], []))
+        self.assertEqual((s["latest"]["commit"], s["latest"]["cards"], s["latest"]["skipped"]),
+                         (s["watermarkSha"], [{"n": 1}], [{"line": 3, "why": "CARD 2 names no pattern"}]))
         # Bugs caught: the Board's self-heal triage (parts/tests-patterns.js) has no data: latest leaves out its source,
         # its triage lines, the cards filed or its dossier's selfHeals, or gives that part's other keys (openCount).
         lt = s["latest"]

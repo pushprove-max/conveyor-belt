@@ -670,9 +670,10 @@ again.
 ## Self-heals expiry
 
 The rule `healsdays` sets how many days an entry of the Self-heals list can go unfixed and unseen
-before it leaves the list. An entry of effect harm does not expire. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
+before it leaves the list. An entry of effect harm does not expire. A parked `cleanup` entry (a follow-up kept on
+the list for a harm batch card) does not expire either. The number is from 1 to 3650, and 30 at first. `conveyor.sh control rules healsdays=<days>` sets any number in that range. The row **Self-heals expiry** on the Rules tab sets 7, 14, 30, 60 or 90 days, and also shows the number in force when it is another.
 
-An entry that a batch card holds does not expire. An entry that nobody has seen again for that many days moves to a record
+An entry that a batch card holds does not expire. Any other entry that nobody has seen again for that many days moves to a record
 of expired entries, with the date and the reason `expired`. A finding that the judge sorts to the list again later takes its entry back from the record. A finding seen again
 while its entry is on the list is of the card that saw it: the next batch card of its area waits until that card lands or
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
@@ -1693,7 +1694,10 @@ not release it. The Board shows the issue as skipped by the rule `no live benefi
 The owner is the repository's owner, the GitHub account that Conveyor uses (the account gh is signed in as) or a login
 in the pack's `owners` list. An approval line starts with `Benefit approved:` and a space, then your reason, and has at
 most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. An approval line in a code fence
-does not count, so you can show the form in a fence and the issue stays held. One of these releases the issue:
+does not count, so you can show the form in a fence and the issue stays held. Conveyor does not read code fences in
+text that has HTML in it (a `<` before a letter, `!`, `/` or `?`, such as `<!--`). So an approval line in such a
+comment or text does not count, and a claim in such an issue holds it, also in a code fence. Use the label for a yes
+there. One of these releases the issue:
 
 - A comment by the owner with an approval line. Conveyor reads the newest 100 comments. A comment that someone edited
   does not count, because each account that can write to the repository can edit any comment. To approve again, add

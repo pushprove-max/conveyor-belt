@@ -126,6 +126,15 @@ t_standingfu() {
   [ "$(jq -r 'select(.source == "standing" and .kind == "review-followup") | .answer | test("^#100101, a follow-up of #7 \\(card c1-7\\), was not held: its finding names only files")' "$CONVEYOR_RULING_LOG")" = true ] \
     || fail "the follow-up not held was not logged once: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
 }
+# Bug it catches: a [cleanup] P3 that a word of auto.reserved (Security) stops (PIPERES) went on the self-heals list as
+# harm, so its batch was built as a bug with no Cleanup: line. Odd data: the P3 with no mark beside it stays harm.
+t_standingfuresclean() {
+  stfu '["review-followup"]' '[]' '[P3][cleanup] a.txt:2 Fix the Security comment
+[P3] a.txt:2 Fix the Security check'
+  [ "$(jq -c -s 'map([.finding, (.why | test("auto.reserved")), .effect])' "$ST/selfheals.jsonl")" \
+    = '[["[P3][cleanup] a.txt:2 Fix the Security comment",true,"cleanup"],["[P3] a.txt:2 Fix the Security check",true,"harm"]]' ] \
+    || fail "with review-followup on, the findings '[P3][cleanup] a.txt:2 Fix the Security comment' and '[P3] a.txt:2 Fix the Security check' were not listed with PIPERES as cleanup and harm: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
 # Two findings that name only the card's own file a.txt, which one follow-up holds.
 STFU2='[P1] a.txt:2 the new line is wrong
 [P2] a.txt:3 the old line is gone'

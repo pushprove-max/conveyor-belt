@@ -394,6 +394,8 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
   and a space, has text after that, and has at most 500 characters. An approval line in a code fence does not count:
   `benefitfences()` marks the fences of each comment and each version of the text that has an approval line with
   `unfenced()`. The question goes to gh on stdin, so a long list of issues with a claim does not stop gh.
+  `unfenced()` does not read HTML blocks or comments, so a text with HTML in it (`benefithtml`: a `<` before a
+  letter, `!`, `/` or `?`) gives no yes, and a claim in such an issue text holds it, also in a code fence.
 - `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
   `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
   account saved has a line whose letters start with `benefit` (other than a `Benefit:` line) and an owner's version
@@ -509,7 +511,7 @@ When the judge fails, the review stays as the reviewer wrote it, and its finding
 `healssort.jsonl` of the state folder logs a sort. That file logs each run with each item, its kind and the judge's
 reason. A sort that cannot read the open issues logs nothing, so the loop tries again.
 An entry of the self-heals list that no batch card holds, and that nobody saw again, leaves the list after the days of the Rules setting `healsdays`
-(`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
+(`conveyor.sh control rules healsdays=<1-3650>`). An entry of effect `harm` does not expire, and a parked `cleanup` entry (a follow-up kept on the list for a harm batch card) does not either. A finding is seen again when the judge rules the same finding, its Proof aside, of a later card (`harm` for its Proof's logs too), or the sort does: the entry is then of that card.
 The entry moves to `healsdropped.jsonl` of the state folder with the date it left and the reason `expired`. A finding that the sort or a review sorts to the list again later takes its entry back from there. An entry with no date is dated at the loop's next check, so it stays for the age.
 An entry that a shut batch card gave back counts its days from that day, and the docs list never expires. The loop checks the list at each turn.
 An open entry that a landed card fixes on main leaves the list after that landing, of any effect. After a landing, the loop checks each open entry whose
@@ -2778,8 +2780,9 @@ pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with 
 `REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
-`landed` when any of them lands. `filedEvidence` keeps the `signature`, `baselinePerWeek` and `healIds` of the scan
-of each filed card. When a card lands, the pattern takes the values of that card, and its rates measure that card. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
+`landed` when any of them lands on main (the pack's `defaultBranch`), also after the archive run moved its records
+out. `filedEvidence` keeps the `signature`, `baselinePerWeek`, `healIds` and `area` of the scan of each filed card.
+When a card lands, the pattern takes the values of that card, and its rates measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
 pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
 pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the

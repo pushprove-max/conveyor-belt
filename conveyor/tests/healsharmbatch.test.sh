@@ -173,3 +173,52 @@ t_harmbatchclean() {
     && jq -r .body "$STUB/filed" | grep -q '^Cleanup: ' && ! jq -e --arg t "$(sed -n 's/^rc 0 type=//p' <<<"$out")" 'any(.labels[]?; .name == $t)' "$STUB/filed" > /dev/null \
     || fail "healsharmbatch with harmbatch on and the parked cleanup entries c1 (P2BATCH) and c2 (FUCAP at cap 5) beside the judge's cleanup j1 did not file one card of c1 and c2 alone, with no type label and its Cleanup: line, then none for c3 while it was open: $out $(cat "$STUB/filed" 2>&1) $(hbatched)"
 }
+
+# Bug it catches: [cleanup] P2 and P3 findings parked before followups() and capheals() wrote them as cleanup (effect
+# harm, or self-heals from older code; P2BATCH, FULOW, PIPEHEAL) kept that effect after the upgrade, so their batch was
+# filed as a bug with no Cleanup: line. The loop's turn (healsparked(), its mark already written) sets them cleanup and
+# says so; their batch then has no type label and its Cleanup: line. Odd data (area:board, each left as it was): a harm
+# entry with no mark (k1), one with another why (k2), one a batch card holds (k3) and a [P1][cleanup] (k4).
+t_harmbatchparkedold() {
+  local out
+  setup '[]'
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'e() { jq -cn --arg i "$1" --arg a "$2" --arg f "$3" --arg w "$4" --arg e "$5" --argjson m "${6:-null}" "{id: \$i, time: \"2026-11-01T00:00:00Z\", card: \"c5\", issue: 5, repo: \"main\", area: \$a, finding: \$f, why: \$w, effect: \$e, from: \"review\"} + (\$m // {})" >> "$SELFHEALS"; }
+    e h00000000c1 area:engine "[P3][cleanup] lib/c1.sh:1 the comment is stale" "$P2BATCH" harm
+    e h00000000c2 area:engine "[P2] [cleanup] lib/c2.sh:2 the helper is copied" "$PIPEHEAL" harm
+    e h00000000c3 area:engine "[P3][Cleanup] lib/c3.sh:3 the name is old" "$FULOW" self-heals
+    e h00000000k1 area:board "[P3] lib/k1.sh:1 a lost write" "$P2BATCH" harm
+    e h00000000k2 area:board "[P3][cleanup] lib/k2.sh:1 the comment is stale" "it names a file" harm
+    e h00000000k3 area:board "[P3][cleanup] lib/k3.sh:1 the comment is stale" "$P2BATCH" harm "{\"batched\": 9}"
+    e h00000000k4 area:board "[P1][cleanup] lib/k4.sh:1 the gate is open" "$PIPEHEAL" harm
+    echo "$HEALSPARKEDAS" > "$HEALSPARKED" && healsparked 0 2>&1 && jq -r "\"\(.id) \(.effect)\"" "$SELFHEALS" && healsharmbatch >/dev/null; echo "rc $? type=$TYPE"'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$(sed '$d' <<<"$out")" = 'conveyor: marked 3 parked findings marked [cleanup] on the self-heals list as cleanup
+h00000000c1 cleanup
+h00000000c2 cleanup
+h00000000c3 cleanup
+h00000000k1 harm
+h00000000k2 harm
+h00000000k3 harm
+h00000000k4 harm' ] && grep -q '^rc 0 type=.' <<<"$out" \
+    && jq -se --arg t "$(sed -n 's/^rc 0 type=//p' <<<"$out")" 'map(select(.title == "Harm batch: area:engine")) | length == 1 and (.[0] | (.body | test("\nCleanup: ")) and all(.labels[]?; .name != $t))' "$STUB/filed" > /dev/null \
+    || fail "healsparked then healsharmbatch on old parked entries (c1 P2BATCH harm, c2 PIPEHEAL harm, c3 FULOW self-heals, each a [cleanup] P2 or P3; k1 to k4 not to change) did not set c1 to c3 alone to cleanup and file their batch with no type label and a Cleanup: line: $out $(cat "$STUB/filed" 2>&1)"
+}
+
+# Bug it catches: the owner's `heals batch` run before any loop turn since the upgrade (healsparked() has not run) filed
+# old parked [cleanup] entries (c1 P2BATCH harm, c2 FULOW self-heals) as a bug card with no Cleanup: line. A parked
+# harm entry with no [cleanup] mark (k1, area:board) still files as a bug.
+t_harmbatchparkednoturn() {
+  local out
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'e() { jq -cn --arg i "$1" --arg a "$2" --arg f "$3" --arg w "$4" --arg e "$5" "{id: \$i, time: \"2026-11-01T00:00:00Z\", card: \"c5\", issue: 5, repo: \"main\", area: \$a, finding: \$f, why: \$w, effect: \$e, from: \"review\"}" >> "$SELFHEALS"; }
+    e h00000000c1 area:engine "[P3][cleanup] lib/c1.sh:1 the comment is stale" "$P2BATCH" harm
+    e h00000000c2 area:engine "[P2] [cleanup] lib/c2.sh:2 the helper is copied" "$FULOW" self-heals
+    e h00000000k1 area:board "[P3] lib/k1.sh:1 a lost write" "$P2BATCH" harm'
+  out=$(loop heals batch area:engine 2>&1) && out+=$(loop heals batch area:board 2>&1) \
+    && jq -se 'length == 2 and (.[0] | (.body | test("\nCleanup: ")) and all(.labels[]; .name != "bug"))
+      and (.[1] | (.body | test("\nCleanup: ") | not) and any(.labels[]; .name == "bug"))' "$STUB/filed" > /dev/null \
+    || fail "heals batch area:engine with no loop turn since the upgrade, on old parked [cleanup] entries (c1 P2BATCH harm, c2 FULOW self-heals), did not file them with no bug label and a Cleanup: line, or heals batch area:board filed the [P3] harm entry k1 as no bug: $out $(cat "$STUB/filed" 2>&1)"
+}
