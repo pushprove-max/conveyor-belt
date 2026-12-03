@@ -518,15 +518,35 @@ if [ -n "$W" ] && jq -e --arg w "$W" '(.opening | contains($w)) and (.owner | no
 fi
 # The unfinished-work check reads SENT: the reply's sentences, one a line (a closing quote stays with its sentence),
 # each with its quoted text taken out (straight, curly and single quotes, and backticks): a reply about a phrase names it without
-# leaving work undone. The split comes first, so a quote never joins two sentences. An offer ("want me to", "shall
-# I") is refused in any sentence. A deferral is read from UNDONE: SENT without each clause that gives its reason
+# leaving work undone. The quotes come out before the split, so a sentence end inside a quote ("Stop. Want me to file
+# it?") does not leave half of it outside; a quote whose text ends a sentence ("No action.") leaves that end mark, so
+# the split still ends its sentence there. A straight quote opens only at a line's start or after a mark or space (an
+# inch mark, 5" long, opens none) and closes only before one (status"Done." I haven't filed it. See "notes". keeps
+# its middle sentence), and an apostrophe between letters ('I haven't filed it') does not close a single quote. Each
+# straight-quote removal runs again until none is left, as a match takes the space after it that the next quote
+# opens after ('not yet' 'I haven't filed it'). An offer ("want me to", "shall I") is refused in any sentence. A deferral is read from UNDONE: SENT without each clause that gives its reason
 # ("because", "needs your yes", "it's the owner's call"): the refusal asks for that reason, so a clause that has
 # it is not work left. A closing backtick, "*" or "_" ends a sentence too, so "I logged **`No action.`** I haven't
 # filed it." is two. A sentence on what was or was not checked is a disclosure the reply owes, not work left: "checked" is no
 # undone word.
 LQ=$'\xe2\x80\x9c' RQ=$'\xe2\x80\x9d' LS=$'\xe2\x80\x98' RS=$'\xe2\x80\x99'
-SENT=$(sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
-/g" <<<"$REST" | sed -E "s/\`[^\`]*\`//g; s/\"[^\"]*\"//g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}[^$LS$RS]*$RS//g; s/(^|[^[:alnum:]])'[^']*'([^[:alnum:]]|$)/\\1\\2/g")
+SQ="[^$LS$RS]|[[:alnum:]]${RS}[[:alnum:]]" AQ="[^']|[[:alnum:]]'[[:alnum:]]" # a single quote's text: an apostrophe in a word stays in it
+SENT=$(sed -E "s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
+  s/${LQ}[^$LQ$RQ]*([.!?])$RQ/\\1/g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}($SQ)*([.!?])$RS/\\2/g; s/${LS}($SQ)*$RS//g
+  :d
+  s/(^|[^[:alnum:]])\"[^\"]*([.!?])\"([^[:alnum:]]|$)/\\1\\2\\3/
+  td
+  :e
+  s/(^|[^[:alnum:]])\"[^\"]*\"([^[:alnum:]]|$)/\\1\\2/
+  te
+  :s
+  s/(^|[^[:alnum:]])'($AQ)*([.!?])'([^[:alnum:]]|$)/\\1\\3\\4/
+  ts
+  :p
+  s/(^|[^[:alnum:]])'($AQ)*'([^[:alnum:]]|$)/\\1\\3/
+  tp" <<<"$REST" \
+  | sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
+/g")
 # bare: the clauses on stdin that give no reason. A reason counts only in its own clause (";", "but", "however",
 # "although" and "whereas" start a new one), so "I haven't filed it, but #7 waits for your yes" and "I haven't
 # filed it; #7 waits for your yes" keep their deferral. A wait on the owner is a reason only when its subject is

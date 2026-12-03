@@ -4,7 +4,8 @@
 <min> minutes (default 10). It runs no test, writes no file but <file> (standard output when not given) and calls no
 service of its own. It reads:
   the engine (conveyor.sh beside this folder, run in <repo>): the state folder (`conveyor.sh state-dir`, when --state
-      is not given), and from the Board's snapshot (`conveyor.sh snapshot`) the project's test files (tests.files, those
+      is not given), and from the Board's snapshot (`conveyor.sh snapshot`; `snapshot --fresh` when the kept one
+      says its control record changed since, controlNewer) the project's test files (tests.files, those
       not removed), the cases of each (cases: as lib/testfiles.sh testspart() finds them, a shell file's by the case
       scan CASESCAN; null for a file of a runner the engine reads no cases of) and the control record (control: suiteMode and suiteAtOnce, a release suite's files at once);
   the machine: its cores (less the host file's reserveCores, as lib/slots.sh slot_reserved() keeps them: only where
@@ -182,10 +183,14 @@ def timings(state, skipped):
             if isinstance(t, dict) and num(t.get('sec')) is not None:
                 out[f] = {'wall': num(t['sec']), 'cpu': num(t.get('cpu')), 'source': 'suite'}
     cards, lines = {}, 0
-    # Oldest first, as testlines() reads them, so the newest line's time is kept.
+    # Oldest first by each line's time, as the Tests part sorts them (lib/testfiles.sh, sort_by(.time)), so the newest
+    # line's time is kept: a card still live (cards.jsonl) can be older than an archived one. A line with no time sorts
+    # first, as jq sorts a null before a string.
     logs = (os.path.join(state, 'retried.jsonl'), os.path.join(state, 'archive', 'ended.jsonl'),
             os.path.join(state, 'cards.jsonl'))
-    for rec in (r for p in logs for r in jsonlines(p, skipped)):
+    recs = sorted((r for p in logs for r in jsonlines(p, skipped)),
+                  key=lambda r: r['time'] if isinstance(r.get('time'), str) else '')
+    for rec in recs:
         if rec.get('step') != 'test' or not (isinstance(rec.get('times'), dict) or isinstance(rec.get('clocks'), dict)):
             continue
         lines += 1
@@ -445,6 +450,18 @@ def statefolder(repo):
     return out
 
 
+def snapshot(repo):
+    """The Board's snapshot of checkout <repo> (`conveyor.sh snapshot`), as text. A kept snapshot whose control record
+    changed after its build began (controlNewer) holds the record before that change (the suite mode the owner just
+    set, say), so a fresh one is built and read in its place (`snapshot --fresh`)."""
+    text = engine(repo, 'snapshot')
+    try:
+        newer = json.loads(text).get('controlNewer') is True
+    except (ValueError, AttributeError):
+        return text  # fromsnapshot() names what is wrong with it
+    return engine(repo, 'snapshot', '--fresh') if newer else text
+
+
 def fromsnapshot(text):
     """The project's test files (tests.files, less those removed), as {file: its cases (a list of names) or None}, and
     the control record of the Board's snapshot <text>; ValueError or TypeError, naming the part, for a snapshot of any
@@ -566,7 +583,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         state = a.state or statefolder(a.repo)
-        suite, control = fromsnapshot(engine(a.repo, 'snapshot'))
+        suite, control = fromsnapshot(snapshot(a.repo))
         facts = audit(a.repo, state, a.host, a.target, machine(a.shm), suite, control)
     except (ValueError, TypeError) as e:
         print(f'suiteaudit.py: {e}', file=sys.stderr)

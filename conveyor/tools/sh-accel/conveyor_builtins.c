@@ -411,18 +411,26 @@ enum { JQ_OK = 0, JQ_OK_NULL_KIND = -1, JQ_ERROR_SYSTEM = 2, JQ_ERROR_COMPILE = 
 
 static int jq_optish(const char *a) { return a[0] == '-' && (a[1] == '-' || isalpha((unsigned char)a[1])); }
 
-// Reads the options of <argv> (the args after `jq`) as jq does, with no other work: the options, or JQ_DELEGATE for a
-// call it does not run itself (a flag not in its list, a flag with too few args, no filter).
-static int jq_scan(int argc, char **argv) {
-  int options = 0, done = 0, prog = 0;
+// Reads the options of <argv> (the args after `jq`) as jq does, reading no file: the options, with the filter (the first
+// arg that is no option) in <program>, or JQ_DELEGATE for a call it does not run itself (a flag not in its list, a flag
+// with too few args, an --argjson text jq refuses, no filter).
+static int jq_scan(int argc, char **argv, const char **program) {
+  int options = 0, done = 0;
+  *program = NULL;
   for (int i = 0; i < argc; i++) {
     const char *a = argv[i];
-    if (done || !jq_optish(a)) { prog = 1; continue; }
+    if (done || !jq_optish(a)) { if (!*program) *program = a; continue; }
     if (!strcmp(a, "--")) { done = 1; continue; }
     if (a[1] == '-') {
       const char *t = a + 2;
       if (!strcmp(t, "arg") || !strcmp(t, "argjson") || !strcmp(t, "slurpfile") || !strcmp(t, "rawfile")) {
         if (i >= argc - 2) return JQ_DELEGATE;
+        if (!strcmp(t, "argjson")) {
+          jv v = p_jv_parse(argv[i + 2]);
+          int bad = p_jv_get_kind(v) == JV_KIND_INVALID;
+          p_jv_free(v);
+          if (bad) return JQ_DELEGATE;
+        }
         i += 2;
       } else if (strcmp(t, "args")) {
         return JQ_DELEGATE;
@@ -444,7 +452,7 @@ static int jq_scan(int argc, char **argv) {
       }
     }
   }
-  return prog ? options : JQ_DELEGATE;
+  return *program ? options : JQ_DELEGATE;
 }
 
 // The path of the first jq on PATH, as bash finds it (an empty entry is the working folder), in <buf>; 0, or -1 when
@@ -633,38 +641,21 @@ static int jq_delegated(const char *program) {
   return 0;
 }
 
-// Runs <argv> with <options> (from jq_scan) as jq's main() does: jq's exit code, or JQ_DELEGATE for a call that goes to
-// the jq on PATH (an --argjson text jq refuses, a filter file that is not a regular file or that it cannot read, a
-// filter that reads what this shell does not have the same). Each such call is known before any file is read: a
-// --slurpfile, --rawfile or -f file can be a pipe (a process substitution) that only its first reader gets.
-static int jq_run(int argc, char **argv, int options) {
+// Runs <argv> with <options> and <program> (from jq_scan) as jq's main() does: jq's exit code, or JQ_DELEGATE for a
+// call that goes to the jq on PATH (a filter file that is not a regular file or that it cannot read, a filter that
+// reads what this shell does not have the same; jq_scan delegates an --argjson text jq refuses). Each such call is
+// known before any file is read: a --slurpfile, --rawfile or -f file can be a pipe (a process substitution) that only
+// its first reader gets.
+static int jq_run(int argc, char **argv, int options, const char *program) {
   jv positional = p_jv_array(), named = p_jv_object(), text = p_jv_null();
   jq_util_input_state *input = NULL;
   jq_state *jq = NULL;
   char *key = NULL;
   size_t keylen = 0;
   int ret = JQ_OK_NO_OUTPUT, last = -1, done = 0, strings = 0, nfiles = 0, cached = 0, got = 0;
-  const char *program = NULL;
   struct stat st;
   char **files = malloc(sizeof *files * (size_t)(argc + 1));
   if (!files) { fprintf(stderr, "jq: out of memory\n"); ret = JQ_ERROR_SYSTEM; goto out; }
-  // The first pass reads no file: the filter, and whether each --argjson text parses.
-  for (int i = 0; i < argc; i++) {
-    const char *a = argv[i];
-    if (done || !jq_optish(a)) {
-      if (!program) program = a;
-    } else if (!strcmp(a, "--")) {
-      done = 1;
-    } else if (a[1] == '-' && strcmp(a, "--args")) {
-      if (!strcmp(a + 2, "argjson")) {
-        jv v = p_jv_parse(argv[i + 2]);
-        int bad = p_jv_get_kind(v) == JV_KIND_INVALID;
-        p_jv_free(v);
-        if (bad) { ret = JQ_DELEGATE; goto out; }
-      }
-      i += 2;
-    }
-  }
   if (options & O_FROM_FILE) {
     if (stat(program, &st) != 0 || !S_ISREG(st.st_mode)) { ret = JQ_DELEGATE; goto out; }
     text = p_jv_load_file(program, 1);
@@ -675,7 +666,6 @@ static int jq_run(int argc, char **argv, int options) {
     program = p_jv_string_value(text);
   }
   if (jq_delegated(program)) { ret = JQ_DELEGATE; goto out; }
-  done = 0;
   for (int i = 0; i < argc; i++) {
     const char *a = argv[i];
     if (done || !jq_optish(a)) {
@@ -693,7 +683,7 @@ static int jq_run(int argc, char **argv, int options) {
       if (p_jv_object_has(p_jv_copy(named), p_jv_string(name))) continue;
       jv v;
       if (!strcmp(t, "arg")) v = p_jv_string(val);
-      else if (!strcmp(t, "argjson")) v = p_jv_parse(val); // the first pass found that it parses
+      else if (!strcmp(t, "argjson")) v = p_jv_parse(val); // jq_scan found that it parses
       else v = p_jv_load_file(val, !strcmp(t, "rawfile"));
       if (p_jv_get_kind(v) == JV_KIND_INVALID) {
         // A --slurpfile or --rawfile file it cannot open or parse: jq's own message and exit code.
@@ -803,7 +793,8 @@ static int jq_builtin(WORD_LIST *list) {
   argc = 0;
   for (WORD_LIST *w = list; w; w = w->next) argv[argc++] = w->word->word;
   argv[argc] = NULL;
-  int options = jq_scan(argc, argv);
+  const char *program;
+  int options = jq_scan(argc, argv, &program);
   const char *colors = getenv("JQ_COLORS");
   if (!found || stat(path, &a) != 0 || stat(sys, &b) != 0 || a.st_dev != b.st_dev || a.st_ino != b.st_ino
       || options == JQ_DELEGATE || isatty(STDOUT_FILENO) || colors) {
@@ -821,7 +812,7 @@ static int jq_builtin(WORD_LIST *list) {
     int fd = dup(STDOUT_FILENO);
     if (fd >= 0 && !(out = fdopen(fd, "w"))) close(fd);
     if (out) stdout = out;
-    rc = jq_run(argc, argv, options);
+    rc = jq_run(argc, argv, options, program);
     if (out) { stdout = shell; fclose(out); }
     __fpurge(stdin); clearerr(stdin);
     if (rc == JQ_DELEGATE) rc = jq_delegate(path, argc, argv);

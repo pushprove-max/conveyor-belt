@@ -290,7 +290,9 @@ before each line of output that starts with `-- ok `, `-- FAIL ` or `-- timeout 
 output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
-first file that fails stops every worker. A run of failed files alone, and the check of a bug card, use
+first file that fails stops every worker. With that rule, each worker gets a path in `CONVEYOR_TEST_RED`. When a
+worker makes that file as soon as a test of its file fails, the other workers stop then, and its own file runs to its
+end. A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
 
 For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.

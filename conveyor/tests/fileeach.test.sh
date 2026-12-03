@@ -318,6 +318,23 @@ t_fileeachpoollatehalt() {
     || fail "late.test.sh is not logged ok alone: $(cat "$T/$CASE/wt.testlog/files")"
 }
 
+# Bug it catches: a pool worker was given no failed mark (CONVEYOR_TEST_RED), so a fast pool run stopped the other
+# workers only at the failed file's end line, not at its first failed case, as a run of files alone does. Two slots:
+# a.test.sh makes its worker's mark once b.test.sh runs, then waits, still running, for b.test.sh to be stopped.
+t_fileeachpoolred() {
+  local rc pc
+  sidewt 2; pc=$(poolcmd)
+  printf '%s\n' "$(WAIT_CEILING=20 wait_fn)" "wait_poll [ -e '$T/$CASE/bbegun' ]" ': > "$CONVEYOR_TEST_RED"' \
+    "wait_poll [ -e '$T/$CASE/bstopped' ] && echo 'b stopped first'" 'echo "FAIL [bad]: wrong"; exit 1' > "$T/$CASE/wt/a.test.sh" # the file's own shell (no wait_until there)
+  echo "trap \": > '$T/$CASE/bstopped'; exit 143\" TERM; : > '$T/$CASE/bbegun'; sleep 300 & wait" > "$T/$CASE/wt/b.test.sh" # sleep: a file that runs until the run's first failure stops it
+  SIDEFAST=1 SIDEPOOL=$pc siderun a.test.sh b.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 1 ] || fail "the fast pool run with a failing file exited $rc, not 1: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  sed -n '/^== a.test.sh$/,/^-- /p' "$T/$CASE/wt.test" | grep -qxF 'b stopped first' \
+    || fail "b.test.sh was not stopped while a.test.sh, its worker's mark made, still ran: $(cat "$T/$CASE/wt.test")"
+  grep -qxF -- '-- FAIL a.test.sh' "$T/$CASE/wt.testlog/files" && grep -qxF -- '-- notrun b.test.sh' "$T/$CASE/wt.testlog/files" \
+    || fail "a.test.sh is not logged failed and b.test.sh not run: $(cat "$T/$CASE/wt.testlog/files")"
+}
+
 # Bug it catches (#2049): a fast pool run went on past its first failure, and a run of failed files alone (fileeach()
 # one, the run of a list's `fail` lines) went to the pool, not to test.fileCommand. One slot, a.test.sh fails: b and c
 # are not run, and one worker started. Then a.test.sh alone, with the pool command still set, runs with bash.

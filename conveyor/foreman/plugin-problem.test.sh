@@ -74,7 +74,10 @@ t_home() {
 
 # Bug (2026-11-29, 28 of 45 refusals in a day only led to a reworded reply): the unfinished-work check refused a
 # sentence that says what was not checked (a disclosure the reply owes), a sentence that already gives its reason,
-# and a phrase quoted in a reply about the check itself.
+# and a phrase quoted in a reply about the check itself. Bug caught too: a quoted phrase with a sentence end inside
+# ("Stop. Want me to file it?") was split before its quotes came out, and a single quote round "haven't" ended at its
+# apostrophe, so either phrase was refused. Review E2: a single quote right after another ('not yet' 'I haven't
+# filed it') found its opening space taken by the first match, so it was refused.
 t_unfinishedscope() {
   fixture unfinishedscope "git@github.com:${OWN#https://github.com/}.git"
   local r
@@ -83,6 +86,10 @@ t_unfinishedscope() {
     'The hook matches phrases like "want me to" and `not yet sent`.' \
     $'The hook matches \xe2\x80\x9cwant me to\xe2\x80\x9d and \xe2\x80\x98not filed yet\xe2\x80\x99.' \
     "The hook matches 'shall I'." \
+    'The hook matches "Stop. Want me to file it?"' \
+    "The hook matches 'I haven't filed it'." \
+    "The hook matches 'not yet' 'I haven't filed it'." \
+    $'The hook matches \xe2\x80\x98I haven\xe2\x80\x99t filed it\xe2\x80\x99.' \
     "I haven't sent the release notice since only you can approve the release." \
     "I haven't sent it since the owner must approve it." \
     "I haven't filed the follow-up, and it waits for your yes."; do
@@ -99,6 +106,8 @@ t_unfinishedscope() {
   # E4: the same after ", and": a wait on the owner whose subject is another card is no reason for this deferral.
   # E4 again: a ", which" aside about #7 ("#7, which waits for your yes,") hid the deferral as if "which" were it.
   # E3: bold round a backticked text ("**`No action.`**") kept the split from ending the "Because" sentence.
+  # Last: an inch mark (5") is no opening quote, so it does not pair with a later quote and hide the deferral between.
+  # Review E1: a closing quote before a letter (See "notes") closed a quote opened after "Done." and hid the deferral.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
     "I haven't filed it since yesterday." \
@@ -110,7 +119,9 @@ t_unfinishedscope() {
     "I haven't filed the follow-up, and #7, which waits for your yes, is still open." \
     "I haven't filed the follow-up, and #7, which is your call, is still open." \
     "I haven't filed the follow-up since your last message." \
-    'Because the queue is held, I logged **`No action.`** I haven'"'"'t filed the follow-up.'; do
+    'Because the queue is held, I logged **`No action.`** I haven'"'"'t filed the follow-up.' \
+    'The pipe is 5" long. I haven'"'"'t filed the follow-up. See "x".' \
+    'The label reads status"Done." I haven'"'"'t filed it. See "notes".'; do
     rm -f "$FD/reply-mark"
     out=$(turn u3 "$r")
     jq -e '.decision == "block" and (.reason | contains("Unfinished work"))' <<<"$out" >/dev/null \

@@ -375,7 +375,7 @@ t_shacceljqclose() {
   out=$(shaccel_env PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache CONVEYOR_SH_ACCEL_JQ_LOG="$d/log" bash -c '. "$1"
     [ "$(type -t jq)" = builtin ] || exit 9
     jq -nc "first(inputs)" "$2" "$2"; jq -nc "[inputs]" "$2"
-    for f in /proc/$$/fd/*; do [ "$(readlink "$f")" != "$2" ] || echo "open: $f"; done' _ "$L" "$d/two.json" 2>&1)
+    for f in /proc/$$/fd/*; do [ ! "$f" -ef "$2" ] || echo "open: $f"; done' _ "$L" "$d/two.json" 2>&1)
   [ "$out" = '{"a":1}
 [{"a":1},{"a":2}]' ] && [ "$(wc -l < "$d/log")" = 2 ] \
     || fail "with the builtin: jq -nc 'first(inputs)' with $d/two.json named twice, then jq -nc '[inputs]' on it: not both results, run in the builtin (log: $(cat "$d/log" 2>&1)), with the file closed after: $out"

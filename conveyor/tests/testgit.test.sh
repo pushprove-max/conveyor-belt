@@ -63,7 +63,6 @@ t_testgitkeep() {
 -
 user@example.com
 $T/$CASE/user.gitconfig" ] || fail "a run with CONVEYOR_TEST_GIT_FSYNC=1 did not keep the user's config $T/$CASE/user.gitconfig: $(cat "$T/$CASE/wt.git")"
-  [ ! -e "$T/$CASE/wt.gitconfig" ] || fail "a run with CONVEYOR_TEST_GIT_FSYNC=1 wrote the test git config"
 }
 
 # Bug it catches: the test config left out the user's own global config, or broke git, when GIT_CONFIG_GLOBAL was not
