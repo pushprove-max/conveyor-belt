@@ -4,7 +4,7 @@
 // more. A warning stops nothing: Release stays as the suite and the notes leave it. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, panel, act, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, panel, act, settle, tabBtn, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const page = () => boot({ list: ['release'], open: ['release'] });
@@ -62,4 +62,62 @@ test('count 0, a failed scan or no scan: no callout, and Release stays enabled',
     assert.equal(scan(w), null, `no callout for ${JSON.stringify(pw)}`);
     assert.equal(release(w).disabled, false, `Release enabled for ${JSON.stringify(pw)}`);
   });
+});
+
+// ---- the Diff Scan view on the Tests tab (#2677) ----
+const view = (w) => panel(w, 'release-diffscan').querySelector('[data-project="plugin"]');
+const TWO = { sha: HEAD, baseTag: 'v1.0.0', count: 2, error: null, items: [
+  { kind: 'trap', id: 'raw-fsync', severity: null, file: 'conveyor/s.py', line: 12, summary: 'A raw `os.fsync` call' },
+  { kind: 'pattern', id: 'stale-lock', severity: 'P2', file: 'conveyor/lib/lock.sh', line: 40, summary: 'A lock read twice' },
+] };
+// As the snapshot gives it: the scan in release, from the release-prep run that holds it (its time).
+function scanned(pw) {
+  const d = data(pw);
+  d.panels.release.data.records[0].suites = [{ ...RUN, patternWarnings: pw }];
+  return d;
+}
+// Bug this guards: the Tests tab had no place that showed release-prep's scan, so the owner saw only the items the
+// callout lists; or a view that kept the last scan's rows after a clean scan, or said nothing for one.
+test('Diff Scan view: two warnings each with kind, id, severity, file:line and summary; none says no scan warnings', async () => {
+  const w = boot({ list: ['release'], tab: 'tests' });
+  deliver(w, scanned(TWO));
+  await settle();
+  const rows = Array.from(view(w).querySelectorAll('tbody tr'), (tr) => Array.from(tr.cells, (c) => c.textContent));
+  assert.deepEqual(rows, [['Trap', 'raw-fsync', '', 'conveyor/s.py:12', 'A raw os.fsync call'],
+    ['Pattern', 'stale-lock', 'P2', 'conveyor/lib/lock.sh:40', 'A lock read twice']], 'both warnings, each with its file:line');
+  assert.deepEqual(Array.from(view(w).querySelectorAll('tbody code'), (c) => c.textContent),
+    ['raw-fsync', 'conveyor/s.py:12', 'os.fsync', 'stale-lock', 'conveyor/lib/lock.sh:40'], 'file:line, ids and code as code spans');
+  assert.match(view(w).textContent, new RegExp(`The diff scan of v1\\.0\\.0\\.\\.${HEAD.slice(0, 12)} by release-prep at .+: 2 warnings\\.`), 'its range and time');
+  next(w, scanned({ sha: HEAD, baseTag: 'v1.0.0', count: 0, items: [], error: null }));
+  assert.equal(view(w).querySelector('table'), null, 'a clean scan leaves no rows of the last one');
+  assert.match(view(w).textContent, /: no scan warnings\./, 'and says it found none');
+});
+// Bug this guards: a view that reads a scan it does not have as a clean one (no scan yet, no tag to scan from, a scan
+// that failed), or drops the warnings it cannot draw with no word.
+test('Diff Scan view: no scan, no tag, a failed scan and items it cannot draw each say so', async () => {
+  const w = boot({ list: ['release'], tab: 'tests' });
+  const says = (pw, re, why) => {
+    next(w, scanned(pw));
+    assert.match(view(w).textContent, re, `${why}: ${JSON.stringify(pw)}`);
+  };
+  deliver(w, data(null));
+  await settle();
+  assert.match(view(w).textContent, /No diff scan yet/, 'no scan in the record');
+  says({ sha: HEAD, baseTag: null, count: 0, items: [], error: null }, /No release is tagged yet, so the diff scan by release-prep at .+ read no commits\./, 'no tag');
+  says({ sha: HEAD, baseTag: 'v1.0.0', count: 0, items: [], error: 'the diff scan ran over 15 seconds' }, /failed, so it gave no warnings: the diff scan ran over 15 seconds$/, 'its error');
+  assert.equal(view(w).querySelector('table'), null, 'a failed scan has no table');
+  says({ ...TWO, count: 4, items: [TWO.items[0], { kind: 'odd', file: 'a.sh' }] }, /4 warnings\..*3 more not shown here\.$/, 'items it cannot draw');
+  assert.equal(view(w).querySelectorAll('tbody tr').length, 1, 'the one item of a known shape');
+});
+// Bug this guards: the callout listed the warnings with no way to the whole scan (issue #2667 left it out).
+test('the Release callout\'s Open the Diff Scan opens the Tests tab with the Diff Scan view in focus', async () => {
+  const w = boot({ list: ['release'], open: ['release'] });
+  deliver(w, scanned(TWO));
+  const go = scan(w).querySelector('a[data-act="release-scan-open"]');
+  assert.match(go.getAttribute('href'), /\?tab=tests#panel-release-diffscan$/, 'as a link it opens the Tests tab at the view');
+  go.click();
+  await settle();
+  assert.equal(tabBtn(w, 'tests').getAttribute('aria-selected'), 'true', 'the shortcut opens the Tests tab');
+  assert.equal(w.document.activeElement, panel(w, 'release-diffscan'), 'with the Diff Scan view in focus');
+  assert.equal(view(w).querySelectorAll('tbody tr').length, 2, 'showing the scan the callout named');
 });

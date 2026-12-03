@@ -1626,7 +1626,8 @@ When the scan found 1 or more warnings, a **Diff scan warnings** box shows above
 the tag and the commit of the scan and how many warnings it found. Under that, it lists each warning that
 `release/run.json` keeps: its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and
 line, and what it found. When the scan found more warnings than the box lists, the last line says how many it does not
-list.
+list. **Open the Diff Scan** under the list opens the [Diff Scan](#diff-scan) panel on the Tests tab, with the focus on
+it.
 Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
 make it. The box does not show when the scan found no warnings, when the scan failed or when the project has no
 release tag.
@@ -1764,7 +1765,8 @@ issue number, as a link, and the issue title.
 
 The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the Commit patterns box, the
 figures, the table of test files, Test edits by cards, Removed by Optimize, and Recent actions. The settings of the
-tests are in the Test settings panel, after the Tests panel on the same tab.
+tests are in the Test settings panel, after the Tests panel on the same tab. The Diff Scan panel comes after Test
+settings.
 
 The Test map part shows the state of the [test map](configuration.md#the-test-map). A made map shows how many source
 files and test files it maps, how many commits it is behind main, when it was made and how long its run took. It
@@ -2214,6 +2216,18 @@ settings are saved:
 - **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
   Each is in a box of its own (`conveyor/README.md`, Test actions).
+
+### Diff Scan
+
+The Diff Scan panel, on the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
+Conveyor ([Release](#release)). A row names the project, the tag and the commit of the scan, when `release-prep`
+started and how many warnings the scan found. Under that, a table lists each warning that `release/run.json` keeps: its
+kind, its pattern, its severity when it has one, its file and line, and what it found. When the scan found more warnings
+than the table lists, the last line says how many it does not list.
+
+When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
+project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the Release
+panel's **Diff scan warnings** box opens this panel.
 
 ## Benchmarks tab
 
