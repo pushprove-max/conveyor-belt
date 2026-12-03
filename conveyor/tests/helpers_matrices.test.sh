@@ -86,9 +86,15 @@ hm_run() {
 hm_none() { :; }                                      # the bug: a runner that never runs the CLI shows no token
 hm_mute() { "$2" > /dev/null 2>&1; }                  # the bug: a runner that posts no comment shows no token
 hm_seen() { "$2" > /dev/null 2>&1; echo "$1 failed" > "$3"; } # runs the CLI and posts a comment with no error text
+hm_exit1() { # the bug: the agy stub made for exit 124 exits 1, so agy is never run at the timeout's exit
+  local s
+  s=$(< "$2") && [ "$1" = agy ] && s=${s/$'\nexit 124'/$'\nexit 1'}
+  printf '%s\n' "$s" > "$2.run" && chmod +x "$2.run" && hm_run "$1" "$2.run" "$3"
+}
 # Bugs: code that runs an agent CLI showed the bearer token of the CLI's error in its stdout, its stderr or the comment
 # it posts, for one CLI and exit past the first; agy's error result did not carry the token; or cr_check passed such
-# code, or a runner that never ran the CLI or posted no comment, or did not run each of the four CLIs at each exit.
+# code, or a runner that never ran the CLI or posted no comment, or did not run each of the four CLIs at each exit (a
+# stub's log held the exit it was meant to end with, not the one it ended with).
 t_hmredact() {
   local d=$T/$CASE e cli rc want='' HM_RAW HM_AT
   eval "$(sed -n '/^cliwords() {/,/^}/p' "$SRC/lib/session.sh")"
@@ -103,6 +109,9 @@ t_hmredact() {
   for e in hm_none hm_mute; do
     ! cr_check "$e" "$d/$e" 2>/dev/null || fail "cr_check passed $e, a runner that never ran the CLI or posted no comment"
   done
+  HM_RAW=none; e=$(cr_check hm_exit1 "$d/exit1" 2>&1) && fail "cr_check passed hm_exit1, whose agy stub for exit 124 exits 1"
+  [[ $e == *'did not run the agy stub (exit 124)'* ]] && [ "$(cat "$d/exit1/run/ran")" = 'agy 1' ] \
+    || fail "cr_check on hm_exit1 did not fail at the agy stub's real exit 1 for exit 124: $e; the stub logged $(cat "$d/exit1/run/ran")"
   for e in 'out codex 2' 'err opencode 124' 'comment agy 1'; do
     HM_RAW=${e%% *} HM_AT=${e#* }
     ! cr_check hm_run "$d/$HM_RAW" 2>/dev/null || fail "cr_check passed hm_run with the error raw in its $HM_RAW for $HM_AT"

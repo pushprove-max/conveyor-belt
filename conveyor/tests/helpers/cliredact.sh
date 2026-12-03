@@ -25,7 +25,8 @@ cr_payload() {
 # the stub as the engine runs the CLI and writes the comment it would post to <comment file>. It fails (status 1, the
 # CLI, the exit and the place on stderr) when the runner did not run the stub, posted no comment, or showed CR_MARK
 # in its stdout, its stderr or the comment: a runner that shows nothing would pass the token checks unseen. Each run
-# of a stub adds `<cli> <exit>` to <folder>/ran, so a caller can see every CLI and exit was run.
+# of a stub adds `<cli> <exit>` to <folder>/ran, the exit the stub really ended with, so a caller can see every CLI and
+# exit was run.
 cr_check() {
   local d=$2 cli rc s f
   [ -n "$d" ] && mkdir -p "$d/bin" "$d/run" && : > "$d/ran" || { echo "cr_check: no folder for the stubs: '$d'" >&2; return 1; }
@@ -33,8 +34,9 @@ cr_check() {
     for rc in $CR_CODES; do
       s=$d/bin/$cli
       # stub: a CLI that fails with an error carrying the token, so no real CLI or provider is called
-      printf '#!/usr/bin/env bash\necho %q >> %q\nprintf "%%s\\n" %q\nprintf "%%s\\n" %q >&2\nexit %d\n' \
-        "$cli $rc" "$d/run/ran" "$(cr_payload "$cli")" "$(cr_payload "$cli")" "$rc" > "$s" \
+      # Its EXIT trap logs the exit it ends with, not the one it was made for: a stub that exits wrong is then seen.
+      printf '#!/usr/bin/env bash\ntrap %q EXIT\nprintf "%%s\\n" %q\nprintf "%%s\\n" %q >&2\nexit %d\n' \
+        "echo $cli \$? >> $(printf %q "$d/run/ran")" "$(cr_payload "$cli")" "$(cr_payload "$cli")" "$rc" > "$s" \
         && chmod +x "$s" && : > "$d/run/comment" && : > "$d/run/ran" || { echo "cr_check: could not write the stub $s" >&2; return 1; }
       "$1" "$cli" "$s" "$d/run/comment" > "$d/run/out" 2> "$d/run/err"
       grep -qx -- "$cli $rc" "$d/run/ran" || { echo "cr_check: $1 did not run the $cli stub (exit $rc)" >&2; return 1; }
