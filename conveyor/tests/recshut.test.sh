@@ -128,6 +128,8 @@ t_shutturn() {
   [ "$(jq -c 'map(.number)' "$ST/issues.json")" = '[]' ] || fail "the sample's open list still counts the closed #7: $(cat "$ST/issues.json")"
   [ "$(st "select(.card == \"$c8\") | .step" | tr '\n' ' ')" = 'picked blocked ' ] || fail "#8, open but not in the open list, was shut: $(grep "$c8" "$ST/cards.jsonl")"
   echo '[]' > "$STUB/closed-issues.json"; echo "[$(issue 7 2026-01-01)]" > "$STUB/issues.json"; echo 'cat a.txt > "$STUB/resumed"; exit 1' > "$STUB/build"
+  # Floor 0: the pick of #7 reads the host's real free disk (state(), lib/control.sh), which a loaded host has under the 3 GB default.
+  tune '.tunables.minFreeDiskGb = 0'
   # loop: only a whole turn shows reopened() giving #7 back and the pick starting it from the kept patch.
   loop run 1 >/dev/null 2>&1
   grep -q "\"card\":\"$c7\"" "$ST/retried.jsonl" && ! grep -q "\"card\":\"$c7\"" "$ST/cards.jsonl" || fail "the turn did not give back the reopened #7"
@@ -200,6 +202,9 @@ t_shutblocked() {
   [ "$(st "select(.card == \"$c8\") | [.step, .reason] | join(\"|\")" | tail -n 1)" = 'closed|shut by the owner' ] \
     || fail "shut 8, of the blocked card of the open #8, did not close it as shut by the owner: $(grep "$c8" "$ST/cards.jsonl")"
   # #9 is open too: the turn picking it shows the turn reached its pick, so a turn that ended early cannot pass for one that left #8 alone.
+  # Floor 0: the turn's pick reads the host's real free disk (state(), lib/control.sh); a loaded host under the 3 GB
+  # default paused it, and the case failed as "picked nothing".
+  tune '.tunables.minFreeDiskGb = 0'
   # loop: only a whole turn shows both of the ways a turn takes an open issue again, reopened() and pick, leave #8 alone.
   loop run 1 > "$T/$CASE/run.out" 2>&1 || fail "the turn after shut 8 exited non-zero: $(tail -n 20 "$T/$CASE/run.out")"
   [ -n "$(st 'select(.issue == 9 and .step == "picked") | .card')" ] || fail "the turn after shut 8 picked nothing, so it did not show #8 is left alone: $(tail -n 20 "$T/$CASE/run.out")"
