@@ -90,6 +90,14 @@ BODIES = [
      "this fix prevents data loss without adding a new security risk.\n~~~"),
     "## Benefit\nNot measured\n\n- Example:\n\n  ***\n\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~",
     "## Benefit\nNo live case known. How this fix prevents data loss caused by write errors seems unclear without a compliance review.",
+    # The port asked whether the guard was a question only before a `without` risk, and kept the straight apostrophe
+    # of a plural possessive in the harm: each body the jq holds or frees, the port must too.
+    "## Benefit\nNo live case known. Benefit: Whether this fix prevents data loss caused by write errors seems unclear.",
+    "## Benefit\nNo live case known. How this fix prevents data loss is unclear.",
+    "## Benefit\nNo live case known. Verify whether this entry is correct: Guards: data loss without adding a new security risk.",
+    "## Benefit\nNo live case known. This fix prevents data loss by changing how the worker prevents data loss.",
+    "## Benefit\nNo live case known. This change fixes security review typos to explain whether the worker prevents data loss without adding a new compliance risk.",
+    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers' restart.",
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during a retry of a failed write on a busy host.",
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss during a retry of a failed write is possible.",
     # A guard freed from `without` names only its own risks (not `security` of `security review`); a possessive in the

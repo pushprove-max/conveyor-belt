@@ -40,10 +40,21 @@ t_benefitheal() {
     # Bug: a `Benefit:` label or a list marker before `Whether` hid the question, so the guard counted as a claim.
     true $'Fix the write.\n\nNo live case known. Benefit: Whether this fix prevents data loss caused by write errors remains unclear without a compliance review.'
     true $'Fix the write.\n\nNo live case known.\n\n- Whether this fix prevents data loss caused by write errors remains unclear without a compliance review.'
+    # Bug: the question test ran only when a `without` phrase named a risk, so a question with none counted its guard.
+    true $'Fix the write.\n\nNo live case known. Benefit: Whether this fix prevents data loss caused by write errors seems unclear.'
+    true $'Fix the write.\n\nNo live case known. How this fix prevents data loss is unclear.'
+    # Bug: the question test missed the `Guards:` form of a guard, so `whether ... Guards: data loss` counted it.
+    true $'Fix the write.\n\nNo live case known. Verify whether this entry is correct: Guards: data loss without adding a new security risk.'
+    # Bug: a `how` after a guard made the whole clause a question, so the guard before it no longer counted.
+    false $'Fix the write.\n\nNo live case known. This fix prevents data loss by changing how the worker prevents data loss.'
+    # Bug: an earlier guard start (`fixes security`) hid the question before the guard that `without` frees.
+    true $'Fix the write.\n\nNo live case known. This change fixes security review typos to explain whether the worker prevents data loss without adding a new compliance risk.'
     # Bug: the harm's last phrase took at most five words, so a longer one after `is possible` kept the denial.
     false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss is possible during a retry of a failed write on a busy host.'
     # Bug: the end of the harm took no possessive (`worker's`) as a word, so the denial carried over.
     false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss is possible during a worker\'s restart.'
+    # Bug: the harm check kept the straight apostrophe of a plural possessive (`workers'`), so the denial carried over.
+    false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers\' restart.'
     # Each fix keeps its own shape: a harm with a phrase after it still names the risk, and a risk both readings name
     # still counts.
     false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while concurrent writes can cause data loss during restarts.'

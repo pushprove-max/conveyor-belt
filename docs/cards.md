@@ -189,7 +189,7 @@ write is not synced, this change prevents data loss.` name a risk. So does `This
 risks caused by write errors without adding a new security risk.` The risk after `without` in that sentence is not a
 risk that the issue guards against. In such a sentence, only the risks that the guard names count: in `The security
 review says this fix prevents data loss without adding a new compliance risk.`, `security` does not count. A guard after `whether`, `how` or `why` is a question: `How this fix prevents data
-loss without a new security risk is unclear.` names no risk. An issue that does not use those words is not held.
+loss without a new security risk is unclear.` and `How this fix prevents data loss is unclear.` name no risk. An issue that does not use those words is not held.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
 (its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex

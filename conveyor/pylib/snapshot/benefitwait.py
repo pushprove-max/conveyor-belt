@@ -13,6 +13,7 @@ from .jqv import gsub, rx, test
 D = {"benefitrisk": "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud",
      "benefitaux": "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had",
      "benefitguardverb": "(prevent|avoid)(s|ed)?|(guard|stop|block)s|guarded|stopped|blocked|fix(es|ed)",
+     "benefitguardnow": "prevents?|avoids?|guards?|stops?|blocks?|fix(es)?",
      "benefitcond": "when|if|unless|because|while|whereas|although|though",
      "benefitprep": "during|in|on|for|from|at|across|after|before|under|within|through",
      "benefitdet": "a|an|the|its|their|our|your|her|my", "benefitpronoun": "we|it|they|you|he|she|i",
@@ -34,7 +35,8 @@ D["benefitdeny"] = r"(^|[^[:alnum:]_])(_+(no|not|never|none|nothing|nor|neither|
 D["benefitblock"] = r"\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \t]|$)|[>|]|```|~~~|(-{3,}|\*{3,}|_{3,})[ \t]*(\n|$)"
 D["benefitwrap"] = T(r"\n(?![ \t]*(<<benefitblock>>))")
 D["benefitlabel"] = T(r"<<benefitword>>:|\*\*<<benefitword>>:\*\*")
-D["benefitguard"] = T(r"\b(prevents?|guards?(\s+against|:(\*\*)?)?|stops?|avoids?|blocks?|fix(es)?)\s+((a|an|any|the|its)\s+)?(<<benefitrisk>>)(\s+risks?)?"
+D["benefitguardhead"] = T(r"\b((<<benefitguardnow>>)|guards?(\s+against|:(\*\*)?))\s+((a|an|any|the|its)\s+)?(<<benefitrisk>>)")
+D["benefitguard"] = T(r"<<benefitguardhead>>(\s+risks?)?"
                       r"(\s+(caused|followed|led)\s+by(\s+[a-z0-9-]+([a-z0-9-]+)*)+)?((\s*,\s*|\s*,?\s+(and|or)\s+)((a|an|any|the|its)\s+)?"
                       r"(<<benefitrisk>>)(\s+risks?)?(\s+(caused|followed|led)\s+by(\s+[a-z0-9-]+([a-z0-9-]+)*)+)?)*(\s+(<<benefitprep>>)"
                       r"(\s+[a-z0-9-]+([a-z0-9-]+)*)+)?\s*$")
@@ -159,9 +161,10 @@ def denies(s):
             or test(s, T(r"(<<benefitrisk>>)((?!\b(that|which|who|whom|whose|where)\b).)*(<<benefitdeny>>)"), "i") or test(s, DENY3, "i"):
         return True
     w = _split(s, rx(D["benefitwithout"], "i"))
-    after = " ".join(w[1:])
-    if test(after, T(r"(<<benefitrisk>>)|\brisks?\b"), "i") \
-            and (test(w[0], T(r"\b(whether|how|why)\b.*<<benefitguard>>"), "i") or not test(w[0], D["benefitguard"], "i")):
+    if test(" ".join(w[1:]), T(r"(<<benefitrisk>>)|\brisks?\b"), "i"):  # the guard before `without` counts: is it asked?
+        if test(w[0], T(r"\b(whether|how|why)\b.*<<benefitguard>>"), "i") or not test(w[0], D["benefitguard"], "i"):
+            return True
+    elif test(w[0], T(r"^((?!<<benefitguardhead>>).)*\b(whether|how|why)\b.*<<benefitguardhead>>"), "i"):
         return True
     return unchanged(s)
 
@@ -188,7 +191,7 @@ def inside(t, r, s):
         return True
     if test(s, T("\u0002" + r"\s*because\b((?!\bbecause\b).)*\bbut\s+because\b(?!<<benefitbutclaim>>)"), "i"):
         return True
-    if test(r, r"^\s*while\b", "i") and not test(gsub(r, "[’]", ""), D["benefitharm"], "i") and test(t, r"\beven\s*$", "i"):
+    if test(r, r"^\s*while\b", "i") and not test(gsub(r, "[’]|(?<=[sS])'(?![[:alnum:]])", ""), D["benefitharm"], "i") and test(t, r"\beven\s*$", "i"):
         return True
     return (not test(r, r"^\s*because\b", "i") or quoted(s)) and test(t, T(r"\b(that|which|who|whom|whose|where)\b((?!(<<benefitdeny>>)).)*$"), "i")
 
