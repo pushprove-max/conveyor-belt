@@ -566,6 +566,16 @@ class Control(unittest.TestCase):
         self.assertEqual(self.ctl(act('stop'), origin=None), 403, 'control_with_a_wrong_origin_refused')
         self.assertEqual((calls(), self.f('ssh-calls')), ('', ''), 'control door refusals ran something')
 
+    def test_preset_diff_writes_no_ruling(self):
+        # Bug it catches: the Presets preview posts `preset diff <id>` when a preset is picked; it changes nothing, yet
+        # each pick wrote a "Board control: preset diff" ruling before any Apply. An apply still writes its row.
+        rows = lambda: len(dh.lines(dh.RULINGS)) if os.path.exists(dh.RULINGS) else 0
+        before = rows()
+        self.runs(f'CONVEYOR_MAIN={HM} preset diff solo', act('preset', 'diff', 'solo'), 'preset_diff_reaches_its_command')
+        self.assertEqual(rows(), before, f'preset_diff_writes_no_ruling: POST /control {act("preset", "diff", "solo")} added a ruling row')
+        self.runs(f'CONVEYOR_MAIN={HM} preset apply solo', act('preset', 'apply', 'solo'), 'preset_apply_reaches_its_command')
+        self.assertEqual(dh.last_row(dh.RULINGS)['question'], 'Board control: preset apply solo', 'preset_apply_still_writes_its_ruling')
+
     def test_control_bad_value_refused(self):
         self.refused(BAD, 'control_bad_value_refused')
         # Bug: an invalid Test files at once value was refused with a bare Bad Request, so the Rules tab could not say why.

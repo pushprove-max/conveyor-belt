@@ -281,7 +281,8 @@ test('Presets: Duplicate to edit opens the editor, and Save sends the rules in t
   name.value = 'Solo copy'; name.dispatchEvent(new w.Event('input'));
   Array.from(ed.querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file').click();
   await settle();
-  assert.deepEqual(copied.map((t) => JSON.parse(t)), [{ conveyorPreset: 1, id: '(made from the name)', name: 'Solo copy', from: 'solo', version: 1,
+  // The file names what the preset is for too (bug: it had no `what`, so `preset import` of it lost the description).
+  assert.deepEqual(copied.map((t) => JSON.parse(t)), [{ conveyorPreset: 1, id: '(made from the name)', name: 'Solo copy', what: 'One card at a time.', from: 'solo', version: 1,
     set: { pushCheck: true, rules: { teststep: 'on', teststeponly: false, testskip: true, pushbatch: false } } }], `Copy the file gives the preset file: ${copied.join(' | ')}`);
   name.value = 'Solo'; name.dispatchEvent(new w.Event('input'));
   const out = await sent(w, () => act(ed, 'preset-save').click());

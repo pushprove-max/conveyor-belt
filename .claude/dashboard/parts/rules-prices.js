@@ -145,11 +145,16 @@
     Object.entries(p.aliases && typeof p.aliases === 'object' ? p.aliases : {}).forEach(([x, m]) => { if (typeof m === 'string' && !Object.hasOwn(over, x)) aliasTo.set(x, m); });
     Object.keys(over).sort().forEach((m) => list(over[m] && over[m].aliases).forEach((x) => { if (typeof x === 'string' && !packed.has(x)) { packed.add(x); aliasTo.set(x, m); } }));
     // Each form is tried in known()'s order, through the aliases: the ID as it is (an alias opus[1m] is its own model,
-    // not the one opus names), with no [1m], with no [1m] and no date, the agy slug; the first that is a model wins.
+    // not the one opus names), with no [1m], with no [1m] and no date, the agy slug; then, for a claude- ID, the same
+    // forms with each dot between two digits as a dash (claude-opus-5.5 is claude-opus-5-5). The first with a rate wins,
+    // as in known() (a model with its rates cleared is passed over); with none, the first that is a model.
     const canon = (id) => {
-      const s = String(id), b = s.replace(/\[[^\]]*\]$/, '');
-      const to = [s, b, b.replace(/-\d{8}$/, ''), s.replace(/^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$/, '$1')].map((x) => aliasTo.get(x) || x);
-      return to.find(isModel) || to[2];
+      const m = String(id), to = [];
+      new Set([m, m.startsWith('claude-') ? m.replace(/(?<=\d)\.(?=\d)/g, '-') : m]).forEach((s) => {
+        const b = s.replace(/\[[^\]]*\]$/, '');
+        to.push(...[s, b, b.replace(/-\d{8}$/, ''), s.replace(/^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$/, '$1')].map((x) => aliasTo.get(x) || x));
+      });
+      return to.find(rateOf) || to.find(isModel) || to[2];
     };
     // The models: each built-in one (its fast mode is its second line) and each the pack prices or adds; a fast mode
     // whose model has no price of its own is a row of its own, as no row has it as its second line.
