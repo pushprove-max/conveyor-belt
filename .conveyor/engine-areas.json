@@ -1079,6 +1079,7 @@
 {"area": "testaction", "test": "testactwait.test.sh"}
 {"area": "testaction", "test": "testactstop.test.sh"}
 {"area": "testaction", "test": "testcardact.test.sh"}
+{"area": "testaction", "test": "decideissue.test.sh"}
 {"area": "testaction", "test": "cardyes.test.sh"}
 {"area": "testaction", "test": "testactrun.test.sh"}
 {"area": "testaction", "test": "proxyroute.test.sh"}

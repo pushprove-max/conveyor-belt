@@ -90,7 +90,7 @@
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
   When you answer a card's question, run `conveyor.sh decide <card> <answer>` before `retry`. For a card of a GitHub
-  issue, answer in the issue instead: edit its body, or add a comment. An edit or comment counts when it comes from the
+  issue, you can also answer in the issue: edit its body, or add a comment. An edit or comment counts when it comes from the
   account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. Without an answer kept after the card blocked,
   `retry`, `retry --fresh` and `retry <issue> --usd` refuse the card, change nothing and exit 2. The refusal names
   `decide` and `--no-decision`. `retry <issue | card id> --no-decision` gives the card back with no answer. `retry`
@@ -167,8 +167,12 @@
   reviewed with it: give the card back with `conveyor.sh retry <card id> --fresh`, or with `retry <card id>` to keep
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
   The command refuses a card that is in flight or landed and a card that its review closed as already done, and says
-  which of these it is. It refuses a card with a GitHub issue
-  too, and prints only its usage line: edit the text of that issue instead. It refuses a decision that is only a number
+  which of these it is. On a blocked or shut card of a GitHub issue, it adds the decision in the same form to the
+  end of that issue's text, and `retry <issue>` then gives the card back with it. It refuses the id of a card that
+  was given back when a newer card of the issue is in flight or landed. When the loop picks a card of the issue while
+  the command writes the text, the command says which card and exits 1: that card can be built without the
+  decision. An id that names no card is
+  refused: the command says it is no card id. It refuses a decision that is only a number
   when the card does not wait on a question that its build session asked: give the decision in words. When it refuses,
   it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.

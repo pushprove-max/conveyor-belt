@@ -374,12 +374,12 @@ t_tcdecidelate() {
   if out=$(loop decide "$TKC" 'Leave the paper settings out.' 2>&1); then fail "decide $TKC of a landed follow-up with its entry trimmed was accepted: $out"; fi
   [[ $out == *"card $TKC has landed"*"nothing changed" ]] && [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] \
     || fail "decide $TKC of a landed follow-up with its entry trimmed did not say it landed, or changed the record: $out $(cat "$ST/testactions/cards.json")"
-  # D2 of #2108: a card with a GitHub issue of its own (its owner edits that issue's body) is still refused, and the
-  # record stays as it was.
+  # D2 of #2108, D2 of #2720: an id of GitHub issue 7 that names no card is refused as no card id, and the record of
+  # the cards with no GitHub issue stays as it was.
   was=$(jq -c . "$ST/testactions/cards.json")
-  if out=$(loop decide c20261101T000000-r-7 'Leave it.' 2>&1); then fail "decide c20261101T000000-r-7, a card of GitHub issue 7, was accepted: $out"; fi
-  [[ $out == *"usage: conveyor.sh decide <card id> <decision>"* ]] && [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] \
-    || fail "decide c20261101T000000-r-7 of a card with a GitHub issue did not refuse it, or changed the record: $out"
+  if out=$(loop decide c20261101T000000-r-7 'Leave it.' 2>&1); then fail "decide c20261101T000000-r-7, an id of GitHub issue 7 with no card, was accepted: $out"; fi
+  [[ $out == *"c20261101T000000-r-7 is no card id; nothing changed"* ]] && [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] \
+    || fail "decide c20261101T000000-r-7, an id of GitHub issue 7 with no card, did not refuse it as no card id, or changed the record: $out"
   if out=$(loop decide "$TKC" '  ' 2>&1); then fail "decide $TKC with a blank decision was accepted: $out"; fi
   [[ $out == *"usage: conveyor.sh decide <card id> <decision>"* ]] || fail "decide $TKC with a blank decision did not print its usage: $out"
 }

@@ -90,7 +90,7 @@ ownerdecided() { # <issue | card id>
   if [[ $1 =~ ^[0-9]+$ ]]; then
     [ "$OWNERSAID" != unread ] || { echo "conveyor: card $c of issue #$1 waits for the owner's decision, and issue #$1 could not be read on GitHub to find one given since it blocked at $t; nothing changed: try again, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`" >&2; return 1; }
     ! jq -e --arg t "$t" 'any(.[]; . > $t)' <<<"$OWNERSAID" >/dev/null || return 0
-    echo "conveyor: card $c of issue #$1 waits for the owner's decision, and no edit of the issue's body and no comment of the owner on it came after it blocked at $t: answer in issue #$1 (a GitHub issue takes no \`conveyor.sh decide <card> <decision>\`), then retry, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`; nothing changed" >&2
+    echo "conveyor: card $c of issue #$1 waits for the owner's decision, and no edit of the issue's body and no comment of the owner on it came after it blocked at $t: answer in issue #$1, or keep the answer with \`conveyor.sh decide $c <decision>\`, then retry, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`; nothing changed" >&2
     return 2
   fi
   d=$( { jq -r --arg c "$c" 'first(.reds[]? | select(.card == $c) | .decided | strings) // empty' "$MAINRED" 2>/dev/null

@@ -191,22 +191,26 @@ cardjoin() { # <card id> <its lines> <"declined", "decided" or "" (Approve)>
 # decision follows DECIDECARD: bug, decide refused such a card by its kind, so a card blocked on the owner's question
 # could only be given back with no answer. A main-red fix card keeps it on its entry of MAINRED (carddecidered()); a
 # land-branch card not given back yet, which has no entry, on the entry it joins now (cardjoin()), whose body `retry`
-# makes again with the decisions kept (branchrebody(), lib/lane.sh). A card of a GitHub issue is refused.
-# Under the records' lock, as partamend() is, and TACARDS.lock from the read of the entry to its write, so no card
-# picks it in between. Exit 2 and a line when refused; 1 when a record does not read or is not written. Nothing changes then.
+# makes again with the decisions kept (branchrebody(), lib/lane.sh). A card of a GitHub issue keeps it in that issue's
+# body (carddecideissue()). An id that names no card is refused as no card id.
+# A card with no GitHub issue: under the records' lock (carddecideno()), as partamend() is, and TACARDS.lock from the
+# read of the entry to its write, so no card picks it in between. Exit 2 and a line when refused; 1 when a record does not read or is not written. Nothing changes then.
 DECIDENOTE='Scope: the Findings section above is the review finding, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and a finding differ, do what the decision says.'
 DECIDEPART='Scope: the text above is the split part, as it was made. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
 DECIDENOTES='Scope: the text above is the release notes card, as release-prep made it. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
 DECIDECARD='Scope: the text above is the card, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
-DECIDEONLY='a decision is kept only for a card with no GitHub issue that is blocked, shut or not picked yet'
+DECIDEONLY='a decision is kept only for a card that is blocked, shut or not picked yet'
 # A text with decision <d> of time <at> added at its end, under heading <h> and scope line <n> when it has no section
 # of the owner's decisions yet (decidesec(), DECIDESEC in lib/lane.sh: a <h> line of the card's own text is none).
 # The decision's own heading is $ap (the caller's --arg ap: DECIDEAT, lib/lane.sh) and <at>.
 DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | decidesec($h) then "" else "\n\n" + $h + "\n\n" + $n end)
   + "\n\n" + $ap + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";'
 carddecide() { # <card id> <decision>
-  [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] && [[ -n ${2//[[:space:]]/} ]] \
-    || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
+  [ $# = 2 ] && [[ -n ${2//[[:space:]]/} ]] || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
+  [[ $1 =~ $CARDIDRE ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
+  if [[ $1 =~ -0$ ]]; then locked carddecideno "$1" "$2"; else carddecideissue "$1" "$2"; fi
+}
+carddecideno() { # <card id of a card with no GitHub issue> <decision>, under the records' lock (carddecide())
   local lock rc=0 rec l why k='' moved='' BACKID=''
   # A main-red fix card: its entry of MAINRED stands in for its issue (redissue(), lib/redfix.sh).
   if jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then carddecidered "$1" "$2"; return; fi
@@ -248,6 +252,60 @@ carddecidered() { # <card id> <decision>, under the records' lock (carddecide())
   decidesaid "$1" "$at"
 }
 decidesaid() { echo "conveyor: card $1 keeps the owner's decision of $2: its next card is built and reviewed with it (give a blocked card back with \`conveyor.sh retry $1 --fresh\`)"; } # <card> <time>
+# The decision on a card of GitHub issue <n> (#2720), at the end of that issue's body, as DECIDEJQ writes it for a card
+# with no issue (heading DECIDEHEAD, scope line DECIDECARD): the next card's brief reads the body, and `retry <n>` takes
+# the edit as the owner's decision (ownerdecided(), commands/retry.sh). The card's issue is read from its lines, those
+# of a card given back too. Refused, naming its state (tcfixed()), for a card in flight, landed or closed as already
+# done, and for an old id of the issue whose newest card is so (bug: an old id edited the issue while its next card was
+# in flight); an id with no card lines is no card id (decideissueok()). The read and the write of GitHub run outside
+# the records' lock (bug: a slow GitHub held every card's record writes for up to two minutes): the check runs under
+# it before them, and again after them (decideissuekept()), which says so when a card of the issue was picked between.
+# An issue not the owner's that the owner released keeps the body with the decision as its released text (relkeep(),
+# lib/pick.sh; bug: the next build read the text kept at the release, with no decision). Bug: decide printed only its
+# usage line for such a card, and kept no decision.
+carddecideissue() { # <card id> <decision>
+  local ok n b at d rc=0
+  ok=$(locked decideissueok "$1") || return; n=${ok%% *}
+  b=$(cd "$MAIN" && timeout 60 gh issue view "$n" --json body < /dev/null) && b=$(jq -ce '.body | strings' <<<"$b") \
+    || { echo "conveyor: the body of issue #$n could not be read on GitHub; nothing changed" >&2; return 1; }
+  at=$(clock)
+  d=$(mktemp -d) || { echo "conveyor: no temporary folder for the decision on issue #$n; nothing changed" >&2; return 1; }
+  { jq -j --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'decided($h; $n; $at; $d)' <<<"$b" > "$d/now" \
+    && jq -n --argjson was "$b" --rawfile now "$d/now" '{was: $was, now: $now}' > "$d/bodies"; } \
+    || { rm -rf "$d"; echo "conveyor: the decision could not be added to the body of issue #$n; nothing changed" >&2; return 1; }
+  (cd "$MAIN" && gh_write issue edit "$n" --body-file -) < "$d/now" >/dev/null \
+    || { rm -rf "$d"; echo "conveyor: the body of issue #$n could not be written; nothing changed" >&2; return 1; }
+  # The place of the new text in the issue's history, read of GitHub here, outside the lock; none when it does not read.
+  ! ctl | jq -e --arg k "$n" '.released[$k] | objects | .sum | strings' >/dev/null 2>&1 || relrevnew "$n" "$d/now" "" "$d/rev" || rm -f "$d/rev"
+  locked decideissuekept "$1" "$ok" "$at" "$d" || rc=$?
+  rm -rf "$d"; return $rc
+}
+# Prints <issue> <its newest card> of card <id> (the newest card none when no card of the issue is live), or refuses.
+decideissueok() { # <card id>, under the records' lock (carddecideissue())
+  local n c why
+  n=$( { cardall "$1" && stdb ask issue retried "${1##*-}"; } | jq -rs --arg c "$1" \
+    'first(.[] | objects | select(.card == $c and (.issue | type) == "number" and .issue >= 1 and (.issue | . == floor)) | .issue) // empty') \
+    || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
+  [ -n "$n" ] || { echo "conveyor: $1 is no card id; nothing changed" >&2; return 2; }
+  c=$(decideissuecard "$n") || { echo "conveyor: the cards of issue #$n could not be read; nothing changed" >&2; return 1; }
+  why=$(tcfixed "${c:-$1}") || { echo "conveyor: the lines of card ${c:-$1} could not be read; nothing changed" >&2; return 1; }
+  [ -z "$why" ] || [ "${c:-$1}" != "$1" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
+  [ -z "$why" ] || { echo "conveyor: card $1 was given back, and card $c, the newest card of issue #$n, $why; $DECIDEONLY; nothing changed" >&2; return 2; }
+  echo "$n ${c:-}"
+}
+decideissuecard() { stdb ask issue cards "$1" | jq -rs --argjson n "$1" 'last(.[] | objects | select(.issue == $n and .step == "picked") | .card) // empty'; } # <issue>: its newest live card, or nothing
+# After the write: the released text kept with the decision, then the check again. A card of the issue picked between
+# the first check and now read the body before the decision: said, exit 1.
+decideissuekept() { # <card id> <"<issue> <newest card>" the first check printed> <time> <folder: now, bodies, rev>, under the records' lock
+  local n=${2%% *} c
+  relkeep "$n" "$4/bodies" "$4/rev" \
+    || { echo "conveyor: the decision of $3 is in the body of issue #$n, but its released text could not be kept with it, so the next pick holds the issue: release it again with \`conveyor.sh control release $n\`" >&2; return 1; }
+  c=$(decideissuecard "$n") \
+    || { echo "conveyor: the decision of $3 is in the body of issue #$n, but the cards of issue #$n could not be read to tell whether one was picked while it was written" >&2; return 1; }
+  [ -z "$c" ] || [ "$n $c" = "$2" ] \
+    || { echo "conveyor: the decision of $3 is in the body of issue #$n, but card $c was picked while it was written, so it may be built without it: stop it with \`conveyor.sh shut $c\` and give it back with \`conveyor.sh retry $n\`" >&2; return 1; }
+  echo "conveyor: card $1 keeps the owner's decision of $3 in the body of issue #$n: its next card is built and reviewed with it (give a blocked card back with \`conveyor.sh retry $n\`)"
+}
 
 carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
   local rec ent why cur at note

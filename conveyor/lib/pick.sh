@@ -378,15 +378,17 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
 # release), the entry gets the sum of the body it wrote, and RELBODIES that body and its place (relrevnew(), lib/relfix.sh;
 # none when it cannot be read, which the next pick reads again: relrevs()); else the pick holds the issue again for that edit (edited()).
 # Any other entry (none, the owner's own issue's time, the sum of another text) is left as it is. Under the records' lock; a file that is not {was, now} with two strings is refused.
-relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
+# Also for the owner's decision added to the body (carddecideissue(), lib/testcardact.sh), which reads the place before
+# the lock and gives its file (relrevnew()'s; none when it did not read), so no read of GitHub runs under the lock.
+relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote> [the place's file, read before]
   local c new s w f=$RELBODIES/$1
   jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
     || { echo "conveyor: #$1: $2 is not the bodies the Depends on line was written over" >&2; return 1; }
   c=$(ctl) && w=$(jq -j .was "$2" | p_sha256) && s=$(jq -j .now "$2" | p_sha256) && [ -n "$w" ] && [ -n "$s" ] || return 1
   jq -e --arg k "$1" --arg w "$w" '.released[$k] | objects | .sum == $w and .changed == null' <<<"$c" >/dev/null || return 0
-  { mkdir -p "$RELBODIES" && jq -j .now "$2" > "$f.md.new" && relrevnew "$1" "$f.md.new" \
+  { mkdir -p "$RELBODIES" && jq -j .now "$2" > "$f.md.new" && { [ -n "${3:-}" ] || relrevnew "$1" "$f.md.new"; } \
     && new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new"; } || { rm -f "$f.md.new" "$f.rev.new"; return 1; }
-  mv -f "$f.md.new" "$f.md" && relrevput "$1" # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
+  mv -f "$f.md.new" "$f.md" && relrevput "$1" ${3:+"$3"} # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
 }
 # The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the

@@ -140,8 +140,8 @@ askspent() { # <worktree> <the asking session's fields> [reason] [step: build (t
 # "decision" follows the number, so a won't-fix close does not credit the owner (wontclose()); any other value is refused.
 # <worktree>.decided appears whole or not at all: the number is written to a file of this call's own first, then linked
 # to that name, which fails when an answer is there already. Exit 3
-# and no line when the card waits on no decision: testaction.sh then reads the call as a decision kept on a card with
-# no GitHub issue (carddecide(), lib/testcardact.sh), which refuses any other card. Exit 2 and a line when the number
+# and no line when the card waits on no decision: testaction.sh then reads the call as a decision kept on the card
+# (carddecide(), lib/testcardact.sh: in its entry, or in its GitHub issue's body). Exit 2 and a line when the number
 # is no option, or the card was answered already, or when the card waits on no decision and the decision is only
 # digits: a bare option number is no decision in words, and carddecide() would keep it as the decision text. With --asked <time> (the Board's option buttons: the time of the
 # decision line whose question the button shows), exit 2 and a line, never 3, unless the card waits on that very

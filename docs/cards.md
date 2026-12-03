@@ -290,7 +290,7 @@ auto after your answer also releases it. If you held the issue yourself, before 
 until you release it. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
 click **Retry**. Before you click it, keep your answer on the card with `conveyor.sh decide <card> <answer>`. Retry
 refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
-issue, or a `decide` of a card with no GitHub issue. `conveyor.sh retry <issue | card id> --no-decision` gives the card
+issue, or a `decide` of the card. `conveyor.sh retry <issue | card id> --no-decision` gives the card
 back with no answer. A main-red fix card is not blocked in this way: it runs its
 cases again on main.
 
