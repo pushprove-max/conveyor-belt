@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+"""POST /control's Commit Pattern Scan actions (dashboard_server_patterns.py), through dashboard_server.py's handler in
+this process (dashboard_handlers.py): pattern-scan starts `conveyor.sh testaction pattern-scan` or stops one,
+pattern-scan-file runs `conveyor.sh pattern-scan file`, pattern-scan-dismiss runs `conveyor.sh pattern-scan dismiss`.
+Each is an admin's alone, as the suite plan is. Each case checks the command the host would run (the conveyor.sh stub
+records it), and that a refused request runs nothing."""
+import os
+import tempfile
+import unittest
+
+import dashboard_handlers as dh
+from dashboard_handlers import HM, PW, F, act, calls, fresh_control
+
+ID = '0123456789ab'  # a pattern scan's id, as the host names a test action
+WHY = 'A known limit; the "lock" is held by design.'
+
+
+class PatternScan(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+        dh.control_setup()
+        self.ct = dh.login(trust=True, label='control-test')[1]
+
+    def ctl(self, body, jar=None):
+        self.out = dh.ctl(body, self.ct if jar is None else jar)
+        return self.out.status
+
+    def ran(self):
+        # conveyor-argv: the host's arguments, each ended by a NUL, so an argument that holds a newline is one here.
+        return dh.read(os.path.join(F, 'conveyor-argv')).split('\0')[:-1]
+
+    def test_accepted_payloads_reach_their_command(self):
+        # Bug it catches: a pattern scan action refused as no action (400), sent as another command, or with its
+        # arguments split or joined (an edited body of two lines must reach the host as one argument). The boundary
+        # values pass: an --area of 200 characters, a --diff of 120, a --why of 300, --since 1d and 3650d, and codex's
+        # effort minimal (claude's list has none: the refused cases).
+        cases = (
+            (act('pattern-scan'), ['testaction', 'pattern-scan']),
+            (act('pattern-scan', 'stop', ID), ['testaction', 'pattern-scan', 'stop', ID]),
+            (act('pattern-scan', '--since', '30d', '--area', 'conveyor/lib', '--diffs', 'hotspots', '--model', 'claude:claude-opus-5-5:high'),
+             ['testaction', 'pattern-scan', '--since', '30d', '--area', 'conveyor/lib', '--diffs', 'hotspots', '--model', 'claude:claude-opus-5-5:high']),
+            (act('pattern-scan', '--diff', 'main~3..main^', '--model', 'opencode:openrouter/vendor/model-1:free:low'),
+             ['testaction', 'pattern-scan', '--diff', 'main~3..main^', '--model', 'opencode:openrouter/vendor/model-1:free:low']),
+            (act('pattern-scan', '--since', 'v1.2.0', '--area', 'a' * 200), ['testaction', 'pattern-scan', '--since', 'v1.2.0', '--area', 'a' * 200]),
+            (act('pattern-scan', '--diff', 'f' * 120), ['testaction', 'pattern-scan', '--diff', 'f' * 120]),
+            (act('pattern-scan', '--since', '1d', '--model', 'codex:gpt-6.1-sol:minimal'), ['testaction', 'pattern-scan', '--since', '1d', '--model', 'codex:gpt-6.1-sol:minimal']),
+            (act('pattern-scan', '--since', '3650d', '--area', 'conveyor/lib/'), ['testaction', 'pattern-scan', '--since', '3650d', '--area', 'conveyor/lib/']),
+            (act('pattern-scan-file', ID), ['pattern-scan', 'file', ID]),
+            (act('pattern-scan-file', ID, '--cards', '1,3', '--edit', '3', 'A title', 'Line one\nLine two'),
+             ['pattern-scan', 'file', ID, '--cards', '1,3', '--edit', '3', 'A title', 'Line one\nLine two']),
+            (act('pattern-scan-dismiss', ID, 'lock-order', '--why', WHY), ['pattern-scan', 'dismiss', ID, 'lock-order', '--why', WHY]),
+            (act('pattern-scan-dismiss', ID, 'p1', '--why', 'w' * 300), ['pattern-scan', 'dismiss', ID, 'p1', '--why', 'w' * 300]))
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran(), calls().split(' ', 1)[0]), (200, want, f'CONVEYOR_MAIN={HM}'),
+                                 f'pattern_scan_accepted: POST /control {body} answered {self.out!r}')
+
+    def test_rejected_payloads_run_nothing(self):
+        # Bug it catches: a value the host refuses sent to it (a 409 in place of the 400): a --diff read as a flag of
+        # git (leading -, a side from -), holding a character of the shell, a ... range or a range with an empty side;
+        # an --area that leaves the checkout (.., ., /, -) or has an empty part; a --model of no CLI, model or effort,
+        # or an effort its CLI does not take (claude:...:minimal); a --since of 0 days or over 3650; a --why over 300
+        # characters or of more than one line; a value one past each limit; a flag given twice or unknown; and each
+        # other shape of the three actions.
+        bad = [('--diff', d) for d in ('-oHEAD', '--output=/tmp/x', 'main..main;id', 'a b', '$(id)', '', 'f' * 121, 'HEAD...HEAD',
+                                       'HEAD..', '..HEAD', 'a..b..c', 'HEAD..-x')]
+        bad += [('--area', a) for a in ('..', '../etc', 'conveyor/../../etc', '/etc', '-x', 'a b', '', 'a' * 201, '.', 'a/./b', './a', 'a//b')]
+        bad += [('--model', m) for m in ('claude:opus', 'gemini:m:high', 'claude:m:ultra', 'claude::high', 'claude:-x:high', 'claude:m:high;id',
+                                         'claude:claude-opus-5-5:minimal', 'codex:gpt-6.1-sol:max', 'antigravity:gem-1:minimal')]
+        bad += [('--since', s) for s in ('-1', 'a..b', '', 's' * 121, '0d', '00d', '3651d', '10000d')] + [('--diffs', 'some')]
+        bodies = [act('pattern-scan', k, v) for k, v in bad] + [
+            act('pattern-scan', '--area'), act('pattern-scan', '--area', 'a', '--area', 'b'), act('pattern-scan', '--output', 'x'),
+            act('pattern-scan', '--since', 'all', '--diff', 'main'), act('pattern-scan', 'stop'), act('pattern-scan', 'stop', 'nope'),
+            act('pattern-scan', 'stop', ID, 'x'), act('pattern-scan-file'), act('pattern-scan-file', 'nope'),
+            act('pattern-scan-file', ID, '--cards', '0'), act('pattern-scan-file', ID, '--edit', '2', 'A title'),
+            act('pattern-scan-dismiss', ID, 'p1', '--why', 'w' * 301), act('pattern-scan-dismiss', ID, 'p1', '--why', ''),
+            act('pattern-scan-dismiss', ID, 'p1', '--why', ' lead'), act('pattern-scan-dismiss', ID, 'p1', '--why', 'two\nlines'),
+            act('pattern-scan-dismiss', ID, 'p1', '--why', 'a\x1bb'), act('pattern-scan-dismiss', ID, 'Bad_ID', '--why', WHY),
+            act('pattern-scan-dismiss', ID, '-p1', '--why', WHY), act('pattern-scan-dismiss', ID, 'p1', '--reason', WHY),
+            act('pattern-scan-dismiss', ID, 'p1'), act('pattern-scan-dismiss', 'nope', 'p1', '--why', WHY), act('pattern-scanx')]
+        for b in bodies:
+            with self.subTest(body=b):
+                fresh_control()
+                self.assertEqual((self.ctl(b), calls()), (400, ''), f'pattern_scan_refused: POST /control {b} answered {self.out!r}')
+
+    def test_member_refused(self):
+        # Bug it catches: a member who starts a Tests seat session, files cards or dismisses a pattern; the suite plan's
+        # admin check (403) holds for each pattern scan action, before the host is asked.
+        self.assertIsNone(dh.cli_add('quinn', PW), 'pattern_scan_member: quinn could not be added')
+        member = dh.login(trust=True, label='member', user='quinn')[1]
+        for b in (act('pattern-scan'), act('pattern-scan', 'stop', ID), act('pattern-scan-file', ID),
+                  act('pattern-scan-dismiss', ID, 'p1', '--why', WHY)):
+            with self.subTest(body=b):
+                fresh_control()
+                self.assertEqual((self.ctl(b, member), calls()), (403, ''), f'pattern_scan_member_refused: POST /control {b} answered {self.out!r}')
+                self.assertIn('only an admin', self.out.text, f'pattern_scan_member_refused: {b}')
+
+    def test_efforts_reader_takes_one_shape(self):
+        # Bug it catches: the --model check built from an EFFORTS line of paths.sh it cannot read (each CLI's efforts
+        # lost, so every effort passes or none does) in silence: each other shape is a ValueError naming the file and line.
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, 'paths.sh')
+            dh.write(p, 'X=1\nEFFORTS=\'{"claude":["low","high"],"codex":["minimal"]}\'\n')
+            self.assertEqual(dh.ds.cli_efforts(p), {'claude': frozenset({'low', 'high'}), 'codex': frozenset({'minimal'})},
+                             'efforts_reader: the one EFFORTS line of a CLI each')
+            for text, said in (('X=1\n', 'found 0'), ('EFFORTS=\'{"claude":["low"]}\'\nEFFORTS=\'{"claude":["low"]}\'\n', 'found 2'),
+                               ("X=1\nEFFORTS='{nope}'\n", f'{p}:2:'), ('EFFORTS="{\\"claude\\":[\\"low\\"]}"\n', f'{p}:1:'),
+                               ('EFFORTS=\'{"claude":"low"}\'\n', f'{p}:1:'), ("EFFORTS='{}'\n", f'{p}:1:'),
+                               ('EFFORTS=\'{"claude":[]}\'\n', f'{p}:1:'), ('EFFORTS=\'{"claude":["low",3]}\'\n', f'{p}:1:'),
+                               ("EFFORTS='[\"low\"]'\n", f'{p}:1:')):
+                with self.subTest(text=text):
+                    dh.write(p, text)
+                    with self.assertRaises(ValueError, msg=f'efforts_reader_refuses: paths.sh {text!r} was read') as e:
+                        dh.ds.cli_efforts(p)
+                    self.assertIn(said, str(e.exception), f'efforts_reader_names_the_line: paths.sh {text!r}')
+
+
+if __name__ == '__main__':
+    unittest.main()

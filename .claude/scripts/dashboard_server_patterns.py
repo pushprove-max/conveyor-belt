@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+# A part of dashboard_server.py, run in its namespace (run_part()) after the base and control parts, not a module of its
+# own: the Tests page's Commit Pattern Scan, an admin's alone as the suite plan is (the handler's check), each value
+# checked here in the shape conveyor.sh takes it (patternscan() and tamodel(), lib/patternscan.sh and lib/testdebug.sh),
+# before any command is built from it; the host checks again what only it can see (a commit, a path, an installed CLI).
+# pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model
+# <cli>:<model>:<effort>] starts `testaction pattern-scan`, each flag at most once and never --since with --diff;
+# pattern-scan stop <id> stops it (`testaction pattern-scan stop`); pattern-scan-file <id> [--cards <n>,...] [--edit <n>
+# <title> <body>]... files its cards (`pattern-scan file`, as suite-plan-file: suite_plan_script()); and
+# pattern-scan-dismiss <id> <pattern id> --why <reason> marks one of its patterns an accepted limit (`pattern-scan dismiss`).
+import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
+import os  # already in the namespace run_part() gives, as json above
+import re  # likewise
+import shlex  # likewise
+
+PS_PATH = re.compile(r'[A-Za-z0-9_./-]{1,200}')  # --area: a path of the project, 1 to 200 characters (ps_area_ok())
+PS_SIDE = re.compile(r'(?!-)[A-Za-z0-9_./^~:-]+')  # one side of --diff: a commit's name, never from - (a flag of git)
+# --since: a SHA or tag (the host takes a tag under refs/tags alone), never from - or with `..` in it; all and <N>d
+# are taken by ps_since_ok().
+PS_SINCE = re.compile(r'(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_./-]{0,119}')
+PS_PATTERN = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a pattern's id, as psdismiss() takes it
+PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
+PS_EFFORTS_LINE = re.compile(r"EFFORTS='(\{.*\})'")
+
+
+def cli_efforts(path):
+    """The efforts of each CLI, from the one EFFORTS='<JSON>' line of conveyor/lib/paths.sh at path (tamodel() reads
+    the same), as {cli: frozenset of efforts}. Any other shape of that line, or no such line, is a ValueError that names
+    the file and line, so the server does not start with a list it cannot read."""
+    with open(path, encoding='utf-8') as f:
+        found = [(i, line.rstrip('\n')) for i, line in enumerate(f, 1) if line.startswith('EFFORTS=')]
+    if len(found) != 1:
+        raise ValueError(f"{path}: one EFFORTS='<JSON>' line expected, found {len(found)} (lines {[i for i, _ in found]})")
+    i, line = found[0]
+    m = PS_EFFORTS_LINE.fullmatch(line)
+    try:
+        got = json.loads(m.group(1)) if m else None
+    except ValueError:
+        got = None
+    if not (isinstance(got, dict) and got and all(isinstance(c, str) and c and isinstance(e, list) and e and all(isinstance(x, str) and x for x in e)
+                                                   for c, e in got.items())):
+        raise ValueError(f'{path}:{i}: EFFORTS is not a JSON object of each CLI to a list of its efforts')
+    return {c: frozenset(e) for c, e in got.items()}
+
+
+PS_EFFORTS = cli_efforts(os.path.join(globals()['PLUGIN_ROOT'], 'conveyor', 'lib', 'paths.sh'))  # PLUGIN_ROOT: the control part's
+
+
+def pattern_scan_model_ok(x):
+    """Whether x is <cli>:<model>:<effort>: a CLI of the engine's list, a model as that CLI names it (it may hold :), and
+    an effort that CLI takes."""
+    cli, _, rest = x.partition(':')
+    model, _, effort = rest.rpartition(':')
+    return effort in PS_EFFORTS.get(cli, ()) and globals()['MODEL'].fullmatch(model) is not None  # MODEL: the base part's
+
+
+def ps_area_ok(x):
+    """--area: never from / or -, no empty, . or .. part (a trailing / is kept, as the host takes it), nor .. anywhere:
+    no way out of the checkout."""
+    return PS_PATH.fullmatch(x) is not None and x[0] not in '/-' and '..' not in x and '//' not in x and '.' not in x.split('/')
+
+
+def ps_diff_ok(x):
+    """--diff: <base>..<head> or <sha>, 1 to 120 characters, each side a name that is not empty and not from -, and no
+    ... (git's symmetric range, which the host refuses)."""
+    sides = x.split('..', 1)
+    return len(x) <= 120 and '...' not in x and '..' not in sides[-1] and all(PS_SIDE.fullmatch(s) for s in sides)
+
+
+def ps_since_ok(x):
+    """--since: all, <N>d with N from 1 to 3650, or a SHA or tag; any other <digits>d is refused, as the host does."""
+    if re.fullmatch(r'[0-9]+d', x):
+        return re.fullmatch(r'[1-9][0-9]{0,3}d', x) is not None and int(x[:-1]) <= 3650
+    return PS_SINCE.fullmatch(x) is not None
+
+
+PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--model': pattern_scan_model_ok}
+
+
+def pattern_scan_ok(a, v):
+    """Whether the args are one pattern scan action's (a: pattern-scan, pattern-scan-file or pattern-scan-dismiss)."""
+    g = globals()  # RUN_ID, said_ok() and suite_file_rest_ok() are the base part's, run in this namespace
+    if a == 'pattern-scan':
+        if len(v) == 2 and v[0] == 'stop':
+            return g['RUN_ID'].fullmatch(v[1]) is not None
+        flags = dict(zip(v[0::2], v[1::2]))
+        return (len(v) % 2 == 0 and len(flags) == len(v) // 2 and all(k in PS_FLAGS and PS_FLAGS[k](x) for k, x in flags.items())
+                and not ('--since' in flags and '--diff' in flags))
+    if a == 'pattern-scan-file':
+        return len(v) >= 1 and g['RUN_ID'].fullmatch(v[0]) is not None and g['suite_file_rest_ok'](v[1:])
+    return (a == 'pattern-scan-dismiss' and len(v) == 4 and g['RUN_ID'].fullmatch(v[0]) is not None
+            and PS_PATTERN.fullmatch(v[1]) is not None and v[2] == '--why' and g['said_ok'](v[3]))
+
+
+def pattern_scan_script(action, args, conv, home):
+    """The command of one checked pattern scan action; a filing's is suite-plan-file's (suite_plan_script(), the base
+    part's), with `pattern-scan file`."""
+    if action == 'pattern-scan-file':
+        return globals()['suite_plan_script'](action, args, conv, home)
+    words = ' '.join(shlex.quote(x) for x in args)
+    if action == 'pattern-scan':
+        return f'{conv} testaction pattern-scan {words}'.rstrip()
+    return f'{conv} pattern-scan dismiss {words}'

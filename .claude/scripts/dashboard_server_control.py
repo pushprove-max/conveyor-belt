@@ -313,8 +313,8 @@ def control_ok(body):
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
         # (REDCARD comes from the base part, run in this namespace: globals() names it where a linter reads this file alone.)
         return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
-    if a == 'part' or a.startswith('suite-plan'):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part)
-        return globals()['part_ok'](v) if a == 'part' else globals()['suite_plan_ok'](a, v)
+    if a == 'part' or a.startswith(('suite-plan', 'pattern-scan')):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part) and pattern scan (pattern_scan_ok(), the patterns part)
+        return globals()['part_ok'](v) if a == 'part' else globals()['suite_plan_ok' if a.startswith('suite-plan') else 'pattern_scan_ok'](a, v)
     return a in globals()['CARD_ACTS'] and n == 1 and globals()['BELTCARD'].fullmatch(v[0]) is not None  # a card's button on the belt, by its card id (the base part's)
 
 
@@ -623,8 +623,8 @@ def control_script(action, args, main, today, record=None, user=None):
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
         return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('preset', 'part', 'suite-plan', 'suite-plan-apply', 'suite-plan-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, run in this namespace; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
-        return globals()[action + '_script'](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and globals()['is_admin'](user)) else '') + conv) if action in ('preset', 'part') else globals()['suite_plan_script'](action, args, conv, record or main)
+    if action in ('preset', 'part', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss'):  # preset_script(), part_script() or suite_plan_script(), the base part's, or pattern_scan_script(), the patterns part's, run in this namespace; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
+        return globals()[action + '_script'](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and globals()['is_admin'](user)) else '') + conv) if action in ('preset', 'part') else globals()['suite_plan_script' if action.startswith('suite-plan') else 'pattern_scan_script'](action, args, conv, record or main)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':

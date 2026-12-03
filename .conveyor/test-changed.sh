@@ -629,6 +629,7 @@ declare -A PART_OF=([.claude/scripts/dashboard_panels.sh]=.claude/scripts/dashbo
   [.claude/scripts/dashboard_server_control.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_auth.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_history.py]=.claude/scripts/dashboard_server.py
+  [.claude/scripts/dashboard_server_patterns.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_pages.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_server_handler.py]=.claude/scripts/dashboard_server.py
   [.claude/scripts/dashboard_limit_usage.py]=.claude/scripts/dashboard_limit.py

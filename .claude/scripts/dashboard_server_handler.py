@@ -40,9 +40,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':
             return self.reply(403, 'only an admin builds the test map')
-        # The suite plan starts a Tests seat session, sets the pack, host file and control record, or files cards: an admin's.
-        if not machine and body['action'].startswith('suite-plan') and not globals()['is_admin'](user):
-            return self.reply(403, 'only an admin plans the suite, applies its settings or files its cards')
+        # The suite plan and the pattern scan start a Tests seat session, set the pack, host file, control record or pattern store, or file cards: an admin's.
+        if not machine and body['action'].startswith(('suite-plan', 'pattern-scan')) and not globals()['is_admin'](user):
+            return self.reply(403, 'only an admin plans the suite or scans commit patterns, applies or dismisses their results or files their cards')
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
         if not machine and body['action'] == 'test-settings' and body['args'][0] in ('cpu-time', 'record-times') and not globals()['is_admin'](user):
             return self.reply(403, 'only an admin changes the test command')
@@ -133,9 +133,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         # Compare's answer is the whole comparison (totals, the tasks, each flipped task's facts); a Start's and a check's
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
-        # apply or filing (a line a setting or card); the ruling row keeps its last line.
+        # apply or filing, or a pattern scan's filing (a line a setting or card); the ruling row keeps its last line.
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) \
-            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file')
+            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file')
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row. Nor is a preset's preview (preset diff <id>),
