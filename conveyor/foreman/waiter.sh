@@ -153,8 +153,15 @@ else
       elif [ "$AFTER" = true ]; then log "the stop that follows a refused stop takes over from the waiter $old"
       else log "the stop takes over from the waiter $old of an earlier stop, whose hook the session may no longer read"; fi
     fi
+    # A waiter can take over 10 s to end on TERM (it stops its watchers, 5 s a group, or relays a wake): it gets KILL, as
+    # a stop that passes leaves no waiter. The watchers of a killed waiter stay in watchers.pid, which the orphans step
+    # below stops. The lock is still held 5 s after the KILL only by another process that inherited fd 7.
     kill -TERM "$old" 2>/dev/null
-    flock -w 10 7 || { log "the waiter $old did not stop in 10 s; this stop passes"; exit 0; }
+    if ! flock -w 10 7; then
+      [[ ${old:-} =~ ^[0-9]+$ ]] && kill -KILL "$old" 2>/dev/null
+      log "the waiter $old did not stop in 10 s: killed"
+      flock -w 5 7 || { log "waiter.lock is still held 5 s after the KILL of the waiter $old; this stop passes"; exit 0; }
+    fi
   fi
 fi
 # stop_groups <process group>...: each group is gone before it returns (TERM, then KILL after 5 s). The process that
