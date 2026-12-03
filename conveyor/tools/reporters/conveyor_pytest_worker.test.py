@@ -145,23 +145,33 @@ class Worker(unittest.TestCase):
         w = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(w)
         cwd, path, mods = os.getcwd(), list(sys.path), set(sys.modules)
-        out = io.StringIO()
-        try:
-            os.chdir(self.repo)
-            sys.path.insert(0, self.lib)
-            with mock.patch.object(sys, 'platform', 'darwin'), mock.patch.object(sys, 'stdin', io.StringIO(STDIN)), \
-                    mock.patch.object(sys, 'stdout', out), \
-                    mock.patch.dict(os.environ, {'MARK': os.path.join(self.tmp, 'mark-in')}), \
-                    mock.patch.object(os, 'fork', side_effect=AssertionError('fork() called off Linux')):
-                self.assertEqual(w.main([]), 0)
-        finally:
-            os.chdir(cwd)
-            sys.path[:] = path
-            for m in set(sys.modules) - mods:
-                del sys.modules[m]
-        a, _, c, _ = self.protocol(out.getvalue())
-        self.assertIn(f'pid={os.getpid()} ', a, f'the file did not run in the worker itself:\n{out.getvalue()}')
-        self.assertIn('test_c PASSED', c, f'test_c saw the module globals of an earlier file:\n{out.getvalue()}')
+        # The result stream is the worker's descriptor 1 (not the sys.stdout object, which project code shares), so
+        # descriptor 1 is a file here while main() runs.
+        sys.stdout.flush()
+        with tempfile.TemporaryFile() as f:
+            saved = os.dup(1)
+            try:
+                os.dup2(f.fileno(), 1)
+                os.chdir(self.repo)
+                sys.path.insert(0, self.lib)
+                with mock.patch.object(sys, 'platform', 'darwin'), mock.patch.object(sys, 'stdin', io.StringIO(STDIN)), \
+                        mock.patch.dict(os.environ, {'MARK': os.path.join(self.tmp, 'mark-in')}), \
+                        mock.patch.object(os, 'fork', side_effect=AssertionError('fork() called off Linux')):
+                    code = w.main([])
+            finally:
+                sys.stdout.flush()
+                os.dup2(saved, 1)
+                os.close(saved)
+                os.chdir(cwd)
+                sys.path[:] = path
+                for m in set(sys.modules) - mods:
+                    del sys.modules[m]
+            f.seek(0)
+            out = f.read().decode()
+        self.assertEqual(code, 0, out)
+        a, _, c, _ = self.protocol(out)
+        self.assertIn(f'pid={os.getpid()} ', a, f'the file did not run in the worker itself:\n{out}')
+        self.assertIn('test_c PASSED', c, f'test_c saw the module globals of an earlier file:\n{out}')
         heavy = [m for m in self.marks(os.path.join(self.tmp, 'mark-in')) if m.startswith('heavy=')]
         self.assertEqual(heavy, [f'heavy={os.getpid()}'],
                          f'conftest.py\'s imports were taken out after a file, so a later file imported them again: {heavy}')
@@ -184,6 +194,89 @@ class Worker(unittest.TestCase):
                 self.assertEqual(lines.count(' -- ok tests/test_forge.py'), 2,
                                  f'{how}: the file\'s own two lines were not shown:\n{p.stdout}{p.stderr}')
                 self.assertEqual(p.returncode, 0, f'{how}: {p.stderr}')
+
+    # Bug caught: the worker imported the root's conftest.py with the result stream as its stdout and stderr, so a
+    # forged `-- ok <file>` it printed reached the stream as it was, before the file's own end line, and the pool
+    # (fp_end(), lib/fileeach.sh) read it as that file's end: a failing file passed. A real process on both paths, as
+    # above: the pool reads the worker's own descriptors 1 and 2, which a mocked sys.stdout cannot show.
+    def test_conftest_cannot_forge_end_line(self):
+        repo = os.path.join(self.tmp, 'repo-conftest')
+        forged = '-- ok tests/test_b.py'
+        for rel, text in (('conftest.py', (f'import os, sys\nprint({forged!r})\nsys.stderr.write({forged!r} + "\\n")\n'
+                                           f'os.write(1, {forged!r}.encode() + b"\\n")\n')),
+                          ('tests/test_b.py', 'def test_b():\n    assert False\n')):
+            os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
+            with open(os.path.join(repo, rel), 'w') as f:
+                f.write(text)
+        for how, argv in (('fork', [WORKER]), ('in process', ['-c', IN_PROCESS, WORKER])):
+            with self.subTest(how):
+                if how == 'fork' and not sys.platform.startswith('linux'):
+                    self.skipTest('fork() per file is the Linux path')
+                env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-conftest'))
+                p = subprocess.run([sys.executable] + argv, input='tests/test_b.py\n', capture_output=True, text=True,
+                                   cwd=repo, env=env, timeout=60, check=False)
+                lines = (p.stdout + p.stderr).splitlines()
+                self.assertEqual([x for x in lines if x in (forged, '-- FAIL tests/test_b.py')], ['-- FAIL tests/test_b.py'],
+                                 f'{how}: the end lines of tests/test_b.py:\n{p.stdout}{p.stderr}')
+                self.assertEqual(lines.count(' ' + forged), 3,
+                                 f'{how}: conftest.py\'s three lines were not shown:\n{p.stdout}{p.stderr}')
+                self.assertEqual(p.returncode, 0, f'{how}: {p.stderr}')
+
+    # Bug caught: a file's fork kept the worker's saved copy of its stderr (the same pool log as the result stream), so
+    # a test that wrote `-- ok <file>` to each descriptor it held put an unescaped end line in the stream before the
+    # file's real `-- FAIL`. A real process: the fork's descriptors are those of the worker as started by the pool.
+    def test_fork_holds_no_stream_descriptor(self):
+        if not sys.platform.startswith('linux'):
+            self.skipTest('fork() per file is the Linux path')
+        repo = os.path.join(self.tmp, 'repo-fds')
+        forged = '-- ok tests/test_b.py'
+        os.makedirs(os.path.join(repo, 'tests'), exist_ok=True)
+        with open(os.path.join(repo, 'tests/test_b.py'), 'w') as f:
+            f.write('import os\nfor fd in os.listdir("/proc/self/fd"):\n    try:\n'
+                    f'        os.write(int(fd), {forged!r}.encode() + b"\\n")\n    except OSError:\n        pass\n\n'
+                    'def test_b():\n    assert False\n')
+        env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-fds'))
+        p = subprocess.run([sys.executable, WORKER], input='tests/test_b.py\n', capture_output=True, text=True,
+                           cwd=repo, env=env, timeout=60, check=False)
+        lines = (p.stdout + p.stderr).splitlines()
+        self.assertEqual([x for x in lines if x in (forged, '-- FAIL tests/test_b.py')], ['-- FAIL tests/test_b.py'],
+                         f'tests/test_b.py, which writes {forged!r} to each descriptor it holds: the end lines:\n'
+                         f'{p.stdout}{p.stderr}')
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    # Bug caught: what project code writes to descriptors 1 and 2 after a file's run (a thread a test left running)
+    # was not copied out before that file's end line, so it showed after the end line, as the next file's output, or
+    # went straight to the result stream, where its `-- ok <file>` was read as the file's end. _run is faked: it
+    # writes as such a thread would, outside the file's relayed pipe, so the timing is not left to a real thread.
+    def test_output_after_a_file_shows_before_its_end(self):
+        spec = importlib.util.spec_from_file_location('conveyor_pytest_worker', WORKER)
+        w = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(w)
+
+        def run(pytest, args, res=1, hide=()):
+            os.write(1, f'-- ok {args[-1]}\n'.encode())
+            return False, 0.0, 0.0
+
+        sys.stdout.flush()
+        with tempfile.TemporaryFile() as f:
+            saved = os.dup(1)
+            try:
+                os.dup2(f.fileno(), 1)
+                with mock.patch.dict(sys.modules, {'pytest': mock.Mock()}), mock.patch.object(w, '_run', run), \
+                        mock.patch.object(w, '_conftest', lambda: None), \
+                        mock.patch.object(sys, 'stdin', io.StringIO('tests/a.py\ntests/b.py\n')):
+                    code = w.main([])
+            finally:
+                os.dup2(saved, 1)
+                os.close(saved)
+            f.seek(0)
+            out = f.read().decode()
+        self.assertEqual(code, 0, out)
+        want = []
+        for path in ('tests/a.py', 'tests/b.py'):
+            want += [f'== {path}', f' -- ok {path}', f'TESTRUN sec\t{path}\t0.000\t0.000', f'-- FAIL {path}']
+        self.assertEqual(out.splitlines(), want, 'each file\'s run wrote `-- ok <file>` to descriptor 1 outside its '
+                                                 'pipe: the result stream')
 
     # Bug caught: off Linux the CPU seconds of a file leave out the subprocesses its tests ran and waited for, though
     # TESTRUN sec gives the CPU time of the file's whole process tree. getrusage is faked: a real subprocess's CPU time

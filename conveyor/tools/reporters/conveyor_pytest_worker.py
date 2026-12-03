@@ -20,7 +20,13 @@ The file's output (its stdout and stderr, one stream) goes to the worker's stdou
 it comes, a whole line at a time: a line that starts as an end line does (`-- ok `, `-- FAIL `, `-- timeout `) gets a
 space before it, so no output of a test is read as the file's end (fp_end(), lib/fileeach.sh). The pipe is read until
 it ends or, once the file's run has ended, until nothing more waits in it: a process a test left running cannot hold
-the worker, and what it writes after that is lost.
+the worker, and what it writes after that is lost. Outside a file's run the worker's descriptors 1 and 2 are not its
+stdout (the result stream) but a file of its own (_Stray), set before pytest and conftest.py are imported: what
+project code writes there (conftest.py as it is imported, a thread or process a test left) reaches stdout only
+between the worker's own lines, escaped as a file's output is. A file forked on Linux gets no descriptor of the
+worker's saved stdout or stderr. The worker itself holds both (it writes its lines through one, and gives both back
+at its end), so code that runs in its own process (conftest.py's import; a file, off Linux) can still write to them
+by their numbers.
 """
 
 import os
@@ -85,6 +91,36 @@ def _write(fd, data):
         data = data[os.write(fd, data):]
 
 
+def _escaped(buf, data):
+    """(the whole lines of buf + data, each that starts as an end line does (_ENDS) with a space before it; the rest)."""
+    *lines, rest = (buf + data).split(b'\n')
+    return b''.join((b' ' + x if x.startswith(_ENDS) else x) + b'\n' for x in lines), rest
+
+
+class _Stray:
+    """The worker's descriptors 1 and 2 outside a file's run: an unlinked file, so what project code writes there (the
+    root's conftest.py as it is imported, a thread or process a test left running) never reaches the result stream as
+    it is. drain() copies what came since its last call to the result stream, escaped as _relay() escapes a file's
+    output, only at the worker's own points between its lines."""
+
+    def __init__(self):
+        import tempfile
+        self.fd, name = tempfile.mkstemp(prefix='conveyor_pytest_worker.')
+        os.unlink(name)
+        self.pos, self.buf = 0, b''
+
+    def drain(self, to):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        while True:
+            data = os.pread(self.fd, 65536, self.pos)
+            if not data:
+                return
+            self.pos += len(data)
+            out, self.buf = _escaped(self.buf, data)
+            _write(to, out)
+
+
 def _relay(r, to, done):
     """Copies the file's output from the pipe r to the descriptor to, each line that starts as an end line does
     (_ENDS) with a space before it, until the pipe ends or, once done() is true, nothing more waits in it. Closes r."""
@@ -96,8 +132,8 @@ def _relay(r, to, done):
                 data = os.read(r, 65536)
                 if not data:
                     break
-                *lines, buf = (buf + data).split(b'\n')
-                _write(to, b''.join((b' ' + x if x.startswith(_ENDS) else x) + b'\n' for x in lines))
+                out, buf = _escaped(buf, data)
+                _write(to, out)
             elif fin:
                 break
         if buf:
@@ -106,8 +142,22 @@ def _relay(r, to, done):
         os.close(r)
 
 
-def _run(pytest, args):
-    """Runs one file, its output relayed (_relay); returns (passed, clock seconds, CPU seconds)."""
+def _child_fds(r, w, shut):
+    """In a file's fork: its stdout and stderr are the pipe's write end w; it keeps no descriptor of the pipe's read
+    end r or of the worker's saved stdout and stderr (shut: the result stream, and the pool's log they share), so the
+    file's code cannot write to the stream past the relay."""
+    os.close(r)
+    for fd in shut:
+        if fd > 2:
+            os.close(fd)
+    os.dup2(w, 1)
+    os.dup2(w, 2)
+    os.close(w)
+
+
+def _run(pytest, args, res=1, hide=()):
+    """Runs one file, its output relayed (_relay) to the result stream res; a fork for the file closes res and each
+    descriptor in hide (_child_fds). Returns (passed, clock seconds, CPU seconds)."""
     t0 = time.monotonic()
     sys.stdout.flush()
     sys.stderr.flush()
@@ -117,10 +167,7 @@ def _run(pytest, args):
         if pid == 0:
             code = 1
             try:
-                os.close(r)
-                os.dup2(w, 1)
-                os.dup2(w, 2)
-                os.close(w)
+                _child_fds(r, w, (res, *hide))
                 code = _pytest(pytest, args)
             finally:
                 sys.stdout.flush()
@@ -135,16 +182,16 @@ def _run(pytest, args):
                 if p:
                     end.append((status, use))
             return bool(end)
-        _relay(r, 1, ended)
+        _relay(r, res, ended)
         status, use = end[0] if end else os.wait4(pid, 0)[1:]
         return os.waitstatus_to_exitcode(status) == 0, time.monotonic() - t0, use.ru_utime + use.ru_stime
-    # In the worker itself: its stdout and stderr are the pipe while the file runs, which a thread relays to its own.
+    # In the worker itself: its stdout and stderr are the pipe while the file runs, which a thread relays to res.
     c0, before, saved = _tree_cpu(), set(sys.modules), (os.dup(1), os.dup(2))
     os.dup2(w, 1)
     os.dup2(w, 2)
     os.close(w)
     ran = threading.Event()
-    relay = threading.Thread(target=_relay, args=(r, saved[0], ran.is_set), daemon=True)
+    relay = threading.Thread(target=_relay, args=(r, res, ran.is_set), daemon=True)
     relay.start()
     try:
         code = _pytest(pytest, args)
@@ -164,20 +211,38 @@ def _run(pytest, args):
 
 
 def main(argv):
-    import pytest
-    _conftest()
-    out = sys.stdout
-    for line in sys.stdin:
-        path = line.rstrip('\r\n')
-        if not path.strip():
-            continue
-        out.write(f'== {path}\n')
-        out.flush()
-        sys.stderr.flush()
-        ok, sec, cpu = _run(pytest, list(argv) + [path])
-        sys.stderr.flush()
-        out.write(f'TESTRUN sec\t{path}\t{sec:.3f}\t{cpu:.3f}\n-- {"ok" if ok else "FAIL"} {path}\n')
-        out.flush()
+    # res, the result stream, is the worker's stdout as started; descriptors 1 and 2 are _Stray's file from here on,
+    # before pytest or the root's conftest.py is imported, so only the worker's own lines reach res as they are.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    res, err, stray = os.dup(1), os.dup(2), _Stray()
+    os.dup2(stray.fd, 1)
+    os.dup2(stray.fd, 2)
+    try:
+        import pytest
+        _conftest()
+        for line in sys.stdin:
+            path = line.rstrip('\r\n')
+            if not path.strip():
+                continue
+            stray.drain(res)
+            _write(res, os.fsencode(f'== {path}\n'))
+            ok, sec, cpu = _run(pytest, list(argv) + [path], res, (err,))
+            stray.drain(res)
+            _write(res, os.fsencode(f'TESTRUN sec\t{path}\t{sec:.3f}\t{cpu:.3f}\n-- {"ok" if ok else "FAIL"} {path}\n'))
+    except BaseException:  # noqa: BLE001 - pytest not importable, or the worker's own fault: shown, escaped, then exit 1
+        traceback.print_exc()
+        return 1
+    finally:
+        stray.drain(res)
+        if stray.buf:
+            _write(res, _escaped(b'', stray.buf + b'\n')[0])
+        # Each file has ended: descriptors 1 and 2 are given back, for the interpreter's exit and a caller in process.
+        os.dup2(res, 1)
+        os.dup2(err, 2)
+        os.close(res)
+        os.close(err)
+        os.close(stray.fd)
     return 0
 
 
