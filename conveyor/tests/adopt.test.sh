@@ -137,7 +137,7 @@ t_adoptstale() {
   loop control cap 1 >/dev/null || fail "cap 1 was refused"
   # The wait that ends a turn is a job of the loop's (sleep "$t" &), so the turns are counted in a file. A card the
   # loop starts is a stand-in that writes "<card> <issue> <its pid> <stale or fresh> <pushing or idle>" as it starts.
-  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) echo "${pusher:-}" > "$STUB/pusher"; tune --arg c "$B" ".plugin.commit = \$c"; loop control cap 2 >/dev/null ;; 2) kill -KILL "$pusher" ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called
+  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) echo "${pusher:-}" > "$STUB/pusher"; tune --arg c "$B" ".plugin.commit = \$c"; loop control cap 2 >/dev/null ;; 2) ev_wait began9; kill -KILL "$pusher"; wait_until "pidended $pusher" ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called; wait 2 kills the push once #9 (a job too) wrote its line (began9), and waits for its end: under load #9 wrote after the kill (idle) or the restart, and turn 3 found the push running
   # The restart's exec runs $STUB/adoptstale, which writes whether #6's push (its pid saved at the first wait) still
   # runs (a zombie, killed and not yet reaped, has ended) to $STUB/new.push, then is the stub new loop.
   printf '%s\n' '#!/usr/bin/env bash' "p=\$(cat '$STUB/pusher' 2>/dev/null); s=\$([ -z \"\$p\" ] || ps -o stat= -p \"\$p\" 2>/dev/null)" \
@@ -145,7 +145,7 @@ t_adoptstale() {
     "exec '$STUB/adoptloop' \"\$@\"" > "$STUB/adoptstale" && chmod +x "$STUB/adoptstale" || fail "no restart stub"
   # The output goes to a file: #9's stand-in outlives the loop and would hold a $(...) open until it ends.
   CONVEYOR_ADOPT="$p7 c-7 7 $A" adoptrun "$V/$A/conveyor" 'me=$BASHPID; BASH=$STUB/adoptstale; push() { standin; }
-    cardrun() { echo "$1 $2 $BASHPID $(stale && echo stale || echo fresh) $(kill -0 "${pusher:-0}" 2>/dev/null && echo pushing || echo idle)" >> "$STUB/cardruns"; standin; }; '"$turns"'; run "" serve' 8>&"$lk" > "$STUB/run.out" 2>&1
+    cardrun() { echo "$1 $2 $BASHPID $(stale && echo stale || echo fresh) $(kill -0 "${pusher:-0}" 2>/dev/null && echo pushing || echo idle)" >> "$STUB/cardruns"; ev_signal began9; standin; }; '"$turns"'; run "" serve' 8>&"$lk" > "$STUB/run.out" 2>&1
   out=$(cat "$STUB/run.out")
   read -r c9 _ p9 _ < "$STUB/cardruns" 2>/dev/null; kids+=" ${p9:-}"
   [ "$(cut -d' ' -f2,4,5 "$STUB/cardruns" 2>&1)" = '9 stale pushing' ] \
@@ -157,11 +157,11 @@ t_adoptstale() {
   handed=$(sort "$STUB/new.adopt")
   [ "$handed" = "$(printf '%s\n' "$p7 c-7 7 $A" "$p9 $c9 9 $A" | sort)" ] && kill -0 "$p9" \
     || fail "#9, picked on $A before the restart, was not handed to the new loop on the commit it started with, or the restart ended it: $handed"
-  # The real new loop on $B, given that list: it adopts #9 as on $A. Its first wait moves the pin back to $A, and the
-  # restart it makes then (once its push, a stub's, has ended) hands #7 and #9 on again, each with the commit it started on.
+  # The real new loop on $B, given that list, adopts #9 on $A. Its second turn's start moves the pin back to $A (no wait does: the
+  # loop kills one as its stub push ends), and the restart then hands #7 and #9 on again, each with the commit it started on.
   rm -f "$STUB/new.adopt" "$STUB/new.args"; : > "$STUB/turns"
-  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) tune --arg c "$A" ".plugin.commit = \$c" ;; [2-5]) ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called
-  CONVEYOR_ADOPT=$handed adoptrun "$V/$B/conveyor" 'me=$BASHPID; push() { :; }; '"$turns"'; run "" serve' 8>&"$lk" > "$STUB/run2.out" 2>&1
+  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; [ "$(wc -l < "$STUB/turns")" -lt 6 ] || kill -KILL "$me"; }' # sleep: the engine's own, passed on as called
+  CONVEYOR_ADOPT=$handed adoptrun "$V/$B/conveyor" 'me=$BASHPID; push() { :; }; eval "$(declare -f turnopen | sed "1s/^turnopen/realturnopen/")"; turnopen() { adoptturn=$((${adoptturn:-0} + 1)); [ "$adoptturn" != 2 ] || tune --arg c "$A" ".plugin.commit = \$c"; realturnopen; }; '"$turns"'; run "" serve' 8>&"$lk" > "$STUB/run2.out" 2>&1
   exec {lk}>&-; out=$(cat "$STUB/run2.out")
   grep -qxF "conveyor: restarting on the new code; 2 cards in flight carry on on $A; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them" <<<"$out" \
     && [ "$(sort "$STUB/new.adopt" 2>&1)" = "$handed" ] && kill -0 "$p9" \
@@ -183,7 +183,7 @@ t_adoptfollow() {
   echo 6 > "$R/f6.txt"; git -C "$R" add f6.txt && git -C "$R" commit -qm 6 || fail "#6 did not land"
   adoptrec c-6 6 picked; adoptrec c-6 6 landed "$(jq -cn --arg s "$(git -C "$R" rev-parse HEAD)" '{sha: $s, product: false}')"
   loop control cap 1 >/dev/null || fail "cap 1 was refused"
-  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) : > "$STUB/landnow"; loop control cap 2 >/dev/null ;; 2) ;; 3) kill -KILL "$pusher" ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called
+  turns='sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || { command sleep "$@"; return; }; echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in 1) : > "$STUB/landnow"; loop control cap 2 >/dev/null ;; 2) ;; 3) kill -KILL "$pusher"; wait_until "pidended $pusher" ;; *) kill -KILL "$me" ;; esac; }' # sleep: the engine's own, passed on as called; wait 3 waits for the push it kills to end: under load turn 4 found it running, and no restart came
   # A card the loop starts writes "<card> <issue> <its pid> <RAN> <takes or refuses cap 9>" and runs until killed.
   CONVEYOR_ADOPT="$p7 c-7 7 $A" adoptrun "$D/conveyor" 'me=$BASHPID; FOLLOW=serve RESTARTGAP=0; push() { standin; }
     eval "$(declare -f packturn | sed "1s/^packturn/realpackturn/")"; packturn() { [ ! -e "$STUB/landnow" ] || { rm -f "$STUB/landnow"; git -C "$D" merge -q --ff-only "$B"; }; realpackturn; }
@@ -216,7 +216,7 @@ t_followgap() {
   adoptrun "$D/conveyor" 'me=$BASHPID; FOLLOW=serve; push() { :; }; git -C "$D" merge -q --ff-only "$B" || echo "no merge"
     eval "$(declare -f turnopen | sed "1s/^turnopen/realturnopen/")"
     turnopen() { echo >> "$STUB/turns"; case $(wc -l < "$STUB/turns") in
-      2) ev_wait began9 60; echo "# x" >> "$D/conveyor/lib/run.sh" && git -C "$D" commit -qam engine2 && SECONDS=60 ;; 3) SECONDS=$RESTARTGAP ;; 4) kill -KILL "$me" ;; esac; realturnopen; }
+      2) ev_wait began9 || echo "#9 did not begin by the second turn"; echo "# x" >> "$D/conveyor/lib/run.sh" && git -C "$D" commit -qam engine2 && SECONDS=60 ;; 3) SECONDS=$RESTARTGAP ;; 4) kill -KILL "$me" ;; esac; realturnopen; }
     card() { issue=9 vrule=""; began "$1" "$2" build; echo "$2 $BASHPID $RAN" >> "$STUB/cardruns"; ev_signal began9; standin; } # began(): the build step start line, as card() writes it; began9: the second commit lands after it, as a card that began later would switch to that commit (switchcode())
     sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || command sleep "$@"; }; run "" serve' 8>>"$ST/cards.jsonl.run" > "$STUB/run.out" 2>&1 # sleep: run()'s turn wait returns at once; any other the engine's own, passed on as called
   out=$(cat "$STUB/run.out")

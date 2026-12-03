@@ -2338,6 +2338,7 @@
 {"area": "helper-accounts", "test": "accountsother.test.sh"}
 {"area": "helper-adopt", "file": "conveyor/tests/helpers/adopt.sh"}
 {"area": "helper-adopt", "test": "adopt.test.sh"}
+{"area": "helper-adopt", "test": "packcommit.test.sh"}
 {"area": "helper-adopt", "test": "serve.test.sh"}
 {"area": "helper-batch", "file": "conveyor/tests/helpers/batch.sh"}
 {"area": "helper-batch", "test": "batchreuseagain.test.sh"}
