@@ -139,7 +139,7 @@ cardload() { # <commit> <card>: the engine of RAN and of <commit> from the cache
   local tmp code=$CARDS/$2.code me=$BASHPID s
   tmp=$(mktemp -d) || return 1; rm -rf "$code" "$code.pid"
   if s=$(p_started "$me") && ln -s "$me"$'\t'"$s" "$code.pid" && mkdir -p "$code/$1" && codeuse s cardcache "$1" "$code/$1" "$tmp/load" \
-    && . "$tmp/load" && NAMED='' && names >/dev/null 2>&1; then
+    && . "$tmp/load" && { [ "$1" = "$RAN" ] || NAMED=''; } && names >/dev/null 2>&1; then # a copy of RAN (RANCOPY) has the loop's code: names() kept from the loop's read stay true while the pack is the one they were read from (packok() checks it still)
     rm -rf "$tmp"; RAN=$1; CODESEEN=$1; CODE=$code/$1/conveyor
   else rm -rf "$tmp" "$code" "$code.pid"; return 1; fi
 }

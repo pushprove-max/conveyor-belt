@@ -269,3 +269,26 @@ t_cardcurrent() {
   [ "$(grep -E '^(dirty|own|noran|clean) ' <<<"$out" | paste -sd' ')" = "dirty [] own [] noran [] clean [1]" ] \
     || fail "copyon() asked for a copy for a checkout whose engine files differ from RAN, an install or no RAN, or not for a clean checkout: $out"
 }
+
+# Bug it catches: a card that a loop from a clean checkout starts on a copy of RAN (RANCOPY, cardload(),
+# lib/install.sh) emptied NAMED and read the pack's names again, though its code and the pack were those the loop had
+# just read them with: one more names() jq run for each card (t_packnames counted 4 reads, not 3). The names must still
+# be read again when the pack changed since the loop's read, and when the card loads a commit other than RAN.
+t_cardloadnames() {
+  local out b
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  # names()'s own jq run is the one program that holds map(rx) (t_packnames counts it the same way).
+  out=$(serveeng "$D/conveyor" 'jq() { case "$*" in *"map(rx)"*) echo >> "$STUB/names" ;; esac; command jq "$@"; }
+    try() { : > "$STUB/names"; ( RAN=$2; cardload "$B" "$3" && echo "$1 reads $(wc -l < "$STUB/names") built $BUILT code ${CODE#"$T/$CASE/cards/"}" || echo "$1 did not load" ); }
+    echo "loop built $BUILT"; try same "$B" c-5
+    jq ".labels.built = \"shipped\"" "$R/.conveyor/project.json" > "$STUB/p.new" && mv "$STUB/p.new" "$R/.conveyor/project.json" || exit 9
+    try changed "$B" c-6
+    try other "$A" c-7' 2>&1)
+  b=$(sed -n 's/^loop built //p' <<<"$out"); [ -n "$b" ] && [ "$b" != shipped ] || fail "the loop's names did not name a built label other than shipped: $out"
+  grep -qxF "same reads 0 built $b code c-5.code/$B/conveyor" <<<"$out" \
+    || fail "a card loaded on a copy of RAN read the pack's names again with the loop's code and pack, or did not run on its copy: $out"
+  grep -qxF "changed reads 1 built shipped code c-6.code/$B/conveyor" <<<"$out" \
+    || fail "a card loaded on a copy of RAN kept the loop's names after the pack changed (labels.built now shipped): $out"
+  grep -qxF "other reads 1 built shipped code c-7.code/$B/conveyor" <<<"$out" \
+    || fail "a card loaded on a commit other than RAN did not read the pack's names with its new code: $out"
+}
