@@ -211,3 +211,20 @@ t_busystopped() {
   [ "$(grep '^{' <<<"$out" | jq -c '[[.groups[].processes[] | [.pid, .stopped]], [.other[] | [.pid, .stopped, (.engine | type)]]]')" = "[[[200,false],[$s,true]],[[$e,true,\"string\"]]]" ] \
     || fail "work does not list the idle stopped process with its card and the stopped engine with no card, or lists the idle running one: $out"
 }
+
+# Issue 2650: lib/machine.sh read MACH (set only by lib/pick.sh) at source time, so `why` and `work`, which source
+# machine.sh and not pick.sh, failed with "MACH: unbound variable". Through the dispatcher: busyfn sources the libs
+# itself, so only the command's own source list shows the bug.
+t_busywhysource() {
+  setup '[]'
+  local out
+  out=$(loop why 1 2>&1) || fail "conveyor.sh why 1 failed: $out"
+  [[ $out != *'unbound variable'* ]] || fail "conveyor.sh why 1: want no unbound variable, got $out"
+}
+t_busyworksource() {
+  setup '[]'
+  local out
+  out=$(loop work --json 2>&1) || fail "conveyor.sh work --json failed: $out"
+  [[ $out != *'unbound variable'* ]] && jq -e '.groups | type == "array"' <<<"$out" > /dev/null \
+    || fail "conveyor.sh work --json: want its JSON and no unbound variable, got $out"
+}

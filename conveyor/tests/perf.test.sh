@@ -521,3 +521,14 @@ t_perfrangemac() {
     and .pipeline.activeCards == 3 and .trend.stepSec == 3600 and ([.trend.points[].n] | add) == 4' <<<"$out" > /dev/null \
     || fail "perf --range 7d on the macOS fixture: want the Mac's readings with the range's, got $out"
 }
+
+# Issue 2650: lib/machine.sh read MACH (set only by lib/pick.sh) at source time, so `perf`, which sources machine.sh
+# and not pick.sh, failed with "MACH: unbound variable" and the Board's Performance tab showed the error. Through the
+# dispatcher on this host: a direct call of perf_rangejson cannot show that the command's own source list loads.
+t_perfsource() {
+  setup '[]'
+  local out
+  out=$(loop perf --range 1h --json 2>&1) || fail "conveyor.sh perf --range 1h --json failed: $out"
+  [[ $out != *'unbound variable'* ]] && jq -e '.range == "1h"' <<<"$out" > /dev/null \
+    || fail "conveyor.sh perf --range 1h --json: want its JSON and no unbound variable, got $out"
+}

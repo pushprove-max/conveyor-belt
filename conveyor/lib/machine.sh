@@ -319,7 +319,7 @@ restartcancel() {
 # `retry <card>` does,
 # its work kept, in place of the block of a card that a crash stopped (revive(), lib/run.sh); a card not there is
 # blocked as before. Bug: the cards --now stopped were blocked, and stayed so until someone ran `retry` on each.
-RESTARTNOW=$MACH/restart-now.json
+RESTARTNOW=${HOST%/*}/machine/restart-now.json
 # The list, when it reads as one: a list of objects, each with a string repo and a string card and nothing else.
 restartnowread() { jq -ce 'if type == "array" and all(.[]; type == "object" and (keys == ["card", "repo"]) and (.card | type) == "string" and (.repo | type) == "string") then . else error("not a list of {repo, card}") end' "$RESTARTNOW" 2>/dev/null; }
 # <state folder>: each open card of its records, as revive() reads them, "<card>\t<pid>\t<started>" a line, the pid
