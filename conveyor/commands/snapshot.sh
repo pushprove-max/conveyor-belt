@@ -288,6 +288,13 @@ PUSHFIXNOW=' | (.health | objects | select(.pushError | objects | .kind == "chec
 # decision came), so it leaves the Board's Needs you at once, not at the next build; a next question shows from the
 # next build, never as the kept one, whose buttons the engine would refuse (decideanswer() --asked, lib/decision.sh).
 ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(select(.card | IN($r.lines[]) | not))'
+# snapprint()'s filter of a kept snapshot when recordsNow names blocked cards that retry gave back since (gone: no line
+# left in the records): each leaves needsYou's waiting and blocked (but for the push item) and the held issues' reasons
+# (open.held: its {kind: "card", step: "blocked"}), whether or not a card of its issue started since. Bug (#2699): after
+# a retry that left the issue held (a Foreman's `retry --no-decision`) and the owner's release, `foreman status` said
+# "card blocked: retry" until the next build, while retry said the issue had no card.
+GONENOW=' | $r.gone as $gone | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.card | IN($gone[]) | not)))
+  | (.open | objects | .held | arrays | .[] | objects | .reasons | arrays) |= map(select((type == "object" and .kind == "card" and .step == "blocked" and (.card | IN($gone[]))) | not))'
 # Sets snapprint()'s sf to `"snapshotFailed":{since, error},`: the failed build since the kept snapshot (SNAPFAIL,
 # snapfailed), only in the one shape snapfailed writes; none for a record older than KEPT (a build kept since, or KEPT
 # dated again as still current). Any other line is left out, and said on stderr with its file and line.
@@ -377,7 +384,7 @@ snapprint() {
         then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}]
         else . end'
   [ -z "$na" ] || jf+=' | .foremanNoteAt = ([$fn[] | objects | .since | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))] | max)'
-  [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
+  [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"gone":["'* ]] || jf+=$GONENOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
       | [.queue | objects | (.next, .order, .holding, .waiting) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
       | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs'"$PUSHFIXNOW"'
@@ -422,7 +429,9 @@ snapprint() {
 # Queue to the belt); mainRed and entry: the
 # main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; lines, each card with a line
 # since (one the kept snapshot names stuck has moved on: the Foreman's watcher, recheck(); one of the kept
-# needsYou.asks no longer waits on the question kept: ASKSNOW leaves it out). Nothing is
+# needsYou.asks no longer waits on the question kept: ASKSNOW leaves it out); gone, each card the kept snapshot holds
+# blocked (health's blocked and waiting, needsYou's, and the held issues' card reasons) with no line left in the records:
+# retry gave it back (GONENOW leaves it out; the archive moves no blocked card). Nothing is
 # printed when the pack names no owner. A line since is one stamped at <snapshotAt> or later, or a card's line past
 # that card's count in <counts> (KEPTREAD, snapkeep): a line stamped before the build began that waited for the
 # records' lock is appended after the build copied them. A line the snapshot may hold (of the second the build began,
@@ -483,7 +492,11 @@ recordsnow() { # <snapshotAt> [<counts>]
                   elif $l.step == "test" then (if $l.result == "fail" then "fix" else "landing" end)
                   elif $l.result == "GO" then "tests" elif $l.result == "NO-GO" then "fix" else "review" end),
                 stepAt: last.time, landed: false, fromRecords: true}]),
-         lines: ([$new[].card] | unique)}
+         lines: ([$new[].card] | unique),
+         gone: ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | .card | strings]
+           + [$s.needsYou | objects | (.blocked, .waiting) | arrays | .[] | objects | select(.push != true) | .card | strings]
+           + [$s.open | objects | .held | arrays | .[] | objects | .reasons | arrays | .[] | objects | select(.kind == "card" and .step == "blocked") | .card | strings]
+           | unique | map(select($have[.] == null)))}
       # loop.json is written before its turn picks, and again only when it changes: a card in progress that its cards
       # do not name, picked at or after its last write (its mtime, at), is in progress too, on the kept belt or started.
       | if (.running | type) == "number" then .running += ([
