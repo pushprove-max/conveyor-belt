@@ -314,7 +314,9 @@ restartcancel() {
 # Under the machine's lock, before --now restarts the service (restartgo()), each project's cards in flight (each open
 # card record whose process, as its worktree record names it, lives, or that names no process yet) are added to it.
 # Once the service stopped, still under that lock, each open card whose process is gone, or that names none, is added
-# too (restartnowafter()), unless its process was gone at the first read (a crash's). At each look, a project's loop
+# too (restartnowafter()), unless the first read found its process gone (a crash's) or not run by the service (one
+# that ends during the stop then ends by a crash), and each whose process still
+# lives (one the service does not run, as a `land-branch` from a terminal) is taken out. At each look, a project's loop
 # reads the list under that lock (restartnowcards()) and gives back each of its cards there whose process is gone as
 # `retry <card>` does,
 # its work kept, in place of the block of a card that a crash stopped (revive(), lib/run.sh); a card not there is
@@ -333,11 +335,13 @@ restartnowopen() {
         | last) as $w | [.[0].card, ($w.pid // ""), ($w.started // "")] | @tsv] | .[]' 2>/dev/null )
 }
 # Before the stop: each project's cards in flight, its process alive or none named yet (a card still starting can
-# write its worktree line after this read). RNPROJ keeps each project read ("<repo>\t<state folder>" a line) and
-# RNGONE each open card whose process was gone already ("<repo>\t<card>" a line), for restartnowafter().
+# write its worktree line after this read). A card whose process lives but does not run under the service (no
+# CONVEYOR_MACHINE_ID, the machine's mark, in its environment: a `land-branch` from a terminal) is not one the stop
+# ends. RNPROJ keeps each project read ("<repo>\t<state folder>" a line) and RNOUT each open card the stop does not
+# end, its process gone already or not the service's ("<repo>\t<card>" a line), for restartnowafter().
 restartnowput() {
-  local recs r m s c p t add=''
-  RNPROJ='' RNGONE=''; recs=$(projects) || return 1
+  local recs r m s c p t e add=''
+  RNPROJ='' RNOUT=''; recs=$(projects) || return 1
   while IFS=$'\t' read -r r m _; do
     [ -n "$r" ] || continue
     s=$(CONVEYOR_MAIN=$m bash "$HERE/conveyor.sh" state-dir 2>/dev/null) && [ -n "$s" ] \
@@ -345,34 +349,39 @@ restartnowput() {
     RNPROJ+=$r$'\t'$s$'\n'
     while IFS=$'\t' read -r c p t; do
       [ -n "$c" ] || continue
-      if [ -z "$p" ] || p_alive "$p" "$t"; then add+=$(jq -cn --arg r "$r" --arg c "$c" '{repo: $r, card: $c}')$'\n'; else RNGONE+=$r$'\t'$c$'\n'; fi
+      if [ -z "$p" ] || { p_alive "$p" "$t" && ! { e=$(p_env "$p" CONVEYOR_MACHINE_ID) && [ -z "$e" ]; }; }; then add+=$(jq -cn --arg r "$r" --arg c "$c" '{repo: $r, card: $c}')$'\n'; else RNOUT+=$r$'\t'$c$'\n'; fi
     done < <(restartnowopen "$s")
   done <<<"$recs"
   restartnowadd "$add"
 }
 # After the stop, under the machine's lock still: a card whose pick began after the first read (its slot taken,
 # room(), lib/pick.sh, and its picked line not yet written) is in no line then, and is stopped all the same. So each
-# project is read again, and each open card whose process is gone now, or that names none, is added, unless it was
-# gone at the first read. One whose process lives was not stopped by the service. Bug: such a card was not listed,
-# and the next look left it blocked.
+# project is read again, and each open card whose process is gone now, or that names none, is added, unless the
+# first read put it in RNOUT (gone then, or not the service's). One whose process lives was not stopped by the service
+# (a `land-branch` run from a terminal): it is taken out of the list. Bugs: such a stopped card was not listed, and
+# the next look left it blocked; a card that outlived the restart stayed listed, so when its process died later the
+# look said --now stopped it; and so did one not the service's whose process died during the stop.
 restartnowafter() {
-  local r s c p t add=''
+  local r s c p t add='' live=''
   while IFS=$'\t' read -r r s; do
     [ -n "$r" ] || continue
     while IFS=$'\t' read -r c p t; do
-      [ -n "$c" ] && ! grep -qxF "$r"$'\t'"$c" <<<"$RNGONE" && { [ -z "$p" ] || ! p_alive "$p" "$t"; } \
-        && add+=$(jq -cn --arg r "$r" --arg c "$c" '{repo: $r, card: $c}')$'\n'
+      [ -n "$c" ] || continue
+      if [ -n "$p" ] && p_alive "$p" "$t"; then live+=$(jq -cn --arg r "$r" --arg c "$c" '{repo: $r, card: $c}')$'\n'
+      elif ! grep -qxF "$r"$'\t'"$c" <<<"$RNOUT"; then add+=$(jq -cn --arg r "$r" --arg c "$c" '{repo: $r, card: $c}')$'\n'; fi
     done < <(restartnowopen "$s")
   done <<<"${RNPROJ:-}"
-  restartnowadd "$add" || echo "conveyor: the cards the restart stopped could not be written to $RESTARTNOW: one that started during the restart is blocked; \`retry <card>\` gives it back" >&2
+  restartnowadd "$add" "$live" || echo "conveyor: the cards the restart stopped could not be written to $RESTARTNOW: one that started during the restart is blocked; \`retry <card>\` gives it back" >&2
 }
-restartnowadd() { # <{repo, card} objects, one a line>: added to the list
-  local old='[]'
-  [ -n "$1" ] || return 0
+restartnowadd() { # <{repo, card} objects, one a line>: added to the list [<such objects>: taken out of it]
+  local old='[]' l
+  [ -n "$1${2:-}" ] || return 0
   # Entries an earlier --now left (their loop has not read them yet) are kept; a file that does not read is replaced.
   [ ! -e "$RESTARTNOW" ] || old=$(restartnowread) || old='[]'
-  jq -cn --argjson o "$old" '$o + [inputs] | unique' <<<"$1" > "$RESTARTNOW.new" && mv -f "$RESTARTNOW.new" "$RESTARTNOW"
+  l=$(jq -cn --argjson o "$old" --arg d "${2:-}" '($o + [inputs] | unique) - [$d | split("\n")[] | select(. != "") | fromjson]' <<<"$1") || return 1
+  restartnowwrite "$l"
 }
+restartnowwrite() { if [ "$1" = '[]' ]; then rm -f "$RESTARTNOW"; else printf '%s\n' "$1" > "$RESTARTNOW.new" && mv -f "$RESTARTNOW.new" "$RESTARTNOW"; fi; } # <list>: the file, removed when empty
 restartnowget() { if [ ! -e "$RESTARTNOW" ]; then echo '[]'; else restartnowread || echo unread; fi; } # the list, [] for none, or unread
 # The cards of this loop's project (REPO) in the list, one a line. Read under the machine's lock: --now writes the
 # list again after the stop under it (restartnowafter()), and the new service's loop can look before that. A list
@@ -415,7 +424,7 @@ restartnowdrop() {
 restartnowtake() { # <cards, one a line>: under the machine's lock, this project's entries of them taken out
   local l; l=$(restartnowread) || return 0
   l=$(jq -c --arg r "$REPO" --arg g "$1" '($g | split("\n")) as $g | map(select(.repo != $r or (.card | IN($g[]) | not)))' <<<"$l") || return 1
-  if [ "$l" = '[]' ]; then rm -f "$RESTARTNOW"; else printf '%s\n' "$l" > "$RESTARTNOW.new" && mv -f "$RESTARTNOW.new" "$RESTARTNOW"; fi
+  restartnowwrite "$l"
 }
 # Under the machine's lock, once the service was restarted (restartgo(), servicego()): each project's red release run
 # whose loop marked it restarted (relfixes(), lib/fulltest.sh) but whose run never started has the mark taken off, so
