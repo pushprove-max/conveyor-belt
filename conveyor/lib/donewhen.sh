@@ -433,6 +433,8 @@ dwfields() { # <card> <worktree> <step> <the Done-when check, or ""> <jq filter>
 # The copy keeps the index's time (cp -p): git reads a file staged in the second the index was written as possibly
 # changed only by that time, so a plain copy (a new time) let a same-size rewrite in that second count as unchanged.
 # Fails, printing nothing, when it cannot be written.
+# treesame: the session changed nothing, its tree the one session() kept before it (<worktree>.before), so a change staged before it (a kept patch) counts as none; fails when that tree is not known.
+treesame() { local b; b=$(cat "$1.before" 2>/dev/null) && [ -n "$b" ] && [ "$(treeof "$1" 2>/dev/null)" = "$b" ]; } # <worktree>
 treeof() { # <worktree>
   local i t r
   i=$(mktemp) || return 1
@@ -450,8 +452,8 @@ treeof() { # <worktree>
 # step can write its reply in more than one part). Fails when the session made a change, its tree before is not known,
 # or the reply ends with neither.
 asks() { # <worktree>
-  local q b r
-  b=$(cat "$1.before" 2>/dev/null) && [ -n "$b" ] && [ "$(treeof "$1" 2>/dev/null)" = "$b" ] || return 1
+  local q r
+  treesame "$1" || return 1
   r=$(lastreply "$1.out" whole | sed '/^## Done when[[:space:]]*$/,$d')
   q=$(awk 'NF { l = $0 } END { print l }' <<<"$r")
   if [[ $q =~ ^[[:space:]]*NEEDS-OWNER:[[:space:]]*([^[:space:]].*[^[:space:]]|[^[:space:]])[[:space:]]*$ ]]; then
