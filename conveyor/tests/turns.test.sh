@@ -143,11 +143,18 @@ t_pickinputs() {
     c=$(pickinputs "[{\"number\": 8, \"title\": \"y\", \"readAt\": \"2026-12-01T00:05:00Z\"}]")
     [ -n "$a" ] && [ "$a" = "$b" ] && echo "readAt left out"; [ -n "$c" ] && [ "$c" != "$b" ] && echo "title counted"
     touch "$STATE"; pickinputs "[{\"number\": 8, \"readAt\": \"2000-01-01T00:00:00Z\"}]" || echo "old read refused"
+    TZ=UTC0 touch -t 202612010000.30 "$STATE"
+    pickinputs "[{\"number\": 8, \"readAt\": \"2026-12-01T00:00:30Z\"}]" || echo "same-second read refused"
+    pickinputs "[{\"number\": 8, \"readAt\": \"2026-12-01T00:00:31Z\"}]" > /dev/null && echo "next-second read kept"
     for x in "{}" "[1]" ""; do pickinputs "$x" || echo "refused $x."; done'
   local o=$T/$CASE/run.out
   grep -q '^readAt left out$' "$o" || fail "two reads of the same issue that differ only in readAt gave other pick inputs: $(cat "$o")"
   grep -q '^title counted$' "$o" || fail "an issue whose title changed gave the same pick inputs: $(cat "$o")"
   grep -q '^old read refused$' "$o" || fail "a read older than the card records' last write gave pick inputs that can be kept: $(cat "$o")"
+  # Bug (self-heals list): the check made strict (< in place of <=) keeps a read in the very second of the last write
+  # (00:00:30, both); one second after it (00:00:31) must still be kept.
+  grep -q '^same-second read refused$' "$o" || fail "a read in the same second as the card records' last write (2026-12-01T00:00:30Z) gave pick inputs that can be kept: $(cat "$o")"
+  grep -q '^next-second read kept$' "$o" || fail "a read one second after the card records' last write (2026-12-01T00:00:31Z) gave no pick inputs: $(cat "$o")"
   [ "$(grep -c '^refused ' "$o")" = 3 ] || fail "an answer that is an object, a list of numbers or nothing gave pick inputs: $(cat "$o")"
 }
 

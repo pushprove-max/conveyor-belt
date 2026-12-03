@@ -216,16 +216,27 @@ snapsum_since() { cut -d' ' -f1,4 "$D/$1.since"; }
 # case reads the offset each build asked for and the rows it kept, and counts no program run.
 t_snapbuilds() { snapboth snapsum_buildscase; }
 snapsum_buildscase() {
-  local size one two nl dk
+  local size one two nl dk ko km
   snapsum_builds; snapsum_build first; size=$(wc -c < "$ST/cards.jsonl")
   dk=$(head -n 1 "$ST/cards.jsonl.drift") || fail "the first build kept no drift watch: $(ls "$ST" | tr '\n' ' ')"
   rm -f "$ST/cards.jsonl.tests" "$ST/cards.jsonl.health"
   loop history test a.test.sh > /dev/null && loop health > /dev/null && [ -s "$ST/cards.jsonl.tests" ] && [ -s "$ST/cards.jsonl.health" ] \
     || fail "\`history test a.test.sh\` and \`health\` did not run or kept no summary of the records: $(ls "$ST" | tr '\n' ' ')"
+  # Bug (self-heals list): a second build that drops the rows' summary and makes every row again from the kept copy
+  # still asks the state database for the new line alone and ends with a whole build's rows. So a space goes after the
+  # first { of c1's kept row, a mark no build writes: it stays only when the build keeps the rows of the cards the new
+  # line does not name.
+  ko=$(awk -F'\t' 'NR > 1 && index($2, "{\"card\":\"c1\"") == 1' "$ST/cards.jsonl.rows") && [ "$(grep -c . <<<"$ko")" = 1 ] \
+    || fail "the first build kept not one row of c1: $(cut -c1-200 "$ST/cards.jsonl.rows" | head -n 4)"
+  km=$(awk -F'\t' -v OFS='\t' '{ sub(/^\{/, "{ ", $2) } 1' <<<"$ko") \
+    && awk -F'\t' -v OFS='\t' 'NR > 1 && index($2, "{\"card\":\"c1\"") == 1 { sub(/^\{/, "{ ", $2) } 1' "$ST/cards.jsonl.rows" > "$D/rows.marked" \
+    && cat "$D/rows.marked" > "$ST/cards.jsonl.rows" || fail "c1's kept row could not be marked"
   # A landed line names its commit and whether it changed the product (pylib/schema.py).
   nl=$(snapsum_line c80 80 landed 2026-03-01T14:00:00Z ok '' | jq -c '.sha = "abc80" | .product = false') && printf '%s\n' "$nl" >> "$ST/cards.jsonl" \
     || fail "the landed line could not be written"
   snapsum_build second; two=$(snapsum_kept)
+  grep -qxF -- "$km" <<<"$two" || fail "the second build made the rows of cards the new line does not name again (c1's marked row is gone): $(grep -F '"c1"' <<<"$two" | cut -c1-200)"
+  two=${two/"$km"/"$ko"}
   # Bug (#1564 review): with a retried file that holds no worktree or end line, the drift watch's key failed
   # (pipefail) and the watch was never made. The landed line makes it again, on a new key.
   [ "$(head -n 1 "$ST/cards.jsonl.drift")" != "$dk" ] || fail "the second build did not make the drift watch again after the landed line (key $dk)"

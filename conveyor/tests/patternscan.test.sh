@@ -249,8 +249,13 @@ t_pssession() {
   loop control tests claude m-tests high > /dev/null || fail "control tests was refused"
   h=$(git -C "$R" rev-parse HEAD) a=$(git -C "$R" rev-list --no-merges --max-count=1 HEAD) b=$(git -C "$R" rev-list --no-merges --skip=1 --max-count=1 HEAD)
   [ -n "$b" ] || fail "the fixture's main has fewer than 2 commits that are not merges"
+  # Bug (self-heals list): the runner's record dropped the triage lines psparse() kept (promoteHarm, dropStale,
+  # clusterBatches). One open P1 harm entry of the self-heals list, which the dossier gives, and a line of each kind on it.
+  jq -cn --argjson t "$(git -C "$R" log -1 --format=%ct HEAD)" '{id: "h000000000001", time: ($t - 3600 | todate), area: "engine",
+    finding: "[P1] conveyor/x.sh:3 leaks a temp file", effect: "harm"}' > "$ST/selfheals.jsonl" || fail "the self-heals list could not be written"
   printf '%s\n' 'PATTERN: lint-fsync | LINT | P1 | .conveyor/lint-traps.sh | none | 1 | raw fsync calls come back' \
-    'CARD: Lint raw fsync' 'FOR: lint-fsync' "PROOF: ${a:0:10}, $b" 'Add a lint rule.' '## Done when' '- the lint fails a raw fsync' 'END CARD' > "$STUB/ta-last"
+    'CARD: Lint raw fsync' 'FOR: lint-fsync' "PROOF: ${a:0:10}, $b" 'Add a lint rule.' '## Done when' '- the lint fails a raw fsync' 'END CARD' \
+    'PROMOTE-HARM: h000000000001 | P1 | a real harm' 'DROP-STALE: h000000000001 | line-gone | the line is gone' 'CLUSTER-BATCH: leaks | engine | 1 | h000000000001 | temp files' > "$STUB/ta-last"
   # The store holds the scan's pattern as proposed. The session waits on $STUB/ta-go (tasetup).
   mkdir -p "$st" && jq -cn '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "lint-fsync", status: "proposed"}]}' > "$st/patterns.json" || fail "the store could not be written"
   id=$(loop testaction pattern-scan --since all 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "testaction pattern-scan --since all did not start: $id"
@@ -266,8 +271,8 @@ t_pssession() {
   exec {lock}>&-
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$st/$id.json' '$st/$id.err'" || fail "the pattern scan $id did not end done"
   out=$(tarec "$id" '[.action, .file, .mode, .since, .area, .diffSpec, .diffs, .cli, .model, .effort, [.patterns[].id], [.cards[] | [.n, .tier, (.proof | length)]], .skipped, .source, .promoteHarm, .dropStale, .clusterBatches] | tojson')
-  [ "$out" = '["pattern-scan",null,"history","all",null,null,"hotspots","claude","m-tests","high",["lint-fsync"],[[1,"LINT",2]],[],"both",[],[],[]]' ] \
-    || fail "the record of the pattern scan $id does not hold its flags, the Tests seat and the proposals of its text: $(cat "$st/$id.json")"
+  [ "$out" = '["pattern-scan",null,"history","all",null,null,"hotspots","claude","m-tests","high",["lint-fsync"],[[1,"LINT",2]],[],"both",[{"id":"h000000000001","severity":"P1","reason":"a real harm"}],[{"id":"h000000000001","kind":"line-gone","reason":"the line is gone"}],[{"id":"leaks","area":"engine","count":1,"ids":["h000000000001"],"cause":"temp files"}]]' ] \
+    || fail "the record of the pattern scan $id does not hold its flags, the Tests seat and the proposals of its text, its triage lines too: $(cat "$st/$id.json")"
   # The session's tries (the stub's, helpers/testaction.sh): its file of an issue and its write in the copy of main both
   # failed. Bug caught: a scan started in a copy it may write, or with a gh that files.
   [ "$(cat "$STUB/ta-tries")" = $'gh 1\nwrite 1' ] || fail "the pattern scan $id filed an issue or wrote a file of its copy of main: $(cat "$STUB/ta-tries")"
@@ -411,6 +416,13 @@ psdone() { # <id> <pattern>:<tier>...
     "$ST/testactions/$id.json" > "$ST/testactions/patterns.json" || fail "the store could not be written"
 }
 psstat() { jq -c '[.patterns[] | [.id, .status, .filedIssue, .dismissReason]]' "$ST/testactions/patterns.json"; }
+# psdismissat <title> <id> <pattern> <reason>: gh's hook runs the real `pattern-scan dismiss` once, as its issue of that
+# title is filed (under a timeout: a dismissal that waits for the filing would hang it); psdismissed <pattern>: it said
+# so. Bug it catches (self-heals list): a hook that wrote the store itself passed though the real command refused it.
+psdismissat() { printf 'if [[ " $* " == *%q* ]] && [ ! -e %q ]; then timeout %q env CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q bash %q pattern-scan dismiss %q %q --why %q > %q 2>&1; echo $? > %q; fi\n' \
+  " $1 " "$STUB/dismiss-rc" "$(loadlimit 30)" "$R" "$T/$CASE/cards" "$SRC/conveyor.sh" "$2" "$3" "$4" "$STUB/dismiss-out" "$STUB/dismiss-rc" > "$STUB/create-cmd" || fail "gh's hook could not be written"; }
+psdismissed() { [ "$(cat "$STUB/dismiss-rc" 2>&1)" = 0 ] && [ "$(cat "$STUB/dismiss-out")" = "Pattern $1: dismissed" ] \
+  || fail "pattern-scan dismiss of $1, run while a card was filed, did not end with \"Pattern $1: dismissed\" (exit $(cat "$STUB/dismiss-rc" 2>&1)): $(cat "$STUB/dismiss-out" 2>&1)"; }
 
 # Bugs caught: `pattern-scan file <id> --cards 1` filed a card not chosen, or left its pattern proposed in the store,
 # so a later scan proposes it again as new work; the cards filed in the order they were written, not in the order of
@@ -443,10 +455,9 @@ t_psfile() {
   # Cards 1 to 3, card 2 edited: 1 not filed again; 2 (LINT, wave 1) before 3 (TEST-INVARIANT, wave 4); p-inv stays
   # landed. The owner dismisses p-lint while its card is filed, after the command read the store: psdismiss()'s write,
   # under the store's lock, made by gh as it files card 2.
-  # stub: gh's hook, which sets p-lint dismissed in the store as `pattern-scan dismiss` does, while card 2 is filed
-  printf 'if [[ " $* " == *" Lint it "* ]]; then exec {k}>>%q; flock "$k"; jq -c %q %q > %q.t && mv %q.t %q; exec {k}>&-; fi\n' "$st/patterns.lock" \
-    '(.patterns[] | select(.id == "p-lint")) |= . + {status: "dismissed", dismissReason: "dismissed while filed"}' "$st/patterns.json" "$st/patterns.json" "$st/patterns.json" "$st/patterns.json" > "$STUB/create-cmd"
+  psdismissat 'Lint it' "$id" p-lint 'dismissed while filed'
   out=$(loop pattern-scan file $id --cards 1,2,3 --edit 2 'Lint it' $'Lint.\n\n## Done when\n- linted' 2>&1) || fail "pattern-scan file $id failed: $out"
+  psdismissed p-lint
   [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["stop p-ref","Lint it","stop p-inv"]' ] && [ "$(jq -sr '.[1].body' "$STUB/filed")" = $'Lint.\n\n## Done when\n- linted' ] \
     && [ "$(sed 's|https://.*/||' <<<"$out")" = $'Card 1: filed before as #'"$n"$'\nCard 2, wave 1: '"$((n + 1))"$'\nCard 3, wave 4: '"$((n + 2))" ] \
     || fail "pattern-scan file $id did not file cards 2 then 3 in the order of their tiers, the edit's title and text on card 2, with card 1 filed before: $out $(cat "$STUB/filed")"
@@ -477,12 +488,10 @@ t_psrefile() {
 # Bug caught: the owner dismissed a pattern while `pattern-scan file` filed the card before its card, and the batch
 # filed its card all the same (the dismissals were read once, before the first card).
 t_psfilegone() {
-  tasetup; local id=0000000000f6 st=$ST/testactions out n
+  tasetup; local id=0000000000f6 st=$ST/testactions out n rc
   psdone "$id" p-a:LINT p-b:LINT
-  # stub: gh's hook, which sets p-b dismissed in the store as `pattern-scan dismiss` does, while card 1 (p-a) is filed
-  printf 'if [[ " $* " == *" stop p-a "* ]]; then exec {k}>>%q; flock "$k"; jq -c %q %q > %q.t && mv %q.t %q; exec {k}>&-; fi\n' "$st/patterns.lock" \
-    '(.patterns[] | select(.id == "p-b")) |= . + {status: "dismissed", dismissReason: "dismissed mid-batch"}' "$st/patterns.json" "$st/patterns.json" "$st/patterns.json" "$st/patterns.json" > "$STUB/create-cmd"
-  out=$(loop pattern-scan file $id 2>&1); [ $? = 1 ] && grep -qF "card 2 of the pattern scan $id is for the pattern p-b, which the owner dismissed" <<<"$out" \
+  psdismissat 'stop p-a' "$id" p-b 'dismissed mid-batch'
+  out=$(loop pattern-scan file $id 2>&1); rc=$?; psdismissed p-b; [ $rc = 1 ] && grep -qF "card 2 of the pattern scan $id is for the pattern p-b, which the owner dismissed" <<<"$out" \
     || fail "pattern-scan file $id did not stop at card 2 of p-b, dismissed while card 1 was filed: $out"
   n=$(jq -sr '.[0].number' "$STUB/filed")
   [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["stop p-a"]' ] && [ "$(jq -c '.filed | keys' "$st/$id.json")" = '["1"]' ] \

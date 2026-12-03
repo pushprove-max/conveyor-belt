@@ -165,6 +165,7 @@ t_arearulesonce() {
   fx_in 'cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/session.sh and conveyor/lib/review.sh break\"}" > "$T/$CASE/rules.two" \
     && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none" \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/healsrejudge.sh breaks\"}" > "$T/$CASE/rules.heals" \
+    && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/claim.sh breaks\"}" > "$T/$CASE/rules.claim" \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/tests/cardrules.test.sh and .claude/scripts/__tests__/dashboard-view.health.test.mjs break\"}" > "$T/$CASE/rules.tests" \
     && ok=1 && for p in conveyor/tests/helpers/swebench.sh .claude/scripts/__tests__/dashboard_handlers.py \
       conveyor/pylib/tests/test_snapshot_more.py README.test.sh hooks/units.test.mjs hooks/units.test.tsx; do
@@ -190,12 +191,15 @@ t_arearulesonce() {
   h=$(head -n 1 "$R/.conveyor/rules/cli-adapters.md")
   [ "$(grep -cxF -- "$h" <<<"$two")" = 1 ] \
     || fail "an issue naming conveyor/lib/session.sh and conveyor/lib/review.sh did not get .conveyor/rules/cli-adapters.md exactly once: $two"
-  # Bug it catches (#2669): the map lost conveyor/lib/healsrejudge.sh, so a card on it misses the (time, id) cursor rule.
+  # Bug it catches (#2669): the map lost conveyor/lib/healsrejudge.sh or conveyor/lib/claim.sh, so a card on it misses
+  # the records-state rules (the (time, id) cursor rule, the lock before the read). Each is mapped by its own line.
   h=$(head -n 1 "$R/.conveyor/rules/records-state.md")
-  [ "$(grep -cxF -- "$h" "$T/$CASE/rules.heals")" = 1 ] \
-    || fail "an issue naming conveyor/lib/healsrejudge.sh did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.heals")"
-  grep -qF '(time, id)' "$T/$CASE/rules.heals" \
-    || fail "an issue naming conveyor/lib/healsrejudge.sh did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.heals")"
+  for f in heals:healsrejudge claim:claim; do
+    [ "$(grep -cxF -- "$h" "$T/$CASE/rules.${f%%:*}")" = 1 ] \
+      || fail "an issue naming conveyor/lib/${f#*:}.sh did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.${f%%:*}")"
+    grep -qF '(time, id)' "$T/$CASE/rules.${f%%:*}" \
+      || fail "an issue naming conveyor/lib/${f#*:}.sh did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.${f%%:*}")"
+  done
 }
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
