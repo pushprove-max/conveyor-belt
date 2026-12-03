@@ -188,14 +188,15 @@ t_healsfixed() {
   grep -q '^h-a: ' "$STUB/judge-asked" && grep -q 'Landed card: c9-9: Fix the count' "$STUB/judge-asked" && ! grep -q '^h-[kbd]: ' "$STUB/judge-asked" \
     || fail "the judge was not asked about h-a alone, with c9-9 and its subject: $(cat "$STUB/judge-asked")"
 }
-# The jq that names the fixed cards to healsfixed()'s write under the list's lock runs on until the expiry writes
-# (jqlinger), as a loaded machine can leave it. Bug it catches: that jq kept the lock's fd 9, so the turn's
-# healsexpire() (flock -n), run after the pass, found the list locked and h-old (31 days, self-heals) stayed.
+# The two jqs that read the fixed file in healsfixed()'s write under the list's lock (the card list, and each card's
+# fixed ids, `jq -sc .`) run on until the expiry writes (jqlinger), as a loaded machine can leave them. Bug it catches:
+# either jq kept the lock's fd 9, so the turn's healsexpire() (flock -n), run after the pass, found the list locked and
+# h-old (31 days, self-heals) stayed.
 t_healsfixedlockfree() {
   fxstart 'h-a|[P2] a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
   jq -cn '{id: "h-old", card: "c1-7", issue: 7, repo: "r", why: "w", effect: "self-heals", from: "review", finding: "F-old", time: "2026-10-31T00:00:00Z"}' >> "$ST/selfheals.jsonl"
   echo 'h-a FIXED c9-9' > "$STUB/judge.1"
-  fx_in 'export WAIT_CEILING=10; jqlinger "map(.card) | unique[]" "[ -s \"\$HEALSDROPPED\" ] && grep -q h-old \"\$HEALSDROPPED\""
+  fx_in 'export WAIT_CEILING=10; jqlinger "map(.card) | unique[]" "[ -s \"\$HEALSDROPPED\" ] && grep -q h-old \"\$HEALSDROPPED\"" "-sc . "
     healsfixed; echo "fixed $?"; CONVEYOR_NOW=$(jq -rn "\"2026-12-01T00:00:00Z\" | fromdateiso8601") healsexpire; echo "expire $?"'
   grep -qx 'fixed 0' "$T/$CASE/run.out" && [ "$(fxids)" = '' ] && [ "$(jq -r .id "$ST/healsdropped.jsonl" | paste -sd' ' -)" = 'h-a h-old' ] \
     || fail "healsexpire right after healsfixed (its card jq still running) did not expire h-old: list $(fxids); dropped $(cat "$ST/healsdropped.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
