@@ -6,7 +6,10 @@
 # (suiteplan(), lib/suiteplan.sh), which `conveyor.sh testaction suite-plan stop <id>` alone stops (spstopok(), the same
 # file); `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title>
 # <body>]...`, the filing of that plan's cards in wave order (spfile(), the same file); `conveyor.sh suite-plan apply
-# <id> <setting>...`, the setting of its TOGGLE values (spapply(), the same file); and `conveyor.sh
+# <id> <setting>...`, the setting of its TOGGLE values (spapply(), the same file); `conveyor.sh pattern-scan file <id>
+# [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` and `conveyor.sh pattern-scan dismiss <id> <pattern id> --why
+# <reason>`, the filing of a pattern scan's cards and the dismissal of one of its patterns (psfile() and psdismiss(),
+# lib/patternscan.sh); and `conveyor.sh
 # testissue <test file> <title> <body>`, an issue about one test file filed from the Board's Tests page (testissue(),
 # the same file); `conveyor.sh cardissue <card id>`, the Board's File on GitHub on a landed card with no GitHub issue
 # (cardissue(), the same file); `conveyor.sh cardyes <card id> <line>`, the Board's Approve or Decline of a card with no
@@ -42,4 +45,4 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
-case $1 in testaction) shift; if [ "${1:-}:${2:-}:$#" = suite-plan:stop:3 ]; then spstopok "$3" plan && tastop "$3"; elif [ "${1:-}:${2:-}:$#" = pattern-scan:stop:3 ]; then psstopok "$3" && tastop "$3"; else testaction "$@"; fi ;; testissue) shift; testissue "$@" ;; suite-plan) shift; if [ "${1:-}" = apply ]; then spapply "$@"; else spfile "$@"; fi ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; skip-tests) shift; skiptests "$@" ;; esac
+case $1 in testaction) shift; if [ "${1:-}:${2:-}:$#" = suite-plan:stop:3 ]; then spstopok "$3" plan && tastop "$3"; elif [ "${1:-}:${2:-}:$#" = pattern-scan:stop:3 ]; then psstopok "$3" && tastop "$3"; else testaction "$@"; fi ;; testissue) shift; testissue "$@" ;; suite-plan) shift; if [ "${1:-}" = apply ]; then spapply "$@"; else spfile "$@"; fi ;; pattern-scan) shift; if [ "${1:-}" = dismiss ]; then psdismiss "$@"; else psfile "$@"; fi ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; skip-tests) shift; skiptests "$@" ;; esac

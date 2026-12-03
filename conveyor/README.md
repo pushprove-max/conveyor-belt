@@ -2713,6 +2713,31 @@ commit. A scan with `--since <N>d`, or from a newer commit, or from a commit whe
 leaves it. When the store cannot be written, the scan ends failed. The snapshot gives the store, with the scan that
 wrote it last, in `tests.patternScan`.
 
+The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
+again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
+`skipped`. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
+of that landing. A scan with no `--diff` also measures each `landed` pattern: it counts the commits after `landedSha`
+that the signature finds, or all bug commits when the signature is `none`, for each week since then (one week at the
+least). When the scan ends done, `afterPerWeek` holds that rate. A pattern whose `landedSha` is not on main is not
+measured. The snapshot's `tests.patternScan.effect` gives each landed pattern that has both rates:
+`{id, landedSha, baselinePerWeek, afterPerWeek, delta}`, where `delta` is `afterPerWeek` less `baselinePerWeek`. A
+negative `delta` means the pattern comes back less often since its prevention landed.
+
+`conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of the
+pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with the same rule, records, refusals and
+`--edit`. The wave of a card is the place of its tier in the list `LINT`, `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`,
+`REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
+files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
+card id of a card with no GitHub issue. A `landed` or `dismissed` pattern keeps its status. A card with no GitHub
+issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
+pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
+privacy check refuses.
+
+`conveyor.sh pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of the scan `<id>` as an accepted
+limit: its `status` in `patterns.json` is `dismissed`, and `dismissReason` is the reason. Later scans do not propose
+it or set it back to `proposed`, and `pattern-scan file` does not file its card. The command refuses (exit 2), and sets nothing, when the reason is empty or has more than one
+line, or when the scan has no such pattern. When the store cannot be written, it stops (exit 1).
+
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
 `test.fileCommand`, on main as it is at the ask, in a worktree of that commit (removed when the run ends), on one of the

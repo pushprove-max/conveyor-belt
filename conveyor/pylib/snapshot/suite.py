@@ -275,7 +275,8 @@ PSNONE = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "pattern
 def psnap(f):
     """tests.patternScan (pssnap(), lib/patternscan.sh), all of it from the patterns store, whose lastScanId is the
     scan that wrote it last: {scan: the record of lastScanId when it is a pattern scan that ended done, else None} and
-    the store's watermarkSha, lastScanId, lastScanAt and patterns; None when the store has no lastScanId, or is not
+    the store's watermarkSha, lastScanId, lastScanAt and patterns, and effect (each landed pattern with a number in
+    baselinePerWeek and afterPerWeek, with delta, the second less the first); None when the store has no lastScanId, or is not
     there or does not read (PSSTOREOK: one object whose patterns are objects with an id)."""
     acts = os.path.join(f.st, "testactions")
 
@@ -296,7 +297,11 @@ def psnap(f):
     s = None
     if x is not None and x.get("id") == i and x.get("action") == "pattern-scan" and x.get("state") == "done":
         s = {**{k: x.get(k) for k in PSKEYS}, **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped")}}
-    return {"scan": s, **{k: w.get(k) for k in PSNONE}}
+    return {"scan": s, **{k: w.get(k) for k in PSNONE}, "effect": [
+        {"id": p["id"], "landedSha": p.get("landedSha"), "baselinePerWeek": p["baselinePerWeek"],
+         "afterPerWeek": p["afterPerWeek"], "delta": p["afterPerWeek"] - p["baselinePerWeek"]}
+        for p in w["patterns"] if p.get("status") == "landed" and all(
+            isinstance(p.get(k), (int, float)) and not isinstance(p.get(k), bool) for k in ("baselinePerWeek", "afterPerWeek"))]}
 
 
 def parts(f, k, c, pool):

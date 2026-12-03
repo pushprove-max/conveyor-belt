@@ -103,7 +103,11 @@ def state(d, st, s1, s2, s3):
     write(os.path.join(ta, "0000000000a2.json"), json.dumps({**scan, "id": "0000000000a2", "start": "2026-11-06T00:00:00Z", "end": "2026-11-06T01:00:00Z"}))
     write(os.path.join(ta, "0000000000a3.json"), json.dumps({**scan, "id": "0000000000a3", "start": "2026-11-09T00:00:00Z", "state": "failed"}))
     write(os.path.join(ta, "patterns.json"), json.dumps({"watermarkSha": s1, "lastScanId": "0000000000a1", "lastScanAt": "2026-11-06T02:00:00Z",
-                                                         "patterns": [{"id": "p1", "status": "proposed", "baselinePerWeek": 0.5}], "other": 1}))
+                                                         "patterns": [{"id": "p1", "status": "proposed", "baselinePerWeek": 0.5},
+                                                                      {"id": "p2", "status": "landed", "landedSha": s1, "baselinePerWeek": 2, "afterPerWeek": 0.5},
+                                                                      {"id": "p3", "status": "landed", "baselinePerWeek": 1, "afterPerWeek": None},
+                                                                      {"id": "p4", "status": "landed", "baselinePerWeek": True, "afterPerWeek": 1},
+                                                                      {"id": "p5", "status": "filed", "baselinePerWeek": 1, "afterPerWeek": 0}], "other": 1}))
     write(os.path.join(d, "cfg", "conveyor", "host.json"), json.dumps({"testTmpfs": "auto", "testTmpMB": 1, "reserveCores": [0]}))
     write(os.path.join(st, "bench", "swe", "board.json"), json.dumps({
         "live": {"state": "running", "pid": DEAD, "current": "t1", "active": ["a"], "run": "r1"}, "soloKey": "stale",
@@ -238,7 +242,10 @@ class Same(unittest.TestCase):
         # last (a2), so its scan and the store's lastScanId named two scans.
         s = py["patternScan"]
         self.assertEqual((s["scan"]["id"], s["scan"]["patterns"], s["lastScanId"], [p["id"] for p in s["patterns"]], "other" in s),
-                         ("0000000000a1", [], "0000000000a1", ["p1"], False))
+                         ("0000000000a1", [], "0000000000a1", ["p1", "p2", "p3", "p4", "p5"], False))
+        # Bug caught: the effect of a landed pattern not shown, or shown for one with no measure since its landing (p3),
+        # a rate that is no number (p4) or a pattern not landed (p5).
+        self.assertEqual(s["effect"], [{"id": "p2", "landedSha": s["watermarkSha"], "baselinePerWeek": 2, "afterPerWeek": 0.5, "delta": -1.5}])
 
     def test_no_source_state(self):
         """Bug caught: with no survey record, suite plan, suite run, host file, board, kept versions or serena, the

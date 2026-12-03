@@ -385,6 +385,11 @@ Tests:
   ended done, all of them or the numbers you give, in wave order. Each card gets a `Depends on:` line for each card
   that it needs. `--edit` files card `<n>` with the title and body you give in place of the plan's own
   (`conveyor/README.md`, Test actions).
+- `pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` files the cards of a pattern scan
+  that ended done, all of them or the numbers you give, cheapest tier first. It sets the pattern of each card it
+  files to `filed` in `patterns.json`, and files no card of a dismissed pattern (`conveyor/README.md`, Test actions).
+- `pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of a pattern scan as an accepted limit.
+  Later scans do not propose it again (`conveyor/README.md`, Test actions).
 - `suite-plan apply <id> <setting>...` sets each setting you name to the value of its `TOGGLE` line in a suite plan
   that ended done. The settings are `testTmpfs`, `test.cache`, `test.shellAccel`, `test.poolCommand` and
   `suiteAtOnce` (`conveyor/README.md`, Test actions).

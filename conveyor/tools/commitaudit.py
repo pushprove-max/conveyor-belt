@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> [--head <sha>] | --diff <base>..<head> | --diff <sha>)
-[--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] --out <file>: the bug classes of a
+[--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] [--dismissed <id>[,<id>...]]
+[--landed <file>] --out <file>: the bug classes of a
 project's git history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary
 file beside it. It runs git only to read: it changes no repository and writes no file but <file> (and the --shas
 file). It uses Python's standard library only. It reads:
@@ -24,7 +25,12 @@ file). It uses Python's standard library only. It reads:
       rules (areas) and its lint commands (lint.commands) in <repo>/.conveyor/project.json.
 It writes {repo, headSha, mode (history or diff), range, scannedCommits (merges too), nonMergeCommits, bugCommits,
 unpackedFindings, severityCounts {P0..P3}, fixOnFixRate (the bug commits of depth 1 or more, of all bug commits),
-depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, defenses, hotspots}:
+depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, defenses, hotspots, dismissed, landed}:
+  dismissed: the pattern ids of --dismissed (the owner's accepted limits, lib/patternscan.sh), sorted, which a scan
+      does not propose again;
+  landed [{id, landedSha, commits, weeks, afterPerWeek}]: for each entry of --landed <file> (a JSON list of {id,
+      landedSha, signature, area}, landedlist()) whose landedSha the head holds, the commits after it up to the head
+      that its signature matches (its bug commits, with no signature of a pattern), and their rate a week (landed());
   cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
       it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
       WINDOWFINDINGS findings or more within WINDOWDAYS days, or DEEPCOMMITS commits or more of depth DEEPDEPTH or
@@ -65,6 +71,8 @@ DEEPDEPTH = 2
 DEEPCOMMITS = 3
 RECENTDAYS = 30
 DAY = 86400
+WEEKDAYS = 7
+LANDEDKEYS = ('id', 'landedSha', 'signature', 'area')
 HEADER, FIELD = '\x1e', '\x1f'
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C'}
@@ -559,10 +567,69 @@ def revrange(repo, a):
     return mode, base, head, revs, rng
 
 
+def dismissed(text):
+    """The pattern ids of --dismissed <id>[,<id>...], sorted; a ValueError that names an id that is not one."""
+    ids = text.split(',') if text else []
+    for i, x in enumerate(ids, 1):
+        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', x):
+            raise ValueError(f'--dismissed id {i} {x!r} is not a pattern id of a-z, 0-9 and -')
+    return sorted(set(ids))
+
+
+def landedlist(path):
+    """The entries of --landed <file>: a JSON list of {id, landedSha, signature, area} (LANDEDKEYS, each given), an id
+    and a full SHA, a signature and an area each a string or null; a ValueError that names the first entry of another
+    shape."""
+    try:
+        with open(path, encoding='utf-8') as fh:
+            data = json.load(fh)
+    except OSError as e:
+        raise ValueError(f'the landed file {path} cannot be read: {e.strerror}') from None
+    except json.JSONDecodeError as e:
+        raise ValueError(f'the landed file {path} is not JSON at line {e.lineno}: {e.msg}') from None
+    if not isinstance(data, list):
+        raise TypeError(f'the landed file {path} is not a JSON list')
+    for i, e in enumerate(data, 1):
+        where = f'the landed file {path} entry {i}'
+        if not isinstance(e, dict) or set(e) != set(LANDEDKEYS):
+            raise ValueError(f'{where}: not an object of the keys {", ".join(LANDEDKEYS)}')
+        if not isinstance(e['id'], str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', e['id']):
+            raise ValueError(f'{where}: id {e["id"]!r} is not a pattern id')
+        if not isinstance(e['landedSha'], str) or not re.fullmatch(r'[0-9a-f]{40,64}', e['landedSha']):
+            raise ValueError(f'{where}: landedSha {e["landedSha"]!r} is not a full SHA')
+        for k in ('signature', 'area'):
+            if e[k] is not None and (not isinstance(e[k], str) or not e[k] or e[k].startswith(('-', '/'))
+                                     or '..' in e[k].split('/')):
+                raise ValueError(f'{where}: {k} {e[k]!r} is not a string of a name or path, or null')
+    return data
+
+
+def landed(repo, head, headtime, pats, entries):
+    """[{id, landedSha, commits, weeks, afterPerWeek}] of each entry whose landedSha is a commit that head holds: the
+    commits after landedSha up to head (in its area) whose diff its signature matches, as diffSignatures counts them,
+    or, for an entry with no signature or a signature of no pattern, its bug commits there; a week (WEEKDAYS days, at
+    least 1 week, so a pattern landed an hour ago is not given 168 times its count). An entry whose landedSha head does
+    not hold is not measured: it is left out."""
+    ids, out = {p['id'] for p in pats}, []
+    for e in entries:
+        sha, sig = e['landedSha'], e['signature']
+        if subprocess.run(['git', '-C', repo, 'merge-base', '--is-ancestor', sha, head],
+                          capture_output=True, env=ENV, check=False).returncode:
+            continue
+        paths = [f':(top,literal){e["area"].rstrip("/")}'] if e['area'] else []
+        cs = scan(repo, [f'{sha}..{head}'], paths, sig in ids, pats)
+        n = sum((sig in c['sigs']) if sig in ids else c['bug'] for c in cs)
+        weeks = max((headtime - int(git(repo, 'log', '-1', '--format=%ct', sha))) / (WEEKDAYS * DAY), 1)
+        out.append({'id': e['id'], 'landedSha': sha, 'commits': n, 'weeks': round(weeks, 2),
+                    'afterPerWeek': round(n / weeks, 2)})
+    return out
+
+
 def run(a):
     repo = git(a.repo, 'rev-parse', '--show-toplevel')
     paths = [f':(top,literal){a.area}'] if a.area else []
     pats = patterns(a.patterns)
+    gone, entries = dismissed(a.dismissed), landedlist(a.landed) if a.landed else []
     mode, base, head, revs, rng = revrange(repo, a)
     headtime = int(git(repo, 'log', '-1', '--format=%ct', head))
     commits = scan(repo, revs, paths, a.diffs == 'all', pats)
@@ -582,9 +649,10 @@ def run(a):
     doc.update(history(commits, headtime))
     doc['patternHits'] = hits(repo, base, head, paths, pats) if mode == 'diff' else []
     doc['defenses'] = defenses(repo)
+    doc['dismissed'], doc['landed'] = gone, landed(repo, head, headtime, pats, entries)
     keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
             'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
-            'hotspots')
+            'hotspots', 'dismissed', 'landed')
     return fit({k: doc[k] for k in keys})
 
 
@@ -598,6 +666,8 @@ def main(argv=None):
     p.add_argument('--diffs', choices=('none', 'hotspots', 'all'), default='hotspots')
     p.add_argument('--patterns')
     p.add_argument('--shas')
+    p.add_argument('--dismissed', default='')
+    p.add_argument('--landed')
     p.add_argument('--head')
     p.add_argument('--out', required=True)
     a = p.parse_args(argv)
