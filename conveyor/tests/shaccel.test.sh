@@ -54,6 +54,26 @@ builtin" ] || fail "sourced with BASH_ENV=$d/prev.sh and gcc, load.sh did not lo
   [ "$out" = "rc=0 so=$so" ] || fail "sourced with CONVEYOR_SH_ACCEL_SO naming a bash 3.2 build, load.sh did not load this bash's own build $so: $out"
 }
 
+# Bugs caught: two copies of the loader, as when a test run's BASH_ENV names this checkout's and guard-dispatch.sh runs
+# from a card's copy of the engine, source each other in each child bash until it runs out of stack (exit 139, so
+# every guarded call of an OpenCode session was refused); or the copy drops the BASH_ENV file the first one kept.
+t_shaccelchain() {
+  shaccel_host || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh C out
+  C=$d/code/conveyor/tools/sh-accel/load.sh
+  mkdir -p "${C%/*}" && cp "$L" "$C" && printf 'echo prev\n' > "$d/prev.sh" || fail "the fixture could not be made"
+  # Started with BASH_ENV=prev.sh (its first prev), the shell sources this loader, then the copy as guard-dispatch.sh
+  # does (what that prints is not read): a child runs prev.sh once and has the builtins.
+  out=$(shaccel_env BASH_ENV=$d/prev.sh XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; . "$2" --cached-only > /dev/null; bash -c "type -t stdb_rpc"; echo "rc=$?"' _ "$L" "$C" 2>&1)
+  [ "$out" = "$(printf '%s\n' prev prev builtin rc=0)" ] \
+    || fail "BASH_ENV=$d/prev.sh, load.sh then its copy $C --cached-only: a child did not run prev.sh once and load the builtins: $out"
+  # A copy that kept the other loader as the file to run after (an older load.sh, or the engine of an older card):
+  # the child loads the builtins and sources neither loader again.
+  out=$(shaccel_env XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; CONVEYOR_SH_ACCEL_NEXT=$1 BASH_ENV=$2 bash -c "type -t stdb_rpc"; echo "rc=$?"' _ "$L" "$C" 2>&1)
+  [ "$out" = "$(printf '%s\n' builtin rc=0)" ] \
+    || fail "BASH_ENV=$C with CONVEYOR_SH_ACCEL_NEXT=$L: a child did not load the builtins once: $out"
+}
+
 # Bug caught: two shells that start at once with no build in the cache both compile it (test cases side by side share
 # one cache). What must stay true: one gcc run for each build. The other writer is a second load.sh: it is held just
 # past its check that the build is not there (its mkdir of the cache folder) while the first is held in gcc, and only

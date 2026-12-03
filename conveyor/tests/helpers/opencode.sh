@@ -3,8 +3,9 @@
 
 # One issue, #7, its builder an OpenCode model the pack allows, its review a GO, and a stub `opencode`: it says its
 # version ($STUB/oc-version, else 1.19.5), the options of `run --help` ($STUB/oc-help, else --standalone and
-# --archived) and its one model (`opencode models`), keeps the prompt it was given on stdin (oc-brief), its arguments and folder
-# (oc-run), the environment the engine gave it (oc-env) and its config file (oc-config), then runs $STUB/oc-cmd.
+# --archived) and its one model (`opencode models`), adds the arguments of `opencode session delete` (the engine's
+# cleanup, ocpurge()) to $STUB/oc-deleted and records nothing else for it; for a run, it keeps the prompt it was
+# given on stdin (oc-brief), its arguments and folder (oc-run), the environment the engine gave it (oc-env) and its config file (oc-config), then runs $STUB/oc-cmd.
 ocsetup() {
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
   tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'; seatset model opencode:prov/mod-1
@@ -14,6 +15,7 @@ ocsetup() {
 [ "$1" != --version ] || { cat "$STUB/oc-version" 2>/dev/null || echo 1.19.5; exit 0; }
 [ "$*" != 'run --help' ] || { cat "$STUB/oc-help" 2>/dev/null || printf '%s\n' '  --archived' '  --standalone'; exit 0; }
 [ "$1" != models ] || { echo prov/mod-1; exit 0; }
+[ "$1" != session ] || { echo "$*" >> "$STUB/oc-deleted"; exit 0; }
 cat > "$STUB/oc-brief"; { echo "$*"; pwd; } > "$STUB/oc-run"
 env | grep -E '^(OPENCODE_CONFIG|OPENCODE_DISABLE_PROJECT_CONFIG|CONVEYOR_GUARD_SETTINGS|CLAUDE_PROJECT_DIR)=' | sort > "$STUB/oc-env"
 cp "$OPENCODE_CONFIG" "$STUB/oc-config"; . "$STUB/oc-cmd"
@@ -34,16 +36,17 @@ ocreadyfx() { # <dir>
 
 # Each run adds its arguments to $STUB/oc-calls and, as run <n>, sources $STUB/oc-<n> first when it is there (the
 # case's own events, or an exit), then reports one step of session ses_<n> (the id --session names, when given) of
-# context 60000 (input 10, cache read 58990, cache write 1000). `opencode session delete` adds its arguments to
-# $STUB/oc-deleted. OCLOST is the error event of a run whose --session OpenCode does not find.
+# context 60000 (input 10, cache read 58990, cache write 1000) that ends with a text reply: with none, session1()
+# reads each build as one that ended with no reply and no change, and resumes it once more (lib/session.sh).
+# OCLOST is the error event of a run whose --session OpenCode does not find.
 # shellcheck disable=SC2034 # read by the cases of opencode.test.sh, which sources this file
 OCLOST='{"type":"error","error":{"name":"NotFoundError","data":{"message":"Session not found"}}}'
 ocwarm() {
   ocsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
   cat > "$STUB/oc-cmd" <<'EOF'
-[ "$1" != session ] || { echo "$*" >> "$STUB/oc-deleted"; exit 0; }
 echo "$*" >> "$STUB/oc-calls"; n=$(wc -l < "$STUB/oc-calls"); s=ses_$n; [[ " $* " != *" --session "* ]] || { s=$*; s=${s##*--session }; s=${s%% *}; }
 [ ! -f "$STUB/oc-$n" ] || . "$STUB/oc-$n"
+echo '{"type":"text","timestamp":1,"sessionID":"'"$s"'","part":{"type":"text","text":"Done."}}'
 echo '{"type":"step_finish","timestamp":1,"sessionID":"'"$s"'","part":{"type":"step-finish","cost":0.01,"tokens":{"input":10,"output":5,"reasoning":0,"cache":{"read":58990,"write":1000}}}}'
 EOF
 }
