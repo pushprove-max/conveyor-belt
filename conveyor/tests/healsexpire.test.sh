@@ -313,11 +313,13 @@ t_healsshutissue() {
 # The loop's turn expires the list when it can pick no card. Bug it catches: expiry ran inside healsonce(), which turnask()
 # calls only when a build slot is free or an urgent card is ready, so a loop with every slot full never expired one.
 # The turn is called whole (turnask()), as t_turnaskbig does (redcap.test.sh): a call of healsexpire() alone cannot show the skip.
+# The count of healsparked(), which the turn runs first under the list's lock, is a jq that runs on until the expiry
+# writes (jqlinger), as a loaded machine can leave it. Bug it catches: that jq kept the lock's fd 9, so the expiry (flock -n) found the list locked.
 t_healsexpireturn() {
   judging '[]'
   hline h-old F-old '{"time": "2026-10-31T00:00:00Z"}' > "$ST/selfheals.jsonl"
   hrun 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
-    turnask >/dev/null 2>&1'
+    export WAIT_CEILING=10; jqlinger "map(select(parked)) | length" "[ -s \"\$HEALSDROPPED\" ]"; turnask >/dev/null 2>&1'
   [ "$(hids "$ST/healsdropped.jsonl")" = h-old ] && [ ! -s "$ST/selfheals.jsonl" ] \
     || fail "a turn with every build slot full did not expire the 31-day-old entry (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }

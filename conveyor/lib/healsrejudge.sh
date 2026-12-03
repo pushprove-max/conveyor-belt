@@ -223,9 +223,11 @@ healsfixedask() { # <w>
   [ -s "$w/fixed" ] || return $rc
   ( flock -w 30 9 || exit 1
     k=$(wc -l < "$SELFHEALS") || exit 1
+    # Each process substitution closes the lock's fd 9 first: the shell does not wait for it to end, and one still
+    # running held the lock past this block, so the turn's healsexpire() (flock -n) expired nothing.
     while IFS= read -r x; do
-      healsgone "$(jq -c --arg c "$x" '[.[] | select(.card == $c) | .id]' <(jq -sc . "$w/fixed"))" fixed "$x" || exit 1
-    done < <(jq -rs 'map(.card) | unique[]' "$w/fixed")
+      healsgone "$(jq -c --arg c "$x" '[.[] | select(.card == $c) | .id]' <(exec 9>&-; jq -sc . "$w/fixed"))" fixed "$x" || exit 1
+    done < <(exec 9>&-; jq -rs 'map(.card) | unique[]' "$w/fixed")
     echo "conveyor: closed $((k - $(wc -l < "$SELFHEALS"))) entries of the self-heals list that main now fixes" >&2 ) 9>>"$SELFHEALS.lock" || rc=1
   return $rc
 }

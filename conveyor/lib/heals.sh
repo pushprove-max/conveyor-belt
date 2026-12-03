@@ -755,7 +755,7 @@ healsparked() { # <old cards>
   ( flock -n 9 || exit 0
     # FUCAP at any cap (fucapwhy): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
     q=$HEALSHARMJQ'def open: type == "object" and .batched == null; def parked: open and .effect == "self-heals" and (.why == $fulow or (.why | fucapwhy)) and (cleanfinding | not); def cleaned: open and cleanparked;'
-    harmargs ha; n=0 c=0; [ ! -s "$f" ] || read -r n c < <(jq -rn "${ha[@]}" "$q"'[inputs] | "\(map(select(parked)) | length) \(map(select(cleaned)) | length)"' "$f") || exit 1; [[ $n =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] || exit 1
+    harmargs ha; n=0 c=0; [ ! -s "$f" ] || read -r n c < <(exec 9>&-; jq -rn "${ha[@]}" "$q"'[inputs] | "\(map(select(parked)) | length) \(map(select(cleaned)) | length)"' "$f") || exit 1; [[ $n =~ ^[0-9]+$ && $c =~ ^[0-9]+$ ]] || exit 1 # the count's jq closes the lock's fd 9 first: read does not wait for it to end, and on a loaded machine it held the lock past this block, so the turn's healsexpire() (flock -n) found the list locked and expired nothing
     [ "$n$c" = 00 ] || { jq -c "${ha[@]}" "$q"'if parked then .effect = "harm" elif cleaned then .effect = "cleanup" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
     [ "$c" = 0 ] || echo "conveyor: marked $c parked findings marked [cleanup] on the self-heals list as cleanup" >&2
