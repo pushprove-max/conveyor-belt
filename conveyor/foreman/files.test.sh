@@ -21,21 +21,22 @@ case_() {
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
-# hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
-hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
-# allowed <command>: the hook prints nothing for it and asks no record to hold new issues: it files none.
+# hook <command>: foreman.sh filing's stdout for the command as the Foreman's PreToolUse hook sees it (Claude Code reads
+# the decision from stdout alone); its stderr goes to $T/err. HOOK_SH, set by a case, runs in place of foreman.sh.
+hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "${HOOK_SH:-$SRC/foreman.sh}" filing 2>"$T/err"); }
+# allowed <command>: the hook prints nothing for it, on stdout or stderr, and asks no record to hold new issues: it files none.
 allowed() {
   out=$(hook "$1")
-  [ -z "$out" ] && [ ! -e "$T/calls" ] || fail "a command that files no issue was refused or held; command: $1; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
+  [ -z "$out" ] && [ ! -s "$T/err" ] && [ ! -e "$T/calls" ] || fail "a command that files no issue was refused or held; command: $1; output: $out; stderr: $(cat "$T/err" 2>/dev/null); calls: $(cat "$T/calls" 2>/dev/null)"
 }
 # filing <command>: the hook still reads it as a filing: refused (b.md has no Cause section and no Benefit line) or held.
-# Bug caught: any diagnostic on stderr or any control call passed as a refusal or a hold; only a PreToolUse deny on
-# a line of its own, or the call that sets alpha's new issues to start held, counts.
+# Bug caught: any diagnostic on stderr, a deny on stderr (review F2) or any control call passed as a refusal or a
+# hold; only a PreToolUse deny on a line of its own on stdout, or the call that sets alpha's new issues to start held, counts.
 filing() {
   out=$(hook "$1")
   printf '%s\n' "$out" | jq -Rne '[inputs | fromjson? | select(.hookSpecificOutput.permissionDecision == "deny")] != []' > /dev/null 2>&1 \
     || grep -qx 'alpha control start held' "$T/calls" 2>/dev/null \
-    || fail "a command that files an issue was neither refused nor held; command: $1; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
+    || fail "a command that files an issue was neither refused nor held; command: $1; output: $out; stderr: $(cat "$T/err" 2>/dev/null); calls: $(cat "$T/calls" 2>/dev/null)"
   rm -f "$T/calls"
 }
 
@@ -162,7 +163,18 @@ done
 allowed "curl -s -H \"x-goog-api-key: a%20\$K\" -d ${q}{}${q} http://127.0.0.1:4000/v1/x"
 }
 
-cases=(edit api search comment curl)
+# Review F2: a deny written to stderr refuses nothing, as Claude Code reads a PreToolUse decision from stdout alone.
+# Bug caught: hook() merged stderr into stdout, so a filing hook whose deny() wrote to stderr still passed filing().
+# A wrapper sends the real hook's stdout to stderr, as such a deny() would; the command is one the curl case files.
+t_stderr() {
+case_ stderr
+local c="curl -s -H \"a: \$K\" -d @b.json https://ghe.example.com/api/v3/repos/o/n/issues"
+printf '%s\n' '#!/usr/bin/env bash' "exec bash $(printf %q "$SRC/foreman.sh") \"\$@\" >&2" > "$T/stderr-hook.sh" || fail "the wrapper was not made"
+(HOOK_SH=$T/stderr-hook.sh; filing "$c") 2>/dev/null && fail "a deny on stderr passed as a refusal; command: $c; stderr: $(cat "$T/err" 2>/dev/null)"
+grep -qF '"permissionDecision":"deny"' "$T/err" || fail "the hook gave no deny on stderr, so the case proves nothing; command: $c; stderr: $(cat "$T/err" 2>/dev/null); calls: $(cat "$T/calls" 2>/dev/null)"
+}
+
+cases=(edit api search comment curl stderr)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
