@@ -30,7 +30,10 @@ The keys, each <key>=<value>, as the shell has them:
                               tag (suitetag(), lib/control.sh) for the Rules presets (presetlist(), parts.py); presets0
                               empty: no presets (null); presets0 given: each of the others needed
   snaphook                    CONVEYOR_SNAP_HOOK, the program the build's pause points run (procs.snaphook()), empty
-                              for none: a fact, as the daemon's build has not the caller's environment"""
+                              for none: a fact, as the daemon's build has not the caller's environment
+  quiet                       SNAPQUIET (snapkeep, commands/snapshot.sh): 1 when the caller's stderr is /dev/null, so
+                              records.qsay() marks no note said, as the build's own stderr (a pipe to KEPT.err) cannot
+                              tell; empty for no"""
 import json
 import os
 import re
@@ -44,7 +47,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook")
+        "suitetag", "snaphook", "quiet")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
@@ -80,26 +83,33 @@ def bwhyok(v):
     return True
 
 
+def value(k, v, a):
+    """The value v of key k (from the arg a) in its shape: a number, JSON or the text; Refused for one not of it."""
+    if k in NUMBERS:
+        if not re.fullmatch("[0-9]{1,9}", v):
+            raise Refused(f"pylib.snapshot: {k} is not a whole number: {v}")
+        return int(v)
+    if k == "quiet" and v not in ("", "1"):
+        raise Refused(f"pylib.snapshot: quiet is not 1 or empty: {a}")
+    if k in JSONS:
+        try:
+            v = json.loads(v)
+        except ValueError:
+            raise Refused(f"pylib.snapshot: {k} is not JSON: {v}") from None
+        if k == "bwhy" and not bwhyok(v):
+            raise Refused(f"pylib.snapshot: bwhy is not {{ownshut, gone, stall, asks}} of texts not empty (blockwhy(), lib/snapshot.sh): {a}")
+    return v
+
+
 def parse(args):
     """The facts of <key>=<value> args: a dict; Refused for a key not known, a needed one missing or a value not of
-    its shape."""
+    its shape (value())."""
     o = {}
     for a in args:
         k, eq, v = a.partition("=")
         if not eq or k not in KEYS:
             raise Refused(f"pylib.snapshot: not a <key>=<value> of {', '.join(KEYS)}: {a}")
-        if k in NUMBERS:
-            if not re.fullmatch("[0-9]{1,9}", v):
-                raise Refused(f"pylib.snapshot: {k} is not a whole number: {v}")
-            v = int(v)
-        elif k in JSONS:
-            try:
-                v = json.loads(v)
-            except ValueError:
-                raise Refused(f"pylib.snapshot: {k} is not JSON: {v}") from None
-            if k == "bwhy" and not bwhyok(v):
-                raise Refused(f"pylib.snapshot: bwhy is not {{ownshut, gone, stall, asks}} of texts not empty (blockwhy(), lib/snapshot.sh): {a}")
-        o[k] = v
+        o[k] = value(k, v, a)
     miss = [k for k in NEEDED if k not in o]
     if miss:
         raise Refused(f"pylib.snapshot: needed: {', '.join(miss)}")

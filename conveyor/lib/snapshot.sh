@@ -481,7 +481,7 @@ snapfacts() {
     "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
-    "snaphook=${CONVEYOR_SNAP_HOOK:-}")
+    "snaphook=${CONVEYOR_SNAP_HOOK:-}" "quiet=${SNAPQUIET:-}")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

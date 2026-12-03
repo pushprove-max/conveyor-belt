@@ -442,10 +442,16 @@ class OpenCards(unittest.TestCase):
         import io
         import types
         with tempfile.TemporaryDirectory() as d:
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"))
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"), o={})
             e5 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5", "note": "é"})}
             e6 = {"line": 3, "field": "rerun", "time": "t", "record": json.dumps({"card": "c6"})}
             err = io.StringIO()
+            # Bug caught (recmovedsnapquiet): snapkeep's build writes to a pipe, never /dev/null, so its caller's
+            # /dev/null comes as the fact quiet=1; with it the note is given but not marked said.
+            f.o = {"quiet": "1"}
+            records.qsay(f, [("moved", e5)], io.StringIO())
+            f.o = {}
+            self.assertFalse(os.path.exists(os.path.join(d, "q.jsonl.said")), "qsay() with the fact quiet=1 marked the note said")
             # Bug caught (#2558, review): an err of /dev/null (no one reads it) marked the note said.
             with open(os.devnull, "w", encoding="utf-8") as null:
                 records.qsay(f, [("moved", e5)], null)
@@ -467,7 +473,7 @@ class OpenCards(unittest.TestCase):
         import threading
         import types
         with tempfile.TemporaryDirectory() as d:
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"))
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"), o={})
             e5 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5"})}
             real, at, err = fcntl.flock, threading.Event(), io.StringIO()
 
@@ -499,7 +505,7 @@ class OpenCards(unittest.TestCase):
         import types
         with tempfile.TemporaryDirectory() as d:
             q = os.path.join(d, "q.jsonl")
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5, path=lambda n: q)
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5, path=lambda n: q, o={})
             e2 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c2"})}
             e5 = {"line": 3, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5"})}
             k5 = records.cksum((records.qline(e5) + "\n").encode("utf-8"))
@@ -545,7 +551,7 @@ class OpenCards(unittest.TestCase):
             d = os.path.join(top, "state[1]")
             a, q = os.path.join(d, "archive"), os.path.join(d, "quarantined.jsonl")
             os.makedirs(a)
-            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5,
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5, o={},
                                       path={"QUARANTINE": q, "RETRIED": os.path.join(d, "retried.jsonl")}.get)
             with open(os.path.join(a, "ended.jsonl"), "w", encoding="utf-8") as h:
                 h.write(rec("c7", "landed") + "\n")

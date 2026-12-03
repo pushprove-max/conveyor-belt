@@ -176,7 +176,7 @@ snapbuild() {
   snapfacts && snappy
 }
 snapkeep() {
-  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep
+  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ ! -e "$a" ] || had+=("$a"); done
   for a in "$KEPT".*.asked; do
     p=${a#"$KEPT".}; p=${p%.asked}
@@ -188,8 +188,10 @@ snapkeep() {
   # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
   # the bash build gives it on fd SNAPSAY, the caller's stderr; pylib.snapshot gives it on stderr, which snapfailed
   # passes over. Either way the caller sees it before the build ends (#282), and a failure never records it.
+  # SNAPQUIET: the caller's stderr is /dev/null, which the build's own (the pipe) cannot show: no note is marked said.
+  q=''; [ ! /dev/fd/2 -ef /dev/null ] || q=1
   exec {e}> >(tee -- "$KEPT.err" >&2) && ep=$! || return 1
-  { : > "$KEPT.at" && SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
+  { : > "$KEPT.at" && SNAPQUIET=$q SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
     && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; } 4>&2 2>&"$e"; rc=$?
   exec {e}>&-; wait "$ep" 2>/dev/null || :

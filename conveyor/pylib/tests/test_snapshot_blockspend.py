@@ -298,6 +298,15 @@ class Same(unittest.TestCase):
         with self.assertRaisesRegex(facts.Refused, "needed: bwhy$"):
             facts.parse(base)
 
+    def test_quiet_of_another_value_refused(self):
+        """Bug caught: a quiet fact (snapkeep's caller's stderr is /dev/null) of any value but 1 or empty was taken,
+        and records.qsay() read it as not quiet with no word of why; the snapshot refuses the call and names the arg."""
+        base = snapfix.snapargs("/nonexistent/main", "/nonexistent", {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})
+        for bad in ("yes", "0", "1 ", " 1", "11"):
+            with self.subTest(arg=bad), self.assertRaisesRegex(facts.Refused, f"^pylib.snapshot: quiet is not 1 or empty: quiet={bad}$"):
+                facts.parse([*base, f"quiet={bad}"])
+        self.assertEqual([facts.parse([*base, f"quiet={v}"])["quiet"] for v in ("1", "")], ["1", ""])
+
 
 if __name__ == "__main__":
     unittest.main()
