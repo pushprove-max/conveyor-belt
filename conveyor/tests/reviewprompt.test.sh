@@ -119,7 +119,8 @@ shortrule() { # <prompt file>
 }
 
 # Bug: a review with no shell was handed a copy of ste80.md in its .rv folder, and its prompt named it. It calls
-# noshell() alone, on a worktree with one staged file: no card runs.
+# noshell() alone, on a worktree with one staged file: no card runs. Bug too: lib/review.sh read HEALWAYS, set only in
+# lib/paths.sh, as it was sourced, so sourcing it alone under set -u failed before noshell() ran.
 t_reviewnoshell() {
   local w=$T/$CASE/wt p
   git init -q "$w" && echo one > "$w/a.txt" && git -C "$w" add a.txt || fail "the worktree could not be made"

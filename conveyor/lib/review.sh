@@ -393,8 +393,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # <worktree>.effects ({finding, effect, reason} a line, with a self-heals ruling's heal, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
 # card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and it blocks a card at its last review as any harm finding
-# does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
-HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
+# does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
+HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)' HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
   nobody is told of; private text is published; a security hole.
