@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline, usdcard: a card's worktree and its priced step lines
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh" # nopush
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/decision.sh" # ASKJSON, askcard, askdirect, askstart: askowner() run as cardbuild() runs it
 
 # Issue 7 (or the issues given) set up with each Claude session's stream naming session b1-2, with the context its
 # .claudelast needs (as warmfix() gives it), and $STUB/build set to <build>: the stub runs it in the worktree, with the
@@ -20,8 +21,6 @@ asksetup() { # <build> [issues, a JSON array]
     {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
   printf '%s\n' "$1" > "$STUB/build"; printf '%s\n' "$ASKJSON" > "$STUB/ask.json"
 }
-ASKJSON='{"question": "Which line goes in a.txt?", "options": ["one", "two", "three"]}'
-askcard() { st 'select(.step == "decision") | .card' | head -n 1; }
 
 # Bug it catches: a card that meets a choice the issue does not settle could only stop or guess, and a new session
 # started from nothing. A build session that writes the decision file gets a decision line with its question and
@@ -166,34 +165,6 @@ t_decisionthird() {
   [ "$(st 'select(.step == "decision") | .card' | grep -c .)" = 2 ] || fail "the third request got a decision line of its own"
 }
 
-# askowner() as cardbuild() calls it, for card <card> of issue 7 (its worktree and picked line: usdcard): the build
-# session that asked, b1-2, ran on claude-opus-5-5 at effort medium (its .claudelast, as claudelast() writes it) and
-# spent $2 (usdline's price); `conveyor.sh decide <card> 1` answers it; block() when it fails. run.out ends with
-# "ask: <exit>". The case waits for the decision line: the wait is askowner()'s own, which only another process ends.
-askdirect() { # <card> [<commands before askowner()>] [<commands after it>], as askstart() takes them
-  askstart "$@"; loop decide "$1" 1 > /dev/null 2>&1 || fail "decide $1 1 failed"
-  wait "$ASKPID"
-}
-# askdirect() up to the decision line: askowner() waits, in the background process ASKPID. <commands before> run in
-# askowner()'s shell before it, <commands after> after it, with $t its output and $w the worktree. The card's issue is
-# ASKN, 7 when unset.
-askstart() { # <card> [<commands before askowner()>] [<commands after it>]
-  local w=$CARDS/$1 p
-  mkdir -p "$w/.conveyor" && printf '%s\n' "$ASKJSON" > "$w/.conveyor/decision.json" \
-    && jq -cn '{id: "b1-2", end: 0, ctx: 1, model: "claude-opus-5-5", account: "", step: "build"}' > "$w.claudelast" \
-    || fail "the asking session's files could not be written"
-  # shellcheck disable=SC2034 # read by the commands fx_in runs
-  ASKC=$1 ASKF='{"model":"claude-opus-5-5","effort":"medium","sec":1,"tokens":{"claude":100000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":100000},"ok":true}'
-  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in 'SEATCARD=${ASKN:-7}; w=$CARDS/$ASKC; cd "$R" || exit 1
-    '"${2:-:}"'
-    t=$(askowner "$ASKC" "${ASKN:-7}" "$w" "$ASKF"); rc=$?; [ $rc = 0 ] || block "$ASKC" "${ASKN:-7}" "$w" "build: $t"
-    '"${3:-:}"'
-    echo "ask: $rc"' & p=$!
-  wait_until '[ -n "$(askcard)" ]' "cat '$T/$CASE/run.out'" || fail "askowner() wrote no decision line"
-  ASKPID=$p
-}
-
 # Bug it catches: decide made <worktree>.decided and wrote the number into it after, so a card that looked between the
 # two read an empty answer and blocked while decide said it went on. decide is held just before the answer takes its
 # name (its ln): the card's answer file is not there yet, and once decide goes on the card goes on with option 1.
@@ -296,8 +267,8 @@ t_decisionswitch() {
 # old1 is cardload()'s, in the card's shell, so its .code.pid names that shell as a card's run makes it. The new commit
 # is $R's HEAD; the copies (codeuse: the old one a link to this engine) and the engine-file diff (noengine) are
 # stand-ins, so the switch reaches its removal of old copies. Bug it catches too: a subshell that took no commit at all
-# started the answer's build on the old rules (a commit that changes the card rules alone, t_switchlight). The answer
-# takes the commit; the card's next step, begun in its own shell, takes it again and removes the old copy.
+# started the answer's build on the old code. The answer takes the commit; the card's next step, begun in its own
+# shell, takes it again and removes the old copy. A commit that changes no engine file: t_decisionswitchlight.
 t_decisionswitchsub() {
   local c=c20260101T000000-belt-7 p
   setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"; usdcard 7 "$c"; p=$(git -C "$R" rev-parse HEAD)
