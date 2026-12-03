@@ -58,6 +58,14 @@ t_benefitheal() {
     # Bug: the quote reader paired the apostrophes of two plural possessives as a quote and swapped the words between
     # them for a mark, so the harm check failed and the denial carried over.
     false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers\' restart on the servers\' disks.'
+    # Bug: the quote reader left the unpaired apostrophes of two plural possessives as quote marks, so the `because`
+    # reason after the `that` clause stayed inside the denial and the named data loss was lost.
+    false $'Fix the write.\n\nNo live case known. This fix does not retry the workers\' writes on the servers\' disks that fail because retrying can cause data loss.'
+    false $'Fix the write.\n\nNo live case known. This fix does not retry the workers’ writes on the servers’ disks that fail because retrying can cause data loss.'
+    # Bug: the fix for those possessives hid every unpaired ' or ’ after a letter, so a closing quote with no opener
+    # (`rejected it’.`) no longer kept the quoted reason inside the denial and the issue went free.
+    true $'Fix the write.\n\nNo live case known. This fix does not change the warning that reads Write failed because the security check rejected it’.'
+    true $'Fix the write.\n\nNo live case known. This fix does not change the warning that reads Write failed because the security check rejected it\'.'
     # Bug: a question after a guard (`on how the worker prevents ...`) cancelled the full guard before it, so the issue
     # was held although `prevents data loss during training` is a real guard.
     false $'Fix the write.\n\nNo live case known. This fix prevents data loss during training on how the worker prevents silent fallback without adding a new compliance risk.'

@@ -117,7 +117,7 @@ def pairs(s):
     s = gsub(s, "(?<=[[:alnum:]])['’](?=[[:alnum:]])", "")
     for o, e, b in (("“", "”", ""), ('"', '"', ""), ("‘", "’", ""), ("'", "'", "(?<![[:alnum:]])")):
         s = gsub(s, T(f"{b}(?<c>{o}([^{o}{e}\\n]|<<benefitwrap>>)*{e})"), quote)
-    return s
+    return gsub(s, "(?<=[sS])['’](?=[ \\t]+[[:alpha:]])","")
 
 
 def splits(s, p, flags=""):

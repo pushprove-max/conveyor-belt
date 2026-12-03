@@ -101,6 +101,13 @@ BODIES = [
     # The port paired the apostrophes of two plural possessives as a quote, and let a question after a full guard
     # cancel it: the jq frees both.
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers' restart on the servers' disks.",
+    # The unpaired apostrophes of two plural possessives kept a `because` reason inside the denial: the jq (its own
+    # case in tests/benefitheal.test.sh) frees this body, so the port must too.
+    "## Benefit\nNo live case known. This fix does not retry the workers' writes on the servers' disks that fail because retrying can cause data loss.",
+    "## Benefit\nNo live case known. This fix does not retry the workers’ writes on the servers’ disks that fail because retrying can cause data loss.",
+    # A closing quote with no opener (`rejected it’.`) is no possessive: the jq holds this body, so the port must too.
+    "## Benefit\nNo live case known. This fix does not change the warning that reads Write failed because the security check rejected it’.",
+    "## Benefit\nNo live case known. This fix does not change the warning that reads Write failed because the security check rejected it'.",
     "## Benefit\nNo live case known. This fix prevents data loss during training on how the worker prevents silent fallback without adding a new compliance risk.",
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during a retry of a failed write on a busy host.",
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss during a retry of a failed write is possible.",
