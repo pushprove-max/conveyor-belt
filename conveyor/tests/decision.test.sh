@@ -290,6 +290,34 @@ t_decisionswitch() {
   grep -q 'Conveyor took commit new2' "$T/$CASE/run.out" || fail "the card did not meet commit new2 as the answer began its build: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#2729): the answer began the build step again in askowner()'s $(...), so switchcode() took the loop's
+# newer commit there alone and removed the copy of the old commit that the card's own process still ran from (CODE):
+# the card's next Python call, the reviewer's seat lookup, failed with "No module named 'pylib'". The card's copy of
+# old1 is cardload()'s, in the card's shell, so its .code.pid names that shell as a card's run makes it. The new commit
+# is $R's HEAD; the copies (codeuse: the old one a link to this engine) and the engine-file diff (noengine) are
+# stand-ins, so the switch reaches its removal of old copies. Bug it catches too: a subshell that took no commit at all
+# started the answer's build on the old rules (a commit that changes the card rules alone, t_switchlight). The answer
+# takes the commit; the card's next step, begun in its own shell, takes it again and removes the old copy.
+t_decisionswitchsub() {
+  local c=c20260101T000000-belt-7 p
+  setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"; usdcard 7 "$c"; p=$(git -C "$R" rev-parse HEAD)
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  askdirect "$c" 'OWN="" RAN=old1 issue='"'$(issue 7 2026-01-01)'"' vrule=""
+    noengine() { return 1; }; codeuse() { if [ "$2" = cardcache ]; then ln -s "$HERE" "$4/conveyor"; else mkdir -p "$6/conveyor"; fi && : > "${5}"; }
+    cardload old1 "$ASKC" && [ "$CODE" = "$CARDS/$ASKC.code/old1/conveyor" ] || exit 1
+    jq -cn --argjson p "$$" --arg c "$(git -C "$R" rev-parse HEAD)" --arg d "$R" '\''{pid: $p, commit: $c, checkout: $d}'\'' > "$SAYS" || exit 1' \
+    '[ -d "$CODE/pylib" ] && echo "copy kept"; CONVEYOR_STDB_DIRECT=1 SEAT_K=x seat reviewer > /dev/null && echo "seat ok"
+    began "$ASKC" 7 review && echo "ran $RAN"; [ -e "$CARDS/$ASKC.code/old1" ] || echo "old copy gone"'
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "askowner() failed: $(cat "$T/$CASE/run.out")"
+  grep -qxF 'copy kept' "$T/$CASE/run.out" && grep -qxF 'seat ok' "$T/$CASE/run.out" && ! grep -q 'pylib' "$T/$CASE/run.out" \
+    || fail "the answer's build start in askowner()'s subshell removed the card's code copy, or the seat lookup after it failed: $(cat "$T/$CASE/run.out")"
+  grep -qF "Conveyor took commit $p; the card goes on with the new code from its build step" "$T/$CASE/run.out" \
+    || fail "the answer's build did not take commit $p: $(cat "$T/$CASE/run.out")"
+  grep -qF "Conveyor took commit $p; the card goes on with the new code from its review step" "$T/$CASE/run.out" \
+    && grep -qxF "ran $p" "$T/$CASE/run.out" && grep -qxF 'old copy gone' "$T/$CASE/run.out" \
+    || fail "the card's own shell did not take commit $p at its review step and remove its copy of old1: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the answer resumed the session on the builder's seat of the time of the answer, so a seat moved to
 # another model while the card waited started that session on it. And the belt still showed the card waiting once
 # the answer came, as no line marked its build again. The resume runs on claude-opus-5-5 though the seat is m now,
