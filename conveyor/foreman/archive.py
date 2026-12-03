@@ -4,7 +4,8 @@
 Every item whose line starts `- DONE` (or starts `- ` and ends ` - DONE`), with its indented continuation lines, is appended to
 state-archive-<YYYY-MM-DD>.md beside state.md under one timestamp line, then state.md is swapped in one step with a
 temp file of the rest (renameat2 RENAME_EXCHANGE on Linux, renamex_np RENAME_SWAP on macOS). The archive is written
-first: a kill between the two repeats an item, never loses one, and state.md is never absent.
+first, and it and its folder are synced to disk (F_FULLFSYNC on macOS); a failed sync fails the run with state.md
+left as it is: a kill between the two repeats an item, never loses one, and state.md is never absent.
 A write to state.md is never lost, though no writer takes a lock. The temp file is written as .state.md.writing.*,
 then renamed .state.md.archiving.<hash of the rest>.<hash of what was read>.<random> for the swap; once swapped, it
 is renamed .state.md.before-archive.<hash of what it holds>.<random>. If state.md no longer holds what was read, it
@@ -16,7 +17,18 @@ run renames again, only under a Linux write lease, which the kernel grants only 
 the file and which holds back any new open until the delete; where no lease can be taken (another descriptor open,
 or macOS), the file is left for a later run.
 """
-import ctypes, fcntl, hashlib, os, sys, tempfile, time
+import ctypes
+import fcntl
+import hashlib
+import os
+import sys
+import tempfile
+import time
+
+# The engine's shared drive sync (pylib/tables.py), from the conveyor folder above this one.
+sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from pylib.tables import ondisk
+
 path = sys.argv[1]
 folder = os.path.dirname(os.path.abspath(path))
 KEPT = ".state.md.before-archive."
@@ -91,10 +103,13 @@ try:
     if read(path) != seen:
         sys.exit("state.md changed while its DONE items were archived; left as it is")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z").encode()
-    with open(os.path.join(folder, time.strftime("state-archive-%Y-%m-%d.md")), "ab") as f:
+    archive = os.path.join(folder, time.strftime("state-archive-%Y-%m-%d.md"))
+    # On disk, the file and then its folder, before state.md loses the items: F_FULLFSYNC on macOS (ondisk()).
+    with open(archive, "ab") as f:
         f.write(b"## Archived " + stamp + b" from state.md\n" + b"".join(done))
-        f.flush()
-        os.fsync(f.fileno())
+        synced = ondisk(f, folder, archive)
+    if not synced:
+        sys.exit(f"{archive} or its folder could not be synced to disk, so state.md is left as it is")
     # Swapped, never replaced: whatever state.md was at that instant, even a file renamed onto it, is now at tmp.
     swap(tmp, path)
     swapped = True

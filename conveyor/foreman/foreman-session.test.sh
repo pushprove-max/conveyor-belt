@@ -133,11 +133,12 @@ t_state_stop_done_end() {
   [ "$(cat "$FD/state.md")" = "$open" ] || fail "the stop, input {\"stop_hook_active\": false}, left items ending ' - DONE' in state.md: $(grep -c ' - DONE' "$FD/state.md") left"
 }
 # Bug: the stop kept its own copy of the cap, so a change of CAP in foreman.sh left the stop on the old one. The stop runs
-# from a copy of the plugin with a changed CAP.
+# from a copy of the plugin with a changed CAP; the copy holds pylib, as archive.py syncs through pylib/tables.py.
 t_state_stop_cap() {
   local out
   ready
-  mkdir -p "$T/copy/conveyor" && cp -R "$SRC" "$T/copy/conveyor/foreman" && cp -R "$SRC/../lib" "$T/copy/conveyor/lib"
+  mkdir -p "$T/copy/conveyor" && cp -R "$SRC" "$T/copy/conveyor/foreman" && cp -R "$SRC/../lib" "$T/copy/conveyor/lib" \
+    && cp -R "$SRC/../pylib" "$T/copy/conveyor/pylib"
   sed -i.bak 's/^CAP=8000 /CAP=10000 /' "$T/copy/conveyor/foreman/foreman.sh"
   grep -q '^CAP=10000 ' "$T/copy/conveyor/foreman/foreman.sh" || fail "the copy of foreman.sh has no CAP=10000"
   lines 9000 '- open' > "$FD/state.md"
