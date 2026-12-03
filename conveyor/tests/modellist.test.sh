@@ -30,9 +30,13 @@ t_modelcache() {
     || fail "a pack with no models.allowed does not offer the reviewer the models Codex's cache lists, with the first as its default: $out"
   # Codex not installed: it reports no model, so none is offered and the reviewer's default is Claude's. Bug: the
   # owner had to take the Codex models out of the pack by hand.
-  local d np=''; for d in ${PATH//:/ }; do [ -x "$d/codex" ] || np+=$d:; done
-  out=$(PATH=${np%:} loop snapshot --fresh | jq -c '.modelSettings.reviewer | [.allowed.codex, .model, .agent]')
-  [ "$out" = '[[],"claude-opus-5-5","claude"]' ] || fail "with no Codex installed, a pack with no models.allowed still offers Codex models: $out"
+  # Only codex is hidden (nocmd, lib.sh). Bug: dropping each PATH folder that held a codex also dropped the gh and
+  # opencode stubs beside it in $STUB, so the snapshot asked the host's own opencode (up to 20 s) or none in their
+  # place: the stub's OpenCode is there and lists no models (true, null), a host's lists its own or is missing.
+  out=$(nocmd codex "$T/$CASE/nocodex" && loop snapshot --fresh \
+    | jq -c '.modelSettings.reviewer | [.allowed.codex, .model, .agent, (.clis | has("opencode")), .clis.opencode.models]')
+  [ "$out" = '[[],"claude-opus-5-5","claude",true,null]' ] \
+    || fail "with no Codex installed, a pack with no models.allowed still offers Codex models, or the stub opencode left PATH with it: $out"
 }
 
 # Bug (#794): a pack that set models.allowed.codex hid the models Codex reports, so a new Codex model was refused as a
