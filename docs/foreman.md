@@ -249,6 +249,9 @@ it up:
   gives no wake when it lands, unless the Foreman adds the issue to the list again.
 - An issue that an owed-check line of `state.md` names lands: the wake is `a check is owed for #<n>: <the line>`,
   one time for each line and issue.
+- A snapshot or health read says that a set-aside card record passes the record check now: the wake is that note,
+  one time. A note about a record that stays set aside because its card moved appears one time only. The wake is
+  then the only place that you see it. When the watcher stops before it sends that wake, the next poll sends it.
 - A blocked card: the wake names the reason. When the snapshot fails or is slow, as when it is made anew from the
   whole card records, the watcher reads `conveyor.sh health`. A blocked card, or a change that waits for your yes,
   then wakes the Foreman from health at that poll, and does not wait for the snapshot. An issue held for your yes on

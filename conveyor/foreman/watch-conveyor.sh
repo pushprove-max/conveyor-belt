@@ -456,7 +456,7 @@ while IFS=$'\t' read -r r _; do touch "$FD/await-$r.txt" "$FD/await-done-$r.txt"
 record() { # <repo> <main> <now> <await>
   local repo=$1 main=$2 now=$3 await=$4 rec cur first last err held keep
   local down=$FD/conveyor-down-$repo.txt idle=$FD/conveyor-idle-$repo.txt ghreach=$FD/conveyor-ghreach-$repo.txt ghout=$FD/conveyor-ghout-$repo.txt stuckf=$FD/conveyor-stuck-$repo.txt errf=$FD/conveyor-watch-$repo.err
-  local histf=$FD/conveyor-history-$repo.json reading=$FD/conveyor-reading-$repo.txt owed
+  local histf=$FD/conveyor-history-$repo.json reading=$FD/conveyor-reading-$repo.txt owed notesf=$FD/conveyor-setaside-$repo.txt
   owed=$(owed_lines "$FD/state.md" "$repo" "$RECS") # this project's issues of owed-check lines (owed.sh)
   # The history is asked for only when an awaited issue, or an issue of an owed-check line, is not pushed by the snapshot
   # alone, or an awaited issue is pushed with no commit in it (below); one that does not read is left out (null), and the
@@ -464,8 +464,8 @@ record() { # <repo> <main> <now> <await>
   # (#544). kept: this record's held landings kept in conveyor-held.txt (holdlandings()), for PROBLEMS to make again those
   # the read no longer lists; none when the history was asked for and did not read, as a landing it would list then stays held.
   readsnap() { # <ask limit, seconds>: rec, the history file and cur, the problems; nonzero when the record does not read (the ask's exit when it failed)
-    local kept='[]'
-    rec=$(ASK_LIMIT=$1 ask "$repo" "$main" snapshot 2>"$errf") || return
+    local kept='[]'; ! setasidekeep "$notesf" "$repo" "$(heard "$errf")" || : > "$errf" # emptied only once its set-aside notes not woken yet are kept (lib.sh): each is said once
+    rec=$(ASK_LIMIT=$1 ask "$repo" "$main" snapshot 2>>"$errf") || return
     ! jq -e objects <<<"$rec" >/dev/null 2>&1 || { keepsnap "$repo" "$rec"; rec=$(recheck "$repo" "$main" "$rec"); }
     # So is it when an awaited issue pushed has no commit in the snapshot's landings (today's only), pushedCards or
     # metrics.cards (their newest only): its wake names the commit the history holds.
@@ -642,7 +642,7 @@ record() { # <repo> <main> <now> <await>
     [ -f "$KINDS" ] || err="the Conveyor install ${FHERE%/conveyor/foreman} the Foreman's watcher runs from is gone; run /conveyor-belt:setup in $2 to install the project's engine again"
     [ -z "$tried" ] || cur+=$'\n'"unreachable"$'\t'"unreachable"$'\t\t'"no snapshot for $(((now - first) / 60)) minutes${err:+ ($err)}"
   fi
-  awk -F'\t' -v r="$repo" '$1 != "" { print r "\t" $0 }' <<<"$cur"
+  { printf '%s\n' "$cur"; setasiderows "$(cat -- "$notesf" 2>/dev/null)"$'\n'"$(heard "$errf")"; } | awk -F'\t' -v r="$repo" '$1 != "" { print r "\t" $0 }' # the reads' set-aside notes and those kept from a poll stopped before its wake (lib.sh) wake once
 }
 
 # The wake for the new problems (<repo> TAB <key> TAB <kind> TAB <issues> TAB <text> lines): the first line names

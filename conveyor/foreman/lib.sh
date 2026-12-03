@@ -749,6 +749,31 @@ recheck() {
       | if (.health.stuck | type) != "array" then . elif $s then .health.stuck |= map(select({card, step} | IN($s[]))) elif $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end' <<<"$3" 2>/dev/null && return
   printf '%s\n' "$3"
 }
+# heard <file>, for watch-conveyor.sh record(): the notes of a set-aside record (qsay(), lib/views.sh) in the reads'
+# stderr, saved in <file>. The read marks a moved card's note said, so no later read prints it again: the poll wakes on
+# it (setasiderows) or no one sees it.
+heard() {
+  grep -F 'conveyor: a set-aside record of card ' "$1" 2>/dev/null || :
+}
+# setasiderows <notes>: a poll row (<key> TAB <kind> TAB <issues> TAB <text>) for each note heard() gave, once each, its
+# key the note's cksum: the next poll, which does not hear it again, drops the key, so each note wakes once.
+setasiderows() {
+  local l k
+  while IFS= read -r l; do
+    [ -z "$l" ] || { k=$(printf '%s\n' "$l" | cksum) && printf 'setaside:%s\tset aside\t\t%s\n' "${k// /-}" "$l"; } || return # an empty line is no note, and no failure
+  done < <(awk '!s[$0]++' <<<"$1")
+}
+# setasidekeep <file> <repo> <notes>, for watch-conveyor.sh record() with $SEEN, before a snapshot read empties the
+# stderr file that holds <notes>: <file> then holds each note of <file> and <notes> whose wake is not put yet (no key of
+# its row, setasiderows(), in $SEEN), and is removed with none left. A note is said once, so it stays on disk until a
+# wake holds it: a stop of the watcher at any point before that leaves it for the next poll. Nonzero when <file> was
+# not written: the stderr file must then not be emptied.
+setasidekeep() {
+  local keep
+  keep=$(setasiderows "$(cat -- "$1" 2>/dev/null)"$'\n'"$3" | awk -F'\t' -v p="$2/" 'FILENAME == ARGV[1] { s[$0]; next } !((p $1) in s) { print $4 }' "$SEEN" -) || return
+  [ -n "$keep" ] || { rm -f -- "$1"; return; }
+  printf '%s\n' "$keep" > "$1.tmp" && mv -- "$1.tmp" "$1"
+}
 # restuck <the last record read>, for watch-conveyor.sh poll() with its $RECS, $FD and $SEEN: the poll's rows on stdin,
 # less each stuck or stopped card, not reported yet, of a record read before that one that recheck() of its kept
 # snapshot, made now, no longer lists stuck at the same step: the reads of the records after it can take minutes, in
