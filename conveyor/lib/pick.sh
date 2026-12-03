@@ -366,11 +366,11 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
-    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev" "${f%.md}.title"; continue; }
+    [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev" "${f%.md}.revtext" "${f%.md}.title"; continue; }
     wassplit "$n"; case $? in 0) continue ;; 1) ;; *) echo "conveyor: the records of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
     r=$(stdb ask issue cards "$n") || return 1
     jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
-    case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" "${f%.md}.title" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
+    case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" "${f%.md}.revtext" "${f%.md}.title" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
   done
 }
 # The same-file check's own Depends on line (overlap()) keeps the owner's yes: when <issue>'s released entry {at, sum},
@@ -379,8 +379,11 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
 # none when it cannot be read, which the next pick reads again: relrevs()); else the pick holds the issue again for that edit (edited()).
 # Any other entry (none, the owner's own issue's time, the sum of another text) is left as it is. Under the records' lock; a file that is not {was, now} with two strings is refused.
 # Also for the owner's decision added to the body (carddecideissue(), lib/testcardact.sh), which reads the place before
-# the lock and gives its file (relrevnew()'s; none when it did not read), so no read of GitHub runs under the lock.
-relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote> [the place's file, read before]
+# the lock and gives its file (relrevnew()'s; none when it did not read), so no read of GitHub runs under the lock; when
+# the author changed the body after the release, its {was, now} are the kept text and that text with the decision, and
+# its place file is the kept place, with [the text at that place] (relrevput(), lib/relfix.sh), so relyes() still
+# counts the owner's lines from there.
+relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote> [the place's file, read before] [the text at that place]
   local c new s w f=$RELBODIES/$1
   jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
     || { echo "conveyor: #$1: $2 is not the bodies the Depends on line was written over" >&2; return 1; }
@@ -388,7 +391,7 @@ relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote> [t
   jq -e --arg k "$1" --arg w "$w" '.released[$k] | objects | .sum == $w and .changed == null' <<<"$c" >/dev/null || return 0
   { mkdir -p "$RELBODIES" && jq -j .now "$2" > "$f.md.new" && { [ -n "${3:-}" ] || relrevnew "$1" "$f.md.new"; } \
     && new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new"; } || { rm -f "$f.md.new" "$f.rev.new"; return 1; }
-  mv -f "$f.md.new" "$f.md" && relrevput "$1" ${3:+"$3"} # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
+  mv -f "$f.md.new" "$f.md" && relrevput "$1" "${3:-}" ${4:+"$4"} # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
 }
 # The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the
