@@ -157,7 +157,7 @@ t_teststeponlypack() {
 # globs of the map name the same rule file, and an issue that names a path of each got that file twice; or an issue
 # that names no mapped path (docs/board.md) got an area rule file; or a rule file grew past 150 words.
 t_arearulesonce() {
-  local f n h two none
+  local f n h w x two none
   setup "[]"
   mkdir -p "$R/.conveyor/rules" && cp "$SRC"/../.conveyor/rules/*.md "$R/.conveyor/rules/" \
     && tune --slurpfile p "$SRC/../.conveyor/project.json" '.areas = $p[0].areas' \
@@ -234,11 +234,15 @@ t_arearulesonce() {
   done
   [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.board.*' | wc -l)" = 2 ] || fail "the card rules were not made for both Board panel paths"
   # Bug it catches: the Foreman stop and watch paths and conveyor/lib/machine.sh were mapped to no area rule, so a card
-  # on them missed the pid-and-start-time check and the second-actor test rule.
-  h=$(head -n 1 "$R/.conveyor/rules/foreman-process.md")
+  # on them missed the pid-and-start-time check and the second-actor test rule. Each brief must hold the whole file, and
+  # the file must keep its three rules: a brief cut short, or a file that lost rule 2 or 3, fails here.
+  h=$(head -n 1 "$R/.conveyor/rules/foreman-process.md"); w=$(cat "$R/.conveyor/rules/foreman-process.md")
+  for x in 'pid and start time' 'comes from the code that starts those processes' 'with a second actor'; do
+    grep -qF -- "$x" <<<"$w" || fail ".conveyor/rules/foreman-process.md lost the rule with the words '$x': $w"
+  done
   for f in "$T/$CASE"/rules.foreman.*; do
-    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && grep -qF 'pid and start time' "$f" \
-      || fail "an issue naming ${f##*/rules.foreman.} did not get .conveyor/rules/foreman-process.md exactly once: $(cat "$f")"
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && [[ $(cat "$f") == *"$w"* ]] \
+      || fail "an issue naming ${f##*/rules.foreman.} did not get the whole of .conveyor/rules/foreman-process.md exactly once: $(cat "$f")"
   done
   [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.foreman.*' | wc -l)" = 3 ] || fail "the card rules were not made for all three Foreman paths"
 }
