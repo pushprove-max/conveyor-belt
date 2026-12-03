@@ -363,6 +363,10 @@ gonewthung() {
   # Bug: a git command that leaves the files as they were (write-tree) ran after the stopped one and was not seen above.
   [[ $(tail -n 1 "$gs/calls" 2>/dev/null) == "-C $wt $1 "* ]] \
     || fail "gonewt $c $wt test, git $1 hung: the last git call was not the hung $1, so a git command ran after it: $(cat "$gs/calls" 2>&1)"
+  # Bug: gonewt() ran the hung reset or apply again after its timeout; the retry timed out too, so it still returned 3
+  # and the last call still named $1, and the checks above passed.
+  [ "$(grep -c "^-C $wt $1 " "$gs/calls" 2>/dev/null)" = 1 ] \
+    || fail "gonewt $c $wt test, git $1 hung: it ran git $1 again after the timeout, not once: $(cat "$gs/calls" 2>&1)"
 }
 t_gonewtreset() { gonewthung reset; }
 t_gonewtapply() { gonewthung apply; }
