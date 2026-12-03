@@ -165,13 +165,16 @@ BOWNLINE='failline "$W" "$brc" "$((SECONDS - s0))" "$(testfails "$W.test" "$brc"
 # wrapped to grow TEST_SLOTS and TEST_SLOTSAT as a wait in testslot() does: the case's run holds a slot, so none waits):
 # #9's line has the third run's, slotWait 5 at [300, 305].
 # Bug: #9 was not handed when that run ended, so the running hours placed it back from #9's line, which cardfailed()
-# writes after its check on main (t_rateswaitat shows the hours): its line has the run's end as runEnd.
+# writes after its check on main (t_rateswaitat shows the hours): its line has the run's end as runEnd, from the end of
+# the third run's tests() to the start of the fourth's (the wrapper notes both). settle() runs an hour later on its
+# clock (EPOCHSECONDS, in a subshell). Bug it catches: settle() set the end to its own time, not the batch mark's.
 t_batchsplit() {
-  local t0=$EPOCHSECONDS
+  local a b
   bmain; redcards
   echo '! { grep -qx eight a.txt && grep -qx nine a.txt; } || { sleep 1; echo "FAIL clash.test: eight and nine together"; exit 1; }' >> "$STUB/test-cmd" # sleep: a red run takes 1 s or more, so the seconds on #9's line can be told from none
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  bfx 'eval "real_$(declare -f tests)"; tests() { n=$((${n:-0} + 1)); TEST_SLOTS=$((${TEST_SLOTS:-0} + 5)); TEST_SLOTSAT+="$((n * 100)):$((n * 100 + 5)) "; real_tests "$@"; }; '"$BRUN; "'echo "nine: $(jq -c "[.fail, (.sec | type)]" "$CARDS/c9-9.batch")"; '"m=c9-9; $BMATELINE; $BLAND"
+  bfx 'eval "real_$(declare -f tests)"; tests() { local r; n=$((${n:-0} + 1)); TEST_SLOTS=$((${TEST_SLOTS:-0} + 5)); TEST_SLOTSAT+="$((n * 100)):$((n * 100 + 5)) "; [ $n != 4 ] || echo "$EPOCHSECONDS" > "$STUB/run4"; real_tests "$@"; r=$?; [ $n != 3 ] || echo "$EPOCHSECONDS" > "$STUB/run3"; return $r; }; '"$BRUN; "'echo "nine: $(jq -c "[.fail, (.sec | type)]" "$CARDS/c9-9.batch")"
+    ( e=$EPOCHSECONDS; unset EPOCHSECONDS; EPOCHSECONDS=$((e + 3600)); '"m=c9-9; $BMATELINE ); $BLAND"
   bout 'gather: c8-8 c9-9 c7-7' || fail "#7 did not make the batch of #8, #9 and itself: $(cat "$T/$CASE/run.out")"
   [ "$(bruns)" = 'c8-8 c9-9 c7-7,c8-8,c8-8 c9-9,c8-8 c7-7' ] || fail "the red batch was not split into halves, then single cards on top of #8 (all, #8, #8 #9, #8 #7): $(bruns)"
   # The two red runs (all, #8 #9) each run once more before they count as red (tests()).
@@ -182,8 +185,9 @@ t_batchsplit() {
   # Bug it catches: #9's line had no exit or seconds of the red run that judged it (settle() did not hand on its mark's fail and sec).
   bout 'settle c9-9: 4 trc=1' && jq -e '.reason == "exit 1" and .sec >= 1' "$STUB/line.c9-9" > /dev/null \
     || fail "#9 was not handed its red run's exit and seconds: $(grep '^settle' "$T/$CASE/run.out") $(jq -c '{reason, sec}' "$STUB/line.c9-9")"
-  jq -e --argjson t0 "$t0" '.slotWait == 5 and .slotWaitAt == [[300, 305]] and .runEnd >= $t0 and .runEnd <= now' "$STUB/line.c9-9" > /dev/null \
-    || fail "#9 was not handed the wait for a slot of its red run (the third, slotWait 5 at [300, 305]) and when that run ended (runEnd, from $t0 to now): $(jq -c '{sec, wait, slotWait, slotWaitAt, runEnd}' "$STUB/line.c9-9")"
+  a=$(cat "$STUB/run3" 2>&1) b=$(cat "$STUB/run4" 2>&1)
+  jq -e --arg a "$a" --arg b "$b" '.slotWait == 5 and .slotWaitAt == [[300, 305]] and .runEnd >= ($a | tonumber) and .runEnd <= ($b | tonumber)' "$STUB/line.c9-9" > /dev/null \
+    || fail "#9 was not handed the wait for a slot of its red run (the third, slotWait 5 at [300, 305]) and when that run ended (runEnd, from $a to $b; settle() ran an hour later): $(jq -c '{sec, wait, slotWait, slotWaitAt, runEnd}' "$STUB/line.c9-9")"
   [ "$(jq -r '.failures.files | map(.file) | join(" ")' "$STUB/line.c9-9")" = a.test.sh ] \
     || fail "#9's test line does not name the failing file of the run that judged it: $(jq -c .failures "$STUB/line.c9-9")"
   [ "$(sed -n '1p;10p;$p' "$R/a.txt" | tr '\n' ' ')" = "seven 10 eight " ] || fail "main does not hold #7's and #8's changes alone: $(cat "$R/a.txt")"

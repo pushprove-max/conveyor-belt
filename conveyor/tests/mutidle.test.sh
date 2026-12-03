@@ -155,6 +155,21 @@ t_mutstepsec() {
     || fail "mutstep after a 5-second run and a 30-second failed check: $(cat "$T/$CASE/run.out" "$T/$CASE/cards/c7.test" 2>&1)"
 }
 
+# The end of the Test step's runs (TEST_STEPEND, its test line's runEnd) moves by the mutation check's own seconds,
+# never to the time mutstep() is called. A one-second run ended 3 seconds ago (stepwait end), then settle() waited for
+# the records lock; with the rule Mutation checks off (the real mutgate()) the end stays, and a check that moves bash's
+# clock 30 seconds (no real wait) moves it 30. Bug it catches: mutstep() set the end to the time after the lock wait
+# but did not add that wait to sec, so the running hours placed the run seconds later than it was.
+t_mutstepend() {
+  setup '[]'; mkdir -p "$T/$CASE/cards" || fail "the cards folder could not be made"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'e=$((EPOCHSECONDS - 3)); sec=1 TEST_STEPWAIT=0 TEST_STEPEND=$e; mutstep "$T/$CASE/cards/c7"; rc=$?
+    echo "off: $(mutwhen) rc=$rc moved=$((TEST_STEPEND - e)) sec=$sec"
+    mutgate() { SECONDS=$((SECONDS + 30)); return 0; }; mutstep "$T/$CASE/cards/c7"; echo "check: rc=$? moved=$((TEST_STEPEND - e)) sec=$sec"'
+  grep -qx 'off: off rc=0 moved=0 sec=1' "$T/$CASE/run.out" && grep -qx 'check: rc=0 moved=30 sec=31' "$T/$CASE/run.out" \
+    || fail "mutstep after a one-second run that ended 3 seconds before it (TEST_STEPEND), with the rule off, then with a 30-second check: $(cat "$T/$CASE/run.out")"
+}
+
 # The Test step's slot wait (TEST_STEPWAIT, its test line's slotWait) counts its mutation check's waits for a slot.
 # stepwait() ended the step's wait at 3 seconds; the check runs two mutants (mutone(), MUT_CARD as mutgate() sets it),
 # and tests() is a stand-in whose run waits 12 seconds for a slot (TEST_SLOTS, in mutone()'s subshell). Bug it
