@@ -617,6 +617,7 @@ class CardRecord(Shape):
     cacheFirst: Annotated[CacheFirst, ALT] = ABSENT
     diag: Annotated[Diag, ALT] = ABSENT
     misses: Misses | None = ABSENT
+    missModels: AStrs = ABSENT
     proofLines: ProofLines | None = ABSENT
     waits: Annotated[list[Wait], nonempty] = ABSENT
     before: Literal["review"] | None = ABSENT

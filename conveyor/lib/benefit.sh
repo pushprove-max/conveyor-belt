@@ -30,7 +30,9 @@
 # puts a copy in at another place (a move) can the copy taken out be either: then it comes out of the group it takes
 # the most yeses from, and a copy kept takes the place of a copy put in. When a save takes out more copies of a line
 # than the groups lose, a group's copy kept can be the one taken out (a heading moved round it): then each group's
-# copy of that line is one that can be taken out, and the copies left take the places of those kept and put in; the group then has one yes for each line left less those that can be paired
+# copy of that line is one that can be taken out, less a copy kept for sure (`sure`): one in the lines the save left
+# as they were at the start or at the end that each longest pairing of the lines keeps (so not one that the same
+# line beside it, or a copy taken out, can take the place of), and the copies left take the places of those kept and put in; the group then has one yes for each line left less those that can be paired
 # with a line its save took out (`yeses`), and a group with no yes left is gone. So a quote of a collaborator's line
 # (`> Benefit approved: ...`) is no yes, a `Benefit not approved:` line the owner makes an approval is one, and a
 # new line kept from the save that fixed another keeps its yes when the fixed line goes. A fix of a typo
@@ -102,11 +104,17 @@ benefityes() { # <open issues json>
         | . + [reduce range($w - 1; -1; -1) as $j ([0]; . + [if $x[$i] == $y[$j] then $nx[$j + 1] + 1 else ([$nx[$j], .[-1]] | max) end]) | reverse])) as $t
       | ({i: 0, j: 0, m: {}} | until(.i >= $n or .j >= $w; if $x[.i] == $y[.j] then .m["\(.i)"] = .j | .i += 1 | .j += 1
           elif $t[$n - .i - 1][.j] >= $t[$n - .i][.j + 1] then .i += 1 else .j += 1 end) | .m) as $m
-      | [range($lp) | if . < $b then . elif . >= $lp - $s then . - $lp + $lq else ($m["\(. - $b)"] // null | if . == null then null else . + $b end) end];
-    def drop($m; $xs; $un): map(.p |= map_values(map($m[.])))
+      | [[range($lp) | if . < $b then . elif . >= $lp - $s then . - $lp + $lq else ($m["\(. - $b)"] // null | if . == null then null else . + $b end) end], $b, $lq - $s];
+    def lcsn($x; $y): ($y | length) as $w | reduce $x[] as $c ([range($w + 1) | 0]; . as $r
+      | reduce range($w) as $j ([0]; . + [if $c == $y[$j] then $r[$j] + 1 else ([$r[$j + 1], .[-1]] | max) end])) | .[-1];
+    def sure($pv; $nv; $m; $lo; $hi): ([$m[] | numbers] | length) as $n
+      | reduce (range($pv | length) | select($m[.] != null and ($m[.] < $lo or $m[.] >= $hi) and ($pv[.] | startswith("Benefit approved:")))
+          | . as $i | select(lcsn($pv[:$i] + $pv[$i + 1:]; $nv) < $n)) as $i ([]; .[$m[$i]] = true);
+    def drop($m; $xs; $un; $sure): map(.p |= map_values(map($m[.])))
       | reduce ([.[] | .p | keys[]] | unique[]) as $k (.;
           [.[] | .p[$k] // [] | .[]] as $all | (($xs[$k] // 0) - ($un[$k] // [] | length)) as $r
-          | (if $r > ([$all[] | select(. == null)] | length) then [(($un[$k] // []) + [$all[] | numbers] | sort), map(if .p[$k] then .p[$k] |= map(null) else . end)]
+          | (if $r > ([$all[] | select(. == null)] | length) then [(($un[$k] // []) + [$all[] | numbers | select($sure[.] != true)] | sort),
+              map(if .p[$k] then .p[$k] |= map(if . != null and $sure[.] != true then null else . end) else . end)]
             else [$un[$k] // [], .] end) as [$f, $g0] | $g0
           | ([[.[] | .p[$k] // [] | .[] | select(. == null)] | length, $r] | min) as $d
           | reduce range($d) as $_ (.; . as $g | ([range(length) | select(any($g[.].p[$k] // [] | .[]; . == null))]
@@ -124,12 +132,13 @@ benefityes() { # <open issues json>
         | ($gone | map(. as $k | $pt | forms($k))) as $gw
         | ({k: ($added | tally), e: ($added | unique | map(. as $s | ($x.text | forms($s)) as $f
             | {key: $s, value: [range($gw | length) | select(near($gw[.]; $f))]}) | from_entries)} | .c = yeses) as $n
-        | [$pt | splits("\r?\n")] as $pv | [$x.text | splits("\r?\n")] as $nv | align($pv; $nv) as $m
+        | [$pt | splits("\r?\n")] as $pv | [$x.text | splits("\r?\n")] as $nv | align($pv; $nv) as [$m, $lo, $hi]
         | ([range($pv | length) | select($m[.] == null) | $pv[.] | select(startswith("Benefit approved:")) | norm] | tally) as $xs
         | (reduce ($m[] | numbers) as $j ([]; .[$j] = true)) as $hit
         | ([range($nv | length) | select($hit[.] != true) | {key: ($nv[.] | select(startswith("Benefit approved:")) | norm), value: .}]
           | group_by(.key) | map({key: .[0].key, value: map(.value)}) | from_entries) as $un
-        | ($pg | drop($m; $xs; $un)) as $kg | [$kg[] | .p[][]] as $used
+        | (if $xs == {} then [] else sure($pv; $nv; $m; $lo; $hi) end) as $sure
+        | ($pg | drop($m; $xs; $un; $sure)) as $kg | [$kg[] | .p[][]] as $used
         | ($n | .p = (.k | with_entries(.key as $s | .value as $c | .value = (($un[$s] // []) - $used)[:$c]))) as $n
         | {a: $a, l: $l, t: $x.text, g: ($kg + (if $n.c > 0 then [$n] else [] end))} end;
     def versions: if .userContentEdits.totalCount == 0 then [{by: .author.login, text: .body}]

@@ -29,7 +29,7 @@ def waitpairs: type == "array" and length > 0 and all(.[]; type == "array" and l
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "judgedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
-  "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "missModels", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -130,6 +130,8 @@ def ok: . as $r | (keys - known) == need
         # misses: a Claude step's prompt-cache misses by cause, each a count and the tokens written again (cachemisses(), lib/claudelast.sh).
         and (.misses == null or (.misses | type == "object" and keys == ["prefix", "tool", "wait"]
           and all(type == "object" and keys == ["n", "tokens"] and all(type == "number"))))
+        # missModels: the models of the tries whose misses a step sums (addmisses(), jq/tryfold.jq).
+        and (.missModels // [] | type == "array" and all(type == "string"))
         and (.stats // {} | type == "object") and (.judge // {} | type == "object") and (.firstTry // {} | type == "object") and (.spent // {step: "build"} | type == "object" and (.step | IN("build", "fix", "rebase", "review")))
         and (.tests // {} | type == "object" and all(. == null or type == "number"))
         # A NO-GO review's findings that came back after a fix round (card.sh): each its id and how many fix rounds.
@@ -343,7 +345,7 @@ def typed:
   all(.sec, .cost, .limit, .depth, .yesFrom, .stalls, .resumed, .mutationResumes, .speedcheck, .waitSec, .pr, .pid; alt(type == "number"))
   and all(.visible, .branch, .base, .created, .model, .effort, .unread, .head, .started, .tail, .repo, .account, .reviewAccount,
     .engine, .patch, .main, .seen, .tree, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
-  and all(.paths, .batch, .carried, .partial, .ran, .ranWhole, .doneLines; alt(strs)) and all(.followups, .doneWhenHolds; alt(nums))
+  and all(.paths, .batch, .carried, .partial, .ran, .ranWhole, .doneLines, .missModels; alt(strs)) and all(.followups, .doneWhenHolds; alt(nums))
   and all(.stats, .firstTry, .judge; alt(type == "object")) and all(.resumedFix, .resumedEmpty, .resumeLost; alt(type == "boolean"))
   and all(.testFile, .noIssue, .brokeMain, .class, .waitsOn; . == null or type == "string")
   and all(.wait, .slotWait, .run, .slotsFree; . == null or type == "number")

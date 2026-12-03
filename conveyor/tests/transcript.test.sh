@@ -243,6 +243,28 @@ t_missesstopstall() { msstoptry stalled; }
 # wrote its init event (its output emptied, the miss kept in <worktree>.out.tried), had no stopped line at all, as
 # stopped() found no output to read and returned.
 t_missesstopearly() { msstoptry refused early; }
+# Bug it catches: a build whose first try missed on m-y and was refused, then switched to m-x (`control model` in the
+# retry's wait) and stopped, had a stopped line with m-y's misses and m-x as its one model, so `history misses` priced
+# them at m-x; the cost of misses of tries on two models must be null. Misses of tries on one model stay priced. The
+# earlier tries are folded as session1() writes <worktree>.out.tried and stopped() adds it to the stopped line.
+t_missesmodels() {
+  local u='"usage":{"input":1,"write":900,"write1h":0,"read":5,"output":2}' o='{"n":1,"tokens":1000000}' out want
+  setup '[]'
+  tune '.prices["m-x"] = {input: 2, output: 4, cacheRead: 0.2} | .prices["m-y"] = {input: 4, output: 8, cacheRead: 0.4}'
+  printf '%s\n' "{\"model\":\"m-y\",$u,\"misses\":{\"prefix\":$MSNONE,\"tool\":$o,\"wait\":$MSNONE}}" > "$T/$CASE/try1" \
+    && printf '%s\n' "{\"model\":\"m-x\",$u,\"misses\":{\"prefix\":$MSNONE,\"tool\":$o,\"wait\":$MSNONE}}" > "$T/$CASE/try2" \
+    && printf '%s\n' "{\"card\":\"c1\",\"issue\":1,\"step\":\"build\",\"result\":\"stopped\",\"time\":\"2026-11-29T01:00:00Z\",\"model\":\"m-x\",$u}" > "$T/$CASE/line" \
+    || fail 'the fixtures'
+  fx_in "for n in 1 2; do jq -cn --slurpfile a '$T/$CASE/try'\$n \"\$TRYFOLD\"' {} | addmisses(\$a[0]) | select(.misses)' > '$T/$CASE/tried'
+    jq -c --slurpfile p '$T/$CASE/tried' \"\$TRYFOLD\"' addmisses(\$p[0]) | .time = \"2026-11-29T0\(.missModels | length):00:00Z\"' '$T/$CASE/line'; done"
+  [ "$(jq -c .missModels "$T/$CASE/run.out" | tr '\n' ' ')" = '["m-x","m-y"] ["m-x"] ' ] \
+    || fail "the stopped m-x line with an earlier try's misses on m-y, then on m-x, did not name the models of the misses: $(cat "$T/$CASE/run.out")"
+  jq -c . "$T/$CASE/run.out" >> "$ST/cards.jsonl" || fail "the folded lines: $(cat "$T/$CASE/run.out")"
+  out=$(loop history misses c1) || fail "history misses c1 exited non-zero: $out"
+  want='[{"time":"2026-11-29T01:00:00Z","usd":2.5},{"time":"2026-11-29T02:00:00Z","usd":null}]'
+  jq -e --argjson w "$want" '[.steps[] | {time, usd: .misses.tool.usd}] == $w' <<<"$out" > /dev/null \
+    || fail "history misses must price the misses of tries on m-x alone (2.5) and give null for those of tries on m-x and m-y: $out"
+}
 # Bug it catches: a stalled try's misses, or those of a session that asked the owner, were left off the step's line
 # when BOTHTRIES (lib/review.sh) folded that try into the next; or a fold of tries with no misses made one up.
 t_missesfold() {

@@ -254,10 +254,14 @@ The loop:
   It also checks the size of the instruction files in the main checkout, as advice that is never checked by default: a
   `CLAUDE.md` of 200 lines or more, project `AGENTS.md` files that together are near `project_doc_max_bytes` in the
   Codex `config.toml` (the global `~/.codex/AGENTS.md` is not counted), and an Antigravity rule file over 24000 bytes
-  after its `@[label](path)` includes are put in. A plain `@path` link is not counted. The Antigravity check reads
-  `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` from the repository top down to the checkout, and the global rule
-  files under `~/.gemini`. It names an include that it cannot read, and it says that it does not add the rule files
-  together. With the checks that found nothing to change, it shows the card rules and the brief of the last card in
+  after its `@[label](path)` includes are put in. For a trusted project, the Codex check also reads
+  `project_doc_max_bytes` from each `.codex/config.toml` of the project, and the one nearest the checkout wins. A plain
+  `@path` link is not counted. The Antigravity check reads `AGENTS.md`, `GEMINI.md`, `.agents/AGENTS.md`,
+  `.agents/GEMINI.md`, `.agents/rules/*.md` and `.agent/rules/*.md` from the repository top down to the checkout, and
+  the global rule files under `~/.gemini`. It counts a file in a `rules` folder only when its frontmatter has a
+  `trigger` that Antigravity knows, as Antigravity drops any other. It looks for an include only beside the file that
+  includes it, and it does not count the frontmatter of an included file. It names an include that it cannot read,
+  and it says that it does not add the rule files together. With the checks that found nothing to change, it shows the card rules and the brief of the last card in
   bytes, each one apart. It also shows the files that make the card rules: the core rules, the pack's
   `card-rules.md` and the area rule files.
 - `bench drift [<engine commit>]` compares the cards that ran on an engine commit with the cards that ran on the
@@ -569,7 +573,8 @@ Reading the belt:
   id, it prints the sum for each cause over the steps of the last 7 days, and the number of cards. The cost uses the
   price of the model that ran the step, at the 5-minute or the 1-hour cache write price when all of the step's cache
   writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
-  wrote at both cache times, when its model has no price or when more than one model ran the step, and the sum for
+  wrote at both cache times, when its model has no price, when more than one model ran the step or when its misses
+  come from tries on more than one model (`control model` between two tries), and the sum for
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
   loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
   an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side

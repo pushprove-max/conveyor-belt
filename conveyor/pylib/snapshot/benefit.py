@@ -147,7 +147,8 @@ def mine(gs, n):
 
 def align(p, q):
     """Each line of p by the place of the line of q it is kept as (None for one taken out): their common start and
-    end, and the longest common run of lines between."""
+    end, and the longest common run of lines between; then the places of q from and before which a kept line is in
+    that run (a line kept at a place before the first or from the second is in the common start or end)."""
     lp, lq = len(p), len(q)
     mn = min(lp, lq)
     b = next((i for i in range(mn) if p[i] != q[i]), mn)
@@ -170,7 +171,26 @@ def align(p, q):
             i += 1
         else:
             j += 1
-    return [k if k < b else k - lp + lq if k >= lp - s else (m[k - b] + b if (k - b) in m else None) for k in range(lp)]
+    return [k if k < b else k - lp + lq if k >= lp - s else (m[k - b] + b if (k - b) in m else None) for k in range(lp)], b, lq - s
+
+
+def lcsn(x, y):
+    """The length of the longest common run of lines of x and y."""
+    r = [0] * (len(y) + 1)
+    for c in x:
+        n = [0]
+        for j in range(len(y)):
+            n.append(r[j] + 1 if c == y[j] else max(r[j + 1], n[-1]))
+        r = n
+    return r[-1]
+
+
+def sure(pv, nv, m, lo, hi):
+    """The places of nv of approval lines kept for sure: in the common start or end (before lo or from hi) and kept by
+    each longest pairing of the lines, so no same line beside it or copy taken out can take its place."""
+    n = sum(1 for j in m if j is not None)
+    return {m[i] for i in range(len(pv)) if m[i] is not None and (m[i] < lo or m[i] >= hi) and pv[i].startswith(APPROVED)
+            and lcsn(pv[:i] + pv[i + 1:], nv) < n}
 
 
 def _copy(g):
@@ -205,26 +225,27 @@ def _fill(gs, k, f):
                 u += 1
 
 
-def _dropkey(gs, k, xs, un):
+def _dropkey(gs, k, xs, un, ok):
+    """A copy kept for sure (a place in ok, from sure()) cannot be the copy taken out."""
     al = [i for g in gs for i in g["p"].get(k, [])]
     r = xs.get(k, 0) - len(un.get(k) or [])
     if r > sum(1 for i in al if i is None):
-        f = sorted((un.get(k) or []) + [i for i in al if i is not None])
+        f = sorted((un.get(k) or []) + [i for i in al if i is not None and i not in ok])
         for g in gs:
             if k in g["p"]:
-                g["p"][k] = [None] * len(g["p"][k])
+                g["p"][k] = [None if i is not None and i not in ok else i for i in g["p"][k]]
     else:
         f = un.get(k) or []
     _less(gs, k, min(sum(1 for g in gs for i in g["p"].get(k, []) if i is None), r))
     _fill(gs, k, f)
 
 
-def drop(gs, m, xs, un):
+def drop(gs, m, xs, un, ok):
     gs = [_copy(g) for g in gs]
     for g in gs:
         g["p"] = {k: [_at(m, i) if isinstance(i, int) else None for i in v] for k, v in g["p"].items()}
     for k in sorted({k for g in gs for k in g["p"]}):
-        _dropkey(gs, k, xs, un)
+        _dropkey(gs, k, xs, un, ok)
     out = []
     for g in gs:
         g["p"] = {k: [i for i in v if isinstance(i, int)] for k, v in g["p"].items()}
@@ -249,7 +270,7 @@ def step(st, x, who):
     ng = {"k": tally(added), "e": {s: [i for i in range(len(gw)) if near(gw[i], forms(t, s))] for s in sorted(set(added))}, "p": {}}
     ng["c"] = yeses(ng)
     pv, nv = lines(pt), lines(t)
-    m = align(pv, nv)
+    m, lo, hi = align(pv, nv)
     xs = tally(norm(pv[i]) for i in range(len(pv)) if m[i] is None and pv[i].startswith(APPROVED))
     hit = {j for j in m if j is not None}
     un = {}
@@ -257,7 +278,7 @@ def step(st, x, who):
         if i not in hit and nv[i].startswith(APPROVED):
             un.setdefault(norm(nv[i]), []).append(i)
     un = dict(sorted(un.items()))
-    kg = drop(pg, m, xs, un)
+    kg = drop(pg, m, xs, un, sure(pv, nv, m, lo, hi) if xs else set())
     used = {i for g in kg for v in g["p"].values() for i in v}
     ng["p"] = {s: [i for i in un.get(s, []) if i not in used][:c] for s, c in ng["k"].items()}
     return {"a": a, "l": l, "t": t, "g": kg + ([ng] if ng["c"] > 0 else [])}

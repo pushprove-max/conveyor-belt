@@ -6,11 +6,13 @@
 # the user before any file changes. A size near a limit is named as a possible cut, never as a cut that took place.
 # Claude Code: a CLAUDE.md of TN_CLAUDELINES lines or more (its guideline, not a cut). Codex: the project docs it reads
 # in order (the one of each folder from the repository's top to MAIN; its global AGENTS.md is not a project doc and
-# is not counted), from TN_CODEXNEAR percent of project_doc_max_bytes (config.toml's top-level value when it is a
-# plain number, else TN_CODEXBYTES). Antigravity (agy): each rule file it reads (AGENTS.md, GEMINI.md and
-# .agents/rules/*.md of each folder from the repository's top to MAIN, and the global ones under ~/.gemini) over
-# TN_AGYBYTES bytes once its `@[label](path)` includes are put in (a bare `@path` is not put in, so it is not counted);
-# an include that cannot be read is named, and the size leaves it out. Each file is held to the limit alone: the
+# is not counted), from TN_CODEXNEAR percent of project_doc_max_bytes (the top-level value of config.toml, and of the
+# project's .codex/config.toml files when the project is trusted, when it is a plain number, else TN_CODEXBYTES).
+# Antigravity (agy): each rule file it reads (AGENTS.md, GEMINI.md, .agents/AGENTS.md, .agents/GEMINI.md,
+# .agents/rules/*.md and .agent/rules/*.md of each folder from the repository's top to MAIN, and the global ones under
+# ~/.gemini; a file in a rules folder only when its frontmatter has a valid trigger) over TN_AGYBYTES bytes once its
+# `@[label](path)` includes are put in, with no frontmatter of an included file (a bare `@path` is not put in, so it
+# is not counted); an include that cannot be read is named, and the size leaves it out. Each file is held to the limit alone: the
 # check says that it does not add the layers together. lib/card.sh sources this file too, for tn_briefsize().
 TN_CLAUDELINES=200 TN_CODEXBYTES=32768 TN_CODEXNEAR=90 TN_AGYBYTES=24000
 
@@ -41,19 +43,38 @@ tn_claudemd() {
     'A rule that you move out of CLAUDE.md is read only when a session opens its new file.' false '' false \
     "Show the user the sections of each of these files and their line counts: $TN. Ask the user which sections to move to files that a session reads only when it needs them (a skill, or a doc that CLAUDE.md links). Change no file until the user agrees."
 }
-# Codex's project_doc_max_bytes in TNL and, when config.toml sets it in a form this does not read, that line in TNW.
-tn_codexmax() {
-  local l v; TNL=$TN_CODEXBYTES TNW=''
+# <config.toml>: when its top-level keys set project_doc_max_bytes, that value in TNL (TN_CODEXBYTES, with the line
+# in TNW, when it is not a plain number) and the file in TNF; else TNL, TNW and TNF stay as they are.
+tn_codexkey() {
+  local l v
   IFS=$'\t' read -r l v < <(awk '/^[[:space:]]*\[/ { exit } /^[[:space:]]*project_doc_max_bytes[[:space:]]*=/ {
-    v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v); print NR "\t" v; exit }' "$TNX/config.toml" 2> /dev/null)
+    v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); sub(/[[:space:]]*(#.*)?$/, "", v); print NR "\t" v; exit }' "$1" 2> /dev/null)
   [ -n "${l-}" ] || return 0
-  if [[ $v =~ ^[0-9]{1,12}$ ]]; then TNL=$((10#$v)); else TNW="$(tn_tilde "$TNX/config.toml") line $l"; fi
+  TNF=$1
+  if [[ $v =~ ^[0-9]{1,12}$ ]]; then TNL=$((10#$v)) TNW=''; else TNL=$TN_CODEXBYTES TNW="$(tn_tilde "$1") line $l"; fi
+}
+# <dir>...: 0 when Codex's config.toml marks one of them trusted, as a `[projects."<dir>"]` table (or one in single
+# quotes) with the line `trust_level = "trusted"`. Any other form is read as not trusted.
+tn_codextrust() {
+  LC_ALL=C awk -v d="$(printf '%s\n' "$@")" 'BEGIN { n = split(d, a, "\n"); for (i = 1; i <= n; i++) { w["projects.\"" a[i] "\""]; w["projects.\047" a[i] "\047"] } }
+    /^[[:space:]]*\[/ { h = $0; sub(/^[[:space:]]*\[[[:space:]]*/, "", h); sub(/[[:space:]]*\][[:space:]]*(#.*)?$/, "", h); on = (h in w); next }
+    on && /^[[:space:]]*trust_level[[:space:]]*=[[:space:]]*("trusted"|\047trusted\047)[[:space:]]*(#.*)?$/ { t = 1; exit }
+    END { exit !t }' "$TNX/config.toml" 2> /dev/null
+}
+# Codex's project_doc_max_bytes in TNL, as tn_codexkey() reads it, and the file it came from in TNF: config.toml, then,
+# when the project is trusted (tn_codextrust(), by its top or <folder>), each .codex/config.toml of TN_UD (tn_updirs()
+# of <folder>), the closest to <folder> last, so it wins, as Codex reads its layers.
+tn_codexmax() { # <folder>
+  local p; TNL=$TN_CODEXBYTES TNW='' TNF=$TNX/config.toml
+  tn_codexkey "$TNX/config.toml"
+  tn_codextrust "${TN_UD[0]}" "$1" || return 0
+  for p in "${TN_UD[@]}"; do tn_codexkey "$p/.codex/config.toml"; done
 }
 tn_codexdoc() {
   local id=codex-doc-bytes t='Codex project docs near project_doc_max_bytes' d=${MAIN:-$PWD} p f n sum=0 docs=() near
-  tn_codexmax
-  ((TNL > 0)) || { tn_fine $id shared "$t" 'project_doc_max_bytes 0: project docs off'; return; }
   tn_updirs "$d"
+  tn_codexmax "$d"
+  ((TNL > 0)) || { tn_fine $id shared "$t" 'project_doc_max_bytes 0: project docs off'; return; }
   for p in "${TN_UD[@]}"; do
     for f in "$p/AGENTS.override.md" "$p/AGENTS.md"; do
       [ -s "$f" ] && n=$(tn_bytes "$f") || continue
@@ -70,23 +91,39 @@ tn_codexdoc() {
     "Codex reads these project instruction files in this order, $sum bytes in all: $TN. That is $TN_CODEXNEAR% or more of $cap, the most Codex reads, so Codex can cut the last of them.$note" \
     'Codex reads all of each instruction file, and no rule at the end of the last file is lost.' \
     'A rule that you move out of these files is read only when a session opens its new file. A higher project_doc_max_bytes puts more text in each session.' false '' false \
-    "Show the user the size of each of these files, in the order Codex reads them: $TN. Ask the user whether to make them shorter or to set a higher project_doc_max_bytes in $(tn_tilde "$TNX/config.toml"). Change no file until the user agrees."
+    "Show the user the size of each of these files, in the order Codex reads them: $TN. Ask the user whether to make them shorter or to set a higher project_doc_max_bytes in $(tn_tilde "$TNF"). Change no file until the user agrees."
 }
-# <rule file> <depth> <workspace top>: its bytes once each `@[label](path)` (a path from its folder, else from the
-# workspace top, from /, or from ~/; not in a code fence) is replaced by that file's bytes so expanded, in TN_AB. A bare
-# `@path` is a link that agy does not put in, so it stays as it is. Each include that cannot be read goes in TN_AU once
-# (TN_AUSEEN), and its own bytes stay in the size.
+# <file>: its YAML frontmatter (a first line `---` to the next line `---`) as `<lines><tab><bytes><tab><trigger>`, the
+# bytes those lines take with their line ends, the trigger the value of its `trigger:` line (quotes and a comment
+# removed). Prints nothing for a file that does not start with a whole frontmatter.
+tn_agyfm() {
+  LC_ALL=C awk 'NR == 1 { if ($0 !~ /^---\r?$/) exit; b = length($0) + 1; next }
+    { b += length($0) + 1 }
+    /^---\r?$/ { print NR "\t" b "\t" t; exit }
+    /^trigger[[:space:]]*:/ { t = $0; sub(/^trigger[[:space:]]*:[[:space:]]*/, "", t); sub(/[[:space:]]*(#.*)?\r?$/, "", t)
+      if (t ~ /^".*"$/ || t ~ /^\047.*\047$/) t = substr(t, 2, length(t) - 2) }' "$1" 2> /dev/null
+}
+# <file in a rules folder>: 0 when agy loads it: its frontmatter (tn_agyfm()) has a trigger agy knows. agy drops any other.
+tn_agyrule() {
+  local l b g
+  IFS=$'\t' read -r l b g < <(tn_agyfm "$1") && [[ $g =~ ^(always_on|model_decision|glob|manual)$ ]]
+}
+# <rule file> <depth>: its bytes once each `@[label](path)` (a path from its folder, from /, or from ~/; not in a code
+# fence) is replaced by that file's bytes so expanded, the frontmatter of an included file (depth over 0) left out, as
+# agy strips it, in TN_AB. A bare `@path` is a link that agy does not put in, so it stays as it is. Each include that
+# cannot be read goes in TN_AU once (TN_AUSEEN), and its own bytes stay in the size.
 tn_agyexp() {
-  local b ln len p q u
+  local b ln len p q u fl=0 fb
   b=$(tn_bytes "$1") || b=0
+  if (($2 > 0)) && IFS=$'\t' read -r fl fb _ < <(tn_agyfm "$1"); then b=$((b > fb ? b - fb : 0)); else fl=0; fi
   while IFS=$'\t' read -r ln len p; do
-    case $p in /*) q=$p ;; \~/*) q=$HOME/${p:2} ;; *) q=${1%/*}/$p; [ -f "$q" ] || q=$3/$p ;; esac
+    case $p in /*) q=$p ;; \~/*) q=$HOME/${p:2} ;; *) q=${1%/*}/$p ;; esac
     u=''
     if [ ! -f "$q" ] || [ ! -r "$q" ]; then u="$(tn_tilde "$1") line $ln (include $p: no such file)"
     elif (($2 >= 5)); then u="$(tn_tilde "$1") line $ln (include $p: more than 5 includes deep, or a loop)"
-    else b=$((b - len)); tn_agyexp "$q" $(($2 + 1)) "$3"; b=$((b + TN_AB)); fi
+    else b=$((b - len)); tn_agyexp "$q" $(($2 + 1)); b=$((b + TN_AB)); fi
     [ -z "$u" ] || [ -n "${TN_AUSEEN[$u]-}" ] || { TN_AU+=("$u"); TN_AUSEEN[$u]=1; }
-  done < <(LC_ALL=C awk '/^[[:space:]]*(```|~~~)/ { c = !c; next } !c { s = $0
+  done < <(LC_ALL=C awk -v k="$fl" 'FNR <= k { next } /^[[:space:]]*(```|~~~)/ { c = !c; next } !c { s = $0
     while (match(s, /@\[[^]]*\]\([^)]+\)/)) { p = substr(s, RSTART, RLENGTH); n = RLENGTH; s = substr(s, RSTART + RLENGTH)
       sub(/^@\[[^]]*\]\(/, "", p); sub(/\)$/, "", p); print FNR "\t" n "\t" p } }' "$1" 2> /dev/null)
   TN_AB=$b
@@ -94,13 +131,19 @@ tn_agyexp() {
 tn_agyrules() {
   local id=agy-rule-bytes t="Antigravity rule files over $TN_AGYBYTES bytes" d=${MAIN:-$PWD} g=$HOME/.gemini f p top=0 n=0 big=() files=() rf=() found=''
   local lay='This check holds each rule file to the limit alone: agy also adds the global and the workspace rules together, and this check does not add them up.'
+  local -A rq=() # the files of a rules folder: agy loads one only with a valid trigger (tn_agyrule())
   TN_AU=(); declare -gA TN_AUSEEN=()
   tn_updirs "$d"
-  for p in "${TN_UD[@]}"; do rf+=("$p/AGENTS.md" "$p/GEMINI.md" "$p"/.agents/rules/*.md); done
-  rf+=("$g/AGENTS.md" "$g/GEMINI.md" "$g/config/AGENTS.md" "$g/config/GEMINI.md" "$g"/config/rules/*.md "$g"/config/plugins/*/rules/*.md)
+  for p in "${TN_UD[@]}"; do
+    rf+=("$p/AGENTS.md" "$p/GEMINI.md" "$p/.agents/AGENTS.md" "$p/.agents/GEMINI.md")
+    for f in "$p"/.agents/rules/*.md "$p"/.agent/rules/*.md; do rf+=("$f"); rq[$f]=1; done
+  done
+  rf+=("$g/AGENTS.md" "$g/GEMINI.md" "$g/config/AGENTS.md" "$g/config/GEMINI.md")
+  for f in "$g"/config/rules/*.md "$g"/config/plugins/*/rules/*.md; do rf+=("$f"); rq[$f]=1; done
   for f in "${rf[@]}"; do
     [ -f "$f" ] || continue
-    n=$((n + 1)); tn_agyexp "$f" 0 "${TN_UD[0]}"; ((TN_AB <= top)) || top=$TN_AB
+    [ -z "${rq[$f]-}" ] || tn_agyrule "$f" || continue
+    n=$((n + 1)); tn_agyexp "$f" 0; ((TN_AB <= top)) || top=$TN_AB
     ((TN_AB > TN_AGYBYTES)) || continue
     big+=("$(tn_tilde "$f") ($TN_AB bytes)"); files+=("$(tn_tilde "$f")")
   done

@@ -410,8 +410,9 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
 # days (CONVEYOR_NOW when set), cards the cards they are of. usd is priced by dashboard_limit.py cards (the pack's
 # prices over the built-in table) at the model it prices the step at (its stats, else the model it asked for), at the
 # 5-minute or 1-hour write price when the step's usage has its cache writes all of that one time; 0 for no tokens; null
-# when the step wrote at both cache times or none (which time the misses wrote at is not known), or the pricing code
-# does not price the whole tokens at one model (no price, or more than one model ran the step); a sum with one null is
+# when the step wrote at both cache times or none (which time the misses wrote at is not known), its misses are of
+# tries on more than one model (missModels, addmisses() in jq/tryfold.jq), or the pricing code does not price the
+# whole tokens at one model (no price, or more than one model ran the step); a sum with one null is
 # null, never the priced part. The lists go to jq and python on stdin: a week of steps is over the size of one argument.
 missdetail() { # [<card>]
   local pp s p
@@ -425,7 +426,8 @@ missdetail() { # [<card>]
   p=$(jq -c --argjson pp "$pp" 'def num: if type == "number" then . else null end;
     {prices: $pp, cards: [.lines[] as $x | ($x.usage | objects // {}) as $u | ($u.write | num) as $w | ($u.write1h | num) as $h
       | ("prefix", "tool", "wait") as $k | ($x.misses[$k].tokens | num // 0) as $t
-      | {steps: [{step: $x.step, model: $x.model, time: $x.time, stats: $x.stats, usage: (if $h == 0 and $w > 0 then {write: $t, write1h: 0}
+      | {steps: [{step: $x.step, model: $x.model, time: $x.time, stats: $x.stats, usage: (if (($x.missModels | arrays) // [] | length) > 1 then null
+          elif $h == 0 and $w > 0 then {write: $t, write1h: 0}
           elif $w == 0 and $h > 0 then {write: 0, write1h: $t} else null end | if . then . + {input: 0, read: 0, output: 0} else . end)}]}]}' <<<"$s" \
     | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null) && [ -n "$p" ] || p=null
   # A cost is the price of the cause's tokens, whole, at one model; any other answer of the pricing code is null.

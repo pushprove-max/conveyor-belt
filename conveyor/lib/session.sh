@@ -424,13 +424,14 @@ apihold() { # <worktree> <step> <output file>
 }
 apitries() { # <worktree> <step> <output file> <command ...>
   local wt=$1 st=$2 o=$3 t rc api try=0 w at used=null s codex=false oc said tc='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
-  # Codex's words are read as Codex's (APISAID) for a Codex review and for a session a try of which ran on Codex
-  # (<worktree>.out.codex, session1()): not the seat before the first try, as `control model` can move it in a wait.
+  # Codex's words are read as Codex's (APISAID) for a Codex review and for a session's try that ran on Codex
+  # (<worktree>.out.codex, which session1() writes or removes at each try): read again at each try, never the seat
+  # before the first try, as `control model` can move it to another CLI in a wait, and that try's words are its own.
   [ "$1" != codexreview ] || codex=true
   apihold "$wt" "$st" "$o"
   while :; do
     rm -f "$wt.spent" "$wt.treecpu"; t=$("$@"); rc=$?; [ ! -s "$wt.treecpu" ] || tc=$(<"$wt.treecpu"); rm -f "$wt.treecpu" # tc: the newest treeCpuAt a try's watch read (<worktree>.treecpu, session1()), as watch() removes its live record when the try ends; the record of the wait below keeps it, so health reads a card whose session the API refused as "busy", not "none", while that use is within its limit
-    [ "$1" != session1 ] || [ ! -e "$wt.out.codex" ] || codex=true; oc=false; [ "$1" != opencodereview ] && ! jq -e '.model // "" | startswith("opencode:")' "$wt.spent" >/dev/null 2>&1 || oc=true # oc: this try ran on OpenCode (its own spent record's model, before the fold below), so its words stay out of the reason
+    [ "$1" != session1 ] || { codex=false; [ ! -e "$wt.out.codex" ] || codex=true; }; oc=false; [ "$1" != opencodereview ] && ! jq -e '.model // "" | startswith("opencode:")' "$wt.spent" >/dev/null 2>&1 || oc=true # oc: this try ran on OpenCode (its own spent record's model, before the fold below), so its words stay out of the reason
     # What the tries the API refused before this one used is on the step's line too, or on the blocked one's spent.
     if [ "$used" != null ]; then
       if [ $rc = 0 ]; then s=$(jq -c --argjson p "$used" "$APIFOLD" <<<"$t") && t=$s
@@ -543,6 +544,7 @@ cxready() { # <worktree>
 }
 session1() {
   local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' ocv='' tc
+  rm -f "$1.out.codex" # this try's own CLI marks it below: a try before it on Codex says nothing of this one (`control model` in a wait)
   s=${ASKSEAT:-$(seat "$role")} && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; } # ASKSEAT: the seat a build session that asked the owner ran on, which its answer resumes on (askowner(), lib/decision.sh)
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
   # Every session, each fix round too, runs at the effort of its seat.

@@ -444,10 +444,12 @@ t_benefithold() {
 # `two`); an approval line the owner puts in place of a
 # collaborator's `Benefit not approved:` line gives a yes, as a word taken out is no typo fix (#32), and a new line
 # the owner adds in the save that fixes a collaborator's line keeps its yes when the owner takes the fixed line out
-# (#33). And the owner's line does not
-# release the issue: when it takes the place of a collaborator's note that only names the approval (#20), or when the
-# owner takes out the collaborator's line and keeps their own (#21); the line of
-# the account gh is signed in
+# (#33). And the owner's line does not release the issue: when it takes the place of a collaborator's note that only
+# names the approval (#20), or when the owner takes out the collaborator's line and keeps their own (#21), also with its heading, after #55's first two saves
+# (#60: the owner's line, kept in the save's common start, was taken as the copy that went, as the copies fell), but
+# the owner who takes out their own line put directly below the same line of the collaborator, in the save that also
+# changes the title, takes out their yes (#61: the line left in the common end, which the collaborator's copy can
+# take the place of, was taken as kept for sure); the line of the account gh is signed in
 # as, which is not the repository's owner (#2: an organization owns the repository, and its owner runs Conveyor), the
 # owner's line in a collaborator's issue as procedures.md says (#5), the owner's line put back after a collaborator
 # took out the same line (#8), or a new yes after a collaborator's rewrite that adds the same dated line a second time
@@ -546,8 +548,8 @@ t_benefitowner() {
       ["2026-11-27", "owner, 2026-11-27"], ["2026-11-28", "owner, 2026-11-27"]] | map([$a, "", (.[] | "Benefit approved: \(.)")] | join("\n")) | (50, 51) as $n | map(if $n == 51 then sub("2026-11-10"; "2026-11-29") else . end) | {number: $n, held: true, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]}),
      (([52, false, [["## First", "2026-11-26", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second", "2026-11-27"], ["## First", "", "## Second", "2026-11-27"]]],
       [53, true, [["2026-11-26", "2026-11-28"], ["2026-11-27", "2026-11-28", "2026-11-29"], ["2026-11-27", "2026-11-25", "2026-11-29", "2026-11-27"], ["2026-11-27", "2026-11-25"]]],
-      [54, false, [["## First", "2026-11-26", "## Second"], ["## First", "2026-11-27", "2026-12-31", "## Second"], ["## First", "2026-11-27", "## Second", "2026-12-31"]]],
-      [55, true, [["Note one.", "Note two.", "## Collaborator", "2026-11-27"], ["## Owner", "2026-11-27", "Note one.", "Note two.", "## Collaborator", "2026-11-27"], ["## Collaborator", "2026-11-27", "Note one.", "Note two."]]]) as [$n, $h, $vs] | $vs
+      [54, false, [["## First", "2026-11-26", "## Second"], ["## First", "2026-11-27", "2026-12-31", "## Second"], ["## First", "2026-11-27", "## Second", "2026-12-31"]]], [61, true, [["Title", "2026-11-27", "Details"], ["Title", "2026-11-27", "2026-11-27", "Details"], ["Revised title", "2026-11-27", "Details"]]],
+      ([55, true, "## Collaborator"], [60, false, "## Owner"] | .[2] as $t | .[:2] + [[["Note one.", "Note two.", "## Collaborator", "2026-11-27"], ["## Owner", "2026-11-27", "Note one.", "Note two.", "## Collaborator", "2026-11-27"], [$t, "2026-11-27", "Note one.", "Note two."]]])) as [$n, $h, $vs] | $vs
       | map([$a, "", (.[] | if test("^20") then "Benefit approved: \(.)" else . end)] | join("\n")) | {number: $n, held: $h, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]})]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"

@@ -50,7 +50,16 @@ def edit(by, text, at, deleted=None):
 A = "Some text.\nBenefit approved: the owner"
 # GitHub's answer for five issues: an approval in a text never edited, by the owner; one the owner added to a
 # collaborator's text; one a stranger added; one whose edit was deleted; and one whose approval the owner's later edit
-# moved by a word, so it is still the owner's.
+# moved by a word, so it is still the owner's; and (#7) one where the owner adds their own heading and approval above a
+# collaborator's, then takes out only the collaborator's heading and approval: the owner's line, kept in the save's
+# common start, is still a yes.
+B7 = ["Note one.\nNote two.\n## Collaborator\nBenefit approved: 2026-11-27",
+      "## Owner\nBenefit approved: 2026-11-27\nNote one.\nNote two.\n## Collaborator\nBenefit approved: 2026-11-27",
+      "## Owner\nBenefit approved: 2026-11-27\nNote one.\nNote two."]
+# (#8) the owner adds the same approval directly below a collaborator's, then takes out their own and changes the title:
+# the line left in the common end is no yes, as the collaborator's copy can take its place.
+B8 = ["Title\nBenefit approved: 2026-11-27\nDetails", "Title\nBenefit approved: 2026-11-27\nBenefit approved: 2026-11-27\nDetails",
+      "Revised title\nBenefit approved: 2026-11-27\nDetails"]
 ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"},
     "i1": {"number": 1, "body": A, "author": {"login": "boss"}, "userContentEdits": {"totalCount": 0, "nodes": []}},
     "i2": {"number": 2, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
@@ -62,8 +71,14 @@ ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": 
     "i5": {"number": 5, "body": "Benefit approved: by the owner\nMore.", "author": {"login": "col"}, "userContentEdits": {
         "totalCount": 3, "nodes": [edit("col", "More.", "2026-11-01T00:00:00Z"),
                                    edit("boss", "Benefit approved: the owner\nMore.", "2026-11-02T00:00:00Z"),
-                                   edit("col", "Benefit approved: by the owner\nMore.", "2026-11-03T00:00:00Z")]}}}}}
-OPEN = [{"number": n, "title": f"t{n}", "body": A} for n in range(1, 6)] + [{"number": 6, "title": "t6", "body": "none"}]
+                                   edit("col", "Benefit approved: by the owner\nMore.", "2026-11-03T00:00:00Z")]}},
+    "i7": {"number": 7, "body": B7[2], "author": {"login": "col"}, "userContentEdits": {"totalCount": 3, "nodes": [
+        edit("col", B7[0], "2026-11-01T00:00:00Z"), edit("boss", B7[1], "2026-11-02T00:00:00Z"),
+        edit("boss", B7[2], "2026-11-03T00:00:00Z")]}},
+    "i8": {"number": 8, "body": B8[2], "author": {"login": "col"}, "userContentEdits": {"totalCount": 3, "nodes": [
+        edit("col", B8[0], "2026-11-01T00:00:00Z"), edit("boss", B8[1], "2026-11-02T00:00:00Z"),
+        edit("boss", B8[2], "2026-11-03T00:00:00Z")]}}}}}
+OPEN = [{"number": n, "title": f"t{n}", "body": A} for n in (1, 2, 3, 4, 5, 7, 8)] + [{"number": 6, "title": "t6", "body": "none"}]
 
 
 class Benefit(unittest.TestCase):
@@ -79,8 +94,13 @@ class Benefit(unittest.TestCase):
             want = jq(m[1], OPEN, "--slurpfile", "r", f.name)
         finally:
             os.unlink(f.name)
-        self.assertEqual(enc(benefit.benefityes(OPEN, ANSWER)), want)
-        self.assertEqual(benefit.wanted(OPEN), [1, 2, 3, 4, 5])
+        got = benefit.benefityes(OPEN, ANSWER)
+        self.assertEqual(enc(got), want)
+        # Bug it catches: #7's owner line was taken as the copy taken out, as the copies of the line fell from two to one.
+        self.assertEqual([i.get("benefitYes") for i in got if i["number"] == 7], [True], "issue #7: " + enc(got))
+        # Bug it catches: #8's owner line, left in the common end, was kept for sure, so the owner's removed yes stayed.
+        self.assertEqual([bool(i.get("benefitYes")) for i in got if i["number"] == 8], [False], "issue #8: " + enc(got))
+        self.assertEqual(benefit.wanted(OPEN), [1, 2, 3, 4, 5, 7, 8])
 
 
 class ReleaseFix(unittest.TestCase):

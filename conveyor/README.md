@@ -3092,8 +3092,9 @@ a step that failed and blocked the card. `conveyor.sh history misses` with no ca
 the steps of the last 7 days, and the number of cards (`cards`). The cost is the cache write price of the model that
 ran the step, from the built-in prices and the pack's `prices`, at the 5-minute or the 1-hour price when all of the
 step's cache writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens gets `usd` null
-when the step wrote at both cache times, when its model has no price or when more than one model ran the step. A sum
-for a cause is null when one of its costs is null.
+when the step wrote at both cache times, when its model has no price, when more than one model ran the step or when
+its misses come from tries on more than one model (`missModels`, for example after `control model` between two tries).
+A sum for a cause is null when one of its costs is null.
 
 Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked, end}`. `time` is the
 start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `end`
