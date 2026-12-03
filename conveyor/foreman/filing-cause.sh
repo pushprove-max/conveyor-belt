@@ -280,8 +280,8 @@ heredocs() {
 }
 # filing_read <hook input>: reads the issue text of a filing command, once, for no_cause and no_design: 0 when the
 # command files an issue, with one entry for each issue it files (filing_parts) in FT_TEXTS, FT_TIS, FT_OS,
-# FT_UNREADS, FT_DWS, FT_DWODDS, FT_STDINS and FT_RAWS, each as filing_part reads it; 1 when it files none (the eight are then not set).
-FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=() FT_RAWS=()
+# FT_UNREADS, FT_DWS, FT_DWODDS, FT_STDINS, FT_DUPS and FT_RAWS, each as filing_part reads it; 1 when it files none (the nine are then not set).
+FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=() FT_DUPS=() FT_RAWS=()
 filing_read() {
   local cmd t p k n d pre='' bo parts=()
   cmd=$(jq -r '.tool_input.command // ""' <<<"$1" 2>/dev/null) || return 1
@@ -293,14 +293,14 @@ filing_read() {
   d=$(jq -r '.cwd // empty | strings' <<<"$1" 2>/dev/null); [ -n "$d" ] || d=$PWD
   t=$(heredocs "$cmd" 0); t=${t//$'\\\n'/}; t=${t//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] || files "$1" || return 1
-  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=() FT_RAWS=()
+  FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=() FT_DUPS=() FT_RAWS=()
   mapfile -d '' parts < <(filing_parts "$cmd"); printf -v t '%s' "${parts[@]}"; pre=${cmd:0:${#cmd} - ${#t}}
   # A part with more than one `"$(cat <file>)"` body word is read once for each, so each file is checked alone.
   for p in "${parts[@]}"; do
     k=0 bo=$(heredocs "$pre" 0); [[ $pre != *$'\n' ]] || bo+=$'\n'
     while :; do
       filing_part "$p" "$k" "$d" "$bo"
-      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD") FT_DWS+=("$FT_DW") FT_DWODDS+=("$FT_DWODD") FT_STDINS+=("$FT_STDIN") FT_RAWS+=("$FT_RAW")
+      FT_TEXTS+=("$FT_TEXT") FT_TIS+=("$FT_TI") FT_OS+=("$FT_O") FT_UNREADS+=("$FT_UNREAD") FT_DWS+=("$FT_DW") FT_DWODDS+=("$FT_DWODD") FT_STDINS+=("$FT_STDIN") FT_DUPS+=("$FT_DUP") FT_RAWS+=("$FT_RAW")
       n=$FT_NCAT k=$((k + 1))
       [ "$k" -lt "$n" ] || break
     done
@@ -483,8 +483,8 @@ nested() {
   local -x LC_ALL=C
   [ "${1:${#2}:1}" = x ]
 }
-# BF, BF_AT: the body file body_file (filing-donewhen.sh) found. GH_WORD: filing_part's word pattern (body_file, owned).
-BF='' BF_AT=0 GH_WORD="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\]|[^[:space:]'\"\\\\\$])+)"
+# BF, BF_AT, BF_DUP: the body file and repeated `body=` fields body_file (filing-donewhen.sh) found. GH_WORD: filing_part's word pattern (body_file, owned).
+BF='' BF_AT=0 BF_DUP='' GH_WORD="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\]|[^[:space:]'\"\\\\\$])+)"
 # cd_dir <dir> <text> [<bytes>] [<before>]: the folder that a command started in <dir> is in at the end of the text (its
 # first <bytes> bytes when given and not empty: an offset body_file counts in bytes is cut in bytes, as a character such
 # as `é` is more than one), the command text <before> it read first, printed, as a relative body file is read from
@@ -590,12 +590,12 @@ inline_bodies() {
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
 # no_cause), FT_TI 1 for a `testissue` and FT_O the part without its comments and here-document bodies, FT_UNREAD the
 # path of the body file it names when that file cannot be read (else empty), FT_DW the body text the Done-when check
-# reads (issue_no_donewhen), FT_DWODD a body option word it cannot read (dw_bodies), FT_STDIN the stdin redirections of a filing command with `--body-file -` that gives stdin more than once or in a form stdin_reds cannot read (stdin_redirs, stdin_words; else empty). FT_NCAT: how many `"$(cat <file>)"` body
+# reads (issue_no_donewhen), FT_DWODD a body option word it cannot read (dw_bodies), FT_STDIN the stdin redirections of a filing command with `--body-file -` that gives stdin more than once or in a form stdin_reds cannot read (stdin_redirs, stdin_words; else empty), FT_DUP the two or more `body=` fields of one (body_file; else empty). FT_NCAT: how many `"$(cat <file>)"` body
 # words the part has; the text read carries the file of the one numbered k (from 0, the default). A relative body file
 # is read from <dir> (the folder the command starts in, the current one by default) moved by the `cd` commands before
 # it (cd_dir), in <before> (the command text before the part, with its comments and here-document bodies left out, as
 # in FT_O) and in the part.
-FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DW='' FT_DWODD='' FT_STDIN='' FT_RAW=0
+FT_TEXT='' FT_TI=0 FT_O='' FT_UNREAD='' FT_NCAT=0 FT_DW='' FT_DWODD='' FT_STDIN='' FT_DUP='' FT_RAW=0
 filing_part() {
   local cmd=$1 k=${2:-0} d=${3-$PWD} f t ti=0 fc='' bd r='' bo=${4-}
   # u: the command with its shell comments made spaces (uncommented), as bash reads no word in them. o: u with its
@@ -607,7 +607,7 @@ filing_part() {
   o=$(heredocs "$cmd" 0)
   # j: o with its line continuations (a backslash before a newline) taken out, as Bash reads its words.
   local j=${o//$'\\\n'/}
-  FT_UNREAD='' FT_NCAT=0 FT_DWODD='' FT_STDIN='' f=''
+  FT_UNREAD='' FT_NCAT=0 FT_DWODD='' FT_STDIN='' FT_DUP='' f=''
   # jc: the command in j that files the issue (filing_cmd): its body options are read there, not in a later command.
   local jc ja
   jc=$(filing_cmd "$j"); ja=${j%%"$jc"*}
@@ -642,8 +642,8 @@ filing_part() {
   # here-document (`; printf '%s\n' $'## Cause\n...'`) is no text of the issue. They are read from where the command that pipes into it starts (ps, pipe_start): a body piped in
   # (`cat <<EOF | gh issue create --body-file -`) is there; an earlier command's (`cat <<EOF; gh ...`) or one whose output goes away (`cat <<EOF >x |`) is not. No command found (`0 0`) reads no text. A piped command's text is read only when it gives the body as written (piped_from: a bare `cat` into `--body-file -`).
   ps=$(piped_from "$q2" "${sp% *}" "$f" "$se")
-  # sf: `--body-file -` with two or more stdin redirections (stdin_redirs: `<<<'x' <<BAD`, `< good.md <<BAD`) files the last alone, as Bash gives stdin only the last: none is read, and the checks refuse it naming them (FT_STDIN, unread_refusal).
-  local rs=''; [ -z "$sf" ] || rs=$(stdin_redirs "$h2" "$q2" "${sp% *}" "$se"); if [[ $rs == *$'\n'* ]]; then FT_TEXT='' FT_RAW=0 FT_TI=$ti FT_O=$o FT_UNREAD='' FT_DW='' FT_DWODD='' FT_STDIN=${rs//$'\n'/, }; return 0; fi
+  # sf: `--body-file -` with two or more stdin redirections (stdin_redirs: `<<<'x' <<BAD`, `< good.md <<BAD`) files the last alone, as Bash gives stdin only the last: none is read, and the checks refuse it naming them (FT_STDIN, unread_refusal). So are two or more `body=` fields (BF_DUP, body_file: no gh files the last alone), named in FT_DUP.
+  local rs=''; [ -z "$sf" ] || rs=$(stdin_redirs "$h2" "$q2" "${sp% *}" "$se"); [[ $rs == *$'\n'* ]] || rs=''; if [ -n "$rs$BF_DUP" ]; then FT_TEXT='' FT_RAW=0 FT_TI=$ti FT_O=$o FT_UNREAD='' FT_DW='' FT_DWODD='' FT_STDIN=${rs//$'\n'/, } FT_DUP=$BF_DUP; return 0; fi
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the inline bodies read as Bash reads them (dw_bodies) and a body file whole,
   # each with its fenced blocks kept. Only the here-documents gh reads as the body are read (heredoc_span: not a title's `--title "$(cat <<EOF ...)"`). With none (a here-document of the filing command itself that gh does not read, own_heredoc `no`), the inline bodies are read in h2, where the bodies are spaces (`--body "It breaks." <<EOF` files `It breaks.`).
   # hsp: the span heredoc_span prints; hs keeps the here-string flag the inline readers below are given. hq: the text of that span in q2 (cut in bytes, bcut, as heredoc_span counts them) without its line continuations: the here-document branch is taken only for a `<<WORD` there (own_heredoc `body` has one), so a title's here-document sends no `--body $'...'` or `"$(cat <file>)"` body to it.
@@ -704,11 +704,11 @@ has_heading() {
   [[ $FT_TEXT =~ ${hs}${t}${he} ]]
 }
 # filing_each <check>: 0 when the check is 0 for one issue of the command filing (read by filing_read), with FT_TEXT,
-# FT_TI, FT_O, FT_UNREAD, FT_STDIN, FT_DW, FT_DWODD and FT_RAW set to that issue's; 1 when it is 0 for none.
+# FT_TI, FT_O, FT_UNREAD, FT_STDIN, FT_DUP, FT_DW, FT_DWODD and FT_RAW set to that issue's; 1 when it is 0 for none.
 filing_each() {
   local i
   for i in "${!FT_TEXTS[@]}"; do
-    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]} FT_DW=${FT_DWS[i]} FT_DWODD=${FT_DWODDS[i]-} FT_STDIN=${FT_STDINS[i]-} FT_RAW=${FT_RAWS[i]-0}
+    FT_TEXT=${FT_TEXTS[i]} FT_TI=${FT_TIS[i]} FT_O=${FT_OS[i]} FT_UNREAD=${FT_UNREADS[i]} FT_DW=${FT_DWS[i]} FT_DWODD=${FT_DWODDS[i]-} FT_STDIN=${FT_STDINS[i]-} FT_DUP=${FT_DUPS[i]-} FT_RAW=${FT_RAWS[i]-0}
     "$1" && return 0
   done
   return 1
@@ -723,7 +723,7 @@ issue_no_cause() {
   grep -qiE "(^|[[:space:]])(--label|-l)(=|[[:space:]]+)?[\"']?([^[:space:]\"']*,)?bug([,\"'[:space:]]|\$)" <<<"$FT_O"
 }
 # cause_refusal: the refusal text of no_cause: NO_CAUSE, or, when the body the command gives cannot be read, a text that
-# names its file or its stdin redirections (unread_refusal), as its Cause section could not be seen.
+# names its file, its stdin redirections or its repeated `body=` fields (unread_refusal), as its Cause section could not be seen.
 cause_refusal() { unread_refusal '"## Cause" section' || printf '%s' "$NO_CAUSE"; }
 # no_design: 0 when the command filing (read by filing_read) files an issue with a `## What to build` section and no
 # `## Design` section.
@@ -766,7 +766,7 @@ issue_files() {
       && if [ "$RD_C" = 1 ]; then rest_post; else [[ $t =~ ${s}${fl}[^[:space:]] ]]; fi; }; }; }
 }
 # benefit_refusal: the refusal text of no_benefit: NO_BENEFIT, or, when the body the command gives cannot be read, a text
-# that names its file or its stdin redirections (unread_refusal).
+# that names its file, its stdin redirections or its repeated `body=` fields (unread_refusal).
 benefit_refusal() { unread_refusal '"Benefit:" line' || printf '%s' "$NO_BENEFIT"; }
 # rest_data, rest_body, rest_post: filing-cause-rest.sh; body_file, no_donewhen, nohere, dw_bodies, dw_part, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
 . "${BASH_SOURCE[0]%/*}/filing-cause-rest.sh" && . "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1

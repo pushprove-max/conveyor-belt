@@ -215,13 +215,15 @@ stdin_words() {
 }
 # unread_refusal <what>: prints the refusal for a body that cannot be read, naming <what> (`"## Cause" section`) as the
 # part that could not be checked: the body file's path (FT_UNREAD), or the stdin redirections (FT_STDIN) of a command
-# that reads its body from stdin and gives stdin more than once (stdin_redirs) or in a form stdin_reds cannot read. 1
-# when neither.
+# that reads its body from stdin and gives stdin more than once (stdin_redirs) or in a form stdin_reds cannot read, or
+# the two or more `body=` fields of a `gh api` command (FT_DUP, body_file). 1 when none.
 unread_refusal() {
   if [ -n "$FT_UNREAD" ]; then
     printf 'Not run: the body file %s cannot be read, so its %s could not be checked. Write the file there, or name the path of a file that exists, and run the command again.' "$FT_UNREAD" "$1"
   elif [ -n "$FT_STDIN" ]; then
     printf 'Not run: the command reads its body from stdin (--body-file -) and gives stdin with %s. Bash uses only the last one, and this check reads only one < file, <<WORD or <<< word, so its %s could not be checked. Give the body once in one of those forms, or name a file with --body-file <file>, and run the command again.' "$FT_STDIN" "$1"
+  elif [ -n "$FT_DUP" ]; then
+    printf 'Not run: the command gives the body field more than once: %s. Some gh versions refuse the command, and others send a -F field in place of a -f field, so its %s could not be checked. Give one body= field, and run the command again.' "$FT_DUP" "$1"
   else return 1; fi
 }
 # heredoc_span <text> <at> <end> <own> <from> <body file>: the span `<from> <to>` (places in bytes in the text, as

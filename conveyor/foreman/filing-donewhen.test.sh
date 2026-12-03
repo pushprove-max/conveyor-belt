@@ -38,6 +38,11 @@ oddbody() { # <command> <word>: the hook refuses it by the body option word it c
   jq -e --arg w "$2" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("body option " + $w + " ") and contains("## Done when"))' <<<"$out" >/dev/null \
     || fail "a quoted body option word was not refused by name; command: $1; output: $out"
 }
+dupbody() { # <command> <fields>: the hook refuses it by the two or more `body=` fields it names
+  out=$(hook "$1")
+  jq -e --arg w "Not run: the command gives the body field more than once: $2. " '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith($w))' <<<"$out" >/dev/null \
+    || fail "a command with more than one body= field was not refused by those fields ($2); command: $1; output: $out"
+}
 emptydw() { # <command>: the body text the Done-when check reads for it (filing_part's FT_DW) is empty
   out=$(source "$SRC/filing-cause.sh" && filing_part "$1" && printf '%s' "$FT_DW")
   [[ $out != *[![:space:]]* ]] || fail "the Done-when check read a body gh does not file; command: $1; body read: $out"
@@ -127,10 +132,11 @@ filed "gh api repos/example/alpha/issues -f 'body=## Done when
 - The row shows.
 Benefit: the owner asked for it.' -f title=example"
 # Bug caught (review E2): dw_bodies joined every body of the command, but gh files only the last of a repeated `--body`,
-# `-b` or `body=` field, so an earlier body with a section passed a last one without.
+# `-b` or `body=` field, so an earlier body with a section passed a last one without (two `body=` fields: t_lastfile).
 nodonewhen "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' --body 'Benefit: a row.'"
 nodonewhen "gh issue create --title x -b \$'Benefit: a row.\n## Done when\n- The row shows.' -b 'Benefit: a row.'"
-nodonewhen "gh api repos/example/alpha/issues -f \$'body=Benefit: a row.\n## Done when\n- The row shows.' -f title=x -f 'body=Benefit: a row.'"
+dupbody "gh api repos/example/alpha/issues -f \$'body=Benefit: a row.\n## Done when\n- The row shows.' -f title=x -f 'body=Benefit: a row.'" \
+  "-f \$'body=Benefit: a row.\n## Done when\..., -f 'body=Benefit: a row.'"
 filed "gh issue create --title x --body 'Benefit: a row.' --body \$'Benefit: a row.\n## Done when\n- The row shows.'"
 # Bug caught: dw_bodies read `--body` and `-b` only with a blank or `=` and a character after, but gh's flag parser also
 # takes `-b<v>`, `-b=<v>` and an empty `--body=`, so an earlier body with a section passed a last one without.
@@ -160,36 +166,43 @@ out=$(source "$SRC/filing-cause.sh" && FT_UNREAD=none.md FT_STDIN='' FT_DWODD=''
 # Only the last body counts, as gh files the last of a repeated `--body` or `-b`.
 # Bug caught: GH_FIELDOPT read a field option only with a blank or `=` after it, but gh's flag parser also takes a
 # field joined to it (`-fbody=<v>`), so both body readers took an earlier `body=` field and a last body with no
-# Benefit: line (inline_bodies) or no section (dw_bodies) passed. A field option word written with a quote (`'-f'`)
-# is one dw_bodies cannot read: it is refused by that word, not read past.
+# Benefit: line (inline_bodies) or no section (dw_bodies) passed. A joined field is now counted as a second `body=`
+# field, which is refused by name (t_lastfile). A field option word written with a quote (`'-f'`) is one dw_bodies
+# cannot read: it is refused by that word, not read past.
 t_joinfield() {
 case_ joinfield
 # good: the proof input's first field value, written as the proof writes it (`body=$'...'`).
-local good="body=\$'Benefit: a row.\n## Done when\n- The row shows.'"
-nobenefit "gh api repos/example/alpha/issues -f title=x -f $good -fbody='See body=Benefit: example'"
-nodonewhen "gh api repos/example/alpha/issues -f title=x -f $good -Fbody='Benefit: a row.'"
-oddbody "gh api repos/example/alpha/issues -f title=x -f $good '-f' body='See body=Benefit: example'" "'-f'"
-filed "gh api repos/example/alpha/issues -f title=x -f 'body=Benefit: a row.' -f$good"
+local good="body=\$'Benefit: a row.\n## Done when\n- The row shows.'" gw="-f body=\$'Benefit: a row.\n## Done when\..."
+dupbody "gh api repos/example/alpha/issues -f title=x -f $good -fbody='See body=Benefit: example'" "$gw, -fbody='See body=Benefit: example'"
+dupbody "gh api repos/example/alpha/issues -f title=x -f $good -Fbody='Benefit: a row.'" "$gw, -Fbody='Benefit: a row.'"
+oddbody "gh api repos/example/alpha/issues -f title=x '-f' body='See body=Benefit: example'" "'-f'"
+filed "gh api repos/example/alpha/issues -f title=x -f$good"
 }
 t_lastfile() {
 case_ lastfile
-# Bug caught (follow-up of a review finding): body_file took the first `-F body=@<file>` field for the body, so neither
-# check read a later body field, which gh files: blank, joined or quoted. The quoted option word is refused by name.
+# Bug caught (follow-up of a review finding): the hook checked the last of two or more `body=` fields, but gh does not
+# file it: gh 2.106 refuses a repeated field, and gh 2.45 files a `-F` field over any `-f` one, so a `-F body=@plain.md`
+# before a good `-f body=` was filed with no Done-when section. Each such command is refused by its body fields: blank,
+# joined, quoted or `--raw-field`.
 printf 'Benefit: a row.\n## Done when\n- The row shows.\n' > "$M/good.md"
 printf 'Benefit: a row.\n' > "$M/plain.md"
-nodonewhen "gh api repos/example/alpha/issues -F title=x -F body=@good.md -Fbody='Benefit: a row.'"
-nodonewhen "gh api repos/example/alpha/issues -F title=x -F body=@good.md --raw-field body='Benefit: a row.'"
-nodonewhen 'gh api repos/example/alpha/issues -F title=x -F body=@good.md -F body=@plain.md'
-nobenefit "gh api repos/example/alpha/issues -F title=x -F body=@good.md -f body=\$'Details.\n## Done when\n- The row shows.'"
-oddbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md '-f' body='Benefit: a row.'" "'-f'"
-filed 'gh api repos/example/alpha/issues -F title=x -F body=@plain.md -F body=@good.md'
-filed "gh api repos/example/alpha/issues -F title=x -f body='Benefit: a row.' -Fbody=@good.md"
+dupbody "gh api repos/example/alpha/issues -F title=x -F body=@plain.md -f body=\$'Benefit: a row.\n## Done when\n- The row shows.'" \
+  "-F body=@plain.md, -f body=\$'Benefit: a row.\n## Done when\..."
+dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md -Fbody='Benefit: a row.'" "-F body=@good.md, -Fbody='Benefit: a row.'"
+dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md --raw-field body='Benefit: a row.'" "-F body=@good.md, --raw-field body='Benefit: a row.'"
+dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md -f body=\$'Details.\n## Done when\n- The row shows.'" \
+  "-F body=@good.md, -f body=\$'Details.\n## Done when\n- The ..."
+dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md '-f' body='Benefit: a row.'" "-F body=@good.md, '-f' body='Benefit: a row.'"
+dupbody 'gh api repos/example/alpha/issues -F title=x -F body=@plain.md -F body=@good.md' '-F body=@plain.md, -F body=@good.md'
+dupbody "gh api repos/example/alpha/issues -F title=x -f body='Benefit: a row.' -Fbody=@good.md" "-f body='Benefit: a row.', -Fbody=@good.md"
+# One body field among other repeated fields is no repeated body.
+filed 'gh api repos/example/alpha/issues -f title=x -f title=y -F body=@good.md'
 # Bug caught (review E1): body_file took any later field option word with a quote for a quoted option, so a bare `-F`
 # with a quoted title value dropped the good body file and the post was refused.
 filed "gh api repos/example/alpha/issues -F body=@good.md -Ftitle='Fix the cache'"
 # Bug caught (review E2): body_file read the raw text, not the word gh is given, so a quoted `=` (`-F'=body=x'`, which
 # gh's parser reads as `-F body=x`) hid a later body field and the file's section passed it.
-nodonewhen "gh api repos/example/alpha/issues -F title=x -F body=@good.md -F'=body=Benefit: a row.'"
+dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md -F'=body=Benefit: a row.'" "-F body=@good.md, -F'=body=Benefit: a row.'"
 }
 t_lastbody() {
 case_ lastbody

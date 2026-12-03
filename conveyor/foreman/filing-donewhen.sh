@@ -8,8 +8,8 @@
 # `-b`, the title of `ask <project> testissue` or a `<<<` of stdin (not `3<<<`: otherfd; only when <here> is 1: gh
 # reads the here-string, filing_part hs), or the word `body=<text>` after `-f`, `-F`, `--field` or
 # `--raw-field`, read as Bash reads it (shell_word): the text after the quote that closes it (`' --title x`) is none of
-# it. Only the last body counts, as gh files the last of a repeated `--body` or `body=` field: an earlier one with a
-# section never stands in for a last one without. A last `body=@<file>` field names a body file, so it prints no text;
+# it. Only the last body counts, as gh files the last of a repeated `--body` (filing_part refuses two or more `body=`
+# fields before this reads them: body_file): an earlier one with a section never stands in for a last one without. A last `body=@<file>` field names a body file, so it prints no text;
 # a last `"$(cat <file>)"` body, of the shape filing_part reads (<cat body>, cv) and a whole word (dw_catend), prints
 # none and exits 3, so filing_part adds that file's text, and no other; a last `"$(cat` or `"$(<` body of any other
 # shape (`"$(cat a.md b.md)"`, `"$(cat a.md)"x`) prints its option word and exits 4.
@@ -100,9 +100,11 @@ owned() {
 # (filing_part reads the `cd` commands before it); 1 when it names none. `--body-file` (and the `-F` of
 # `gh issue create`) takes a file name. `gh api`'s `-F` and `--field` take a field (`key=value`): only a `body=@<file>`
 # one names a body file, the part after the `@` (a `title=x` field is none, so the next option is read). `-f` and
-# `--raw-field` send `@<file>` as text. gh files the last of a repeated body, so the last `--body-file` or `body=`
+# `--raw-field` send `@<file>` as text. gh files the last of a repeated `--body-file`, so the last one or `body=`
 # field is read: a last field that is no file names none, and the inline readers read it (dw_bodies refuses a quoted
-# option word, `'-f' body=x`, by name). Each word is read as Bash gives it to gh (dw_word, shell_word: quotes taken
+# option word, `'-f' body=x`, by name). gh does not file the last of two or more `body=` fields: one gh refuses them,
+# an older one files a `-F` field over any `-f` one. So BF_DUP names them (each cut at 40 bytes), for filing_part to
+# refuse; else it is empty. Each word is read as Bash gives it to gh (dw_word, shell_word: quotes taken
 # out) and as gh's flag parser reads it: `-F<v>`, `-F=<v>` (one `=` taken off), `-F <v>`, `--field=<v>` or
 # `--field <v>`, so no quote or `=` can hide a field (`-F'=body=x'` is the field `body=x`). A word that is the value of
 # the word before it (GH_VALOPT, as owned reads it: `--title --body-file=x.md` gives gh the title `--body-file=x.md`),
@@ -110,7 +112,7 @@ owned() {
 # no option. The places are counted in bytes (LC_ALL=C), as cd_dir cuts them.
 body_file() {
   local -x LC_ALL=C
-  local s=$1 tl r=$1 n m w o=0 at p='' pa=0 pv='' iv rt='' rc o2 v ow bf='' ba=''
+  local s=$1 tl r=$1 n m w o=0 at p='' pa=0 pv='' iv rt='' rc o2 v ow bf='' ba='' bw='' nb=0 x
   tl=$(toplevel "${s//x/y}")
   while [ -n "$r" ]; do
     n=${r%%[![:space:];&|]*}; o=$((o + ${#n})); r=${r:${#n}}; [ -n "$r" ] || break
@@ -134,10 +136,14 @@ body_file() {
     [ -n "$o2" ] && [ -n "$v" ] || continue
     if [[ $o2 != --body-file && $v == *=* ]]; then
       [[ $v == body=* ]] || continue
+      x=${s:ow:at+${#m}-ow} x=${x//$'\n'/ }; [ "${#x}" -le 40 ] || x="${x:0:40}..."; bw+=${bw:+, }$x nb=$((nb + 1))
       if [[ $v == body=@?* && $o2 != -f && $o2 != --raw-field ]]; then bf=${v#body=@} ba=$ow; else bf='' ba=''; fi
     elif [[ $o2 != -f && $o2 != --raw-field ]]; then bf=$v ba=$ow
     fi
   done
+  [ "$nb" -gt 1 ] || bw=''
+  # shellcheck disable=SC2034 # BF_DUP: read by filing_part (filing-cause.sh), which sources this file
+  BF_DUP=$bw
   [ -n "$bf" ] || return 1
   # shellcheck disable=SC2034 # BF, BF_AT: read by filing_part (filing-cause.sh), which sources this file
   BF=$bf BF_AT=$ba
@@ -269,8 +275,8 @@ issue_no_donewhen() {
   ! issueform "$FT_DW" > /dev/null
 }
 # donewhen_refusal: the refusal text of no_donewhen: ISSUEFORM_WHY (lib/issueform.sh, which lib.sh sources), the text
-# gh_write gives, or, when the body the command gives cannot be read, a text that names its file or its stdin
-# redirections (unread_refusal, filing-cause-case.sh), or, for a body option word dw_bodies cannot read, a text that
+# gh_write gives, or, when the body the command gives cannot be read, a text that names its file, its stdin
+# redirections or its repeated `body=` fields (unread_refusal, filing-cause-case.sh), or, for a body option word dw_bodies cannot read, a text that
 # names that word (FT_DWODD).
 donewhen_refusal() {
   if unread_refusal '"## Done when" section'; then :

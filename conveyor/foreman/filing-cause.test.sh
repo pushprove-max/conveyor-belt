@@ -451,10 +451,15 @@ for c in "gh issue create --title 'Café fails' --body-file $T/good.md" "gh api 
 done
 nobenefit "gh api repos/example/alpha/issues -F title=x -F body=@$T/bad.md"
 # Bug caught (review F3): with no body option the check read the command whole, where a `body=` inside the field's
-# Markdown started a line, so `See body=Benefit:` passed; the last `body=` field is read as gh is given it.
+# Markdown started a line, so `See body=Benefit:` passed. Two `body=` fields give no body each gh files (one gh refuses
+# them), so the Benefit check refuses them by name, in either order (filing-donewhen.test.sh t_lastfile).
 nobenefit "gh api repos/example/alpha/issues -f title=x -f body=\$'See body=Benefit: example\n## Done when\n- The row shows.'"
-nobenefit "gh api repos/example/alpha/issues -f body=\$'Benefit: a row.\n## Done when\n- The row shows.' -f body='See body=Benefit: x'"
-filed "gh api repos/example/alpha/issues -f body='See body=Benefit: x' -f body=\$'Benefit: a row.\n## Done when\n- The row shows.'"
+for c in "-f body=\$'Benefit: a row.\n## Done when\n- The row shows.' -f body='See body=Benefit: x'" \
+  "-f body='See body=Benefit: x' -f body=\$'Benefit: a row.\n## Done when\n- The row shows.'"; do
+  out=$(hook "gh api repos/example/alpha/issues $c")
+  jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: the command gives the body field more than once: ") and contains("\"Benefit:\" line")' <<<"$out" >/dev/null \
+    || fail "two body= fields were not refused by the Benefit check; command: gh api repos/example/alpha/issues $c; output: $out"
+done
 # Bug (E3): another command's `--body-file` gave a `gh api` post the Benefit line its own body file does not have.
 nobenefit "printf '%s\n' --body-file \"$T/good.md\"; gh api repos/example/alpha/issues -F body=@$T/bad.md"
 # Bug (E3): `gh issue create` or `gh api` in a later printf's words was taken for the filing command, so its
