@@ -137,14 +137,16 @@ unfenced() { # <inline> <quote> <text> [<mark>]
 # BODY, BODY_WHY: the body body_read read, or why it read none. BODY_MAX: the largest body file it reads, in bytes.
 BODY='' BODY_WHY='' BODY_MAX=262144
 # body_real <var> <path>: p_realpath's path in <var>, its own trailing newlines kept (the `x`), as $() alone strips them:
-# a file "body.md<newline>" in the temp folder was checked as the path "body.md", a link out of it.
+# a temp folder "tmp<newline>" was checked as the folder "tmp".
 body_real() { local r; r=$(p_realpath "$2" && printf x) && r=${r%x} && printf -v "$1" '%s' "${r%$'\n'}"; }
 # body_read <path> <root>: BODY, the issue body in the file (a CRLF line end read as LF, as issueform reads it), and 0;
 # else BODY_WHY, why it read none, which starts with the path as given, and 1. The file is opened first, and each check
-# is of the file it opened (body_open): its path is resolved with p_realpath (lib/portable.sh, which the caller sources)
-# after the open, and a path, or a symlink, that ends outside $TMPDIR (/tmp when it is not set) and outside <root> (the
-# repository; with <root> empty, the temp folder alone) is refused, and so is a file whose device and inode are not
-# those of the file open (a link changed between the open and the check), a file that is no readable regular file, and
+# is of the file it opened (body_open): after the open, its folder is resolved from inside it (p_devino and p_realpath:
+# lib/portable.sh, which the caller sources), and a path, or a symlink, that ends outside $TMPDIR (/tmp when it is not
+# set) and outside <root> (the repository; with <root> empty, the temp folder alone) is refused, and so is a file in a
+# folder below them that is another user's or writable by another user (body_safe), a file whose
+# device and inode are not those of the file open, as named in that folder (a link changed between the open and the
+# check), a file that is no readable regular file, and
 # one over BODY_MAX bytes, counted in the one read of the open file, which stops one byte past the limit.
 # check-issue.sh and filing_read both read a body file with it, with CONVEYOR_MAIN as <root>.
 body_read() {
@@ -159,15 +161,71 @@ body_read() {
   exec {fd}<&-
   return "$rc"
 }
-# body_open <path> <root> <fd>: body_read's checks of the file open on <fd> as <path>, and its read.
+# body_at <folder> <name> <allowed folder>...: a line with the device and inode of <name> in <folder> (empty when it is
+# not there), a line with the length of its path, the path (the folder it is in, and its name there), then, on exit 3,
+# the folder that body_safe refused. A <name> that is a symlink is followed, a folder at a time, up to 40 links. The folder is resolved and
+# checked, and the inode read, in one subshell that has changed into it: all name that one folder, whatever a link in
+# the path names before or after. Its path is from the external `pwd -P` (getcwd); Bash's own `pwd -P` resolves the
+# folder's old path by name again, so a link there can move it. Exit 1 when a folder cannot be entered or the name is no
+# file name, 2 when the folder is in no allowed folder, 3 when body_safe refuses one on the way up.
+body_at() (
+  local name=$2 t n=0 w rc=0
+  cd -P -- "$1" 2>/dev/null || exit 1
+  while [ -L "$name" ] && ((n++ < 40)); do
+    t=$(readlink -- "$name" && printf x) && t=${t%x} && t=${t%$'\n'} && [ -n "$t" ] || exit 1
+    [[ $t != */* ]] || { cd -P -- "${t%/*}/" 2>/dev/null || exit 1; }
+    name=${t##*/}
+  done
+  [[ -n $name && $name != . && $name != .. ]] || exit 1
+  t=$(env pwd -P && printf x) && t=${t%x} && t=${t%$'\n'} || exit 1
+  # Checked before the inode is read: once each folder up to the allowed one is the user's alone, no other user can
+  # move it or put a file in it, so the file read by name is one the user put in the allowed folder.
+  w=$(body_safe "${@:3}" && printf x) || rc=$?
+  ((rc == 0 || rc == 2 || rc == 3)) || exit 1
+  w=${w%x} t=${t%/}/$name
+  printf '%s\n%s\n%s%s' "$(p_devino "$name")" "${#t}" "$t" "${w%$'\n'}"
+  exit "$rc"
+)
+# body_safe <allowed folder>...: 0 when the folder the shell is in, or one above it, is an allowed folder (by device and
+# inode, read as the walk up by `..` reaches it), and each folder below that one is the user's own and writable by no
+# other user (no other write bit, and no group write bit unless its group is the user's own, `id -g`, as a umask of 002
+# makes it): a folder another user can write to, a parent of the body path they control, can be moved out of the
+# allowed folder, or be given a file from outside, after the check. 2 when the walk reaches the
+# root (/) first; 3, with the path of the folder (from the external `pwd -P`), when a folder is another user's or
+# writable by one; 1 when a folder cannot be read. Run in a subshell: it changes the folder.
+body_safe() (
+  local a s up o w g n=0 ok=" "
+  g=$(id -g) || exit 1
+  for a; do s=$(p_devino "$a") && ok+="${s/ /:} "; done
+  s=$(p_devino .) || exit 1
+  while ((n++ < 256)); do
+    [[ $ok != *" ${s/ /:} "* ]] || exit 0
+    o=$(p_owner .) && [[ $o =~ ^([0-9]+)\ ([0-9]+)\ ([0-7]+)$ ]] || exit 1
+    w=8#002; [ "${BASH_REMATCH[2]}" = "$g" ] || w=8#022
+    [[ ${BASH_REMATCH[1]} == "$EUID" ]] && (((8#${BASH_REMATCH[3]} & w) == 0)) || { env pwd -P; exit 3; }
+    cd -P .. 2>/dev/null && up=$(p_devino .) || exit 1
+    [ "$up" != "$s" ] || exit 2
+    s=$up
+  done
+  exit 1
+)
+# body_open <path> <root> <fd>: body_read's checks of the file open on <fd> as <path> (resolved by body_at), and its read.
 body_open() {
-  local path='' root='' tmp='' f size
-  body_real path "$1" && body_real tmp "${TMPDIR:-/tmp}" && { [ -z "$2" ] || body_real root "$2"; } \
+  local dir=. path='' root='' tmp='' ino='' at n rc=0 k f size
+  [[ $1 != */* ]] || dir=${1%/*}/
+  body_real tmp "${TMPDIR:-/tmp}" && { [ -z "$2" ] || body_real root "$2"; } \
     || { BODY_WHY="$1: the path cannot be resolved"; return 1; }
+  at=$(body_at "$dir" "${1##*/}" "$tmp" ${root:+"$root"}) || rc=$?
+  ((rc != 1)) || { BODY_WHY="$1: the path cannot be resolved"; return 1; }
+  ino=${at%%$'\n'*} at=${at#*$'\n'} n=${at%%$'\n'*} at=${at#*$'\n'}
+  [[ $n =~ ^[0-9]+$ ]] || { BODY_WHY="$1: the path cannot be resolved"; return 1; }
+  path=${at:0:n} at=${at:n}
   # A body file is one the Foreman wrote: in the temp folder or in the repository, never one a link points out of them to.
-  [[ $path == "$tmp"/?* || (-n $root && $path == "$root"/?*) ]] \
+  [[ $rc != 2 && ($path == "$tmp"/?* || (-n $root && $path == "$root"/?*)) ]] \
     || { BODY_WHY="$1: refused: the file resolves to $path, which is outside the temp folder $tmp${root:+ and the repository $root}"; return 1; }
-  [ -f "$path" ] && [ "$(p_devino - <&"$3")" = "$(p_devino "$path")" ] \
+  ((rc != 3)) || { BODY_WHY="$1: refused: the folder $at, on the way from the file to the temp folder or the repository, is another user's or writable by another user, who could move it or put a file in it"; return 1; }
+  k=$(p_devino - <&"$3")
+  [ -f "/dev/fd/$3" ] && [ -n "$k" ] && [ "$k" = "$ino" ] \
     || { BODY_WHY="$1: refused: the file changed while it was read (the path no longer names the file opened)"; return 1; }
   f=$(mktemp "$tmp/body.XXXXXX") || { BODY_WHY="$1: no temp file to read it into"; return 1; }
   head -c "$((BODY_MAX + 1))" <&"$3" > "$f" && size=$(wc -c < "$f") || { rm -f -- "$f"; BODY_WHY="$1: the file cannot be read"; return 1; }

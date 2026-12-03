@@ -131,37 +131,76 @@ rd "$w" wt.md; [[ $FT_REFUSE == *'outside the temp folder'* ]] \
 }
 
 # D1: body_read checks the file it opened, not the path before it opens it: a link or a size that changes at the
-# point between the open and the read is caught. p_realpath, which body_read calls once on the body path after the
-# open, makes the change there (BEFORE runs before it resolves, AFTER after).
+# point between the open and the read is caught. The change is made where body_read resolves the body path after the
+# open: p_realpath of the path (the reader before the folder was resolved from inside it) or `cd` into its folder (now);
+# BEFORE runs before it resolves, AFTER after, and INO before the file's device and inode are read by its name.
 t_race() {
 case_ race; load
 local d=$TMPDIR/d nc=${GOOD/$'## Cause\nThe file is never trimmed.\n'/}
 mkdir -p "$d" "$T/out/d" && printf '%s\n' "$nc" > "$d/body.md" && printf 'OUTSIDE\n' > "$T/out/d/body.md" \
   && : > "$TMPDIR/empty.md" && head -c 262144 /dev/zero | tr '\0' x > "$TMPDIR/max.md" && printf 'a\n' > "$TMPDIR/grow.md" \
   || fail "the files were not made"
-eval "real_$(declare -f p_realpath)"
-AT='' BEFORE='' AFTER=''
+eval "real_$(declare -f p_realpath)"; eval "real_$(declare -f p_devino)"
+AT='' BEFORE='' AFTER='' INO=''
 p_realpath() { local r; [ "$1" != "$AT" ] || $BEFORE; real_p_realpath "$@"; r=$?; [ "$1" != "$AT" ] || $AFTER; return "$r"; }
+# The `cd` is the case's own, and goes at its end (the unset below).
+cd() { local r; [ "${*: -1}" != "${AT%/*}/" ] || $BEFORE; builtin cd "$@" && r=0 || r=$?; [ "${*: -1}" != "${AT%/*}/" ] || $AFTER; return "$r"; }
+p_devino() { [ -z "$AT" ] || [ "${1##*/}" != "${AT##*/}" ] || $INO; real_p_devino "$@"; }
 out_link() { mv "$d" "$d.in" && ln -s "$T/out/d" "$d"; }
 in_dir() { rm "$d" && mv "$d.in" "$d"; }
 grow() { head -c 262144 /dev/zero | tr '\0' y >> "$TMPDIR/grow.md"; }
 # Bug caught: the path was resolved in the temp folder, then the folder became a link out of it, and `cat` read the
-# file outside (OUTSIDE here, a body with no check of its own).
+# file outside (OUTSIDE here, a body with no check of its own). The file read is the one opened, in the temp folder.
 AT=$d/body.md AFTER=out_link
-! body_read "$d/body.md" "$M" && [[ $BODY_WHY == *'changed while it was read'* && -z $BODY ]] \
-  || fail "a folder made a link out of the temp folder after the path was resolved was read through; body: $BODY; why: $BODY_WHY"
+body_read "$d/body.md" "$M" && [ "$BODY" = "$(cat "$d.in/body.md")" ] \
+  || fail "a folder made a link out of the temp folder after the path was resolved was not read as the file opened in it; body: $BODY; why: $BODY_WHY"
 # The other way: the file opened is outside (the link), and the path is a folder in the temp folder when resolved.
 AT=$d/body.md BEFORE=in_dir AFTER=''
 ! body_read "$d/body.md" "$M" && [[ $BODY_WHY == *'changed while it was read'* && -z $BODY ]] \
   || fail "the file opened through a link out of the temp folder was read, as the path resolved in it later; body: $BODY; why: $BODY_WHY"
+# Bug caught (the review's proof): the folder is a link out at the open, the folder in the temp folder as the path
+# resolves, and a link out again as the file's inode is read by its resolved path, which then named the outside file
+# opened, so the body outside was read. The inode is now read in the folder resolved, which a link cannot move.
+out_link || fail "the folder was not made a link out"
+AT=$d/body.md BEFORE=in_dir AFTER='' INO=out_link
+! body_read "$d/body.md" "$M" && [[ $BODY_WHY == *'changed while it was read'* && -z $BODY ]] \
+  || fail "a link out at the open, in the temp folder as it resolved and out again at the inode check was read through; body: $BODY; why: $BODY_WHY"
+# Bug caught (review E1): the folder is a link out at the open, an empty folder another user made as the path
+# resolves, and, after its path is read in the temp folder, that folder is moved out with the file opened put in it as
+# body.md: the inode matched and the path was in the temp folder, so the body outside was read. One user cannot make
+# another's folder; a folder others can write to (mode 777) stands in for it, as either lets another user move it.
+others_dir() { rm "$d" && mkdir "$d" && chmod 777 "$d"; }
+move_out() { mv "$d" "$T/out/e" && mv "$T/out/d/body.md" "$T/out/e/body.md"; }
+AT=$d/body.md BEFORE=others_dir AFTER='' INO=move_out
+! body_read "$d/body.md" "$M" && [[ $BODY_WHY == *"the folder $d, "*'writable by another user'* && -z $BODY ]] \
+  || fail "a folder another user can write to, moved out of the temp folder with the file opened put in it after its path was read, was read through; body: $BODY; why: $BODY_WHY"
+mv "$T/out/e/body.md" "$T/out/d/body.md" && rm -r "$T/out/e" && ln -s "$T/out/d" "$d" || fail "the link out was not made again"
 # Bug caught: the size was counted by its own open before the read, so a file that grew after it was read whole.
-AT=$TMPDIR/grow.md BEFORE='' AFTER=grow
+AT=$TMPDIR/grow.md BEFORE='' AFTER=grow INO=''
 ! body_read "$TMPDIR/grow.md" "$M" && [[ $BODY_WHY == *'over the limit of 262144 bytes'* && -z $BODY ]] \
   || fail "a file that grew past the limit after the open was read; size read: ${#BODY}; why: $BODY_WHY"
+AT=''; unset -f cd
 # The limit and an empty file: a file of exactly 262144 bytes is read whole, an empty one is read as empty.
-AT=''
 body_read "$TMPDIR/max.md" "$M" && [ "${#BODY}" = 262144 ] || fail "a file at the limit was not read whole; size read: ${#BODY}; why: $BODY_WHY"
 body_read "$TMPDIR/empty.md" "$M" && [ -z "$BODY" ] || fail "an empty file was not read as empty; why: $BODY_WHY"
+# Only the folders below the temp folder must be the user's alone: a temp folder all users write to, as /tmp is (mode
+# 1777), still gives a body file in it; a folder in it that others can write to does not, with no race at all. A folder
+# its group can write to, the user's own group (`id -g`, as a umask of 002 makes every folder), is the user's alone.
+chmod 1777 "$TMPDIR" && body_read "$TMPDIR/max.md" "$M"; local r=$?; chmod 755 "$TMPDIR"
+((r == 0)) || fail "a body file in a temp folder of mode 1777, like /tmp, was refused; why: $BODY_WHY"
+mkdir -m 757 "$TMPDIR/o" && mkdir -m 775 "$TMPDIR/g" && chgrp "$(id -g)" "$TMPDIR/g" \
+  && cp "$TMPDIR/max.md" "$TMPDIR/o/" && cp "$TMPDIR/max.md" "$TMPDIR/g/" || fail "the folders o and g were not made"
+! body_read "$TMPDIR/o/max.md" "$M" && [[ $BODY_WHY == *"the folder $TMPDIR/o, "* ]] \
+  || fail "a body file in a folder of mode 757, which other users can write to, was read; why: $BODY_WHY"
+body_read "$TMPDIR/g/max.md" "$M" || fail "a body file in a folder of mode 775 of the user's own group was refused; why: $BODY_WHY"
+# A path with no folder is read in the folder the command runs in; a path that names a folder is no file.
+( cd "$TMPDIR" && body_read max.md "$M" && [ "${#BODY}" = 262144 ] ) || fail "a body path with no folder, max.md in the temp folder, was not read"
+! body_read "$d/" "$M" && [[ $BODY_WHY == *'not a regular file'* ]] || fail "the folder $d/ was read as a body file; why: $BODY_WHY"
+# The inode is read by the name in the folder resolved, not through a link: a body path that is a link (two here) to a
+# file in the temp folder is followed to it and read, not refused as a file that changed.
+in_dir && ln -s d/body.md "$TMPDIR/in1.md" && ln -s "$TMPDIR/in1.md" "$TMPDIR/in2.md" || fail "the links were not made"
+body_read "$TMPDIR/in2.md" "$M" && [ "$BODY" = "$(cat "$d/body.md")" ] \
+  || fail "a body path $TMPDIR/in2.md, a link to a link to a file in the temp folder, was not read; why: $BODY_WHY"
 }
 
 # D1: `foreman.sh ask <project> testissue` is read too: its body word is checked as a fix issue's. Any other testissue

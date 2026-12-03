@@ -351,7 +351,9 @@ file. A section in a fenced code block does not count as that section. But a fen
 section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, and a `## Done when` section with a bullet. It refuses a file outside the temporary folder (`$TMPDIR`) and the
-repository, also when a symlink points out of them, and a file larger than 262,144 bytes.
+repository, also when a symlink points out of them, and a file larger than 262,144 bytes. It also refuses a file in a
+folder below the temporary folder or the repository that is not yours, or that another user can write to. Your own
+group (`id -g`) counts as yours.
 
 The filing check reads a filing command only in one of two forms, each one plain command with nothing before or
 after it:

@@ -9,7 +9,8 @@
 # `## What to build` section (issue_no_design), a `Benefit:` or `Guards:` line (issue_no_benefit) and a `## Done when`
 # section with a bullet (issueform, lib/issueform.sh). Each failed check prints the hook's refusal text, which names the
 # section, on stderr; exit 1 when one fails. The file is read by the hook's body_read (filing-cause.sh): a path, or a symlink, that ends outside $TMPDIR
-# (/tmp when it is not set) and the repository (CONVEYOR_MAIN) is refused, as is a file that is not a readable regular
+# (/tmp when it is not set) and the repository (CONVEYOR_MAIN) is refused, as is a file in a folder below them that is
+# another user's or writable by another user (body_safe), a file that is not a readable regular
 # file or that is over BODY_MAX bytes: exit 2, and 2 for a wrong argument too. Exit 0 when the body passes.
 set -uo pipefail
 . "${BASH_SOURCE[0]%/*}/../lib/portable.sh" && . "${BASH_SOURCE[0]%/*}/../lib/issueform.sh" || exit 2

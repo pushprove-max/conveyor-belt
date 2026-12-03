@@ -237,6 +237,9 @@ p_filekey() { stat -c '%s %.9Y %.9Z %i %n' -- "$1" 2>/dev/null; } # <file>
 # "<device> <inode>" of a file; `-` is the file open on stdin, read from it, not from a /dev/fd/N path (whose device on
 # macOS is not the file's). Fails, with no line, when the file is not there.
 p_devino() { stat -c '%d %i' -- "$1" 2>/dev/null; } # <file>
+# "<owner uid> <group gid> <mode in octal>" of a file (a link itself, not its target). Fails, with no line, when it is
+# not there.
+p_owner() { stat -c '%u %g %a' -- "$1" 2>/dev/null; } # <file>
 # The mtime of each file in nanoseconds since the epoch, one line each: a file written later in the same second gives a
 # larger number, in any locale (stat writes the decimal point of LC_NUMERIC: a comma in de_DE). A file that is not there
 # gives no line.
