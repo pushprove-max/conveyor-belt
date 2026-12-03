@@ -288,7 +288,8 @@ t_willcheckpatterns() {
 
 # A store that is there but does not read fails willcheck() (the build or fix blocks), with an error that names the
 # store and what is wrong. Bugs: a store that is not JSON, empty, two objects, a pattern with no id, a status the
-# engine does not give, or an active pattern with no target, gives a section that leaves its patterns out.
+# engine does not give, or an active pattern with no target, gives a section that leaves its patterns out; an error
+# for `{not json` that ends at "could not be read: ", with no jq parse reason, does not say what is wrong.
 t_willcheckpatbad() {
   setup "[$(issue 7 2026-01-01)]"
   ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; P=${STATE%/*}/testactions/patterns.json; mkdir -p "${P%/*}"
@@ -297,6 +298,7 @@ t_willcheckpatbad() {
       printf "%s" "$s" > "$P"; willcheck c1-7 "$ISSUE" > "$T/$CASE/out" 2> "$T/$CASE/err"; echo "rc $? out $(wc -c < "$T/$CASE/out") $(cat "$T/$CASE/err")"; done'
   local out; out=$(cat "$T/$CASE/run.out")
   [ "$(grep -c '^rc 1 out 0 willcheck: the patterns store .*/testactions/patterns.json could not be read: ' <<<"$out")" = 6 ] \
+    && grep -q 'read: jq: parse error: [^ ].* at line 1, column [0-9][0-9]*$' <<<"$(sed -n 1p <<<"$out")" \
     && grep -q 'read: it is not one object with a list of patterns$' <<<"$(sed -n 2p <<<"$out")" && grep -q 'read: it is not one object' <<<"$(sed -n 3p <<<"$out")" \
     && grep -q 'pattern 1 is not an object with a string id$' <<<"$out" && grep -q 'pattern p1 has the status "open", not proposed' <<<"$out" \
     && grep -q 'pattern p2 has no target$' <<<"$out" \
