@@ -247,3 +247,75 @@ t_willchecktimed() {
 {"ok":true}
 not json' ] || fail "willsplit() and willtimed() on a times line and a section, a times line alone, two times of which one is a string and an other key, no times, not JSON, two objects, a list, and a session line that is not JSON gave: $(cat "$T/$CASE/run.out")"
 }
+
+# wcpat <id> <status> <severity> <target> [<area>]: one pattern of the store, as psentry() makes it.
+wcpat() { jq -cn --arg id "$1" --arg s "$2" --arg sev "$3" --arg t "$4" --arg a "${5:-}" '{id: $id, tier: "LINT", severity: $sev, summary: "Rule of \($id): keep the lock.", target: $t, signature: "none", area: (if $a == "" then null else $a end), baselinePerWeek: 1, status: $s, dismissReason: null, filedIssue: null, landedSha: null, afterPerWeek: null}'; }
+
+# D1. Bugs: an active pattern (proposed or filed) whose target is a file the issue names (conveyor/lib/a.sh, which
+# the issue names as lib/a.sh), or whose area is a folder of one (conveyor/lib/), is not in the section; a dismissed or
+# landed one, or one on another file, is; more than 2 are listed, or not the most severe; the patterns do not come
+# after this review's own findings and before the older ones; a missing store, or one with no active pattern, changes
+# the section.
+t_willcheckpatterns() {
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$R/conveyor/lib" && echo a > "$R/conveyor/lib/a.sh" && git -C "$R" add -f conveyor/lib/a.sh && git -C "$R" commit -qm files || fail "main's files could not be committed"
+  wcrecs cards '[["c1", 1, "[P2] lib/a.sh:3 An earlier finding.", "accepted"]]'
+  local active stale own
+  active="[$(wcpat p-target proposed P2 conveyor/lib/a.sh),$(wcpat p-area filed P1 tools/x.sh conveyor/lib/),$(wcpat p-dismissed dismissed P0 lib/a.sh),$(wcpat p-landed landed P0 conveyor/lib/a.sh),$(wcpat p-other proposed P0 lib/other.sh lib/other),$(wcpat p-third proposed P3 lib/a.sh)]"
+  stale="[$(wcpat p-dismissed dismissed P0 lib/a.sh),$(wcpat p-landed landed P0 conveyor/lib/a.sh)]"
+  own=$(jq -cn '{line: "[P1] lib/own.sh:3 Own finding."}')
+  ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; P=${STATE%/*}/testactions/patterns.json
+    willcheck c1-7 "$ISSUE" > "$T/$CASE/none"; echo "none $?"
+    mkdir -p "${P%/*}"; printf "{\"patterns\":%s}" '"${active@Q}"' > "$P"; willcheck c1-7 "$ISSUE" > "$T/$CASE/active"; echo "active $?"
+    willcheck c1-7 "$ISSUE" '"${own@Q}"' > "$T/$CASE/own"; echo "own $?"
+    printf "{\"patterns\":%s}" '"${stale@Q}"' > "$P"; willcheck c1-7 "$ISSUE" > "$T/$CASE/stale"; echo "stale $?"'
+  [ "$(cat "$T/$CASE/run.out")" = $'none 0\nactive 0\nown 0\nstale 0' ] || fail "willcheck() with no store, an active store and a store of dismissed and landed patterns failed: $(cat "$T/$CASE/run.out")"
+  [ "$(tail -n 4 "$T/$CASE/active")" = "Active bug patterns of the files this issue names first, then review findings accepted in the last 30 days on those files, newest first:
+- Pattern [p-area]: Rule of p-area: keep the lock.
+- Pattern [p-target]: Rule of p-target: keep the lock.
+- lib/a.sh:3 An earlier finding." ] \
+    || fail "the section of an issue naming lib/a.sh, with 6 patterns in the store ($active), does not list p-area (P1, its area conveyor/lib/) and p-target (P2) alone, before the older finding: $(cat "$T/$CASE/active")"
+  [ "$(tail -n 5 "$T/$CASE/own")" = "This review's findings first, then active bug patterns of the files this issue names, then review findings accepted in the last 30 days on those files, newest first:
+- lib/own.sh:3 Own finding.
+- Pattern [p-area]: Rule of p-area: keep the lock.
+- Pattern [p-target]: Rule of p-target: keep the lock.
+- lib/a.sh:3 An earlier finding." ] \
+    || fail "the section of a fix with its own finding lib/own.sh:3 does not list it first, then the 2 patterns, then the older finding: $(cat "$T/$CASE/own")"
+  [ "$(tail -n 2 "$T/$CASE/none")" = "Review findings accepted in the last 30 days on the files this issue names, newest first:
+- lib/a.sh:3 An earlier finding." ] && ! grep -q 'Pattern' "$T/$CASE/none" && [ "$(cat "$T/$CASE/stale")" = "$(cat "$T/$CASE/none")" ] \
+    || fail "with no store, or a store of a dismissed and a landed pattern only ($stale), the section is not the one with no pattern: $(cat "$T/$CASE/none") @@ $(cat "$T/$CASE/stale")"
+}
+
+# A store that is there but does not read fails willcheck() (the build or fix blocks), with an error that names the
+# store and what is wrong. Bugs: a store that is not JSON, empty, two objects, a pattern with no id, a status the
+# engine does not give, or an active pattern with no target, gives a section that leaves its patterns out.
+t_willcheckpatbad() {
+  setup "[$(issue 7 2026-01-01)]"
+  ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; P=${STATE%/*}/testactions/patterns.json; mkdir -p "${P%/*}"
+    for s in "{not json" "" "{\"patterns\":[]} {\"patterns\":[]}" "{\"patterns\":[{\"status\":\"proposed\"}]}" \
+      "{\"patterns\":[{\"id\":\"p1\",\"status\":\"open\"}]}" "{\"patterns\":[{\"id\":\"p2\",\"status\":\"filed\",\"severity\":\"P1\",\"summary\":\"x\",\"target\":null,\"area\":null}]}"; do
+      printf "%s" "$s" > "$P"; willcheck c1-7 "$ISSUE" > "$T/$CASE/out" 2> "$T/$CASE/err"; echo "rc $? out $(wc -c < "$T/$CASE/out") $(cat "$T/$CASE/err")"; done'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -c '^rc 1 out 0 willcheck: the patterns store .*/testactions/patterns.json could not be read: ' <<<"$out")" = 6 ] \
+    && grep -q 'read: it is not one object with a list of patterns$' <<<"$(sed -n 2p <<<"$out")" && grep -q 'read: it is not one object' <<<"$(sed -n 3p <<<"$out")" \
+    && grep -q 'pattern 1 is not an object with a string id$' <<<"$out" && grep -q 'pattern p1 has the status "open", not proposed' <<<"$out" \
+    && grep -q 'pattern p2 has no target$' <<<"$out" \
+    || fail "willcheck() on a store that is not JSON, empty, two objects, a pattern with no id, a status open and a filed pattern with no target did not fail each with no section and an error naming what is wrong: $out"
+}
+
+# D2. Bug: 20 accepted findings and 10 active patterns with long summaries, on an issue of 6 long items, take the
+# section to 2,000 characters or more; or a pattern line passes 180 characters, or more than 2 are listed.
+t_willcheckpatcut() {
+  setup "[$(issue 7 2026-01-01)]"
+  local p=lib/a-folder-with-a-long-name-for-the-limit/a-second-folder/a.sh long pats
+  wcrecs cards "$(jq -cn --arg p "$p" '[range(20) as $i | ["c\($i)", ($i + 1), "[P2] \($p):\($i) Finding \($i) \("word " * 30).", "accepted"]]')"
+  pats=$(jq -cn --arg p "$p" --argjson one "$(wcpat x filed P1 x)" '[range(10) as $i | $one + {id: "p\($i)", target: $p, summary: "Rule \($i) \("word " * 60)"}]')
+  mkdir -p "$ST/testactions" && jq -cn --argjson p "$pats" '{watermarkSha: null, lastScanId: "s1", lastScanAt: null, patterns: $p}' > "$ST/testactions/patterns.json" \
+    || fail "the patterns store could not be written"
+  long=$(for k in item test docs item item item; do printf -- '- %s\n' "$(printf "$k %.0s" $(seq 1 55))"; done)
+  ISSUE=$(wcissue "Fix \`$p\`."$'\n\n## Done when\n'"$long") fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE"'
+  local s; s=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "${#s}" -lt 2000 ] && [ "$(grep -c '^- Pattern \[' <<<"$s")" = 2 ] && [ "$(grep '^- Pattern \[' <<<"$s" | awk '{ print length }' | sort -u)" = 180 ] \
+    && [ "$(grep -n '^- Pattern \[p1\]' <<<"$s" | cut -d: -f1)" -lt "$(grep -n "^- $p:0 " <<<"$s" | cut -d: -f1)" ] \
+    || fail "the section of an issue of 6 long items with 20 findings and 10 patterns on $p is ${#s} characters, or has not 2 pattern lines of 180 characters before the newest finding (exit $RC): $s"
+}

@@ -183,6 +183,14 @@ no section. The card records stay locked only while the section reads them, not 
 or fix line shows `willcheckLockSec`, the seconds it waited for that lock, and `willcheckSec`, the seconds it read and
 sorted the records. Each one shows only when it is 1 second or more.
 
+The section also warns of up to 2 active bug patterns that a pattern scan found (`conveyor.sh testaction
+pattern-scan`, [Commands](commands.md)). A pattern is active while it is proposed or filed. A dismissed or landed
+pattern does not show. A pattern shows when its target is a file that the issue names, or when its area is a folder
+of such a file. The most severe come first. Each one shows as `- Pattern [<id>]: <summary>`, at most 180 characters,
+after the fix's own findings and before the older findings, inside the same limit of 2,000 characters. With no
+`patterns.json` in the test actions folder, the section has no pattern. When `patterns.json` is there but does not
+read, the build or the fix stops with a block that names the patterns store.
+
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
 and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
