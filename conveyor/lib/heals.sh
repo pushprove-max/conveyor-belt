@@ -136,11 +136,11 @@ HEALSBATCHMAX=10 # entries: the most one batch card of the self-heals list holds
 #   entries with no file:line are one more cluster. An entry with no file (fileof, lib/areas.sh), or in a file the map
 #   does not name, is grouped by its file alone, soonest to leave first, as before the map was read. A cluster of more
 #   than HEALSBATCHMAX is cut in its order (line, else soonest to leave) into parts of HEALSBATCHMAX.
-# - Groups: each cluster of a source file the map maps to test files, soonest to leave first, takes the clusters of
-#   those test files that no group took yet, after it; before any other cluster is a group of its own, so a test
-#   file's cluster that leaves first still goes with its source. A group of more than HEALSBATCHMAX is cut between its
-#   clusters: each cluster in turn goes to the first part it fits in, so a test file's cluster that fits beside its
-#   source's goes there even when one before it did not.
+# - Groups: the clusters of a source file the map maps to test files (the file of the cluster soonest to leave first)
+#   take the clusters of those test files that no group took yet, after them; before any other cluster is a group of
+#   its own, so a test file's cluster that leaves first still goes with its source. A group is cut between its
+#   clusters: each source cluster starts a part, and each test file's cluster in turn goes to the first part it fits in
+#   (else a part of its own), so it goes beside any source cluster of its file that has room, even a later one.
 # - Cards: a card takes the group soonest to leave whole, then, while one fits, the group whose files share the most
 #   leading path segments with the files of its first group, the soonest to leave of those that share as many.
 # The Board's batch sheet gets its card count from this rule too: it asks `heals batch --count` (healsbatch(),
@@ -170,10 +170,10 @@ healsgroups() { # <entries json>
         | .[] | . as $k | range(0; length; $max) as $i | {f: $k[0]."(file)", ts: $k[0]."(tests)", es: $k[$i:$i + $max]})
     | sort_by([.es[] | leave] | min)
     | . as $u | reduce ([range(0; length)] | sort_by($u[.].ts == []))[] as $i ({t: {}, gs: []}; if .t["\($i)"] then . else .t as $t
-        | $u[$i].ts as $ts
-        | [range(0; $u | length) | select(. != $i and ($t["\(.)"] | not) and ($u[.].f | IN($ts[])))] as $js
-        | .t += ([$i, $js[]] | map({key: "\(.)", value: true}) | from_entries) | .gs += [[$u[$i]] + [$js[] | $u[.]]] end)
-    | [.gs[] | reduce .[] as $k ([]; (first(range(0; length) as $p | select((.[$p] | map(.es | length) | add) + ($k.es | length) <= $max) | $p) // null) as $p
+        | $u[$i] as {f: $f, ts: $ts} | [range(0; $u | length) | select($t["\(.)"] | not)] as $free
+        | [$free[] | select($u[.].f == $f)] as $is | [$free[] | select($u[.].f != $f and ($u[.].f | IN($ts[])))] as $js
+        | .t += ([$is[], $js[]] | map({key: "\(.)", value: true}) | from_entries) | .gs += [{s: [$is[] | $u[.]], k: [$js[] | $u[.]]}] end)
+    | [.gs[] | reduce .k[] as $k (.s | map([.]); (first(range(0; length) as $p | select((.[$p] | map(.es | length) | add) + ($k.es | length) <= $max) | $p) // null) as $p
           | if $p == null then . + [[$k]] else .[$p] += [$k] end)
         | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
     | sort_by([.es[] | leave] | min) | pack' <<<"$1"

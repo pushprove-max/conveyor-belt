@@ -546,7 +546,7 @@ t_tuningcardrules() {
   tnhas '[.items[].id] == [] and (.fine[] | select(.id == "conveyor-card-rules") | .metric
     == "last card none, core 40000 bytes, pack 100 bytes, area file rules/z.md not found, areas 500 bytes in 2 files, of which a card gets the ones its issue names")' \
     'the core, pack and area rules must each have their size, a missing area file named, no last card named before one ran, and no CLI limit applied'
-  # Two cards' rules and briefs: rules of 3 characters in 7 bytes (é and ü are 2 bytes each, ✓ 3), and a brief of 13
+  # Two cards' rules and briefs: rules of 3 characters in 7 bytes (é and ü are 2 bytes each, ✓ 3), and a brief of 17
   # characters in 21 bytes (é, ü and ✓, then 9 + 5 one-byte characters); the second card's sizes must be the ones kept.
   ( STATE=$T/$CASE/state/cards.jsonl; . "$SRC/lib/tuningdocs.sh" && tn_briefsize c1 'x' 'x and more' \
       && tn_briefsize c2 'éü✓' 'éü✓ and more'"$(printf '%5s' '')" ) || fail 'tn_briefsize failed'

@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # The open issues; with $STUB/list-filed, the follow-ups filed so far are among them, as on GitHub.
 issues() { jq -cs '.[0] + .[1:]' "$STUB/issues.json" $([ ! -e "$STUB/list-filed" ] || ls "$STUB/filed" 2>/dev/null); }
+# Issue <n>'s body as {body}: an open issue's, else $STUB/body.<n>, else "" (an issue not listed is closed).
+bodyof() { issues | jq -c --argjson n "$1" --rawfile b <(cat "$STUB/body.$1" 2>/dev/null) 'first((.[] | select(.number == $n) | {body}), {body: $b})'; }
+# The issue numbers a GraphQL question names, each `issue(number: <n>`, one a line.
+qissues() { printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$'; }
 # A label made (gh label create): kept in $STUB/labels, never taken for an issue filed.
 [ "$1" != label ] || { printf '%s\n' "$*" >> "$STUB/labels"; exit 0; }
 # GitHub's limit used up ($STUB/ratelimit holds the reply's X-RateLimit-Reset, seconds since 1970): every GraphQL call
@@ -44,7 +48,7 @@ case $2 in
     # An issue's body (gh issue view <n> --json body): an open issue's, else $STUB/body.<n>, else "" (an issue not
     # listed is closed, as above); with $STUB/body-fail.<n>, it cannot be read.
     *'--json body') [ ! -e "$STUB/body-fail.$3" ] || exit 1
-      issues | jq -c --argjson n "$3" --rawfile b <(cat "$STUB/body.$3" 2>/dev/null) 'first((.[] | select(.number == $n) | {body}), {body: $b})' ;;
+      bodyof "$3" ;;
     # An issue's labels (gh issue view <n> --json labels): an open issue's, else those $STUB/issuelabels.<n> names (a
     # JSON array of names: a closed issue's), else none; with $STUB/issuelabels-fail.<n>, they cannot be read.
     *'--json labels') [ ! -e "$STUB/issuelabels-fail.$3" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
@@ -70,7 +74,7 @@ case $2 in
       # gqlBody differs when the text changed after the list); its author is its author login ({login} or a login), else o; its edit history
       # is its edits ([{by, at, text, deleted}], oldest first, the first the text as opened, as GitHub keeps it; a
       # deleted version has no text, and is deleted at its deletedAt, else at its at), of editTotal versions, else as many as it has.
-      *userContentEdits*) n=$(printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$' | jq -cs .)
+      *userContentEdits*) n=$(qissues "$@" | jq -cs .)
         issues | jq -c --argjson ns "$n" '{data: {viewer: {login: "m"}, repository: ({owner: {login: "o"}}
           + (map(select(.number | IN($ns[]))) | map({key: "i\(.number)", value: {number, body: (.gqlBody // .body), author: {login: ((.author | objects | .login) // .author // "o")},
             userContentEdits: {totalCount: (.editTotal // (.edits // [] | length)), nodes: [.edits // [] | .[]
@@ -98,7 +102,7 @@ case $2 in
       # the question names: closed when $STUB/closed-issues.json lists it, as gh issue view <n> --json closed above. Each
       # question is a line of its numbers in $STUB/closed-batch. With $STUB/closed-fail, gh fails with no answer; an issue
       # named in $STUB/deleted is null, with GitHub's NOT_FOUND error and gh's exit 1, the others still answered.
-      *'{ closed }'*) n=$(printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$' | jq -cs .)
+      *'{ closed }'*) n=$(qissues "$@" | jq -cs .)
         jq -r 'join(" ")' <<<"$n" >> "$STUB/closed-batch"; [ ! -e "$STUB/closed-fail" ] || exit 1
         jq -c --argjson ns "$n" --slurpfile c <(cat "$STUB/closed-issues.json" 2>/dev/null || echo '[]') --rawfile d <(cat "$STUB/deleted" 2>/dev/null) \
           '($d | split("\n")) as $d | [$ns[] | {key: "i\(.)", value: (if tostring | IN($d[]) then null else {closed: (. as $n | any($c[0][]; .number == $n))} end)}]
@@ -108,9 +112,9 @@ case $2 in
       # the question names, as gh issue view <n> --json body gives it above; an issue with $STUB/body-fail.<n> is null,
       # with GitHub's NOT_FOUND error and gh's exit 1, the others still answered.
       *'{ body }'*) rc=0; b='{}'
-        for n in $(printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$'); do
+        for n in $(qissues "$@"); do
           if [ -e "$STUB/body-fail.$n" ]; then rc=1; b=$(jq -c --arg n "$n" '.["i\($n)"] = null' <<<"$b")
-          else b=$(issues | jq -c --argjson s "$b" --argjson n "$n" --rawfile t <(cat "$STUB/body.$n" 2>/dev/null) '$s + {"i\($n)": first((.[] | select(.number == $n) | {body}), {body: $t})}'); fi
+          else b=$(jq -c --arg n "$n" --argjson v "$(bodyof "$n")" '.["i\($n)"] = $v' <<<"$b"); fi
         done
         jq -c --argjson rc "$rc" '{data: {repository: .}} + (if $rc == 1 then {errors: [{type: "NOT_FOUND"}]} else {} end)' <<<"$b"; exit "$rc" ;;
       *) [ ! -f "$STUB/labelled" ] || cat "$STUB/labelled" ;; esac ;;

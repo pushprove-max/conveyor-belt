@@ -338,6 +338,25 @@ t_repeatclosed() {
   ! jq -rs '.[-1].body' "$STUB/filed" | grep -q 'c20261101T000000-x-[123] ' || fail "the new issue names the cards from before the close: $(jq -rs '.[-1].body' "$STUB/filed")"
 }
 
+# Of two closed issues of one signature, the newest closing counts, not the highest number. Bug it catches (self-heals
+# list entry hf95dd792a6dc): with #100001 reopened and closed again half an hour ago and its replacement #100004
+# closed two hours ago, the count started at #100004's close, so one block after the three of an hour ago filed again
+# and named #100004.
+t_repeatclosedlast() {
+  setup '[]'
+  local r="build: the process was gone (pid 4242)" at
+  mkdir -p "$ST"; echo '{"filed":[{"sig":"build: the process was gone (pid N)","issue":100001},{"sig":"build: the process was gone (pid N)","issue":100004}]}' > "$ST/repeats.json"
+  echo OPEN > "$STUB/state.100001"; echo CLOSED > "$STUB/state.100004"; jq -rn 'now - 7200 | todate' > "$STUB/closedAt.100004"
+  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  jq -c 'if .step == "blocked" then .time = (now - 3600 | todate) else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv -f "$ST/cards.new" "$ST/cards.jsonl" || fail "the records could not be aged"
+  at=$(jq -rn 'now - 1800 | todate'); echo CLOSED > "$STUB/state.100001"; echo "$at" > "$STUB/closedAt.100001"
+  rpblocks c20261101T000000-x-4 "$r"
+  [ "$(rpfiled)" = 0 ] || fail "with #100001 closed at $at and #100004 two hours before, one block after three of an hour ago filed, counting from #100004's close: $(cat "$STUB/filed")"
+  rpblocks c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
+  [ "$(rpfiled)" = 1 ] && jq -rs '.[-1].body' "$STUB/filed" | grep -qF "#100001 was closed on ${at:0:10}, and this reason came back on 3 cards since." \
+    || fail "with #100001 closed at $at and #100004 two hours before, three blocks after the close did not file one issue that names #100001: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+}
+
 # In a host project (main's origin is not the plugin's repository), the third block of a signature writes one
 # plugin-problem note in the Foreman's plugin-bugs.md, and files nothing in the project's repository; three more
 # blocks after the note add no second note while it is there; once the Board takes the note out, only blocks after its

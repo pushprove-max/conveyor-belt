@@ -468,8 +468,6 @@ t_warmfixcachefirst() {
   miss=$(CASE=$case/miss warmfirst 0 59500) || exit 1
   [ "$hit" = '[true,{"read":59000,"write":500}]' ] || fail "the resumed fix that read 59000 cache tokens and wrote 500 on its first turn recorded $hit"
   [ "$miss" = '[true,{"read":0,"write":59500}]' ] || fail "the resumed fix that read 0 cache tokens and wrote 59500 on its first turn recorded $miss"
-  [ "$(jq -c '.[0]' <<<"$hit")" = "$(jq -c '.[0]' <<<"$miss")" ] && [ "$hit" != "$miss" ] \
-    || fail "the cache hit ($hit) and the cache rewrite ($miss) are not told apart by cacheFirst alone"
 }
 
 # Issue 2596 (D1). Bug it catches: a Claude fix's step line or card record lost diag (SESSIONREAD: the init's tools, the non-core

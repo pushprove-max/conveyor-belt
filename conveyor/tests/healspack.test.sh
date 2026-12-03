@@ -88,6 +88,22 @@ t_healspackfit() {
     || fail "heals batch of lib/a.sh:1 to :9 (mapped to tests/a.test.sh and tests/b.test.sh), tests/a.test.sh:1, :2 and tests/b.test.sh:1 did not put tests/b.test.sh's entry on lib/a.sh's card of 10: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
 }
 
+# Bug (self-heals list entry h0be8c300bbf8): lib/a.sh's first cluster to leave took every mapped test file's cluster,
+# so with 10 entries of lib/a.sh at lines 10 to 19 (leaving first), 9 at lines 100 to 108, 2 of tests/a.test.sh and
+# 1 of tests/b.test.sh, the 1 went with the 2 (a card of 3), though it fits beside the later 9. The clusters of
+# tests/a.test.sh and tests/b.test.sh fit beside no source cluster or the 9 alone: the 1 joins the 9.
+t_healspacklater() {
+  local out
+  packlist '(range(0; 10) | {id: "h-s\(.)", time: "2026-11-01T0\(.):00:00Z", finding: "[P2] lib/a.sh:\(10 + .) a late poll"}),
+    (range(0; 9) | {id: "h-n\(.)", time: "2026-11-2\(.)T00:00:00Z", finding: "[P2] lib/a.sh:\(100 + .) a slow redraw"}),
+    {id: "h-a1", time: "2026-11-10T00:00:00Z", finding: "[P2] tests/a.test.sh:1 a slow case"},
+    {id: "h-a2", time: "2026-11-11T00:00:00Z", finding: "[P2] tests/a.test.sh:2 a slow case"},
+    {id: "h-b1", time: "2026-11-12T00:00:00Z", finding: "[P2] tests/b.test.sh:1 a slow case"}'
+  out=$(loop heals batch area:engine 2>&1) || fail "heals batch of lib/a.sh:10 to :19, :100 to :108, tests/a.test.sh:1, :2 and tests/b.test.sh:1 failed: $out"
+  [ "$(batchof h-n0)" != none ] && [ "$(batchof h-n0)" = "$(batchof h-b1)" ] && [ "$(batchof h-a1)" != "$(batchof h-b1)" ] \
+    || fail "heals batch of lib/a.sh:10 to :19 (leaving first), lib/a.sh:100 to :108, tests/a.test.sh:1, :2 and tests/b.test.sh:1 did not put tests/b.test.sh's entry on the card of lib/a.sh:100 to :108: $(jq -rs 'map(objects | "\(.id)=\(.batched)") | join(" ")' "$ST/selfheals.jsonl") ($out)"
+}
+
 # Bug (review of issue 1922): no case showed that a card fills with the group of the nearest folder, not the next to
 # leave. x/p/one.sh 6, then y/q.sh 3, then x/p/two.sh 3, none in the map: the card of x/p/one.sh takes x/p/two.sh,
 # which shares x/p; a fill by leave order alone took y/q.sh.

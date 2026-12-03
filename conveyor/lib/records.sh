@@ -180,8 +180,7 @@ checkedunknown() { # <checked file> <sum>
 # (turncards | head) gets no "Broken pipe" line in the log, as from stdb.
 skipunknown() {
   local m all pick nums drop
-  m=$({ { read -r _; read -r m; echo "$m"; } < "$STATE.checked"; } 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
-    && [ "$(cksum < "$CODE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat 2>/dev/null; return; }
+  m=$(checkedunknown "$STATE.checked" "$(cksum < "$CODE/jq/check.jq")") && m=${m##* } && [ -n "$m" ] || { cat 2>/dev/null; return; }
   all=$(cat; echo .) || return 1; all=${all%.}
   pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'
   nums=$(printf '%s' "$all" | awk -v l="$m" "$pick { print FNR }") \

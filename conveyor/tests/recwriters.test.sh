@@ -434,8 +434,8 @@ t_recother() {
 }
 
 # Bug (#2062): with no $STATE.checked file (a fresh state folder: no check has run yet), skipunknown() opened the file
-# before its 2>/dev/null was set, so "No such file or directory" reached stderr, and each caller that read the command's
-# output (a card's Depends on: lines) read that error. It passes its input through and writes nothing to stderr.
+# before its 2>/dev/null was set, so "No such file or directory" reached the stderr of each reader of the card records
+# (recs(), turncards()). It passes its input through and writes nothing to stderr.
 t_recnochecked() {
   setup "[]"
   rm -f "$ST/cards.jsonl.checked"
