@@ -2524,7 +2524,11 @@ they added are removed. Ignored files,
 such as the linked dependencies, stay. Each run alone also puts back the files in the checkout's Git directory as it
 found them, and removes the files that the run added there. This does not include the `objects`, `refs`, `logs`,
 `worktrees` and `modules` folders, symbolic links or empty folders. Thus a pass that the runner records in a file there
-does not make it skip the file in the next run alone. The verdicts:
+does not make it skip the file in the next run alone. When the control record's `suiteMode` is `parallel`, the runs
+alone of different cases go side by side, at most the control record's `suiteAtOnce` at a time. Each case runs in its
+own copy of the worktree, and each run takes a test slot of its own. The three runs of one case still go one after
+another. In serial mode, the cases run alone one at a time. A run on a remote machine (a box) also runs them one at a
+time. The verdicts:
 
 - passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
 - failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine,

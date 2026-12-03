@@ -116,7 +116,7 @@ t_relalonemixed() {
 t_relalonepass() {
   local w=$T/$CASE/wt got
   mkdir -p "$T/$CASE"; got=$( RELRUN=$T/$CASE/run.json; echo '{"rerun":null}' > "$RELRUN"
-    eval "$(sed -n '/^fulljudge() {/,/^}/p' "$SRC/lib/fulltest.sh")"; eval "$(sed -n 's/^relrec() {/relrec0() {/p' "$SRC/commands/release-prep.sh")"
+    eval "$(sed -n '/^fulljudge() {/,/^}/p' "$SRC/lib/fulltest.sh")"; . "$SRC/lib/fullside.sh"; eval "$(sed -n 's/^relrec() {/relrec0() {/p' "$SRC/commands/release-prep.sh")"
     relrec() { relrec0 "$@"; echo "$(jq -c '.rerun.round' "$RELRUN") $(cat "$w.test" 2>/dev/null)/$(cat "$w.testlog/l" 2>/dev/null)" >> "$T/$CASE/seen"; }
     fullalone() { local p; p=p$(jq '.rerun.round' "$RELRUN"); mkdir -p "$1.testlog"; echo "$p" > "$1.testlog/l"; echo "$p" > "$1.test"; echo passed; }
     flaky() { :; }; fullquiet() { :; }
@@ -133,7 +133,7 @@ quietjudge() {
   local d=$T/$CASE
   mkdir -p "$d"; (
     unset CONVEYOR_LOAD_FACTOR
-    eval "$(sed -n '/^fulljudge() {/,/^}/p; /^fullquiet() {/,/^}/p' "$SRC/lib/fulltest.sh")"
+    eval "$(sed -n '/^fulljudge() {/,/^}/p; /^fullquiet() {/,/^}/p' "$SRC/lib/fulltest.sh")"; . "$SRC/lib/fullside.sh"
     relrec() { :; }
     fullload() { echo x >> "$d/reads"; if [ "$(wc -l < "$d/reads")" -le 2 ]; then echo '20.67 16'; else echo '3.00 16'; fi; }
     fullalone() { if [ "$(wc -l < "$d/reads" 2>/dev/null || echo 0)" -le 2 ]; then echo timeout; else echo "$1"; fi; }

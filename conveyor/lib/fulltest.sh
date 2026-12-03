@@ -24,7 +24,7 @@
 # naming no case or ran out of time) is run alone FULL_ALONE times on the same commit (in a release with more than one,
 # they first run again all together in one run, fullagain(), and only those not shown passed there run alone). The command is told, in its
 # CONVEYOR_TEST_RERUN list (README.md, The test step), that every other file of the run passed and, of the case's
-# file, to run that case alone. Each run again waits first, for a bounded time, until the machine is quiet (fullquiet()). It is then judged as the nightly whole test judges a case:
+# file, to run that case alone. Each run again waits first, for a bounded time, until the machine is quiet (fullquiet()); in parallel mode, different cases' runs alone go side by side, after one such wait (fullside(), lib/fullside.sh). It is then judged as the nightly whole test judges a case:
 # - it passed every run alone: flaky, an entry of the flaky-test record (flaky()), its source "full test <commit>";
 #   in a release, none for a file the run stopped at its time limit, as its hang was the run's load.
 # - it failed alone, and every run of it that failed timed out, was killed, or failed with words of the machine, the
@@ -57,7 +57,7 @@
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
-. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop()
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fullonce() and fullside(), which fulljudge() calls
 FULLTEST=${STATE%/*}/fulltest.jsonl
 FULL_ALONE=3 FULL_BATCH=10
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
@@ -198,9 +198,10 @@ suiteadd() { # <line>
   ( flock 9 && { jq -cR --arg s "$(jq -r .sha <<<"$1")" 'fromjson? | objects | select(.sha != $s)' "$SUITES" 2>/dev/null; printf '%s\n' "$1"; } \
       | tail -n "$SUITES_KEEP" > "$SUITES.new" && mv -f "$SUITES.new" "$SUITES" ) 9>>"$SUITES.lock"
 }
-# The words of the machine, the network or a missing program that put a failure alone outside the code (fulljudge()).
+# The words of the machine, the network or a missing program that put a failure alone outside the code (fulljudge(), through fullonce()).
 # "No such file or directory" counts only on the line where a shell or env starts a program: a test that cannot open
 # its own file fails in the code.
+# shellcheck disable=SC2034 # FULL_OUTSIDE is read by fullonce() in lib/fullside.sh
 FULL_OUTSIDE='ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|Could not resolve host|Network is unreachable|Temporary failure in name resolution|Connection (refused|reset|timed out)|No space left on device|Disk quota exceeded|Cannot allocate memory|out of memory|command not found|exec: [^ ]+: not found|^([^ ]*/)?(da)?sh: [0-9]+: [^ ]+: not found|is not on PATH|spawn [^ ]+ ENOENT|^([^ ]*/)?(env|(ba|da|z)?sh): (line [0-9]+: )?[^ ]+: No such file or directory'
 fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
   local nc=''; [ "${1:-}" != --no-cache ] || { nc=1; shift; }; local how=${1:-run} by=owner cmd lk hk='' sha o='' last=null id=${2:-} dead
@@ -441,8 +442,9 @@ fullagain() { # <worktree> <testfails() of the run> <units>
 # begins (rerun: {round, case, since, judged: the failed cases whose rerun has ended, total: the failed cases}; relrec(),
 # commands/release-prep.sh), so the snapshot shows that pass's progress, not the suite's counts (suites(), lib/snapshot.sh).
 # The record names no pass while the logs in the worktree are another's: before each pass and at the end, rerun is null.
+# In parallel mode, the runs alone of different cases go side by side first, and the record names no case (fullside()).
 fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
-  local wt=$1 sha=$2 u us name r runs outside code why cause x v issue reused out=() fix=() run="the full test suite" pass=0 n judged=0 again=null together
+  local wt=$1 sha=$2 u us name runs outside code why cause x v issue reused out=() fix=() run="the full test suite" pass=0 n judged=0 again=null together side='' k=0 l r
   [ -z "${5:-}" ] || run="the suite run of $5"
   us=$(jq -c --arg cmd "$3" '(.files | map(.file)) as $fs
     | [(.files[] | .file as $f | if .cases == [] then {file: $f, case: null, line: (if .at then "the file failed naming no case (at \(.at))" else null end)}
@@ -457,23 +459,21 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
     again=$(fullagain "$wt" "$4" "$(jq -cs . <<<"$us")") && jq -e arrays <<<"$again" > /dev/null || again=null
     [ "$again" = null ] || judged=$((n - $(jq length <<<"$again")))
   fi
+  [ "${CONVEYOR_SUITE_MODE:-}" != parallel ] || [ "${SH_KIND:-local}" != local ] || { side=$wt.alone; fullside "$wt" "$sha" "$4" "$us" "$again" "$judged" "$n" "${5:-}"; }
   while IFS= read -r u; do
     [ -n "$u" ] || continue
-    name=$(jq -r .name <<<"$u"); runs=(); outside=(); code=''
-    together=0; [ "$again" = null ] || jq -e --slurpfile a <(printf '%s' "$again") '[.file, .case] as $k | any($a[0][]; [.file, .case] == $k)' <<<"$u" > /dev/null || { together=1; runs=(passed); }
-    for ((x = 0; x < FULL_ALONE && !together; x++)); do
+    name=$(jq -r .name <<<"$u"); runs=(); outside=(); code=''; k=$((k + 1))
+    together=0; ! fulltogether "$again" "$u" || { together=1; runs=(passed); }
+    l=''; [ -z "$side" ] || [ "$together" = 1 ] || l=$(fullsideread "$side/$k.runs")
+    for ((x = 0; x < FULL_ALONE && !together && ${#side} == 0; x++)); do
       pass=$((pass + 1))
       # The pass before's logs go before this pass is named, so no pass is named beside another's logs.
       [ -z "${5:-}" ] || { relrec '.rerun = null'; rm -rf "$wt.testlog" "$wt.test"
         relrec --argjson p $pass --argjson j "$judged" --argjson n "$n" --arg c "$name" '.rerun = {round: $p, case: $c, since: (now | todate), judged: $j, total: $n}'; }
       fullquiet || :
-      r=$(fullalone "$wt" "$4" "$u") || r=failed; runs+=("$r")
-      case $r in
-        timeout) outside+=("it timed out alone, under load") ;;
-        killed) outside+=("it was killed") ;;
-        failed) if v=$(grep -Eio -m 1 "$FULL_OUTSIDE" "$wt.test" 2>/dev/null) && v=${v%%$'\n'*} && [ -n "$v" ]; then outside+=("the machine, the network or a missing program: $v"); else code=1; fi ;;
-      esac
+      l+=$(fullonce "$wt" "$4" "$u")$'\n'
     done
+    while IFS=$'\t' read -r r v; do [ -n "$r" ] || continue; runs+=("$r"); case $v in '') ;; code) code=1 ;; *) outside+=("$v") ;; esac; done <<<"$l"
     [ "$together" = 1 ] || judged=$((judged + 1))
     why=''; issue=null; reused=false
     if [ ${#outside[@]} = 0 ] && [ -z "$code" ]; then
@@ -508,7 +508,7 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
     out+=("$(jq -c --arg v "$v" --arg why "$why" --argjson i "${issue:-null}" --argjson re "${reused:-false}" --argjson tg "$([ "$together" = 1 ] && echo true || echo false)" \
       '{case: .name, line, runs: $ARGS.positional, together: $tg, verdict: $v, why: (if $why == "" then null else $why end), issue: $i, reused: $re}' --args "${runs[@]}" <<<"$u")")
   done <<<"$us"
-  [ -z "${5:-}" ] || relrec '.rerun = null'
+  [ -z "${5:-}" ] || relrec '.rerun = null'; [ -z "$side" ] || rm -rf "$side"
   # Each fix case takes its area, issue, reused and why from its batch; one fullfix() gave nothing for files no issue.
   x='[]'; [ ${#fix[@]} = 0 ] || { printf '%s\n' "${fix[@]}" > "$wt.fix" && x=$(fullfix "$sha" "$wt.fix") && jq -e arrays <<<"$x" > /dev/null || x='[]'; }
   printf '%s\n' "${out[@]}" | jq -cs --slurpfile f <(printf '%s' "$x") '($f[0] | INDEX(.case)) as $i
