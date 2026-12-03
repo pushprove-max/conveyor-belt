@@ -143,6 +143,8 @@
     "conveyor/lib/slices.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/records.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/issues.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/healsrejudge.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/claim.sh": ".conveyor/rules/records-state.md",
     "conveyor/pylib/*": ".conveyor/rules/records-state.md"
   },
   "split": {

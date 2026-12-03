@@ -163,7 +163,8 @@ t_arearulesonce() {
     && tune --slurpfile p "$SRC/../.conveyor/project.json" '.areas = $p[0].areas' \
     || fail "this repository's area rule files or its areas map could not be copied into the fixture"
   fx_in 'cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/session.sh and conveyor/lib/review.sh break\"}" > "$T/$CASE/rules.two" \
-    && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none"'
+    && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none" \
+    && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/healsrejudge.sh breaks\"}" > "$T/$CASE/rules.heals"'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
   two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
   for f in board-state guards cli-adapters records-state; do
@@ -174,6 +175,12 @@ t_arearulesonce() {
   h=$(head -n 1 "$R/.conveyor/rules/cli-adapters.md")
   [ "$(grep -cxF -- "$h" <<<"$two")" = 1 ] \
     || fail "an issue naming conveyor/lib/session.sh and conveyor/lib/review.sh did not get .conveyor/rules/cli-adapters.md exactly once: $two"
+  # Bug it catches (#2669): the map lost conveyor/lib/healsrejudge.sh, so a card on it misses the (time, id) cursor rule.
+  h=$(head -n 1 "$R/.conveyor/rules/records-state.md")
+  [ "$(grep -cxF -- "$h" "$T/$CASE/rules.heals")" = 1 ] \
+    || fail "an issue naming conveyor/lib/healsrejudge.sh did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.heals")"
+  grep -qF '(time, id)' "$T/$CASE/rules.heals" \
+    || fail "an issue naming conveyor/lib/healsrejudge.sh did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.heals")"
 }
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
