@@ -9,7 +9,6 @@ With no data file named, or none readable yet, it still alerts on those decision
 For tests: --once (one poll: exit 0 with a wake put, 1 with nothing new)."""
 import functools
 import glob
-import json
 import os
 import re
 import subprocess
@@ -17,21 +16,13 @@ import sys
 import time
 
 from ..rowsview import JqError, g, jcmp
-from ..snapshot.acts import values
+from ..snapshot.acts import interp, values
+from ..views import enc
 from . import common
 
 ALERTS_JQ = os.path.join(os.path.dirname(common.CODE), ".claude/scripts/dashboard_alerts.jq")
 QLINE = "Alert: Question waiting on the owner over 1 h: "
 POLL_S = 60
-
-
-def interp(v):
-    """jq's "\\(v)": a string as it is, any other value as JSON."""
-    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, separators=(",", ":"))
-
-
-def enc(v):
-    return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
 
 
 def rules(limit, decisions, steps=()):

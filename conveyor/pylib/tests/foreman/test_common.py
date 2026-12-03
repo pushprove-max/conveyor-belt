@@ -291,6 +291,18 @@ class Lock(Base):
         self.addCleanup(os.close, fd)
         self.assertFalse(common.lockturn(fd), "a wait that is not a number takes no lock")
 
+    def test_lockfree_no_turn(self):
+        # Bug caught: a free that only writes over a turn already there, so with no claim.turn (bash lockfree's > makes
+        # one) a waiter reads no new turn and gives up while the lock changes hands; and the lock's file left open.
+        os.makedirs(common.FD)
+        fd = os.open(common.FD + "/claim.lock", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+        self.assertFalse(os.path.exists(common.FD + "/claim.turn"))
+        common.lockfree(fd)
+        with open(common.FD + "/claim.turn", encoding="utf-8") as f:
+            self.assertEqual(f.read().split()[0], str(os.getpid()), "the free makes the missing turn with its own")
+        with self.assertRaises(OSError):
+            os.close(fd)
+
 
 class PendingPut(Base):
     def test_pending_put(self):

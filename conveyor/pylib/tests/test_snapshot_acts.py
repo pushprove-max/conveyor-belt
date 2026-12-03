@@ -145,6 +145,17 @@ class Acts(unittest.TestCase):
                 write(os.path.join(d, "c1.live"), text)
                 self.assertFalse(acts.skiprun("c1", ls, d), text)
 
+    def test_values_stream(self):
+        """Bug caught: values() reads one value a line, not a stream as jq reads it, so two values on one line or an
+        array over two lines (a ledger line, the alert rules' output, which watch_alerts.py and watch_limit.py read) do
+        not read; or a value that does not read is passed over."""
+        self.assertEqual(acts.values('{"a":1} [2]\n[3,\n 4]\n'), [{"a": 1}, [2], [3, 4]])
+        self.assertEqual(acts.values(""), [])
+        self.assertEqual(acts.values(" \n\t"), [])
+        with self.assertRaises(acts.Bad):
+            acts.values('{"a":1} x\n[2]')
+        self.assertEqual(acts.values('{"a":1} [2,\n x', whole=False), [{"a": 1}], "not whole: the values before the first that does not read")
+
 
 if __name__ == "__main__":
     unittest.main()
