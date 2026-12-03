@@ -305,21 +305,33 @@ class Reads(unittest.TestCase):
 
 
 class Turn(unittest.TestCase):
-    # A fixture of its own (the case appends to its records), and the same patches as Assemble's cases.
-    setUpClass, tearDownClass = classmethod(Assemble.setUpClass.__func__), classmethod(Assemble.tearDownClass.__func__)
-    setUp = Assemble.setUp
-    st: str
-    args: list
+    # A fixture for each case (each appends to its records), and the same patches as Assemble's cases.
+    def setUp(self):
+        putback(self)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        self.st, self.args = fixture(d)
 
-    def test_state_call_waits_for_the_snapshots_read(self):
+    def test_state_call_waits_for_the_snapshots_card_read(self):
+        """Bug caught: the card read of records.ask() (state.since() of cards) moved out of the folder's turn. The
+        snapshot pauses at that read (waits())."""
+        self.waits("since", lambda db, folder, a: a[:1] == ["cards"])
+
+    def test_state_call_waits_for_the_snapshots_retried_read(self):
+        """Bug caught: the retried read of records.ask() (state.answer() of lines retried) moved out of the folder's
+        turn, the card read before it left in: a pause at the card read alone does not see it. The snapshot pauses at
+        that read (waits())."""
+        self.waits("answer", lambda db, q, a: (q, a) == ("lines", ["retried"]))
+
+    def waits(self, name, at):
         """Bug caught: in the daemon the snapshot reads the folder's database in memory outside the folder's turn, so a
         state call of the same folder (staterun()) writes the records in the middle of the snapshot's read. What must
         stay true: a state call through the daemon waits while the snapshot's read of that folder holds the turn. The
-        snapshot is paused inside its read (at the card lines since its kept copy, state.since(), so a card read moved
-        out of the turn fails too); a `stdb append cards` sent through the daemon then must
-        wait for the turn, the records unchanged, and go on once the read ends; the snapshot holds the records as they
-        were. Two daemon calls in threads, as the daemon serves each call in a thread of its own: the wait is on the
-        turn's lock, which no call in one thread can show."""
+        snapshot is paused inside its read, at the first call of state.<name> whose arguments at() takes: a read moved
+        before the turn then pauses outside it, and the append goes on. A `stdb append cards` sent through the daemon
+        then must wait for the turn, the records unchanged, and go on once the read ends; the snapshot holds the
+        records as they were. Two daemon calls in threads, as the daemon serves each call in a thread of its own: the
+        wait is on the turn's lock, which no call in one thread can show."""
         daemon.start()
         self.addCleanup(lambda: [m[0].close() for m in [tables.MEMS.pop(self.st, None)] if m and m[0]])
         paused, go, waited, ended = threading.Event(), threading.Event(), threading.Event(), threading.Event()
@@ -339,15 +351,13 @@ class Turn(unittest.TestCase):
                 self.lock.release()
         setattr(tables, "NEWLOCK", Turnlock)  # noqa: B010 (a lock of another type than the module's)
         state = importlib.import_module("pylib.state")
-        real, snap = state.since, []
+        real, snap = getattr(state, name), []
 
-        # The pause is at the card read itself (state.since() of cards), not at a later read in its turn: a card
-        # read moved before the turn then pauses outside it, and the append goes on.
-        def since(db, folder, a):
-            if threading.current_thread() is snap[0] and a[:1] == ["cards"] and not paused.is_set():
+        def read(*xs):
+            if threading.current_thread() is snap[0] and at(*xs) and not paused.is_set():
                 paused.set()
                 go.wait(60)
-            return real(db, folder, a)
+            return real(*xs)
         new = line("c20261110T040000-ex-12", 12, "picked", "04:00:00", title="twelve")
         got = {}
 
@@ -360,9 +370,9 @@ class Turn(unittest.TestCase):
                                                         *[(b"A", a.encode()) for a in self.args], (b"D", b""))))
         app = threading.Thread(target=call, args=("append", (b"F", self.st.encode()), (b"A", b"append"), (b"A", b"cards"), (b"D", b""),
                                                   (b"I", (new + "\n").encode()), (b"E", b"")))
-        with mock.patch.object(state, "since", since):
+        with mock.patch.object(state, name, read):
             snap[0].start()
-            self.assertTrue(paused.wait(60), "the snapshot never read the card lines")
+            self.assertTrue(paused.wait(60), f"the snapshot never made the state.{name} read the case pauses at")
             app.start()
             waited.wait(60)
             with open(os.path.join(self.st, "cards.jsonl"), encoding="utf-8") as f:

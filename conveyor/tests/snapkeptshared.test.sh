@@ -26,6 +26,10 @@ t_snapkeptshared() {
   out=$(SNAPBUILD=py snapfresh 2> "$T/$CASE/py.err" < /dev/null) || fail "the Python build exited non-zero: $(cat "$T/$CASE/py.err")"
   jq -e '.belt | map(.card) | index("c9")' <<<"$out" > /dev/null || fail "the Python build does not show the new card c9: $(jq -c '[.belt[].card]' <<<"$out")"
   ! grep -q 'whole card records' "$T/$CASE/py.err" || fail "the Python build did not read on past the bash build's kept files: $(cat "$T/$CASE/py.err")"
+  # The summary the bash build reads next must be the one the Python build wrote: only it has a row of c9. Without
+  # this, a Python build that never puts its summary in place (no os.replace() in rowsio.keptrows()) leaves the bash
+  # build's own, which bash reads on from with no rebuild notice, and the last check passes.
+  grep -q '^"c9"	' "$ST/cards.jsonl.rows" || fail "the Python build did not keep its row summary: no row of c9 in $(cut -c1-200 "$ST/cards.jsonl.rows")"
   snapkept_line c9 3 build ok 07 >> "$ST/cards.jsonl"
   out=$(SNAPBUILD='sh' snapfresh 2> "$T/$CASE/sh.err" < /dev/null) || fail "the bash build exited non-zero: $(cat "$T/$CASE/sh.err")"
   jq -e '.belt | map(.card) | index("c9")' <<<"$out" > /dev/null || fail "the bash build does not show the card c9: $(jq -c '[.belt[].card]' <<<"$out")"

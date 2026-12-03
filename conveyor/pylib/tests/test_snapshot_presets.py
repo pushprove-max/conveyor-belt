@@ -5,6 +5,7 @@ field by field the same JSON text. Run by conveyor/unit/unit.sh when a module na
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_presets.py."""
 # unit: conveyor/pylib/snapshot/facts.py
 # unit: conveyor/pylib/snapshot/assemble.py
+# unit: conveyor/pylib/daemon.py
 # unit: conveyor/pylib/snapshot/parts.py
 import contextlib
 import importlib
@@ -15,11 +16,12 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
-assemble = importlib.import_module("pylib.snapshot.assemble")
+daemon = importlib.import_module("pylib.daemon")
 facts = importlib.import_module("pylib.snapshot.facts")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 snapfix = importlib.import_module("pylib.tests.snapfix")
@@ -92,19 +94,20 @@ class Same(unittest.TestCase):
             self.assertEqual([p["id"] for p in want["presets"] if not p.get("builtin")], ["mine", "night"])
             self.assertTrue(want["skipped"], want)
             self.assertEqual((want["here"]["id"], want["here"]["changed"]), ("solo", ["cap"]))
-            pout, perr, checked = io.StringIO(), io.StringIO(), []
-            # mine notes each path the daemon would check (its mine(), daemon.py); the snapshot's tz key (snapargs())
-            # sets UTC itself, so the process stays in a zone that is not UTC (awayzone()) to show the zone put back.
-            with snapfix.awayzone() as zn:
+            pout, perr = io.StringIO(), io.StringIO()
+            # The run is the daemon's own (snapshotrun()), its mine() a spy that calls the real one: a snapshotrun()
+            # that stops giving mine() to assemble.run() then checks no path, and the spy sees none. The snapshot's
+            # tz key (snapargs()) sets UTC itself, so the process stays in a zone that is not UTC (awayzone()) to show
+            # the zone put back.
+            with snapfix.awayzone() as zn, mock.patch.object(daemon, "mine", wraps=daemon.mine) as spy:
                 with contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr):
-                    rc = assemble.run(st, [*(a for a in snapfix.snapargs(main, d, json.loads(consts)) if not a.startswith("clinames=")), *keys],
-                                      mine=lambda p: checked.append(p) or p)
+                    rc = daemon.snapshotrun(st, [*(a for a in snapfix.snapargs(main, d, json.loads(consts)) if not a.startswith("clinames=")), *keys])
                 left = time.tzname
             self.assertEqual(rc, 0, perr.getvalue()[-2000:])
             self.assertEqual(left, zn, "the Python snapshot left the process's clock at another zone than the one it found")
-            kv = dict(a.split("=", 1) for a in keys)
+            kv, checked = dict(a.split("=", 1) for a in keys), [c.args[0] for c in spy.call_args_list]
             for k in ("presets0", "presets"):
-                self.assertIn(kv[k], checked, f"the {k} path {kv[k]} was not given to the daemon's check of each path (assemble.PATHS)")
+                self.assertIn(kv[k], checked, f"the {k} path {kv[k]} was not given to the daemon's check of each path (daemon.snapshotrun(), assemble.PATHS)")
             py = jqv.loads(pout.getvalue())["presets"]
             self.assertIsInstance(py, dict, "the Python snapshot has no presets")
             self.assertEqual(sorted(py), sorted(want))
