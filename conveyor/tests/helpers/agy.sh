@@ -15,7 +15,7 @@ agystopcase() { # <of: build, review or test> <file: .out or .events> [nolive]
 
 # AGYREAD (lib/agy.sh) on the agy events given on stdin: [tokens, usage, cache hit, unread, ok].
 agyreadof() {
-  local AGYREAD; HERE=$SRC eval "$(grep '^AGYREAD=' "$SRC/lib/agy.sh")"
+  local AGYREAD; CODE=$SRC eval "$(grep '^AGYREAD=' "$SRC/lib/agy.sh")"
   jq -cRn --arg m gem-1 --arg e '' --argjson s 1 "$AGYREAD" | jq -c '[.tokens.claude, .usage, .stats.cacheHit, .unread, .ok]'
 }
 # Card c7's build session on agy (gem-1), as the build step starts it (session(), through apitries()): what it prints,
