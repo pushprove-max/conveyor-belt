@@ -151,7 +151,7 @@ TCASES=${CONVEYOR_TEST_CASES:-}; unset CONVEYOR_TEST_CASES
 # none of them: issue 1829); unset, as the list is.
 NOCASE=${CONVEYOR_TEST_NOCASE:-}; unset CONVEYOR_TEST_NOCASE
 # The file the loop names for the test files this script adds for the change that no map, link or pass gives the loop
-# (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page, issue 1829, and those callersof gives), a line
+# (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page, issue 1829, those callersof gives and TESTS_OF's), a line
 # `<file>` for a file to run whole or `<file><TAB><case>` for each case of it to run. The loop lists them
 # (conveyor/lib/cardlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
 ALSO=${CONVEYOR_TEST_ALSO:-}; unset CONVEYOR_TEST_ALSO
@@ -601,7 +601,9 @@ all=; wcases=
 # of upnext.jq's area's case files, and a card's cap of its first few left it out. The dataset lock's cases of
 # bench/swe.sh and bench/swe_arms.sh (swe_trial) are in bench/swe_harness.test.py, which the map keeps outside: bug, a
 # pass of it on record dropped its link (livelinks, below), and release prep, which selects through this script alone
-# (conveyor/lib/fulltest.sh suitereuse()), did not run it for a change to either file.
+# (conveyor/lib/fulltest.sh suitereuse()), did not run it for a change to either file. Each other file listed here is
+# handed to the loop too (DOCALSO), as no map or link gives it the loop: bug, a card that changed only
+# .conveyor/test-links.json ran its links' tests and not test-map-areas.test.sh, which checks those links.
 declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests__/dashboard-view.needs.test.mjs
   [conveyor/bench/swe.sh]=conveyor/bench/swe_harness.test.py [conveyor/bench/swe_arms.sh]=conveyor/bench/swe_harness.test.py
   [.claude/scripts/dashboard.sh]=".claude/scripts/__tests__/dashboard-limit.test.sh .claude/scripts/__tests__/dashboard-limit-wait.test.sh
@@ -1988,7 +1990,7 @@ for f; do
       [ -f "$t" ] && ! owned "$t" "$stem" && { [ -z "$cov" ] || ! grep -qxF -- "$t" <<<"$COVTESTS"; } && run[$t]=1
     done
   done
-  for t in ${TESTS_OF[$of]:-}; do [ ! -f "$t" ] || { [ -n "$cov" ] && grep -qxF -- "$t" <<<"$COVTESTS"; } || if [[ $t == conveyor/tests/*.test.sh ]] && ! outside "$of"; then area[$t]=1; RANKED+=$t$'\n'; else run[$t]=1; ! outside "$of" || RANKED+=$t$'\n'; fi; done
+  for t in ${TESTS_OF[$of]:-}; do [ ! -f "$t" ] || { [ -n "$cov" ] && grep -qxF -- "$t" <<<"$COVTESTS"; } || if [[ $t == conveyor/tests/*.test.sh ]] && ! outside "$of"; then area[$t]=1; RANKED+=$t$'\n'; else run[$t]=1; DOCALSO+=$t$'\n'; ! outside "$of" || RANKED+=$t$'\n'; fi; done
   [ -n "$cov$cal" ] || [ -n "$NOTEXT" ] || case $f in conveyor/tests/*) ;; conveyor/*.sh) rulefor "$f" area ;; esac
   [ -n "$cov$cal" ] || case $f in conveyor/*) areaof "$f" ;; .claude/hooks/lib/*.sh) while read -r t; do [ -z "$t" ] || { run[$t]=1; RANKED+=$t$'\n'; }; done < <(hooklibtests "$f") ;; esac
 done
