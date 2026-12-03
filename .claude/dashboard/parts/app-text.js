@@ -136,10 +136,10 @@
   // Single backticks paired alone split such a span: stray backticks showed and its words were drawn as text.
   const CODE = /(?<!`)(`+)(?!`)([\s\S]*?[^`])\1(?!`)/g;
   const unpad = (c) => (/^ [\s\S]* $/.test(c) && /\S/.test(c) ? c.slice(1, -1) : c);
-  // A text split into sentences, each a list of parts: {code} (a code span, drawn without its backticks) or {text}.
+  // A text split into sentences, each a list of parts: {code} (a code span, drawn without its backticks; pad: with its padding) or {text}.
   // A sentence ends at a . ! or ? before a space, outside code spans; the space stays at its end. A backtick that opens
   // no span is left as text.
-  function sentences(text) {
+  function sentences(text, pad) {
     const out = [[]];
     let at = 0;
     const plain = (s) => {
@@ -153,7 +153,7 @@
     };
     for (const m of text.matchAll(CODE)) {
       plain(text.slice(at, m.index));
-      out[out.length - 1].push({ code: unpad(m[2]) });
+      out[out.length - 1].push({ code: pad ? m[2] : unpad(m[2]) });
       at = m.index + m[0].length;
     }
     plain(text.slice(at));
@@ -227,9 +227,9 @@
     q.split(/(,\s*)/).forEach((p, i) => (i % 2 ? plain(p) : code(p)));
   }
   // Text s drawn into el: a span of class `${cls}-line` a sentence, its code spans (eachPlace) and bare file paths as
-  // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text.
-  function fill(el, s, repoUrl, known, cls) {
-    for (const parts of sentences(s)) el.append(sentenceEl(parts, repoUrl, known, cls));
+  // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text. pad: as sentences'.
+  function fill(el, s, repoUrl, known, cls, pad) {
+    for (const parts of sentences(s, pad)) el.append(sentenceEl(parts, repoUrl, known, cls));
     return el;
   }
   // One sentence of sentences() as fill draws it: a span of class `${cls}-line`.

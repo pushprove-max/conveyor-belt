@@ -134,6 +134,8 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
 // Bug it catches: the sticky Status heading is a stacking context of its own, so its hint (below it, z-index 5) is held
 // at the heading's level, and the sticky Status cells of the rows after it (the same level, later in the page) painted
 // over the hint. The heading must stack above those cells. jsdom lays nothing out: the case reads the computed z-index.
+// Bug it catches too: the hint (up to 32ch) opened to the right from the left of the narrow Status column, which is
+// pinned to the right edge of .tests-scroll, so the box cut off its right part. It must open to the left.
 test('Tests proxy: the Status heading stacks above the sticky Status cells, so its hint shows over the rows', () => {
   const w = boot({ tab: 'tests', width: 1440 });
   deliver(w, snap());
@@ -146,4 +148,9 @@ test('Tests proxy: the Status heading stacks above the sticky Status cells, so i
   const z = (el) => { const v = w.getComputedStyle(el).zIndex; return v === 'auto' || v === '' ? 0 : Number(v); };
   assert.equal(w.getComputedStyle(head).position, 'sticky', 'the heading stays sticky');
   cells.forEach((c) => assert.ok(z(head) > z(c), `the heading (z-index ${z(head)}) stacks above ${c.parentNode.dataset.file}'s Status cell (z-index ${z(c)})`));
+  const hint = w.getComputedStyle(head.querySelector('.tests-hint'));
+  assert.equal(w.getComputedStyle(head).right, '0px', 'the Status column is pinned to the right edge');
+  assert.deepEqual([hint.right, hint.left], ['0px', 'auto'], 'the Status hint is held at the right of its heading and opens to the left, inside the scroll box');
+  const other = w.getComputedStyle(table.querySelector('thead th:not(.tests-status) .tests-hint'));
+  assert.equal(other.left, '0px', 'a heading not pinned to the right keeps its hint at its left');
 });

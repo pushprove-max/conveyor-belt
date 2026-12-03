@@ -145,21 +145,24 @@ test('Needs you: the proposed default is marked by a chip, not by text an option
   assert.equal(w.posts[0].body.answer, 'Use a b (default)', 'the second button sends its own answer');
 });
 
-// Bug it catches: the shared renderer drops the padding inside a code span, so the options "Use `CSV`" and
-// "Use ` CSV `" drew two buttons that read the same and sent different answers.
-test('Needs you: options the renderer draws alike each show the answer they send, as written', async () => {
+// Bug it catches: the shared renderer dropped the padding inside a code span and a button does not show a space at the
+// end of its text, so "Use `CSV`" and "Use ` CSV ` " drew two buttons that read the same and sent different answers;
+// and the label added to tell them apart showed the answer with its backticks, not as a code span.
+test('Needs you: options that differ only in spaces look apart, with code spans and no backticks', async () => {
   const w = boot();
-  const d = full(), opts = ['Use `CSV`', 'Use ` CSV `', 'Keep', 'Keep'];
+  const d = full(), opts = ['Use `CSV`', 'Use ` CSV ` ', 'Use CSV', 'Use CSV '];
   d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-pad', askedAt: '2026-11-09T10:00:00Z', question: 'Which?', options: opts, proposedDefault: null, source: 'main' }];
   deliver(w, d);
+  const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
   const btns = Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-pad@2026-11-09T10:00:00Z"] .answer .btn-option'));
   assert.equal(btns.length, 4, 'a button an option');
-  assert.notEqual(btns[0].textContent, btns[1].textContent, `two answers, two labels: ${btns.map((b) => b.textContent).join(' | ')}`);
-  assert.deepEqual(btns.map((b) => (b.querySelector('code.option-sent') || {}).textContent), ['Use `CSV`', 'Use ` CSV `', undefined, undefined],
-    'each of the two that read alike shows its answer as written; the same answer twice, and an option of its own look, show none');
+  assert.deepEqual(btns.map((b) => b.textContent), ['Use CSV', 'Use  CSV ␣', 'Use CSV', 'Use CSV␣'], `options ${JSON.stringify(opts)}: each space shows, one at the end as ␣`);
+  assert.deepEqual(btns.map((b) => Array.from(b.querySelectorAll('code'), (c) => c.textContent)), [['CSV'], [' CSV '], [], []],
+    `options ${JSON.stringify(opts)}: text in backticks is one code span with its padding, never the backticks`);
+  assert.equal(w.getComputedStyle(btns[1].querySelector('code')).whiteSpace, 'pre-wrap', 'the padding of a code span in a button is not collapsed');
   btns[1].click();
   await settle();
-  assert.equal(w.posts[0].body.answer, 'Use ` CSV `', 'the second button sends its own answer');
+  assert.equal(w.posts[0].body.answer, 'Use ` CSV ` ', 'the second button sends its own answer, as written');
 });
 
 // Bug it catches: the renderer draws each sentence of an option in a span of its own, and the button (a flex row) set
