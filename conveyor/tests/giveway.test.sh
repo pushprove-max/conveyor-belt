@@ -23,6 +23,8 @@ gwcards() { # <n>...
 gwchg() { (cd "$CARDS/c$1-$1" && sed -i "$2" a.txt && git add -A); } # <n> <sed script>: card <n>'s change to a.txt, staged
 gwclaim() { echo "{\"pid\":$$,\"paths\":[\"a.txt\"],$2}" > "$CARDS/c$1-$1.claim"; } # <n> <the rest of its claim>: alive, on a.txt
 gwc() { jq -c "$2" "$CARDS/c$1-$1.claim"; } # <n> <jq filter>: card <n>'s claim
+# What the snapshot's gaveWay is read from: aways() of pylib/snapshot/livefiles.py on this case's cards folder, one line.
+gwaways() { PYTHONPATH="$SRC" python3 -S -c 'import json, sys; from pylib.snapshot.livefiles import aways; print(json.dumps(aways(sys.argv[1]), separators=(",", ":")))' "$CARDS"; }
 # <command...> in main's checkout, with the engine's files sourced as `conveyor.sh run` sources them, on this case's
 # main and cards folder: land(), settle(), claim() and giveway() as the engine runs them, with what they call.
 gweng() {
@@ -70,7 +72,7 @@ t_giveway() {
   w=$(gweng claim c8-8 "$CARDS/c8-8" $$) && [ -z "$w" ] && [ "$(gwc 8 .held)" = true ] || fail "#8 did not claim a.txt once #7 gave way: $w $(cat "$CARDS/c8-8.claim")"
   [ "$(gwc 7 '[.held, .away, .gave, .to]')" = '[false,true,1,8]' ] || fail "#7's claim does not name #8, which took its turn: $(cat "$CARDS/c7-7.claim")"
   # What the snapshot's gaveWay is read from (aways(); t_givewayfix runs the whole snapshot on it).
-  out=$(gweng aways) && [ "$out" = '{"c7-7":{"to":8,"toCard":"c8-8","fixing":false}}' ] || fail "the Board's view does not say #7 gave way to #8: $out"
+  out=$(gwaways) && [ "$out" = '{"c7-7":{"to":8,"toCard":"c8-8","fixing":false}}' ] || fail "the Board's view does not say #7 gave way to #8: $out"
 }
 
 # Bug (O188): claim() gave jq the list of the staged paths, and the other cards' claims, each as one argument
@@ -306,7 +308,7 @@ t_givewayfixalone() {
     || fail "#7's claim names a card for the fix of its failed tests, with none waiting: $(cat "$CARDS/c7-7.claim")"
   gwlive 7; [ "$(jq -c '[.step, .gaveWay]' "$STUB/live" 2>/dev/null)" = '["fix",null]' ] || fail "#7's live record names a card that went in front: $(cat "$STUB/live" 2>/dev/null)"
   # What the snapshot's gaveWay is read from (aways(); t_givewayfix runs the whole snapshot on it).
-  out=$(gweng aways) && [ "$out" = '{}' ] || fail "the Board's view says #7 gave way to a card: $out"
+  out=$(gwaways) && [ "$out" = '{}' ] || fail "the Board's view says #7 gave way to a card: $out"
 }
 
 # Bug: a ready card waited behind an older waiting card that was not ready, which itself waited on a card away (gave
