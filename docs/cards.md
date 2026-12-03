@@ -287,7 +287,8 @@ as `conveyor.sh control hold` does, so no retry builds it again. Answer in the i
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
 you, release the issue in **Held**. If the issue was not held before the card blocked, a retry by the Foreman or by
 auto after your answer also releases it. If you held the issue yourself, before or after the block, it stays held
-until you release it. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
+until you release it. Only an older version of Conveyor is different: it kept no record of a hold you added after the block,
+so the retry releases that hold too. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
 click **Retry**. Before you click it, keep your answer on the card with `conveyor.sh decide <card> <answer>`. Retry
 refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
 issue, or a `decide` of the card. The next card's brief shows that answer under `## Owner

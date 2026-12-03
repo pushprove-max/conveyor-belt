@@ -59,8 +59,20 @@ ownerblock() { # <issue | card id>
       [ -z "$e" ] || [ "$e" = "$1" ] || { ownerblock "$e"; return; }
     fi
   fi
-  jq -cs --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" '[.[] | objects | select(.step == "blocked")] | last
-    | select(. != null and (.reason | strings | (index(": ") // -2) as $i | .[$i + 2:] | startswith($a) or startswith($n))) | {card, time}' <<<"$l"
+  jq -cs --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" "$OWNERQ" <<<"$l"
+}
+# The {card, time} of the last blocked line of the lines read, when it is the owner's question's (ownerblock()).
+OWNERQ='[.[] | objects | select(.step == "blocked")] | last
+  | select(. != null and (.reason | strings | (index(": ") // -2) as $i | .[$i + 2:] | startswith($a) or startswith($n))) | {card, time}'
+# The {card, time} of <issue>'s card blocked on the owner's question (ownerblock()) that a retry gave back already
+# (its lines in the retried records), when the issue has no line of its own since; nothing else. Fails when the records
+# cannot be read. An engine before ASKHELD gave such a card back on a Foreman's retry and left the question's hold.
+ownerback() { # <issue>
+  local l
+  l=$(stdb ask issue cards "$1" && endedrecs | jq -c --argjson n "$1" 'select(.issue == $n)') || return 1
+  [ -z "$l" ] || return 0
+  l=$(stdb ask issue retried "$1") || return 1
+  jq -cs --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" "$OWNERQ" <<<"$l"
 }
 # The jq filter of a body's sections under a heading written by hand, `## Owner decision` or `## Owner decisions` (any
 # case, a colon after it too), each up to the next heading of level 1 or 2, joined by a blank line ("" with none). Its
@@ -221,31 +233,48 @@ landable() { # <issue> [fresh]
     || { echo "decision blocked-$c could not be closed (the owner may have answered it): ${r_//$'\n'/ }"; return 1; }
   echo "blocked-$c"
 }
-# Under the lock: the card blocked on the owner's question of held <issue> (ownerblock()) whose question holds it, or
-# nothing: ASKHELD notes the hold as that card's (askhold(), lib/control.sh), or, with no note at all, an engine before
-# ASKHELD held it: its Held entry in MOVED (movedhold(), lib/control.sh), not left since, is dated from the card's block
-# to ASKOLDSEC after it, as ownerwait() held it then. Fails, saying why, when a record cannot be read. Bug (#2723): a
-# Foreman's retry after the owner's answer left the question's hold, so the card never started; and so for a hold made
-# before ASKHELD came in.
+# Under the lock: "<card> TAB <how> TAB <where>" for the card blocked on the owner's question of held <issue>
+# (ownerblock()) whose question holds it, or nothing. <how>: note when ASKHELD notes the hold as that card's (askhold(),
+# lib/control.sh); old when, with no note at all, an engine before ASKHELD held it: its Held entry in MOVED
+# (movedhold(), lib/control.sh), not left since, is dated from the card's block to ASKOLDSEC after it, as ownerwait()
+# held it then. <where>: live, or back when that old engine's Foreman retry gave the card back already and left the
+# hold (ownerback()): then only with an answer of the owner after its block (OWNERSAID), as ownerdecided() asks of a
+# live card. Fails, saying why, when a record cannot be read. Bug (#2723): a Foreman's retry after the owner's answer
+# left the question's hold, so the card never started; and so for a hold made before ASKHELD came in, and for one whose
+# card a Foreman's retry on that engine gave back. An owner's hold that engine made on top of the question's changed
+# nothing on disk, so it is released too.
 ASKOLDSEC=600
 askheld() { # <issue>
-  local b c k o
-  b=$(ownerblock "$1") && c=$(jq -r '.card // empty' <<<"$b") && k=$(askheldby "$1") \
+  local b c k o g=live
+  b=$(ownerblock "$1") && k=$(askheldby "$1") && { [ -n "$b" ] || [ "$k" != null ] || { b=$(ownerback "$1") && g=back; }; } \
+    && c=$(jq -r '.card // empty' <<<"$b") \
     || { echo "conveyor: the card records of #$1 or $ASKHELD could not be read; nothing changed" >&2; return 1; }
   [ -n "$c" ] || return 0
+  [ "$g" = live ] || { [ "$OWNERSAID" != unread ] && jq -e --arg t "$(jq -r .time <<<"$b")" 'any(.at[]; . > $t)' <<<"$OWNERSAID" >/dev/null; } || return 0
   if [ "$k" = null ]; then
     o=$(movedread | jq -r --arg k "$1" --arg t "$(jq -r .time <<<"$b")" --argjson w "$ASKOLDSEC" '.[$k]
       | if type == "object" and .col == "held" and .left == null and .at != null then (.at | fromdate) - ($t | fromdate) else null end
       | if . != null and . >= 0 and . <= $w then "old" else "" end') \
       || { echo "conveyor: $MOVED, or the time of card $c's block, could not be read as dates; nothing changed" >&2; return 1; }
-    [ -z "$o" ] || k=$(jq -cn --arg c "$c" '$c')
-  fi
-  [ "$k" != "$(jq -cn --arg c "$c" '$c')" ] || echo "$c"
+    [ -z "$o" ] || printf '%s\told\t%s\n' "$c" "$g"
+  elif [ "$k" = "$(jq -cn --arg c "$c" '$c')" ]; then printf '%s\tnote\tlive\n' "$c"; fi
+}
+# Under the lock: <issue>'s released entry, which an engine before ASKHELD took out when its card's question held the
+# issue (an old hold: askheld()), put back as the owner's release wrote it (relsums(), lib/control.sh): the sum of the
+# body kept in RELBODIES then, dated when that body was kept. Bug: the release of such a hold left no entry beside the
+# kept body, so the next card's relbody() (lib/pick.sh) refused the issue the owner had said yes to. An issue with an
+# entry, or with no kept body (the owner's own), is left as it is. Fails when the record cannot be read or written.
+relback() { # <issue>
+  local c new s m
+  c=$(ctl) || return 1
+  jq -e --arg k "$1" '.released[$k] == null' <<<"$c" >/dev/null && [ -e "$RELBODIES/$1.md" ] || return 0
+  s=$(p_sha256 < "$RELBODIES/$1.md") && [ -n "$s" ] && read -r m _ < <(p_mtimes "$RELBODIES/$1.md") && [[ $m =~ ^[0-9]+$ ]] \
+    && new=$(jq -c --arg k "$1" --arg s "$s" --argjson m "$m" '.released[$k] = {at: ($m | todate), sum: $s}' <<<"$c") && ctlput "$c" "$new"
 }
 # A held issue (setup holds every open one) would stay off the belt once its card is given back: the owner's retry
 # releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was.
 again() { # <issue | card id> [fresh]
-  local held=false c u hs='' ab # hs: the issue is held and this retry leaves it held (below)
+  local held=false c u hs='' ab ah aw # hs: the issue is held and this retry leaves it held (below)
   [[ ! $1 =~ ^[0-9]+$ ]] || held=$(ctl | jq -r --argjson n "$1" '.held | index($n) != null') \
     || { echo "conveyor: cannot read the control record; nothing changed" >&2; return 1; }
   # The standing review-retry's retry (RETRYBY review-retry) gives an issue back once (reviewretried(), lib/views.sh),
@@ -290,9 +319,10 @@ again() { # <issue | card id> [fresh]
   fi
   # ab: the card whose question holds the issue (askheld(), above), when the owner's decision on it is read below
   # (ownerdecided(): not --no-decision): this retry releases that hold too, whoever asks it. Read before landable()
-  # closes a decision, so its failure changes nothing.
-  ab=''
-  if [ "$held" = true ] && [ "$RETRYBY" != owner ] && [ -z "$NODECISION" ]; then ab=$(askheld "$1") || return 1; fi
+  # closes a decision, so its failure changes nothing. ah: how askheld() knew the hold (old: an engine before ASKHELD
+  # made it, and took out the released entry); aw: back when that engine's Foreman retry gave the card back already.
+  ab='' ah='' aw=''
+  if [ "$held" = true ] && [ "$RETRYBY" != owner ] && [ -z "$NODECISION" ]; then ab=$(askheld "$1") || return 1; IFS=$'\t' read -r ab ah aw <<<"$ab"; fi
   [ "$held" != true ] || [ "$RETRYBY" = owner ] || [ -n "$ab" ] || hs=1
   # landable() closes the card's decision before retry() moves the card's lines, so no answer of the owner is written
   # between the two (the Board's answer is refused as already answered). A retry that then fails reopens the decision,
@@ -310,8 +340,12 @@ again() { # <issue | card id> [fresh]
   # The umbrella of a split into cards with no GitHub issue gives back its slices that did not land (umbrellaback(),
   # lib/partwait.sh): its own card closed when it split. Not with --usd, a raise of the umbrella's own cards.
   u=1; [ -n "$USDRAISE" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
-  { [ "$u" = 0 ] || { [ "$u" = 1 ] && HELDSTAYS=$hs retry "$@"; }; } || { [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
-    || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; }
+  # A card given back already (aw back) has no line to move: its hold alone is released below. Not with --fresh, whose
+  # kept work only retry() moves. Bug: retry() refused it as a held issue with no card, so the hold stayed for good.
+  if [ "$aw" = back ] && [ -z "${2:-}" ]; then echo "conveyor: card $ab of issue #$1 was given back already; its old lines are in $RETRIED"
+  elif { [ "$u" = 0 ] || { [ "$u" = 1 ] && HELDSTAYS=$hs retry "$@"; }; }; then :; else
+    [ -z "$c" ] || CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" reopen "$c" >/dev/null \
+      || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; fi
   [ -z "$USDRAISE" ] || { usdraise "$1" "$USDRAISE" || return 1
     echo "conveyor: the dollar limit of issue #$1 is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"; }
   [ "$held" = true ] || return 0
@@ -324,8 +358,10 @@ again() { # <issue | card id> [fresh]
   # decide's answer to a decision (decision, needsask()) gives the card back and leaves the hold: only the owner's retry
   # releases an issue the owner held, dated in released as the owner's (control()). Bug: they released the hold, so
   # the loop picked an issue the owner never released. The hold of the card's question the owner answered (ab, above)
-  # is the engine's: any retry releases it, logged as that retry's (CONVEYOR_RELEASEBY).
+  # is the engine's: any retry releases it, logged as that retry's (CONVEYOR_RELEASEBY). An old one (ah old) gets back
+  # the released entry it took out first (relback()).
   [ "$RETRYBY" = owner ] || [ -n "$ab" ] || { echo "conveyor: issue #$1 is held, and stays held: a retry by $RETRYBY does not release it; the owner releases it with \`conveyor.sh control release $1\`"; return 0; }
+  [ "$ah" != old ] || relback "$1" || { echo "conveyor: issue #$1 is held, and the text you said yes to could not be dated again in the control record; release it with \`conveyor.sh control release $1\`" >&2; return 1; }
   CONVEYOR_RELEASEBY=${ab:+$RETRYBY} control release "$1" >/dev/null || { echo "conveyor: issue #$1 is held; release it with \`conveyor.sh control release $1\`" >&2; return 1; }
   echo "conveyor: issue #$1 was held${ab:+ for the question of card $ab, which the owner answered}; it is released, so the loop picks it again"
 }
@@ -396,12 +432,13 @@ if [ -n "${CONVEYOR_REVIEWRETRY:-}" ]; then RETRYBY=review-retry; elif [ -n "${C
 # writes wait on that lock, and a GitHub call can take as long as the network does. Bug: it ran under the lock.
 RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
 [ "$RETRYBY" != review-land ] || [[ ! $2 =~ ^[0-9]+$ ]] || RLDEPTH=$(fudepth "$(gh issue view "$2" --json number,title,body,labels,milestone)") || RLDEPTH=''
-# So is what the owner said on an issue whose card waits for the owner's decision (ownersaid(), ownerdecided()): unread
-# when it is not asked or cannot be read. SAIDFILE holds the answers ownerdecided() keeps for that card, SAIDCARD.
+# So is what the owner said on an issue whose card waits for the owner's decision (ownersaid(), ownerdecided()), or
+# whose card a retry gave back with the question's hold left (ownerback(), askheld()): unread when it is not asked or
+# cannot be read. SAIDFILE holds the answers ownerdecided() keeps for that card, SAIDCARD.
 # shellcheck disable=SC2034 # SAIDCARD is read by retry()'s MOVETAG (lib/issues.sh)
 OWNERSAID=unread SAIDCARD=''
 SAIDFILE=$(mktemp) || { echo "conveyor: a temporary file could not be made; nothing changed" >&2; exit 1; }
-[ -n "$NODECISION" ] || [[ ! $2 =~ ^[0-9]+$ ]] || [ -z "$(ownerblock "$2" 2>/dev/null)" ] || OWNERSAID=$(ownersaid "$2" 2>/dev/null) || OWNERSAID=unread
+[ -n "$NODECISION" ] || [[ ! $2 =~ ^[0-9]+$ ]] || [ -z "$(ownerblock "$2" 2>/dev/null; ownerback "$2" 2>/dev/null)" ] || OWNERSAID=$(ownersaid "$2" 2>/dev/null) || OWNERSAID=unread
 # The two forms of a block for the owner's yes (yesforms(), the pack's owner.name), which again() reads for an
 # approval's retry (CONVEYOR_RETRYYES).
 [ -z "${CONVEYOR_RETRYYES:-}" ] || { packget owner.name RYOWNER && yesforms "$RYOWNER"; } \

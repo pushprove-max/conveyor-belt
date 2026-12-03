@@ -11,8 +11,22 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# The sum of a text the owner said yes to, as a released entry keeps it.
-RELSUM=$(printf 'a%.0s' {1..64})
+# The sum of #31's body ("body of 31", issue() in lib.sh), the text the owner said yes to, as a released entry keeps it.
+RELSUM=$(printf 'body of 31' | p_sha256)
+# rokept: #31, held, made an issue someone else (x, NONE) opened, then its body and title kept at the owner's release
+# (RELBODIES) by relsums() (lib/control.sh) itself, which gives back the sum the released entry keeps (RELSUM).
+rokept() {
+  jq -c 'map(if .number == 31 then .authorAssociation = "NONE" | .author = {login: "x"} else . end)' "$STUB/issues.json" > "$STUB/issues.new" \
+    && mv "$STUB/issues.new" "$STUB/issues.json" || fail "#31 could not be made x's"
+  fx_in 'relsums "$(ctl)" 31'
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/run.out")" = "$(jq -cn --arg s "$RELSUM" '{"31": $s}')" ] && [ -s "$ST/released-bodies/31.title" ] \
+    || fail "relsums of held #31, opened by x, did not keep its body and title with the sum of \"body of 31\" (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# roread: the next card of #31 reads its issue: relbody() (lib/pick.sh), as cardissueof() (lib/card.sh) calls it.
+roread() {
+  fx_in 'relbody 31 "$(jq -c ".[] | select(.number == 31)" "$STUB/issues.json")"'
+  [ "$RC" = 0 ] || fail "relbody 31 refused #31 for the next card (exit $RC), released $(jq -c '.released' "$ST/control.json"): $(cat "$T/$CASE/run.out")"
+}
 # rocom <login> <hh:mm:ss> [<body>]: a MEMBER comment by <login> on 2026-11-01 at that time, as GitHub gives a member's
 # comment in an organization's repository.
 rocom() { jq -cn --arg l "$1" --arg t "$2" --arg b "${3:-Use a.txt.}" '{author: {login: $l}, authorAssociation: "MEMBER", createdAt: "2026-11-01T\($t)Z", body: $b}'; }
@@ -80,10 +94,11 @@ t_roviewstale() {
 # (lib/donewhen.sh) of c1-31, with the session's question (asks()) and the block (block(): its line is written
 # already) stubbed. Not held before, unless [owner] is given: then the owner's hold of #31 comes before the block.
 # When not held, the owner's release of #31 (an issue not the owner's) is in released, with the sum of the text the
-# owner said yes to. ask-held.json notes #40's question already, so a note of #31 must join it and go alone.
+# owner said yes to, and that text and its title are kept (rokept()), as `control release` leaves them.
+# ask-held.json notes #40's question already, so a note of #31 must join it and go alone.
 roasked() {
   roblocked "$1"
-  [ -n "${2:-}" ] || { jq -c --arg s "$RELSUM" '.held = [] | .released = {"31": {at: "2026-10-01T00:00:00Z", sum: $s}}' "$ST/control.json" > "$STUB/c.new" \
+  [ -n "${2:-}" ] || { rokept && jq -c --arg s "$RELSUM" '.held = [] | .released = {"31": {at: "2026-10-01T00:00:00Z", sum: $s}}' "$ST/control.json" > "$STUB/c.new" \
     && mv "$STUB/c.new" "$ST/control.json"; } || fail "the control record"
   echo '{"40": "c1-40"}' > "$ST/ask-held.json"
   fx_in 'asks() { echo "Should the word go in a.txt or b.txt?"; }; block() { :; }; ownerwait c1-31 31 "$T/$CASE/wt" build'
@@ -110,6 +125,9 @@ t_roaskheld() {
   # back, so the next card's relbody() (lib/pick.sh) refused the text the owner had said yes to.
   [ "$(jq -r '.released["31"].sum' "$ST/control.json")" = "$RELSUM" ] \
     || fail "the question's hold and the Foreman's release of #31 lost its released entry: $(jq -c '.released' "$ST/control.json")"
+  # F4 of the review of #2723. Bug it catches: the fixture gave #31 a released sum with no kept body or title, so the
+  # check above passed while relbody() would refuse the next card; the next card must read #31.
+  roread
 }
 
 # Bug it catches: a note file of another shape read as no note, or its note of #31 taken: a note that is no card id,
@@ -127,10 +145,50 @@ t_roaskbadnote() {
   done
 }
 
-# roold <time>: #31 held by an engine before ask-held.json (no note at all), its Held entry in moved.json dated <time>.
+# roold <time> [<comments json>]: #31 held by an engine before ask-held.json (no note at all), its Held entry in
+# moved.json dated <time>; the viewer's answer at 00:02:00 is its one comment unless <comments json> is given.
 roold() {
-  roblocked "[$(rocom m 00:02:00)]"
+  roblocked "${2:-[$(rocom m 00:02:00)]}"
   jq -cn --arg t "$1" '{"31": {col: "held", at: $t, seen: $t}}' > "$ST/moved.json" || fail "moved.json"
+}
+# roback: the Foreman's retry of #31 on an engine before ask-held.json, which gave c1-31 back and left #31 held. The
+# `--no-decision` retry of this engine does the same to such a hold, so it stands in for that engine's retry.
+roback() {
+  local out
+  out=$(CONVEYOR_RETRYBY=foreman loop retry 31 --no-decision 2>&1) && [ "$(jq -c '.held' "$ST/control.json")" = '[31]' ] \
+    && [ -z "$(st 'select(.issue == 31)')" ] || fail "the old engine's Foreman retry of #31 did not give c1-31 back and leave #31 held: $out"
+}
+
+# F2 of the review of #2723. Bug it catches: the old ownerwait()'s hold took #31's released entry out and kept the
+# text the owner said yes to; the Foreman's release of that hold did not put the entry back, so the next card's
+# relbody() refused #31 ("was held after your yes").
+t_roaskoldrel() {
+  roold 2026-11-01T00:01:05Z
+  rokept
+  roretry '[]' 'issue #31 was held for the question of card c1-31' 31
+  [ "$(jq -r '.released["31"] | "\(.sum) \(.at | fromdate | type)"' "$ST/control.json")" = "$RELSUM number" ] \
+    || fail "the Foreman's release of #31's old question hold did not put back its released entry with the kept body's sum and a date: $(jq -c '.released' "$ST/control.json")"
+  roread
+}
+
+# F1 of the review of #2723. Bug it catches: the old engine's Foreman retry after the owner's answer gave c1-31 back
+# and left #31 held; after the update, the Foreman's retry again found no blocked card, so it refused #31 as a held
+# issue with no card, and #31 stayed held for good.
+t_roaskoldback() {
+  roold 2026-11-01T00:01:05Z
+  roback
+  roretry '[]' 'issue #31 was held for the question of card c1-31, which the owner answered; it is released' 31
+}
+
+# Bug it catches: a fix that releases the old hold of a card given back already without the owner's answer, so the
+# Foreman's retry after the old engine's `retry --no-decision` built #31 again before the owner answered.
+t_roaskoldbacknone() {
+  local out rc
+  roold 2026-11-01T00:01:05Z '[]'
+  roback
+  out=$(CONVEYOR_RETRYBY=foreman loop retry 31 2>&1); rc=$?
+  [ "$rc" != 0 ] && [ "$(jq -c '.held' "$ST/control.json")" = '[31]' ] \
+    || fail "CONVEYOR_RETRYBY=foreman retry 31 of c1-31 given back with no answer of the owner since its block freed #31: exit $rc: $out"
 }
 
 # E1 of the review of #2723. Bug it catches: a hold the old ownerwait() made, seconds after the block at 00:01:00,
