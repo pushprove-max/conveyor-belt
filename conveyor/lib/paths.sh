@@ -496,8 +496,9 @@ sliceparent() { # <issue json>
 # edit after the owner's release that the owner did not make never reaches the part. With no released sum (a `control
 # hold` took the entry out), relbody() refuses it while the text of the yes is kept (RELBODIES), which the pick keeps
 # for an issue that was split (rehold(), lib/pick.sh): no author's edit after the hold reaches a retried part. With no
-# sum and no kept text (one never released, or one split before the pick kept it), it is read only when its author is
-# not outside (openedby(), OPENEDBY): an outside author's issue is never picked without a yes. Fails when it is no such
+# sum and no kept text (one never released, or one split before the pick kept it), it is read only when the owner
+# opened it (openedby(), OPENEDBY): a collaborator's issue in that state may have had a yes that an older hold and
+# cleanup took out, so its text now may hold edits the owner never approved. Fails when it is no such
 # issue, cannot be read or is refused, or who opened it cannot be read. A card
 # reads its slice's parent once (slicepre(), in cardopen(), lib/card.sh, which keeps SLICEP and SLICEJ local):
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
@@ -505,7 +506,7 @@ sliceget() { # <parent number>
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
   local v c a; wassplit "$1" && v=$(ghissue "$1" fresh 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
     && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
-      || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role != "outside"' <<<"$a" >/dev/null 2>&1; }; } \
+      || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
     && printf '%s\n' "$v"
 }
 # 0 when the records hold a split or grown line of #<n> that split it (its own card's change split for its size, too):
