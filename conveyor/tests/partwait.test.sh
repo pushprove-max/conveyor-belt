@@ -484,6 +484,27 @@ t_pwissuewait() {
   [ "$(st 'select(.step == "picked" and .issue > 0) | .issue')" = 9 ] || fail "after A landed, the pick did not take #9 (and only #9): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: A given back by `retry --fresh`, then landed by hand with `land-branch A` (pickbranch() with A as the
+# slice). slicetake() made the new card N the card of A's entry, but N's picked line named no entry, so the pick knew N
+# by its own id only: #9, whose `Depends on:` line names A, waited on A after N landed, with no end.
+t_pwissuebranch() {
+  local out n q
+  setup "$(jq -cs --arg a "$PWA" '.[0].body = "Do c.\n\nDepends on: \($a)"' <(issue 9 2026-01-01))"; mkdir -p "$ST/testactions"
+  jq -cn --arg a "$PWA" '{cards: [{title: "Part one", body: "Do a.", time: "2026-11-01T00:00:00Z", id: $a, card: null, label: "Split part of #7", parent: 7}]}' > "$ST/testactions/cards.json"
+  q='upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .waits])"'
+  pwpick; [ "$(cat "$T/$CASE/run.out")" = "pick: $PWA 0 false" ] || fail "part A was not picked first: $(cat "$T/$CASE/run.out")"
+  pwline "$PWA" blocked '{"result": "blocked", "reason": "tests failed"}'
+  out=$(loop retry "$PWA" --fresh 2>&1) && [ -z "$(st "select(.card == \"$PWA\") | .step")" ] \
+    || fail "retry $PWA --fresh did not give A back with its lines out of the records, so this case tests nothing: $out"
+  fx_in "c=\$(pickbranch $PWA 0 'Part one' \"\$(git -C \"\$CONVEYOR_MAIN\" rev-parse HEAD)\" $PWA) && echo \"\$c\""
+  n=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$(pwcard "$PWA")" = "$n" ] && [ "$(st "select(.card == \"$n\" and .step == \"picked\") | .entry")" = "$PWA" ] \
+    || fail "land-branch $PWA did not pick card $n as A's entry's card, with A's entry on its picked line (exit $RC): $(st "select(.card == \"$n\")") $(cat "$ST/testactions/cards.json")"
+  fx_in "$q"; [ "$(cat "$T/$CASE/run.out")" = "[[9,[\"$PWA\"]]]" ] || fail "with A's card $n not landed, #9 does not wait on A: $(cat "$T/$CASE/run.out")"
+  pwline "$n" landed '{"sha": "", "done": "main"}'
+  fx_in "$q"; [ "$(cat "$T/$CASE/run.out")" = '[[9,[]]]' ] || fail "after A's card $n, landed by land-branch, landed, #9 still waits on A: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (#2621, review E1 and E2): an issue whose `Depends on:` line names the card of a GitHub issue. Such a
 # card has no entry, so when `retry` gave it back (X, of #3) the next card of #3 was not tied to it, and the wait never
 # ended once that card (Y) landed; a card split under the rule Split large issues (S, of #4) has a closed line that is
