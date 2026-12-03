@@ -105,9 +105,10 @@ t_benchpromptcheck() {
 
 # Bugs: the replay builds its prompt by hand, not through the engine version's reviewed(), so two engine versions that
 # would send other prompts compare exact; the retry of a review that ended with no verdict is not counted as a
-# session; the replay's change is not the recorded bytes; it writes outside its out folder, or runs where the
-# recorded cards folder already exists (beside live cards); an engine version is $SRC itself or a copy of its state/,
-# so each replay copies the live loop's records (GBs on a build checkout) past the run's temp share.
+# session, or the engine's probe before each Codex session (`codex exec --help`) is counted as one; the replay's
+# change is not the recorded bytes; it writes outside its out folder, or runs where the recorded cards folder
+# already exists (beside live cards); an engine version is $SRC itself or a copy of its state/, so each replay copies
+# the live loop's records (GBs on a build checkout) past the run's temp share.
 t_benchreplay() {
   setup '[]'
   local d=$T/$CASE in=$T/$CASE/in at=$T/$CASE/at v1=$T/$CASE/v1 out
