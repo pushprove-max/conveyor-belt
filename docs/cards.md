@@ -261,8 +261,15 @@ A Claude, OpenCode or Antigravity build session that makes no progress, or that 
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
 session that stops before it names its id, or before its first answer, starts again as a new session with the whole
 brief. When OpenCode or `agy` cannot find the session, the build runs one more time as a new session, and its line also shows
-`resumeLost: true`. A build step resumes once at most. When the
+`resumeLost: true`. A build step resumes once at most for these causes. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
+
+A build session can also end with exit 0, an empty reply and no change in the worktree. It then continues once in the
+same session in the same way, and the card's line shows `resumedEmpty: true`. A session that ends with a reply, such as
+an `ALREADY-DONE` line, or that left a change, does not continue. When the continued session also ends with no reply
+and no change, the card blocks with this reason: `The build session ended with exit 0 and no reply after <n> turns,
+twice (resumed once).` `<n>` is the turn count of the last session. The card's kept folder holds the output of the two
+sessions.
 
 The card's guard hooks check each Bash, Edit, Write and AskUserQuestion call of a build or fix session. Each guard
 hook that `onFailure: block` marks (all the guards of Conveyor, and each guard of `.conveyor/hooks.json` with that

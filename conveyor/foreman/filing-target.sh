@@ -50,21 +50,32 @@ filing_checkout() {
   printf "the checkout %s has no remote and is no record's main" "$top"; return 1
 }
 # filing_words <simple command>: FW, its words as Bash reads them (shell_word), its redirections left out (each
-# `<file`, `> file`, `2>&1`, `<<'EOF'` and the like). A word that holds an expansion (word_expands) or an unquoted `<`
-# or `>` is FW_X: its value is not known. An option word with an expansion keeps its plain name before it, then FW_X
+# `<file`, `> file`, `2>&1`, `<<'EOF'` and the like; one joined to a word ends it). A word that holds an expansion
+# (word_expands) or a `<(`/`>(` process substitution is FW_X: its value is not known. An option word with an expansion keeps its plain name before it, then FW_X
 # (`--body="$(cat a.md)"` is `--body=` FW_X, `-b"$x"` is `-b` FW_X), so an option whose value is not needed is read.
 # The words are found in the command with its quoted text made x (unquoted) and then the inside of each `(...)` part
 # (toplevel), so a quoted blank or one in a `$(...)` part cuts no word.
 FW=() FW_X=$'\001'
 filing_words() {
   local -x LC_ALL=C
-  local s=$1 m i=0 n=${#1} st w mw skip=0 re='^[0-9]*(<<<|<<-?|<>|[<>]&|&>>?|>>?\|?|<)(.*)$'
+  local s=$1 m i=0 n=${#1} st w mw j skip=0 re='^[0-9]*(<<<|<<-?|<>|[<>]&|&>>?|>>?\|?|<)(.*)$'
   m=$(unquoted "$s"); m=$(toplevel "$m"); FW=()
   while ((i < n)); do
     [[ ${m:i:1} != [[:space:]] ]] || { i=$((i + 1)); continue; }
     st=$i
     while ((i < n)) && [[ ${m:i:1} != [[:space:]] ]]; do [ "${m:i:1}" != '\' ] || i=$((i + 1)); i=$((i + 1)); done
     w=${s:st:i-st} mw=${m:st:i-st}
+    # Bash ends a word, and a redirect's target, at an unquoted `<`, `>` or `&>` that starts no `<(`/`>(` process
+    # substitution (dw_word): `--title</dev/null>` is `--title`, `</dev/null` and a `>` whose target is the next word.
+    # The walk goes on from that cut, so the `/dev/null` Bash takes for that target is no argument of gh.
+    j=0; [[ $mw =~ $re ]] && j=$((${#mw} - ${#BASH_REMATCH[2]}))
+    for ((; j < ${#mw}; j++)); do
+      [ "${mw:j:1}" != '\' ] || { j=$((j + 1)); continue; }
+      [[ ${mw:j:1} == [\<\>] && ${mw:j+1:1} != '(' ]] || continue
+      [ "$j" = 0 ] || [ "${mw:j-1:1}" != '&' ] || j=$((j - 1))
+      ((j > 0)) && { w=${w:0:j} mw=${mw:0:j} i=$((st + j)); }
+      break
+    done
     if ((skip)); then skip=0; continue; fi
     if [[ $mw =~ $re ]]; then [ -n "${BASH_REMATCH[2]}" ] || skip=1; continue; fi
     if [[ $mw == *[\<\>]* ]]; then FW+=("$FW_X")

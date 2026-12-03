@@ -7,7 +7,7 @@
 # /units and every watcher read the snapshot again and again: each built its own, and on a long history one build took
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
-# stream watches beside them (watch.py STATE_FILES), a card's live record or a proof run's, a card begun or ended, the
+# stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's live record or a proof run's, a card begun or ended, the
 # issues list the stream keeps or the loop's, ISSUES, the test map or its run's progress (watch.py MAP_FILES):
 # snapinputs) or the kept snapshot is SNAPOLD seconds old
 # (what counts on the clock alone, and an issues list asked of GitHub), the reader starts the writer in the background.
@@ -273,19 +273,18 @@ snapprint() {
   # they end when the Foreman's watcher stops renewing them (its session gone), which changes no input of the build.
   # While renewed at most NOTELEASE seconds ago, a blocked card with a note gets it as foreman {note, ask, since}: one
   # of recordsNow's blocked (a card blocked after the build began, which then joins needsYou.blocked too) and one of
-  # the kept needsYou.blocked (below), but
-  # not the push item, and only when the card was blocked before the note was written (a card blocked again since has
-  # a note of an earlier block). One program more, only while there are notes. The notes go to jq as a file: as an
-  # argument, a long line is more than the system lets one argument be.
-  local ns='' nt='' nj='' nf='' rr
-  { { read -r ns nt; IFS= read -r nj; } < "$NOTES"; } 2>/dev/null && [ -n "$ns" ] && [[ $nt =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - nt)) -le "$NOTELEASE" ] \
-    && nf='(($fn | try fromjson catch null | objects) // {}) as $fn
-      | def noted($held): map(if .push != true and (.card | type) == "string" and ($fn[.card] | type) == "object"
+  # the kept needsYou.blocked (below), but not the push item, and only when the card was blocked before the note was
+  # written (a card blocked again since has a note of an earlier block). One program more, only while there are notes.
+  # The notes go to jq as a file ($fn, na; nf only while renewed): as an argument, a long line is too long for one.
+  local ns='' nt='' nj='' na='' nf='' rr
+  { { read -r ns nt; IFS= read -r nj; } < "$NOTES"; } 2>/dev/null && [ -n "$ns" ] && [[ $nt =~ ^[0-9]+$ ]] \
+    && na='(($fn | try fromjson catch null | objects) // {}) as $fn | ' && [ $((EPOCHSECONDS - nt)) -le "$NOTELEASE" ] \
+    && nf='def noted($held): map(if .push != true and (.card | type) == "string" and ($fn[.card] | type) == "object"
           and ($held == null or (.card | IN($held[]))) and (($fn[.card].since | strings) // "") >= ((.since | strings) // "")
         then . + {foreman: ($fn[.card] | {note: ((.note | strings) // ""), ask: (.ask == true), since: ((.since | strings) // null)})} else . end);'
   if [ "$newer" = true ] || [ "$SAYS" -nt "$KEPT" ]; then
     r=$(recordsnow "$at" "$off" 2>/dev/null) && [ -n "$r" ] || r=null
-    [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
+    [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
     rn="\"recordsNow\":$r,"
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
@@ -336,12 +335,13 @@ snapprint() {
   # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
   # build began) joins needsYou.blocked, fromRecords true as on the Board: /units and the Board's Needs you column read
-  # only needsYou, so its note would else show nowhere but in Overview until the next build.
+  # only needsYou, so its note would else show nowhere but in Overview until the next build. foremanNoteAt: the newest note's since (null with none), which a retry leaves, and the lease's end (na): a Board that read no snapshot until then gets it too. The Board keeps it (foreman_notes).
   [ -z "$nf" ] || jf+="$kb | $nf"' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
       | (.needsYou | objects | .blocked | arrays) |= noted($held)
       | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
         then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}]
         else . end'
+  [ -z "$na" ] || jf+=' | .foremanNoteAt = ([$fn[] | objects | .since | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))] | max)'
   [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
       | [.queue | objects | (.next, .order, .holding, .waiting) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
@@ -358,7 +358,7 @@ snapprint() {
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
   # recordsNow goes by file too: with the notes on its blocked cards, it can be more than one argument may be.
-  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile ctl <(printf '%s' "$ct") '$rs[0] as $r | '"$jf" "$KEPT" | tail -c +2
+  if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile ctl <(printf '%s' "$ct") '$rs[0] as $r | '"$na$jf" "$KEPT" | tail -c +2
   else tail -c +2 "$KEPT"; fi
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot

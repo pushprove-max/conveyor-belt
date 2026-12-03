@@ -154,10 +154,11 @@ def readvalue(path):
 
 
 def mine(o):
-    """presetsmine(): your presets, checked: {presets, unread, skipped: [{id, key, why}]}."""
+    """presetsmine(): your presets, checked: {presets, unread, skipped: [{id, key, why}]}. No file yet is no preset of
+    yours, not a file that cannot be read: unread is None."""
     path = o["presets"]
     if not os.path.exists(path):
-        return {"presets": [], "unread": f"{path} cannot be read: there is no such file yet, so only the built-in presets are listed", "skipped": []}
+        return {"presets": [], "unread": None, "skipped": []}
     f = readvalue(path)
     if not (isinstance(f, dict) and same(f.get("conveyorPreset"), 1) and isinstance(f.get("presets"), list)):
         return {"presets": [], "unread": f"{path} cannot be read: it is not a presets file, so only the built-in presets are listed", "skipped": []}

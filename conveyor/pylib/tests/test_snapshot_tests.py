@@ -267,6 +267,9 @@ class Same(unittest.TestCase):
         m = py["testMap"]
         self.assertEqual((m["state"], m.get("made", "missing"), m.get("seconds", "missing"), m.get("updated", "missing"), m.get("notMapped")),
                          ("made", None, None, None, []))
+        # Issue 2641: own names the project's own map, so the Board says "Project-maintained" and not "Made" beside
+        # "No test map can be made".
+        self.assertIs(m.get("own"), True, m)
 
 
 if __name__ == "__main__":

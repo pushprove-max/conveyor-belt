@@ -189,6 +189,8 @@
     return s;
   }
   const note = (text) => add(h('p', 'bench-note'), text);
+  // A table cell's figure with a small line under it (a tie, how it was priced); the figure alone when s is empty.
+  const sub = (v, s) => [v, s ? h('div', 'bench-tie', s) : ''];
   const callout = (text, tone) => add(h('div', `bench-callout${tone ? ` bench-callout-${tone}` : ''}`), text);
   const dot = (s) => h('span', `bench-dot bench-s${s || 7}`);
   const armSaid = (a) => add(h('span', 'bench-arm'), [dot(a.s), a.label]);
@@ -303,6 +305,9 @@
   const allRuns = () => list(hist() && hist().runs).filter((r) => obj(r) && typeof r.id === 'string');
   // An archived run (bench swe's archived, its time) is in the run history alone: in no figure, Compare or plan.
   const runsOf = () => allRuns().filter((r) => typeof r.archived !== 'string');
+  // A page's empty verdict: what the page lacks (none), or that no run counts yet. "not kept" is for a figure a run
+  // did not keep, never for an empty page.
+  const noRuns = (none) => (runsOf().length ? none : allRuns().length ? 'Every run is archived.' : 'No runs yet.');
   const armsOf = () => list(hist() && hist().arms).filter((a) => obj(a) && typeof a.name === 'string');
   const colsOf = (r) => list(r && r.cols).filter(obj);
   const keysOf = () => list(hist() && hist().keys).filter(obj);
@@ -488,17 +493,30 @@
   function pages() {
     const nav = h('nav', 'bench-pnav');
     nav.setAttribute('aria-label', 'Benchmark pages');
-    PAGES.forEach(([p, t]) => {
+    nav.setAttribute('role', 'tablist');
+    PAGES.forEach(([p, t], i) => {
       const b = button(t, 'btn-quiet', `page-${p}`, t, () => go(p));
-      b.setAttribute('aria-current', B.page === p ? 'page' : 'false');
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(B.page === p));
+      // As the Health and Metrics tabs: Tab stops on the page shown alone; an arrow key, Home or End opens another
+      // page, and the draw moves the focus to its tab (B.keep).
+      b.tabIndex = B.page === p ? 0 : -1;
+      b.addEventListener('keydown', (e) => {
+        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: PAGES.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        const q = PAGES[(to + PAGES.length) % PAGES.length][0];
+        B.keep = `page-${q}`;
+        go(q);
+      });
       nav.append(b);
     });
     return nav;
   }
   const K = { B, PAGES, NOT_KEPT, num, list, obj, plural, pct, usd, fmtMin, kTok, wilson, noise, noised, noiseSaid, noisePct, told, median, mean, kept, sum,
     said, graded, costOf, costSaid, costSum, apart, lossOf, testsOf, testsSaid, linesOf, isTest, isConveyor, colName, verOf, paint, h, chip, button, add,
-    answers, verdict, box, grid, stat, note, callout, dot, armSaid, table, fold, kv, bar, ciBar, svg, say, saidAt, refusedAt, go, openTask, live, readHist,
-    readRun, hist, allRuns, runsOf, armsOf, colsOf, keysOf, benchOf, setSize, reading, studyOf, armOf, figsOf, versionsOf, moved, send, ask,
+    answers, verdict, box, grid, stat, note, sub, callout, dot, armSaid, table, fold, kv, bar, ciBar, svg, say, saidAt, refusedAt, go, openTask, live, readHist,
+    readRun, hist, allRuns, runsOf, noRuns, armsOf, colsOf, keysOf, benchOf, setSize, reading, studyOf, armOf, figsOf, versionsOf, moved, send, ask,
     stopRun, runActs, RUNS_SAID, stateOf, elapsed, weekPool, weekFrom, draw: () => draw() };
   const P = {};
   ['bench-score', 'bench-versions', 'bench-run', 'bench-plan'].forEach((name) => Object.assign(P, window.DASH_APP.use(name, K)));

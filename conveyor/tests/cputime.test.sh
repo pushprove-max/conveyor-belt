@@ -140,4 +140,8 @@ t_timesplanany() {
   loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 || fail "record-times after the command changed to $c filed no card: $(cat "$T/$CASE/rt.out")"
   jq -e --arg c "$c" '.cards | length == 2 and (.[1] | .held == true and .card == null and (.body | contains("`" + $c + "`")))' \
     "$ST/testactions/cards.json" > /dev/null || fail "no held card naming the changed command $c: $(cat "$ST/testactions/cards.json" "$T/$CASE/rt.out")"
+  # Bug it catches: a check that reads only the first waiting card (the old command's) misses the matching second one
+  # behind it, so record-times run again with the command unchanged files a third card.
+  loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 && fail "a third record-times filed the card again for the command $c"
+  [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 2 ] || fail "record-times run again for the command $c, whose card waits behind an older one, filed another card: $(cat "$ST/testactions/cards.json" "$T/$CASE/rt.out")"
 }

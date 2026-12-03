@@ -35,8 +35,11 @@ status() {
 status .
 [ "$(grep -cxF "$LINE" <<<"$OUT")" = 1 ] \
   || fail "paused, with notes card $X queued 8 minutes ago and not picked, the status does not say once that it waits for the paused loop: $OUT"
-status '.queue.cards[1].created = "2026-11-30T03:59:00Z"'
-! grep -qF "$X waits" <<<"$OUT" || fail "with notes card $X queued 1 minute ago, the status already says it waits for the paused loop: $OUT"
+# Bug caught: the cases far from the two-minute mark still passed with any threshold between 1 and 8 minutes.
+status '.queue.cards[1].created = "2026-11-30T03:58:00Z"'
+grep -qxF "$LINE" <<<"$OUT" || fail "with notes card $X queued exactly 2 minutes ago, the status does not say it waits for the paused loop: $OUT"
+status '.queue.cards[1].created = "2026-11-30T03:58:01Z"'
+! grep -qF "$X waits" <<<"$OUT" || fail "with notes card $X queued 1 minute 59 seconds ago, the status already says it waits for the paused loop: $OUT"
 status '.queue.cards |= .[:1]'
 ! grep -qF "$X waits" <<<"$OUT" || fail "with notes card $X no longer queued (picked), the status says it waits for the paused loop: $OUT"
 status '.control.mode = "stop"'

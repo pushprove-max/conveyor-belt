@@ -236,8 +236,10 @@ class HostClock(unittest.TestCase):
         self.assertGreaterEqual(read, self.T + 1, f'host 30 s behind, snapshotAt T - 22: readAt T + {read - self.T}')
 
     def test_a_second_clock_line_for_one_answer_counts_nothing(self):
-        # Bug this guards: a second line for the same answer, a day ahead, taken as a clock read after that answer.
-        feed = self.feed(2, lambda at: [{'type': 'clock', 'at': at}, {'type': 'clock', 'at': at + 86400}])
+        # Bug this guards: a second line for the same answer taken as a clock read after that answer. It is a day
+        # behind, not ahead: the feed keeps the least bound (min), so only a line below the first shows it was counted.
+        feed = self.feed(2, lambda at: [{'type': 'clock', 'at': at}, {'type': 'clock', 'at': at - 86400}])
+        self.assertEqual(feed.recs[0]['clocks'], 1, 'the second line for one answer is not counted')
         self.assertEqual(feed.recs[0]['ahead'], int(self.ASKED + 2.3) + 1 - self.ASKED)
 
     def test_a_clock_line_that_is_not_whole_seconds_moves_nothing(self):

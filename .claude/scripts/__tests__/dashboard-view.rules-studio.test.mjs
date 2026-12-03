@@ -59,8 +59,9 @@ test('Rules views: each button shows its view in #grid[data-rules-view] and ?vie
     assert.equal(view(w), k, `${k}: #grid names it`);
     assert.equal(address(w, 'view'), k, `${k}: the address keeps it`);
     assert.deepEqual(Array.from(bar(w).querySelectorAll('[aria-pressed="true"]'), (b) => b.dataset.act), [`rules-view-${k}`]);
-    // All projects, the machine's own settings, stays above each view: a view that hid it hid the all-projects limit.
-    assert.deepEqual(shownPanels(w), ['panel-machine-all'].concat(id ? [`panel-${id}`] : []), `${k}: only its panel and All projects are left in`);
+    // Bug it catches: All projects, the machine's own settings, pinned above each view pushed one project's rules below
+    // the fold; it shows above Projects only.
+    assert.deepEqual(shownPanels(w), (k === 'projects' ? ['panel-machine-all'] : []).concat(id ? [`panel-${id}`] : []), `${k}: only its panel is left in, and All projects in Projects`);
     // full()'s record has no onboarded key (an older engine): a line, not the Setup complete card.
     if (k === 'setup') assert.equal(bar(w).querySelector('.rules-subnav-note').textContent, 'This project\'s engine keeps no setup. Set its rules in the Rules view.');
     if (k === 'projects') assert.equal(panel(w, 'machine').dataset.collapsed, 'false', 'the Projects view opens it');
@@ -86,18 +87,15 @@ test('Rules views: a change made on the Board redraws the counts at once', () =>
 });
 
 // Bug: the panels a view hides still took rows in the grid, so Model prices started below the empty rows of the
-// panels above it. All projects stays above each view, so the view's panel starts on the row under it.
-test('Rules views: the layout places only the view\'s panel: Model prices starts right under All projects', () => {
+// panels above it. All projects shows in Projects only, so the view's panel starts on the first row.
+test('Rules views: the layout places only the view\'s panel: Model prices starts on the first row', () => {
   const w = boot({ query: '?tab=rules&view=prices' });
   deliver(w, studio());
   frames(w);
-  // The first row under All projects: its grid row is "<start, from 1> / span <rows>".
-  const under = () => { const [, at, span] = /^(\d+) \/ span (\d+)$/.exec(panel(w, 'machine-all').style.gridRow); return String(Number(at) - 1 + Number(span)); };
-  assert.equal(panel(w, 'machine-all').dataset.row, '0', 'All projects is first');
-  assert.equal(panel(w, 'rules-prices').dataset.row, under(), `Model prices is right under All projects, not below hidden panels: ${panel(w, 'rules-prices').style.gridRow}`);
+  assert.equal(panel(w, 'rules-prices').dataset.row, '0', `Model prices is first, not below hidden panels: ${panel(w, 'rules-prices').style.gridRow}`);
   viewBtn(w, 'rules').click();
   frames(w);
-  assert.equal(rulesP(w).dataset.row, under(), 'a view picked is laid out again, its panel first under All projects');
+  assert.equal(rulesP(w).dataset.row, '0', 'a view picked is laid out again, its panel first');
 });
 
 // Bug: a link or a reload with ?view= or ?rule= opened another view: ?rule= must open Rules at the rule's group, over a
@@ -209,7 +207,8 @@ test('Rules views: All projects hides the bar and every panel shows; picking a p
   const d = studio(), shop = { ...clone(d.panels.rules.data), repo: 'widgetshop' };
   shop.presets.presets.pop();
   Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: shop } });
-  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  const m = d.panels.machine.data;
+  Object.assign(m, { repos: ['sample', 'widgetshop'], projects: [m.projects[0], { ...m.projects[0], repo: 'widgetshop' }] });
   deliver(w, d);
   assert.equal(barShown(w), false, 'no bar over the project choice');
   assert.equal(view(w), undefined, 'every panel shows');
@@ -221,6 +220,8 @@ test('Rules views: All projects hides the bar and every panel shows; picking a p
   assert.equal(barShown(w), true);
   assert.equal(view(w), 'prices', 'the view in the address shows again');
   assert.equal(badge(w, 'presets'), '1', 'widgetshop lists one preset');
+  // Bug it catches: filtered to one project, the Projects button counted every project (2) where its panel lists 1.
+  assert.deepEqual([badge(w, 'projects'), panel(w, 'machine').querySelector('.panel-count').textContent], ['1', '1'], 'the Projects count is the panel\'s');
   pickProject(w, '');
   assert.equal(barShown(w), false, 'All projects in the head hides it again');
   assert.equal(view(w), undefined);

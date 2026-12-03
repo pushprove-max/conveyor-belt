@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A card's measurements and a window's totals (jq/metrics.jq: cardm, totals and their helpers), and each card with
-its metrics and the sums of its issue's runs, with the stretches waiting on the owner (CARDRUNS, lib/snapshot.sh,
+"""A card's measurements and a window's totals (jq/metrics.jq: cardm, totals, blockedspend, splitoutcome and their
+helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner (CARDRUNS, lib/snapshot.sh,
 which pylib/cardruns.py runs through jq for the shell). Each function has the name of the jq it stands for."""
 import bisect
 import math
@@ -22,6 +22,7 @@ from .jqv import (
     jround,
     max_by,
     sort_by,
+    startswith,
     test,
     tostring,
     truth,
@@ -76,6 +77,11 @@ def landed(c):
     return c.get("step") in ("landed", "closed") and g(c, "x", "blockedAt") is None and not splitroot(c)
 
 
+def origin(c):
+    """origin: where a card row came from, the origin its picked line names, else other."""
+    return alt(g(c, "x", "origin"), "other")
+
+
 def blockclass(r, yes, tail, cls):
     if isinstance(cls, str):
         return cls
@@ -91,6 +97,61 @@ def blockclass(r, yes, tail, cls):
              (lambda: test(r, "^(build|fix|rebase|review [0-9]+|review of)[: ]|session failed|review failed|without one clear verdict"),
               "session failed")]
     return next((k for t, k in tests if t()), "other")
+
+
+BLOCKCATS = ("owner-shut", "askfile", "cli-crash", "timeout", "no-change", "process-gone", "other")
+SPLITS = ("split", "kept")
+
+
+def blockcat(b, why, yes):
+    """blockcat($why; $yes): the category of blockedSpend a block b ({reason, class, tail, failed}) counts under."""
+    r, t = alt(b.get("reason"), ""), alt(b.get("tail"), "")
+    if startswith(r, why["ownshut"]):
+        return "owner-shut"
+    if any(x in r for x in why["gone"]):
+        return "process-gone"
+    if any(x in r for x in why["asks"]):
+        return "askfile"
+    if why["stall"] in r:
+        return "timeout"
+    k = blockclass(r, yes, t, b.get("class"))
+    if k in ("session failed", "api error"):
+        return "cli-crash" if b.get("failed") is not None else "other"
+    return {"timeout": "timeout", "stall": "timeout", "no change": "no-change"}.get(k, "other")
+
+
+def spendof(cs):
+    """spendof: how many card rows, their priced dollars and their steps with no price (a later run's own: thisRun)."""
+    ms = [alt(g(c, "metrics", "thisRun"), c.get("metrics")) for c in cs]
+    return {"cards": len(ms), "usd": r4(alt(add([alt(g(m, "usdKnown"), 0) for m in ms]), 0)),
+            "leftOut": alt(add([alt(g(m, "unpriced"), 0) for m in ms]), 0)}
+
+
+def blockedspend(cs, why, yes, shuts):
+    """blockedspend($cs; $why; $yes; $shuts): the cards of cs that ended blocked or shut, by blockcat(), each category
+    split into blocked and retried."""
+    b = []
+    for c in cs:
+        r = alt(c.get("reason"), "")
+        if not (c.get("step") == "blocked" or (c.get("step") == "closed" and any(startswith(r, s) for s in shuts))):
+            continue
+        bl = ([y for y in each(g(c, "x", "log"), True) if y.get("step") == "blocked"] or [None])[-1]
+        src = {"reason": r} if c.get("step") == "closed" and startswith(r, why["ownshut"]) else alt(bl, {})
+        b.append((blockcat(src, why, yes), c))
+    return {k: {"blocked": spendof([c for x, c in b if x == k and not truth(g(c, "x", "retried"))]),
+                "retried": spendof([c for x, c in b if x == k and truth(g(c, "x", "retried"))])} for k in BLOCKCATS}
+
+
+def splitoutcome(gs):
+    """splitoutcome($gs): the cards of gs ({result, parents, kids}) by result: the parents, their slice cards and the
+    spend of each and both."""
+    out = {}
+    for v in SPLITS:
+        gr = [x for x in gs if x.get("result") == v]
+        pp, ks = spendof([c for x in gr for c in x["parents"]]), spendof([c for x in gr for c in x["kids"]])
+        out[v] = {"cards": pp["cards"], "children": ks["cards"], "parentUsd": pp["usd"], "childUsd": ks["usd"],
+                  "usd": r4(pp["usd"] + ks["usd"]), "leftOut": pp["leftOut"] + ks["leftOut"]}
+    return out
 
 
 def nsum(xs):

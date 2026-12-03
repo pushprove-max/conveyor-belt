@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Landed today: the cards that landed, or closed their issue as already fixed or as the umbrella of a split. Its part:
-// {day, cards, count} (count: every card of the day, the head's tile; cards: the newest each snapshot keeps); a card is
+// {day, cards, count, byRepo} (count: every card of the day, the head's tile, and byRepo each project's, the count of
+// the project the page filters to; cards: the newest each snapshot keeps); a card is
 // {repo, card, issue, title, url, parent, step, time, start, tookSec, earlier, usd, reviews, followups, pushed, rounds, fixes, track, batch, rollout, split}:
 // rollout is its rollout actions ({action, fails, place} each: a step an operator takes to deploy it, no finding);
 // rounds is its reviews in order (round, verdict, counts by level), fixes its fix rounds, track its six steps, start when its
@@ -14,6 +15,12 @@
 // What File on GitHub asked, by card ("<repo>/<card>"): {busy} while it is out, then {said}, the build machine's answer.
 const FILING = new Map();
 const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
+// A row that is a landing, as the snapshot's landedCount (the head's Landed today tile) counts them: every row but the
+// card that split its issue (closed on its split line, result split: splitroot, lib/snapshot.sh), which landed nothing.
+const LANDING = (c) => !(c.step === 'closed' && Boolean(c.split) && c.split.result === 'split');
+// The day's landings: the part's count, as the tile shows it, even while only the newest rows are read (the history
+// has not come); the landing rows only when the part gave no count.
+const DAY_COUNT = (d) => (typeof d.count === 'number' && Number.isFinite(d.count) ? d.count : d.cards.filter(LANDING).length);
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -28,16 +35,22 @@ window.DASH_APP.panel({
   older: (d, o) => (o.day !== d.day ? d : Object.assign({}, d, {
     cards: window.DASH_APP.joined(d.cards, o.cards, (c) => `${c.repo}/${c.card}`).slice().sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)),
   })),
-  count: (d) => d.cards.length,
+  // The day's landings, not the rows: a split's card keeps its row but not its count, so the panel and the tile agree.
+  count: DAY_COUNT,
   isEmpty: (d) => d.cards.length === 0,
   empty(el, ctx) { el.append(ctx.state('empty', 'No card landed today', 'Landed cards show here with their reviews, time and cost.')); },
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the landed cards', message)); },
   render(el, d, ctx) {
     const h = ctx.h;
-    const total = d.cards.some((c) => typeof c.usd !== 'number') ? null : d.cards.reduce((a, c) => a + c.usd, 0);
+    // The sum is of the cards it counts: the landings, and only when every landing of the day is read (a dash while
+    // the older ones wait for the history, never the newest ones' sum as the day's).
+    const lands = d.cards.filter(LANDING), landed = DAY_COUNT(d);
+    const total = lands.length !== landed || lands.some((c) => typeof c.usd !== 'number') ? null : lands.reduce((a, c) => a + c.usd, 0);
     const sum = h('p', 'foot');
-    const est = d.cards.some((c) => c.estimate === true);
-    sum.append(h('span', null, `${d.cards.length} ${d.cards.length === 1 ? 'card' : 'cards'}, `), ctx.number('total', total, (v) => ctx.money(v, est)), h('span', null, ' at list prices'));
+    const est = lands.some((c) => c.estimate === true);
+    const short = lands.length !== landed;
+    sum.append(h('span', null, `${landed} ${landed === 1 ? 'card' : 'cards'}, `), ctx.number('total', total, (v) => (short ? 'cost not read for every card yet' : ctx.money(v, est))),
+      h('span', null, short ? '' : ' at list prices'));
     const per = new Map();
     d.cards.forEach((c) => {
       const t = per.get(c.repo) || { accepted: 0, declined: 0, fixes: 0 };

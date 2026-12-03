@@ -30,12 +30,14 @@
   }
   // Whether a filter is on (the sort is none): a column it empties says so, with Clear, not that it is empty.
   const filtering = () => { const v = choice(); return !!(v.pri || v.area || v.label || S.filter.text.trim()); };
+  // Whether shape() sorts the column col: a sort is chosen and the column has its key.
+  const sorted = (col) => { const v = choice(); return !!v.sort && !(v.sort === 'time' && !WHEN[col]); };
   function shape(col, list) {
     if (!list) return list;
     const v = choice(), by = openBy(), text = S.filter.text.trim().toLowerCase().replace(/^#/, '');
     const out = list.filter((x) => { const f = facts(x, by); return (!v.pri || f.pri === v.pri) && (!v.area || f.areas.includes(v.area)) && (!v.label || f.labels.includes(v.label))
       && (!text || String(x.issue).startsWith(text) || String(x.title || '').toLowerCase().includes(text)); });
-    if (!v.sort || (v.sort === 'time' && !WHEN[col])) return out;
+    if (!sorted(col)) return out;
     const key = (x) => {
       const f = facts(x, by);
       if (v.sort === 'priority') return f.pri && PRIS.includes(f.pri) ? PRIS.indexOf(f.pri) : PRIS.length;
@@ -182,7 +184,7 @@
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
     later = shared;
-    return { filtering, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
+    return { filtering, sorted, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
       groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });
 })();

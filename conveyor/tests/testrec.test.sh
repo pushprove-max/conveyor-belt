@@ -153,11 +153,12 @@ t_testrecwhole() {
 # (E1); and a run's log count of the cases it selected (`TESTRUN cases=8 of=8`, a count of its source's test lines) is
 # not the cases it ran, so the Tests bar must never show it as the total (E3). The log of each run below selects
 # a.test.js and says it ran; the output varies, one fixture a case.
-# cased <the output's lines> [<the log's case count>]: [selected.cases, caseTotal ("none" when left out), the cases of
-# the Tests bar's record in the track (jq/track.jq)], of the run's test line, which the record check must take.
+# cased <the output's lines> [<the log's case count>] [<a shell line the command runs first>]: [selected.cases,
+# caseTotal ("none" when left out), the cases of the Tests bar's record in the track (jq/track.jq)], of the run's test
+# line, which the record check must take.
 cased() {
   local l e
-  printf '%s\n' "printf 'TESTRUN files=1\n${2:+TESTRUN cases=$2 of=$2\n}== a.test.js\n-- ok a.test.js\n' > \"\$CONVEYOR_TEST_LOG/files\"; printf '$1'" > "$T/$CASE/cmd"
+  printf '%s\n' "${3:+$3; }printf 'TESTRUN files=1\n${2:+TESTRUN cases=$2 of=$2\n}== a.test.js\n-- ok a.test.js\n' > \"\$CONVEYOR_TEST_LOG/files\"; printf '$1'" > "$T/$CASE/cmd"
   l=$(recline pass) || fail "the test line could not be made for the output: $1"
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
   printf '%s\n' "$l" > "$T/$CASE/line"
@@ -175,6 +176,36 @@ t_testreccasessum() {
   for bad in 0 2.5 '"5"' null; do
     [ -n "$(refused "$(jq -c --argjson b "$bad" '.caseTotal = $b' <<<"$l")")" ] || fail "the record check takes a test line with caseTotal $bad"
   done
+}
+# Two files' reporters (pytest's, Vitest's) print `TESTRUN cases=3` each as they collect, and mark the cases that
+# ended: 2 passed, 1 failed and 1 timed out (marked in failed and in timedout, as the engine's runner marks it); the
+# other 2 were skipped at setup and have no mark. Bugs it catches: the total was the collected 6, so the Tests bar said
+# 6 tests ran; the timed-out case was counted twice, so it said 5.
+t_testreccasesran() {
+  local got; mkdir -p "$T/$CASE"
+  # shellcheck disable=SC2016 # expanded in the command's shell
+  got=$(cased '== a.test.js\nTESTRUN cases=3\nTESTRUN cases=3\n' '' 'c=$CONVEYOR_TEST_LOG/cases; mkdir -p "$c/ok" "$c/failed" "$c/timedout" && : > "$c/ok/a" && : > "$c/ok/b" && : > "$c/failed/c" && : > "$c/failed/d" && : > "$c/timedout/d"')
+  [ "$got" = '[null,4,4]' ] || fail "two collected counts of 3 beside 4 cases marked as ended, one of them timed out: [selected, total, bar] is $got, not [null,4,4]"
+}
+# A reporter counted 1 case as it collected and made cases/ (it marks the cases that end), but that case skipped at
+# setup, so none ended. Bug it catches: with no mark the collected 1 was kept, so the Tests bar said 1 test ran.
+t_testreccasesnoneran() {
+  local got; mkdir -p "$T/$CASE"
+  # shellcheck disable=SC2016 # expanded in the command's shell
+  got=$(cased '== a.test.js\nTESTRUN cases=1\n' '' 'mkdir -p "$CONVEYOR_TEST_LOG/cases"')
+  [ "$got" = '[null,"none",null]' ] || fail "a collected count of 1 beside an empty cases folder: [selected, total, bar] is $got, not [null,\"none\",null]"
+}
+# Bug it catches (a self-heals finding): a one-file run's reporter total (3) with no count in the log was dropped, as
+# when testrec() keeps caseTotal only beside a source count; t_testreccasessum gives both, so it could not tell.
+t_testreccasesown() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\nTESTRUN cases=3\n'); [ "$got" = '[null,3,3]' ] || fail "an output that says cases=3 beside a log with no case count: [selected, total, bar] is $got, not [null,3,3]"
+}
+# Bug it catches (a self-heals finding): a log's source count (8) with no reporter total in the output was given as the
+# total, as when testrec() falls back to the source count; t_testreccasessum gives both, so it could not tell.
+t_testreccasessrc() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\n' 8); [ "$got" = '[8,"none",null]' ] || fail "an output with no cases= line beside a log that selected 8: [selected, total, bar] is $got, not [8,\"none\",null]"
 }
 # Bug it catches: an output whose counts sum to 0 (a runner that ran whole files, #385) gave a "0 tests" total.
 t_testreccaseszero() {
@@ -235,6 +266,26 @@ t_testrecreusedwait() {
   jq -e '.reused == true and .slotWait == 15 and .sec >= 17' <<<"$l" > /dev/null \
     || fail "a reused pass whose step waited 3 seconds and whose mutation check waited 12 more for a slot: its line does not say slotWait 15 within its sec: $l ($(cat "$T/$CASE/run.out"))"
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+}
+
+# The test line of a batch's lead that ran no case, through its real Test step (cardtest(), lib/cardland.sh: stepwait
+# start, its own run, whose wait for a slot grows TEST_SLOTS by 7 as tests() does, then its batch, whose norun() clears
+# TEST_WAIT, then stepwait end); its gates and runs are stubbed, and gather() gives it a mate.
+# Bug it catches (self-heals findings): t_batchreusenone checks only that slotWait is a number, so a stepwait() whose
+# end always gave 0, or a cardtest() that started the step's wait count after its own run, dropped the 7 seconds the lead waited unseen.
+t_testrecbatchwait() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" || exit 3
+    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; began() { :; }; treecheck() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 1; }; slowtests() { :; }; tested() { :; }; mutstep() { :; }
+    locked() { [ "$1" != gather ] || echo c8; }
+    tests() { TEST_SLOTS=$((${TEST_SLOTS:-0} + 7)) TEST_WAIT=7; } # its own run: 7 s waited for a slot
+    batch() { norun "$2" "its batch runs no case"; }
+    TEST_SLOTS=3; c=c7 n=7 wt=$w issue="" sprompt="" br="" parsecheck="" tmain="" away="" me="" mates=() back="" go=end; cardtest; echo "test $rc"
+    testrec "$w" 0 9'
+  [ "$RC" = 0 ] && grep -qx 'test 0' "$T/$CASE/run.out" && [ "$(sed -n '$p' "$T/$CASE/run.out" | jq -c '[.slotWait, .wait]')" = '[7,null]' ] \
+    || fail "cardtest() of a batch lead whose own run waited 7 s for a slot (TEST_SLOTS 3 to 10), then its batch's norun(): its test line's [slotWait, wait] is not [7,null] (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # What a reused pass names of a file passed before the run that passed last (keptadd(), through the real tests()):
@@ -356,4 +407,32 @@ t_testreckeptretry() {
     [ "$(jq -cS .why "$T/$CASE/line")" = "$(jq -cS . <<<"$want")" ] \
       || fail "with .keptat $k, on a retry of the same change on the same HEAD whose list keeps no pass of r.test.sh, the run stopped before r.test.sh and the line's why is not $want: $(cat "$T/$CASE/line" "$w.keptat" "$T/$CASE/run.out" 2>&1)"
   done
+}
+
+# A card's run whose test list takes 3 seconds (the real listcmd(), with bash's clock moved on 3 seconds) on the slot
+# the case's run holds already (SLOT_HOME), so it waits for none. Bugs it catches: tests() added to TEST_SLOTS the
+# seconds from its own start, so the list's 3 seconds showed as slotWait on the Board though no slot was waited for;
+# and TEST_WAIT (the test line's wait, drawn as slot wait) counted them too.
+t_testrecslotlist() {
+  setup '[]'; echo 'echo "ran $CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
+  fx_wt 'echo seven >> a.txt' b.txt base
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "real_$(declare -f listcmd)"; listcmd() { SECONDS=$((SECONDS + 3)); real_listcmd "$@"; }
+    TEST_SLOTS=10; tests "$FXWT"; echo "rc=$? slots=$TEST_SLOTS wait=$TEST_WAIT"'
+  grep -q '^rc=0 slots=1[01] wait=[01]$' "$T/$CASE/run.out" \
+    || fail "a card's run whose list took 3 seconds on a slot it held already counted the list as slot wait (TEST_SLOTS 10 before, TEST_WAIT not 0 or 1), or did not run: $(cat "$T/$CASE/run.out")"
+}
+
+# The same list of 3 seconds, on a card that holds no slot and takes the free one of a pool of one (testslot()).
+# Bug it catches: the testslot() branch of tests() counted the list's seconds in TEST_SLOTS (slotWait) and TEST_WAIT,
+# which the case above, on a slot held already, never reaches.
+t_testrecslotfree() {
+  setup '[]'; echo 'echo "ran $CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
+  fx_wt 'echo seven >> a.txt' b.txt base
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "real_$(declare -f listcmd)"; listcmd() { SECONDS=$((SECONDS + 3)); real_listcmd "$@"; }
+    unset CONVEYOR_TEST_SLOT; export CONVEYOR_TEST_POOL=1:$T/$CASE/slots
+    TEST_SLOTS=10; tests "$FXWT"; echo "rc=$? home=$SLOT_HOME slots=$TEST_SLOTS wait=$TEST_WAIT"'
+  grep -q '^rc=0 home= slots=1[01] wait=[01]$' "$T/$CASE/run.out" \
+    || fail "a card's run whose list took 3 seconds and that took a free slot counted the list as slot wait (TEST_SLOTS 10 before, TEST_WAIT not 0 or 1), held a slot before it, or did not run: $(cat "$T/$CASE/run.out")"
 }

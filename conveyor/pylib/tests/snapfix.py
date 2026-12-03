@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
-test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py): the run of a jq program or a shell
-function of the engine on a fixture, the text of one, the Python snapshot's args for a fixture, and card rows; no cases
+test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py, test_snapshot_queued.py,
+test_snapshot_presets.py): the run of a jq program or a shell function of the engine on a fixture, the text of one, the
+Python snapshot's args for a fixture, a fixture's file and git command, and card rows; no cases
 of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
@@ -60,7 +61,23 @@ def snapargs(main, d, sh):
             "pushkeep=100", f"flakydays={sh['fd']}", "locklimit=5", f"tamax={sh['tam']}", f"tadebugmax={sh['tdx']}",
             f"tadebuglimit={sh['tdl']}", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]', "nowmax=3",
             "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}', "clinames=", "clibin={}",
-            "clittl=600", "limitcmd=false"]
+            "clittl=600", "limitcmd=false", f"bwhy={json.dumps(sh.get('bwhy', BWHY))}"]
+
+
+# The bwhy key of a fixture (blockwhy(), lib/snapshot.sh) when the shell does not give its own (sh's bwhy).
+BWHY = {"ownshut": "shut by the owner", "gone": ["its process was gone"], "stall": "stalled twice at ", "asks": ["asks the owner: "]}
+
+
+def write(path, text):
+    """The file path with text, its folders made."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def gitdo(repo, *a):
+    """git -C repo a, as a fixed committer; an exit not 0 fails the test."""
+    subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
 
 
 def bash(script, *args, **env):

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """The cost and metrics parts of the snapshot's last jq (lib/snapshot.sh snapshot(), the comments there): the dollars of
 today, the 7 days and a landed card, the steps with no price, each card's dollars, the rule Pick settings' picks and
-trials; the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, the rates and the
-projection."""
+trials; the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
+splitOutcome, the rates and the projection."""
 import math
 import time
 
+from .cards import cardsof, splitgrown
 from .jqv import (
     add,
     alt,
@@ -14,6 +15,8 @@ from .jqv import (
     g,
     group_by,
     isnum,
+    jcmp,
+    jin,
     jmax,
     jround,
     r4,
@@ -23,7 +26,7 @@ from .jqv import (
     truth,
     unique,
 )
-from .metrics import landed, r3, share, totals
+from .metrics import blockedspend, landed, r3, share, splitoutcome, totals
 from .snapdefs import day, estimated, leftout, priced, usd
 from .timerates import rates
 
@@ -163,9 +166,58 @@ def projection(s, r, nowt):
             "limitPts24h": jround(alt(add([u for u in lim if isnum(u)]), 0) * 100) / 100}
 
 
+def splitlines(s, run):
+    """splitOutcome's $sl: each card's last split line (of a card with x.split), {card, run, at, result, ids: the
+    entry ids it made with their grown ones and every card of each, filed: the issues it filed}, oldest first."""
+    sl = []
+    for c in s.all0:
+        st = ([y.get("time") for y in each(g(c, "x", "log"), True) if y.get("step") == "split" and isinstance(y.get("time"), str)] or [None])[-1]
+        sp = g(c, "x", "split")
+        if st is None or not isinstance(sp, dict):
+            continue
+        ids = []
+        if isinstance(sp.get("cards"), list) and sp["cards"] != []:
+            ids = unique([x for d in splitgrown(sp["cards"], s.grown, s.tid) for x in [d, *cardsof(s.tid, d, [])]])
+        filed = [n for n in sp["filed"] if isnum(n) and n > 0] if isinstance(sp.get("filed"), list) else []
+        sl.append({"card": c.get("card"), "run": run(c), "at": st, "result": sp.get("result"), "ids": ids, "filed": filed})
+    return sort_by(sl, lambda x: x["at"])
+
+
+def splitgroups(s):
+    """splitOutcome's $gs: each card under the one split verdict in force for it, if that split line is of the 7 days
+    (the comment above splitOutcome, lib/snapshot.sh): as a parent, its own split line, else the last of its run (its
+    issue, or its entry for a card of no issue) before it started; as a child, the last split line that made it (its
+    card or entry among the line's ids, or its issue among those the line filed)."""
+    sn, ent = s.i["since"], {}
+    for e, v in s.tid.items():
+        for x in each(g(v, "all")):
+            ent[x] = e
+
+    def entof(c):
+        return alt(alt(g(c, "x", "entry"), ent.get(c.get("card"))), c.get("card"))
+
+    def run(c):
+        return f"#{tostring(c.get('issue'))}" if c.get("issue") != 0 else entof(c)
+
+    sl = splitlines(s, run)
+    gs = []
+    for c in s.all0:
+        r, e = run(c), entof(c)
+        if isinstance(g(c, "x", "split"), dict):
+            mine = [x for x in sl if x["card"] == c.get("card")]
+        else:
+            mine = [x for x in sl if x["run"] == r and jcmp(x["at"], c.get("startedAt")) <= 0]
+        if mine and day(mine[-1]["at"]) >= sn:
+            gs.append({"result": mine[-1]["result"], "parents": [c], "kids": []})
+        made = [x for x in sl if any(jin(d, [c.get("card"), e]) for d in x["ids"]) or jin(c.get("issue"), x["filed"])]
+        if made and day(made[-1]["at"]) >= sn:
+            gs.append({"result": made[-1]["result"], "parents": [], "kids": [c]})
+    return gs
+
+
 def metrics(s):
-    """metrics: the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, the rates and
-    the projection."""
+    """metrics: the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
+    splitOutcome, the rates and the projection."""
     i, h = s.i, s.h
     nowt = fromdate(h.get("time"))
     dy, sn, pv = i["day"], i["since"], i["prev"]
@@ -182,7 +234,9 @@ def metrics(s):
          "days": days(s), "slots": slots(s),
          "cards": sort_by([{"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "state": state(c),
                             "at": alt(g(c, "x", "endAt"), c.get("stepAt")), "sha": c.get("sha"), "metrics": c.get("metrics")}
-                           for c in s.all0 if day(alt(g(c, "x", "endAt"), c.get("stepAt"))) >= sn], lambda r: r["at"])[::-1]}
+                           for c in s.all0 if day(alt(g(c, "x", "endAt"), c.get("stepAt"))) >= sn], lambda r: r["at"])[::-1],
+         "blockedSpend": blockedspend(ended(s, lambda d: d >= sn), i["bwhy"], i["yes"], i["shuts"]),
+         "splitOutcome": splitoutcome(splitgroups(s))}
     cu = alt(g(alt(g(alt(s.ctl, {}), "rules"), {}), "cardusd"), 0)
     m["rates"] = rates(s.all0, s.laterk, i["smp"], i["pu"], i["every"], s.waits, nowt, i["t0w"], i["t0p"], m["week"], m["prev"], cu if cu > 0 else None)
     m["projection"] = projection(s, m["rates"]["h24"], nowt)

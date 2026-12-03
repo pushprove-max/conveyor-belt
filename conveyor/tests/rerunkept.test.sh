@@ -301,6 +301,26 @@ t_rerunkeptlinesown() {
     || fail "after a fix to line 2 of s.js, with \$TESTLINES's row of v.test.sh (lines 1,3 of s.js as the tree last tested has it) from a tree whose v.test.sh differs (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
+# As t_rerunkeptlinesown, but the row's tree has v.test.sh as the card has it and another version of h.sh, a helper
+# its last pass read ($TESTCACHE's inputs of v.test.sh). The list drops the pass of v.test.sh: the other h.sh can run
+# other lines of s.js. Bug it catches (lineshit()): a check of the test file alone, not of each input of its last
+# pass, read the row, found line 2 off it, and kept the card's pass.
+t_rerunkeptlineshelper() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t1 tb b
+  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; echo h > "$R/h.sh"; printf '%s\n' one two three > "$R/s.js"
+  cachelistsetup v.test.sh q.test.sh h.sh s.js
+  b=$(git -C "$R" rev-parse HEAD:s.js) && echo 'h, its other version' > "$w/h.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
+    && echo h > "$w/h.sh" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
+    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
+    && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\th.sh\nq.test.sh\tq.test.sh' \
+    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
+      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
+    || fail "after a fix to line 2 of s.js, with \$TESTLINES's row of v.test.sh (lines 1,3 of s.js) from a tree whose h.sh, an input of v.test.sh's last pass, differs (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+}
+
 # Card c7's last run passed one test file for each file below, whose last pass read that file. A fix then changes only
 # comments or whitespace in s.sh (a comment line, a code line indented again, trailing blanks, a blank line), j.js (a
 # `//` line and a `/* */` line), m.mjs (indentation), p.py (a `#` line, trailing blanks) and the test file q.test.sh (its

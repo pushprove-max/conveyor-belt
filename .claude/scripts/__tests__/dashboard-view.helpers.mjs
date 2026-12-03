@@ -416,9 +416,9 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       return Promise.resolve((w.tuningReplies && w.tuningReplies[url]) || { ok: false, status: 404, text: () => Promise.resolve('no tuning reading') });
     }
     // The Health panel's Performance tab (GET perf?range=…): w.perfReplies[url] is the server's answer; w.perfAsks lists
-    // the addresses asked.
+    // the addresses asked. The GET carries its AbortController's signal alone (health-perf.js stop() cancels it).
     if (/^perf(\?|$)/.test(url)) {
-      assert.equal(opt, undefined, 'the performance is read with a plain GET');
+      assert.ok(opt && Object.keys(opt).join() === 'signal' && opt.signal instanceof w.AbortSignal, `${url} is read with a plain GET and its abort signal`);
       (w.perfAsks = w.perfAsks || []).push(url);
       return Promise.resolve((w.perfReplies && w.perfReplies[url]) || { ok: false, status: 502, text: () => Promise.resolve('no perf reading') });
     }
@@ -666,6 +666,14 @@ export const TESTS = {
   totals: { files: 3, slower: 1, steps: { count: 39, waitSec: 120, runSec: 3600 } },
 };
 
+// Puts a queued test-fix card with no GitHub issue in the Board's snapshot (d) for each card id of order, titled
+// "Card <id>": the Queue draws a pinned card id only while its card is queued (pinLive, parts/board-followups.js).
+export function queueCards(d, order) {
+  d.panels.board.data.cards = order.filter((x) => typeof x === 'string').map((card) => ({ card, title: `Card ${card}`, kind: 'Test fix', cardKind: 'test',
+    priority: 'P2', created: '2026-11-01T00:00:00Z', held: false, waitsFor: [], rule: null }));
+  return d;
+}
+
 export function full(now = T0) {
   return {
     updatedAt: iso(now - 20000),
@@ -868,7 +876,7 @@ export const SAYS = {
   needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Blocked because: tests failed twice. Retry starts a new card, from the kept work if there is any.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },
   belt: { title: 'On the belt', count: '2 of 3', data: ['Rebuild the dashboard', '↳ #58', 'Review 2 of 3', '5 min in this step', 'started 11:20 AM', '40 min overall', 'gpt-x', '$1.25 · 412k tokens so far', 'Plugin thing', 'Building', 'no reading yet',
     'Build', 'Fix', 'Test', 'Land', 'Push', 'Show the time of every step', 'Review 1: changes asked', '1 P1, 2 P2'], empty: 'The belt is empty', failed: 'The Board could not read the belt' },
-  belt3d: { title: 'Belt 3D', count: '', data: ['Running3', 'Build1', 'Review1', 'Test1', 'Stuck2', 'Waiting1', 'Held1', 'Queued2', 'Landed2', '#63', 'Rebuild the dashboard', 'Review 2 · 5 min',
+  belt3d: { title: 'Belt 3D', count: '', data: ['Running3', 'Build1', 'Review1', 'Test1', 'Stuck2', 'Waiting1', 'Held1', 'Queued2', 'Just landed2', '#63', 'Rebuild the dashboard', 'Review 2 · 5 min',
     'Test 142/205', 'Stuck at Test', 'tests failed twice', 'Waiting for your yes', 'Visible change: Staff see a new button.', 'Next up', 'next up', 'Second half', 'waits on #20, queued',
     'Split the PROD stack', 'held on the Board', 'Landed one', 'Landed 1 h 00 min ago'],
     empty: 'The floor is empty', failed: 'The Board could not read Belt 3D' },
@@ -1233,7 +1241,7 @@ export const BH = (() => {
   const page = (w) => bp(w).querySelector('.bench-page');
   // Each heading of the page shown, in its order: the verdict's line, then each card's and each fold's.
   const heads = (w) => Array.from(page(w).querySelectorAll('.bench-vk, .bench-h, details > summary'), (x) => x.textContent);
-  const pages = (w) => Array.from(bp(w).querySelectorAll('.bench-pnav button'), (b) => [b.textContent, b.getAttribute('aria-current')]);
+  const pages = (w) => Array.from(bp(w).querySelectorAll('.bench-pnav button'), (b) => [b.textContent, b.getAttribute('aria-selected')]);
   const go = (w, p) => act(bp(w), `page-${p}`).click();
   return { ARMS, TASKS, ORDER, STUDY, OLDS, ARCHIVED, LIVE, LIVE_TASKS, FEW_TASK, FEW1, FEW2, TITLE, study, live, few, open, bp, page, heads, pages, go, reply: TA.reply };
 })();

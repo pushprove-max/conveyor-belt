@@ -316,6 +316,8 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
   assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Queue & intake']);
   assert.deepEqual(asked(w), ['flakyheld']);
+  // Bug it catches too: the row showed On while its default button sent Off, so the owner confirmed a value not shown.
+  assert.deepEqual([pressed(w, 'noissue-flaky-on'), pressed(w, 'noissue-flaky-off')], ['false', 'true'], 'before a choice, the switch shows Off');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
 });
 
@@ -372,7 +374,8 @@ test('Setup: with every project shown, the setup of the project left in ?repo= d
   deliver(w, d);
   assert.ok(!shown(w), 'on 3D View no setup is drawn');
   key(w, w.document.activeElement, '3');
-  assert.deepEqual(Array.from(w.document.querySelectorAll('#grid [data-act="pick-project"]'), (b) => b.dataset.project), ['sample', 'widgetshop'], 'the Rules tab shows the project choice');
+  // Each panel of one project has the choice (issue 2641): the projects it names, once each.
+  assert.deepEqual([...new Set(Array.from(w.document.querySelectorAll('#grid [data-act="pick-project"]'), (b) => b.dataset.project))], ['sample', 'widgetshop'], 'the Rules tab shows the project choice');
   assert.ok(!shown(w), 'no setup opens over the choice');
   pickProject(w, 'widgetshop');
   assert.ok(shown(w), 'picked, widgetshop\'s setup opens');

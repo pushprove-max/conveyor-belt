@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Tests page's failures (#188): "Fails often" counts the failures no card's change caused, those a card's change
-// caused show apart as "caught N card changes", each failure says its kind in the row and its detail, and Fix failures
+// caused show apart as "failed on N card changes", each failure says its kind in the row and its detail, and Fix failures
 // previews an issue that asks a card to make the file succeed reliably. Shared setup: dashboard-view.helpers.mjs (TA.snap():
 // the three files of TESTS with the Tests model; fail(): one failed test step).
 import assert from 'node:assert/strict';
@@ -29,25 +29,25 @@ const judged = (verdict, o = {}) => rec({ state: 'done', end: iso(Date.now()), v
 const CAUSES = [{ case: 'mergeclean', kind: 'shared state', reason: 'two cases write the same lock file' }];
 
 // Bug it guards (#188): a ratchet guard that failed because 3 cards broke the ratchet showed "Fails often", though it
-// did its job each time. Its card failures show apart, as caught card changes with their cards; the file with a flaky
-// and a main failure is the one that fails often, and its row says which kinds.
-test('Tests failures: card failures never set Fails often and show as caught card changes; flaky and main ones do', () => {
+// did its job each time. Its card failures show apart, as "failed on" card changes with their cards; the file with a
+// flaky and a main failure is the one that fails often, and its row says which kinds.
+test('Tests failures: card failures never set Fails often and show apart as card failures; flaky and main ones do', () => {
   const w = show();
   assert.doesNotMatch(status(w, X).textContent, /Fails often/);
-  const caught = status(w, X).querySelector('.tests-caught-cards');
-  assert.equal(caught.textContent, 'caught 3 card changes');
-  assert.equal(caught.title, 'Its test did its job: #601, #602, #603');
+  const caught = status(w, X).querySelector('.tests-card-fails');
+  assert.equal(caught.textContent, 'failed on 3 card changes');
+  assert.match(caught.title, /^The card's own change made it fail: #601, #602, #603\. /);
   assert.equal(status(w, X).querySelector('.tests-fail-kinds'), null, 'no failure of it counts');
   assert.match(status(w, MERGE).textContent, /Fails often/);
   assert.equal(status(w, MERGE).querySelector('.tests-fail-kinds').textContent, 'Failed: 1 flaky, 1 failed on main too');
-  assert.equal(status(w, MERGE).querySelector('.tests-caught-cards').textContent, 'caught 1 card change');
+  assert.equal(status(w, MERGE).querySelector('.tests-card-fails').textContent, 'failed on 1 card change');
   const chip = Array.from(tp(w).querySelectorAll('[data-act="filter"]')).find((b) => b.dataset.filter === 'fails');
   assert.equal(chip.textContent, 'Fails often 1');
 });
 
 // Bug it guards (#188): the detail of a file gave no failure, so the owner could not tell a flaky one from one that did
-// its job. Overview lists each failed step with its kind, card and cases, and the caught card changes apart with links.
-test('Tests failures: an opened row lists each failure with its kind, card and cases, and the caught card changes apart', () => {
+// its job. Overview lists each failed step with its kind, card and cases, and the card failures apart with links.
+test('Tests failures: an opened row lists each failure with its kind, card and cases, and the card failures apart', () => {
   const w = show();
   const more = open(w, MERGE);
   const items = Array.from(more.querySelectorAll('.tests-fail-list > li'));
@@ -56,7 +56,7 @@ test('Tests failures: an opened row lists each failure with its kind, card and c
   assert.match(lineWords(items[1]), /caught a card change · card #451 · mergeorder$/);
   assert.match(lineWords(items[2]), /flaky · card #435 · mergeclean, mergewait$/);
   const caught = more.querySelector('.tests-caught-list');
-  assert.match(caught.textContent, /^Caught 1 card change \(the test did its job; not counted as Fails often\): #451$/);
+  assert.match(caught.textContent, /^Failed on 1 card change \(the card's own change made it fail; not counted as Fails often\): #451$/);
   assert.equal(caught.querySelector('a').href, `${P}/451`);
 });
 
@@ -142,7 +142,7 @@ test('Tests failures: a step with a card case and a main case is a catch for the
   const w = boot({ tab: 'tests' });
   deliver(w, d);
   const said = 'the step with failures [mergeclean main, mergeorder card, mergewait machine]';
-  assert.equal(status(w, MERGE).querySelector('.tests-caught-cards')?.textContent, 'caught 1 card change', `${said} shows its catch`);
+  assert.equal(status(w, MERGE).querySelector('.tests-card-fails')?.textContent, 'failed on 1 card change', `${said} shows its card failure`);
   // Bug it guards: the Failures list labelled the step by its one verdict, so mergeorder showed under "failed on main
   // too"; and a machine case took the step's verdict, so mergewait showed under it too. mergewait's machine verdict
   // (mainred.sh verdicts()) is said as the machine's, not as "no verdict on record".

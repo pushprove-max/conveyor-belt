@@ -3,7 +3,7 @@
 // off and their issue links, and a link to the Tests page with only its Flaky files shown. Shared setup:
 // dashboard-view.helpers.mjs (TA.snap(): the Tests part's files with the Tests model; fail(): one failed test step).
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, settle, act, cases, fail, clone, TA } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, next, settle, act, cases, fail, clone, openEvery, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, tp, opened } = TA;
@@ -24,9 +24,12 @@ function show(edit = () => {}) {
   return w;
 }
 const row = (w) => panel(w, 'health').querySelector('dt[data-check="Flaky tests"]').nextElementSibling;
-const fileLines = (w) => Array.from(row(w).querySelectorAll('details.output > ul.flaky-list > li'));
+// The row's Show output, opened as a reader does: its lines are built only once it opens (#2628).
+const out = (w) => row(w).querySelector(':scope > details.output');
+const shown = (w) => { if (!out(w).open) openEvery(w, out(w)); return row(w); };
+const fileLines = (w) => Array.from(shown(w).querySelectorAll('details.output > ul.flaky-list > li'));
 const fileLine = (w, file) => fileLines(w).find((li) => li.querySelector('.finding-text').textContent === file);
-const caseLine = (w, name) => Array.from(row(w).querySelectorAll('ul.flaky-list ul.flaky-list > li')).find((li) => li.querySelector('.finding-text').textContent === name);
+const caseLine = (w, name) => Array.from(shown(w).querySelectorAll('ul.flaky-list ul.flaky-list > li')).find((li) => li.querySelector('.finding-text').textContent === name);
 const address = (w) => new URL(w.location.href).searchParams;
 const preview = (w, file) => { const more = opened(w, file); return more && act(more, 'issue-title'); };
 
@@ -137,4 +140,21 @@ test('Health flaky: the Tests link opens the Tests tab with only Flaky files sho
   assert.ok(shown.length, 'some file shows');
   const flaky = TA.snap().panels.tests.data.tests.files.filter((f) => f.flaky > 0).map((f) => f.file);
   assert.deepEqual(shown.sort(), flaky.sort(), 'only the files with the Flaky status show');
+});
+
+// Bug it guards (#2628): the closed Show output built every file and case line at each draw, thousands of nodes no one
+// saw that froze the Overview. Closed, it holds none; opened, its lines are built, and a refresh while it is open draws
+// them from the new snapshot (a draw that left it empty would close the list on the reader).
+test('Health flaky: Show output builds its lines only once opened, and a refresh keeps them while open', () => {
+  let d;
+  const w = show((x) => { d = x; });
+  assert.equal(out(w).open, false, 'Show output starts closed');
+  assert.equal(out(w).querySelectorAll('li').length, 0, `closed, it holds no file or case line: ${out(w).textContent}`);
+  assert.deepEqual(fileLines(w).map((li) => li.querySelector('.finding-text').textContent), [MERGE, X], 'opened, each file line is built');
+  const more = clone(d);
+  more.panels.health.data.records[0].flaky.pop();
+  next(w, more);
+  assert.equal(out(w).open, true, 'it stays open through the refresh');
+  assert.deepEqual(Array.from(out(w).querySelectorAll(':scope > ul.flaky-list > li .finding-text'), (p) => p.textContent).filter((t) => t === MERGE || t === X), [MERGE],
+    'the refresh draws the lines of the new snapshot in the open box');
 });

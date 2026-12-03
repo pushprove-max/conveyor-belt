@@ -32,8 +32,7 @@ window.DASH_APP.panel({
     const h = ctx.h, rows = [], steps = window.DASH_APP.use('health-steps', {});  // a Next step's buttons (parts/health-steps.js)
     // A project's Last push row: Push landed and Push now as the Dashboard code row has them (below), armed apart from that row's and another project's.
     const lastPair = (r) => window.DASH_APP.pushPair?.(r, ctx, ctx.redraw, `last:${r.repo}`) || null;
-    // When the first kept snapshot shown as new turns a minute old: tick draws the panel again then (an equal part
-    // that comes again draws nothing).
+    // When the first kept snapshot shown as new turns a minute old: tick draws the panel again then (an equal part that comes again draws nothing).
     let snapOldAt = Infinity;
     // A row: its label, its chip and what it says; next is what to do when it is failing (a row that is fine says none).
     // A row's output ({ tail } in its detail) is drawn here (ctx.output); the panel is drawn in place (ctx.patch), so
@@ -60,8 +59,7 @@ window.DASH_APP.panel({
       const first = t.split('\n')[0];
       return [h('span', 'detail', first.length > HEALTH_LINE ? `${first.slice(0, HEALTH_LINE - 1)}…` : first), { tail: t }];
     };
-    // An error from the host or git: one line is a plain sentence with the raw line under "Raw error" (healthError);
-    // several lines are a log, drawn as plain() draws it.
+    // An error from the host or git: one line is a plain sentence with the raw line under "Raw error" (healthError); several lines are a log, drawn as plain() draws it.
     const error = (text) => {
       if (typeof text !== 'string' || text.trim().includes('\n')) return plain(text);
       const e = healthError(text, ctx);
@@ -189,13 +187,15 @@ window.DASH_APP.panel({
           // A case is "<file>: <case>", or the file alone when the run named no case (conveyor/lib/testrun.sh notpassed).
           // It goes under each test file it counts for (files, lib/snapshot.sh: a runner's case under the runner and
           // the case file that defines it), or under its own file in a snapshot from before files.
+          const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === `dd:Flaky tests${of}`)?.querySelector(':scope > details.output');
           const own = (f) => /^(.+?): /.exec(f.case)?.[1] ?? f.case;
           cases.forEach((f) => {
             const files = Array.isArray(f.files) && f.files.length && f.files.every((x) => typeof x === 'string' && x) ? f.files : [own(f)];
             new Set(files).forEach((file) => byFile.set(file, [...(byFile.get(file) || []), f]));
           });
-          // Each keyed by its file or case: the panel is drawn in place (ctx.patch), each row the node it is.
-          list.append(...Array.from(byFile, ([file, fs]) => {
+          // Each keyed by its file or case: the panel is drawn in place (ctx.patch), each row the node it is. They are made only while its box
+          // on the page (live) is open (#2628: closed, they froze the Overview); its first open draws the panel again (later draws keep the box).
+          if (live && live.open) list.append(...Array.from(byFile, ([file, fs]) => {
             const li = item(r.repoUrl, file, file, `${fs.length} ${fs.length === 1 ? 'case' : 'cases'}`, {}), sub = h('ul', 'output-findings flaky-list');
             li.dataset.key = `flaky-file:${file}`;
             // Fix failures only where the Tests page has a failure to fix: one a card's test step added (cards,
@@ -211,7 +211,7 @@ window.DASH_APP.panel({
             li.append(sub);
             return li;
           }));
-          det.append(h('summary', null, 'Show output'), list);
+          det.append(h('summary', null, 'Show output'), list); det.addEventListener('toggle', () => { if (det.open && !det.querySelector(':scope > ul > li')) ctx.redraw(); });
           check(`Flaky tests${of}`, ctx.chip(`${cases.length} case${cases.length === 1 ? '' : 's'}`, 'warn'),
             `${cases.length === 1 ? '1 case' : `${cases.length} cases`} failed and then passed in the last 7 days`, det).next =
             ['Fix each case, or the fixture under it. If a case has an issue, fix the case through that issue.', ' ', flakyTests(r.repo, null, ctx)];

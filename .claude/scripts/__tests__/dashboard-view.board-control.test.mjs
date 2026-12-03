@@ -177,15 +177,30 @@ test('the Board: a move in the queue keeps a pinned card id', async () => {
 });
 
 // Bug it catches: the Queue drew only issue rows, so a card pinned by its id (`control order`) showed nowhere on the
-// Board; it goes after the pinned issues and before the rest, as pick() takes them.
-test('the Board: the Queue shows a pinned card id as text, after the pinned issues', () => {
+// Board. Bug it catches too: the card pins were drawn after all the pinned issues, so with order [C, 20] #20 showed
+// first, though pick() takes ordered issues and cards by their place in the order.
+test('the Board: the Queue shows a pinned card id as text, at its place among the pinned issues', () => {
   const w = boot({ tab: 'control' });
   const d = full(), id = 'c20261101T000001-sample-0';
   d.panels.board.data.control.order = [id, 20];
   deliver(w, d);
   const rows = Array.from(w.document.querySelectorAll('.board-col[data-col="queue"] .board-cards > li'), (x) => x.dataset.card || x.dataset.issue);
-  assert.deepEqual(rows, ['20', id, '21', '22'], `order [${id}, 20], queue #20 #21 #22: the Queue's rows`);
+  assert.deepEqual(rows, [id, '20', '21', '22'], `order [${id}, 20], queue #20 #21 #22: the Queue's rows`);
   assert.equal(w.document.querySelector(`.board-col[data-col="queue"] [data-card="${id}"] code`).textContent, id, `order [${id}, 20]: the card id is not shown as its text`);
+  const acts = Array.from(w.document.querySelectorAll(`.board-col[data-col="queue"] [data-card="${id}"] button`), (b) => b.dataset.act);
+  assert.deepEqual(acts, ['pin-down', 'unpin'], `order [${id}, 20]: the first row has no Move up, and Move down past #20`);
+});
+
+// Bug it catches: Move up and Move down of a card pin swapped it only with another card pin, so with order [20, C]
+// the card could never go ahead of #20, though pick() would take it first.
+test('the Board: Move up of a pinned card id moves it past the pinned issue above it', async () => {
+  const w = boot({ tab: 'control' });
+  const d = full(), id = 'c20261101T000001-sample-0';
+  d.panels.board.data.control.order = [20, id];
+  deliver(w, d);
+  act(w.document.querySelector(`.board-col[data-col="queue"] [data-card="${id}"]`), 'pin-up').click();
+  await settle();
+  assert.deepEqual(w.posts.pop(), { url: 'control', body: { action: 'order', args: ['--was', JSON.stringify(['20', id]), id, '20'], repo: 'sample' } }, `Move up of ${id} in order [20, ${id}]`);
 });
 
 // Bug: the newer pin was put at the front of the order sent, so with saved order [20, 90, 21] a drag of #22 onto #21

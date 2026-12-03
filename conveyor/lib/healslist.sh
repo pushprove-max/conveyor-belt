@@ -41,10 +41,14 @@ HEALSSAME="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
 # no was (taken back by healstake(), lib/followups.sh, which sets no field) keeps its fields. A row whose expired mark
 # is a move up to harm (a review listed it again after that move) and whose dropped mark is not (Drop now, the expiry)
 # keeps that expired mark, and its was, when it comes back (healsharmkept): the Board's harm tile still counts the move.
+# Its dropped mark, with its was, waits in keptdrop then, and is the one it takes back when it goes back to the record,
+# with its expired mark kept: the Board shows the later drop, not the move. healskeep(<was>) is healstake()'s, with {}.
 HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "heal", "finding"];
   def healsharmkept: .expired.why == "harm" and .dropped.why != "harm";
-  def healskeep: .expired = (if healsharmkept then .expired else .dropped + {was: with_entries(select(.key | IN(healswas[])))} end) | del(.dropped);
-  def healsback: (.expired.was // null) as $w | .dropped = (.expired | del(.was)) | del(.expired)
+  def healskeep($was): (if healsharmkept then .keptdrop = .dropped + $was else .expired = .dropped + $was | del(.keptdrop) end) | del(.dropped);
+  def healskeep: healskeep({was: with_entries(select(.key | IN(healswas[])))});
+  def healsback: (.keptdrop != null) as $kd | (if $kd then .keptdrop else .expired end) as $m | ($m.was // null) as $w
+    | .dropped = ($m | del(.was)) | (if $kd then del(.keptdrop) else del(.expired) end)
     | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'
 # The id of the first entry of <list> that a sighting names (HEALSSAME; <dropped> true for the record of expired entries)
 # and that is of <tier> or nearer: 2, its finding text as the sighting has it (its Proof and How aside, its line numbers

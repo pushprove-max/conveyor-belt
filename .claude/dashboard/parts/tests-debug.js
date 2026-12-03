@@ -22,7 +22,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/tests.js and its parts, set when tests.js asks for the part (DASH_APP.part, at the end).
-  let S, list, obj, num, button, field, say, send, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
+  let S, list, obj, num, button, field, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
     ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw;
   const CLIS = ['claude', 'codex'];  // the CLIs a debugger runs on (tadebug(), conveyor/lib/testdebug.sh)
   // The limits of a debug run, as the engine's start command reads them (the snapshot's testActions.debug: TADEBUGMAX
@@ -165,7 +165,8 @@
     const cut = '\n[the diff is cut here]', room = BODY_MAX - head.length - fence('').length;
     const shown = d.length <= room ? d : d.slice(0, Math.max(0, room - cut.length)) + cut;
     const body = whole.length <= BODY_MAX ? whole : `${head}${fence(shown)}`.slice(0, BODY_MAX);
-    send('test-issue', [a.file, title, body], (t) => `Filed: ${title}. ${t}`, (t) => { S.debugFiled.set(a.id, t); });
+    // came: a 200 whose text was lost, so the issue was filed: File this fix turns off too, or a click files it again.
+    send('test-issue', [a.file, title, body], (t) => `Filed: ${title}. ${t}`, (t) => { S.debugFiled.set(a.id, t); }, (no, lost, came) => { if (came) S.debugFiled.set(a.id, CAME); });
   }
   // Stop all: a stop for each running or queued debugger of the round, one after the other.
   function stopAll(xs) {
@@ -282,7 +283,7 @@
   }
 
   window.DASH_APP.part('tests-debug', function (shared) {
-    ({ S, list, obj, num, button, field, say, send, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
+    ({ S, list, obj, num, button, field, say, send, CAME, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
       ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw } = shared);
     Object.assign(S, { debugAsk: null, debugPick: new Map(), debugReads: new Map(), debugFull: new Set(), debugFix: new Set(), debugFiled: new Map() });
     return { COUNT, debugBtn, debugBox, debugRun };

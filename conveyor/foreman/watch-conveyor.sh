@@ -246,7 +246,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
     # belt'"'"'s pack is not on this machine; 10 when it gives none) on another card (health waitingOnCard: only while that card has stopped moving, stopped(): blocked, off the belt, or its last action, the newer of its belt live.at and live.lastOutputAt, $wake minutes old or more; in an engine wait, its action "waiting ..." or "queued for the next batch: ...", lastOutputAt is the heartbeat of that wait (push.sh releasewait()) and live.at its start, so live.at alone; one with neither is still moving) or for main to change (its live action,
     # mainred.sh mainwait(); the snapshot'"'"'s belt live.at is when that wait began): what it waits on, with that card'"'"'s step and last action, or, for
     # main, each main-red fix card open or blocked, named "Main is red (<commit>)" (red: not a named follow-up or Tests page card), and each queued card
-    # held for the owner whose test file (queue.cards file) fails there (#1813), then the failing tests last, so the cut to 600 characters drops the end of a long case list, never a card it names. Its key holds the wait'"'"'s start and how many times $wake it has lasted, so each wait wakes once, and again after each further $wake minutes.
+    # held for the owner whose test file (queue.cards file) fails there (#1813), then the failing tests last. Only that case list (or the waited card'"'"'s step and last action) is cut, to what keeps the line within 600 characters, so a card it names is never dropped, however many there are. Its key holds the wait'"'"'s start and how many times $wake it has lasted, so each wait wakes once, and again after each further $wake minutes.
     (.blocked as $hb | (($snap.waitWake | numbers | select(. >= 1)) // 10) as $wake
       | def about($h): ($h | ref) as $r | ([$snap.belt | arrays | .[] | objects | select(.card == $h.card)] | first) as $b
           | ([$hb[] | select(.card == $h.card)] | first) as $x
@@ -255,14 +255,14 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
       def stopped($h): ([$snap.belt | arrays | .[] | objects | select(.card == $h.card)] | first) as $b | any($hb[]; .card == $h.card) or $b == null or (([$b.live | objects | .at, (select((.action | strings) // "" | test("^(waiting |queued for the next batch: )") | not) | .lastOutputAt) | strings | fromdate?] | max) as $la | $la != null and ($now - $la) / 60 >= $wake);
       ([$snap.belt | arrays | .[] | objects | select(red and (.landed | not)) | about(.)] + [$hb[] | select(red) | about(.)]
         | if . == [] then [] else ["main-red fix card " + join(", ")] end) as $reds
-      | ((.waitingOnCard | arrays | .[] | objects | (.waitsOn | objects) as $w | select(stopped($w)) | {c: ., since, on: about($w)}),
+      | ((.waitingOnCard | arrays | .[] | objects | (.waitsOn | objects) as $w | select(stopped($w)) | {c: ., since, on: "", tail: about($w)}),
          ($snap.belt | arrays | .[] | objects | select(.live.action | strings | startswith("waiting for main to change")) | (.live.action | ltrimstr("waiting for main to change: ")) as $a
            | [$snap.queue.cards | arrays | .[] | objects | select(.held == true and (.file | strings | . as $f | ", " + ($a | sub(" fail on main at [0-9a-f]+ too$"; "")) + "," | contains(", " + $f + ":") or contains(", " + $f + ",")))
-             | "fix card \(.card) is held for the owner"] as $held | {c: ., since: .live.at, on: "main to change; \($reds + $held | if . == [] then "no main-red fix card is open" else join("; ") end); \($a)"}))
+             | "fix card \(.card) is held for the owner"] as $held | {c: ., since: .live.at, on: "main to change; \($reds + $held | if . == [] then "no main-red fix card is open" else join("; ") end)", tail: "; \($a)"}))
       | (.since | strings | fromdate?) as $t | (($now - $t) / 60 | floor) as $m | ($m / $wake | floor) as $n | select($n >= 1)
       | (.c | ref) as $r
       | ["wait:\(.c.card):\(.since):\($n)", "card waiting", $r,
-          (if $n == 1 then "\($r) has waited \($m) minutes on " else "\($r) is still waiting, \($m) minutes now, on " end) + .on | gsub("\\s+"; " ") | .[0:600]]),
+          ((if $n == 1 then "\($r) has waited \($m) minutes on " else "\($r) is still waiting, \($m) minutes now, on " end) + .on | gsub("\\s+"; " ")) as $p | $p + (.tail | gsub("\\s+"; " ") | .[0:([600 - ($p | length), 0] | max)])]),
     # Every other kind of Needs you on the Board, from the list the Board reads too (.claude/scripts/dashboard_needs.json), each
     # read from the snapshot field the list names: waiting, before, blocked and stopped (the stopped engine) are read
     # from health, above (the push the Board lists under blocked wakes as "push failing"). A kind added to the list

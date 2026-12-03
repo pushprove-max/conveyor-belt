@@ -55,6 +55,20 @@ test('Plan a run, the slider moved after a redraw (Codex alone ticked): the page
   assert.deepEqual(sent.body.args, ['run', '100', '--arm', 'conveyor', '--arm', 'codex-sol', '--arm', 'solo'], 'Start after slider input 100');
 });
 
+// Bug it guards (F1 of the review of issue 2630): an arm whose model priced no session of the project, as the built-in
+// gpt-6.2-astra arm, said "not priced". Its session is now priced at its model's list rate (perTask.estimate, from
+// bench swe history), and the cell marks that figure as an estimate; an arm priced from its own sessions has no mark.
+test('Plan a run, an arm priced from its model\'s list rate: its $ / task cell has the figure and says it is an estimate', async () => {
+  const set = BH.study(), a = set.hist.arms.find((x) => x.name === 'codex-sol');
+  a.perTask = { ...a.perTask, usual: 1, session: 14, estimate: true };
+  const w = await opened(set);
+  const cell = (name) => page(w).querySelector(`.bench-planarms tr[data-arm="${name}"]`).children[3];
+  const mark = (name) => { const t = cell(name).querySelector('.bench-tie'); return t && text(t); };
+  assert.equal(cell('codex-sol').firstChild.textContent, '$14.00', 'the figure of the arm priced from its list rate');
+  assert.equal(mark('codex-sol'), 'estimate, list rate', 'the mark of the arm priced from its list rate');
+  assert.equal(mark('solo'), null, 'an arm priced from its own sessions has no estimate mark');
+});
+
 // Bug it guards: Start is off while its answer is out (K.B.busy), so the redraw could not give it the focus back and the
 // focus fell to the page's body; the answer's redraw then found no control to focus.
 test('Plan a run, Start pressed from the keyboard: after the answer the focus is on Start again', async () => {

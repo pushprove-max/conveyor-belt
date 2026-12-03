@@ -25,6 +25,7 @@
 // five ways (WAYS). An entry with no date or a project with no days shows "not read" for its days left and its age.
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, HARM_MAX = 10, DROP_MAX = 400, LATELY = 7, HARMED = 30;
+  const ROWS = 100;  // the entry rows drawn at first, and added by each Show more (drawEntries)
   const KINDS = [['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
   const NAMES = { harm: 'Real bug', ...Object.fromEntries(KINDS) };
@@ -84,12 +85,13 @@
     return WAYS.has(e.heal) ? e.heal : null;
   };
   // An area label as a card names it: its group (the part before a slash, else the whole name) and its name, the
-  // label's prefix ("area:") cut off.
+  // label's prefix ("area:") cut off. areaHead draws them as a heading, the group only when it is not the name again.
   const areaOf = (a) => {
     if (typeof a !== 'string' || !a) return { group: 'No area', name: 'No area' };
     const n = a.replace(/^[^:/]*:/, ''), i = n.indexOf('/');
     return i > 0 ? { group: S.ctx.cap(n.slice(0, i)), name: n.slice(i + 1) } : { group: S.ctx.cap(n), name: n };
   };
+  const areaHead = (place) => [...(place.group.toLowerCase() === place.name.toLowerCase() ? [] : [h('span', 'sh-group', place.group)]), h('strong', null, place.name)];
   // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time. A
   // Real bug (kind harm) stays: it never expires (healsexpiry(), conveyor/lib/heals.sh), so it has no days left.
   function entryOf(e, x, now) {
@@ -214,9 +216,8 @@
     title.append(aboutEl());
     const pill = h('span', 'sh-pill');
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
-    link.href = ctx.panelHref('rules').replace('#', '&view=rules#');  // opened in a new tab, the Rules view too
     link.addEventListener('click', (ev) => {
-      ev.preventDefault();
+      if (ev.button || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return; ev.preventDefault();  // a new tab or window opens it as a link
       ctx.params({ view: 'rules' });  // the Rules tab's view that shows the Rules panel (parts/rules-studio.js)
       ctx.goTo('rules');
       // Rules shows one group at a time (Models first): the group that holds the setting is opened, its search cleared.
@@ -232,6 +233,11 @@
   // The title line's values: the days, when the list was read (none when not known) and each project's sort line.
   function drawHead(m) {
     const ctx = S.ctx, head = S.parts.head, days = daysSaid(m), side = head.querySelector('.sh-head-side');
+    // Rules › Self-heals opened in a new tab: the Rules view (?view=, parts/rules-studio.js) at the group that holds the
+    // expiry setting (?rule=, rules-rows.js), for the project Show picked (?project= and ?repo=, as setProject writes
+    // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
+    const only = ctx.param('project'), pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
+    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=rules&rule=healsdays${pick}#`));
     ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
@@ -327,7 +333,7 @@
     const card = h('article', 'sh-area'), place = areaOf(a.area);
     card.dataset.area = a.area || '';
     const top = h('div', 'sh-area-top'), name = h('div', 'sh-area-name');
-    name.append(h('span', 'sh-group', place.group), h('strong', null, place.name));
+    name.append(...areaHead(place));
     if (many) name.append(S.ctx.tag(a.repo));
     top.append(name, h('span', 'sh-area-n'));
     const review = h('button', 'btn sh-area-batch', 'Review batch');
@@ -456,20 +462,26 @@
     // The harm tile's rows have no check box, so nothing to select.
     const lab = p.all.parentNode;
     if (!rs.length || S.tile === 'harm') lab.remove(); else if (!lab.isConnected) p.pick.append(lab);
-    p.all.checked = rs.every((r) => S.checked.has(r.key));
-    ctx.setText(p.all.nextSibling, `Select all shown (${rs.length})`);
     // The rows by their key; with none shown, one line says why (its key, none, is no entry's: each holds a colon). A
-    // harm tile's row is drawn as its dropped entry is.
-    ctx.list(p.rows, rs.length ? rs : [null], (r) => (r ? r.key : 'none'), (r) => (r ? (r.harm ? goneEl(r.e) : rowEl(r)) : h('li', 'sh-none')), (li, r) => {
-      if (r && r.harm) patch(li, Array.from(goneEl(r.e).childNodes));
-      else if (r) fillRow(li, r, m.many);
-      else ctx.setText(li, m.es.length || S.tile ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.');
-    });
+    // harm tile's row is drawn as its dropped entry is. Only the first ROWS rows are drawn, then Show more and Show all
+    // under them (ctx.more; #2628: thousands of rows froze the tab); the search, the chips, the tiles and the sort read every entry.
+    // Select all shown and the footer's Showing count the rows drawn (S.drawn), which Show more and Show all change.
+    const more = ctx.more('entries', rs, (part) => {
+      S.drawn = part;
+      ctx.list(p.rows, part.length ? part : [null], (r) => (r ? r.key : 'none'), (r) => (r ? (r.harm ? goneEl(r.e) : rowEl(r)) : h('li', 'sh-none')), (li, r) => {
+        if (r && r.harm) patch(li, Array.from(goneEl(r.e).childNodes));
+        else if (r) fillRow(li, r, m.many);
+        else ctx.setText(li, m.es.length || S.tile ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.');
+      });
+      p.all.checked = part.every((r) => S.checked.has(r.key));
+      ctx.setText(p.all.nextSibling, `Select all shown (${part.length})`);
+      drawFoot(m, part.length);
+    }, ROWS, p.more);
+    if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.after(more); p.more = more; }
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
     redo(p.detail, r ? r.key : '', () => detailEl(r));
     ctx.setText(p.note, S.note);
-    drawFoot(m, rs.length);
     drawBar();
     refocus(k);
   }
@@ -636,8 +648,7 @@
     ctx.list(box.lastChild, areasOf(m.docs), (a) => `${m.many}|${a.repo}|${a.area || ''}`, (a) => {
       const place = areaOf(a.area), sec = h('div', 'sh-docs-area'), head = h('p', 'sh-docs-head');
       sec.dataset.area = a.area || '';
-      head.append(h('span', 'sh-group', place.group), h('strong', null, place.name), h('span', 'sh-area-n'));
-      if (m.many) head.append(S.ctx.tag(a.repo));
+      head.append(...areaHead(place), h('span', 'sh-area-n'), ...(m.many ? [S.ctx.tag(a.repo)] : []));
       const sweep = h('button', 'btn sh-docs-sweep', 'File docs sweep card');
       sweep.type = 'button'; sweep.dataset.act = 'heals-docs';
       sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(S.m.docs, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));
@@ -700,7 +711,7 @@
     // filter hides stays.
     const pick = h('div'), all = h('input'), lab = h('label', 'rules-check sh-pick');
     all.type = 'checkbox'; all.dataset.act = 'pick-all'; all.dataset.focus = 'pick-all';
-    all.addEventListener('change', () => { shown(S.m).forEach((r) => { if (all.checked) S.checked.add(r.key); else S.checked.delete(r.key); }); drawEntries(); });
+    all.addEventListener('change', () => { (S.drawn || []).forEach((r) => { if (all.checked) S.checked.add(r.key); else S.checked.delete(r.key); }); drawEntries(); });
     lab.append(all, h('span', null));
     pick.append(lab);
     const areas = h('section', 'sh-areas'), grid = h('div', 'sh-area-grid'), head = headEl(), tiles = tilesEl();

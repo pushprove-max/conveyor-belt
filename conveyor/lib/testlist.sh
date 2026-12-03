@@ -622,7 +622,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
   [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || { keptprune "$1"; return 0; }
-  rm -f "$1.rerun.ffwhy" "$1.rerun.hunks"
+  rm -f "$1.rerun.ffwhy" "$1.rerun.hunks" "$1.rerun.lines"
   if [ -n "$3" ] && [ -n "$4" ] && [ -n "$ot" ] && [ -n "$ob" ] && ch=$(treediff "$1" "$ot" "$4") && has+=(changed) \
     && { [ "$ob" = "$3" ] || { m=$(treediff "$1" "$ob" "$3") && has+=(main) && c=$(treediff "$1" "$ob" "$ot" && treediff "$1" "$3" "$4") && has+=(card); }; }; then
     # fastfitonly()'s line on stderr is said once pylib.testsel finds no merge in doubt (2), as it ran after that check.
@@ -631,7 +631,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
     if rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null); then has+=(status); rerunread "$1" "$ot" "$4"; fi
   fi
   { ts=$(cachetests "$rd") || { echo "the test files could not be told: the pack or $TESTCACHE could not be read" > "$1.rerun.why"; false; }; } && q=$(jq -cn --arg r "$1.rerun" --arg change "$2" --arg head "$3" --arg tree "$4" --arg has "${has[*]}" --arg ch "$ch" --arg m "$m" --arg c "$c" \
-    --arg rd "$rd" --arg co "$co" --arg sh "$sh" --arg ff "$ff" --argjson oc "$oc" --arg p "$TESTCACHE" --arg l "$TESTLINES" --arg h "$1.rerun.hunks" --arg ts "$ts" \
+    --arg rd "$rd" --arg co "$co" --arg sh "$sh" --arg ff "$ff" --argjson oc "$oc" --arg p "$TESTCACHE" --arg l "$1.rerun.lines" --arg h "$1.rerun.hunks" --arg ts "$ts" \
     --argjson w "$(cachewhole "$1")" 'def files: split("\n") | map(select(. != "")); def given($k; v): if $has | split(" ") | any(.[]; . == $k) then v else null end;
     {rerun: $r, change: $change, head: $head, tree: $tree, changed: given("changed"; $ch | files), main: given("main"; $m | files),
      card: given("card"; $c | files), status: given("status"; $rd | files | map(split("\t"))), same: ($co | files), fastfit: given("fastfit"; $ff | files),
@@ -645,7 +645,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
       printf 'conveyor: CONVEYOR_PY_VERIFY: rerunsince() of %s: pylib.testsel rerun gives exit %s, its bash twin (rerunsh()) %s\n' "$1" "$rc" "$f" >&2
       [ "$rc$f" != 00 ] || diff "$1.rerun.sh" "$1.rerun.new" >&2; rc=4; why='pylib.testsel rerun and its bash twin differ (CONVEYOR_PY_VERIFY)'; }
   fi
-  rm -f "$1.rerun.why" "$1.rerun.ffwhy" "$1.rerun.hunks" "$1.rerun.sh"
+  rm -f "$1.rerun.why" "$1.rerun.ffwhy" "$1.rerun.hunks" "$1.rerun.lines" "$1.rerun.sh"
   case $rc in
     0) mv -f "$1.rerun.new" "$1.rerun" || { RERUN_WHY="the list for this run could not be written"; return 1; }; keptprune "$1"; return 0 ;;
     1|2) RERUN_WHY=$why ;;

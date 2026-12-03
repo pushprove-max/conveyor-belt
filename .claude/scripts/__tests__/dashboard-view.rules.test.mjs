@@ -395,9 +395,10 @@ test('Rules: a changed setting shows its new value at once and keeps it until a 
   assert.equal(judge(), 'true false', 'a feed older than the change leaves the control on the new value');
   assert.match(produced(w).textContent, /shows it in about a minute/, 'the right still waits for a snapshot that has the change');
   // The live feed republishes the record it last read with a new time: stamped after the change, it still holds Off,
-  // so it did not read the change and leaves On.
-  next(w, full(T0 + 10000));
-  assert.equal(judge(), 'true false', 'a feed stamped after the change that still holds the old value leaves the new one');
+  // so it did not read the change and leaves On. Its readAt says when it read the record: before the change.
+  const republished = full(T0 + 40000); republished.panels.rules.data.readAt = new Date(T0 - 2000).toISOString();
+  next(w, republished);
+  assert.equal(judge(), 'true false', 'a feed begun 20 s after the change with Off read 2 s before it (readAt) leaves the new value');
   // One begun at or after it that holds the new value keeps it, and is the record from then on.
   const newer = full(T0 + 20000); newer.panels.rules.data.control.judgeOn = true;
   next(w, newer);

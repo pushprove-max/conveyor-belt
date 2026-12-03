@@ -125,20 +125,22 @@ t_rellimitcards() {
 # `release-run stop` ended the wait while the model answered, the pick read the limit again and started #5, which the
 # check never judged. The turn's pick (turnpick(), as run() runs it, cardrun() stubbed to say what it was given: the
 # card's run is not under test) judges #21; the stop comes in the model's answer, NONE; the turn starts nothing. The
-# next turn judges #5, then starts it.
+# next turn judges #5, then starts it. #1's card in flight (a stand-in process in mine) runs on, with no new step.
 t_rellimitturn() {
   setup "$(jq -cs . <(issue 1 2026-01-01 P1) <(issue 5 2026-01-02 P1) <(rlfix 21 OPEN))"
-  rlline 1 c1-1 picked
-  rlrun .
+  rlline 1 c1-1 picked; rlrun .
+  sleep 60 & local c1=$!; echo "$c1" > "$STUB/card1" # sleep: the stand-in process of #1's card in flight, which the turns must leave running; killed below
   export CONVEYOR_OVERLAP_CMD='p=$(cat); n=$(sed -n "/^# The queued issues$/{n;p;q}" <<<"$p" | grep -oE "^#[0-9]+"); echo "$n" >> "$STUB/judged"
     [ "$n" != "#21" ] || bash "'"$SRC"'/conveyor.sh" release-run stop >> "$STUB/stop.out" 2>&1; echo NONE'
-  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }; c1=$(cat "$STUB/card1"); mine[$c1]="c1-1 1"
     asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(cat "$STUB/issues.json")
-    for t in 1 2; do waits= picked=; turnpick || :; wait; echo "turn $t: waits=$waits"; done'
-  [ "$(tr '\n' ' ' < "$STUB/judged" 2>/dev/null)" = '#21 #5 ' ] && jq -e '(.waitStopped | type) == "string"' "$RUN" > /dev/null \
+    for t in 1 2; do waits="" picked=""; turnpick || :; wait; echo "turn $t: waits=$waits"; done; kill -0 "$c1" && [ "${mine[$c1]:-}" = "c1-1 1" ] && echo "c1-1 runs"'
+  kill "$c1" 2>/dev/null; [ "$(tr '\n' ' ' < "$STUB/judged" 2>/dev/null)" = '#21 #5 ' ] && jq -e '(.waitStopped | type) == "string"' "$RUN" > /dev/null \
     || fail "with release 1.1.0 waiting on #21, #1 on the belt and the wait stopped during the check, the checks (exit $RC) judged '$(cat "$STUB/judged" 2>/dev/null)', not #21 then #5, or the stop failed: $(cat "$STUB/stop.out" "$T/$CASE/run.out")"
   [ "$(grep -E '^(started|turn) ' "$T/$CASE/run.out" | tr '\n' ' ')" = 'turn 1: waits=1 started 5 turn 2: waits= ' ] && [ -z "$(st 'select(.issue == 21) | .card')" ] \
     || fail "after the limit changed during the check of #21, the turn did not start nothing, then #5 once checked: $(cat "$T/$CASE/run.out")"
+  grep -qx 'c1-1 runs' "$T/$CASE/run.out" && [ "$(st 'select(.card == "c1-1") | .step' | tr '\n' ' ')" = 'picked ' ] \
+    || fail "#1's card c1-1, in flight through both turns of the release limit, was stopped, dropped from the loop's own or given a step: $(st 'select(.card == "c1-1") | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
 }
 
 # Bug: while release-prep ran, the pick took the queued #7. A main-red fix card is still taken; then nothing, and the

@@ -146,7 +146,8 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
 # becomes the lines judged() reads (jq/judgelines.jq), and with none, or no decision line from it, the answer is the
 # result's response, its white space at the end cut, as AGYANSWER gives it.
 agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <effort>
-  local p js=()
+  local p js=() jl
+  jqran jl judgelines.jq || { jq -cn '{failed: "the judge'\''s reading of its answer (jq/judgelines.jq) could not be read at this loop'\''s commit"}'; return 1; } # the file of the loop's commit, which fits its HEALSONE (lib/paths.sh)
   p=$(agyready "$1" readonly) || { jq -cn --arg m "$4" --arg r "$p" '{model: $m, failed: "the judge is the Antigravity model \($m), and its session cannot start: \($r)"}'; return 1; }
   [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
     || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
@@ -160,7 +161,7 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
   [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
     && jq -Rrn '[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects
-      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$(<"$CODE/jq/judgelines.jq")"' | select(. != "")' \
+      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$jl"' | select(. != "")' \
       "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
   f=$(jq -c '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)

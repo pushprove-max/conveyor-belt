@@ -63,17 +63,26 @@
   // A text of SENTENCES_MIN characters or more with two sentences or more: one list item a sentence, after a "Next:"
   // label when it starts with one. Its textContent is kept, but for a tag fill draws as its chip, with no brackets
   // (tagged): the space after "Next:" and each sentence's own space stay.
-  // An element with elements in it (a link, a chip) is left as drawn.
+  // An element with elements in it (a link, a chip) is left as drawn. A text not drawn as a list keeps its "Next:" as
+  // the same label (nextLabel), so a short next step and a long one show it alike (issue 2641).
   function sentenceList(el) {
     const text = el.textContent.trim();
-    if (el.children.length || text.length < SENTENCES_MIN) return;
+    if (el.children.length || text.length < SENTENCES_MIN) return nextLabel(el);
     // A copy of the lines: each moved into its item leaves the live list of children.
     const next = /^Next:(\s+)(\S[\s\S]*)$/.exec(text), lines = Array.from(filled(h('div'), next ? next[2] : text, 'text-sentence').children);
-    if (lines.length < 2) return;
+    if (lines.length < 2) return nextLabel(el);
     const ul = h('ul', 'text-sentences');
     ul.append(...lines.map((s) => { const li = h('li'); li.append(s); return li; }));
     el.replaceChildren(...(next ? [h('span', 'board-label text-next', 'Next:'), next[1]] : []), ul);
     el.classList.add('is-sentences');
+  }
+  // The "Next:" that starts el's first text, drawn as the text-next label sentenceList gives a list; the rest of the text
+  // and the nodes after it (a link) stay as they are, so textContent is kept. One drawn so already starts with the label.
+  function nextLabel(el) {
+    const t = el.firstChild;
+    if (!t || t.nodeType !== 3 || !/^Next:/.test(t.data)) return;
+    t.data = t.data.slice(5);
+    el.insertBefore(h('span', 'board-label text-next', 'Next:'), t);
   }
   // A card's title that is a finding (TITLE): its level as a chip (P0 and P1 warn, P2 and P3 quiet), its sentence, and
   // its place as a code span. A title is read when it is plain text or only what fill drew of it (its sentence lines,

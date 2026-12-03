@@ -354,7 +354,7 @@ t_devboxsetupat() {
 # bundle and the run's files went on exec's input, which a devbox drops: here they must go by `devbox upload`.
 t_devboxrun() {
   local O RUN out
-  runsetup "$BOXSUITE"; devboxsetup 3
+  runsetup "$BOXGOT$BOXSUITE"; devboxsetup 3; boxrerun HEAD
   # The commit carries a .conveyor/test-machine.sh that notes where it ran: only the devbox's own run of it proves the setup step ran.
   mkdir -p "$R/.conveyor" && printf 'pwd >> "$STUB/setups"\n' > "$R/.conveyor/test-machine.sh" && git -C "$R" add -f .conveyor/test-machine.sh && git -C "$R" commit -qm 'machine setup' \
     && git -C "$R" push -q origin main && O=$(git -C "$R" rev-parse HEAD) || fail "the fixture could not be made"
@@ -362,6 +362,7 @@ t_devboxrun() {
   # relwait: release-run starts the run in the background and returns; only its record shows when the run has ended.
   relwait "the run on the devbox did not end" '.ended != null and (.machine.step == "done" or .machine.reason != null)'
   jq -e '.state == "passed" and .done == 2 and .failed == 0' "$RUN" > /dev/null || fail "the run did not pass with the devbox's counts: $(cat "$RUN") $(cat "$T/$CASE/cards/release/run.log")"
+  boxgot $'.conveyor/test-machine.sh\nt/a.test.sh'
   jq -e '.machine | .kind == "devbox" and .name == "Namespace Devbox 4x8" and .lease == "lease-1274" and .target == null and .dir == null and .step == "done" and .reason == null
     and (.secs | keys_unsorted) == ["start", "setup", "checkout", "run", "results"]' "$RUN" > /dev/null \
     || fail "the record's machine is not the devbox, done, with each step's seconds in order: $(jq -c .machine "$RUN")"
@@ -373,7 +374,8 @@ t_devboxrun() {
   jq -e '.suiteMachine | .kind == "devbox" and .size == "4x8" and (.setupAt | type == "string" and test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' "$ST/control.json" > /dev/null \
     && loop control > /dev/null 2>&1 || fail "the run that ran the devbox's setup did not keep setupAt in the control record, or the record is no longer whole: $(jq -c .suiteMachine "$ST/control.json")"
   [ "$(cat "$STUB/full-pwd")" = "$BOX/wt" ] && [ "$(git -C "$BOX/wt" rev-parse HEAD)" = "$O" ] || fail "the suite did not run on the devbox's checkout of $O: $(cat "$STUB/full-pwd" 2>&1)"
-  grep -q 'description=The whole suite (test.full) passed on Namespace Devbox 4x8$' "$STUB/gh-calls" || fail "the status does not name the machine as Namespace Devbox 4x8: $(cat "$STUB/gh-calls")"
+  # The run is a rerun of 2 files (boxrerun), so the status names what it reused after the machine.
+  grep -q 'description=The whole suite (test.full) passed on Namespace Devbox 4x8: reran 2 files, ' "$STUB/gh-calls" || fail "the status does not name the machine as Namespace Devbox 4x8: $(cat "$STUB/gh-calls")"
   out=$(loop snapshot --fresh | jq -c '.suites[] | select(.kind == "release") | .machine.name') && [ "$out" = '"Namespace Devbox 4x8"' ] || fail "the snapshot does not name the run's machine as Namespace Devbox 4x8: $out"
   # Bug: suite-machine check named no login for the devbox rule, or asked a devbox that is leased for a run only for
   # bash, tools and slots, so it always read missing.
@@ -468,7 +470,7 @@ t_devboxfail() {
 # starts that box by name and runs on it, never acquires, and has no lease to give back; the commit status does not name it.
 t_devboxnamed() {
   local O RUN out
-  runsetup "$BOXSUITE"; devboxsetup 3
+  runsetup "$BOXGOT$BOXSUITE"; devboxsetup 3; boxrerun HEAD~1
   # stub: the account is at its devbox limit, and its one box is untagged
   : > "$STUB/devbox-full"; echo '[{"name":"hand-made"}]' > "$STUB/devbox-list"
   out=$(loop control suite-machine devbox --box hand-made 2>&1) || fail "control suite-machine devbox --box hand-made did not set the rule: $out"
@@ -477,6 +479,7 @@ t_devboxnamed() {
   relwait "the run on the named devbox did not end" '.ended != null and (.machine.step == "done" or .machine.reason != null)'
   jq -e '.state == "passed" and .machine.kind == "devbox" and .machine.box == "hand-made" and .machine.lease == null and .machine.step == "done"' "$RUN" > /dev/null \
     || fail "the run did not pass on the named box hand-made: $(cat "$RUN") $(cat "$T/$CASE/cards/release/run.log")"
+  boxgot $'docs/releases/1.1.0.md\nt/a.test.sh'
   [ "$(devboxcalls)" = 'auth check-login;exec start;exec facts;exec dir;upload hand-made wt.in;exec checkout;exec dir;upload hand-made wt.in;exec upload;exec -d run;exec poll' ] \
     || fail "the calls were not login, start, facts, checkout, upload, run and polls (no setup script in this commit; each input uploaded first), with no acquire or release: $(devboxcalls)"
   ! grep -q hand-made "$STUB/gh-calls" || fail "the commit status names the owner's box: $(cat "$STUB/gh-calls")"

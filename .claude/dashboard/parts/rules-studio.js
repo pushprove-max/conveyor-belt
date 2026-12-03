@@ -5,7 +5,7 @@
 // and on the right a search of every rule and the preset in force. The view is the address's ?view= (with none:
 // Onboarding & Setup (setup) while the project is not set up and its setup asks a rule, else Rules: a project set up
 // before stays on Rules, its new rules counted as new on the setup's button); #grid's data-rules-view names it, each of the
-// tab's panels not in it but All projects (ALL, the machine's) has data-view-off, and app.css shows only the view's panel (the setup's box, #onboard, for
+// tab's panels not in it (but All projects, ALL, the machine's, in Projects) has data-view-off, and app.css shows only the view's panel (the setup's box, #onboard, for
 // setup); the layout packs only the panels shown (app-layout.js). The setup view opens the setup, by its button or the address,
 // or with none to show, the Setup complete card (a project set up; else a line); the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
 // rule's group (a link in the page sets ?view= with it: panels/needs.js). The bar is drawn again after each draw of
@@ -17,7 +17,7 @@
   // Each view: key, name, the panel it shows (null: the setup's box), and what its count counts.
   const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['presets', 'Presets', 'rules-presets', 'presets'],
     ['setup', 'Onboarding & Setup', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine', 'projects']];
-  const ALL = 'machine-all';  // the panel each view shows above its own
+  const ALL = 'machine-all';  // the panel the Projects view shows above its own
   const KEYS = VIEWS.map(([k]) => k), RULES = VIEWS[0][2];
   let sh;  // the Rules part's shared parts (panels/rules.js)
   // nav: the bar, once made; d and ctx: the part and the overlay's ctx of the last draw; rule: the address had ?rule= at
@@ -33,14 +33,18 @@
     return c && sh.onbTodo(c).length && !sh.onbSetUp(c) ? 'setup' : 'rules';
   }
   // The count on view k's button: null (no count shown) when its figure is not read. Presets counts the project in
-  // view (S.d), as its panel lists them; Projects, every project of the part.
+  // view (S.d), as its panel lists them; Projects, the count its panel shows.
   function count(k) {
     const S = sh.S, c = record();
     if (k === 'rules') { const p = sh.presetNow(); return p ? p.drift : null; }
     if (k === 'presets') return sh.PANELS.find((x) => x[0] === 'rules-presets')[4](S.d);
     if (k === 'setup') return c ? sh.onbTodo(c).length : null;
     if (k === 'prices') return S.d.prices && typeof S.d.prices === 'object' ? sh.priceFacts(S.d.prices).unpriced.length : null;
-    return Array.isArray(N.d.repos) ? N.d.repos.length : null;
+    // Projects: the count its panel, Projects and Foremen, shows in its head (putCount(), parts/app-feed.js, of the data
+    // as the panel shows it, cut to the project the page is filtered to); none while the panel shows none.
+    const shown = document.querySelector('#panel-machine > .panel-head > .panel-count');
+    const n = shown && !shown.hidden ? Number(shown.textContent) : NaN;
+    return Number.isInteger(n) ? n : null;
   }
   // View v shown: kept in the address (a reload or a link keeps it).
   function go(v) { N.ctx.params({ view: v }); paint(); }
@@ -168,8 +172,10 @@
     if (on && N.rule) { N.rule = false; ctx.params({ view: 'rules' }); ctx.expand('rules'); }
     const v = on ? viewNow() : null, panel = v && VIEWS.find(([k]) => k === v)[2];
     ctx.setAttr(grid, 'data-rules-view', v);
-    // All projects (panels/machine.js), the machine's own settings, stays above every view.
-    grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', v && p.id !== `panel-${panel}` && p.id !== `panel-${ALL}` ? 'true' : null));
+    // All projects (panels/machine.js), the machine's own settings, shows above Projects only: in another view, one
+    // project's, it would push that view's panel down.
+    const shows = (p) => p.id === `panel-${panel}` || (v === 'projects' && p.id === `panel-${ALL}`);
+    grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', v && !shows(p) ? 'true' : null));
     // Setup opens the setup, once each time it is picked (by its button or the address), as its line's Set up does.
     const setupFor = v === 'setup' ? sh.S.d.repo : null;
     if (setupFor !== null && N.setupFor !== setupFor) { sh.OB.later.delete(setupFor); sh.drawOnboard(true); }
@@ -183,9 +189,11 @@
   }
   window.DASH_APP.part('rules-studio', function (shared) {
     sh = shared;
-    // The setup line's Set up (or Review) shows the Setup view first, so the setup's title it focuses is on the page.
+    // The setup line's Set up (or Review) shows the Setup view first, so the setup's title it focuses is on the page;
+    // the machine head's Raise or turn off the limit (head.js, a plain click) shows Projects first, so All projects is.
     document.addEventListener('click', (e) => {
       if (N.ctx && e.target.closest && e.target.closest('#onboard-line [data-act="onboard-open"]')) go('setup');
+      if (N.ctx && e.target.closest && e.target.closest('[data-act="machine-raise"]') && !(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) go('projects');
     }, true);
     document.addEventListener('input', syncFind);
     document.addEventListener('click', syncFind);

@@ -36,6 +36,100 @@ def note_hold(path, line):
     return NOTE_HOLDS.setdefault((path, line), globals()['threading'].Lock())
 
 
+# GET /perf and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
+# stale] in seconds. A copy under fresh seconds old is the reply; one under stale seconds old is the reply too, and a
+# read in the background makes the next copy. Live (5m) is read again every 2.5 s, so its next ask gets that copy;
+# another range is read once when picked, so it is given no stale copy (the page would keep it).
+PERF_LIVE_KEEP = (2, 30)
+PERF_KEEP = (30, 0)
+BENCH_KEEP = (300, 0)  # the copy is of one state of the live feed's bench part (bench_tag()): no stale copy is given
+READS = {}  # a read's key, and its last good reply: (its monotonic time, its tag, (200, body), the time it goes)
+READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the asks and runs that use it now]
+READ_GEN = [0]  # drop_reads() counts it up: a run that started before a drop keeps nothing
+READS_LOCK = globals()['threading'].Lock()
+
+
+def drop_reads():
+    """Drops each kept reply (kept_read()): a POST /control or /machine action may have changed what they read."""
+    with READS_LOCK:
+        READS.clear()
+        READ_GEN[0] += 1
+
+
+def keep_read(key, tag, gen, got, keep):
+    """got, a read's (code, body), kept for key and tag when it is a 200 and no drop_reads() came since gen, until
+    keep's fresh or stale seconds, the later, are gone. Each copy whose time is gone goes then too: a key asked once
+    is not kept for good."""
+    now = globals()['time'].monotonic()
+    with READS_LOCK:
+        for k in [k for k, v in READS.items() if v[3] <= now]:
+            del READS[k]
+        if got[0] == 200 and READ_GEN[0] == gen:
+            READS[key] = (now, tag, got, now + max(keep))
+    return got
+
+
+def take_hold(key):
+    """The hold of key's one run at a time ([its lock, its users]), with one more user: free_hold() gives it back."""
+    with READS_LOCK:
+        hold = READ_HOLDS.setdefault(key, [globals()['threading'].Lock(), 0])
+        hold[1] += 1
+    return hold
+
+
+def free_hold(key, hold):
+    """One user of take_hold()'s hold of key less; the hold goes with its last user, so a key asked once (a range or a
+    run the host refuses) keeps no lock."""
+    with READS_LOCK:
+        hold[1] -= 1
+        if hold[1] == 0 and READ_HOLDS.get(key) is hold:
+            del READ_HOLDS[key]
+
+
+def kept_read(key, tag, keep, fetch):
+    """The reply (code, body) of the read key: its copy kept for the same tag, when it is under keep's fresh seconds
+    old; or under its stale seconds old, while one read of fetch() in the background keeps the next copy; else
+    fetch()'s own, with one run of a key at a time (a second ask waits, and gets the copy the first kept)."""
+    clock, threading = globals()['time'].monotonic, globals()['threading']
+    fresh, stale = keep
+    with READS_LOCK:
+        kept, gen = READS.get(key), READ_GEN[0]
+    age = clock() - kept[0] if kept and kept[1] == tag else None
+    if age is not None and age < fresh:
+        return kept[2]
+    hold = take_hold(key)
+    try:
+        if age is not None and age < stale:
+            if hold[0].acquire(blocking=False):
+                take_hold(key)  # the background run's own use: it gives it back when it ends
+
+                def again():
+                    try:
+                        keep_read(key, tag, gen, fetch(), keep)
+                    finally:
+                        hold[0].release()
+                        free_hold(key, hold)
+                threading.Thread(target=again, daemon=True).start()
+            return kept[2]
+        with hold[0]:
+            with READS_LOCK:
+                kept, gen = READS.get(key), READ_GEN[0]
+            if kept and kept[1] == tag and clock() - kept[0] < fresh:
+                return kept[2]
+            return keep_read(key, tag, gen, fetch(), keep)
+    finally:
+        free_hold(key, hold)
+
+
+def bench_tag():
+    """The state of the live feed's bench part (data.js's: the run in progress, its guard and the runs file's key,
+    runsKey), which GET /bench's kept copy is of: its text as the feed last read it (Feed.wait()'s read); None when the
+    feed has read none, and then no copy is kept or given."""
+    feed = globals()['FEED'][0]
+    read = feed.wait(None, 0)[4] if feed is not None else None
+    return read.get('bench') if isinstance(read, dict) else None
+
+
 def host_argv(target, script):
     """The command that runs script on the Conveyor host: by bash here on one machine (no target), else over ssh to
     target (conveyor_host())."""
@@ -90,8 +184,8 @@ class Pages:
 
     def file_head(self):
         """A file of the served folder, as SimpleHTTPRequestHandler serves it, with its ETag; a request whose
-        If-None-Match names it is a 304. A script or the stylesheet goes gzip-compressed to a browser that accepts it
-        (gzipped: its compressed copy, made when the file changed)."""
+        If-None-Match names it is a 304. A script, the stylesheet or a page goes gzip-compressed to a browser that
+        accepts it (gzipped: its compressed copy, made when the file changed)."""
         path = self.translate_path(self.path)
         if os.path.isdir(path) and urllib.parse.urlsplit(self.path).path.endswith('/'):
             # The folder's index page, as SimpleHTTPRequestHandler picks it (`/` is the Board's index.html): its tag.
@@ -121,7 +215,7 @@ class Pages:
                         return None
                 except (TypeError, ValueError, IndexError, OverflowError):
                     pass  # a date that does not parse: the whole file, as SimpleHTTPRequestHandler does
-            body = gzipped(path, st)
+            body = globals()['gzipped'](path, (st.st_mtime_ns, st.st_size, st.st_ino))  # the base part's
         except OSError:
             self.tag = None
             return super().send_head()  # gone, or unreadable: its 404 or 403
@@ -143,12 +237,15 @@ class Pages:
         (read_store parses it again once its file changed), so a revoke, a new password, a role change, a removed user
         or the setting turned off takes effect on the next
         one; store, as change_store holds it, checks again under its lock. Only a call that reads the store itself
-        records a trusted device's use (device_used takes that lock, so a store passed in may be held under it)."""
+        records a trusted device's use (device_used takes that lock, so a store passed in may be held under it).
+        self.login_device is then the id of the trusted device it let in by, or None (GET /me and /users mark it)."""
         touch = store is None
         store = read_store() if store is None else store
         users, now = users_of(store), time.time()
+        self.login_device = None
 
         def used(name, device):
+            self.login_device = device
             if touch and now - (stamp_time(devices_of(users[name])[device].get('used')) or 0) >= DEVICE_USED_EVERY:
                 device_used(name, device, now)
             return name
@@ -190,11 +287,16 @@ class Pages:
     def send_head(self):
         path = urllib.parse.urlsplit(self.path).path
         if self.public() and path == '/setup':
+            g = globals()  # SETUP_PAGE, accepts_gzip, gzipped and io: the base part's and the server's
+            body = g['SETUP_PAGE']
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.send_header('Content-Length', str(len(SETUP_PAGE)))
+            if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
+                body = g['gzipped']('/setup', 0, body)  # one text, compressed once: not a path of the served folder
+                self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            return io.BytesIO(SETUP_PAGE)
+            return g['io'].BytesIO(body)
         if path == '/login' and self.authed() not in (None, LOCAL):
             # A trusted device or a live session needs no login: the login page sends it on to the Board.
             self.send_response(302)
@@ -213,6 +315,15 @@ class Pages:
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None
+        if path == '/open.json' and not globals()['os'].path.isfile(self.translate_path(self.path)):
+            # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a
+            # missing file, so the page's read of it on each load is not a 404.
+            body = globals()['json'].dumps({'openAtStart': True}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            return globals()['io'].BytesIO(body)
         return self.file_head()
 
     def own_page(self):

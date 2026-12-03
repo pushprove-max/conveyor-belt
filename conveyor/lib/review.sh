@@ -531,7 +531,8 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
 # One try of judgecall(), in its shell: it sets judgecall()'s rc, sec (from s0, so a second try's holds the first's
 # too), f, mid and t; one that cannot start prints judgecall()'s failed line and fails.
 judgetry() { # <worktree> <instructions> <the brief and the findings>
-  rm -f "$1.judge" "$1.judge.events"
+  local jl; rm -f "$1.judge" "$1.judge.events"
+  jqran jl judgelines.jq || { jq -cn '{failed: "the judge'\''s reading of its answer (jq/judgelines.jq) could not be read at this loop'\''s commit"}'; return 1; } # the file of the loop's commit, which fits its HEALSONE (lib/paths.sh)
   # Its live record names the step it is in: JUDGEGIT until its CLI starts (judgerun()); an agy judge's, CALLACT from the start.
   jq -cn --arg m "$model" --arg e "$effort" --arg s "${CALLSTEP:-review}" --arg a "$(if [ "$agent" = antigravity ]; then echo "${CALLACT:-the judge reads the findings}"; else echo "$JUDGEGIT"; fi)" '{step: $s, at: (now | todate), last: null, turns: 0, model: $m, action: $a} + (if $e == "" then {} else {effort: $e} end)' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
   if [ "$agent" = claude ]; then
@@ -541,7 +542,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     judgerun "$1" "$model" "$effort" judgeclaude "$@"; rc=$?; sec=$((SECONDS - s0)); ! judgeout "$1" || return 1; rm -rf "$1.rv"
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
     [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
-      && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | '"$HEALSONE$(<"$CODE/jq/judgelines.jq")" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
+      && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | '"$HEALSONE$jl" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
     # Should a write get through all the same, the worktree is put back to the change the review read.
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
     f=$(jq -c 'del(.ok)' <<<"$f" 2>/dev/null)
@@ -563,7 +564,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     mid=$(cat "$1.rv/model" 2>/dev/null) t=$(cat "$1.rv/tree" 2>/dev/null); [ ! -e "$1.rv/judge.schema.json" ] || js=(--output-schema "$1.rv/judge.schema.json")
     # With no Codex sandbox (codexsb()), the worktree is put back after the judge, as after an OpenCode one.
     [ "${CODEX_SB[0]}" = -s ] || [ -z "$t" ] || cxputback "$1" "$t" || rc=1
-    rm -rf "$1.rv"; [ ${#js[@]} = 0 ] || [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$(<"$CODE/jq/judgelines.jq")" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }
+    rm -rf "$1.rv"; [ ${#js[@]} = 0 ] || [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$jl" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }
     roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }
     f=$(jq -cRn --arg m "${mid:-$model}" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c --arg m "${mid:-$model}" '{model, effort, sec, tokens, usage, stats} | if .stats then .stats.models = [$m] else . end' 2>/dev/null)
   fi
@@ -685,7 +686,7 @@ lightok() { # <worktree>
 # The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
 # judge seat (judgeseat()). It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the tree of the card's first ruling>]]]
-  local wt=$3 ja before outside readat j why f back fu area light stood=''
+  local wt=$3 ja before outside readat j why f back fu area light stood='' je='' jr
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
     || { healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2; printf '%s\n' "$5"; return 0; }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
@@ -701,7 +702,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! { light=$(judgelight) && lightok "$wt" || light=''
-      j=$(CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); }; then stood=1
+      j=$(CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
   # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
   # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
@@ -780,8 +781,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   # The judge's line keeps the findings of the last fix round it was given (back: fixedbefore()'s lines, with their
   # E<n> ids), which the judge replay (lib/replay.sh) gives its judge in turn: the rounds file is not kept with the records.
   # It keeps the declined lines it was given (before, [] for none) and when it read them (read, before seatwait()): a
-  # decline made or replaced while the judge waited for its CLI is newer than the list it read, and replay leaves it out.
-  jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" '. + {judge: ($j[0] | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} end
+  # decline made or replaced while the judge waited for its CLI is newer than the list it read, and replay leaves it out. And judgedAt (je), when its call ended, before the lists' writes wait for their locks: the Board's judge bar ends there.
+  jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" --arg je "$je" '. + {judge: ($j[0] | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} + (if $je == "" then {} else {judgedAt: $je} end) end
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the

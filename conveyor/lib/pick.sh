@@ -134,14 +134,14 @@ upnext() { # <open issues json> [retried] [all] [the control record, when the ca
   upkey k "$@"; if [ -n "${UPKEPT:-}" ] && [ "${UPKEY:-}" = "$k" ]; then printf '%s\n' "$UPKEPT"; return 0; fi
   upread "$@"
 }
-# upnext()'s reading of the queue, every time it is called.
+# upnext()'s reading of the queue, every time it is called. jq's status 3 is a compile error: upnext.jq does not fit the defs given with it (the file is read at the loop's commit, jqran(), lib/paths.sh, so a new commit's file no longer meets old defs: #2645); said in one line, and marked for the loop's turn (PICKJQ, run()), which restarts on the new code at once when its code is stale (turnbroke(), lib/run.sh).
 upread() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
-  local c=${4:-} sh cards old gd n tsv e
+  local c=${4:-} sh cards old gd n tsv e rc prog
   # While the release limit is on (RELONLY, set by pick(), overlap() and drypick() from rellimit()), only that release's issues:
   # filtered here, so the same-file check judges the issue the pick then takes.
   if [ -n "${RELONLY:-}" ]; then tsv=$(RELONLY='' upnext "$@") && jq -c --argjson rel "$RELONLY" 'map(select(.number | IN($rel.issues[])))' <<<"$tsv"; return; fi
   [ -n "$c" ] || c=$(ctl) || return 1
-  packget test.surveyHour sh || return 1
+  jqran prog upnext.jq && packget test.surveyHour sh || return 1 # prog: upnext.jq of the loop's commit, which fits its defs below (lib/paths.sh)
   # The open issues whose own seats' accounts are at the guard: the pick, the same-file check, the dry pick and the
   # Board's order all leave them out, so none of them names an issue the loop will not start.
   # None held starts no jq to write the empty list (#1542). The list goes to jq as a file, not an argument: a big list
@@ -162,7 +162,7 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
     | {card: .[0], issue: (.[1] | tonumber), step: "landed", sha: (.[2] // ""), time: (.[3] // "")}' <<<"$tsv")$'\n'$cards || return 1
   jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
-    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY def tadone: $TADONE; $(<"$CODE/jq/upnext.jq")" <<<"$1"
+    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY def tadone: $TADONE; $prog" <<<"$1" || { rc=$?; [ "$rc" != 3 ] || { echo "conveyor: the pick's program $CODE/jq/upnext.jq does not compile on this loop's commit ${RAN:-(not known)}" >&2; [ -z "${PICKJQ:-}" ] || : > "$PICKJQ"; }; return "$rc"; }
 }
 # One Conveyor per machine (docs/setup.md, Run): the machine's settings are the host file's, over every project's loop.
 # cap is the most cards building, reviewing or testing at once on this machine across every project (each project's

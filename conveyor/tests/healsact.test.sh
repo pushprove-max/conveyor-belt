@@ -263,6 +263,25 @@ t_healsdropharmagain() {
   [ "$got" = "$want" ] && [ ! -s "$ST/healsdropped.jsonl" ] \
     || fail "healsadd of h00000000c1 and h00000000c3 again, and healstake of h00000000c2, gave the expired marks $got, not $want: $(cat "$ST/healsdropped.jsonl" 2>&1)"
 }
+# Bug: a review that listed again an entry moved up to harm and then dropped now kept the harm mark but lost the Drop now
+# mark and the fields it had then, so when the review withdrew it (healsunput()) its dropped mark was the move up to harm
+# (why harm) and its card, issue and reason the ones before that move: the Board showed the move, not the later drop.
+t_healsdropharmunput() {
+  local f='[P2] a.sh:1 a slow poll. Proof: a.sh:1' row got
+  setup '[]'; : > "$ST/selfheals.jsonl"
+  row=$(jq -cn --arg f "$f" '{id: "h00000000d1", time: "2026-11-20T00:00:00Z", card: "c7", issue: 7, repo: "main", area: "area:engine", finding: $f, why: "w7", effect: "self-heals", from: "review",
+    expired: {time: "2026-11-22T00:00:00Z", why: "harm", filed: 811, was: {card: "c5", issue: 5, area: "area:engine", effect: "self-heals", why: "w5", finding: $f}},
+    dropped: {time: "2026-11-23T00:00:00Z", why: "dropped"}}')
+  printf '%s\n' "$row" > "$ST/healsdropped.jsonl"
+  fx_in "healsadd c9 9 area:engine 'it heals' '$f' review self-heals" > /dev/null
+  [ "$(jq -c '[.id, .card, .expired.why]' "$ST/selfheals.jsonl")" = '["h00000000d1","c9","harm"]' ] \
+    || fail "healsadd c9 9 of '$f' did not take h00000000d1 back with its harm mark: $(cat "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+  jq -cn --arg f "$f" '{d: [{n: 1, finding: $f}]}' > "$T/$CASE/decisions.json"
+  fx_in "healsunput c9 '$T/$CASE/decisions.json' all"
+  got=$(jq -Sc '[.id, .dropped, .expired, .card, .issue, .why, .keptdrop]' "$ST/healsdropped.jsonl" 2>&1)
+  [ "$RC" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] && [ "$got" = "$(jq -Sc '[.id, .dropped, .expired, .card, .issue, .why, .keptdrop]' <<<"$row")" ] \
+    || fail "healsunput c9 of '$f' after healsadd c9 9 restored it did not put back h00000000d1 as it was ($row), with its Drop now mark and card c7 (exit $RC): $got"
+}
 
 # Bug: an entry kept no count of its sightings, so the Self-heals page could not say how often a finding came back.
 # Each sighting counts one: a listing again, and a sighting of an entry that already expired, in the dropped record.

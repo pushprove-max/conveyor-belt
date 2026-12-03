@@ -282,19 +282,25 @@ t_slotcores() {
 
 # A worker pinned to one core whose tools start a thread for each core of the machine (Go, Rayon, OpenMP, OpenBLAS,
 # libuv) runs that many threads on the one core. slot_mine caps them to the core, and keeps a value the project set.
+# An empty value is no setting (the tool then starts a thread for each core), so it is capped.
+# Bugs it catches (a self-heals finding): a cap left out or wrong (GOMAXPROCS among them), a project's nonempty value
+# of any of the six written over, and an empty value left empty.
 t_slotthreads() {
-  local d=$T/$CASE v
+  local d=$T/$CASE v caps='GOMAXPROCS RAYON_NUM_THREADS OMP_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS'
   slotpool 2
   taskset() { [ $# != 2 ] || { echo "pid $2's current affinity list: 0-1"; return 0; }; }
   slot_pool || fail "the pool could not be made"
   slot_take
-  # The case itself runs in a slot (run_case), so the caps are unset first; GOMAXPROCS and an empty OMP_NUM_THREADS
-  # stand for a project's own settings.
-  ( unset RAYON_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS
-    export GOMAXPROCS=4 OMP_NUM_THREADS=''
-    slot_mine; env ) > "$d/env" || fail "the worker of slot $SLOT_K did not start"
-  for v in GOMAXPROCS=4 RAYON_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 UV_THREADPOOL_SIZE=2 CONVEYOR_WORKER_THREADS=1; do
-    grep -qx "$v" "$d/env" || fail "a worker pinned to one core did not get $v: $(grep -E '^(GOMAXPROCS|RAYON|OMP|OPENBLAS|UV_THREADPOOL|CONVEYOR_WORKER)' "$d/env" | tr '\n' ' ')"
+  # The case itself runs in a slot (run_case), so the caps are unset first. defaults: none set, OMP_NUM_THREADS empty;
+  # kept: each set to 3, a project's own settings.
+  # shellcheck disable=SC2086 # caps is a list of names
+  ( unset $caps; export OMP_NUM_THREADS=''; slot_mine; env ) > "$d/defaults" || fail "the worker of slot $SLOT_K did not start"
+  # shellcheck disable=SC2086 # caps is a list of names
+  ( for v in $caps; do export "$v=3"; done; slot_mine; env ) > "$d/kept" || fail "the worker of slot $SLOT_K did not start"
+  for v in defaults:GOMAXPROCS=1 defaults:RAYON_NUM_THREADS=1 defaults:OMP_NUM_THREADS=1 defaults:OPENBLAS_NUM_THREADS=1 defaults:UV_THREADPOOL_SIZE=2 \
+    defaults:CONVEYOR_WORKER_THREADS=1 kept:GOMAXPROCS=3 kept:RAYON_NUM_THREADS=3 kept:OMP_NUM_THREADS=3 kept:OPENBLAS_NUM_THREADS=3 \
+    kept:UV_THREADPOOL_SIZE=3 kept:CONVEYOR_WORKER_THREADS=3; do
+    grep -qx "${v#*:}" "$d/${v%%:*}" || fail "a worker pinned to one core (${v%%:*}: $([ "${v%%:*}" = kept ] && echo 'each cap set to 3' || echo 'no cap set, OMP_NUM_THREADS empty')) did not get ${v#*:}: $(grep -E '^(GOMAXPROCS|RAYON|OMP|OPENBLAS|UV_THREADPOOL|CONVEYOR_WORKER)' "$d/${v%%:*}" | tr '\n' ' ')"
   done
 }
 

@@ -331,7 +331,7 @@ cardtree() {
 }
 # The issue a card is built and reviewed against, as gh prints it. A card of issue 0 (no GitHub issue): its local record stands in, a branch's (branchissue()), a main-red fix card's (redissue()) or a Tests page card's
 # (testcardissue(), lib/testaction.sh). None is split for its size (splitcheck() above); testpick() picks a Tests page card only once released and the cards it depends on by card id landed, and retries it once.
-# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since (relbody(), lib/pick.sh). A GitHub issue comes from the open issues the pick read when they hold its body, else from GitHub; a read GitHub's limit refused fails with 3 (ghissue(), lib/ghlimit.sh).
+# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since (relbody(), lib/pick.sh). A GitHub issue comes from the open issues the pick read when they hold its body, else from GitHub; a read GitHub's limit refused fails with 3 (ghissue(), lib/ghlimit.sh). Its stderr goes to the card's log; cardopen() blocks the card with the last line of it that names the issue (relbody(): held after the yes, changed since, or its kept text gone, each saying to release it again), else with the brief's general reason.
 cardissueof() { # <card> <issue> <branch or ""> <tip>
   if [ -n "$3" ] && [ "$2" = 0 ]; then testcardissue "$1" || branchissue "$3" "$4"; elif [ "$2" = 0 ]; then redissue "$1" || testcardissue "$1"; else local v; v=$(ghissue "$2") && relbody "$2" "$v"; fi
 }
@@ -339,7 +339,7 @@ cardissueof() { # <card> <issue> <branch or ""> <tip>
 cardopen() {
   # Its issue's retried lines, read by prior() and carried(), kept in this shell (stdb, lib/records.sh).
   [ "$n" = 0 ] || stdb ask issue retried "$n" >/dev/null 2>&1 || :
-  issue=$(cardissueof "$c" "$n" "$br" "$tip") || { [ $? != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
+  local ierr irc; issue=$(cardissueof "$c" "$n" "$br" "$tip" 2>"$wt.issueerr"); irc=$?; ierr=$(cat -- "$wt.issueerr" 2>/dev/null); rm -f -- "$wt.issueerr"; [ -z "$ierr" ] || printf '%s\n' "$ierr" >&2; [ "$irc" = 0 ] && ierr='' || { [ "$irc" != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; ierr=$(grep -E "^conveyor: #$n([: ]|\$)" <<<"$ierr" | tail -n 1 | sed 's/^conveyor: //'); } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
   # The control record's rule "visible changes need the owner's yes" (yesrule()), as the card starts. Off, nothing below
   # waits for or asks for a `Visible change approved:` line: no condition, section or inherited yes is held to, the
   # brief and the review leave the approval out (but for a follow-up's inherited yes, below), and a visible change lands as any change does.
@@ -381,7 +381,7 @@ cardopen() {
   record "$c" "$n" deps ok
   hdr=$(header "$vrule" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not read the project pack $PACK: ${hdr:0:400}"; return; }
   [ -n "$issue" ] && b=$(brief "$c" "$issue" "$hdr") \
-    || { block "$c" "$n" "$wt" "brief: the engine could not make the brief. There are three possible causes. gh issue view failed. Or the engine could not read the project pack. Or the rulings log of the pack is missing or has a line that does not parse"; return; }
+    || { block "$c" "$n" "$wt" "brief: ${ierr:-the engine could not make the brief. There are three possible causes. gh issue view failed. Or the engine could not read the project pack. Or the rulings log of the pack is missing or has a line that does not parse}"; return; }
   rules=$(cardrules "$issue") || { block "$c" "$n" "$wt" "brief: ${rules:0:400}"; return; }
   err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
@@ -509,8 +509,8 @@ cardbuild() {
   fi
   go=''
 }
-# A review's lines (<card> <issue> <result> <the review line>): the judge's line (step judge, of review: the judge's model, effort, sec, tokens, usage and stats; unread when its call ran (sec) and gave no usage, as one that timed out, so its tokens are not read as zero, or the judge call's own unread (judgecall(): its usage only part of what it used); result failed with its reason when the judge failed; none when the line has no judge with a model: no finding, or a reused review), then the review line with its bookSec (bookstamp(), lib/records.sh), which stays the newest of the pass. The review line's judge field is unchanged: replay and the snapshot read it.
-reviewlines() { local j; j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "stats", "unread"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$4" 2>/dev/null); [ -z "$j" ] || record "$1" "$2" judge "$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")" "$j"; record "$1" "$2" review "$3" "$(bookstamp "$4")"; }
+# A review's lines (<card> <issue> <result> <the review line>): the judge's line (step judge, of review: the judge's model, effort, sec, tokens, usage and stats, and judgedAt, when its call ended (judged()); unread when its call ran (sec) and gave no usage, as one that timed out, so its tokens are not read as zero, or the judge call's own unread (judgecall(): its usage only part of what it used); result failed with its reason when the judge failed; none when the line has no judge with a model: no finding, or a reused review), then the review line with its bookSec (bookstamp(), lib/records.sh), which stays the newest of the pass. The review line's judge field is unchanged: replay and the snapshot read it.
+reviewlines() { local j; j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "stats", "unread", "judgedAt"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$4" 2>/dev/null); [ -z "$j" ] || record "$1" "$2" judge "$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")" "$j"; record "$1" "$2" review "$3" "$(bookstamp "$4")"; }
 # One pass's review: the review gate and the checks before a review, then a review session and its judge, or the
 # review it reuses or keeps, its verdict in res and its line, still to be written, in rline. go: '', or pretest()'s (next: a test-fix round, no review).
 # shellcheck disable=SC2034 # it declares no variable of its own: docpass, as the rest, is card()'s, read in lib/cardland.sh

@@ -41,6 +41,8 @@ const count = (w, k) => Number(b3(w).querySelector(`.b3-k-${k} b`).textContent);
 const stepCounts = (w) => Array.from(b3(w).querySelectorAll('.b3-step'), (s) => [s.firstChild.textContent, Number(s.lastChild.textContent), s.classList.contains('z')]);
 const bayHead = (w, kind) => b3(w).querySelector(`.b3-bh-${kind}`);
 const BAY_KINDS = ['queued', 'waiting', 'held', 'landed'];
+// How an element's text is cut: its overflow, its text-overflow and its minimum width (jsdom spells a zero "0" or "0px").
+const cutOf = (w, el) => { const c = w.getComputedStyle(el); return [c.overflow, c.textOverflow, /^0(px)?$/.test(c.minWidth) ? '0' : c.minWidth]; };
 const runCard = (card, issue, step, over = {}) => ({ repo: 'sample', card, issue, title: `Card ${issue}`, url: null, step, stepAt: iso(T0 - 120000), landed: false, waitsOn: null, usd: null, turns: null,
   reviews: [], track: null, ...over });
 function floor(over = {}) {
@@ -77,6 +79,9 @@ test('belt3d: each card is in its lane or bay with its number, and the header st
   assert.equal(b3(w).querySelector('.b3-bc[data-issue="24"] .b3-s').textContent, 'waits on #20, queued', 'a waiting card says what it waits on and where that is');
   // The header strip: every state's count is the number of its lanes or bay cards.
   assert.deepEqual(['run', 'blocked', 'queued', 'waiting', 'held', 'landed'].map((k) => count(w, k)), [3, 2, 2, 1, 1, 2]);
+  // Issue 2633: the landed count is of the newest landed cards the snapshot keeps (the Just landed bay), not the day's.
+  // Bug it catches: it read "Landed 20" beside a Landed today of 442, as if it were the day's count.
+  assert.equal(b3(w).querySelector('.b3-k-landed').textContent, 'Just landed2', 'the legend says the count is of the just landed cards');
   assert.equal(count(w, 'run'), lanes(w).filter((l) => !l[1]).length);
   assert.equal(count(w, 'blocked'), lanes(w).filter((l) => l[1]).length);
   BAY_KINDS.forEach((k, j) => assert.equal(count(w, k), f.cards.filter((c) => c.bay === j).length, `${k}: the count is its bay's cards`));
@@ -215,13 +220,23 @@ test('belt3d: the status text and the "went back" line end in "…" inside the s
   const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
   const files = { run: 4, of: 6, now: { file: 'dashboard-view.health.test.mjs', at: iso(T0 - 120000) } };
   next(w, floor({ belt: [runCard('c1-1', 1, 'tests', { track: { steps: trackOf('++->..', 'tests').steps, at: 3, since: iso(T0 - 120000), tests: null, files } })] }));
-  // jsdom spells a zero minimum "0" or "0px".
-  const now = lane(w, 1).now, cut = (el) => { const c = w.getComputedStyle(el); return [c.overflow, c.textOverflow, /^0(px)?$/.test(c.minWidth) ? '0' : c.minWidth]; };
+  const now = lane(w, 1).now, cut = (el) => cutOf(w, el);
   assert.deepEqual(cut(now.querySelector('.b3-l1 span')), ['hidden', 'ellipsis', '0'], 'the status text');
   assert.deepEqual(cut(now.querySelector('.b3-ret')), ['hidden', 'ellipsis', '0'], 'the "went back" line');
   const bar = now.querySelector('.b3-pbar'), kids = Array.from(now.children);
   assert.notEqual(w.getComputedStyle(bar).position, 'absolute', 'the bar is in the flow, not drawn over the text');
   assert.ok(kids.indexOf(bar) > kids.indexOf(now.querySelector('.b3-l1')), 'the bar comes after the status text');
+});
+// Issue 2639: a card with a long name ("Review follow-up of c2026…") ran out of its lane's name box, over the Build
+// step's mark: the name (<b>) neither gave way nor was cut, only the title. jsdom does no layout: the rules that cut it
+// are read from the computed styles of app.css, loaded into the page. Bug it catches: the lane's name left uncut.
+test('belt3d: a long card name ends in "…" inside its lane\'s name box', async () => {
+  const long = 'Review follow-up of c20261202T220102-conveyor-belt-2639';
+  const w = await open3d(floor({ belt: [runCard('c1-1', 1, 'build', { name: long })] }));
+  const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st);
+  const nm = lane(w, 1).name.querySelector('b');
+  assert.equal(nm.textContent, long, 'the lane shows the card\'s name');
+  assert.deepEqual(cutOf(w, nm), ['hidden', 'ellipsis', '0'], 'the lane\'s name gives way and is cut');
 });
 
 // Issue 423: a card that went back a step is amber between the two steps. What its lane shows: the way back the scene

@@ -30,6 +30,7 @@ test('a collapsed panel: 5 panel messages add nothing to its body, its count cha
   const part = clone(data.panels.landed);
   for (let i = 1; i <= 5; i += 1) {
     part.data.cards = cards.concat(Array.from({ length: i }, (_, k) => ({ ...clone(cards[0]), card: `c-new-${k}` })));
+    part.data.count = part.data.cards.length;  // the day's count comes with its cards, as the snapshot's landedCount does
     es.emit('panel', { id: 'landed', part: clone(part), updatedAt: iso(T0) });
     tick(w, 1000);
     assert.equal(body.querySelectorAll('*').length, before, `panel message ${i}: no element is added inside the hidden body`);
@@ -145,13 +146,13 @@ test('a new Tests part draws no collapsed Test settings; opened, it shows that p
   const data = full();
   deliver(w, data);
   const p = panel(w, 'tests-settings'), body = p.querySelector('.panel-body');
-  const field = () => body.querySelector('[data-act="slow-issues-field"]').value;
-  assert.equal(field(), 'false', 'Take a file off card runs is off in the first part');
+  const field = () => body.querySelector('[data-act="history-start-field"]').value;
+  assert.equal(field(), '', 'Test history starts at is empty in the first part');
   p.querySelector('.tool.collapse').click();
   const changed = clone(data);  // a new part, as the feed sends: the Tests panel takes it and draws both panels
-  changed.panels.tests.data.tests.settings.slowIssues = true;
+  changed.panels.tests.data.tests.settings.historyStart = '2026-11-21T00:00:00Z';
   next(w, changed);
-  assert.equal(field(), 'false', 'the hidden Test settings is not drawn: its field keeps the first part');
+  assert.equal(field(), '', 'the hidden Test settings is not drawn: its field keeps the first part');
   expand(w, 'tests-settings');
-  assert.equal(field(), 'true', 'opened, Test settings shows the new part');
+  assert.equal(field(), '2026-11-21T00:00:00Z', 'opened, Test settings shows the new part');
 });

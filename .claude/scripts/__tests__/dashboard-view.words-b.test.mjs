@@ -45,7 +45,7 @@ const words = (doc, rows) => rows.forEach(([sel, now, was]) => {
 const OVERVIEW = [
   ['#stats .stat-label', 'Cost today', 'Today'], ['#stats .stat-label', 'Cost, 7 days', '7 days'],
   ['#stats .stat-label', 'Cost per landed card', 'Per landed card'], ['#stats .stat-label', 'Cards building', 'On the belt'],
-  ['#stats .stat-label', 'Waiting to build', 'Queued'], ['#machine-head span', 'cards building now', 'cards at once'],
+  ['#stats .stat-label', 'Waiting to build', 'Queued'], ['#machine-head span', 'machine slots in use', 'cards building now'],
   ['#panel-board-loop .board-label', 'This project', 'Conveyor'], ['#panel-board-loop .board-label', 'Weekly Claude limit used', 'Weekly limit'],
   ['#panel-board-loop .board-from', 'no automatic pause set', 'no guard'],
   ['#panel-belt summary', 'Show the time of every step', 'Every step'], ['#panel-landed summary', 'Show the time of every step', 'Every step'],

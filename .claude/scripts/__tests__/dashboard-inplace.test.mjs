@@ -303,8 +303,12 @@ const PANELS = [
     rename: (d) => { d.panels.tests.data.tests.settings.files['conveyor/tests/e2e.test.sh'].slowOnPurpose += RENAMED; },
     renamed: (body) => [[body.querySelector('[data-limit="purpose"] li'), `conveyor/tests/e2e.test.sh: runs the whole loop${RENAMED}`]],
     parts: (row) => [row.querySelector(':scope > .rules-key > .board-label')],
-    churn: (d) => { const s = d.panels.tests.data.tests.settings; delete s.slowIssues; s.box = { on: true }; },
-    gone: ['limit:off-card-runs'], came: ['limit:box'] },
+    // The hard box row comes when a snapshot first sets settings.box, and it is the panel's one row that can come or
+    // go: none leaves. Bug it catches: a refresh that rebuilds Test limits when that row first comes. Before it comes,
+    // Slow on purpose is the one row (least: 1), and it must stay the node it was.
+    least: 1,
+    churn: (d) => { d.panels.tests.data.tests.settings.box = { on: true }; },
+    gone: [], came: ['limit:box'] },
   // #1939, the Self-heals page (parts/heals-page.js): an entry's row by its key, an area card by its area, a tile by
   // its name and a Docs row by its key. An entry row's title is its open button (its level and its finding). Bug it
   // catches: each refresh drew the whole page anew, so it flashed, and the row or the tile the owner was on lost the
@@ -439,7 +443,7 @@ for (const p of PANELS) {
     if (p.base) p.base(data);
     deliver(w, data);
     const body = panel(w, p.id).querySelector('.panel-body'), was = p.rows(body);
-    assert.ok(was.size >= 2 && p.gone.every((k) => was.has(k)), `${p.id} draws two rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
+    assert.ok(was.size >= (p.least || 2) && p.gone.every((k) => was.has(k)), `${p.id} draws ${p.least || 2} rows or more, ${p.gone} among them: ${[...was.keys()].join(', ')}`);
     // A row with no title of its own (a label, a figure or a button: the panel's untitled) is checked as the node it was.
     const titles = new Map([...was].map(([k, row]) => {
       const t = p.title(row);

@@ -38,11 +38,12 @@
     if (m.state === 'failed') return `Failed: ${why || 'no reason recorded'}.`;
     return `Done ${S.ctx.when(m.end || m.at)}: ${num(m.killed) || 0} of ${of} mutants caught.`;
   }
-  // The column's text: its newest done check's "caught / made", and what its check does now.
+  // The column's text: its newest done check's "caught / made", and what its check does now; "—" with neither, as the
+  // other number columns.
   function mutCell(f) {
     const d = mutDone(f), m = mutOf(f), q = mutQueued(f);
     const now = m && m.state === 'running' ? 'running' : q !== null ? 'queued' : m && m.state === 'stopped' ? 'paused' : '';
-    return [d ? `${d.killed} / ${d.of}` : '', now].filter(Boolean).join(' · ');
+    return [d ? `${d.killed} / ${d.of}` : '', now].filter(Boolean).join(' · ') || '—';
   }
   // A survivor in a line of text: its source and line, its kind and its change.
   const survivorSaid = (x) => `${x.source}:${x.line}${typeof x.kind === 'string' ? ` (${x.kind})` : ''}: \`${trimmed(x.before)}\` → \`${trimmed(x.after)}\``;

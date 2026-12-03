@@ -205,9 +205,10 @@ class Snap:
         return {} if u is None else {"umbrella": u}
 
     def splitsof(self):
-        """$splits (each split issue's slice cards, the grown ones after them) and $places (cards.places())."""
-        grown = [{"card": c.get("card"), "cards": y["grown"]["cards"]} for c in self.all0 for y in each(g(c, "x", "log"), True)
-                 if isinstance(g(y, "grown", "cards"), list)]
+        """$splits (each split issue's slice cards, the grown ones after them) and $places (cards.places()); self.grown
+        the grown lines of every card ($grown), which splitOutcome reads too."""
+        grown = self.grown = [{"card": c.get("card"), "cards": y["grown"]["cards"]} for c in self.all0 for y in each(g(c, "x", "log"), True)
+                              if isinstance(g(y, "grown", "cards"), list)]
         sp = [c for c in self.c if isinstance(g(c, "x", "split", "cards"), list) and c["x"]["split"]["cards"] != []]
         splits = {tostring(grp[0].get("issue")): cards.splitgrown(grp[-1]["x"]["split"]["cards"], grown, self.tid)
                   for grp in group_by(sp, lambda c: c.get("issue"))}

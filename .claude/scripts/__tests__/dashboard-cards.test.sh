@@ -721,7 +721,7 @@ printf '# Plugin problems\n\n- 2026-11-12T09:00:00Z · card #13 · a · evidence
 jq --arg s "$T/fstate" '.stateDir = $s | .foreman = {groups: [["sample", "widgetshop", "gone"]]}' "$T/host.before" > "$MAIN/conveyor/host.json"
 answer "$P" "$P_URL" 1794000000 "$C" "$C_URL" 0
 run
-q '.panels.machine.data.foremen == [{projects: ["sample", "widgetshop"], group: true, held: true, since: "2026-11-12T08:00:00Z", lastWakeAt: "2026-11-12T09:30:00Z",
+q '.panels.machine.data.foremen == [{projects: ["sample", "widgetshop"], group: true, held: true, since: "2026-11-12T08:00:00Z", lastWakeAt: "2026-11-12T09:30:00Z", lastNoteAt: null,
   waiting: ["Conveyor: widgetshop: needs the owner'"'"'s yes: #5", "Limit: 91% of the week used"], pluginBugs: 2, pluginBugsFile: "'"$FM"'/plugin-bugs.md",
   pluginBugsUrl: "plugin-bugs/sample.txt", pluginNotes: [
     {at: "2026-11-12T09:00:00Z", card: "#13", text: "a · evidence: -", line: "- 2026-11-12T09:00:00Z · card #13 · a · evidence: -"},
@@ -762,6 +762,14 @@ q '.panels.machine.data.foremen | map([.projects, .held, .since]) == [[["sample"
 jq --arg s "$T/fstate" '.stateDir = $s | .foreman = {groups: [["sample", "widgetshop"], ["widgetshop"]]}' "$T/host.before" > "$MAIN/conveyor/host.json"
 run
 q '.panels.machine.data.foremen | map([.projects, .held, .since]) == [[["sample"], false, null], [["widgetshop"], false, null]]' "a mark turned off is no Foreman; groups naming a project twice group nothing"
+# Bug: a host file with no records has the one record "project" on main (hostfile.sh), whose blocked cards and Foreman
+# notes Needs you shows, but the Foremen were read from the file's records alone: Projects and Foremen had no row.
+echo 'sess-1 2026-11-12T08:00:00Z' > "$FM/session"
+jq --arg s "$T/fstate" 'del(.records) | .stateDir = $s' "$T/host.before" > "$MAIN/conveyor/host.json"
+printf '%s\n%s\n%s\n@@end\n' "$P" "$P_URL" 1794000000 > "$T/ssh-out" # the host's answer for its one record
+run
+q '.panels.machine.data | .foremenError == null and (.foremen | map([.projects, .held, .since]) == [[["project"], true, "2026-11-12T08:00:00Z"]])' "a host file with no records has its one project's Foreman"
+: > "$FM/session"
 # Bug (issue 454): with the belt on an ssh host, a record's main is the host's path, not on this machine; the Foreman
 # runs here in a checkout whose origin is that repository and marks its claim there, and the page read only under
 # main and said "No Foreman". sample's checkout holds its ledger and is found by it; widgetshop's lies beside the
@@ -1040,9 +1048,20 @@ q '.panels.cost.data.cards | .perCard == null and .weekUsd == 14' "a record with
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.landedCount = 21' <<<"$C")" "$C_URL" 0
 run
 q '.panels.landed.data | .count == 22 and (.cards | length) == 2' "the landed part counts every card of the day (1 + 21), not the 2 kept cards"
+# Issue 2633. Bug it catches: with Show at one project, the Landed today panel had no count of that project's own, so it
+# counted its rows (the newest kept) or took every project's count. byRepo gives each record's landedCount.
+# Each count is checked against its own project (not sorted), so a swap of the two projects' counts fails.
+q '.panels.landed.data.byRepo == {sample: {count: 1}, widgetshop: {count: 21}}' "the landed part gives each record its own count (sample 1, widgetshop 21)"
+# Bug it catches: the 3D View's Just landed bay took every landed row, a split umbrella among them, so with no landing
+# today the tile showed 0 and the legend Just landed 1. The umbrella keeps its Landed today row but is no landing.
+answer "$P" "$P_URL" 1794000000 "$(jq -c '.landedCount = 0 | .landed[0] |= (.issue = 44 | .split = {result: "split", filed: [45, 46]})' <<<"$C")" "$C_URL" 0
+run
+q '[(.panels.belt3d.data.landed | map(select(.repo == "widgetshop")) | length), .panels.landed.data.byRepo.widgetshop.count, (.panels.landed.data.cards | map(select(.repo == "widgetshop") | .issue))] == [0, 0, [44]]' \
+  "a split umbrella is not in Belt 3D's Just landed bay (the tile's 0); it keeps its Landed today row"
 answer "$P" "$P_URL" 1794000000 "$(jq -c 'del(.landedCount)' <<<"$C")" "$C_URL" 0
 run
 q '.panels.landed.data | .count == null and (.cards | length) == 2' "a record with no landedCount leaves the landed count unknown, never the other record's alone"
+q '.panels.landed.data.byRepo == {sample: {count: 1}, widgetshop: {count: null}}' "a record with no landedCount (widgetshop) has a null count of its own; sample keeps its 1"
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.queue = {next: null, held: null}' <<<"$C")" "$C_URL" 0
 run
 # Bug: filtered to the project whose issues were listed, the page still had no queue: the part held only the unknown
@@ -1079,10 +1098,25 @@ for c in '' '12x' '-5'; do
   q '.panels.belt | .data == null and (.error | test("not with the snapshot of every record"))' "the host's clock line '$c' is no answer"
 done
 # A host clock far behind moves a snapshot after the read ended: it is not believed, and is dated when the read began.
-answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap)" "$C_URL" 0; echo 1000 > "$T/ssh-clock"; b0=$(date +%s); run
+answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$C_URL" 0; echo 1000 > "$T/ssh-clock"; b0=$(date +%s); run
 json | jq -e --argjson b "$b0" '(.panels.rules.data.readAt | fromdate) - $b | . >= 0 and . <= 60' >/dev/null \
   || fail "with the host's clock at 1000 and snapshotAt $NOWISO, readAt is not when the read began: $(json | jq -c .panels.rules.data.readAt)"
+# Bug it catches: the other record's readAt was checked only as null (its snapshot had no snapshotAt), and jq gives
+# null for a missing key too, so a Board part that dropped it passed, and a pin in another project fell back to the
+# page time. Here that record's snapshot says when it was made: its readAt reaches the Board, dated as the first's.
+json | jq -e --argjson b "$b0" '[.panels.board.data.others[] | (.readAt | fromdate) - $b | . >= 0 and . <= 60] == [true]' >/dev/null \
+  || fail "with snapshotAt $NOWISO in the other record's snapshot, its readAt does not reach the Board part when the read began: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
 rm -f "$T/ssh-clock"
+# Bug it catches: the case above sets the host clock to 1000, so the other record's readAt is the read start whatever
+# its snapshotAt says, and a collector that put the read start on every dated snapshot of a project the Board does not
+# steer passed it, dating a kept snapshot from 10 minutes ago as fresh. Here the host clock is believable (2 s ahead),
+# and that record's snapshot is 600 s old: its readAt is its own snapshotAt less the host's lead (3 s or more: the 2 s,
+# plus 1 s for the host's whole-second clock), never the read start.
+old=$(ago 600); echo 2 > "$T/ssh-ahead"
+answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap '{"snapshotAt": "'"$old"'"}')" "$C_URL" 0; run
+json | jq -e --arg s "$old" '[.panels.board.data.others[] | ($s | fromdate) - (.readAt | fromdate) | . >= 3 and . <= 60] == [true]' >/dev/null \
+  || fail "with the host 2 s ahead and snapshotAt $old in the other record's snapshot, its readAt is not that time less the host's lead: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
+rm -f "$T/ssh-ahead"
 answer 'not json' "$P_URL" 0 "$(snap)" "$C_URL" 0
 run
 q '.panels.belt | .data == null and (.error | test("not with the snapshot of every record"))' "a record whose answer is not a snapshot leaves every record unread"

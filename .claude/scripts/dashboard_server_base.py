@@ -578,9 +578,8 @@ class Feed:
 
 FEED = [None]
 
-# The page's scripts and stylesheet (data.js among them), gzip-compressed for a browser that accepts it. Each file's
-# compressed copy is made once per version of the file, not on each request: path -> ((mtime_ns, size, ino), bytes).
-GZIP_TYPES = ('.js', '.css')
+# The files sent gzip-compressed to a browser that takes gzip; GZIPPED: path -> (version, its compressed bytes) (gzipped).
+GZIP_TYPES = ('.js', '.css', '.html', '.json')
 GZIPPED = {}
 GZIP_LOCK = threading.Lock()
 
@@ -620,17 +619,19 @@ def etag_matches(header, tag):
     return False
 
 
-def gzipped(path, st):
-    """The gzip-compressed bytes of the file at path, whose os.stat is st: the kept copy while the file is unchanged."""
-    key = (st.st_mtime_ns, st.st_size, st.st_ino)
+def gzipped(path, version, body=None):
+    """The gzip bytes of the file at path in its version, or of body (its text): kept while it holds, never for path None."""
     with GZIP_LOCK:
         kept = GZIPPED.get(path)
-    if kept and kept[0] == key:
+    if path is not None and kept and kept[0] == version:
         return kept[1]
-    with open(path, 'rb') as f:
-        body = gzip.compress(f.read(), compresslevel=6, mtime=0)
-    with GZIP_LOCK:
-        GZIPPED[path] = (key, body)
+    if body is None:
+        with open(path, 'rb') as f:
+            body = f.read()
+    body = globals()['gzip'].compress(body, compresslevel=6, mtime=0)  # the server's gzip: this part runs in its namespace
+    if path is not None:
+        with GZIP_LOCK:
+            GZIPPED[path] = (version, body)
     return body
 
 
@@ -673,32 +674,34 @@ def ledger_key(directory):
     return key if all(isinstance(r['h'], str) for r in key) else None
 
 
-def kept_history(directory):
+def kept_history(directory, inm=None, zipped=False):
     """dashboard.sh --history's kept copy (cache/history.json) and its ETag, while that script would print it with no
     host read: its kept key (cache/history.key) is the live feed's ledger key, or, with no key, the copy is under
-    HISTORY_TTL seconds old. Else None. The ETag is of the key and the copy, so a copy built again for the same key
-    (after a POST /control action) has a new one."""
-    cache = os.path.join(directory, 'cache')
+    HISTORY_TTL seconds old. Else None. An If-None-Match inm that names the ETag: (None, tag), with no read of the copy."""
+    copy = os.path.join(directory, 'cache', 'history.json')
     key = ledger_key(directory)
     try:
         if key is None:
             kept = b''
-            if time.time() - os.stat(os.path.join(cache, 'history.json')).st_mtime >= HISTORY_TTL:
+            if time.time() - os.stat(copy).st_mtime >= HISTORY_TTL:
                 return None
         else:
             # The key before the copy: dashboard.sh writes the copy, then its key, and a drop removes the key first,
             # so a copy read after a matching key is never one from before it.
-            with open(os.path.join(cache, 'history.key'), 'rb') as f:
+            with open(os.path.join(directory, 'cache', 'history.key'), 'rb') as f:
                 kept = f.read()
             if json.loads(kept) != key:
                 return None
-        with open(os.path.join(cache, 'history.json'), 'rb') as f:
+        with open(copy, 'rb') as f:  # the key and the etag() of the bytes read: each copy is moved in, with a new one
+            tag = f'"{globals()["hashlib"].sha256(kept).hexdigest()[:16]}-{etag(os.fstat(f.fileno()), zipped)[1:]}'
+            if etag_matches(inm, tag):  # the copy (tens of MB) is not read
+                return None, tag
             body = f.read()
         if not isinstance(json.loads(body), dict):
             return None
     except (OSError, ValueError):
         return None
-    return body, '"%s"' % hashlib.sha256(kept + b'\n' + body).hexdigest()[:32]
+    return body, tag
 
 
 def pick_model_ok(x):

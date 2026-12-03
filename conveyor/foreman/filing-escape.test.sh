@@ -61,6 +61,10 @@ t_joinedfence() {
   nobenefit "gh issue create --title Example --body 'Benefit: example' --body \$'Details\n\n## Done when\n- Check the example'"
   hasbenefit "gh issue create --title Example --body 'Details' --body 'Bene'\$'fit: example'"
   hasbenefit "gh issue create --title Example --body 'Bene''fit: '\"example\""
+  # Bug caught: the joined body word was read with the `body=` and quote line starts of a `gh api` field's command text,
+  # so `body=` or a quote inside its Markdown started a line, though the filed line starts with `See`.
+  nobenefit "gh issue create --title Example --body 'See body=Bene''fit: example'\$'\n\n## Done when\n- Check the example'"
+  nobenefit "gh issue create --title Example --body 'See \"Bene''fit: example\"'\$'\n\n## Done when\n- Check the example'"
 }
 
 # Only the body word is body text: a line of the title, or of a word after the body, is not.

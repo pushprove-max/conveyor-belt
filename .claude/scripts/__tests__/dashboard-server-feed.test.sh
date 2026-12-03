@@ -26,7 +26,7 @@ class Page:
     """A stand-in request: logged in, its replies kept; `gone` makes its next write fail, as a closed page's does."""
     def __init__(self, directory=T):
         self.directory, self.out, self.code, self.gone, self.close_connection = directory, io.BytesIO(), None, False, False
-        self.wfile = self
+        self.wfile, self.headers = self, {}  # no Accept-Encoding: a JSON reply comes plain
         self.path = '/events'  # as the Board asks with every project shown: the snapshot of the steered project
     def authed(self, store=None):
         return True

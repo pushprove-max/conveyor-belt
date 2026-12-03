@@ -315,6 +315,24 @@ t_judgeline() {
     && [ "$(st 'select(.step == "review") | .judge | tojson')" = "$(jf 7 '.judge | tojson')" ] && [ "$(st 'select(.step == "review") | .sec')" = 40 ] \
     || fail "a sum of usage by step is not the judge's under judge and the review's own ({input: 10, output: 5}) under review, or the review line's judge or seconds changed: $(jsum) $(cat "$ST/cards.jsonl")"
 }
+# A judge whose call ends at the clock's 1800000000 declines the one finding, then 99 seconds pass in the real write of
+# that decline to the declined list (declined() moves the clock on as it starts, as its wait for the list's lock
+# would; it runs in a pipe's subshell, so the clock is a file, $STUB/now, that clock() reads). Bug it catches: the
+# judge line had only its own time, written after that write, so the Board drew the judge's bar 99 seconds late;
+# judgedAt must be the call's end.
+t_judgelineat() {
+  local want
+  judging "[$(issue 7 2026-01-01)]"; printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 DECLINE: the word is right' > "$STUB/judge.1"; echo 1800000000 > "$STUB/now"
+  # shellcheck disable=SC2016 # expanded in judgeone's engine shell
+  JUDGEWRAP='eval "real_$(declare -f clock)"; clock() { CONVEYOR_NOW=$(<"$STUB/now") real_clock; }
+    eval "real_$(declare -f declined)"; declined() { echo 1800000099 > "$STUB/now"; real_declined "$@"; }' \
+    judgeone 7 "$STUB/review"; jwrite GO; want=$(jq -rn '1800000000 | todate')
+  [ "$(cat "$STUB/now")" = 1800000099 ] && jr 7 | grep -q '^DECLINED: \[P1\] a.txt:2' \
+    || fail "the judge's DECLINE of F1 did not reach the declined list's write: clock $(cat "$STUB/now"), review: $(jr 7)"
+  [ "$(jf 7 '.judge.judgedAt')" = "$want" ] && [ "$(st 'select(.step == "judge") | .judgedAt')" = "$want" ] \
+    || fail "a judge whose call ended at $want, 99 seconds before its declined-list write ended, has not judgedAt $want on its fields and its judge line: $(jf 7 .judge) $(st 'select(.step == "judge")')"
+}
 # Bug (#1741): a judge that failed (its call ran and exited 1) left no line, so its failure and reason were only inside the review line.
 t_judgelinefail() {
   judging "[$(issue 7 2026-01-01)]"; echo "$NOGO" > "$STUB/review"; echo 'exit 1' > "$STUB/judge-cmd"

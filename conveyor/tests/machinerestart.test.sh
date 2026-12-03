@@ -431,3 +431,27 @@ t_restartinstalled() {
   [[ $s == *"after its limit or \`machine-restart --cancel\` stopped the wait, run \`conveyor.sh machine resume\` and do not run \`install-service\`"* ]] \
     || fail "the installed-commit path of procedures.md does not resume without install-service at the limit or after a cancel: $s"
 }
+# Bug it catches: "An engine change that landed" opened with "run `conveyor.sh machine-restart`" and never said when,
+# so a Foreman ran it after every landing and held every new card on the machine, though each loop of a service that
+# runs from a checkout already restarts itself on the new code (turnrestart(), lib/run.sh). The procedure is an
+# instruction to a Claude session, so no behaviour of it can run here: the case reads the section as
+# `foreman.sh procedures` prints it, asks that its first sentence says the loops restart themselves, that a landing on
+# a checkout-run service takes no step, that the loop's log line it names is the one run.sh writes, and that the
+# installed-commit steps still follow.
+t_restartcheckout() {
+  local p s first rest
+  p=$(bash "$SRC/foreman/foreman.sh" procedures) || fail "foreman.sh procedures failed: $p"
+  s=$(sed -n '/^## An engine change that landed$/,/^## /{/^## /d;p}' <<<"$p")
+  first=${s%%. *}
+  [[ $first == "Each project's loop restarts itself on the new code at its next turn and keeps its cards in flight" ]] \
+    || fail "foreman.sh procedures, section An engine change that landed, does not open with the loops' own restart: $first"
+  rest=${s%%When the service runs an installed commit*}
+  [[ $rest == *"when the service runs Conveyor from a checkout, take no step after a change to Conveyor's engine lands"* ]] \
+    || fail "foreman.sh procedures, section An engine change that landed, does not say a landing on a checkout-run service needs no restart: $s"
+  [[ ${rest%%take no step*} != *machine-restart* ]] \
+    || fail "foreman.sh procedures, section An engine change that landed, names machine-restart before it says a checkout-run service takes no step: $s"
+  [[ $rest == *'"restarting on the new code"'* ]] && grep -qF 'echo "conveyor: restarting on the new code;' "$SRC/lib/run.sh" \
+    || fail "foreman.sh procedures, section An engine change that landed, does not name the loop's log line that run.sh writes: $s"
+  [[ $s == *"When the service runs an installed commit"*"Run \`conveyor.sh machine pause\`"*"run \`conveyor.sh install-service\` in its checkout"* ]] \
+    || fail "foreman.sh procedures, section An engine change that landed, lost the installed-commit steps: $s"
+}

@@ -26,7 +26,7 @@ class Page:
     """A stand-in GET request to `path`: logged in unless `authed` is False; its reply kept (code, text or JSON body)."""
     def __init__(self, path, authed=True):
         self.path, self.logged, self.out, self.code, self.text = path, authed, io.BytesIO(), None, None
-        self.wfile = self.out
+        self.wfile, self.headers = self.out, {}  # no Accept-Encoding: the JSON reply comes plain
     def authed(self, store=None):
         return self.logged
     def send_response(self, code):

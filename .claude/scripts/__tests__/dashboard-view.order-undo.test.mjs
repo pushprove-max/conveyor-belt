@@ -4,7 +4,7 @@
 // the newest pins: dashboard-view.order-shared.test.mjs has the cases of an Undo that only unpins. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, bcard, record, panel, expand, cases, clone, pickProject, T0 } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, bcard, record, panel, expand, cases, clone, pickProject, T0, queueCards } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const listP = (w) => expand(w, 'rules-issues');  // All open issues, opened: it starts collapsed
@@ -16,7 +16,7 @@ function pinned(pins, now = T0) {
   d.panels.board.data.control.order = pins.slice();
   r.control.order = pins.slice();
   r.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
-  return d;
+  return queueCards(d, pins);
 }
 const orderFirst = (w, n) => {
   const b = listP(w).querySelector(`.rules-issue[data-issue="${n}"] [data-act="pick"]`);

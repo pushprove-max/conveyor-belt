@@ -199,7 +199,7 @@
     if (vs.length < 2) {
       const v = vs[0], drift = driftBox();
       const w = drift ? 'The drift watch needs no benchmark run: it reads the cards your belt builds.' : ['The drift watch needs no benchmark run: it reads the cards your belt builds. Today it has not run. Run ', h('span', 'mono', 'conveyor.sh bench drift'), ' on the build machine, or let the Board run it after each release.'];
-      return [K.answers(Q), K.verdict('quiet', 'Versions with results', v ? `Only ${v.v} has a result, on ${K.plural(v.n, 'task')}. No version can be compared yet.` : K.NOT_KEPT, w), drift, willShow()].filter(Boolean);
+      return [K.answers(Q), K.verdict('quiet', 'Versions with results', v ? `Only ${v.v} has a result, on ${K.plural(v.n, 'task')}. No version can be compared yet.` : K.noRuns('No version has a result yet.'), w), drift, willShow()].filter(Boolean);
     }
     return [K.answers(Q, 'Two sources: benchmark runs of each version, and the cards the belt builds anyway (the drift watch, at no cost).'), versionVerdict(vs),
       K.grid('main', trendBox(vs), driftBox() || K.box('Drift watch: the belt\'s own cards', K.NOT_KEPT)), flipsBox(vs)];
@@ -304,7 +304,7 @@
     const st = K.studyOf();
     if (st.reading !== undefined) return [top, K.reading(`the run ${st.id}`, st.reading)];
     const opts = optionsOf(st);
-    if (opts.length < 2) return [top, K.verdict('quiet', 'Head to head', K.NOT_KEPT)];
+    if (opts.length < 2) return [top, K.verdict('quiet', 'Head to head', K.noRuns('Fewer than two arms or versions have results to compare.'))];
     defaults(opts);
     const oa = opts.find((o) => o.id === K.B.cmp.a), ob = opts.find((o) => o.id === K.B.cmp.b), A = sideOf(oa), Bs = sideOf(ob);
     if (!A || !Bs) return [top, K.verdict('quiet', 'Head to head', K.NOT_KEPT)];

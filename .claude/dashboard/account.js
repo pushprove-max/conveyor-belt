@@ -19,7 +19,12 @@
     if (text !== undefined && text !== null) el.textContent = String(text);
     return el;
   }
-  const chip = (text, tone) => h('span', `chip chip-${tone}`, text);
+  // The Board's own chip (its word and the icon of its tone) and text parts (DASH_APP.text, parts/app-text.js): text the
+  // page was given (a device's name, the server's words) drawn as the Board draws it, a span in backticks as code. The
+  // text parts load after this file (boot.js): what the server sends is drawn once the page has loaded them (shared()).
+  const chip = window.DASH_APP.chip;
+  const say = (el, text) => { el.replaceChildren(); return window.DASH_APP.text.fill(el, String(text), null, new Set(), 'notes'); };
+  const shared = () => (window.DASH_APP.text ? Promise.resolve() : new Promise((r) => window.addEventListener('load', r, { once: true })));
   // A stored time, in local time as the Board's main page shows it (its Time and Date, set in Customize): the time of
   // day, with the date when it is not today.
   function when(t) {
@@ -27,7 +32,7 @@
     if (Number.isNaN(ms)) return 'never';
     return window.DASH_APP.stamp(ms, { date: new Date(ms).toDateString() !== new Date().toDateString() });
   }
-  const note = (text) => { byId('note').textContent = text; };
+  const note = (text) => { say(byId('note'), text); };
   function button(text, label, onClick, cls) {
     const b = h('button', `btn ${cls || 'btn-quiet'}`, text);
     b.type = 'button'; b.setAttribute('aria-label', label);
@@ -47,22 +52,33 @@
     return l;
   }
   function loggedOut(r) { if (r.status === 401) window.location.assign('/login'); return r; }
-  function get(path) { return window.fetch(path).then(loggedOut).then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`))))); }
+  function get(path) {
+    const read = window.fetch(path).then(loggedOut).then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`)))));
+    return Promise.all([read, shared()]).then(([d]) => d);
+  }
   // A write; then(ok, text, data): the server's answer.
   function send(path, body) {
     return window.fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(loggedOut)
       .then((r) => (/json/.test(r.headers.get('Content-Type') || '') ? r.json().then((d) => ({ ok: r.ok, data: d, text: '' })) : r.text().then((t) => ({ ok: r.ok, data: null, text: t.trim() }))))
       .catch(() => ({ ok: false, data: null, text: 'the server did not answer' }));
   }
-  // Trusted devices, one a line: its name, when it was trusted and last used, and its own Revoke. With ask (another
-  // user's device), Revoke acts on a second click whose words are ask(device).
+  // A device's name in a sentence: "<label> (<id>)", or its id alone when it was given no label (the server then labels
+  // it "device"). Every name ends in the device's own id, which no other device of the user has and which is hex (so
+  // never holds a parenthesis): no label, typed or made at login ("Chrome on Windows"), makes two devices read alike,
+  // and a Revoke does not say "the device device".
+  const unnamed = (d) => !d.label || d.label.toLowerCase() === 'device';
+  const deviceName = (d) => (unnamed(d) ? d.id : `${d.label} (${d.id})`);
+  // Trusted devices, one a line: its name (the device in use marked "This device"), when it was trusted and last used,
+  // and its own Revoke. With ask (another user's device), Revoke acts on a second click whose words are ask(device).
   function devices(list, revoke, ask) {
     if (!list.length) return h('p', 'foot', 'No trusted device.');
     const ul = h('ul', 'rows compact devices');
     list.forEach((d) => {
-      const li = h('li', 'row'), main = h('div', 'row-main');
-      main.append(h('span', 'title', d.label || 'device'), h('span', 'foot', `trusted ${when(d.created)}, last used ${d.used ? when(d.used) : 'not recorded'}`),
-        ask ? final('Revoke', `Revoke the device ${d.label || d.id}`, ask(d), () => revoke(d)) : button('Revoke', `Revoke the device ${d.label || d.id}`, () => revoke(d)));
+      const li = h('li', 'row'), main = h('div', 'row-main'), name = deviceName(d), label = `Revoke the device ${name}`;
+      main.append(say(h('span', 'title'), unnamed(d) ? `device ${name}` : name));
+      if (d.current) main.append(chip('This device', 'info'));
+      main.append(h('span', 'foot', `trusted ${when(d.created)}, last used ${d.used ? when(d.used) : 'not recorded'}`),
+        ask ? final('Revoke', label, ask(d), () => revoke(d)) : button('Revoke', label, () => revoke(d)));
       li.append(main);
       ul.append(li);
     });
@@ -162,7 +178,7 @@
     const reset = () => { window.clearTimeout(timer); timer = null; b.textContent = label; b.setAttribute('aria-pressed', 'false'); delete b.dataset.armed; };
     b.setAttribute('aria-pressed', 'false');
     b.addEventListener('click', () => {
-      if (timer === null) { b.textContent = ask; b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; timer = window.setTimeout(reset, ARM_MS); return; }
+      if (timer === null) { say(b, ask); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; timer = window.setTimeout(reset, ARM_MS); return; }
       reset();
       go();
     });
@@ -219,8 +235,8 @@
       if (u.mfa) tools.append(final('Turn off authenticator codes', `Turn off the authenticator codes of ${u.user}`, `Click again: turn off the authenticator codes of ${u.user}`, () => act({ action: 'mfa-off', user: u.user }, () => `Authenticator codes are off for ${u.user}.`)));
       if (u.devices.length) tools.append(final('Revoke devices', `Revoke every device of ${u.user}`, `Click again: revoke every trusted device of ${u.user}`, () => act({ action: 'revoke', user: u.user, device: 'all' }, () => `Every device of ${u.user} is revoked.`)));
       if (!guarded) tools.append(final('Remove', `Remove ${u.user}`, `Click again: remove ${u.user}; their sessions and devices end at once`, () => act({ action: 'remove', user: u.user }, () => `${u.user} is removed.`)));
-      const devs = devices(u.devices, (x) => act({ action: 'revoke', user: u.user, device: x.id }, () => `The device ${x.label || x.id} of ${u.user} is revoked.`),
-        (x) => `Click again: revoke the device ${x.label || x.id} of ${u.user}`);
+      const devs = devices(u.devices, (x) => act({ action: 'revoke', user: u.user, device: x.id }, () => `The device ${deviceName(x)} of ${u.user} is revoked.`),
+        (x) => `Click again: revoke the device ${deviceName(x)} of ${u.user}`);
       li.append(main, facts(u), devs, tools);
       if (links[u.user]) li.append(linkBox(u.user));
       ul.append(li);
@@ -247,7 +263,9 @@
       : /Mac/.test((window.navigator && window.navigator.platform) || '') ? 'this Mac' : 'this machine';
     warn.hidden = true;
     sw.type = 'checkbox'; sw.setAttribute('role', 'switch'); sw.checked = on; sw.dataset.guard = 'final';
-    label.append(sw, ' No login on this device');
+    // The panel's heading names the switch: the same words again beside it read twice.
+    sw.setAttribute('aria-labelledby', 'panel-here-title');
+    label.append(sw);
     sw.addEventListener('change', () => {
       if (!sw.checked && !armed) {
         armed = true; sw.checked = true; sw.dataset.armed = '';

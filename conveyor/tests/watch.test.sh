@@ -82,6 +82,13 @@ t_watch() {
   come '.type == "snapshot" and .why == "record" and (.snap.queue.order | any(.issue == 8))' "a new issue in the loop's issues list"
   loop control pause >/dev/null
   come '.type == "snapshot" and .why == "control" and .snap.control.mode == "pause"' "a control change"
+  # Bug: the Foreman's notes (foreman-notes, commands/foreman-note.sh) were no file the stream watched, so a note
+  # waited for the next refresh, and a retry before it took the card out of needsYou.blocked: the Board never saw the
+  # note, and Projects and Foremen said "never woken yet". The note is sent as a record change, before any refresh.
+  rec c3 8 blocked '{"result":"blocked","reason":"x"}'
+  come '.type == "snapshot" and .why == "record" and (.snap.needsYou.blocked | any(.card == "c3"))' "the blocked card c3"
+  printf 'sess-1 %s\n{"c3":{"note":"n1","ask":false,"since":"%s"}}\n' "$EPOCHSECONDS" "$(date -u +%FT%TZ)" > "$S/foreman-notes"
+  come '.type == "snapshot" and .why == "record" and (.snap.needsYou.blocked | any(.card == "c3" and .foreman.note == "n1"))' "a Foreman note on c3, as a record change,"
   kill $pid; wait $pid 2>/dev/null; :
 }
 # The live record of a running step, in a stream that began with the loop paused (as the case above leaves it).

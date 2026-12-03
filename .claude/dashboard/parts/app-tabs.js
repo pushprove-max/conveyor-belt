@@ -35,8 +35,10 @@
   function address(t, push) {
     try {
       const u = new URL(window.location.href);
-      if (u.searchParams.get('tab') === t) return;
+      // ?view= is the Rules tab's own (parts/rules-studio.js): another tab's address does not keep it.
+      if (u.searchParams.get('tab') === t && (t === 'rules' || !u.searchParams.has('view'))) return;
       u.searchParams.set('tab', t);
+      if (t !== 'rules') u.searchParams.delete('view');
       if (push) window.history.pushState({ tab: t }, '', u.toString()); else window.history.replaceState({ tab: t }, '', u.toString());
     } catch { /* a page opened from a file keeps the tab in this browser only */ }
   }
@@ -104,15 +106,17 @@
   // A panel with older(live, history) is drawn from its live part with the older entries laid in from the history:
   // the page server's GET /history, the same part built from every entry. It is asked for when such a panel is drawn
   // and shown (on the tab in view, not hidden, not collapsed), at most once every HISTORY_MS, with the ETag of the
-  // last one in If-None-Match: the server's 304, the history unchanged, changes nothing. Each such panel is drawn again
-  // only when a history that differs from the last one has come (an equal one draws nothing). Until one has come, or
-  // when it does not read, the live part is drawn alone. The history changes where the live part does not (an older
-  // declined line filed), and the feed never draws again a part that does not change: so each read, whether it came or
-  // failed, sets a timer that HISTORY_MS later reads it again while such a panel is shown and the page is shown; and
+  // last one in If-None-Match: the server's 304, the history unchanged, changes nothing; when the server sent that copy
+  // lately, it answers with only the patch from it ({base, patch}: dashboard_server_history.py), so a read after a card
+  // lands does not fetch the whole archive again. The page keeps one parsed copy (hist), which a patch builds the next
+  // from. Each such panel is drawn again only when a history that differs from the last one has come (an equal one
+  // draws nothing). Until one has come, or when it does not read, the live part is drawn alone. The history changes
+  // where the live part does not (an older declined line filed), and the feed never draws again a part that does not
+  // change: so each read, whether it came or failed, sets a timer that HISTORY_MS later reads it again while such a panel is shown and the page is shown; and
   // such a panel drawn when the last read is HISTORY_MS old (the tab or the page shown again after the timer found
   // those panels hidden, or one expanded again) reads it again too.
   const HISTORY_MS = 60000;
-  let hist = null, histText = null, histTag = null, histAt = null, histVer = 0, histTimer = null;
+  let hist = null, histTag = null, histAt = null, histVer = 0, histTimer = null;
   const histCan = () => /^https?:$/.test(window.location.protocol) && typeof window.fetch === 'function';
   const histDue = () => histCan() && (histAt === null || now() - histAt >= HISTORY_MS);
   const olderShown = () => Boolean(app.last) && Array.from(panels).some(([id, p]) => typeof p.mod.older === 'function' && tabOf(id) === app.tab
@@ -131,17 +135,57 @@
       tag = r.headers.get('ETag');
       return r.json();
     }).then((x) => {
-      if (!x || typeof x !== 'object' || !x.panels || typeof x.panels !== 'object') return;
+      if (!x || typeof x !== 'object') return;
+      let next;
+      if (Object.prototype.hasOwnProperty.call(x, 'patch')) {
+        if (tag && tag === histTag) return;  // a second read in flight at once: the first one's patch already built it
+        // A patch of a copy this page no longer holds, or one it cannot read: dropped, and the next read asks for the
+        // whole history (no If-None-Match).
+        next = hist && x.base === histTag ? (x.patch === null ? hist : patched(hist, x.patch)) : undefined;
+        if (next === undefined) { histTag = null; return; }
+      } else if (x.panels && typeof x.panels === 'object' && !Array.isArray(x.panels)) {
+        next = hist && sameJson(hist, x.panels) ? hist : x.panels;
+      } else return;
       histTag = tag;
-      const text = JSON.stringify(x.panels);
-      if (text === histText) return;
-      histText = text;
-      hist = x.panels;
+      if (next === hist) return;
+      hist = next;
       histVer += 1;
       // A page not shown draws it when shown again (shownAgain()), as the panels' history version changed. While the
       // page scrolls, it is drawn when the scroll ends (parts/app-hold.js).
       if (!doc.hidden) app.hold('history', drawOlder);
     }, () => {});
+  }
+  const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  // patched(old, node): old with a patch node of GET /history laid in (its forms: dashboard_server_history.py), as new
+  // objects and arrays that share the parts it leaves; old is not changed. undefined for a node of any other form, or
+  // one that does not fit old.
+  function patched(old, node) {
+    if (!isObj(node)) return undefined;
+    const keys = Object.keys(node).sort().join();
+    if (keys === 'v') return node.v;
+    if (keys === 'o,x' && isObj(old) && isObj(node.o) && Array.isArray(node.x)) {
+      const out = {}, put = (k, v) => Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
+      Object.keys(old).forEach((k) => { if (!node.x.includes(k)) put(k, old[k]); });
+      for (const k of Object.keys(node.o)) {
+        const v = patched(Object.prototype.hasOwnProperty.call(old, k) ? old[k] : undefined, node.o[k]);
+        if (v === undefined) return undefined;
+        put(k, v);
+      }
+      return out;
+    }
+    const a = node.a;
+    if (keys === 'a' && Array.isArray(old) && Array.isArray(a) && a.length === 3 && Number.isInteger(a[0]) && Number.isInteger(a[1])
+      && a[0] >= 0 && a[1] >= 0 && a[0] + a[1] <= old.length && Array.isArray(a[2])) return old.slice(0, a[0]).concat(a[2], old.slice(old.length - a[1]));
+    return undefined;
+  }
+  // sameJson(a, b): whether two values read from JSON are the same, key order too, as their JSON texts would be: a
+  // whole history equal to the one held draws nothing, with no second copy of it kept as text.
+  function sameJson(a, b) {
+    if (a === b) return true;
+    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+    if (!isObj(a) || !isObj(b)) return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && sameJson(a[k], b[k]));
   }
   function withOlder(mod, live) {
     if (typeof mod.older !== 'function') return live;
@@ -166,21 +210,17 @@
   // it shows pickBlock in place of its data.
   const holdsOne = (mod) => !mod.projects;
   const needsPick = (mod) => holdsOne(mod) && !projectOnly() && repoNames().length > 1;
-  // The project choice: the first such panel of its tab that the layout shows names the tab and has a button for each
-  // project (the same filter as the machine head's Show); each other one says where the choice is. A hidden panel
-  // does not count, so the choice is never in a panel the owner hid (change() draws the panels again after a layout change).
-  function pickFirst(mod) {
-    const l = app.layouts[tabOf(mod.id)];
-    return l.order.find((id) => !l.hidden.includes(id) && holdsOne(modules.get(id))) === mod.id;
-  }
+  // What a tab's panels of one project at a time hold, as the project choice names it; 'data' for a tab not named here.
+  const PICK_WHAT = { overview: 'issues and controls', rules: 'settings', tests: 'test files', bench: 'benchmark runs' };
   // What pickBlock(mod) draws, as one string: '' when the panel shows its data. A panel builds the choice again only when
   // this changes, so a snapshot that keeps the project list leaves the buttons, and the focus on one, as they were; a
   // change to it draws a panel whose own part did not change (a project joined or left).
-  const pickKey = (mod) => (needsPick(mod) ? JSON.stringify([pickFirst(mod), repoNames()]) : '');
+  const pickKey = (mod) => (needsPick(mod) ? JSON.stringify(repoNames()) : '');
+  // The project choice: each such panel names what its tab holds and has a button for each project (the same filter as
+  // the machine head's Show). Its icon is the neutral info mark, not the check mark of a state that is fine.
   function pickBlock(mod) {
-    const first = pickFirst(mod);
-    if (!first) return stateBlock('empty', 'Pick a project to see this panel', 'The choice is at the top of this tab.');
-    const el = stateBlock('empty', `${TABS.find((x) => x[0] === tabOf(mod.id))[1]} holds one project's settings`, 'Pick a project to see them.'), row = h('div', 'project-pick');
+    const t = tabOf(mod.id);
+    const el = stateBlock('pick', `${TABS.find((x) => x[0] === t)[1]} holds one project's ${PICK_WHAT[t] || 'data'}`, 'Pick a project to see them.'), row = h('div', 'project-pick');
     row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Pick a project');
     repoNames().forEach((r) => {
       const b = h('button', 'btn btn-quiet', r);
@@ -227,7 +267,10 @@
   // data it was asked for and does not hold it yet; then the panels are drawn again.
   function askParts() {
     if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
-    partsNeeded(app.tab).forEach(([tab, repo]) => {
+    // Every page counts every tab from the same data (the Board on each tab, and a page with the head alone): Self-heals
+    // counts its list, which the snapshot leaves out, so each page asks for it whatever tab is in view. The other tabs
+    // count the project in view, which the snapshot holds.
+    (app.tab === 'selfheals' ? [app.tab] : [app.tab, 'selfheals']).flatMap(partsNeeded).forEach(([tab, repo]) => {
       const k = `${tab} ${repo}`, from = app.last;
       if (partOut.get(k) === from) return;
       partOut.set(k, from); partFailed.delete(k);
@@ -314,7 +357,7 @@
   }
   // The filter set from the machine head: one project (the Board and the Rules tab show it too), or every project (null).
   function setProject(repo) {
-    params(repo ? { project: repo, repo } : { project: null });
+    params(repo ? { project: repo, repo } : { project: null, repo: null });  // every project: no ?repo= kept to name one
     refollow();  // a feed lost before the switch reconnects for the project now in view
     askParts();
     redrawAll();
@@ -348,14 +391,32 @@
     while (last && last !== box && helpLine(last)) last = last.previousElementSibling;
     if (last !== box) el.append(box);
   }
+  // A page with the head alone (account.html) draws no panel: the panel files it loads are kept here, apart from
+  // modules, for one use, each tab's count (attention()). startHead() in app.js moves them here (countOnly()) before
+  // anything reads modules.
+  const counters = new Map();
+  function countOnly() { modules.forEach((mod, id) => counters.set(id, mod)); modules.clear(); }
   // What needs attention on a tab: each of its panels may say how many things (attention(data) of its module).
+  // A page with the head alone (no grid) counts with the panel files it keeps apart (counters).
   function attention(t) {
     if (!app.last || !app.last.panels) return 0;
-    return idsOf(t).reduce((n, id) => {
-      const mod = modules.get(id), part = app.last.panels[partOf(id)];
-      if (typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object' || lacks(partOf(id))) return n;
+    const mods = app.grid ? modules : counters;
+    return Array.from(mods).reduce((n, [id, mod]) => {
+      const p = mod.part || id, part = app.last.panels[p];
+      if (mod.tab !== t || typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object' || lacks(p)) return n;
       try { const k = Number(mod.attention(part.data)); return n + (Number.isFinite(k) && k > 0 ? k : 0); } catch { return n; }
     }, 0);
+  }
+  // A tab whose count is not of things that need the owner: what its count is of, for the tab's spoken name.
+  const COUNTED = { selfheals: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} on the list` };
+  // Tab b of tab t (a button on the Board, a link on a page with the head alone: drawTabs() in app.js): its count and
+  // its words. Each value written only when it differs (app.setAttr and the others): each refresh draws the tabs.
+  function countTab(b, t) {
+    const name = TABS.find((x) => x[0] === t)[1], n = attention(t), count = b.querySelector('.tab-count');
+    // Part of the tab's words, "Overview · 4", so the count is read on every tab.
+    setText(count, n ? `· ${n}` : '');
+    setHidden(count, !n);
+    setAttr(b, 'aria-label', !n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
   }
   // The tab in view: its panels are put in the page and drawn from the last data; the other tab's are taken out.
   function setTab(t, push) {
@@ -485,7 +546,7 @@
   function unread(text, raw) { return tip(h('p', 'warn-note', text), details(raw)); }
   function stateBlock(kind, title, detail) {
     const el = h('div', `state state-${kind}`);
-    el.append(icon(kind === 'error' ? 'bad' : 'ok'), h('p', 'state-title', title));
+    el.append(icon(kind === 'error' ? 'bad' : kind === 'pick' ? 'info' : 'ok'), h('p', 'state-title', title));
     if (detail) el.append(h('p', 'state-detail', detail));
     return el;
   }
@@ -493,7 +554,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention,
+    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention, countOnly, countTab,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, waiting, keepAsked, lacks, feedAsk, refollow,

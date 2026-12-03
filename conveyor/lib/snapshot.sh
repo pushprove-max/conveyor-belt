@@ -1088,6 +1088,20 @@ queuedfarkeep() {
   cp=$(queuedparents) && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
   queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
 }
+# The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
+# the stopped and stuck reasons of stuckwhy() (lib/run.sh) less the step before them and, of the stuck one, the
+# seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
+# (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
+# end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).
+# The one source of them: snapshot() reads them, and the Python snapshot is given them (its bwhy key, pylib/snapshot/facts.py).
+blockwhy() {
+  local bst bsk
+  bst=$(stuckwhy '' stopped 2>/dev/null) || bst=''; bsk=$(stuckwhy '' stuck 2>/dev/null) || bsk=''
+  bsk=${bsk#: }; bsk=${bsk%%[0-9]*}
+  jq -cn --arg o "$OWNSHUT" --arg g "${GONE:-}" --arg st "${bst#: }" --arg sk "$bsk" --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" --arg f "$ASKFILE" \
+    '{ownshut: $o, gone: ([$g, $st, $sk] | map(select(. != ""))), stall: "stalled twice at ",
+      asks: ([$a, $n, $f, "asked more than ", "but only a Claude build session can ask"] | map(select(. != "")))}'
+}
 snapshot() (
   next=null; built=null; queue=null; yes=$YES
   lintyes=$LINTYES
@@ -1352,16 +1366,8 @@ snapshot() (
       | [["doneWhen", "files", "areas", "chars"] | to_entries[] | .value as $k | {key: $k, value: {n: ($v[.key] | tonumber),
         from: (if $p | has($k) then "pack" else "default" end), default: $d[$k].default}}] | from_entries' \
       --args "$sw" "$sf" "$sa" "$sc" < "$PACK" 2>/dev/null) || psp=null
-  # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
-  # the stopped and stuck reasons of stuckwhy() (lib/run.sh) less the step before them and, of the stuck one, the
-  # seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
-  # (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
-  # end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).
-  bst=$(stuckwhy '' stopped 2>/dev/null) || bst=''; bsk=$(stuckwhy '' stuck 2>/dev/null) || bsk=''
-  bsk=${bsk#: }; bsk=${bsk%%[0-9]*}
-  bwhy=$(jq -cn --arg o "$OWNSHUT" --arg g "${GONE:-}" --arg st "${bst#: }" --arg sk "$bsk" --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" --arg f "$ASKFILE" \
-    '{ownshut: $o, gone: ([$g, $st, $sk] | map(select(. != ""))), stall: "stalled twice at ",
-      asks: ([$a, $n, $f, "asked more than ", "but only a Claude build session can ask"] | map(select(. != "")))}') || exit 1
+  # The reasons blockedSpend sorts a blocked card by (blockwhy()).
+  bwhy=$(blockwhy) || exit 1
   # Each card with its metrics and its runs' sums, then the waits ($d/cards: two arrays, $all[0] and $all[1]), from a
   # summary kept beside the card records ($STATE.cardruns): only the issues whose cards changed are made again.
   printf '%s\n%s\n' "$METRICS" "$CARDRUNS" > "$d/cardruns.jq" \
@@ -1992,13 +1998,17 @@ snapshot() (
   # versions is the list now (swe_versionsnow(): a source on this machine is read from its local refs on each snapshot,
   # with no network call; a source named by URL is read again only when the source or the hour changes), with no run
   # needed: before the first run, the part holds the versions alone. It is put in by the jq that adds the part.
+  # runsKey is the runs file's key (p_filekey: size, times and inode, with no path), so a run archived, restored or
+  # deleted by hand changes the part: the Board keeps its runs read for one state of it.
   echo null > "$d/bench"
   bv=$(. "$HERE/bench/swe.sh" && swe_versionsnow 2>/dev/null) && [ -n "$bv" ] || bv=null
   if [ -s "$ST/bench/swe/board.json" ]; then
     bp=$(jq -r 'objects | .live | objects | select(.state == "running") | .pid | numbers' "$ST/bench/swe/board.json" 2>/dev/null) || bp=''
     bf=objects; [ -z "$bp" ] || kill -0 "$bp" 2>/dev/null || bf='.live.state = "stopped" | .live.current = null | .live.active = null'
     bk=$(. "$HERE/bench/swe.sh" && swe_solokey "$(swe_solomodel)") || bk=''
-    jq -c --arg bk "$bk" "$bf"' | if $bk == "" then . else .soloKey = $bk end' "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
+    rk=$(p_filekey "$ST/bench/swe/runs.jsonl" | cut -d' ' -f1-4) || rk=''
+    jq -c --arg bk "$bk" --arg rk "$rk" "$bf"' | if $bk == "" then . else .soloKey = $bk end | if $rk == "" then . else .runsKey = $rk end' \
+      "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
   fi
   jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
     --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .reviewerRates = $rr[0] | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]

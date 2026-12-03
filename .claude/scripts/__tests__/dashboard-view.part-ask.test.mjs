@@ -52,7 +52,11 @@ async function live(d, opts = {}) {
   es.emit('snapshot', cut(d));
   return w;
 }
-const asks = (w) => w.partAsks || [];
+// The asks for a project's parts, and those for the Self-heals list: each snapshot asks for the list whatever tab is in
+// view, as each tab's count reads it (askParts()).
+const heals = (u) => /&tab=heals$/.test(u);
+const asks = (w) => (w.partAsks || []).filter((u) => !heals(u));
+const healAsks = (w) => (w.partAsks || []).filter(heals);
 const text = (w, id) => panel(w, id).textContent;
 
 // Bug it catches: a page that asks for nothing shows sample's Board under widgetshop (project() falls back to the part
@@ -77,17 +81,19 @@ test('switching to another project makes one part request for it and draws its p
   assert.equal(asks(w).length, 1, `switching back and again asks nothing more: ${asks(w).join(', ')}`);
 });
 
-// Bug it catches: the Self-heals tab drawn from a snapshot with no list says the list is empty.
-test('the Self-heals tab asks for its list once, shows the loading state until it comes, then its entries', async () => {
+// Bugs it catches: the Self-heals tab drawn from a snapshot with no list says the list is empty; and (review of #2640)
+// a fresh feed on Overview asked for no list, so its Self-heals tab had no count where the account page showed "· 1".
+test('a snapshot asks for the Self-heals list once, on any tab: the tab counts it and draws its entries', async () => {
   const w = await live(two());
+  assert.deepEqual(healAsks(w), ['part?repo=sample&tab=heals'], 'one ask, from Overview, for the Self-heals list');
   tabBtn(w, 'selfheals').click();
-  assert.deepEqual(asks(w), ['part?repo=sample&tab=heals'], 'one ask, for the Self-heals list');
   assert.equal(state(w, 'selfheals'), 'loading');
   await settle(); await settle();
   assert.ok(text(w, 'selfheals').includes('a heal finding'), `the entry shows: ${text(w, 'selfheals').slice(0, 200)}`);
   tabBtn(w, 'overview').click();
+  assert.equal(tabBtn(w, 'selfheals').querySelector('.tab-count').textContent, '· 1', 'Overview counts the entry');
   tabBtn(w, 'selfheals').click();
-  assert.equal(asks(w).length, 1, 'the list kept: opening the tab again asks nothing');
+  assert.equal(healAsks(w).length, 1, 'the list kept: opening the tab again asks nothing');
 });
 
 // Bug it catches: Presets' "Also apply to" and Set up a project's copy list each project of the Rules part's others;
@@ -217,9 +223,9 @@ test('a snapshot of a server started again asks again for what the page held, th
   tabBtn(w, 'selfheals').click();
   await settle(); await settle();
   es.emit('snapshot', cut(d));
-  assert.deepEqual(asks(w), [ask], 'the same run and revs: the list kept');
+  assert.deepEqual(healAsks(w), [ask], 'the same run and revs: the list kept');
   es.emit('snapshot', cut(d, {}, 'sample', 'run-2'));
-  assert.deepEqual(asks(w), [ask, ask], 'another run: the list asked for again');
+  assert.deepEqual(healAsks(w), [ask, ask], 'another run: the list asked for again');
   assert.equal(state(w, 'selfheals'), 'loading');
 });
 

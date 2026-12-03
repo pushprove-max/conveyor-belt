@@ -266,7 +266,11 @@ goes turn after turn. Each turn calls these functions in this order:
   knows its new script goes on picking; the cards it picks then are adopted too, on the code they started with (a loop that runs from a checkout starts them
   on the checkout's new code). A loop that runs from a checkout also waits until it has run for the time that the
   environment variable `CONVEYOR_RESTARTGAP` sets, in seconds (10 minutes when it is not set). Until then it goes on
-  picking, so engine commits that land a few minutes apart cause one restart. A new commit of the loop's checkout, or a commit taken while the
+  picking, so engine commits that land a few minutes apart cause one restart. Its picks use the jq program files
+  of the commit the loop started on, and each card uses the files of the commit it starts on, so a commit that changes a program file and the code that runs it does not
+  stop the picks. When the pick's jq program
+  `conveyor/jq/upnext.jq` does not compile on stale code, the loop names that file and its commit, and restarts on the
+  new code at that turn without that wait. A push that runs still goes first. A new commit of the loop's checkout, or a commit taken while the
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the
   commit changes and none of them is engine code. Engine code is each file that the loop or its cards run or read from
   the engine: a file under `conveyor/` (the card rules in `conveyor/rules/` too), `shim.sh`, a guard hook in
@@ -488,8 +492,9 @@ so on), at medium effort. The Board's Judge row offers every installed CLI, says
 the judge runs on the reviewer's CLI, and shows the model the judge runs on when it is left at default. When the judge cannot run, fails
 or gives an answer that cannot be read, every finding is accepted: no card is blocked by the judge. An answer with some lines that cannot be read keeps the decisions of the lines that can: a finding with no such line, or with two decision lines, is accepted. A line that starts with the finding's number but is not a decision, such as `F1 is a real problem`, does not cancel the finding's one decision line. The `judge` field of the review's line then keeps the last 2,000 characters of the answer and the number of findings decided.
 A review that the judge reads also leaves a line of step `judge` in the card's records, written right before the review's
-line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and its result is `ok`,
-or `failed` with `reason`, the text of why. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
+line. Its fields are `of` (`review`), `model`, `effort`, `sec`, `tokens`, `usage` and `stats` of the judge, and `judgedAt`,
+the time the judge's call ended. Its result is `ok`, or `failed` with `reason`, the text of why. The card's track draws the
+judge's bar to end at `judgedAt`, not at the line's `time`. A sum of `usage` by step holds the judge's tokens under step `judge`, and a sum by model holds them under the judge's model.
 The review's own line keeps the `judge` field as before. A review with no finding, and a review that reuses the last one,
 leave no `judge` line.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
@@ -1011,8 +1016,10 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   (`CONVEYOR_TEST_LOG`) with the lines `TESTRUN files=<n> of=<m>`, `TESTRUN cases=<n> of=<m>` and
   `TESTRUN kept=<n>`; a count no line gives is null.
 - `caseTotal`: how many cases the run counted as it ran them, the sum of the `TESTRUN cases=<n>` lines in its output
-  (each reporter above prints them there). It is absent when there are none or they add up to 0. The card's Tests bar
-  shows it after the run ends.
+  (each reporter above prints them there). When the runner marks the cases that end (a `cases` folder in the log
+  folder), it is the count of the cases in `cases/ok` and `cases/failed`, so a case skipped at setup does not count and a
+  timed-out case counts once. It is absent when there are no such lines, they add up to 0, or the runner marked no case
+  as ended. The card's Tests bar shows it after the run ends.
 - `ended`: `passed`, `failed` (a case failed), `killed` (by a signal), `timed out`, or `nothing selected` (it passed
   having selected no test file).
 - `why`: why each file ran, `{"<file>": [reasons]}`, on a first run and a run again alike, when the runner says (below).
@@ -1165,13 +1172,14 @@ failure gets a verdict:
   no result for a case, the card is blocked, and the reason names the case. The output of each run is kept with the
   card's kept work, as `<card>.redrun-without.out` and `<card>.redrun-with.out`. When a run gives no result, or its
   worktree cannot be made (then the file is `<card>.redrun-setup.out`), the reason names that file and quotes its
-  last 40 lines. When its build session makes no change,
+  last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
+  that brings it onto main makes no change (main can already hold the same fix, from another card),
   its cases run again on main as it is now. When they all pass, the card closes as not needed, and its `closed`
   line says so; main is no longer red. When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
-  that passes in each of its runs on main, and only while main is still the commit of those runs. A card that keeps
-  a reviewed change from a rebuild after a landing conflict does not close this way. Otherwise it is blocked, and the reason gives the result on main.
+  that passes in each of its runs on main, and only while main is still the commit of those runs. A card whose build
+  session makes no change, and that keeps a reviewed change from a rebuild after a landing conflict, does not close this way. Otherwise it is blocked, and the reason gives the result on main.
   A card blocked this way closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
   its cases, so it leaves Needs you with no step from you. An
   `ALREADY-DONE` line in the session's reply does not change this.
@@ -3044,7 +3052,8 @@ server for it (`GET /history`) at most once a minute while one of them is shown 
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger
 changed: when a project's `historySum` or day changes. A dismiss or an issue filed from the Board makes the next ask
 read it again too, with or without the live feed. Without the live feed, the page server keeps its copy for a minute. When the history did not change, the page server answers "not modified" and the panels stay as they
-are. The Foreman's watcher asks for it when an issue it awaits is in neither `pushedCards` nor
+are. When it changed since a copy the page server sent lately (one of its last 3), the page gets only what changed
+and adds it to the copy it has. The Foreman's watcher asks for it when an issue it awaits is in neither `pushedCards` nor
 `metrics.cards` of the snapshot, so a push past the cut still wakes it.
 The snapshot's tests part keeps the newest 5 runs and test edits of each test file. `conveyor.sh history test <file>`
 prints the older ones of one file. The Board's Tests page asks the page server for them (`GET /older`) when you open
@@ -3092,12 +3101,14 @@ With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
 
 The Board's 3D View tab (after Overview; `?tab=belt3d` opens it) shows a factory floor: one belt lane for each card
 on the belt, with six pads (Build, Review, Fix, Test, Land, Push), each coloured by what happened at that step, and the
-card's crate on the step it is in. Each lane has the card's number and title at its left and its live status at its
-right: how many tests have run, with a bar, while it is in Test, else the time in its step. While a card is in Test and
+card's crate on the step it is in. Each lane has the card's number and title at its left (a long name or title ends in
+"…" before the Build step) and its live status at its right: how many tests have run, with a bar, while it is in Test, else the time in its step. While a card is in Test and
 runs one test file, its lane names the file by its short name: hover over the card or click it to see the full path. Stuck cards (blocked, or
 waiting for your yes) are in red lanes below, with the reason. Four bays along the bottom hold the queued issues, those
 waiting on another card (and on which), the held ones and the cards that just landed. The header strip counts each state
-and each step. Hover a card for its full title; click it for its six steps and their times, its review rounds, why it
+and each step. Its **Just landed** count is of the newest landed cards that the snapshot keeps, not of the day: the
+**Landed today** tile gives the count of the day. A card that split its issue landed nothing, so it is not in the
+**Just landed** bay or its count. Hover a card for its full title; click it for its six steps and their times, its review rounds, why it
 is stuck or what it waits on, and its cost. It reads the snapshot's cards and nothing else, and draws only while it is
 in view; with motion off nothing glides and the belts stand still.
 

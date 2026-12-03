@@ -67,7 +67,7 @@ test('Compare, Conveyor against Claude alone on 50 tasks: the verdict, the four 
   assert.match(text(box(w, 'Where they differ').querySelector('.bench-note')), /is one model call's reading of the facts of both runs, and is labelled as such on the Board\.$/);
   page(w).querySelector(`.bench-flips tr[data-task="${TASKS[25]}"]`).click();
   await settle();
-  assert.equal(pages(w).find(([, c]) => c === 'page')[0], 'Task');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Task');
   assert.equal(text(q(w, '.bench-vk')), `sympy · ${TASKS[25]}`);
 });
 
@@ -401,11 +401,13 @@ test('Task map, 50 of 500 tasks run: the coverage verdict, one square a task by 
 });
 
 // Bug it guards: with 1 task run, the map read as if nothing was there. The one task is a square that opens it, and the
-// other 499 say not run yet.
+// other 499 say not run yet. Also (issue 2630): the line said "so a run of the first 1 task leans on Django", which
+// reads wrong for one task; it says "a short run".
 test('Task map, 2 runs of 1 task: 1 of 500 tasks has results, its square opens it, the rest are not run yet', async () => {
   const w = await opened(BH.few(), 'map');
   assert.equal(text(q(w, '.bench-vv')), '1 of 500 tasks have results. 0 of them no arm resolves.');
-  assert.equal(text(q(w, '.bench-vw')), 'Django is 46% of the set, so a run of the first 1 task leans on Django. The hard tasks are where a new version can gain the most.');
+  assert.equal(text(q(w, '.bench-vw')), 'Django is 46% of the set, so a short run leans on Django. The hard tasks are where a new version can gain the most.');
+  assert.ok(!text(page(w)).includes('first 1 task'), 'the Task map does not say "first 1 task"');
   assert.deepEqual(Array.from(page(w).querySelectorAll('button.bench-sq'), (b) => [b.dataset.t, b.className]), [[BH.FEW_TASK, 'bench-sq bench-sq-all']]);
   assert.equal(page(w).querySelectorAll('span.bench-sq[data-t]').length, 499);
 });
@@ -523,7 +525,8 @@ const NOT_THERE = ['Read the commits', 'Ask for the readings', 'builds with it',
   'No new ruff finding', 'estimate, from tokens', 'at most each', 'There is no other arm', 'The harness\'s report is kept', 'Too few cards', 'Not read', 'no task both ran', 'too few tasks',
   'ran no task in common', 'Compare needs two arms', 'Plan a run with two arms', 'share no task', 'not of the result shown', 'none to show', 'no reading', 'No estimate to judge',
   'no task done yet', 'no estimate', 'Its process ended with no end recorded', 'The build machine refused', 'Stopping the run', 'No task has a result yet', 'No arm read has',
-  'The step times are not kept', 'none for these arms', 'checking', 'unchecked', 'not offered', 'No run has ended yet'];
+  // Issue 2630 takes "unchecked" off this list: an unchecked arm's state shows as unchecked, not as "not kept".
+  'The step times are not kept', 'none for these arms', 'checking', 'not offered', 'No run has ended yet'];
 const NO_CONTROL = ['[data-act="read-commits"]', '[data-act="cmp-read"]', '[data-act="plan-engine"]', '[data-act^="set-"]', '[data-fold="plan-settings"]', '[data-act="watch-run"]', '.bench-runacts'];
 async function noExtras(set) {
   const w = await opened(set);

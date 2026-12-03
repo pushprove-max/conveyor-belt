@@ -49,6 +49,19 @@ t_cardorderumb() {
     || fail "with order [9], the split part $p of #9 and the follow-up $q of #20 (umbrella #9) were not picked first, before the ten older cards: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: once #20 closes, the open issues list it only in #9's parts (openissues(), no #20 with its umbrella),
+# and a pick that read the umbrella alone, not the parts, left the follow-up $q of #20 unordered behind an older card.
+t_cardorderumbshut() {
+  setup "$(jq -cs . <(issue 9 2026-01-01 | jq -c '.parts = [{number: 20}]'))"; mkdir -p "$ST/testactions"
+  local o=c20261101T000000-x-0 q=c20261101T000101-x-0
+  jq -cn --arg o "$o" --arg q "$q" '{cards: [{file: null, title: "old", body: "Do it.", time: "2026-11-01T00:00:00Z", id: $o, card: null},
+    {file: null, title: "q", body: "Do q.", time: "2026-11-01T00:01:01Z", id: $q, card: null, parent: 20}]}' > "$ST/testactions/cards.json"
+  loop control hold 9 > /dev/null && loop control order 9 > /dev/null || fail "control hold 9 or control order 9 was refused"
+  fx_in 'for i in 1 2; do p=$(locked pick "" "" "$(cat "$STUB/issues.json")") || exit 1; echo "pick $i: $p"; done'
+  [ "$RC" = 0 ] && [ "$(grep '^pick ' "$T/$CASE/run.out")" = "pick 1: $q 0 false"$'\n'"pick 2: $o 0 false" ] \
+    || fail "with order [9] and #20 closed, a part of #9 only, the follow-up $q of #20 was not picked before the older $o: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: an ordered issue went after every ordered card, or the unordered cards went before an ordered one:
 # `order` [5, C] must start #5, then C, then the older unordered cards A and B.
 t_cardordermix() {

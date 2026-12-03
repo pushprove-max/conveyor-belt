@@ -28,7 +28,7 @@ async function opened(set, p) {
 // history folded at its foot, each with the fixture's figures.
 test('Scoreboard, 7 arms on 50 tasks: the mockup\'s sections in its order, with the figures of the study', async () => {
   const w = await opened(BH.study());
-  assert.equal(pages(w).find(([, c]) => c === 'page')[0], 'Scoreboard', 'with no run going the tab opens on the Scoreboard');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Scoreboard', 'with no run going the tab opens on the Scoreboard');
   assert.deepEqual(pages(w).map(([p]) => p), ['Scoreboard', 'Versions', 'Compare', 'Live run', 'Task', 'Task map', 'Plan a run']);
   assert.equal(text(q(w, '.bench-answers')), 'This page answers: Which way of building a change resolves the most real issues, at what cost, and how sure can you be?');
   assert.deepEqual(heads(w), ['Verdict on the 50 shared tasks', 'Leaderboard', 'Value: resolve rate against cost', 'Hidden tests', 'Patch quality', 'Lines of code',
@@ -65,7 +65,7 @@ test('Scoreboard, 7 arms on 50 tasks: the mockup\'s sections in its order, with 
   // Clicking an arm opens Compare: the Conveyor arm against it.
   page(w).querySelector('.bench-leader tr[data-cmp="solo"]').click();
   await settle();
-  assert.equal(pages(w).find(([, c]) => c === 'page')[0], 'Compare');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Compare');
   assert.deepEqual([act(bp(w), 'cmp-a').value, act(bp(w), 'cmp-b').value], ['arm:conveyor', 'arm:solo']);
 });
 
@@ -262,17 +262,41 @@ test('Versions: with too few cards in the drift watch, the verdict says no figur
 // run while a run goes, else on the Scoreboard, each time it is shown.
 test('The tab opens on the Live run while a run goes, else on the Scoreboard, each time it is shown', async () => {
   const w = await opened(BH.live());
-  assert.equal(pages(w).find(([, c]) => c === 'page')[0], 'Live run');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live run');
   BH.go(w, 'map');
   tabBtn(w, 'overview').click();
   await settle();
   tabBtn(w, 'bench').click();
   await settle();
-  assert.equal(pages(w).find(([, c]) => c === 'page')[0], 'Live run', 'shown again, it opens on the run going');
+  assert.equal(pages(w).find(([, c]) => c === 'true')[0], 'Live run', 'shown again, it opens on the run going');
   const v = await opened(BH.study(), 'plan');
   tabBtn(v, 'overview').click();
   await settle();
   tabBtn(v, 'bench').click();
   await settle();
-  assert.equal(pages(v).find(([, c]) => c === 'page')[0], 'Scoreboard');
+  assert.equal(pages(v).find(([, c]) => c === 'true')[0], 'Scoreboard');
+});
+
+// Bug it guards (issue 2630): the 7 page buttons were plain buttons, with no tablist, no tab role and no aria-selected,
+// so a screen reader did not say which page is shown, where the Health and Metrics tabs do.
+test('Page buttons, 2 runs of 1 task: a tablist of 7 tabs, and aria-selected follows the page shown', async () => {
+  const w = await opened(BH.few());
+  const nav = bp(w).querySelector('.bench-pnav'), tabs = () => Array.from(nav.querySelectorAll('button'));
+  assert.equal(nav.getAttribute('role'), 'tablist', 'the row of page buttons is a tablist');
+  assert.deepEqual(tabs().map((b) => b.getAttribute('role')), Array(7).fill('tab'), 'each page button is a tab');
+  assert.deepEqual(pages(w).filter(([, c]) => c === 'true').map(([p]) => p), ['Scoreboard'], 'only the page shown is selected');
+  BH.go(w, 'map');
+  await settle();
+  assert.deepEqual(pages(w).map(([p, c]) => [p, c]), [['Scoreboard', 'false'], ['Versions', 'false'], ['Compare', 'false'], ['Live run', 'false'], ['Task', 'false'], ['Task map', 'true'], ['Plan a run', 'false']],
+    'after a click on Task map, it alone is selected');
+  // Bug it guards: the tabs took no arrow key, Home or End, and Tab stopped on all 7, where Health and Metrics take
+  // the keys and Tab stops on the selected tab alone.
+  const key = async (k) => { w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true })); await settle(); };
+  const now = () => [w.document.activeElement.textContent, pages(w).filter(([, c]) => c === 'true').map(([p]) => p),
+    Array.from(bp(w).querySelectorAll('.bench-pnav button')).filter((b) => b.tabIndex === 0).map((b) => b.textContent)];
+  act(bp(w), 'page-map').focus();
+  for (const [k, to] of [['ArrowRight', 'Plan a run'], ['ArrowRight', 'Scoreboard'], ['ArrowLeft', 'Plan a run'], ['Home', 'Scoreboard'], ['ArrowRight', 'Versions'], ['End', 'Plan a run']]) {
+    await key(k);
+    assert.deepEqual(now(), [to, [to], [to]], `${k}: ${to} has the focus, is selected and is the one Tab stop`);
+  }
 });

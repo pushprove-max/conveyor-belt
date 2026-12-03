@@ -52,9 +52,9 @@
   // it keeps an issue: the card id in place of a number; a card has no area or label, so a filter by one hides it),
   // open until the owner closes it (kept as Held's groups are, S.groups); a group with no card shown is not drawn. Its
   // count is "N of M" when the filter hides some.
+  const kept = (xs) => shape('queue', xs.map((x) => Object.assign({}, x, { issue: x.card })));
   function groups(f) {
     const h = S.ctx.h;
-    const kept = (xs) => shape('queue', xs.map((x) => Object.assign({}, x, { issue: x.card })));
     return [['followups-next', 'Follow-up cards to build next', f.next, false], ['followups-held', 'Held follow-up cards', f.held, true], ['cards-next', 'Cards with no GitHub issue to build next', f.cards, false]].map(([k, words, all, held]) => [k, words, kept(all), held, all.length]).filter(([, , xs]) => xs.length).map(([k, words, xs, held, of]) => {
       const det = h('details', 'queue-group'), ol = h('ol', 'rows numbered'), key = k;
       det.dataset.group = key;
@@ -66,8 +66,24 @@
       return det;
     });
   }
+  // Whether the Queue draws the pinned card id id (withPins(), panels/board.js): while a card with no GitHub issue in the
+  // snapshot's queue (cards) has it as its id or as one of its pins, and the Board's filter keeps that card. The record
+  // keeps the pin of a card that landed or started (adopted(), lib/control.sh), but pick takes only a queued card. A
+  // snapshot with no list of cards (no queue record) has no queued card, so it draws no id. With all, the filter is not
+  // asked: the id names a queued card.
+  function pinLive(id, all) {
+    const cs = S.d && S.d.cards;
+    if (!Array.isArray(cs)) return false;
+    const named = cs.filter((x) => x && typeof x === 'object' && (x.card === id || (Array.isArray(x.pins) && x.pins.includes(id))));
+    return (all ? named : kept(named)).length > 0;
+  }
+  // The Queue head's count of pinned card ids: shown, the ids the Queue draws (pinLive); all, the ids of queued cards.
+  function pinCount() {
+    const ids = [...new Set(issues((ctl() || {}).order).filter((n) => typeof n === 'string'))];
+    return { shown: ids.filter((n) => pinLive(n)).length, all: ids.filter((n) => pinLive(n, true)).length };
+  }
   window.DASH_APP.part('board-followups', function (shared) {
     ({ S, issues, ctl, lanes, relength, shape, startOn } = shared);
-    return { followups, queueChip, followSplit: split, followGroups: groups };
+    return { followups, queueChip, followSplit: split, followGroups: groups, pinLive, pinCount };
   });
 })();

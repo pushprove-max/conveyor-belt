@@ -510,7 +510,7 @@ healsfree() { # <card> <issue>
 # refused (exit 3, nothing changed): both cards would fix the same findings. A card holds the entries of one list
 # only. An entry of the self-heals list that expired (healsexpire(), lib/heals.sh) since the card gave it back comes back from
 # HEALSDROPPED first, so the card holds it and no review lists it again for a second batch card; its dropped mark becomes its
-# expired one, but a move up to harm there stays (healsharmkept, lib/healslist.sh). retry() calls it before it gives the card back. Fails when a list cannot be read or written.
+# expired one, but a move up to harm there stays, and the dropped mark waits in keptdrop (healskeep, lib/healslist.sh). retry() calls it before it gives the card back. Fails when a list cannot be read or written.
 healstake() { # <card> <issue>
   local ids f d
   for f in "$SELFHEALS" "$DOCSDRIFT"; do
@@ -521,7 +521,7 @@ healstake() { # <card> <issue>
       other=$(jq -rs --argjson ids "$ids" '[.[] | objects | select(any(.freed[]?; IN($ids[])) and .batched != null and (.batched | IN($ids[]) | not)) | .batched | tostring] | unique | join(", ")' "$f") || exit 1
       [ -z "$other" ] || { echo "conveyor: the findings of this card are held by the batch card $other now; nothing changed" >&2; exit 3; }
       if grep -qF '"freed":' "$d" 2>/dev/null; then
-        jq -c --argjson ids "$ids" "$HEALSBACK"'select(type == "object" and any(.freed[]?; IN($ids[]))) | .expired = (if healsharmkept then .expired else .dropped end) | del(.dropped)' "$d" >> "$f" \
+        jq -c --argjson ids "$ids" "$HEALSBACK"'select(type == "object" and any(.freed[]?; IN($ids[]))) | healskeep({})' "$d" >> "$f" \
           && jq -c --argjson ids "$ids" 'select(type != "object" or (any(.freed[]?; IN($ids[])) | not))' "$d" > "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; exit 1; }
       fi
       jq -c --argjson ids "$ids" 'if type == "object" and .batched == null and any(.freed[]?; IN($ids[])) then .batched = first(.freed[] | select(IN($ids[]))) else . end' \
@@ -667,34 +667,23 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless
 # every file the ALREADY-DONE line names is the same on the new main (issue 552: on a busy belt main moves during
 # nearly every review, and a new review only meets the same move again).
-# A main-red fix card (issue 0, its entry in the main-red record) that made no change first runs its cases again on
-# main as it is now (bugproof.sh redproof(), issue 323; a push block's, with or without cases: redfix.sh pushred(), goes as any card, as its cases passing does not make the push check pass): when every case passes there, main is no longer red for them, and the card
-# closes as not needed, its closed line saying so; so too when the pack's test command cannot run them alone (no
-# test.fileCommand: #1275), as then nothing shows main red the pack's way. Else it is blocked, saying why, whatever its reply says: only that
-# run, not a review of an ALREADY-DONE line, shows main is no longer red. When newer fix cards hold each of its cases (bugproof.sh
-# redreplaced(), issue 1666), it closes as replaced, naming them, unless it holds a rebuild's reviewed change (<worktree>.patch: block() keeps it). Every reason it blocks with names the card's kept folder, where block() moves the session's output and errors, so
+# A main-red fix card that made no change goes to redfix.sh rednochange() first, its reviewed change kept being a rebuild's
+# (<worktree>.patch: block() keeps it): it closes there, or is blocked saying why, whatever its reply says: only that
+# run, not a review of an ALREADY-DONE line, shows main is no longer red. Every reason it blocks with names the card's kept folder, where block() moves the session's output and errors, so
 # the owner finds why the session stopped (issue 495), and is posted on the issue. A review of an ALREADY-DONE line
 # writes its own error output in place of the session's, and a reason after it says so.A reason of a main-red card, or of a card with no ALREADY-DONE
-# line, also quotes the session's last reply (lastreply()); with none it says so, and the end of the session's error
+# line, also quotes the session's last reply (lastreply()); with none it says so (that the build ended so twice, when it was resumed once for it), and the end of the session's error
 # output is the line's tail. A card reaches here only after its session ended well: session() fails on any other exit.
 nochange() { # <card> <issue> <worktree> <brief>
   local c=$1 n=$2 wt=$3 said t res err kept why r k ins claim ev=''
   kept=$(nckept "$c"); why=$kept
   if r=$(lastreply "$wt.out") && [ -n "$r" ]; then why+="$NCREPLY$r"
-  elif [ -e "$wt.out" ]; then why+=" The session ended well (exit 0) but left no reply."$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
-  if [ "$n" = 0 ] && jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1; then
-    t=${NOCHANGE%.}
-    [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
-      || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its cases again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return; }
-    redproof "$c" "$wt"
-    [ $? = 3 ] || { t+=".$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
-      [ -e "$wt.patch" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return; }
-    t="Not needed: the session made no change, and its cases were checked again on main. $(head -n 1 "$wt.unfixed")"
-    # Written only while its entry holds no case that did not run and no push block (bugproof.sh redclosed()): one that joined it then keeps it open, its reason not "Not needed".
-    err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$t" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$c" "$res") \
-      || { t="${NOCHANGE%.}.$NCRED$(head -n 1 "$wt.unfixed")"; t=${t/, so the card closes as already done/}; ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return; }
-    clean "$wt"; return
-  fi
+  elif [ -e "$wt.out" ]; then
+    # The card's last session line is a build resumed once after it ended with no reply and no change (resumedEmpty, session1(), lib/session.sh): <n> is its last try's turns.
+    t=$(stdb ask card "$c" 2>/dev/null | jq -rn --arg c "$c" '[inputs | objects | select(.card == $c and (.step | IN("build", "fix", "rebase")))] | last // {} | select(.resumedEmpty == true) | (.stats.turns | numbers | tostring) // "an unknown number of"' 2>/dev/null)
+    if [ -n "$t" ]; then why+=" The build session ended with exit 0 and no reply after $t turns, twice (resumed once)."; else why+=" The session ended well (exit 0) but left no reply."; fi
+    why+=$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
+  ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return
   r=$(lastreply "$wt.out" whole)
   said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac

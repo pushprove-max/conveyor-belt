@@ -536,3 +536,29 @@ t_tuningcli() {
   [ "$RC" = 2 ] && grep -qxF 'usage: conveyor.sh tuning --json' "$T/$CASE/usage.out" \
     || fail "conveyor.sh tuning with no --json: want exit 2 and its usage line, got exit $RC: $(cat "$T/$CASE/usage.out")"
 }
+
+# The rows of the shell, Python and MCP hook checks, called directly (no scan) on Claude Code's settings in the home
+# <dir>: <hook command>... as its hooks, and one MCP server, fs, that starts through npx; one row a line.
+tnhooks() { # <dir> <hook command>...
+  mkdir -p "$1/.claude" && tnput "$1/.claude.json" '{"mcpServers": {"fs": {"command": "npx"}}}' \
+    && jq -n '{hooks: {PreToolUse: [{hooks: [$ARGS.positional[] | {type: "command", command: .}]}]}}' --args "${@:2}" > "$1/.claude/settings.json" \
+    || fail "the Claude Code settings in $1"
+  ( unset CLAUDE_CONFIG_DIR; HOME=$1; . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+    TNR='' TNC=$1/.claude TN_ROWS=()
+    tn_claude; tn_shellhooks; tn_pyhooks; tn_mcp; printf '%s\n' "${TN_ROWS[@]}" )
+}
+# Bug it catches (issue 2641): with one hook or server to change, Machine tuning said "1 Claude Code hook scripts start
+# date, uname or perl" (and "1 scripts", "1 Claude Code hooks start Python", "1 global MCP servers start"); two hook
+# scripts stay in the plural.
+t_tuningone() {
+  local d=$T/$CASE out
+  tnput "$d/h.sh" $'#!/bin/sh\nnow=$(date +%s)'; tnput "$d/i.sh" $'#!/bin/sh\nos=$(uname)'; tnput "$d/p.py" 'import os'
+  out=$(tnhooks "$d" "$d/h.sh" "python3 $d/p.py") || fail "the checks did not run: $out"
+  [[ $out == *$'\t1 script\t1 Claude Code hook script starts date, uname or perl: '* ]] \
+    && [[ $out == *$'\t1 hook\t1 Claude Code hook starts Python without -S and imports nothing from site-packages: '* ]] \
+    && [[ $out == *$'\t1 server\t1 global MCP server starts through npx or uvx at each session: fs.'* ]] \
+    || fail "one hook script, one Python hook and one server must each be named in the singular: $out"
+  out=$(tnhooks "$d" "$d/h.sh" "$d/i.sh") || fail "the checks did not run: $out"
+  [[ $out == *$'\t2 scripts\t2 Claude Code hook scripts start date, uname or perl: '* ]] \
+    || fail "two hook scripts must be named in the plural: $out"
+}

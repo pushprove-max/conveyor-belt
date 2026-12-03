@@ -199,8 +199,8 @@ the Test step does not run the changed tests before the card lands.'
 Dependencies are in place: each of these is linked from the main checkout: $l.}"'
 Run only the tests your change touches, once, '"$RUNLOOP; $t $WAITLOOP"'
 Do not commit, push or deploy. If it needs a new dependency, stop and say so.
-If the issue is already fixed on main, change nothing and end your reply with one line
-`ALREADY-DONE: <where it is fixed: file and what it does>`. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
+If main already does all that the issue asks, each Done-when line and each test it asks for included, change nothing and end your reply with one line
+`ALREADY-DONE: <where it is fixed: file and what it does>`. Where main fixes the code but has no test or check that the issue asks for, add it: a reviewer holds that line to each thing the issue asks for. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
   [ "${1:-}" = off ] || printf '%s' '
 A line in the issue starting `Visible change approved:` is the owner'"'"'s yes to what customers or staff will see;
 build any condition it gives. Whether a visible change is approved is never yours to act on: never remove, revert or

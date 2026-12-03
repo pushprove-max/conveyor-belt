@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Benchmarks tab's edge states against the owner's approved mockup (#1224, slice 2 of #1222): where a page has no data,
-// it shows the mockup's section with "not kept" in the mockup's place, never a sentence of its own; the plan's buttons
+// it shows the mockup's section with "not kept" in the mockup's place for a figure a run did not keep; an empty verdict
+// on Versions, Compare, Live run or Task says what is missing ("No runs yet." with no run at all); the plan's buttons
 // are on where the mockup has them on, and say why where one is off; Archive, Restore, Delete and the "archived" chip stay,
 // also in the few page's history fold. One case for each fixture (BH.study(), 7 arms on 50 tasks; BH.few(), 2 runs of 1
 // task; BH.live(), a run going), changed to reach the state. The tests use jsdom only. Shared setup: dashboard-view.helpers.mjs (BH).
@@ -54,8 +55,9 @@ test('Scoreboard and Compare, one arm with results, no price and no reference fi
   assert.equal(text(box(w, 'Lines of code').querySelector('.bench-hsub')), 'Medians over each arm\'s resolved tasks. The reference fix of a median task is not kept.');
   none(w, 'scoreboard', ['no other arm to set it against', 'No arm is priced', 'The size of the reference fix is not kept']);
   await go(w, 'compare');
-  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv')), q(w, '.bench-vw')], ['Head to head', 'not kept', null]);
-  none(w, 'compare', ['Compare needs two arms', 'Plan a run with two arms']);
+  // Issue 2630: an empty verdict said "not kept", the word for a figure a run did not keep; it says what is missing.
+  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv')), q(w, '.bench-vw')], ['Head to head', 'Fewer than two arms or versions have results to compare.', null]);
+  none(w, 'compare', ['not kept', 'Compare needs two arms', 'Plan a run with two arms']);
 });
 
 // Bug it guards: the few page said "The harness's report is kept for every arm: …" when every result kept its grade, and
@@ -73,8 +75,8 @@ test('Scoreboard, 2 runs of 2 tasks, every result kept its grade: no callout and
 });
 
 // Bug it guards: with no run ended the Scoreboard said "No run has ended yet. Plan a run: its results show here once it
-// ends." and Task said "No task has a result yet. Plan a run: each task it runs shows here.", sentences of their own.
-test('Scoreboard and Task, no run ended: the mockup\'s verdict says nothing can be told, and Task says not kept', async () => {
+// ends.", a sentence of its own. (Task with no run: the case of no run at all below.)
+test('Scoreboard, no run ended: the mockup\'s verdict says nothing can be told', async () => {
   const set = BH.study();
   Object.assign(set.hist, { runs: [], keys: [] });
   set.shows = {};
@@ -82,9 +84,85 @@ test('Scoreboard and Task, no run ended: the mockup\'s verdict says nothing can 
   assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv')), q(w, '.bench-vw')], ['Verdict on the tasks you have', 'Nothing can be told yet.', null]);
   assert.ok(q(w, 'details.bench-history'), 'the run history stays');
   none(w, 'scoreboard', ['No run has ended yet', 'its results show here']);
+});
+
+// Bug it guards (issue 2630): with no run at all, Versions, Compare, Live run and Task said "not kept" in their verdict,
+// the word for a figure a run did not keep, and Plan a run said "not kept" for an arm whose state is unchecked. Each empty
+// verdict says "No runs yet." and the arm says unchecked. Earlier, no sentence of a page's own (#1224): those stay out.
+test('No run at all, 15 arms, 10 of them unchecked: Versions, Compare, Live run and Task say No runs yet, Plan a run says unchecked, none says not kept', async () => {
+  const set = BH.few();
+  Object.assign(set.hist, { runs: [], keys: [] });
+  set.shows = {};
+  const w = await opened(set);
+  for (const [p, head] of [['versions', 'Versions with results'], ['compare', 'Head to head'], ['run', 'No run goes now'], ['task', 'Task']]) {
+    await go(w, p);
+    assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv'))], [head, 'No runs yet.'], `the ${p} page's verdict`);
+    // The verdict of Compare, Live run and Task has no line under it (#1224): a sentence of the page's own.
+    if (p !== 'versions') assert.equal(q(w, '.bench-vw'), null, `the ${p} page's verdict has no subtitle`);
+    none(w, p, ['not kept', 'No version has a result yet', 'No run has started yet', 'No task has a result yet']);
+  }
+  await go(w, 'plan');
+  const unchecked = set.hist.arms.filter((a) => a.state === 'unchecked');
+  assert.equal(unchecked.length, 10, 'the fixture has unchecked arms');
+  for (const a of unchecked) {
+    const row = q(w, `.bench-planarms tr[data-arm="${a.name}"]`);
+    assert.equal(text(row.children[2]), 'unchecked', `${a.name}: its state`);
+    assert.ok(!text(row).includes('not kept'), `${a.name}: its row has no "not kept": ${text(row)}`);
+  }
+});
+
+// Bug it guards (issue 2630): with every run archived, the archived runs still counted as runs, so the four empty
+// verdicts said "not kept" again: an archived run is in no figure, and the verdicts say so.
+test('2 runs of 1 task, both archived: Versions, Compare, Live run and Task say every run is archived, none says not kept', async () => {
+  const set = BH.few();
+  set.hist.runs.forEach((r) => { r.archived = iso(T0 - 3600000); });
+  const w = await opened(set);
+  for (const [p, head] of [['versions', 'Versions with results'], ['compare', 'Head to head'], ['run', 'No run goes now'], ['task', 'Task']]) {
+    await go(w, p);
+    assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv'))], [head, 'Every run is archived.'], `the ${p} page's verdict`);
+    none(w, p, ['not kept']);
+  }
+});
+
+// The few set with its task opened from Task map, then the runs given ticked in the Scoreboard's run history and sent
+// with the button given (two clicks for Delete), the history served after it changed by gone, as the build machine's is.
+async function openedThen(ids, which, gone) {
+  const set = BH.few(), w = await opened(set, 'map');
+  act(bp(w), `sq-${BH.FEW_TASK}`).click();
+  await settle(); await settle();
+  assert.match(text(q(w, '.bench-vk')), new RegExp(BH.FEW_TASK), 'the task opened from Task map is the one Task shows');
+  await go(w, 'score');
+  ids.forEach((id) => tick(w, id, true));
+  const b = act(q(w, '.bench-history .bench-selbar'), which);
+  if (which === 'delete-runs') b.click();
+  w.reply = BH.reply('conveyor: done.');
+  b.click();
+  gone(set);
+  await settle(); await settle();
   await go(w, 'task');
-  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv')), q(w, '.bench-vw')], ['Task', 'not kept', null]);
-  none(w, 'task', ['No task has a result yet', 'each task it runs shows here']);
+  return w;
+}
+
+// Bug it guards (F2 of the review of issue 2630): the task opened last was kept after its last run was deleted, so
+// Task skipped its empty verdict and showed the deleted task with "not kept".
+test('Task, the task opened from Task map, both its runs deleted from Scoreboard: Task says No runs yet', async () => {
+  const w = await openedThen([BH.FEW1, BH.FEW2], 'delete-runs', (s) => { s.hist.runs = []; s.shows = {}; });
+  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv'))], ['Task', 'No runs yet.'], 'Task after the last run of its task is deleted');
+  none(w, 'task', ['not kept']);
+});
+
+// Bug it guards: a fix of the case above that dropped the task opened last while a run not deleted still has it.
+test('Task, the task opened from Task map, one of its two runs deleted from Scoreboard: Task still shows that task', async () => {
+  const w = await openedThen([BH.FEW1], 'delete-runs', (s) => { s.hist.runs = s.hist.runs.filter((r) => r.id !== BH.FEW1); });
+  assert.match(text(q(w, '.bench-vk')), new RegExp(BH.FEW_TASK), 'a run left that has the task keeps it on Task');
+});
+
+// Bug it guards (F3 of the review of issue 2630): the same with each run archived, not deleted: the task opened last
+// skipped the empty verdict and showed "not kept", as no arm of a run counted had it.
+test('Task, the task opened from Task map, both its runs archived from Scoreboard: Task says every run is archived', async () => {
+  const w = await openedThen([BH.FEW1, BH.FEW2], 'archive-runs', (s) => { s.hist.runs.forEach((r) => { r.archived = iso(T0 - 3600000); }); });
+  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv'))], ['Task', 'Every run is archived.'], 'Task after the last run of its task is archived');
+  none(w, 'task', ['not kept']);
 });
 
 // Bug it guards: the cost stat said "estimate, from tokens" where the mockup's chip says "list prices, all sessions" (the
@@ -229,16 +307,6 @@ test('Versions, 6 versions on 50 tasks, v1.9.0 gains past the noise: the verdict
   none(w, 'versions', ['Better.']);
 });
 
-// Bug it guards (#1231): a flipped task with no commits that changed its step said "none" in the table, and a version
-// list with no version said "No version has a result yet.": each is a sentence the mockup does not have; its place says not kept.
-test('Versions, no version with a result: the verdict says not kept', async () => {
-  const set = BH.study();
-  set.hist.runs = [];
-  const w = await opened(set, 'versions');
-  assert.ok(!text(page(w)).includes('No version has a result yet'), text(page(w)));
-  assert.equal(text(q(w, '.bench-vv')), 'not kept');
-});
-
 // Bug it guards: two arms that share no graded task said "<A> and <B> share no task they both graded." in the verdict.
 // Also (issue 1430): its line said "The only difference is cost and time: … took 0 sessions", which nothing supports.
 test('Compare, 2 runs of 1 task, the two arms share no graded task: the verdict and its line say not kept', async () => {
@@ -311,9 +379,9 @@ test('Task, 7 arms on a task the Caveman arm did not fire on: the Note says did 
 });
 
 // ---- Plan a run ----
-// Bug it guards: the arm table showed the engine's other state words ("unchecked"), where the mockup has ready, changed
-// and expired: an arm in any other state has no state kept, but for one being checked, a state known (issue 1430: it
-// read "not kept", the page's word for a figure a result did not keep). Start and Check the
+// Bug it guards: the arm table showed the engine's other state words, where the mockup has ready, changed and expired:
+// an arm in any other state has no state kept, but for one being checked or unchecked, a state known (issue 1430 and
+// issue 2630: each read "not kept", the page's word for a figure a result did not keep). Start and Check the
 // arms first are on where the mockup has them on (ticked arms ready: Check runs again for them), off only with a word of
 // why; the Belt row says not kept when the limits are not kept.
 test('Plan a run, 2 runs of 1 task: the arm table shows the mockup\'s states, both buttons are on, and no why shows', async () => {
@@ -325,7 +393,7 @@ test('Plan a run, 2 runs of 1 task: the arm table shows the mockup\'s states, bo
   // Bug it guards (#1233): the arm not offered had no row; the mockup lists every arm. Its row shows "not kept" for the
   // state, and its box is off, so no run or check is sent for an arm the project does not offer.
   assert.equal(arms.length, 15, 'every arm has a row, the arm not offered too');
-  assert.deepEqual(Array.from(new Set(arms.map((r) => r[2]))), ['ready', 'expired', 'not kept', 'checking']);
+  assert.deepEqual(Array.from(new Set(arms.map((r) => r[2]))), ['ready', 'expired', 'not kept', 'checking', 'unchecked']);
   assert.equal(q(w, `.bench-planarms tr[data-arm="${set.hist.arms[6].name}"]`).children[2].textContent, 'checking', 'the arm being checked says so');
   const row = q(w, `.bench-planarms tr[data-arm="${set.hist.arms[5].name}"]`);
   assert.ok(row, 'the row of the arm not offered');

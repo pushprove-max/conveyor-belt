@@ -51,7 +51,8 @@ jqargs_files() { # <dir>
 # argument: a long def written into a filter, or a shared def variable that grew, as the snapshot's did. The check,
 # tools/jqargs.py, reads the engine's shell files, not one run, so a call on a path no case takes is checked too. Every
 # engine file is read (jqargs_files) because the check is of the whole engine. Fixture fx.sh holds the shapes it
-# must flag (lines 2, 4, 5 and 6) and must not (3: -f, the big value only an --arg; 8: a name of another function).
+# must flag (lines 2, 4, 5, 6 and 10: a name jqran() sets counts its jq file, which alone takes it over the limit) and
+# must not (3: -f, the big value only an --arg; 8: a name of another function).
 # Bug it catches too (follow-up of #2609): the scan read only conveyor/*.sh, lib/ and commands/, so a 70 KiB def in the
 # swe_vlist() filter of bench/swe.sh (which snapshot() reaches through swe_versionsnow) or a jq call in foreman/ or
 # lanes/ passed. The real engine files must be clean (first scan); then padded copies of those three stand in for the
@@ -82,11 +83,13 @@ t_jqargs() {
     'fx_local() { local p x; p=$FXBIG; x=$(jq -c "$p" <<<1); }' \
     "fx_lit() { jq -n 'def fxlit: \"$pad\"; 1'; }" \
     'fx_scope() { local q; q=$FXBIG; }' \
-    'fx_small() { jq -n "$q"; }' > "$fx" || fail "the fixture was not made"
+    'fx_small() { jq -n "$q"; }' \
+    "FXMID='def fxmid: \"${pad:0:$((65536 - $(wc -c < "$SRC/jq/upnext.jq") + 16))}\";'" \
+    'fx_ran() { local p; jqran p upnext.jq || return 1; jq -n "$FXMID$p"; }' > "$fx" || fail "the fixture was not made"
   out=$(python3 "$SRC/tools/jqargs.py" "${real[@]}" "$fx" 2>&1); rc=$?
   [ "$rc" = 1 ] || fail "jqargs.py on the engine and $fx exited $rc, not 1: ${out:0:600}"
-  [ "$(cut -d: -f1,2 <<<"$out")" = "$(printf '%s\n' "$fx:2" "$fx:4" "$fx:5" "$fx:6")" ] \
-    || fail "jqargs.py on the engine and $fx flagged other lines than fx.sh 2, 4, 5 and 6 (an engine line here is a jq program over 64 KiB as an argument): ${out:0:900}"
+  [ "$(cut -d: -f1,2 <<<"$out")" = "$(printf '%s\n' "$fx:2" "$fx:4" "$fx:5" "$fx:6" "$fx:10")" ] \
+    || fail "jqargs.py on the engine and $fx flagged other lines than fx.sh 2, 4, 5, 6 and 10 (an engine line here is a jq program over 64 KiB as an argument): ${out:0:900}"
   [[ $out == *"$fx:2: the jq program here is 70016 bytes as one argument, over 65536"* ]] || fail "jqargs.py measured fx.sh line 2 wrong: ${out:0:300}"
   out=$(python3 "$SRC/tools/jqargs.py" "${files[@]}" 2>&1); rc=$?
   [ "$rc" = 1 ] && [ "$(cut -d: -f1,2 <<<"$out")" = "$(printf '%s\n' "${want[@]}")" ] \

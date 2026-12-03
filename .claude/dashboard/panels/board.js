@@ -135,35 +135,37 @@
     return { held: all.filter((x) => x.reasons.length).map(came), queue: pinned.concat(queue.filter((x) => !order.includes(x.issue))).map(came), waits };
   }
   // A pinned card id (`control order`) names a card with no GitHub issue, so it is in no lane: the Queue shows it as its
-  // id, as text, after the pinned issues and before the issues not pinned, as pick() takes them. It is not dragged:
-  // Move up and Move down swap it with the card id above or below it in the record's order (the issues keep their
-  // places), and Unpin takes this one id out of the order on the host, under its lock; Undo of each puts the ids it
-  // moved back, in the newest pins (pinsBack). rows: the cards drawn for xs (or the empty note, which a pin replaces).
-  // A pin's buttons read the order when clicked: a kept pin (rows()) keeps its buttons while another pin moves.
+  // id, as text, while that card is queued and the filter keeps it (pinLive). In Column order the Queue leads with its ready pinned issues (lanes(); a pinned issue that waits comes
+  // after the ones not pinned): the card ids go among that lead at their places in the record's order, as pick() takes
+  // them. Under a sort (sorted(), board-filters.js) the issues keep the sort and the card ids lead. Not dragged: Move up
+  // and Move down swap it with the card id or lead issue drawn above or below it, and Unpin takes this one id out of the
+  // order on the host, under its lock; Undo of each puts the ids it moved back (pinsBack). rows: the cards drawn for xs
+  // (or the empty note, which a pin replaces). A pin's buttons read the order and the newest draw's lead (pinDrawn) when clicked: a kept pin (rows()) keeps its buttons.
+  let pinDrawn = new Map();
   function withPins(xs, rows) {
-    const h = S.ctx.h, order = issues((ctl() || {}).order), ids = order.filter((n) => typeof n === 'string');
+    const h = S.ctx.h, order = issues((ctl() || {}).order), ids = order.filter((n) => typeof n === 'string' && pinLive(n));
     if (!ids.length) return rows;
-    const now = () => issues((ctl() || {}).order);
-    const back = (was, moved) => (r) => pinsBack(was.map(String), moved, r);
+    const end = xs.findIndex((x) => !order.includes(x.issue) || waiting(x)), top = sorted('queue') ? 0 : end < 0 ? xs.length : end;
+    const drawn = pinDrawn = new Map(xs.slice(0, top).map((x, i) => [x.issue, rows[i]]));
+    const shown = (o, d = drawn) => o.filter((n, i) => (typeof n === 'string' ? pinLive(n) : d.has(n)) && o.indexOf(n) === i);
+    const now = () => issues((ctl() || {}).order), back = (was, moved) => (r) => pinsBack(was.map(String), moved, r);
     const move = (id, by) => {
-      const o = now().slice(), was = o.slice(), at = o.filter((n) => typeof n === 'string'), k = at.indexOf(id), i = o.indexOf(id), j = o.indexOf(at[k + by]);
+      const o = now().slice(), was = o.slice(), at = shown(o, pinDrawn), k = at.indexOf(id), i = o.indexOf(id), j = o.indexOf(at[k + by]);
       if (k < 0 || j < 0) return;
       [o[i], o[j]] = [o[j], o[i]];
-      send('order', ['--was', JSON.stringify(was.map(String))].concat(o.map(String)), null, null, back(was, [id, at[k + by]]));
+      send('order', ['--was', JSON.stringify(was.map(String))].concat(o.map(String)), null, null, back(was, [id, String(at[k + by])]));
     };
-    const pins = ids.map((id, k) => {
+    const seq = shown(order), pins = new Map(shown(ids).map((id) => {
       // board-acts, not board-moves: app.css hides board-moves above phone width, and a pin has no drag in its place.
-      const li = h('li', 'board-pin'), acts = h('div', 'board-acts');
+      const k = seq.indexOf(id), li = h('li', 'board-pin'), acts = h('div', 'board-acts');
       li.dataset.card = id;
       acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
-        k < ids.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
+        k < seq.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
         button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
       li.append(h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'), acts);
-      return li;
-    });
-    if (!xs.length) return pins;
-    const at = xs.findIndex((x) => !order.includes(x.issue));  // the pinned issues lead the Queue
-    return at < 0 ? rows.concat(pins) : rows.slice(0, at).concat(pins, rows.slice(at));
+      return [id, li];
+    }));
+    const placed = seq.map((n) => pins.get(n) || drawn.get(n)); return xs.length ? placed.concat(rows.slice(top)) : placed;
   }
   const kinds = (x) => issues(x.reasons).map((r) => r.kind);
   // Its card landed while push is off and is not pushed yet: done, waiting for the push, not held back.
@@ -680,9 +682,9 @@
       } else {
         // The Queue, the one column but Held.
         const list = col.querySelector('.board-cards');
-        // "Nothing queued", but not over a card with no GitHub issue to build next (soon); filtered, "no match" when one is hidden.
+        // "Nothing queued", but not over a card with no GitHub issue to build next (soon); filtered, "no match" when no group shows.
         const fg = followGroups(fu), soon = fg.some((g) => g.dataset.group === 'followups-next' || g.dataset.group === 'cards-next'), listed = (raw[k] || []).length + fu.next.length + fu.held.length + fu.cards.length;
-        const none = () => (filtering() && listed ? unmatched('li', UNMATCHED[k]) : soon ? null : queueEmpty(raw.held));
+        const none = () => (filtering() && listed ? (fg.length ? null : unmatched('li', UNMATCHED[k])) : soon ? null : queueEmpty(raw.held));
         more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()].filter(Boolean))); lock(list); }, PAGE, old);
         rows(col.querySelector(':scope > .board-followups'), fg); one(col.querySelector('.board-head'), col.querySelector('.board-head > .chip'), queueChip(fu));
       }
@@ -690,8 +692,8 @@
       one(col, col.querySelector(':scope > .board-built'), k === 'queue' ? built() : null);
       if (old && old !== more) old.remove();
       if (more && more !== old) col.insertBefore(more, col.querySelector(':scope > .board-followups, :scope > .board-built'));
-      // Held counts its held cards with no GitHub issue too.
-      const n = (got || []).length + cards.shown.length, of = (raw[k] || []).length + cards.all.length;
+      // Held counts its held cards with no GitHub issue too; Queue its pinned card ids (pinCount).
+      const pins = k === 'queue' ? pinCount() : { shown: 0, all: 0 }, n = (got || []).length + cards.shown.length + pins.shown, of = (raw[k] || []).length + cards.all.length + pins.all;
       S.ctx.setText(col.querySelector('.board-head .panel-count'), n === of ? String(n) : `${n} of ${of}`);
     });
     el.querySelector('.board').dataset.filled = '1';
@@ -753,9 +755,9 @@
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
   ['board-rows', 'board-filters', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewParts,
+  const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pickState, nowSaid } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, nowSaid } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;

@@ -141,14 +141,15 @@ healsfixedrun() { # <w>
 # batch reads it, so `R1 [P2] `a.sh:1`:` names a.sh) and each file of an `At <file>:<line>:` part.
 HEALSFIXEDJQ='def fixquotes: [capture("^.*At (?<f>[A-Za-z0-9_./-]+):[0-9]{1,9}: `(?<t>.+)`") | {file: (.f | ltrimstr("./")), text: (.t | one)} | select(.text != "")];
   def fixfiles: [fileof(null; ""), (scan("At ([A-Za-z0-9_./-]+):[0-9]{1,9}:") | .[0] | ltrimstr("./"))] | map(strings) | unique;'
-# The entries healsfixed() asks the judge about, in <w>/pick: {ask: [{id, finding, cards: [{card, subject}]}], last:
+# The entries healsfixed() asks the judge about, in <w>/pick: {ask: [{id, finding, cards: [{card, subject, sha}]}], last:
 # the time of the last landed line of <w>/lands whose entries are all in ask, or null, part: null or the ids asked so
 # far of the landed line after last (below)}. An entry is an open one of the self-heals list (no batch card holds it;
 # any effect) that names a file a landed card changed. It is not asked when the line its proof quotes is still in that
 # file in main's checkout (a line that holds the text, white space made one space), and is asked when it quotes none.
 # It is asked with each card of <w>/lands (in time order, those past the limit too: main as the judge reads it holds
 # each of them) that changed a file it names, and the judge names the one that fixed it: neither the card that removed
-# the quoted line nor the last card that changed the file is sure to be that card. At most HEALSREJUDGEMAX
+# the quoted line nor the last card that changed the file is sure to be that card, and when a change made outside
+# them fixed it, none is. At most HEALSREJUDGEMAX
 # times HEALSFIXEDCALLS entries: a landed line whose entries would pass that waits for the next pass. When the first
 # landed line of a pass has more, the first of them are asked and part names them with those the mark's file
 # (<w>/done, a JSON list) says earlier passes asked of that line, which this pass does not ask again; the mark keeps
@@ -169,17 +170,19 @@ healsfixedpick() { # <w>
       | if (.ask | length) + ($n | length) <= $cap then .ask += $n | .last = $d.value.time
         elif (.ask | length) > 0 then .stop = true
         else .ask = $n[0:$cap] | .part = ((if $d.key == 0 then $was else [] end) + ($n[0:$cap] | map(.id))) | .stop = true end end)
-    | .ask |= map(. as $a | {id, finding, cards: [$l[] | select(any(.files[]; IN($a.files[]))) | {card, subject}]})
+    | .ask |= map(. as $a | {id, finding, cards: [$l[] | select(any(.files[]; IN($a.files[]))) | {card, subject, sha}]})
     | del(.stop)' > "$w/pick" || return 1
   [ "$(jq '.part == null' "$w/pick")" = true ] || echo "conveyor: a landed card names more self-heals entries than a pass asks about; the next pass asks the rest" >&2
 }
 # The judge calls of healsfixed() (judgecall(), lib/review.sh, as healsrejudge() calls it, in a worktree of main at
-# <w>/wt), at most HEALSREJUDGEMAX entries a call. An entry the call's answer gives exactly one line `<id> FIXED <card>`,
+# <w>/wt), at most HEALSREJUDGEMAX entries a call. Each card an entry is asked with is named with the file that holds
+# its commit's change (git show), in the worktree's folder .conveyor-landed: a Claude or OpenCode judge has no shell, so it
+# cannot read main's history, and only the changes tell which card fixed an entry. An entry the call's answer gives exactly one line `<id> FIXED <card>`,
 # with <card> one of the cards it was asked with, leaves the list (healsgone() <ids> fixed <card>, under the list's
 # lock, only when it is still open); OPEN, FIXED with no card or another card, no line, two lines or any other line
 # leaves it open. A failed call stops the calls, closes those of the calls before it, and fails.
 healsfixedask() { # <w>
-  local w=$1 n i rc=0 x k ACCT RACCT
+  local w=$1 n i rc=0 x k s ACCT RACCT
   n=$(jq '.ask | length' "$w/pick") || return 1
   mapfile -t x < <(SEATCARD='' cardaccts "$(ctl 2>/dev/null)")
   # shellcheck disable=SC2034 # ACCT and RACCT are read by judgecall() in lib/review.sh: the accounts a card started now would use
@@ -188,7 +191,14 @@ healsfixedask() { # <w>
   git -C "$MAIN" worktree add -q --detach "$w/wt" >/dev/null 2>&1 || return 1
   for ((i = 0; rc == 0 && i < n; i += HEALSREJUDGEMAX)); do
     rm -f "$w/wt.judge"
-    jq -r --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" '.ask[$i:$i + $m][] | "\(.id): \(.finding)", (.cards[] | "  Landed card: \(.card): \(.subject)")' "$w/pick" > "$w/asked" || { rc=1; break; }
+    # Written again for each call: judgecall() cleans the worktree (git clean) after its call.
+    mkdir -p "$w/wt/.conveyor-landed" || { rc=1; break; }
+    while IFS= read -r s; do
+      git -C "$MAIN" show --format= --no-color --no-ext-diff --no-renames "$s" > "$w/wt/.conveyor-landed/$s.diff" || { rc=1; break; }
+    done < <(jq -r --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" '[.ask[$i:$i + $m][].cards[].sha] | unique[]' "$w/pick")
+    [ $rc = 0 ] || break
+    jq -r --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" --arg d "$w/wt/.conveyor-landed" '.ask[$i:$i + $m][] | "\(.id): \(.finding)",
+      (.cards[] | "  Landed card: \(.card): \(.subject); its change (git show) is the file \($d)/\(.sha).diff")' "$w/pick" > "$w/asked" || { rc=1; break; }
     CALLSTEP=sort CALLACT='the judge says which self-heals entries main now fixes' judgecall "$w/wt" "$(healsfixedprompt)" "# The entries"$'\n'"$(<"$w/asked")" >/dev/null || { rc=1; break; }
     jq -cRn --slurpfile a "$w/pick" --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" '$a[0].ask[$i:$i + $m] as $b
       | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*.]+$"; "") | capture("^(?<id>h[0-9A-Za-z-]{1,40}):?[[:space:]]+(?:(?<v>FIXED)[[:space:]]+(?<c>[0-9A-Za-z_.-]{1,80})|(?<o>OPEN))$")]
@@ -207,12 +217,12 @@ healsfixedask() { # <w>
 # What the judge is told in healsfixed(): the entries follow it.
 healsfixedprompt() {
   printf '%s\n' 'Each entry at the end of this message is an open finding on the self-heals list of this project, with a
-`Landed card:` line for each card that just landed on main and changed a file the finding names: its id and its
-commit'"'"'s subject. Read the code each finding names, as it stands in this worktree (main), and its history. Do not
-run tests or builds, and change nothing.' \
+`Landed card:` line for each card that just landed on main and changed a file the finding names: its id, its
+commit'"'"'s subject and the file that holds its commit'"'"'s change (`git show`). Read the code each finding names, as it stands in this worktree (main), and each card'"'"'s change in its file, in parts if it is large.
+Do not run tests or builds, and change nothing.' \
     'Say whether main still has the problem each finding describes: FIXED when the code no longer has it, with the id of
 the card, of those the entry names, whose change fixed it; OPEN when main still has it, or you cannot tell, or none of
-those cards fixed it.' \
+those cards'"'"' changes fixed it (a change made outside them did).' \
     'Answer with exactly one line for each entry, in order, and no other line:
 `<id> FIXED <card>` or `<id> OPEN`'
 }

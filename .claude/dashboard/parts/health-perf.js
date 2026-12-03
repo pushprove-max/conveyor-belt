@@ -4,12 +4,13 @@
 // --perf, `conveyor.sh perf --range <range> --json`: perf_rangejson in conveyor/lib/perf.sh gives its fields) as six
 // tiles, each with a sparkline, the anomaly callouts (the AI provider's apart from the machine's), the cards' wall-clock bar, eight charts under a lens and the top consumers now; with &target=local, of the Board's own
 // machine, which the machine switcher picks when the host file names a build machine (localAvailable). The host tiles
-// and charts draw the reading's trend points; the AI, cache and hook ones, which the trend does not keep, draw on Live
+// and charts draw the reading's trend points, and on Live the readings got too; the AI, cache and hook ones, which the trend does not keep, draw on Live
 // the readings this tab got since its range or machine was picked, and on another range the reading's series. Live (5m) starts each read EVERY ms after the one before started
 // (the server's host sample, about a second, is part of that wait; a reply slower than EVERY is read again at once),
 // and only while the tab is open, the panel is on the page (on the Board tab in view, not hidden or collapsed: the
 // panel's element is connected and under no [hidden] or collapsed panel), the page is visible and Pause is off. A tab
-// switch, a hidden page, a collapse or Pause stops it at once: a read already waiting then does nothing. Another range is read once, when picked,
+// switch, a hidden page, a collapse or Pause stops it at once: a read already waiting then does nothing, and one in
+// flight is cancelled, as is any read when another range or machine is picked. Another range is read once, when picked,
 // with the tab open, the panel on the page and the page visible. The panel's tick (wake) and a page shown again take
 // the next step when they may. The machine, range, lens, Pause and the readings are kept here through the panel's
 // redraws.
@@ -19,7 +20,7 @@
   const EVERY = 2500;
   const KEEP = 60; // the readings kept for the sparklines of the tiles with no trend
   const NONE = '—';
-  const S = { on: false, ctx: null, el: null, range: '5m', target: 'host', avail: false, lens: 'all', paused: false, busy: false, started: 0, data: null, error: null, got: [], timer: null, gen: 0 };
+  const S = { on: false, ctx: null, el: null, range: '5m', target: 'host', avail: false, lens: 'all', paused: false, busy: false, started: 0, data: null, error: null, got: [], timer: null, gen: 0, ask: null };
   const obj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
   const num = (x) => typeof x === 'number' && Number.isFinite(x);
   // A number as the reading rounds it (lib/perf.sh PERF_ROUND): whole from 100 up, else to one decimal place.
@@ -41,11 +42,14 @@
   // A read may run: the tab open, the panel on the page, the page visible, and Pause off on Live (Pause is Live's only).
   const may = () => S.on && !document.hidden && shown() && !(S.paused && S.range === '5m');
   const live = () => S.range === '5m' && may();
-  // Stops Live: the read that waits is cleared, and one that runs all the same (a timer already due) does nothing.
+  // Stops Live: the read that waits is cleared, one that runs all the same (a timer already due) does nothing, and the
+  // ask in flight is cancelled (its AbortController), so a range or tab left holds up no read of the next one.
   function stop() {
     S.gen += 1;
     if (S.timer !== null) window.clearTimeout(S.timer);
     S.timer = null;
+    if (S.ask) S.ask.abort();
+    S.ask = null;
   }
   // The next Live read, EVERY ms after the last read started, when Live may run and none waits or runs.
   function plan() {
@@ -58,23 +62,24 @@
     }, Math.max(0, Math.min(EVERY, EVERY - (Date.now() - S.started))));
   }
   // Reads the range and the machine picked (target=local: the Board's own); a reply for a range or a machine no longer
-  // picked is dropped. A reading says whether the host file names a build machine (localAvailable), which shows the
-  // machine switcher. Then the tab is drawn again and the next step is taken (go).
+  // picked, or one stop() cancelled, is dropped. A reply of the same time as the last one got (the server's kept copy,
+  // given again while it reads the next) is not got twice. A reading says whether the host file names a build machine
+  // (localAvailable), which shows the machine switcher. Then the tab is drawn again and the next step is taken (go).
   function read() {
-    const range = S.range, target = S.target, still = () => range === S.range && target === S.target;
-    S.busy = true;
-    S.started = Date.now();
-    window.fetch(`perf?range=${encodeURIComponent(range)}${target === 'local' ? '&target=local' : ''}`)
+    const range = S.range, target = S.target, g = S.gen, still = () => g === S.gen && range === S.range && target === S.target;
+    const ask = new window.AbortController();
+    Object.assign(S, { busy: true, started: Date.now(), ask });
+    window.fetch(`perf?range=${encodeURIComponent(range)}${target === 'local' ? '&target=local' : ''}`, { signal: ask.signal })
       .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
       .then((x) => {
         if (!still()) return;
-        const d = reading(x, range, target);
+        const d = reading(x, range, target), last = S.got[S.got.length - 1];
         S.error = d ? null : 'the reply is not a performance reading';
-        if (d) { S.data = d; S.got = [...S.got, d].slice(-KEEP); S.avail = d.localAvailable === true; }
+        if (d) { S.data = d; S.got = last && last.time === d.time ? S.got : [...S.got, d].slice(-KEEP); S.avail = d.localAvailable === true; }
         // This machine is no longer there to pick: the switcher goes, and the tab reads the build machine again.
         if (d && !S.avail && target === 'local') Object.assign(S, { target: 'host', data: null, error: null, got: [] });
       }, (e) => { if (still()) S.error = e && e.message ? e.message : 'no answer'; })
-      .then(() => { S.busy = false; if (S.on) { S.ctx.redraw(); go(); } });
+      .then(() => { if (S.ask === ask) S.ask = null; S.busy = false; if (S.on) { S.ctx.redraw(); go(); } });
   }
   // A range with no reading yet is read now, when a read may run; else Live waits for its next read.
   function go() {
@@ -118,11 +123,19 @@
   // The AI and pipeline readings over time, each {ai, pipeline} with its time t (seconds since 1970): on Live, the
   // readings this tab got; on another range, read once, the reading's series (one for each step of the range).
   const got = (d) => (S.range === '5m' ? S.got.map((x) => ({ ...x, t: Date.parse(x.time) / 1000 })) : d.series.points);
+  // The host's readings over time, as the trend's points ({t, usr, sys, ram, rd, wr}): the trend's; on Live, with the
+  // readings this tab got in Live's span before the reading drawn (LIVE_SEC) too, so the host's tiles and charts draw
+  // while the ring (one sample a minute) has none yet, and a reading got before the tab was left stays out.
+  const LIVE_SEC = 300; // Live's span in seconds: lib/perf.sh PERF_RANGES' 5m
+  const field = (x, k) => (obj(x) ? x[k] : null);
+  const host = (d) => (S.range !== '5m' ? d.trend.points : [...d.trend.points, ...S.got.map((x) => ({ t: Date.parse(x.time) / 1000, usr: field(x.cpu, 'user'),
+    sys: field(x.cpu, 'sys'), ram: field(x.ramGB, 'used'), rd: field(x.disk, 'readMBps'), wr: field(x.disk, 'writeMBps') }))
+    .filter((p) => num(p.t) && p.t >= Date.parse(d.time) / 1000 - LIVE_SEC)].sort((a, b) => a.t - b.t));
   // The six tiles: [key, label, the figure, the lines under it, the sparkline's values]. A reading got (G) with none of
   // a tile's metric is left out of its sparkline: the series sends a step for any reading, so a step with only hook
   // timings would break the AI line, and readings in alternating steps would draw no line.
   function tiles(d) {
-    const pts = d.trend.points, P = (fn) => pts.map(fn), G = (fn) => got(d).map(fn).filter(num);
+    const pts = host(d), P = (fn) => pts.map(fn), G = (fn) => got(d).map(fn).filter(num);
     const cpu = obj(d.cpu) ? d.cpu : {}, disk = obj(d.disk) ? d.disk : {}, pipe = d.pipeline;
     const tmp = obj(d.tmpfsGB), slots = obj(pipe.testSlots) ? pipe.testSlots : null;
     const ai = (fn) => CLIS.filter(([k]) => obj(d.ai[k])).map(([k, name]) => `${name}: ${fn(d.ai[k])}`);
@@ -221,7 +234,7 @@
   function chart(ctx, [key, lens, title, unit, of, val], d) {
     const { s } = window.DASH_APP.use('metrics-spark'), h = ctx.h, fig = h('figure', 'chart perf-chart');
     Object.assign(fig.dataset, { chart: key, lens });
-    const src = (of === 'trend' ? d.trend.points : got(d)).map((p) => [p.t, val(p)]);
+    const src = (of === 'trend' ? host(d) : got(d)).map((p) => [p.t, val(p)]);
     const step = of === 'trend' ? d.trend.stepSec : S.range === '5m' ? null : d.series.stepSec;
     const mark = (t) => (num(step) && step > 0 ? Math.floor(t / step) * step : t);
     const pts = src.filter(([t, v]) => num(t) && num(v)).sort((a, b) => a[0] - b[0]);

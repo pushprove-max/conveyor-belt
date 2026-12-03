@@ -4,8 +4,9 @@
 
 It serves the folder dashboard.sh --loop writes (the page and its data.js), every file `no-cache`, so a browser
 revalidates the page's code instead of guessing it is fresh: each file has an ETag from its stat, and a request that
-names it in If-None-Match is a 304, so the page polls data.js and alive.js at the same address. Scripts and the
-stylesheet go gzip-compressed to a browser that accepts it, and a connection is kept (HTTP/1.1) for the next file. Everything is served over HTTPS
+names it in If-None-Match is a 304, so the page polls data.js and alive.js at the same address. Scripts, the
+stylesheet, the pages (/setup too), the JSON files and the JSON replies go gzip-compressed to a browser that accepts it, and a connection is kept
+(HTTP/1.1) for the next file. Everything is served over HTTPS
 behind a login (the owner's ruling): the only public routes are PUBLIC below.
 The page keeps its layout in the browser. A logged-in caller can do these things and nothing else: send the Board's
 Time setting through `POST /time` (time.json in the served folder, for the /units pane) and its Open at start choice
@@ -126,7 +127,7 @@ from cryptography.fernet import Fernet
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# This server is one module in six files: each part below runs in this module's namespace, in this order, as if its
+# This server is one module in seven files: each part below runs in this module's namespace, in this order, as if its
 # text stood here, so a name is one name wherever it is read (a name replaced on this module, as a test replaces
 # run_script, role_of or SCRYPT, is replaced for every part).
 def run_part(path):
@@ -137,6 +138,7 @@ def run_part(path):
 run_part(os.path.join(HERE, 'dashboard_server_base.py'))
 run_part(os.path.join(HERE, 'dashboard_server_control.py'))
 run_part(os.path.join(HERE, 'dashboard_server_auth.py'))
+run_part(os.path.join(HERE, 'dashboard_server_history.py'))
 run_part(os.path.join(HERE, 'dashboard_server_pages.py'))
 run_part(os.path.join(HERE, 'dashboard_server_handler.py'))
 

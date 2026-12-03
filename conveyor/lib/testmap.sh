@@ -347,16 +347,17 @@ maprec() { jq -c "$@" > "$(mapbuildpath).new" && mv -f "$(mapbuildpath).new" "$(
 # null for a map the project keeps itself); age for a failed state that kept a made map (its commits behind <dir>'s HEAD,
 # so the Board offers Update the test map; else none); notMapped (its test files the run could not map, [{file, why}]; [] for none or a map the project keeps itself); tool (the
 # coverage tool, else null) and toolWhy (why there is none, else null) unless it is off; a map the project keeps
-# itself has no tool, as a build of it is refused (mapask()), and toolWhy says so; suiteSec (the seconds of the
+# itself has no tool, as a build of it is refused (mapask()), and toolWhy says so; own (true for a map the project
+# keeps itself, so the Board names it so and offers no build; else false); suiteSec (the seconds of the
 # last whole-suite run recorded, mapsuitesec(), else null); and build (the last build by hand's record, else null; one
 # whose runner is gone, or no longer holds the lock, as after a restart, is failed, saying so). Exit 1 when the pack
 # cannot be read.
 mapboard() { # <dir>
-  local s st m lang t='' tw='' b p a
+  local s st m lang t='' tw='' own=false b p a
   s=$(mapstate "$1") && packget test.map m || return 1
   st=$(jq -r .state <<<"$s")
   if [ "$st" = off ]; then :
-  elif [ -n "$m" ]; then tw="the pack's test.map names a map the project keeps itself ($m): Conveyor does not make it"
+  elif [ -n "$m" ]; then own=true; tw="the pack's test.map names a map the project keeps itself ($m): Conveyor does not make it"
   else lang=$(maplang "$1"); if t=$(maptool "$lang" "$1"); then tw=''; else tw=$t; t=''; fi; fi
   if [ "$st" = failed ] && [ -z "$m" ] && a=$(mapread "$1" | jq -c '(.age | numbers) // empty' 2>/dev/null) && [ -n "$a" ]; then
     s=$(jq -c --argjson a "$a" '. + {age: $a}' <<<"$s")
@@ -365,9 +366,9 @@ mapboard() { # <dir>
   if [ "$b" != null ] && p=$(jq -er '.pid | numbers' <<<"$b") && { ! kill -0 "$p" 2>/dev/null || ! mapheld; }; then
     b=$(jq -c '. + {state: "failed", reason: "its run stopped before it ended"} | del(.pid)' <<<"$b")
   fi
-  jq -c --arg t "$t" --arg tw "$tw" --arg sec "$(mapsuitesec)" --argjson b "$b" --slurpfile m <(if [ "$st" = made ] && [ -z "$m" ]; then cat "$(mappath)" 2>/dev/null; fi) '.
+  jq -c --arg t "$t" --arg tw "$tw" --argjson own "$own" --arg sec "$(mapsuitesec)" --argjson b "$b" --slurpfile m <(if [ "$st" = made ] && [ -z "$m" ]; then cat "$(mappath)" 2>/dev/null; fi) '.
     + (if .state == "made" then {made: ($m[0].made // null), seconds: ($m[0].seconds // null), updated: ($m[0].updated // null), notMapped: [$m[0].notMapped[]? | {file, why}]} else {} end)
-    + {tool: (if $t == "" then null else $t end), toolWhy: (if $tw == "" then null else $tw end), suiteSec: ($sec | tonumber? // null), build: $b}' <<<"$s"
+    + {tool: (if $t == "" then null else $t end), toolWhy: (if $tw == "" then null else $tw end), own: $own, suiteSec: ($sec | tonumber? // null), build: $b}' <<<"$s"
 }
 # Why the made map is due to be made again at the next whole run, on stdout (exit 0), else exit 1: it was made under
 # another test command, or its last whole build (built, else commit) is not in <dir>'s history, or is more commits

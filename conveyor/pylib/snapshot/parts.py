@@ -334,10 +334,10 @@ def presetlist(f):
     if not f.o.get("presets0"):
         return None
     miss = " ".join(c for c in f.clinames.split() if not shutil.which(f.clibin.get(c, c)))
-    words = [f"{k}={f.o.get(k, '')}" for k in ("presets0", "presets", "presettop", "presetrules")] + [
+    words = [f"{k}={f.o.get(k, '')}" for k in ("presets0", "presets", "presettop", "presetrules", "suitetag")] + [
         f"nowmax={f.nowmax}", f"lanesmax={f.lanesmax}", f"lanekinds={enc(f.lanekinds)}", f"cardidre={f.cardidre}",
         f"efforts={enc(f.efforts)}", f"clinames={f.clinames}", f"missing={miss}", f"clock={f.now}",
-        f"holdlog={os.path.join(f.st, 'holds-dropped.jsonl')}"]
+        f"holdlog={os.path.join(f.st, 'holds-dropped.jsonl')}", f"cap0={f.cap0}", f"host={f.host}"]
     # A refusal with code 3 asks for the top of the presets: read once more with the newest one.
     for again in (False, True):
         try:

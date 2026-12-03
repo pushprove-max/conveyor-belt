@@ -3,7 +3,7 @@
 // part's heals: the title line, the tiles, the area cards, the entries with their toolbar, the detail panel and its
 // actions, the checked rows' bar, the dropped entries and the docs list. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, full, settle, P, css, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, deliver, next, full, settle, P, css, cssRule, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
@@ -59,12 +59,14 @@ test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the
     on: ['5', 'from 3 issues and 1 audit'], ready: ['0', 'areas with 10 or more entries'], seen: ['1', 'a sighting resets its 30 days'],
     leaving: ['1', 'kept in Dropped, never erased'], harm: ['2', 'seen in real logs'],
   }, 'bugs: an entry of a card with no GitHub issue counted an issue #0; a move up to harm that a review listed again was not counted');
-  const cards = qa(w, '.sh-area').map((c) => [c.querySelector('.sh-group').textContent, c.querySelector('.sh-area-name strong').textContent, c.querySelector('.sh-area-n').textContent,
+  // The group is shown over the name only when it is another word (issue 2641: "BOARD" over "board" said it twice): ''
+  // for none.
+  const cards = qa(w, '.sh-area').map((c) => [c.querySelector('.sh-group')?.textContent ?? '', c.querySelector('.sh-area-name strong').textContent, c.querySelector('.sh-area-n').textContent,
     Array.from(c.querySelectorAll('.sh-kind'), (k) => `${k.querySelector('.sh-kind-name').textContent} ${k.querySelector('.sh-kind-n').textContent}`), c.querySelector('.sh-area-foot').textContent]);
   assert.deepEqual(cards, [
-    ['Board', 'board', '2', ['Waits longer 1', 'Already guarded 1'], '8 more to batch'],
+    ['', 'board', '2', ['Waits longer 1', 'Already guarded 1'], '8 more to batch'],
     ['Engine', 'review', '2', ['Runs again 1', 'Cleanup 1'], '8 more to batch'],
-    ['No area', 'No area', '1', ['kind not read 1'], '9 more to batch'],
+    ['', 'No area', '1', ['kind not read 1'], '9 more to batch'],
   ]);
   const engine = q(w, '.sh-area[data-area="area:engine/review"] .sh-age');
   assert.equal(engine.getAttribute('role'), 'img');
@@ -114,6 +116,18 @@ test('Self-heals: the tab before Benchmarks draws the title line, the tiles, the
   assert.equal(w.document.getElementById('tab-rules').getAttribute('aria-selected'), 'true', 'Rules › Self-heals opens the Rules tab');
   const setting = w.document.querySelector('.rules-row[data-rule="healsdays"]');
   assert.ok(setting && !setting.hidden && !setting.closest('.rules-set').hidden, 'Rules › Self-heals shows the Self-heals expiry setting');
+});
+
+test('Self-heals: a Ctrl-click or Command-click on Rules › Self-heals is left to the browser, to open the link in a new tab', () => {
+  // Bug it catches: the click handler cancelled every click and opened Rules in this tab, so a Ctrl-click or a
+  // Command-click never followed the link's href in a new tab.
+  const { w } = open();
+  ['ctrlKey', 'metaKey'].forEach((key) => {
+    const ev = new w.MouseEvent('click', { bubbles: true, cancelable: true, [key]: true });
+    q(w, '.sh-rules').dispatchEvent(ev);
+    assert.equal(ev.defaultPrevented, false, `a click with ${key} keeps the browser's own action`);
+    assert.equal(w.document.getElementById('tab-selfheals').getAttribute('aria-selected'), 'true', `a click with ${key} keeps this tab on Self-heals`);
+  });
 });
 
 // Bugs it catches (issue 1694): the line that says when the sort of the queued follow-ups ran was on the Declined panel
@@ -450,7 +464,16 @@ test('Self-heals: a list whose entries all have an area draws no "No area" card'
   const { w } = open({ entries: ENTRIES.filter((e) => e.area) });
   assert.deepEqual(qa(w, '.sh-area').map((c) => c.dataset.area), ['area:board', 'area:engine/review']);
   assert.equal(q(w, '.sh-area[data-area=""]'), null);
-  assert.ok(!qa(w, '.sh-area .sh-group').some((g) => g.textContent === 'No area'), 'no card is named No area');
+  assert.ok(!qa(w, '.sh-area .sh-area-name strong').some((g) => g.textContent === 'No area'), 'no card is named No area');
+});
+
+// Issue 2641: a link drawn as a button (Rules › Self-heals, Account, User Guide) showed its text underlined in its
+// button box, unlike the buttons beside it. A stylesheet rule: jsdom lays nothing out, so the rule itself is read.
+test('Self-heals: Rules › Self-heals is a link drawn as a button, and .btn takes the link underline off', () => {
+  const { w } = open();
+  assert.equal(q(w, '.sh-rules').tagName, 'A', 'a link');
+  assert.ok(q(w, '.sh-rules').classList.contains('btn'), 'drawn as a button');
+  assert.equal(cssRule('.btn')['text-decoration'], 'none', '.btn removes the underline a link has');
 });
 
 // #1939: the parts of the page that a refresh writes in place (the open detail, the selection bar, the dropped

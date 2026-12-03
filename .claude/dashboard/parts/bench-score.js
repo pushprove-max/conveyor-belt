@@ -78,13 +78,12 @@
     K.B.cmp.a = `arm:${L.conv.a.arm}`; K.B.cmp.b = `arm:${a.a.arm}`; K.B.cmp.n += 1;
     K.go('compare');
   }
-  const sub = (v, s) => [v, s ? h('div', 'bench-tie', s) : ''];
   function leaderRow(r, i, L) {
     const prev = L.rows[i - 1], broke = r.of('broke'), arm = K.armSaid(r.a);
     if (r.a.kind === 'conveyor') arm.append(' ', K.chip('Conveyor', 'info'));
-    return [{ v: sub(String(r.tier), prev && prev.tier === r.tier ? 'tie' : ''), c: 'bench-rank' }, arm, { v: [h('b', null, String(r.k)), `/${r.n}`], c: 'r' }, K.ciBar(r.k, r.n, r.a.s),
+    return [{ v: K.sub(String(r.tier), prev && prev.tier === r.tier ? 'tie' : ''), c: 'bench-rank' }, arm, { v: [h('b', null, String(r.k)), `/${r.n}`], c: 'r' }, K.ciBar(r.k, r.n, r.a.s),
       { v: r.clean === null ? K.NOT_KEPT : String(r.clean), c: 'r' }, { v: broke === null ? K.NOT_KEPT : broke >= 0.15 * r.n ? K.chip(String(broke), 'bad') : String(broke), c: 'r' },
-      { v: sub(K.usd(r.perResolved), r.f.est ? 'from tokens' : ''), c: 'r' }, { v: r.f.minutes === null ? K.NOT_KEPT : String(Math.round(r.f.minutes)), c: 'r' },
+      { v: K.sub(K.usd(r.perResolved), r.f.est ? 'from tokens' : ''), c: 'r' }, { v: r.f.minutes === null ? K.NOT_KEPT : String(Math.round(r.f.minutes)), c: 'r' },
       { v: r.fired === null ? K.NOT_KEPT : r.fired < 0.95 ? K.chip(K.pct(r.fired), 'warn') : K.pct(r.fired), c: 'r' }];
   }
   function leaderboard(L) {

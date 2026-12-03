@@ -32,7 +32,13 @@ test("Health: a long 'Next:' text draws one list item a sentence, with its Next:
   const one = dd(w, 'Records set aside').querySelector('.check-next');
   assert.ok(one.textContent.length >= 150 && !one.querySelector('ul'), `one sentence stays a line: ${one.textContent}`);
   const feed = dd(w, 'Age of the data on this page').querySelector('.check-next');
-  assert.ok(feed.textContent.length < 150 && feed.children.length === 0, `a short text stays a line: ${feed.textContent}`);
+  assert.ok(feed.textContent.length < 150 && !feed.querySelector('ul'), `a short text stays a line: ${feed.textContent}`);
+  // Issue 2641: a line kept its "Next:" as plain text while a list showed the label (NEXT:): each now shows the same
+  // label, the words kept as written.
+  for (const el of [one, feed]) {
+    assert.deepEqual(Array.from(el.children, (c) => [c.className, c.textContent]), [['board-label text-next', 'Next:']], `the label of ${el.textContent}`);
+    assert.match(el.textContent, /^Next: \S/, 'the words are kept as written');
+  }
 });
 
 // Bug it catches: a panel draw that ran textParts() twice over the same rows (a refresh with the same part, same()) made

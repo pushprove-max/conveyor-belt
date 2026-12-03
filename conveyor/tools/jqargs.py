@@ -9,8 +9,8 @@ from shared defs grows with each feature until exec refuses it (#2609: the snaps
 A program's size is the bytes of its text (quotes removed) and, for what it puts in: a variable, the largest value an
 assignment of that name gives it (each append adds its value to that); an UPPERCASE name is the engine's, assigned in
 any of the files, any other name is its function's own. A command substitution that names a file under jq/
-(`$(<"$CODE/jq/x.jq")`) adds the size of that file; any other command substitution, a positional parameter or a name
-nothing assigns (data from the caller or a command) adds 0. The program is the first argument that is not an option
+(`$(<"$CODE/jq/x.jq")`) adds the size of that file, as a name set by `jqran <name> x.jq` (lib/paths.sh) does; any
+other command substitution, a positional parameter or a name nothing assigns (data from the caller or a command) adds 0. The program is the first argument that is not an option
 or an option's value; after an array expansion ("${a[@]}", "$@") among the options, each such argument can be; a call
 with -f or --from-file has none.
 
@@ -485,6 +485,14 @@ def assignment(w):
     return m.group(1), m.group(2) == "+", [("lit", head[m.end():])] + w.segs[n:]
 
 
+def jqran_assign(p, r, words, assigns):
+    """A `jqran <name> x.jq` command (lib/paths.sh) sets <name> to the text of jq/x.jq: adds it to assigns."""
+    if len(words) == 3 and words[0].lit() == "jqran" and NAME.fullmatch(words[1].lit() or "") \
+            and JQFILE.fullmatch("jq/" + (words[2].lit() or "")):
+        where = (p, r.scope(words[0].line))
+        assigns.setdefault(key(words[1].lit(), where), []).append((False, [("sub", "jq/" + words[2].lit())], where))
+
+
 def read(p, assigns, calls):
     """Reads file p: each assignment into assigns, each jq program word into calls."""
     r = Reader(Path(p).read_text(encoding="utf-8", errors="replace"))
@@ -506,6 +514,7 @@ def read(p, assigns, calls):
             if a is not None:
                 where = (p, r.scope(w.line))
                 assigns.setdefault(key(a[0], where), []).append((a[1], a[2], where))
+        jqran_assign(p, r, words, assigns)
         for j, w in enumerate(words):
             if w.lit() == "jq":
                 calls += [(p, prog, (p, r.scope(prog.line))) for prog in jq_programs(words[j + 1:])]

@@ -39,6 +39,15 @@ t_depstrace() {
   got=$(sort -u "$d/out" 2>/dev/null | tr '\n' '|')
   want='D lst|F a.txt|F b.txt|F ln.txt|F lnd|F lnd/one.txt|F lst/one.txt|F sub.sh|F t.sh|M a.txt/x|M gone.txt|M none.txt|M nor.txt|X /conveyor-deps-none|'
   [ "$got" = "$want" ] || fail "the lines of $d/r/t.sh run under the tracer: want '$want', got '$got'"
+  # Each link check alone, as the run above has both and sort -u keeps one `F lnd`. Bug it catches: either one (a
+  # readlink, an lstat) stopped recording the link to a folder, and the other's line hid it.
+  local c
+  for c in 'readlink lnd > /dev/null' '[ -L lnd ]'; do
+    printf 'cd "$CONVEYOR_DEPS_ROOT" || exit 1; %s\n' "$c" > "$d/r/one.sh" && rm -f "$d/one.out" || fail "the script of $c"
+    (cd "$d/r/lst" && env -i PATH=/usr/bin:/bin TMPDIR="$d/r/tmp" CONVEYOR_DEPS_ROOT="$d/r" CONVEYOR_DEPS_OUT="$d/one.out" \
+      LD_PRELOAD="$so" bash ../one.sh 2>/dev/null)
+    grep -qx 'F lnd' "$d/one.out" 2>/dev/null || fail "'$c' alone under the tracer did not record F lnd: $(cat "$d/one.out" 2>&1)"
+  done
 }
 
 # Bugs it catches: the library built on each run (a test run pays the compile every time), or kept after its source

@@ -7,9 +7,10 @@
 // own state, its cards holding a slot of its own cap, landed today and its cost today), who paused it and why, its
 // rules, its two models and its judge (off, or its model), and "Open its Board" and "Open its rules", which show that project's Overview and Rules. It has no list of cards and no
 // control of its own: its cards are on Overview, and its one pause is Pause and stop there (panels/board.js).
-// A Foreman is {projects, group, held, since, lastWakeAt, waiting}: a project's own, or one of a group with its
-// projects named; whether a session holds the role and since when, when it was last woken, and the wakes waiting on
-// it. A project with no Foreman says so. The machine head's filter shows one project's section and its Foreman only.
+// A Foreman is {projects, group, held, since, lastWakeAt, lastNoteAt, waiting}: a project's own, or one of a group with its
+// projects named; whether a session holds the role (its mark, or its note on a blocked card) and since when, when it was
+// last woken, when it last noted a blocked card (kept after the note ends), and what waits on it: the wakes not relayed
+// yet and each card Needs you says it has ("Foreman has it"). A project with no Foreman says so. The machine head's filter shows one project's section and its Foreman only.
 // A project, and a Foreman of one, that the all-projects daily dollar limit paused (LIMIT) has that limit's chip.
 // The same part draws All projects, first on the Rules tab (<PART>-all, below).
 (function () {
@@ -79,7 +80,10 @@
       head.append(ctx.chip('No Foreman', 'quiet'));
       meta.append(h('span', null, `No Claude session is its Foreman now: open one in ${names.join(', ')} to take the role.`));
     }
-    if (f.lastWakeAt) { const w = h('span', null, 'last woken '); w.append(ctx.since(f.lastWakeAt, ' ago')); meta.append(w); } else meta.append(h('span', null, 'never woken yet'));
+    // Its last wake and its newest note on a blocked card (the one Needs you shows): "never woken yet" only with neither.
+    if (f.lastWakeAt) { const w = h('span', null, 'last woken '); w.append(ctx.since(f.lastWakeAt, ' ago')); meta.append(w); }
+    if (f.lastNoteAt) { const w = h('span', null, 'last note '); w.append(ctx.since(f.lastNoteAt, ' ago')); meta.append(w); }
+    if (!f.lastWakeAt && !f.lastNoteAt) meta.append(h('span', null, 'never woken yet'));
     const waiting = Array.isArray(f.waiting) ? f.waiting : [];
     meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
     li.append(head, meta);
@@ -88,7 +92,8 @@
       // A line is keyed by its text (a second one the same by its count): the row is drawn in place (ctx.patch).
       const seen = new Map();
       waiting.forEach((t) => {
-        const li = h('li', null, t), n = seen.get(t) || 0;
+        // Through the shared text parts: an issue title's `code` shows as a code span, never with its backticks.
+        const li = ctx.text.fill(h('li'), String(t), null, new Set(), 'waiting'), n = seen.get(t) || 0;
         seen.set(t, n + 1);
         li.dataset.key = n ? `wait:${t}#${n}` : `wait:${t}`;
         ul.append(li);
@@ -146,9 +151,9 @@
   // the mark where no project starts a new card (PAUSE_AT of the limit: machinedaywhy(), conveyor/lib/records.sh);
   // each project's own limit; and where the limit is kept. AP.draft: the choice not saved yet, kept over each draw;
   // AP.sent: the limit saved, shown until a part reads another limit than the one it was saved over (was); AP.read:
-  // the limit the last part read (0 for off).
+  // the limit the last part read (0 for off); AP.out: a Save sent and not answered yet, which keeps Save and Enter off.
   const PAUSE_AT = 0.9;
-  const AP = { draft: null, sent: null, note: '', read: 0 };
+  const AP = { draft: null, sent: null, note: '', read: 0, out: false };
   const projectsOf = (d) => (Array.isArray(d.projects) ? d.projects.filter((p) => p && typeof p === 'object') : []);
   const usdOf = (dr) => (dr.on ? window.DASH_APP.usd.whole(dr.value) : 'off');  // the Rules part's check (parts/rules-moves.js)
   function apRow(ctx, label, what, ...ctl) {
@@ -176,18 +181,19 @@
     meter.setAttribute('aria-label', `Today ${said} of ${ctx.money(set)}, the pause at ${ctx.money(at)}`);
     return [meter, h('span', 'board-from num', `Today ${said} of ${ctx.money(set)}${pct === null ? '' : ` (${Math.round(pct)}%)`}. The pause comes at ${ctx.money(at)}.`)];
   }
-  // Save sends the choice shown (cur: {on, value}), changed or not.
+  // Save sends the choice shown (cur: {on, value}); apLimit keeps Save and Enter off while it is the limit in force.
   function apSave(ctx, again, cur) {
     const usd = usdOf(cur);
     if (usd === null) { AP.note = `Not saved: the limit is ${window.DASH_APP.usd.range}.`; again(); return; }
     const was = AP.read, mine = AP.draft;  // the choice sent: one typed or picked while it is out stays shown after
     const same = () => AP.draft === null || (mine !== null && AP.draft.on === mine.on && AP.draft.value === mine.value);
     if (mine) AP.draft = { ...mine };
+    AP.out = true;
     ctx.post('machine', { action: 'daylimit', usd }).then((r) => r.text().then((t) => (r.ok
       ? [`Saved: ${usd === 'off' ? 'the all-projects daily limit is off' : `the all-projects daily limit is ${ctx.money(usd)}`}. The head shows it in about a minute.`, true]
       : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, false])),
     () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, false]).then(([text, ok]) => {
-      AP.note = text;
+      AP.note = text; AP.out = false;
       if (ok) { AP.sent = { usd: usd === 'off' ? 0 : usd, was }; if (same()) AP.draft = null; }
       again();
     });
@@ -197,6 +203,8 @@
     const set = AP.sent ? AP.sent.usd || null : num(d.dayUsd) && d.dayUsd > 0 ? d.dayUsd : null;
     const on = AP.draft ? AP.draft.on : set !== null, value = AP.draft ? AP.draft.value : set !== null ? String(set) : '';
     const draft = () => { AP.draft = AP.draft || { on, value }; return AP.draft; };
+    // A change not saved: the choice differs from the limit in force (set, null for off), and no Save is out. With none, Save is off.
+    const changed = () => !AP.out && !!AP.draft && (AP.draft.on !== (set !== null) || (AP.draft.on && String(AP.draft.value).trim() !== String(set)));
     const seg = h('div', 'rules-seg');
     seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'All-projects daily dollar limit');
     [['Off', false], ['On', true]].forEach(([word, to]) => {
@@ -207,10 +215,10 @@
     });
     const field = h('input', 'field rules-field allp-usd'), save = h('button', 'btn btn-primary', 'Save'), money = h('span', 'allp-money');
     field.id = 'allp-usd'; field.type = 'text'; field.inputMode = 'decimal'; field.value = value; field.disabled = !on; field.dataset.act = 'allp-usd';
-    field.addEventListener('input', () => { draft().value = field.value; });
-    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apSave(ctx, again, AP.draft || { on, value }); } });
+    field.addEventListener('input', () => { draft().value = field.value; save.disabled = !changed(); });
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (changed()) apSave(ctx, again, AP.draft); } });
     money.append(h('span', 'board-from', '$'), field);
-    save.type = 'button'; save.dataset.act = 'allp-save';
+    save.type = 'button'; save.dataset.act = 'allp-save'; save.disabled = !changed();
     save.addEventListener('click', () => { save.disabled = true; apSave(ctx, again, AP.draft || { on, value }); });
     const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
     line.append(seg, money, save);

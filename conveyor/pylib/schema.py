@@ -501,6 +501,7 @@ class CardRecord(Shape):
     spent: Annotated[Spent, ALT] = ABSENT
     unread: AStr = ABSENT
     retriedAt: Annotated[str, ALT, date] = ABSENT
+    judgedAt: Annotated[str, ALT, date] = ABSENT
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
     paths: AStrs = ABSENT
@@ -600,6 +601,7 @@ class CardRecord(Shape):
     waitsOn: str | None = ABSENT
     resumed: ANum = ABSENT
     resumedFix: Annotated[bool, ALT] = ABSENT
+    resumedEmpty: Annotated[bool, ALT] = ABSENT
     resumeLost: Annotated[bool, ALT] = ABSENT
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT

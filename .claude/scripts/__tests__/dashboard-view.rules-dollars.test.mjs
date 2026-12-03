@@ -60,6 +60,8 @@ test('Rules: with no dollar limits in the record, neither row shows and the tab 
 // Bug this guards: a snapshot begun after the Board's save that held the limit the save replaced was taken as stale,
 // so a command that set that limit back while the save was out ($20 saved, then `control rules cardusd=10`) left $20
 // pressed on every later snapshot.
+// Bug this guards too: the live feed gives the record the time it read it (readAt), and republishes a record read
+// before the save in a snapshot dated after it; a save check that read only the snapshot's time took that $10 as set again.
 test('Rules: a dollar limit the command sets back after a Board save shows once a snapshot begun after the save holds it', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data({ cardusd: 10, issueusd: 35 }));
@@ -68,8 +70,11 @@ test('Rules: a dollar limit the command sets back after a Board save shows once 
   act(rulesP(w), 'cardusd-20').click();
   await settle();
   assert.equal(shown(w, 'cardusd')[3], '$20:true', 'the saved limit shows at once');
-  next(w, data({ cardusd: 10, issueusd: 35 }, T0 + 30000));
-  assert.deepEqual(shown(w, 'cardusd').filter((x) => x.endsWith(':true')), ['$10:true'], 'the command\'s $10, read after the save, is pressed');
+  const read = (at) => { const d = data({ cardusd: 10, issueusd: 35 }, T0 + 30000); d.panels.rules.data.readAt = new Date(at).toISOString(); return d; };
+  next(w, read(T0 - 1000));
+  assert.deepEqual(shown(w, 'cardusd').filter((x) => x.endsWith(':true')), ['$20:true'], 'a $10 record read 1 s before the save, in a snapshot begun 10 s after it, leaves the saved $20 pressed');
+  next(w, read(T0 + 5000));
+  assert.deepEqual(shown(w, 'cardusd').filter((x) => x.endsWith(':true')), ['$10:true'], 'the command\'s $10, read 5 s after the save, is pressed');
 });
 
 // Bugs this guards: the Rules tab had no row for the daily limit (rules.dayusd), so it was set only with the command;

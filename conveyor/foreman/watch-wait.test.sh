@@ -72,6 +72,18 @@ check 'its line names each held card of a failing test file in place of "no main
   has held 'held: #46 has waited 10 minutes on main to change; fix card cheld is held for the owner; fix card cheldb is held for the owner; src/a.test.ts: case 01 of the long list, '
 check 'the wait line names no held card of another file or of no file, and no unheld card' \
   nope grep -qE '#46 has waited .*(cother|cnofile|cfree|no main-red fix card is open)' "$T/held.wake"
+# Bug: the cut to 600 characters took the whole line, so ten held fix cards of real card ids (over 600 characters of
+# their own) lost the last ids before the case list began. Each id is named; only the case list is cut.
+TEN=$(for i in $(seq -w 1 10); do printf '{"card": "c20261127T1024%s-conveyor-belt-0", "held": true, "file": "src/a.test.ts"},' "$i"; done)
+fixture ten "$(jq -cn --arg at "$AT" --arg cases "$CASES" '{health: '"$HEALTH"', belt: [
+  {card: "c47", issue: 47, step: "tests", live: {action: "waiting for main to change: src/a.test.ts: \($cases) fail on main at 0123456789ab too", at: $at}}],
+  queue: {next: [], cards: ['"${TEN%,}"']}}')" '{}'
+check 'a wait for main beside ten held fix cards wakes' poll ten 10
+# Bug caught (review F2): checking the tenth id alone passed a wake that dropped any of the first nine; the line must
+# hold all ten, in order, after the wait.
+TENHELD=$(for i in $(seq -w 1 10); do printf 'fix card c20261127T1024%s-conveyor-belt-0 is held for the owner; ' "$i"; done)
+check 'its line names all ten held fix cards, the first nine and the tenth' has ten "ten: #47 has waited 10 minutes on main to change; ${TENHELD%; }"
+check 'the case list that does not fit in 600 characters is cut' nope grep -qF 'case 01 of the long list' "$T/ten.wake"
 
 # A card waiting at its claim on a same-file card (health waitingOnCard) since $AT, that card in review; the belt's
 # pack sets foreman.waitWake to 5 minutes, which the snapshot gives (the belt may be on another host, its pack not

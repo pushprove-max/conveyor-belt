@@ -152,9 +152,7 @@ t_foremannote() {
   [ "$out" = '[[true,"fix card filed"]]' ] || fail "with c18 blocked after the build and noted, its entries in needsYou.blocked are $out"
   all='{"c15":"hand run in progress|false|true","c16":null,"c17":"which fix to land|true|true","c18":"fix card filed|false|true"}'
   out=$(notes); [ "$out" = "$all" ] || fail "with c18 blocked after the build and noted, the snapshot's notes are: $out"
-  noteinretry # retry 15, with a note on c15 asked for while the retry holds the records' lock
-  out=$(loop snapshot | jq -c '[(.needsYou.blocked[], (.recordsNow.blocked // [])[]) | select(.foreman != null) | .card | sub(".*-"; "c")] | unique')
-  [ "$out" = '["c17","c18"]' ] || fail "after retry 15, the cards with a note are $out, not c17 and c18"
+  notethenretry # a note on c15, then retry 15 (with a note on c15 asked for while the retry holds the records' lock)
   # A notes line over 128 KiB (Linux's limit on one argument) still gives the notes, and the snapshot prints whole;
   # the next note keeps only the cards still blocked (c15, retried, and the 600 others are dropped). Bugs: the line
   # given to jq as an argument (the snapshot printed its first fields only, and the next note failed), and the notes of
@@ -202,6 +200,29 @@ t_foremannote() {
   out=$(notes); [ "$out" = '{"c16":null,"c17":null,"c18":null}' ] || fail "a renewal by sess-1 after its notes ended (301 s) shows them again: $out"
 }
 
+# t_foremannote's note on c15 (the newest), then its retry (noteinretry) with no snapshot read between, then the
+# snapshot read after the retry. Bug it catches: the retry took c15 out of needsYou.blocked, so no snapshot gave the
+# note's time and the Board's Projects and Foremen said "never woken yet": foremanNoteAt still gives it. Uses
+# t_foremannote's c and note.
+notethenretry() {
+  local out at snap s
+  out=$(note 15 --does 'retrying it' 2>&1) || fail "foreman note sess-1 $(c 15) --does 'retrying it' was refused: $out"
+  at=$(sed -n 2p "$ST/foreman-notes" | jq -r --arg k "$(c 15)" '.[$k].since')
+  noteinretry
+  # The Foreman's session ended and the Board read no snapshot for over NOTELEASE (300 s): the notes' last renewal is
+  # 301 s old at the first read. Bug it catches: foremanNoteAt was given only while the notes were renewed, so it was
+  # left out and Projects and Foremen said "never woken yet". The notes file is put back as it was after.
+  cp "$ST/foreman-notes" "$STUB/notes.live" && { read -r s _ && printf '%s %s\n' "$s" $((EPOCHSECONDS - 301)) && cat; } < "$STUB/notes.live" > "$ST/foreman-notes" \
+    || fail "the case could not date the notes' last renewal 301 s ago"
+  snap=$(loop snapshot); out=$(jq -c '[(.needsYou.blocked[], (.recordsNow.blocked // [])[]) | select(.foreman != null) | .card]' <<<"$snap")
+  [ "$out" = '[]' ] || fail "with the notes last renewed 301 s ago, after retry 15, the snapshot still shows notes on $out"
+  [ "$(jq -c .foremanNoteAt <<<"$snap")" = "\"$at\"" ] \
+    || fail "with the notes last renewed 301 s ago, after a note on c15 at $at and retry 15, the snapshot's foremanNoteAt is $(jq -c .foremanNoteAt <<<"$snap")"
+  mv "$STUB/notes.live" "$ST/foreman-notes" || fail "the case could not put the notes file back"
+  snap=$(loop snapshot); out=$(jq -c '[(.needsYou.blocked[], (.recordsNow.blocked // [])[]) | select(.foreman != null) | .card | sub(".*-"; "c")] | unique' <<<"$snap")
+  [ "$out" = '["c17","c18"]' ] || fail "after retry 15, the cards with a note are $out, not c17 and c18"
+  [ "$(jq -c .foremanNoteAt <<<"$snap")" = "\"$at\"" ] || fail "after a note on c15 at $at and retry 15, the snapshot's foremanNoteAt is $(jq -c .foremanNoteAt <<<"$snap")"
+}
 # t_foremannote's retry of c15 (still blocked, with a note), with a note on c15 asked for at once. What must stay true:
 # a note is kept only for a card the records hold blocked as it is written. The other writer is retry, which takes the
 # card's lines out under the records' lock: the note reads the records and writes under that lock too (locked noteput).

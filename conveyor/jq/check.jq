@@ -25,8 +25,8 @@ def diagok: type == "object" and (keys - ["cli", "compactions", "serviceTier", "
     elif .key == "toolsExtra" then .value | type == "object" and all(.[]; type == "number") else .value | type == "number" end);
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
-  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "judgedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
+  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -86,6 +86,8 @@ def ok: . as $r | (keys - known) == need
         # reused: a test line's says it reused a pass (true); a review line's is the time of the review it reuses.
         and (if .step == "test" then (.reused // false | type == "boolean") else (.reused // "2000-01-01T00:00:00Z" | fromdate | type == "number") end)
         and (.retriedAt // "2000-01-01T00:00:00Z" | fromdate | type == "number")
+        # judgedAt: when a judge's call ended (judged(), lib/review.sh), on its judge line.
+        and (.judgedAt // "2000-01-01T00:00:00Z" | fromdate | type == "number")
         # speedcheck: the version of the speed check that blocked the card; retriedWhy: why the loop retried it itself;
         # retriedBy: who gave it back (retry(), lib/issues.sh).
         and (.speedcheck // 0 | type == "number") and (.retriedWhy // "" | type == "string") and (.retriedBy // "" | type == "string")
@@ -111,7 +113,7 @@ def ok: . as $r | (keys - known) == need
         and (.flaky == null or (.step == "pushed" and (.flaky | type == "object" and keys == ["files", "issues"]
           and (.files | type == "array" and length > 0 and all(type == "string")) and (.issues | type == "array" and all(type == "number")))))
         # cost: the dollars an OpenCode review's own usage report gave (OCREVIEWREAD).
-        and (.sec // 0 | type == "number") and (.cost // 0 | type == "number") and (.limit // 0 | type == "number") and (.depth // 0 | type == "number") and (.yesFrom // 0 | type == "number") and (.stalls // 0 | type == "number") and (.resumed // 0 | type == "number") and (.resumedFix // true | type == "boolean") and (.resumeLost // true | type == "boolean")
+        and (.sec // 0 | type == "number") and (.cost // 0 | type == "number") and (.limit // 0 | type == "number") and (.depth // 0 | type == "number") and (.yesFrom // 0 | type == "number") and (.stalls // 0 | type == "number") and (.resumed // 0 | type == "number") and (.resumedFix // true | type == "boolean") and (.resumedEmpty // true | type == "boolean") and (.resumeLost // true | type == "boolean")
         and (.paths // [] | type == "array" and all(type == "string")) and (.batch // [] | type == "array" and all(type == "string"))
         and (.pid // 0 | type == "number") and (.repo // "" | type == "string") and (.started // "" | type == "string") and (.tail // "" | type == "string")
         and (.account // "" | type == "string") and (.reviewAccount // "" | type == "string") and (.engine // "" | type == "string")
@@ -337,7 +339,7 @@ def typed:
   and all(.visible, .branch, .base, .created, .model, .effort, .unread, .head, .started, .tail, .repo, .account, .reviewAccount,
     .engine, .patch, .main, .seen, .tree, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
   and all(.paths, .batch, .carried, .partial, .ran, .ranWhole, .doneLines; alt(strs)) and all(.followups, .doneWhenHolds; alt(nums))
-  and all(.stats, .firstTry, .judge; alt(type == "object")) and all(.resumedFix, .resumeLost; alt(type == "boolean"))
+  and all(.stats, .firstTry, .judge; alt(type == "object")) and all(.resumedFix, .resumedEmpty, .resumeLost; alt(type == "boolean"))
   and all(.testFile, .noIssue, .brokeMain, .class, .waitsOn; . == null or type == "string")
   and all(.wait, .slotWait, .run, .slotsFree; . == null or type == "number")
   and (.stop | . == null or IN("go", "max-reviews", "rebased", "test-fix", "lint-fix", "land", "repeat", "new-p2"))
@@ -355,7 +357,7 @@ def typed:
   and ((has("bookSec") | not) or (.bookSec | type == "number" and . >= 0))
   and ((has("willcheckLockSec") | not) or (.willcheckLockSec | type == "number" and . >= 0))
   and ((has("willcheckSec") | not) or (.willcheckSec | type == "number" and . >= 0))
-  and (.retriedAt | alt(date)) and (.reused | alt(type == "boolean" or date))
+  and (.retriedAt | alt(date)) and (.judgedAt | alt(date)) and (.reused | alt(type == "boolean" or date))
   and (.refused | alt(type == "string" and startswith("refused full run: "))) and (.lane | alt(type == "number" and . >= 1 and . == floor))
   and (.counts | alt(type == "object" and keys == ["P0", "P1", "P2", "P3"] and all(type == "number")))
   and (.tests | alt(type == "object" and all(. == null or type == "number")))

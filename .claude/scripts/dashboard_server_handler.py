@@ -107,8 +107,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             if run.returncode != 0:
                 return (409, (run.stderr.strip().splitlines() or ['%s refused it (exit %d)' % (host, run.returncode)])[-1]), None
             # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
-            # GET /history builds it again.
+            # GET /history builds it again. Each kept GET /perf and /bench copy goes too (kept_read()): a tuning, a run
+            # or a deleted run is seen at once.
             drop_history_key(self.directory)
+            globals()['drop_reads']()  # the pages part's, run in this namespace
             return None, run
         results = None
         if files:
@@ -188,7 +190,16 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def json_reply(self, code, data, headers=None):
-        body = json.dumps(data).encode()
+        Handler.send_json(self, code, globals()['json'].dumps(data).encode(), headers)
+
+    def send_json(self, code, body, headers=None, kept=None):
+        """A reply of the JSON bytes body with its Content-Length, so the connection is kept for the next request;
+        gzip-compressed for a client that accepts it. kept, a (path, version) pair, keeps the compressed copy for the
+        next reply of that version (gzipped)."""
+        g = globals()  # accepts_gzip and gzipped: the server's, as this part runs in its namespace
+        if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
+            body = g['gzipped'](*(kept or (None, None)), body)
+            headers = {**(headers or {}), 'Content-Encoding': 'gzip'}
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -215,7 +226,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
     def users_get(self, path):
         """GET /me: the logged-in user's own record. GET /users: every user's (admin only, 403 for a member). Never a
         hash, a salt, a device's token hash or a setup token. LOCAL's own record is its name and role alone, with
-        local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting."""
+        local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting. The
+        device this request logged in by (authed()'s login_device) has current: true."""
         store = read_store()
         user = self.authed(store)
         if not user:
@@ -223,11 +235,13 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         users = users_of(store)
         if path == '/users' and role_of(store, user) != 'admin':
             return self.reply(403, 'only an admin manages users')
+        here = self.login_device
 
         def shown(name, u):
             return {'user': name, 'role': u.get('role'), 'created': u.get('created'), 'lastLogin': u.get('lastLogin'),
                     'mfa': bool(u.get('mfa')), 'password': bool(u.get('hash')),
-                    'devices': sorted(({'id': i, 'label': d.get('label'), 'created': d.get('created'), 'used': d.get('used')}
+                    'devices': sorted(({'id': i, 'label': d.get('label'), 'created': d.get('created'), 'used': d.get('used'),
+                                        'current': name == user and i == here}
                                        for i, d in devices_of(u).items() if isinstance(d, dict)), key=lambda d: str(d['created']))}
         if path == '/me':
             try:  # the host main /control steers, so a test can see the running server's is its own before a POST
@@ -361,15 +375,18 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         newest the snapshot keeps: dashboard.sh --history's JSON, which reads the host again only when the ledger
         changed. Its kept copy, while that script would print it, is served from the file with no process
         (kept_history). One build at a time per served folder: a second ask waits for it and gets the copy it kept.
-        The ETag is that of the key and the copy, and an If-None-Match that names it is a 304. The page asks for it
-        while one of those panels is shown. 502 with the reason when it gives none."""
+        The ETag is that of the key and the copy, and an If-None-Match that names it is a 304, with no read of the copy;
+        one that names a copy sent lately gets only the patch from it (history_reply). The page asks for it while one of
+        those panels is shown. 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the history')
-        kept = kept_history(self.directory)
+        g = globals()  # accepts_gzip, kept_history and os: the server's, as this part runs in its namespace
+        inm, zipped = self.headers.get('If-None-Match'), g['accepts_gzip'](self.headers.get('Accept-Encoding'))
+        kept = g['kept_history'](self.directory, inm, zipped)
         if kept is None:
             lock, drops = history_lock(self.directory)
             with lock:
-                kept = kept_history(self.directory)  # one built while this ask waited
+                kept = g['kept_history'](self.directory, inm, zipped)  # one built while this ask waited
                 if kept is None:
                     drops = history_lock(self.directory)[1]
                     try:
@@ -383,17 +400,16 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
                     if history_lock(self.directory)[1] != drops:  # an action taken while it ran: its copy may be from before
                         drop_history_key(self.directory)
                     # The copy as kept, with its ETag; its own output, with none, when it was dropped or the feed moved.
-                    kept = kept_history(self.directory) or (run.stdout.encode(), None)
+                    kept = g['kept_history'](self.directory, inm, zipped) or (run.stdout.encode(), None)
         body, self.tag = kept  # end_headers sends the tag, with Cache-Control no-cache
-        if self.tag and etag_matches(self.headers.get('If-None-Match'), self.tag):
+        if body is None:  # the If-None-Match named it
             self.send_response(304)
             self.end_headers()
             return
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        reply = globals()['history_reply'](self.directory, body, self.tag, self.headers.get('If-None-Match'))  # the history part's, run in this namespace
+        # The compressed copy is kept by its tag, so the next page load with no If-None-Match does not compress it again.
+        # A patch is not the copy, so it is not kept under the copy's tag.
+        Handler.send_json(self, 200, reply, kept=(g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag) if self.tag and reply is body else None)
 
     def work(self):
         """GET /work: the Health panel's Work now, what keeps the Conveyor host busy now: dashboard.sh --work's JSON,
@@ -419,7 +435,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
     def perf(self):
         """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
         JSON of that range (5m when none), of the Conveyor host, or with target=local of the Board's own machine
-        (--perf --range <range> --local), read afresh on each ask and only then: no cycle or live feed runs it. 400 for
+        (--perf --range <range> --local), read only when asked: no cycle or live feed runs it. Its copy kept for that
+        range and target is the reply as kept_read() says (PERF_LIVE_KEEP for 5m, else PERF_KEEP), so a slow Live read
+        holds up no ask while a copy is kept, and two pages share one read. 400 for
         any other target, or more than one range or target, and for a range that is not one of PERF_RANGES
         (lib/perf.sh): dashboard.sh refuses it by perf_range, before it reads anything, and the reply is its reason.
         502 with the reason when it gives none."""
@@ -432,29 +450,39 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(400, 'give one range')
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
+        g = globals()  # PERF_LIMIT and the kept times: the base and pages parts', run in this namespace
         self.health_read(['--perf', '--range', ranges[0]] + (['--local'] if targets == ['local'] else []),
-                         globals()['PERF_LIMIT'], 'performance', refused=True)
+                         g['PERF_LIMIT'], 'performance', refused=True,
+                         keep=(('perf', ranges[0], targets[0]), g['PERF_LIVE_KEEP'] if ranges[0] == '5m' else g['PERF_KEEP']))
 
-    def health_read(self, args, limit, what, refused=False):
-        """The reply of one of the Health panel's reads, dashboard.sh <args>: its JSON, or 502 with the reason (the
-        last line it wrote, or the time limit it did not answer in). With refused, dashboard.sh's exit 2 (it refused
-        the arguments) is a 400 with that reason."""
+    def health_read(self, args, limit, what, refused=False, keep=None):
+        """The reply of one of the Health panel's reads, dashboard.sh <args> (dash_read()). With keep, (its key, [fresh,
+        stale] seconds), its kept copy is the reply as kept_read() says."""
+        g = globals()  # functools and kept_read: the server's and the pages part's, run in this namespace
+        fetch = g['functools'].partial(self.dash_read, args, limit, f'the {what} reading did not come in {limit} s', refused)
+        self.send_read(fetch() if keep is None else g['kept_read'](keep[0], None, keep[1], fetch))
+
+    def dash_read(self, args, limit, late, refused=False):
+        """dashboard.sh <args>'s JSON as (200, its bytes), or (502, the reason): the last line it wrote, or late when it
+        did not answer in limit seconds. With refused, its exit 2 (it refused the arguments) is a 400 with that reason.
+        It writes nothing to the page: kept_read() runs it in the background too."""
         try:
             g = globals()  # run_script, os and HERE: the server's, as this part runs in its namespace
             run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit)
         except subprocess.TimeoutExpired:
-            return self.reply(502, f'the {what} reading did not come in {limit} s')
+            return 502, late
         except OSError as e:
-            return self.reply(502, 'could not start dashboard.sh: %s' % e)
+            return 502, f'could not start dashboard.sh: {e}'
         if run.returncode != 0:
-            return self.reply(400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+            return 400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1]
+        return 200, run.stdout.encode()
+
+    def send_read(self, got):
+        """The reply of dash_read()'s (code, body): the JSON of a 200, with no copy kept by the browser; else the reason."""
+        code, body = got
+        if code != 200:
+            return self.reply(code, body)
+        Handler.send_json(self, 200, body, {'Cache-Control': 'no-store'})
 
     def older(self):
         """GET /older?repo=<repo>&file=<test file>: the older runs and test edits of one test file, which data.js does
@@ -474,13 +502,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
             return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
 
     def donewhen(self):
         """GET /donewhen?repo=<repo>&card=<card id>: a card's last Done-when check item by item, which data.js does not
@@ -524,13 +546,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
             return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
 
     def shot(self):
         """GET /shot?repo=<repo>&card=<card>&file=<file>: one screenshot a card waiting for the owner's yes kept (the
@@ -566,30 +582,20 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
 
     def bench(self):
         """GET /bench?repo=<repo>[&run=<run id>]: the Benchmarks tab's history (every run with each arm's figures, and
-        the arms) or one run's tasks by arm, which data.js does not carry: dashboard.sh --bench's JSON, read afresh on
-        each ask (the tab asks when it is shown, and when a run is opened). 400 for a repo or run of another shape, 502
-        with the reason when it gives none."""
+        the arms) or one run's tasks by arm, which data.js does not carry: dashboard.sh --bench's JSON (the tab asks when
+        it is shown, and when a run is opened). Its copy kept for the live feed's bench part as it is now (bench_tag())
+        is the reply while under BENCH_KEEP seconds old (kept_read()); with no feed read, it is read afresh. 400 for a
+        repo or run of another shape, 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the benchmarks')
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, run_id = (q.get('repo') or [''])[0], (q.get('run') or [''])[0]
         if not REPO.fullmatch(repo) or not (run_id == '' or BENCH_RUN.fullmatch(run_id)):
             return self.reply(400, 'no repo or run of the shape the Board names')
-        try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--bench', repo] + ([run_id] if run_id else []), BENCH_LIMIT)
-        except subprocess.TimeoutExpired:
-            return self.reply(502, 'the benchmarks did not come in %d s' % BENCH_LIMIT)
-        except OSError as e:
-            return self.reply(502, 'could not start dashboard.sh: %s' % e)
-        if run.returncode != 0:
-            return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        g = globals()  # the base and pages parts' names, run in this namespace
+        args, tag, limit = ['--bench', repo] + ([run_id] if run_id else []), g['bench_tag'](), g['BENCH_LIMIT']
+        fetch = g['functools'].partial(self.dash_read, args, limit, f'the benchmarks did not come in {limit} s')
+        self.send_read(fetch() if tag is None else g['kept_read'](('bench', repo, run_id), tag, g['BENCH_KEEP'], fetch))
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one

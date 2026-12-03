@@ -40,7 +40,7 @@
 // check (#778: with the verdict indirect, the next step), Run and More, the next step suggested,
 // nextStep(), primary), the box of its action, the editors picked, six tiles (CPU
 // now with its median, the last 4 runs as bars with their values on hover and on focus, the last Optimize, the clock,
-// bugs caught, mutants), its failures (#188: the card changes it caught, apart, then each failed test step with its
+// bugs caught, mutants), its failures (#188: its card failures, apart, then each failed test step with its
 // kind, card and cases) and its 3 latest events with a link to the Timeline. Timeline: every event newest first (its
 // runs, each with its card's issue or "whole suite" with its result; its Optimize issues; its test edits by their
 // issue, Weakened marked; its judge runs), with the filter chips All, Runs, Optimize, Test edits and Judge. Judge: its
@@ -75,7 +75,7 @@
 // (the pack's test.report) and, by the engine's plan (the snapshot's settings.cpuTime), either has Record CPU time,
 // which previews the pack's test command wrapped in conveyor/tools/testtime.sh before an admin saves it
 // (`conveyor.sh test-settings cpu-time <file>`), or says why no action is shown (wallWhy()).
-// Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check, empty before one; when it ran and
+// Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check, "—" before one; when it ran and
 // on which commit on hover; "queued", "running" or "paused" beside it); an opened row's check state (queued with its
 // place, running with mutant n of m, paused, failed or done) and surviving mutants (source and line, before and after,
 // "tests still passed"). Mutation check, in More and in the bar, is one POST control {action: mutate, args: [file...]}
@@ -85,8 +85,7 @@
 // the file; disabled on a runner; a button of the row, primary, when the judge's newest verdict is split), Keep a case off,
 // Close its issue as done and Mark as slow on purpose (it asks for the reason).
 // Test settings, Test limits. Its rows save to the pack file (this project): the files slow on purpose (a
-// list), and, only when the snapshot names them, the hard box of each test file (settings.box: {on}) and "Take a
-// file off card runs" (settings.slowIssues, #457). "Test history starts at" (settings.historyStart) saves to the control
+// list), and, only when the snapshot names it, the hard box of each test file (settings.box: {on}). "Test history starts at" (settings.historyStart) saves to the control
 // record; the table, the failures and the Fix failures and Fix the waiting drafts count only what is on or after it.
 // Every value is typed or picked first: the row says Unsaved, with Save and Cancel, as on the Rules tab, and only Save
 // sends it: POST control {action: test-settings, args, repo}
@@ -145,6 +144,7 @@
   const WAITS = 2;         // a file waits more than it works when its last run took more than this times its CPU time
   const FAILS = 2;         // a file fails often when this many test steps or more failed in it, not counting those a card's own change made fail (failsOf())
   const NEVER = 20;        // a file with this many runs on record or more and no catch shows "Never caught anything"
+  const ROWS = 100;        // the table's rows drawn at first, and added by each Show more (#2628; ctx.more in parts/tests-rows.js table)
   const PACK = 'Pack file: this project';
   const CONTROL = 'Control record: this project';  // `conveyor.sh control tests`
   // The status chips, in the order of the filters: key, words, tone, whether a row with it needs a look.
@@ -198,12 +198,11 @@
   const settings = () => obj(tests() && tests().settings) || {};
   const own = (file) => obj(obj(settings().files) && settings().files[file]) || {};
   const rules = () => obj(tests() && tests().rules) || {};
-  // A setting's key: slowIssues, mark:<file> (the project's); dk is the key with the project, so a value typed for
+  // A setting's key: historyStart, mark:<file> (the project's); dk is the key with the project, so a value typed for
   // one project is never sent for another.
   const dk = (key) => `${S.d.repo}|${key}`;
   function inForce(key) {
     const s = settings();
-    if (key === 'slowIssues') return s.slowIssues === true ? 'true' : 'false';
     if (key === 'historyStart') return typeof s.historyStart === 'string' ? s.historyStart : '';
     if (key === 'survey' || key === 'surveyHour') { const v = obj(s.survey) || {}; return String((key === 'survey' ? v.on : v.hour) ?? ''); }
     // Auto-file: rules-on (the switch), guard:<guard>, rule:<setting>:<rule name>.
@@ -748,7 +747,7 @@
   window.addEventListener('blur', release);
   // What the parts of this file hold (parts/tests-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
-  const shared = { NEVER, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, rules, dk, inForce,
+  const shared = { NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, rules, dk, inForce,
     shown, marks, look, timed, wallOnly, clockTook, COLS, say, button, row, section, setting, control, ACTS,
     FILES_MAX, RUNNER_WHY, ENDED, MODEL, OTHER, ID, BODY_MAX, TITLE_MAX, NO_SEAT, WAIT, SENDING, ta, ctlTests,
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,

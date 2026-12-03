@@ -109,15 +109,6 @@ test('Live run, 7 arms on 50 tasks going: the Score so far subtitle says finishe
   assert.equal(act(bp(w), 'stop-run').textContent, 'Stop the run', 'the run going keeps its Stop');
 });
 
-// Bug it guards: with no run at all the Live run page said "No run has started yet. Plan a run: it shows here while it
-// goes", a sentence the mockup does not have; a figure the page cannot give says "not kept" in its place.
-test('Live run, no run: the verdict says not kept in the place of the last run', async () => {
-  const set = BH.few();
-  set.hist.runs = [];
-  const w = await opened(set, 'run');
-  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv')), q(w, '.bench-vw')], ['No run goes now', 'not kept', null]);
-});
-
 // Bug it guards: the Task page showed the "reached the time limit" and "did not fire" notes, a Hidden tests fact beside the
 // size and image, and, with no card steps or no review kept, a sentence of its own, where the mockup's Note column says only
 // where Conveyor went wrong, and its card and review show "not kept" when the results do not keep them.

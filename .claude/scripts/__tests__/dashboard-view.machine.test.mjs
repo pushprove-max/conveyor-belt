@@ -54,13 +54,13 @@ test('the machine: one machine head on every tab, with its state, the slots both
     tabBtn(w, t).click();
     assert.equal(w.document.querySelectorAll('.machine').length, 1, `one machine head on ${t}`);
     assert.equal(head(w).hidden, false, `shown on ${t}`);
-    assert.match(said(head(w)), /Build machine buildhost.*Running.*7 of 10 cards building now.*\$6\.50 today, every project/, `the machine's figures on ${t}`);
+    assert.match(said(head(w)), /Build machine buildhost.*Running.*7 of 10 machine slots in use.*\$6\.50 today, every project/, `the machine's figures on ${t}`);
   }
   assert.equal(head(w).dataset.state, 'running');
   // A machine with no cap says so, never "of null"; a machine that could not be read at all shows no head.
   const none = two(); none.panels.machine.data.cap = null;
   const again = boot(); deliver(again, none);
-  assert.match(said(head(again)), /7 cards building now, no limit for the machine/);
+  assert.match(said(head(again)), /7 machine slots in use, no limit for the machine/);
   const bad = two(); bad.panels.machine = { error: 'buildhost did not answer', data: null };
   const down = boot(); deliver(down, bad);
   assert.equal(head(down).hidden, true);
@@ -165,7 +165,7 @@ test('the machine: the filter shows one project only on every list, each row tag
   assert.deepEqual(Array.from(panel(w, 'metrics').querySelectorAll('.metrics-tab')), [], 'metrics shows that project\'s measurements alone');
   const u = new URL(w.location.href).searchParams;
   assert.deepEqual([u.get('project'), u.get('repo')], ['widgetshop', 'widgetshop'], 'kept in the address, and the Board and Rules show that project');
-  assert.match(said(head(w)), /7 of 10 cards building now/, 'the machine head stays the whole machine\'s');
+  assert.match(said(head(w)), /7 of 10 machine slots in use/, 'the machine head stays the whole machine\'s');
   assert.deepEqual(sections(w).map((s) => s.dataset.project), ['widgetshop'], 'one project section');
   assert.equal(act(head(w), 'project').value, 'widgetshop', 'Show names the project the Board shows');
   // A reload, or a link, keeps the filter; every project again brings both back.
@@ -205,6 +205,22 @@ test('the machine: a group\'s Foreman is shown once with both its projects; a pr
   assert.match(said(a), /Foreman of sample.*A session holds the role.*claimed 2 h 00 min ago.*last woken 5 min ago.*2 waiting on it.*blocked: #13.*Limit: 91%/);
   assert.equal(b.dataset.held, 'false');
   assert.match(said(b), /Foreman of widgetshop.*No Foreman.*No Claude session is its Foreman now: open one in widgetshop to take the role\..*never woken yet/);
+  // Bug (#2636): a Foreman that has only noted a blocked card (the note Needs you shows, lastNoteAt) said "never woken
+  // yet", as if it had never acted; the card it has (Foreman has it, in its waiting) is counted and listed.
+  const noted = two();
+  noted.panels.machine.data.foremen = [{ projects: ['widgetshop'], group: false, held: true, since: null, lastWakeAt: null, lastNoteAt: iso(T0 - 540000), waiting: ['Foreman has it: widgetshop: #21 Stuck'] }];
+  const nw = boot({ tab: 'rules' }); deliver(nw, noted);
+  const nl = said(panel(nw, 'machine').querySelector('.foreman'));
+  assert.match(nl, /Foreman of widgetshop.*A session holds the role.*last note 9 min ago.*1 waiting on it.*Foreman has it: widgetshop: #21 Stuck/);
+  assert.doesNotMatch(nl, /never woken yet/);
+  // Bug: a waiting line was set as plain text, so a blocked issue titled "Fix `retry`" showed its backticks; it goes
+  // through the shared text parts, which draw the span as code.
+  const ticked = two();
+  ticked.panels.machine.data.foremen = [{ projects: ['sample'], group: false, held: true, since: null, lastWakeAt: null, waiting: ['Conveyor: sample: blocked: #13 Fix `retry`'] }];
+  const tw = boot({ tab: 'rules' }); deliver(tw, ticked);
+  const wl = panel(tw, 'machine').querySelector('.foreman-waiting > li');
+  assert.doesNotMatch(wl.textContent, /`/, `the waiting line ${wl.textContent} shows its backticks`);
+  assert.equal(wl.querySelector('code').textContent, 'retry');
   // Foremen that could not be read are said, with why; the projects still show.
   const bad = two(); Object.assign(bad.panels.machine.data, { foremen: null, foremenError: 'conveyor/host.json records are not understood' });
   const x = boot({ tab: 'rules' }); deliver(x, bad);

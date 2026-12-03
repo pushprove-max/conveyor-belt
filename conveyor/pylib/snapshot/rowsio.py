@@ -4,6 +4,7 @@
 (archrows(): the archive files to the sizes the copy noted), their join (ARCHJOIN), and each row with its live
 record, its proof run and the other marks of the cards folder (the jq that writes $d/all)."""
 import gzip
+import os
 
 from .. import rowsview, views
 from .jqv import alt, g, loads
@@ -19,11 +20,12 @@ def rows(lines, c):
 
 
 def archived(archat):
-    """The lines of the archive files, each read to the size the copy noted (archrecs())."""
+    """The lines of the archive files, each read to the size the copy noted (archrecs()); one with another inode than
+    the copy noted was written whole since (a set-aside record put back in it: records.qhome()), and is read whole."""
     out = []
-    for p, s in archat:
+    for p, s, i in archat:
         with open(p, "rb") as fh:
-            data = fh.read(s)
+            data = fh.read(s) if os.fstat(fh.fileno()).st_ino == i else fh.read()
         out += gzip.decompress(data).decode("utf-8", "replace").split("\n")
     return [x for x in out if x != ""]
 

@@ -61,10 +61,11 @@ class Preset(unittest.TestCase):
     def test_the_list_checks_your_presets_and_says_what_it_skips(self):
         """Bug caught: presetlist()'s port listed a preset of yours that is not whole, kept a rule this version has
         not or a value the record's checks refuse, dropped what a preset never holds silently, or did not list the
-        built-ins first; with no file of yours, it did not say so."""
+        built-ins first; with no file of yours yet, it said the file cannot be read (the Board showed the host path as
+        an error), where no file is only no preset of yours."""
         rc, out, _ = self.run_("list")
         self.assertEqual((rc, json.loads(out)["presets"][0]["builtin"]), (0, True))
-        self.assertIn("there is no such file yet", json.loads(out)["unread"])
+        self.assertIsNone(json.loads(out)["unread"])
         self.put({"conveyorPreset": 1, "presets": [{"id": "Bad"}, {"id": "mine", "name": "Mine", "version": 1, "versions": [{}],
                   "set": {"cap": 500, "guard": 50, "held": [1], "zzz": 1, "judgeAlways": ["a", "a"],
                           "model": {"cli": "codex", "model": "gpt-x", "effort": "high"}, "rules": {"push": False}}}]}, self.mine)

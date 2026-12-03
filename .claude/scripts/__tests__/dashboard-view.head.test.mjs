@@ -6,7 +6,7 @@
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept, next } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept, next, clone, iso, P } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -215,6 +215,87 @@ test('the account page\'s head follows the live feed\'s changes, not only its sn
   assert.equal(w.document.getElementById('status').textContent, 'Live');
 });
 
+// accountHead(store): account.html with the scripts it lists before boot.js run in order, then boot.js and the files it
+// loads; store: this browser's kept layout and settings. sources: the live feeds it opened (emit(type, data) sends one event).
+function accountHead(store = {}) {
+  const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
+  const w = new JSDOM(read('account.html'), { url: 'https://dash.test/account.html', runScripts: 'outside-only', virtualConsole: new VirtualConsole() }).window;
+  for (const [k, v] of Object.entries(store)) w.localStorage.setItem(k, v);
+  w.setInterval = () => 0;
+  w.Date.now = () => T0;
+  w.matchMedia = () => ({ matches: false, addEventListener() {} });
+  w.fetch = () => new Promise(() => {});
+  w.sources = [];
+  w.EventSource = class {
+    constructor(url) { this.url = url; this.on = {}; w.sources.push(this); }
+    addEventListener(type, fn) { (this.on[type] = this.on[type] || []).push(fn); }
+    close() {}
+    emit(type, data) { for (const fn of this.on[type] || []) fn(data === undefined ? { type } : { type, data: JSON.stringify(data) }); }
+  };
+  Object.defineProperty(w.document, 'hidden', { get: () => false });  // jsdom's page is hidden: this one is in view
+  const srcs = Array.from(w.document.querySelectorAll('body script[src]'), (s) => s.getAttribute('src'));
+  srcs.slice(0, srcs.indexOf('boot.js')).forEach((src) => w.eval(read(src)));
+  bootFiles(w);
+  return w;
+}
+
+// Bug it catches (review of #2640): the account page drew its tabs as links with their names alone, so with two cards
+// for the owner, one more blocked and the loop paused the Board said "Overview · 4" and Account said "Overview".
+// Each tab link carries the count and the words the Board's own tab has for the same data.
+test('the account page\'s tab links show the Board\'s counts for the same data', () => {
+  const data = full();
+  data.panels.needs.data.cards.blocked.push({ ...clone(data.panels.needs.data.cards.blocked[0]), card: 'c2-14', issue: 14 });
+  data.panels.board.data.state = 'paused';
+  const board = boot();
+  deliver(board, data);
+  const w = accountHead();
+  assert.deepEqual(w.scriptErrors, [], 'the panel files load on the account page');
+  w.sources[0].emit('open');
+  w.sources[0].emit('snapshot', data);
+  const counts = (els) => els.map((e) => [e.dataset.tab, e.querySelector('.tab-count').textContent, e.getAttribute('aria-label')]);
+  const want = counts(Array.from(board.document.querySelectorAll('#tabs button.tab')));
+  assert.ok(want.find(([t]) => t === 'overview')[1] !== '', 'the Board counts something on Overview');
+  assert.deepEqual(counts(Array.from(w.document.querySelectorAll('#tabs a.tab'))), want);
+  assert.ok(!w.document.getElementById('grid') && !w.document.querySelector('.panel[data-panel]'), 'the account page draws no Board panel');
+  // A later part from the feed changes the count, as on the Board.
+  const part = clone(data.panels.needs);
+  part.data.cards.waiting = []; part.data.cards.blocked = [];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: new Date(T0).toISOString() });
+  assert.equal(w.document.querySelector('#tabs a.tab[data-tab="overview"] .tab-count').textContent, '· 1', 'only the pause is left');
+});
+
+// Bug it catches (review of #2640): the live feed's snapshot holds no Self-heals list, and the account page asked only
+// for the parts of the tab it names (Overview), so with one live entry the Board said "Self-heals · 1" and Account
+// said "Self-heals". The account page asks for the list too, and its tab link counts the entry.
+test('the account page asks for the Self-heals list the snapshot leaves out, and counts it', async () => {
+  const data = full(), heals = [{ repo: 'sample', repoUrl: P, sorted: null, days: 30, areas: [], dropped: [],
+    entries: [{ repo: 'sample', repoUrl: P, id: 'h000000000001', card: 'c3-63', issue: 63, url: `${P}/63`, from: 'review', seen: null, sightings: null,
+      area: 'area:board', time: iso(T0 - 86400000), why: 'a slower redraw', finding: '[P2] heal.js:1 a heal finding', effect: 'self-heals' }] }];
+  const w = accountHead(), asks = [];
+  w.fetch = (url) => {
+    asks.push(url);
+    const panels = { declined: { data: { ...clone(data.panels.declined.data), heals } } };
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ panels }) });
+  };
+  const snap = clone(data);
+  delete snap.panels.declined.data.heals;  // as the live feed sends it (shown_only() in dashboard_server_base.py)
+  w.sources[0].emit('open');
+  w.sources[0].emit('snapshot', snap);
+  assert.ok(asks.some((u) => /^part\?repo=[^&]+&tab=heals$/.test(u)), `the page asks for the list: ${asks.join(', ')}`);
+  await settle(); await settle();
+  const link = w.document.querySelector('#tabs a.tab[data-tab="selfheals"]');
+  assert.equal(link.querySelector('.tab-count').textContent, '· 1');
+  assert.equal(link.getAttribute('aria-label'), 'Self-heals: 1 entry on the list');
+});
+
+// Bug it catches (review of #2640): the account page applied the kept theme but not the density, so with Compact chosen
+// in Customize it kept Comfortable and fitted its At a glance tiles at other widths than the Board.
+test('the account page takes the density kept in Customize', () => {
+  const w = accountHead({ [STORE]: JSON.stringify({ density: 'compact', theme: 'dark' }) });
+  assert.equal(w.document.documentElement.dataset.density, 'compact');
+  assert.equal(w.document.documentElement.dataset.theme, 'dark');
+});
+
 // Issue 1538: the cap counts every card on the belt but a landed one, a card that waits on another card too. Bug it
 // catches: the tile took the part's waiting count off its figure and named those cards as not counted, so the owner
 // saw fewer cards against the cap than the belt held. The part still carries waiting here, as an older Board's does.
@@ -255,4 +336,66 @@ test('the Landed today tile shows the whole day\'s count, not the kept cards', (
   none.panels.landed.data.count = null;
   next(w, none);
   assert.equal(fig(w, 'landed'), '—', 'a part with no count shows a dash');
+});
+
+// Issue 2633: the Cards building tile counts cards against the card cap, a landing card (offCap) not among them; the
+// machine head counts the machine's slots in use, a landing card among them. Bug it catches: both said "cards
+// building" over "of N", so "2 of 3 Cards building" and "3 of 3 cards building now" read as two counts of one thing.
+test('the Cards building tile and the machine head never give two figures for cards building', () => {
+  const w = boot();
+  const data = full();
+  Object.assign(data.panels.machine.data, { cap: 3, used: 3 });
+  data.panels.belt.data.cards.push({ ...data.panels.belt.data.cards[0], card: 'c1-99', issue: 99, step: 'landing', landed: false, offCap: true });
+  deliver(w, data);
+  const machine = w.document.getElementById('machine-head').textContent.replace(/\s+/g, ' ');
+  assert.equal(fig(w, 'belt'), '2 of 3', 'the tile: two cards of the card cap, the landing card not counted');
+  assert.match(machine, /3 of 3 machine slots in use/, `the machine head names its figure as slots: ${machine}`);
+  assert.doesNotMatch(machine, /cards building/i, `only the tile says cards building: ${machine}`);
+  // The phone's folded line names its figure as slots too: "3 of 3 cards" there read as a second count of cards.
+  const folded = w.document.querySelector('#machine-head .machine-fold > span').textContent;
+  assert.match(folded, /· 3 of 3 slots ·/, `the folded machine line says slots: ${folded}`);
+});
+
+// Issue 2633: the Landed today tile shows the snapshot's landedCount, which counts landings: the card that split its
+// issue keeps its row in Landed today but landed nothing. Bug it catches: the panel counted its rows, the split's card
+// too, so for the same data the tile said 398 and the panel 442. The sum is of the same cards: the split card's own
+// cost ($9 here) put under "2 cards" read as the cost of those landings.
+test('the Landed today tile and its panel give one count for the same data, a split card in neither', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  const data = full();
+  const cards = data.panels.landed.data.cards;
+  cards.unshift({ ...cards[1], card: 'c9-91', issue: 91, title: 'Split one', usd: 9, split: { result: 'split', slices: 2, filed: [101, 102], cards: null } });
+  data.panels.landed.data.count = 2;  // landedCount of these rows: the landed card and the already-fixed one
+  deliver(w, data);
+  const p = panel(w, 'landed');
+  assert.ok(p.querySelector('li[data-key="sample/c9-91"]'), 'the split card keeps its row');
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['2', '2', '2 cards, $3.00 at list prices'], 'the tile, the panel count and the panel sum ($2.50 + $0.50), for three rows of which one is a split card');
+  // A part with no count (a record that gave none): the tile is a dash, and the panel counts its landing rows.
+  const none = clone(data);
+  none.panels.landed.data.count = null;
+  next(w, none);
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['—', '2', '2 cards, $3.00 at list prices'], 'no count: the panel counts the 2 landing rows, the split card not among them');
+});
+
+// Issue 2633: the snapshot keeps the newest rows of the day and sends the day's count beside them; the older rows come
+// later from the history. Bug it catches: the panel counted the rows it had read, so before the history came the tile
+// said 21 and the panel 20 (here 9 and 2), and the sum of the newest rows read as the day's. With Show at one project,
+// the panel counts that project's landings (the part's byRepo), not the rows nor every project's.
+test('the Landed today panel gives the day\'s count before the history comes, and a project\'s own under Show', () => {
+  const two = ['sample', 'widgetshop'];
+  const data = full();
+  data.panels.machine.data.repos = two;
+  Object.assign(data.panels.board.data, { repos: two, others: { widgetshop: { ...data.panels.board.data, repo: 'widgetshop' } } });
+  Object.assign(data.panels.landed.data, { count: 9, byRepo: { sample: { count: 4 }, widgetshop: { count: 5 } } });
+  data.panels.landed.data.cards.push({ ...data.panels.landed.data.cards[0], repo: 'widgetshop', card: 'c8-3', issue: 3, title: 'Widget landed' });
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  deliver(w, data);
+  const p = panel(w, 'landed');
+  assert.deepEqual([fig(w, 'landed'), p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['9', '9', '9 cards, cost not read for every card yet'], 'every project: 3 rows read of the day\'s 9 landings');
+  pickProject(w, 'widgetshop');
+  assert.deepEqual([p.querySelector('.panel-count').textContent, p.querySelector('p.foot').textContent],
+    ['5', '5 cards, cost not read for every card yet'], 'Show at widgetshop: its 5 landings, 1 row read');
 });

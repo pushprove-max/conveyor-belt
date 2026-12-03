@@ -5,7 +5,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/tests.js, set when tests.js asks for the part (DASH_APP.part, at the end).
-  let NEVER, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
+  let NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
     clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
     proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
@@ -254,7 +254,7 @@
     const vOf = (c) => (typeof cv[c] === 'string' ? cv[c] : x.verdict), rank = (v) => { const i = ['main', 'flaky', 'card'].indexOf(v); return i < 0 ? 3 : i; };
     return [...new Set(cs.map(vOf))].sort((a, b) => rank(a) - rank(b)).map((v) => ({ ...x, verdict: v, cases: cs.filter((c) => vOf(c) === v) }));
   }
-  // Its failures (#188), on Overview: the card changes it caught, apart, with their cards; then each failed test step,
+  // Its failures (#188), on Overview: the card failures, apart, with their cards; then each failed test step,
   // newest first: when, its kind, its card and its failing cases, a line for each verdict its cases have (partsOf()).
   // null with none.
   function failures(f) {
@@ -263,7 +263,7 @@
     const el = h('div', 'tests-failures');
     el.append(h('p', 'board-head', 'Failures'));
     if (caught.length) {
-      const p = h('p', 'tests-fact tests-caught-list', `Caught ${plural(caught.length, 'card change', 'card changes')} (the test did its job; not counted as Fails often): `);
+      const p = h('p', 'tests-fact tests-caught-list', `Failed on ${plural(caught.length, 'card change', 'card changes')} (the card's own change made it fail; not counted as Fails often): `);
       caught.forEach((x, i) => p.append(...(i ? [', '] : []), S.ctx.issueLink(x)));
       el.append(p);
     }
@@ -373,16 +373,16 @@
   function table(files, counts) {
     const h = S.ctx.h, el = h('section', 'tests-files'), any = anyIssueUrl(files);
     const bar = filterBar(files, counts), find = searchBox();
-    const q = S.query.trim().toLowerCase();
-    const { shownFiles, col } = shownOf(files, q);
-    const t = h('table', 'tests-table'), head = headRow(shownFiles, col);
-    const thead = h('thead'); thead.append(head);
-    const body = h('tbody');
+    const q = S.query.trim().toLowerCase(), { shownFiles, col } = shownOf(files, q);
+    const t = h('table', 'tests-table'), head = headRow(shownFiles, col), thead = h('thead'), body = h('tbody'); thead.append(head);
     if (!shownFiles.length) { const tr = h('tr', 'tests-none'), td = h('td', 'board-from', 'No test file matches'); td.colSpan = COLS.length; tr.append(td); body.append(tr); }
-    shownFiles.forEach((f) => body.append(...fileRow(f, q, any)));
-    t.append(thead, body);
-    const wrap = h('div', 'tests-scroll'); wrap.append(t);
-    el.append(find, bar, wrap);
+    // A page of rows, then each open file past it (a Health link opens one), then the shared Show more and Show all (ctx.more, #2628: all drawn froze the page); the search, filters
+    // and sort read every file. A click draws both panels again (rows are drawn in place, PLACE); ctx.more then focuses the first row added (an open file's detail row: data-detail).
+    // The box on the page is given as kept: PLACE keeps its node, and its buttons must act on this draw's files.
+    let drawn = false;
+    const more = S.ctxs.tests.more('files', shownFiles, (part) => { if (drawn) { draw(); return; } drawn = true;
+      part.concat(shownFiles.slice(part.length).filter((f) => S.open.has(f.file))).forEach((f) => body.append(...fileRow(f, q, any))); }, ROWS, S.el && S.el.querySelector('.tests-files > .show-more'));
+    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, wrap, more);
     return el;
   }
   // The filter chips over the table (table): All, and each status with its count of files.
@@ -424,11 +424,11 @@
     }
     return { shownFiles, col };
   }
-  // The table's head row: a sort button a column, and the header checkbox over the files shown.
+  // The table's head row: a sort button a column, and the header checkbox over the files that match (drawn or past Show more).
   function headRow(shownFiles, col) {
     const h = S.ctx.h, head = h('tr');
     COLS.forEach(([key, words, , hint]) => {
-      const th = h('th'), on = col && col[0] === key, dir = on ? S.sort.dir : null;
+      const th = h('th', key === 'status' ? 'tests-status' : undefined), on = col && col[0] === key, dir = on ? S.sort.dir : null;
       th.scope = 'col';
       th.setAttribute('aria-sort', on ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
       // The header checkbox selects every row shown (the search and the filter), or, when all of them are, clears them.
@@ -437,12 +437,12 @@
         all.type = 'checkbox'; all.dataset.act = 'select-all';
         all.checked = n > 0 && n === shownFiles.length; all.indeterminate = n > 0 && n < shownFiles.length;
         all.disabled = !shownFiles.length;
-        all.setAttribute('aria-label', `Select the ${shownFiles.length} files shown`);
+        all.setAttribute('aria-label', `Select the ${shownFiles.length} files that match`);
         all.onchange = () => {  // a property: the box the draw keeps takes its new copy's, which reads the files shown now
           const on2 = n < shownFiles.length;
           shownFiles.forEach((f) => (on2 ? S.sel.add(f.file) : S.sel.delete(f.file)));
           S.keep = { act: 'select-all' }; draw();
-          say(on2 ? `${S.sel.size} selected.` : 'Selection cleared for the files shown.');
+          say(on2 ? `${S.sel.size} selected.` : 'Selection cleared for the files that match.');
         };
         th.append(all);
         if (S.sel.size) th.append(h('span', 'tests-selected', `${S.sel.size} selected`));
@@ -482,28 +482,28 @@
       // A file never timed: one cell in place of its figures.
       const none = cell('Not timed yet', 'tests-untimed');
       none.colSpan = COLS.length - 2;
-      tr.append(fileCell, none, cell(chips));
-    } else tr.append(fileCell, ...figureCells(f), cell(chips));
+      tr.append(fileCell, none, cell(chips, 'tests-status'));
+    } else tr.append(fileCell, ...figureCells(f), cell(chips, 'tests-status'));
     if (!open) return [tr];
-    const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.append(td);
+    const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.dataset.detail = ''; more2.append(td);
     return [tr, more2];
   }
   // The status of file f (fileRow): chips; its issue as a link; Runs other test files and Whole suite only as grey text.
   function fileChips(f, any) {
     const h = S.ctx.h, chips = h('span', 'rules-marks');
-    // The kinds of its failures (#188) follow the place of Fails often: those that count for it, and apart, the card
-    // changes it caught, with their cards on hover.
+    // The kinds of its failures (#188) follow the place of Fails often: those that count for it; apart, the Caught count
+    // (one source, issue 2634), then the card failures, with their cards on hover: a card that did not land, or that
+    // changed the file, is a card failure but not a catch.
     const at = MARKS.findIndex((m) => m[0] === 'fails');
     let told = false;
     const tell = () => {
       if (told) return;
       told = true;
       if (notCard(f).length) chips.append(h('span', 'tests-quiet tests-fail-kinds', `Failed: ${failKinds(f)}`));
-      if (caughtOf(f).length) {
-        const c = h('span', 'tests-quiet tests-caught-cards', `caught ${plural(caughtOf(f).length, 'card change', 'card changes')}`);
-        c.title = `Its test did its job: ${caughtOf(f).map((x) => (num(x.issue) ? `#${x.issue}` : String(x.card))).join(', ')}`;
-        chips.append(c);
-      }
+      const n = num(f.caught) || 0, cards = caughtOf(f), c = h('span', 'tests-quiet tests-card-fails', `failed on ${plural(cards.length, 'card change', 'card changes')}`);
+      if (n > 0) chips.append(h('span', 'tests-quiet tests-caught-cards', `caught ${plural(n, 'card change', 'card changes')}`));
+      c.title = `The card's own change made it fail: ${cards.map((x) => (num(x.issue) ? `#${x.issue}` : String(x.card))).join(', ')}. Caught counts one only when its card landed and left the file as it was.`;
+      if (cards.length) chips.append(c);
     };
     marks(f).forEach(([k, words, tone]) => {
       if (MARKS.findIndex((m) => m[0] === k) > at) tell();
@@ -537,7 +537,7 @@
     const count = COLS.find((c) => c[0] === 'count')[2](f);
     const caught = cell(num(f.caught) === null ? '—' : String(f.caught), 'tests-num tests-caught');
     if (num(f.caught) !== null) caught.title = `Edited until it passed: ${num(f.changedToPass) || 0}`;
-    // Mutants caught: empty before a check; when and on which commit its newest done check ran, on hover.
+    // Mutants caught: "—" before a check; when and on which commit its newest done check ran, on hover.
     const mut = cell(mutCell(f), 'tests-num tests-mutants'), md = mutDone(f);
     if (md) mut.title = `Checked ${S.ctx.when(md.at)} on commit ${String(md.sha || 'not recorded').slice(0, 7)}`;
     return [cell(one(f.cpu), 'tests-num'), cell(one(f.median), 'tests-num'), cell(pct(f.change), 'tests-num'),
@@ -557,14 +557,10 @@
       return ul;
     };
     el.append(row('purpose', 'Files slow on purpose', 'The CPU test rules file no issue about these files. Mark a file in its row, under More.', null, items((v) => (typeof v.slowOnPurpose === 'string' ? v.slowOnPurpose : null), (r) => r)));
-    // #457's rows, only when the snapshot names them.
+    // #457's row, only when the snapshot names it. The pack's slowIssues has no effect now, so it has no row (issue 2641):
+    // an On / Off toggle that changes nothing.
     const box = obj(s.box);
     if (box) el.append(row('box', 'Hard box for each test file', 'A test file gets no more CPU or memory than its test slot. The engine sets this. You cannot change it.', null, h('span', 'board-value', box.on === false ? 'Off' : 'On')));
-    if (typeof s.slowIssues === 'boolean') {
-      el.append(row('off-card-runs', 'Take a file off card runs', 'This setting has no effect now, On or Off. The Auto-file rules file the issues about test files.', null,
-        ...setting('slowIssues', { act: 'slow-issues', label: 'Take a file off card runs', choices: [['true', 'On'], ['false', 'Off']],
-          check: () => null, send: (v) => control(['slow-issues', v]), said: (v) => `Take a file off card runs is now ${v === 'true' ? 'On' : 'Off'}` })));
-    }
     return el;
   }
   // Test history: "Test history starts at", the control record's testsFrom, which the snapshot gives as
@@ -610,7 +606,8 @@
     } else if (S.mapSent) {
       line.append(progress('Test map: starting'), h('span', null, ` Starting: ${SENDING}`));
     } else if (m.state === 'made') {
-      line.append(S.ctx.chip('Made', 'ok'), madeSaid(m));
+      // A map the project keeps itself (own) is not one Conveyor made: "Made" beside "Conveyor does not make it" said both.
+      line.append(S.ctx.chip(m.own === true ? 'Project-maintained map' : 'Made', 'ok'), madeSaid(m));
     } else if (m.state === 'off') {
       line.append(S.ctx.chip('Off', 'quiet'), ' The pack\'s test.map is "off": a card\'s tests are found by name. To turn it on, remove test.map from the pack, then build the map here or run setup.');
     } else if (m.state === 'failed') {
@@ -667,6 +664,8 @@
         ctl.append(h('span', 'board-from', `Runs the whole suite once with ${m.tool}. ${num(m.suiteSec) === null
           ? 'No whole-suite run is recorded: it takes about as long as the whole suite, or more.'
           : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`} Admins only.`));
+      } else if (m.own === true) {
+        ctl.append(h('span', 'board-from', `${S.ctx.cap(m.toolWhy || 'the project keeps this map itself: Conveyor does not make it')}.`));
       } else {
         ctl.append(h('span', 'board-from', `No test map can be made: ${m.toolWhy || 'no coverage tool'}.`));
       }
@@ -692,7 +691,7 @@
   function still(root) {
     if (!S.busy) return;
     root.querySelectorAll('button, input, select, textarea').forEach((b) => {
-      if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'more', 'timeline-all', 'judge-report'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
+      if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
     });
   }
   // Both panels are drawn in place (#1938, parts/rules-place.js placed): a draw makes the parts anew, and a row with
@@ -786,7 +785,7 @@
     root.querySelectorAll('.tests-pane').forEach((p) => { const top = read.get(paneKey(p)); if (top) p.scrollTop = top; });
   }
   window.DASH_APP.part('tests-rows', function (shared) {
-    ({ NEVER, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
+    ({ NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
       clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
       proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
       failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,

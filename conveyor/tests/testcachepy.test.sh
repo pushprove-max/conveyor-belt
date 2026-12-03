@@ -48,6 +48,25 @@ t_testcachepyverify() {
     || fail "CONVEYOR_PY_VERIFY=1 and a twin that gives {}: the list (files|cases) ran k.test.sh, or the run did not name both answers: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
 }
 
+# A card edits line 2 of s.js. $TESTLINES holds a row of s.js (lines 1,3 ran) for v.test.sh, from a tree whose h.sh,
+# an input of v.test.sh's last pass, is another version, and one for u.test.sh from the card's HEAD tree. Bug it
+# catches (pyreaders()): pylib.testsel readers read the row of the other h.sh, found line 2 off it, and left
+# v.test.sh out of the readers, though its own h.sh can run line 2. u.test.sh, whose row is of HEAD's tree, stays out:
+# its row still says which lines it ran. Under CONVEYOR_PY_VERIFY=1, so the bash twin (readerssh()) must agree.
+t_testcachepystalerow() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 tb b
+  echo v > "$R/v.test.sh"; echo u > "$R/u.test.sh"; echo h > "$R/h.sh"; printf '%s\n' one two three > "$R/s.js"
+  cachelistsetup v.test.sh u.test.sh h.sh s.js
+  b=$(git -C "$R" rev-parse HEAD:s.js) && echo 'h, its other version' > "$w/h.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
+    && echo h > "$w/h.sh" && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A || fail "the card's change could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\th.sh\nu.test.sh\ts.js\th.sh' CONVEYOR_PY_VERIFY=1 \
+    cachelistrun 'printf "%s\ts.js\t%s\t1,3\t1,3\t%s\n" v.test.sh '"$b $tb"' u.test.sh '"$b"' "$(git -C "$wt" rev-parse "HEAD^{tree}")" > "$TESTLINES" || exit 1
+      fs=(); pyreaders "$wt" "M	s.js"; echo "rc=$? readers=$(jq -r ".readers | join(\" \")" <<<"$READERS")" > "$T/$CASE/got"'
+  [ "$(cat "$T/$CASE/got" 2>&1)" = 'rc=0 readers=v.test.sh' ] \
+    || fail "pyreaders \$wt 'M s.js' (line 2 edited), with v.test.sh's row of s.js (lines 1,3) from a tree of another h.sh and u.test.sh's from HEAD's tree: the readers are not v.test.sh alone, or the twin differs: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+}
+
 # A $TESTCACHE line of a shape pylib.testsel readers does not know is refused: the list adds no reader, and the run
 # names the line. Bug it catches: such a line was read past with no word, and a pass it held was lost unseen.
 t_testcachepyrefused() {

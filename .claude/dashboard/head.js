@@ -62,8 +62,10 @@
     const [word, tone] = STATE[d.state] || ['State not read', 'warn'];
     const name = h('span', 'machine-name', d.host ? `${where} ${d.host}` : where);
     const slots = h('span', 'machine-slots'), cost = h('span', 'machine-cost');
+    // Slots, never "cards building": the Cards building tile counts cards against the card cap, a landing card not
+    // among them, so the same words over a different figure read as two counts of one thing.
     slots.append(h('strong', null, n(d.used) === null ? '—' : n(d.cap) !== null ? `${d.used} of ${d.cap}` : String(d.used)),
-      h('span', null, n(d.cap) !== null ? ' cards building now' : ' cards building now, no limit for the machine'));
+      h('span', null, n(d.cap) !== null ? ' machine slots in use' : ' machine slots in use, no limit for the machine'));
     const limit = n(d.dayUsd) > 0 ? ctx.money(d.dayUsd) : null;
     const said = n(d.todayLeftOut) > 0 ? ` today, every project (${plural(d.todayLeftOut, 'step has', 'steps have')} no price)` : ' today, every project';
     cost.append(h('strong', null, n(d.todayUsd) === null ? 'not priced' : ctx.money(d.todayUsd, n(d.todayEstimate) > 0)), h('span', null, limit ? `${said}, ` : said));
@@ -71,7 +73,7 @@
     // On a phone (app.css) the head is this one line until a tap opens the rest; wider, the line is not shown.
     const fold = h('button', 'machine-fold'), act = h('span', 'machine-fold-act');
     fold.type = 'button'; fold.dataset.act = 'machine-fold';
-    fold.append(h('span', null, [d.host || where, word, `${slots.firstChild.textContent} cards`, `${cost.firstChild.textContent}${limit ? ` of ${limit}` : ''} today`].join(' · ')), act);
+    fold.append(h('span', null, [d.host || where, word, `${slots.firstChild.textContent} slots`, `${cost.firstChild.textContent}${limit ? ` of ${limit}` : ''} today`].join(' · ')), act);
     const unfold = (on) => { folded = !on; el.classList.toggle('open', on); fold.setAttribute('aria-expanded', String(on)); act.textContent = on ? 'Hide' : 'Show'; };
     unfold(!folded);
     fold.addEventListener('click', () => unfold(folded));
@@ -102,7 +104,8 @@
     // set first: on the Board it opens that panel (a click with a key held opens it as a link, as a tile does).
     if (d.state === LIMIT) {
       const raise = h('a', 'machine-raise', 'Raise or turn off the limit');
-      raise.href = ctx.panelHref(ALL); raise.dataset.act = 'machine-raise';
+      // The Rules tab's Projects view, the one view All projects shows in (parts/rules-studio.js).
+      raise.href = ctx.panelHref(ALL).replace('#', '&view=projects#'); raise.dataset.act = 'machine-raise';
       raise.addEventListener('click', (e) => { if (!(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && ctx.goTo(ALL)) e.preventDefault(); });
       parts.push(raise);
     }
