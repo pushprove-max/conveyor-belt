@@ -58,23 +58,42 @@ test('Tests proxy: at 1440px no text in the Status cell of a 37-line proxy row i
 // same way, from a probe span in the element. A value in a unit other than px or ch is said too: it cannot be held to max.
 // An element that takes no room in the column (not shown, or placed absolute or fixed, as a head's hint), and all in
 // it, is passed over: its width does not widen the column.
-function wider(w, cell, max) {
-  const out = [];
+// The sides of each element (its left and right padding, border and margin; a cell has no margin) add to the column's
+// least width too, and nest: a chip's sides add to its cell's. So the sides of each element and all its parents up to
+// the cell, summed, are held to side ch; a value that is not 0, auto or in px is said too.
+function wider(w, cell, max, side) {
+  const out = [], sides = new Map([[cell.parentNode, 0]]);
+  const tag = (el) => `<${el.tagName.toLowerCase()} class="${el.className}">`;
   for (const el of [cell, ...cell.querySelectorAll('*')]) {
     if (out.some((o) => o.contains(el))) continue;
     const s = w.getComputedStyle(el), probe = w.document.createElement('span');
     if (s.display === 'none' || /^(absolute|fixed)$/.test(s.position)) { out.push(el); continue; }
     probe.style.minWidth = `${max}ch`;
+    probe.style.maxWidth = `${side}ch`;
     el.append(probe);
-    const limit = w.getComputedStyle(probe).minWidth;
+    const ps = w.getComputedStyle(probe), limit = ps.minWidth, room = ps.maxWidth;
     probe.remove();
-    const cap = /^(\d+(?:\.\d+)?)px$/.exec(limit);
-    assert.ok(cap, `${max}ch reads as px in <${el.tagName.toLowerCase()} class="${el.className}">: ${limit}`);
+    const cap = /^(\d+(?:\.\d+)?)px$/.exec(limit), sideCap = /^(\d+(?:\.\d+)?)px$/.exec(room);
+    assert.ok(cap && sideCap, `${max}ch and ${side}ch read as px in ${tag(el)}: ${limit}, ${room}`);
     for (const [prop, v] of [['width', s.width], ['min-width', s.minWidth]]) {
       if (/^(|auto|0)$/.test(v)) continue;
       const px = /^(\d+(?:\.\d+)?)px$/.exec(v);
-      if (!px || Number(px[1]) > Number(cap[1])) return `<${el.tagName.toLowerCase()} class="${el.className}"> has ${prop}: ${v}, over ${max}ch (${limit}) or not in px`;
+      if (!px || Number(px[1]) > Number(cap[1])) return `${tag(el)} has ${prop}: ${v}, over ${max}ch (${limit}) or not in px`;
     }
+    let sum = sides.get(el.parentNode) ?? 0;
+    for (const end of ['left', 'right']) {
+      const border = /^(|none|hidden)$/.test(s.getPropertyValue(`border-${end}-style`)) ? '0' : s.getPropertyValue(`border-${end}-width`);
+      const parts = [['padding', s.getPropertyValue(`padding-${end}`)], ['border', border]];
+      if (el !== cell) parts.push(['margin', s.getPropertyValue(`margin-${end}`)]);
+      for (const [prop, v] of parts) {
+        if (/^(|auto|0)$/.test(v)) continue;
+        const px = /^(-?\d+(?:\.\d+)?)px$/.exec(v);
+        if (!px) return `${tag(el)} has ${prop}-${end}: ${v}, not in px`;
+        sum += Number(px[1]);
+      }
+    }
+    if (sum > Number(sideCap[1])) return `${tag(el)} and its parents in the cell have sides of ${sum}px, over ${side}ch (${room})`;
+    sides.set(el, sum);
   }
   return undefined;
 }
@@ -125,10 +144,32 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
     // a width or a min-width wider than the panel. The head's Status cell is checked too: it shares the column, so a
     // min-width on it alone widens every row's Status. The column's least width is the widest of its min-widths and
     // its runs that cannot wrap, plus padding, so with both held to 16ch it fits beside File's 24ch.
-    assert.equal(wider(w, last, 16), undefined, `${what} sets no width over 16ch`);
+    // Bug it catches too: a padding, border or margin was not read, so `th.tests-status { padding-left: 500px }`, or a
+    // large padding on a chip, pushed Status past the panel and the case still passed. The sides, nested, are held to
+    // 8ch: 16ch and 8ch with File's 24ch and its padding stay inside the Small panel.
+    assert.equal(wider(w, last, 16, 8), undefined, `${what} sets no width over 16ch and no sides over 8ch`);
   }
   assert.ok(rowOf(w, X).querySelector('.tests-status .tests-whole-cost'), 'the wholeOnly row shows its cost sentence');
   assert.ok(rowOf(w, E2E).querySelector('.tests-status .tests-proxy-why'), 'the proxy row shows its why');
+});
+
+// Bug it catches: the width check read only width and min-width, so a large padding on the Status heading or on a chip
+// in a Status cell widened Status past the Small panel and the case above still passed. This adds the review's proof
+// rule (and the same padding on a chip) to app.css's rules, and the check must name each one.
+test('Tests proxy: a large padding on the Status heading or on a Status chip fails the Small panel width check', () => {
+  const w = boot({ tab: 'tests', width: 1440 });
+  deliver(w, snap());
+  const st = w.document.createElement('style');
+  st.textContent = `${cssAt(1440)}\n.tests-table th.tests-status { padding-left: 500px; }\n.tests-table .tests-status .chip-ok { padding-right: 500px; }`;
+  w.document.head.append(st);
+  setSize(w, 'tests', 'small');
+  const table = panel(w, 'tests').querySelector('.tests-scroll > .tests-table');
+  const head = table.querySelector('thead th.tests-status'), chip = table.querySelector('tbody td.tests-status .chip-ok');
+  assert.ok(head && chip, 'the Status heading and a Status cell with an ok chip are drawn');
+  const proof = 'th.tests-status { padding-left: 500px }';
+  assert.match(wider(w, head, 16, 8) || '', /^<th class="[^"]*tests-status[^"]*"> and its parents in the cell have sides of 508px/, `with ${proof}, the heading is named`);
+  const msg = wider(w, chip.closest('td'), 16, 8) || '';
+  assert.match(msg, /^<span class="chip chip-ok[^"]*"> and its parents in the cell have sides of 524px/, `with .chip-ok { padding-right: 500px }, the chip is named: ${msg}`);
 });
 
 // Bug it catches: the sticky Status heading is a stacking context of its own, so its hint (below it, z-index 5) is held
