@@ -1160,7 +1160,7 @@ land() { # <card> <issue> <worktree> <commit message> [extra json for the landed
   landone "$@" {hk}>&-; rc=$?; exec {hk}>&-; return $rc
 }
 landone() { # <the arguments of land()>
-  local err sha l p base tip want x i h tn b='[]' a=("$@") g=() ls=() wts=() shas=() paths=() cov='' # cov: the batch's commits so far whose landed lines a push reads as reviewed (contractcovered())
+  local err sha l p base tip want x i h tn m o b='[]' a=("$@") g=() ls=() wts=() shas=() paths=() cov='' # cov: the batch's commits so far whose landed lines a push reads as reviewed (contractcovered())
   # Another card has the landing turn (turnon()): none of this one's cards lands before it.
   if tn=$(turnon); then for ((i = 0; i < ${#a[@]}; i += 5)); do [ "${a[i]}" != "$tn" ] || tn=''; done; [ -z "$tn" ] || { echo "$TURNHELD"; return 1; }; fi
   [ $# -le 5 ] || b=$(for ((i = 0; i < $#; i += 5)); do printf '%s\n' "${a[i]}"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
@@ -1176,7 +1176,15 @@ landone() { # <the arguments of land()>
     x=$(jq -c --argjson d "$(diffsize "$3")" --argjson e "$(ending)" --argjson b "$b" --argjson te "$(testedits "$3")" \
       '. + {diff: $d} + $e + (if $b == [] then {} else {batch: $b} end) + if $te == [] then {} else {testedits: $te} end' <<<"$x") \
       || { echo "cannot read the card's diff"; return 1; }
-    git -C "$3" diff --cached --binary --no-renames > "$3.patch" && printf '%s\n' "$4" > "$3.msg" \
+    # Unmet Done-when items (dwopen(), lib/dwopen.sh) keep the issue open: its Closes line says Refs, and the landed
+    # line names them (open) for the push's comment on the issue (dwkept()). Any other line of the message that GitHub
+    # reads as a close (DWCLOSES: a commit trailer `Fixes: #<issue>`, say) refuses the landing, naming that line.
+    m=$4; o='[]'; l=''; [ "$2" = 0 ] || o=$(dwopen "$1") || { echo "$o; nothing was landed"; return 1; }
+    [ "$o" = '[]' ] || { m=$(jq -rn --arg m "$4" --arg n "$2" '$m | sub("(?m)^Closes #\($n)$"; "Refs #\($n)")') && x=$(jq -c --argjson o "$o" '. + {open: $o}' <<<"$x") \
+      && l=$(jq -rn --arg m "$m" --arg r "$DWCLOSES" '[$m | split("\n") | to_entries[] | select(.value | test($r; "i"))] | first // empty | "line \(.key + 1), \(.value[0:200] | @json)"'); } \
+      || { echo "the commit message of card $1 could not be made to keep its issue open; nothing was landed"; return 1; }
+    [ -z "$l" ] || { echo "card $1 lands with Done-when items not met, but $l of its commit message would close an issue on GitHub; nothing was landed"; return 1; }
+    git -C "$3" diff --cached --binary --no-renames > "$3.patch" && printf '%s\n' "$m" > "$3.msg" \
       && mapfile -d '' -O "${#paths[@]}" paths < <(git -C "$3" diff --cached --name-only --no-renames -z) || { echo "cannot read the card's diff"; return 1; }
     p=$(cardpatch "$3") # read before the private index is named: cardpatch() reads the worktree's own
     want=$(export GIT_INDEX_FILE="$3.index"; git read-tree "$tip" && fits "$3.patch" "$p" 2>&1 && git write-tree) \

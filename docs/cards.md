@@ -265,6 +265,14 @@ instead, with its text up to the next empty line or heading. Conveyor then cuts 
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
 
+A card can land when its last check counts an item as not met: a `D<n> not met:` line, no line, or a met line with
+no evidence. Such a card does not close its issue. Its commit says `Refs #N` in place of `Closes #N`, and so does its
+part of the pull request with Land as `pr`, and the merge of that pull request does not close the issue. When the
+push sends it, Conveyor adds a comment to the issue that names each unmet item, and the issue stays open. On the
+card's timeline, its last line is `issue kept open`. A retry that lands a kept patch with no build uses the check of
+the card that the patch came from. If a commit trailer of such a card would close an issue on GitHub (`Fixes: #N`,
+for example), the card does not land, and its reason names that line.
+
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
 <why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a

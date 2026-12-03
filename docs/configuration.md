@@ -1797,15 +1797,16 @@ Land as sets where the push sends the cards that landed. Either way, each card l
 order, and each next card builds on the last.
 
 - `main`: the push sends main to the default branch of the remote (`remote` and `defaultBranch` in the pack). Each
-  card's `Closes #N` line closes its issue when the push reaches the remote.
+  card's `Closes #N` line closes its issue when the push reaches the remote. A card that lands with Done-when items
+  not met has `Refs #N` instead, and its issue stays open (see [Build](cards.md#build)).
 - `pr`: the push sends main to the branch `conveyor/landing` and keeps one pull request open from it into the
   default branch. The first push opens the pull request, and so does the first push after you merge it. Each later
   push updates it. Conveyor never pushes the default branch, except that a release pushes its commits and tag. The
-  issues close when you merge the pull request.
+  issues close when you merge the pull request, except the issue of a card that landed with Done-when items not met.
 
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
-`Closes #N` line, the title, the card id, its Done-when check (how many items are met, and each `D<n>` line of the
-reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
+`Closes #N` line (`Refs #N` for a card that landed with Done-when items not met), the title, the card id, its
+Done-when check (how many items are met, and each `D<n>` line of the reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
 When the pack's `privacy.mode` is `public`, a line of a card's report that the privacy check flags is left out of the
 pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags shows
 `(no title)`. The card records keep the whole line, and the push does not stop.

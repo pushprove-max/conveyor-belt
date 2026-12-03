@@ -460,6 +460,9 @@ def lname(ln, nth):
     if st == "pushed":
         fl = ln.get("flaky")
         return "pushed" + (f" (flaky: passed alone: {', '.join(fl.get('files'))})" if isinstance(fl, dict) else "")
+    # An issue a card landed with unmet Done-when items (open, lib/dwopen.sh dwkept()) stays open.
+    if st == "issue" and r == "ok" and isinstance(ln.get("open"), list) and ln.get("open"):
+        return "issue kept open"
     if st in ("push", "issue"):
         ok = {"push": ("push", "push failed"), "issue": ("issue closed", "issue not closed")}[st]
         return ok[0] if r == "ok" else ok[1]

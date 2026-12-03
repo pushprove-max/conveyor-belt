@@ -511,6 +511,8 @@ class CardRecord(Shape):
     pingedAt: Date = ABSENT
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
+    # The unmet Done-when items a landed card keeps its issue open for, on its landed and issue lines (lib/dwopen.sh).
+    open: AStrs = ABSENT
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT
