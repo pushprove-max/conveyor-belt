@@ -103,4 +103,15 @@ for x in '{"foremanNoteAt":null}' '{"foremanNoteAt":"soon"}' '{"foremanNoteAt":"
   w=null; [[ $x != *T11* ]] || w='"2026-11-12T11:00:00Z"'
   [ "$(data '.panels.machine.data.foremen[1].lastNoteAt')" = "$w" ] || fail "with no blocked card and two's snapshot $x, two's last note time is not $w: $(data "$FM")"
 done
+# Bug (self-heals list h46cc1069948c): a main-red fix card has issue 0 and a name (conveyor/lib/snapshot.sh), which
+# Needs you shows, but the Foreman's waiting line said "#0". It is named as Needs you names it: by its name, or by its
+# card id when the name is missing or empty.
+B0='[{card: "c-30", issue: 0, name: "Main is red (abc1234)", title: "Fix main", reason: "tests failed", since: "2026-11-12T08:00:00Z", foreman: {note: "on it", ask: false, since: "2026-11-12T09:40:00Z"}},
+  {card: "c-31", issue: 0, title: "Fix main", reason: "tests failed", since: "2026-11-12T08:00:00Z", foreman: {note: "on it", ask: false, since: "2026-11-12T09:40:00Z"}},
+  {card: "c-32", issue: 0, name: "", title: "Fix main", reason: "tests failed", since: "2026-11-12T08:00:00Z", foreman: {note: "on it", ask: false, since: "2026-11-12T09:40:00Z"}}]'
+B0=$(jq -cn "$B0")
+publish "$B0"
+v=$(data '.panels.machine.data.foremen[1].waiting')
+[ "$v" = '["Limit: 91% of the week used","Foreman has it: two: Main is red (abc1234) Fix main","Foreman has it: two: c-31 Fix main","Foreman has it: two: c-32 Fix main"]' ] \
+  || fail "a main-red fix card of no issue is not named by its name, or else its card id, in two's Foreman waiting (blocked: $B0): $v"
 echo "PASS: dashboard-foreman-notes"

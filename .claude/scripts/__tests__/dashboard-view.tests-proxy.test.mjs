@@ -53,6 +53,32 @@ test('Tests proxy: at 1440px no text in the Status cell of a 37-line proxy row i
   assert.equal(stuck(w, cell, 40), undefined);
 });
 
+// The first element in cell (or the cell itself) whose width or min-width app.css sets wider than max ch, said as the
+// element and the value, or undefined. jsdom gives a ch value in px by the element's font size, so max ch is read the
+// same way, from a probe span in the element. A value in a unit other than px or ch is said too: it cannot be held to max.
+// An element that takes no room in the column (not shown, or placed absolute or fixed, as a head's hint), and all in
+// it, is passed over: its width does not widen the column.
+function wider(w, cell, max) {
+  const out = [];
+  for (const el of [cell, ...cell.querySelectorAll('*')]) {
+    if (out.some((o) => o.contains(el))) continue;
+    const s = w.getComputedStyle(el), probe = w.document.createElement('span');
+    if (s.display === 'none' || /^(absolute|fixed)$/.test(s.position)) { out.push(el); continue; }
+    probe.style.minWidth = `${max}ch`;
+    el.append(probe);
+    const limit = w.getComputedStyle(probe).minWidth;
+    probe.remove();
+    const cap = /^(\d+(?:\.\d+)?)px$/.exec(limit);
+    assert.ok(cap, `${max}ch reads as px in <${el.tagName.toLowerCase()} class="${el.className}">: ${limit}`);
+    for (const [prop, v] of [['width', s.width], ['min-width', s.minWidth]]) {
+      if (/^(|auto|0)$/.test(v)) continue;
+      const px = /^(\d+(?:\.\d+)?)px$/.exec(v);
+      if (!px || Number(px[1]) > Number(cap[1])) return `<${el.tagName.toLowerCase()} class="${el.className}"> has ${prop}: ${v}, over ${max}ch (${limit}) or not in px`;
+    }
+  }
+  return undefined;
+}
+
 // The first text in cell (or the cell itself) with a run that cannot break longer than max characters, said as the
 // element and the run, or undefined: a nowrap or pre text is one run, else each word with no overflow-wrap is one.
 function stuck(w, cell, max) {
@@ -94,7 +120,12 @@ test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the 
     assert.equal(s.position, 'sticky', `${what} stays in view while the figures scroll`);
     assert.equal(s.right, '0px', `${what} sits at the scroller's right edge`);
     assert.equal(s.backgroundColor, fill, `${what} has the panel's fill, so the figures under it do not show through`);
-    if (tr.dataset.file) assert.equal(stuck(w, last, 16), undefined, `${what} fits its 16ch`);
+    if (tr.dataset.file) assert.equal(stuck(w, last, 16), undefined, `${what} has no run that cannot wrap past its 16ch`);
+    // Bug it catches (self-heals list h76f932a21198): the run check alone passed a Status cell, or a chip in it, given
+    // a width or a min-width wider than the panel. The head's Status cell is checked too: it shares the column, so a
+    // min-width on it alone widens every row's Status. The column's least width is the widest of its min-widths and
+    // its runs that cannot wrap, plus padding, so with both held to 16ch it fits beside File's 24ch.
+    assert.equal(wider(w, last, 16), undefined, `${what} sets no width over 16ch`);
   }
   assert.ok(rowOf(w, X).querySelector('.tests-status .tests-whole-cost'), 'the wholeOnly row shows its cost sentence');
   assert.ok(rowOf(w, E2E).querySelector('.tests-status .tests-proxy-why'), 'the proxy row shows its why');

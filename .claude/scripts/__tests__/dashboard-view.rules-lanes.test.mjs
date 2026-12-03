@@ -155,11 +155,14 @@ test('Rules lanes: at 100 cards at once, the Undo of Default puts back each of t
 // Bug this guards: at cap 2 with more lanes saved (`control lanes`), an edit sent only the two lanes drawn, and
 // `control lanes` replaced the saved list, so the others were lost with their kinds; Undo put back only the two. The
 // edit and its Undo each send only the lanes they change, so the host keeps the rest (t_lanesedit).
+// The host answers the edit with the lanes it saved, as `control lanes` does (self-heals list h65e2e60e98d0): answered
+// with the lanes before the edit, the case expected an Undo from those, which the host's from check refuses.
 test('Rules lanes: an edit and its Undo send only the lanes they change', async () => {
-  const w = shownWith(2, [['issue'], [], ['test'], [], ['red']]);
+  const w = shownWith(2, [['issue'], [], ['test'], [], ['red']]), saved = [[], [], ['test'], [], ['red']];
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, saved).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(row(w), 'lane-1-issue-off').click()), lanesSent([[], null]), 'Taking GitHub issues off Card 1 at cap 2 sends Card 1 open and keeps the rest');
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], [['issue'], [], ['test'], [], ['red']]),
-    'Undo of it sends Card 1 as it was and keeps the rest');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], saved),
+    'Undo of it sends Card 1 as it was and keeps the rest, from the lanes the host saved');
 });
 
 // Bug this guards: a starting shape sent only the lanes that differ from the snapshot, null for the rest. Drawn at cap 2
@@ -168,9 +171,11 @@ test('Rules lanes: an edit and its Undo send only the lanes they change', async 
 // the lanes it changed, and the host keeps each lane past those drawn (t_lanesedit).
 test('Rules lanes: a starting shape sends every lane drawn, and its Undo only the lanes it changed', async () => {
   const w = shownWith(2, [['issue'], []]);
+  // The host answers with the lanes All open saved (self-heals list h65e2e60e98d0): the Undo goes from those.
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], []], [['issue'], []]), 'All open at cap 2 sends both lanes open, Card 2 too');
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], [['issue'], []]),
-    'Undo of All open sends Card 1 as it was and keeps Card 2 as the host has it');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], [[], []]),
+    'Undo of All open sends Card 1 as it was and keeps Card 2 as the host has it, from the lanes the host saved');
 });
 
 // Bug this guards: drawn at cap 2 with `[["issue"],[]]`, after a `control lanes '[["issue"],["test"]]'` the Board had

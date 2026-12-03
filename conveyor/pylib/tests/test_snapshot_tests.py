@@ -113,7 +113,22 @@ def records(st, s2, s3):
         line("cC-6", 6, "review", "08T03:00:00", reason="ok\nCOVERED-BY: t/a.test.sh: the same\nmore"),
         line("cC-6", 6, "landed", "08T04:00:00", sha="c" * 40, product=False),
         line("cD-7", 7, "picked", "09T00:00:00", title="seven"),
-        line("cD-7", 7, "blocked", "09T01:00:00", result="blocked", reason="build: stuck")))
+        line("cD-7", 7, "blocked", "09T01:00:00", result="blocked", reason="build: stuck"),
+        # Three failed steps of t/b.test.mjs, each landed with the code only (self-heals list h49888ac090a4). cF-10's
+        # one case failed on main too: no catch. cG-11's card case y failed again beside x, which failed in the first
+        # run and passed the run again (flaky, in rerun as verdicts() and failline() keep it); cH-12's card case y
+        # failed beside x, which failed on main too: each a catch. Bugs caught: a main failure counted as caught, and a
+        # flaky or main sibling in the same file hid the card's own catch.
+        *(x for c, n, fs, rr, vs in (
+            ("cF-10", 10, ["x"], None, [("x", "main")]),
+            ("cG-11", 11, ["y"], {"exit": 1, "failures": {"files": [{"file": "t/b.test.mjs", "cases": [{"line": "not ok 1 - x", "name": "x"}]}], "of": 2, "timeout": None},
+                                     "tail": "first"},
+             [("x", "flaky"), ("y", "card")]),
+            ("cH-12", 12, ["x", "y"], None, [("x", "main"), ("y", "card")])) for x in (
+            line(c, n, "test", "09T02:00:00", result="fail", failures={"files": [{"file": "t/b.test.mjs", "cases": [{"line": f"not ok - {k}", "name": k} for k in fs]}],
+                                                                       "of": 2, "timeout": None},
+                 verdicts=[{"case": f"t/b.test.mjs: {k}", "verdict": v} for k, v in vs], **({"rerun": rr} if rr else {})),
+            line(c, n, "landed", "09T03:00:00", sha=s3, product=True)))))
     write(os.path.join(st, "retried.jsonl"), jl(line("cR-8", 8, "test", "08T05:00:00", times={"t/b.test.mjs": 0.75})))
     write(os.path.join(st, "archive", "ended.jsonl"), jl(line("cE-9", 9, "test", "07T05:00:00", times={"t/a.test.sh": 2.5}, clocks={"t/a.test.sh": 5})))
     write(os.path.join(st, "control.json"), json.dumps({"testsFrom": "2026-11-05T00:00:00Z", "tests": {"cli": "claude", "model": "claude-opus-5-5",
@@ -242,7 +257,7 @@ class Same(unittest.TestCase):
         self.assertEqual((a["cases"], [x["state"] for x in a["optimize"]]), (["one", "two"], ["open"]))
         b = next(x for x in t["files"] if x["file"] == "t/b.test.mjs")
         self.assertEqual(([x["kind"] for x in b["hollow"]], b["caught"], [x["state"] for x in b["optimize"]]),
-                         (["no-assert", "defined-only"], 1, ["blocked"]))
+                         (["no-assert", "defined-only"], 3, ["blocked"]))
         never = {x["file"]: (x["neverRun"] or {}).get("kind") for x in t["files"]}
         self.assertEqual([never[k] for k in ("t/bad.test.sh", "t/skip.test.py", "t/notes.test.md")], ["load", "skipped", "patterns"])
         self.assertEqual(next(x for x in t["files"] if x["file"] == "t/old.test.sh")["removed"], True)

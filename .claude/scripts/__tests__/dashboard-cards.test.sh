@@ -769,9 +769,13 @@ q '.panels.machine.data.foremen | map([.projects, .held, .since]) == [[["sample"
 # notes Needs you shows, but the Foremen were read from the file's records alone: Projects and Foremen had no row.
 echo 'sess-1 2026-11-12T08:00:00Z' > "$FM/session"
 jq --arg s "$T/fstate" 'del(.records) | .stateDir = $s' "$T/host.before" > "$MAIN/conveyor/host.json"
-printf '%s\n%s\n%s\n@@end\n' "$P" "$P_URL" 1794000000 > "$T/ssh-out" # the host's answer for its one record
+# Bug it catches too (self-heals list h2cbb965e4bcf): the host's blocked card had no Foreman note, so a default project
+# whose live note never reached its Foreman row passed on the session mark here alone.
+PF=$(jq -c '.needsYou.blocked[0].foreman = {note: "retries after #12", ask: false, since: "2026-11-12T09:40:00Z"}' <<< "$P")
+printf '%s\n%s\n%s\n@@end\n' "$PF" "$P_URL" 1794000000 > "$T/ssh-out" # the host's answer for its one record
 run
 q '.panels.machine.data | .foremenError == null and (.foremen | map([.projects, .held, .since]) == [[["project"], true, "2026-11-12T08:00:00Z"]])' "a host file with no records has its one project's Foreman"
+q '.panels.machine.data.foremen[0].waiting | index("Foreman has it: project: #13 Broken") != null' "the default project's live Foreman note on its blocked card #13 reaches its Foreman row"
 : > "$FM/session"
 # Bug (issue 454): with the belt on an ssh host, a record's main is the host's path, not on this machine; the Foreman
 # runs here in a checkout whose origin is that repository and marks its claim there, and the page read only under

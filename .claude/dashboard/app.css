@@ -1382,7 +1382,9 @@ strong.text-pill { font-weight: 700; }
 /* The table's eleven columns need about 750px even with each head wrapped (File keeps 24ch), more than a Small panel
    has at 1440px (about 420px): the Status column stays at the right edge of .tests-scroll and the figures scroll under
    it, so Status is read with no sideways scroll. Each chip and each line in it wraps (a wholeOnly file's cost sentence
-   was one nowrap line wider than the panel), so the column is as narrow as its 16ch: File's 24ch and Status fit. */
+   was one nowrap line wider than the panel), and no part of it sets a width over 16ch: the least width the column
+   needs is its 16ch min-width, or its longest word when that is longer, plus its padding. With words of 16 characters
+   or fewer, File's 24ch and Status fit; the table may give the column more than that when the panel has room. */
 .tests-table .tests-status { position: sticky; right: 0; min-width: 16ch; background: var(--surface); box-shadow: -1px 0 0 var(--surface-2); }
 /* A sticky cell is a stacking context of its own: the Status heading's hint (.tests-hint, below it) stays at the
    heading's level, so the heading stacks above the rows' Status cells, which would paint over the hint. */

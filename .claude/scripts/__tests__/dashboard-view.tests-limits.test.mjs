@@ -149,10 +149,18 @@ test('Tests: the #457 hard box shows when the snapshot names it; Take a file off
   d.panels.tests.data.tests.settings.slowIssues = true;
   deliver(w, d);
   assert.equal(lim(w, 'box'), null);
+  // Bug it catches (self-heals list h98fbbd580bc5): a refresh that adds or removes the hard box row rebuilt Test
+  // limits, so the Slow on purpose row, and a focus in it, was replaced. No other case checks the removal.
+  const purpose = lim(w, 'purpose');
+  assert.ok(purpose, 'the Slow on purpose row is drawn');
   const named = full();
   named.panels.tests.data.tests.settings.box = { on: true };
   next(w, named);
   assert.match(lim(w, 'box').textContent, /Hard box for each test file.*On/);
+  assert.equal(lim(w, 'purpose'), purpose, 'the hard box row comes: Slow on purpose stays the node it was');
+  next(w, full());
+  assert.equal(lim(w, 'box'), null, 'a snapshot with no settings.box removes the hard box row');
+  assert.equal(lim(w, 'purpose'), purpose, 'the hard box row goes: Slow on purpose stays the node it was');
   for (const on of [true, false]) {
     const s = full();
     s.panels.tests.data.tests.settings.slowIssues = on;

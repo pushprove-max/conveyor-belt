@@ -1846,8 +1846,9 @@ the file.
 The Caught column shows how often a test file caught a real bug. Conveyor counts it from the card records: a card
 Test step failed in the file, the card landed, and its landed change did not change the file. So the fix went into
 the code. When the landed change did change the file, the file was changed to pass. Point at the count to see how
-often that happened. A step of a card that did not land counts neither way. A file with 20 runs on record or more
-and no catch shows "Never caught anything" in grey text, which is not a status chip. A file that never fails may
+often that happened. A step of a card that did not land counts neither way. A step whose failed cases in the file
+all have the verdict Main or Flaky (see Fails often below) also counts neither way, as the card's change did not make
+them fail. A file with 20 runs on record or more and no catch shows "Never caught anything" in grey text, which is not a status chip. A file that never fails may
 check nothing.
 
 A file shows "Fails often" when 2 or more card Test steps failed in it for a reason outside the card's own change.

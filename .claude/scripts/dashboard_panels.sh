@@ -650,10 +650,10 @@ PANELS_JQ='
         # same limit, on, says it paused its picks (machinedaywhy(), conveyor/lib/records.sh): an old pause never pairs with a limit changed since.
         def dayusd: (.snap.health.machine | objects | .dayUsd | numbers) // 0;
         # A Foreman with its notes on its projects'"'"' blocked cards, read as Needs you reads them (given), at each publish: a note holds the role (the snapshot gives one only while the session
-        # that wrote it lives); lastNoteAt: its newest note'"'"'s time, kept after the note ends (foreman_notes, $fnt); a note that asks the owner nothing (Foreman has it) is waiting on it.
+        # that wrote it lives); lastNoteAt: its newest note'"'"'s time, kept after the note ends (foreman_notes, $fnt); a note that asks the owner nothing (Foreman has it) is waiting on it, its card named as Needs you names it (named(), panels/needs.js): a card of no issue (issue 0, a main-red fix) by its name, else its card id; any other by #<issue>.
         def fmlive: . as $f | [$R[] | select(.repo | IN($f.projects | arrays | .[])) | . as $r | .snap.needsYou.blocked | arrays | .[] | objects | select(given($r) | not)
-          | select(.foreman | objects | .note | type == "string") | {repo: $r.repo, issue, title, ask: (.foreman.ask == true)}] as $n | . + {held: (.held == true or ($n | length > 0)),
-          lastNoteAt: ([$f.projects | arrays | .[] | strings | $fnt[.] | strings] | max), waiting: (((.waiting | arrays) // []) + [$n[] | select(.ask | not) | "Foreman has it: \(.repo): #\(.issue) \(.title)"])};
+          | select(.foreman | objects | .note | type == "string") | {repo: $r.repo, label: (if .issue == 0 then ((.name | strings | select(. != "")) // (.card | strings) // "#0") else "#\(.issue)" end), title, ask: (.foreman.ask == true)}] as $n | . + {held: (.held == true or ($n | length > 0)),
+          lastNoteAt: ([$f.projects | arrays | .[] | strings | $fnt[.] | strings] | max), waiting: (((.waiting | arrays) // []) + [$n[] | select(.ask | not) | "Foreman has it: \(.repo): \(.label) \(.title)"])};
         ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
       {error: null, data: {host: $conv.host, dayUsd: $dl,
         state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
