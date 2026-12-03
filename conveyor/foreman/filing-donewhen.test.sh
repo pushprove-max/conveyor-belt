@@ -210,6 +210,12 @@ case_ lastbody
 # overrode it, so the file's section passed a last body without one.
 printf 'Benefit: a row.\n## Done when\n- The row shows.\n' > "$M/good.md"
 nodonewhen 'gh issue create --title x --body "$(cat good.md)" --body '\''Benefit: a row.'\'
+# Bug caught: when the last `"$(cat <file>)"` body could not be read, the first entry (good.md) read nothing for it
+# and the hook refused with the missing-section text, so the Foreman was told to add a section, not to fix the path.
+local c="gh issue create --title 'Benefit: a row.' --body \"\$(cat good.md)\" -b\"\$(cat none.md)\""
+out=$(hook "$c")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("none.md") and contains("cannot be read"))' <<<"$out" >/dev/null \
+  || fail "an unreadable last body file was not refused by its path; command: $c; output: $out"
 # Bug caught (follow-up F2 of #2034): filing_cmd took the first `gh api` of the line as the filing, so a PATCH of one
 # issue before a valid post to the issues list had its body file read, and the post was refused.
 printf 'It breaks.\n' > "$M/a.md"

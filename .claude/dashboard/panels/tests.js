@@ -340,7 +340,8 @@
   const control = (args) => ['control', { action: 'test-settings', args, repo: S.d.repo }];
 
   // ---- the actions ----
-  const ACTS = { judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case' };
+  const ACTS = { judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case',
+    'suite-plan': 'Suite speed plan' };
   const FILES_MAX = 20;  // the most files of one action on a list of them, as dashboard_server.py's TEST_FILES_MAX
   const RUNNER_WHY = 'It runs other test files, and each of them is timed on its own.';
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };

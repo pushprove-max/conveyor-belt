@@ -445,6 +445,16 @@ test('Health Performance: a local bottleneck callout opens Machine tuning on the
   assert.equal(asks(w).length, n, 'Live stops when Machine tuning opens');
 });
 
+// Bug: a reading with both an AI provider retry and a full disk showed one callout only (the host check made an
+// else-if of the AI provider one), so a disk warning was hidden while the AI provider retried.
+test('Health Performance: one reading with an AI provider retry and a full disk shows both callouts', async () => {
+  const both = { disk: { readMBps: 1, writeMBps: 1, freePct: 5 }, ai: { claude: { sessions: 1, ttftSec: 1, retries: { 429: 2, 529: 0 } } } };
+  const w = page({ 'perf?range=5m': reply(PERF('5m', both)) });
+  await click(tab(w, 'Health', 'Performance'));
+  assert.deepEqual(callouts(w).map((b) => b.dataset.kind), ['api', 'host'], 'both the AI provider and the host callout');
+  assert.deepEqual(said(callouts(w)[1]), ['The disk has only 5% free.']);
+});
+
 // jsdom draws no layout or theme, so only the stylesheet can show that the new parts take each colour from the theme:
 // each colour that draws them (a line's stroke, a point's fill, a segment's background) is in their rule, and is a
 // theme variable that the light and the dark theme both set. Bug: a rule that lost its stroke or fill drew nothing.

@@ -258,7 +258,9 @@ dw_part() {
   if [ "$rc" = 4 ]; then { [ "$FT_NCAT" -gt 0 ] || [ -z "$f" ]; } && FT_DWODD=$dw; dw=''; fi
   if [ -n "$dl" ] && [ "$k" -lt $((FT_NCAT - 1)) ]; then
     lw=$(shell_word "${12-}") lb=$(cd_dir "$8" "${10}" '' "$9")
-    if lf=$(at_dir "$lb" "$lw") && [ -f "$lf" ] && lc=$(cat "$lf" 2>/dev/null); then dc=$lc; dw+=$'\n'$dc; fi
+    # A last file that cannot be read is the body gh files, unread: FT_UNREAD names it, as filing_part names its own.
+    # shellcheck disable=SC2034 # FT_UNREAD: read by the refusals (filing-cause.sh), which source this file
+    if lf=$(at_dir "$lb" "$lw") && [ -f "$lf" ] && lc=$(cat "$lf" 2>/dev/null); then dc=$lc; dw+=$'\n'$dc; else FT_UNREAD=${lf:-$lw}; fi
   fi
   return 0
 }

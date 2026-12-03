@@ -10,14 +10,12 @@
 
   // ---- the setup of a repository not yet onboarded ----
   // It asks every row the Rules tab draws (rules()) but those NOT_ASKED names. Its steps are the Rules groups (SETS of
-  // panels/rules.js), in the order STEP_SETS gives by their key, each with the rows of its parts by their rule, under
+  // panels/rules.js), in SETS's order, each with the rows of its parts by their rule, under
   // the part's heading (partOf); a row no group has (a rule added to the Rules tab later) is asked in a last step,
   // Other rules. At most 8 steps.
-  const STEP_SETS = ['queue', 'models', 'belt', 'testing', 'landing', 'spend', 'automation'];
   const OTHER_STEP = 'Other rules';
-  // The steps as [name, its rules], from SETS, in STEP_SETS's order.
-  const onbGroups = () => STEP_SETS.map((key) => SETS.find(([k]) => k === key)).filter(Boolean)
-    .map(([, name, , parts]) => [name, parts.flatMap((x) => x.slice(2))]);
+  // The steps as [name, its rules], from SETS, in its order.
+  const onbGroups = () => SETS.map(([, name, , parts]) => [name, parts.flatMap((x) => x.slice(2))]);
   // Each key of control-defaults.json that no Rules tab row sets (a row's data-keys: ROWKEYS, rules-moves.js), with why it is not asked;
   // and the row not asked: cores. The pack's own setup
   // answers stay with /conveyor-belt:setup.

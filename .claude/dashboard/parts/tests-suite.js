@@ -16,14 +16,13 @@
 // against the newest one of a commit that holds the cards (the plan's after); until that run, it says it waits for one.
 (function () {
   'use strict';
-  let S, num, list, obj, one, tests, button, say, send, progress, copy, mmss, used, limitOf, actions, live, tmodel,
-    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw;
+  let S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
+    clockTook, field, plural, NO_SEAT, TITLE_MAX, draw, NAME;
   const TARGET = '10';  // the target's minutes until one is typed: suiteaudit.py's default (--target)
   const MINUTES = /^[1-9][0-9]{0,3}$/, MINUTES_MAX = 1440;  // a target, as dashboard_server.py's suite_plan_ok and lib/suiteplan.sh take it
   const FILE_MAX = 4 * 8192;  // the most a filing's texts may be, as dashboard_server.py's SUITE_FILE_BODY
   // The accelerators the box shows, by the name the plan's facts give each: [name, words].
   const CHIPS = [['testTmpfs', 'tmpfs'], ['test.poolCommand', 'Worker pool'], ['test.cache', 'Manifest cache']];
-  const NAME = 'Suite speed plan';
   const now = () => obj(tests() && tests().suiteNow);
   const suite = () => obj(now() && now().run);
   const plan = () => { const p = obj(tests() && tests().suitePlan); return p && typeof p.id === 'string' ? p : null; };
@@ -92,11 +91,7 @@
     const text = S.texts.get(a.id) || '';
     el.dataset.id = a.id;
     head.append(h('span', 'board-label', NAME));
-    if (a.state === 'queued') head.append(progress(`Waiting: ${NAME}`), h('span', 'board-from', 'Queued.'));
-    else {
-      const lim = limitOf(a), u = used(a);
-      head.append(progress(`Time used: ${NAME}`, u, lim), h('span', 'board-from', lim ? `Running: ${mmss(u)} of the ${mmss(lim)} time limit` : `Running: ${mmss(u)} used`));
-    }
+    head.append(...actNow(a, false));
     const out = h('pre', 'tests-out', text || 'Started. Its text shows here as it comes.');
     out.setAttribute('aria-live', 'polite');
     btns.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'suite-stop', `Stop: ${NAME}`,
@@ -229,8 +224,9 @@
   }
 
   window.DASH_APP.part('tests-suite', function (shared) {
-    ({ S, num, list, obj, one, tests, button, say, send, progress, copy, mmss, used, limitOf, actions, live, tmodel,
+    ({ S, num, list, obj, one, tests, button, say, send, actNow, copy, actions, live, tmodel,
       clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
+    NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
     return { suitePart };
   });

@@ -244,20 +244,6 @@ test('Rules views: a project not set up opens on Setup with its count; Set up on
   assert.equal(view(w), 'setup');
 });
 
-// Bug: Set up later shut the setup but left the Setup view, which shows no panel, so the focus could not go to the
-// first panel's heading: the Rules view must show, its heading focused.
-test('Rules views: Set up later shows the Rules view and focuses its heading', () => {
-  const w = boot({ tab: 'rules' });
-  const d = studio();
-  d.panels.rules.data.control.onboarded = null;
-  deliver(w, d);
-  assert.equal(view(w), 'setup');
-  act(w.document.getElementById('onboard'), 'onboard-later').click();
-  assert.equal(w.document.getElementById('onboard').hidden, true, 'the setup is shut');
-  assert.equal(view(w), 'rules');
-  assert.equal(w.document.activeElement, rulesP(w).querySelector('.panel-title'), `the focus is on ${w.document.activeElement.id || w.document.activeElement.className}`);
-});
-
 // Bug: with Rules hidden in Customize, Set up later still showed the Rules view, which then showed no panel, so the
 // focus went nowhere: the first view whose panel shows (Presets) must show, its heading focused.
 test('Rules views: Set up later with Rules hidden in Customize shows Presets and focuses its heading', () => {

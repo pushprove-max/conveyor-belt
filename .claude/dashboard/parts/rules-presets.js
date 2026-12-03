@@ -52,7 +52,7 @@
   const FIXSEATS = ['fix', 'testFix'], ANYSEAT = SEATS.concat(FIXSEATS);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
   // Each rule: its key, name, what it does (null for a rule whose Rules row has them in ROWCOPY, panels/rules.js, filled from there when
-  // rules.js asks for the part), its group in the editor (a key of SETS, panels/rules.js), and its choices ([value, words], or
+  // rules.js asks for the part), its group in the editor (a key of SETS, read by groupOf() for a rule no row shows), and its choices ([value, words], or
   // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels), kinds (kinds),
   // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
@@ -118,19 +118,20 @@
     lanes: ['lanes', 'laneLend'], suite: ['suiteMachine'], mutation: ['mutwhen', 'mutmin'], never: ['never'], followupdepth: ['followupdepth'],
     'start-collaborator': ['startCollaborator'], flakyheld: ['flakyheld'], account: ['account'], 'review-account': ['reviewAccount'], serena: ['serena'],
     dayusd: ['dayusd'], docsweeps: ['docsweeps'], harmbatch: ['harmbatch'] };
-  // The preset rule k in the editor's groups (SETS): [the part's heading (partOf, of the row that shows it), the row's
-  // place in SETS]; a rule no row shows (the Tests and fix seats, Blocked cards in a row) takes the first row of its
-  // group's first part.
+  // The preset rule k in the editor's groups (SETS): its row (rowOf); its group (groupOf), the one whose parts hold that
+  // row, or for a rule no row shows (the Tests and fix seats, Blocked cards in a row) its own in RULES, where it takes
+  // the first row of its group's first part; and placeOf, [the part's heading (partOf, of that row), the row's place in SETS].
+  const rowOf = (k) => Object.keys(ROWS).find((r) => ROWS[r].includes(k)) || null;
+  const groupOf = (k) => { const s = SETS.find((x) => x[3].some((p) => p.slice(2).includes(rowOf(k)))); return s ? s[0] : RULE.get(k)[3]; };
   function placeOf(k) {
-    const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === RULE.get(k)[3]);
-    const row = Object.keys(ROWS).find((r) => ROWS[r].includes(k)) || (set ? set[3][0][2] : null);
+    const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === groupOf(k)), row = rowOf(k) || (set ? set[3][0][2] : null);
     return row ? [partOf(row), rows.indexOf(row)] : [null, -1];
   }
   // The elements (el) of the rules of keys ks in group g, in the order of SETS, with a part's heading (head) before the
   // first rule of each part.
   function byPart(g, ks, el, head) {
     let part = null;
-    return ks.filter((k) => RULE.has(k) && RULE.get(k)[3] === g).sort((a, b) => placeOf(a)[1] - placeOf(b)[1]).flatMap((k) => {
+    return ks.filter((k) => RULE.has(k) && groupOf(k) === g).sort((a, b) => placeOf(a)[1] - placeOf(b)[1]).flatMap((k) => {
       const [name] = placeOf(k), sub = name && name !== part ? [head(name)] : [];
       part = name;
       return sub.concat([el(k)]);
@@ -144,8 +145,7 @@
     const all = Object.entries(s).filter(([k]) => k !== 'rules').concat(Object.entries(r)), rank = (k) => (RULE.has(k) ? RULES.indexOf(RULE.get(k)) : 999);
     return all.sort((a, b) => rank(a[0]) - rank(b[0])); };
   const toSet = (pairs) => pairs.reduce((s, [k, v]) => { if (UNDER.has(k)) { s.rules = s.rules || {}; s.rules[k] = v; } else s[k] = v; return s; }, {});
-  // The part of a set with no row in the editor (lanes, accounts, rules.dayusd: settings `preset save` keeps that RULES
-  // lacks), in the set's own shape; and a set with that part put back, so an edit or an import keeps each as it is.
+  // The part of a set with no row in the editor (settings `preset save` keeps that RULES lacks), in the set's own shape; and a set with that part put back, so an edit or an import keeps each as it is.
   const unshown = (set) => { const s = set && typeof set === 'object' ? set : {}, r = s.rules && typeof s.rules === 'object' ? s.rules : {};
     const top = Object.entries(s).filter(([k]) => k !== 'rules' && !RULE.has(k)), under = Object.entries(r).filter(([k]) => !RULE.has(k));
     return Object.assign(Object.fromEntries(top), under.length ? { rules: Object.fromEntries(under) } : {}); };
@@ -205,9 +205,9 @@
   }
   // The names of the host file's accounts; null when the snapshot does not say.
   const hostAccounts = () => (Array.isArray(S.d.accounts) ? S.d.accounts.filter((x) => typeof x === 'string') : null);
-  // The seats whose CLI Apply checks: the editor's (SEATS) and the fix and testFix seats, which have no row in it. A fix
+  // The seats whose CLI Apply checks: the Rules tab's (SEATS) and the fix and testFix seats, which have no Rules tab row. A fix
   // seat that names a model alone (no CLI) is the builder's CLI, so never kept.
-  const CLISEATS = SEATS.concat(['fix', 'testFix']);
+  const CLISEATS = ANYSEAT;
   // Why Apply keeps the change of rule k to v as it is, or null: a seat whose CLI is not installed (has) or an account the
   // host file does not list (names), as presetdiff() (lib/preset.sh) says. A null has or names keeps nothing.
   function keptWhy(k, v, has, names) {
@@ -455,7 +455,7 @@
   // A card's summary chips: what the preset sets of these rules, in this order, the first 4 that it sets. A value
   // that says nothing at a glance (no card limit, a dollar limit Off, the pack's setting) gives no chip.
   const HIGHLIGHT = [['cap', (v) => (typeof v === 'number' ? plural(v, 'card', 'cards') : null)], ['start', (v) => (v === 'held' || v === 'queue' ? `Start: ${fmt('start', v)}` : null)],
-    ['landAs', (v) => (v === 'pr' ? 'Target: PR' : v === 'main' ? 'Target: Main' : null)], ['cardusd', (v) => (typeof v === 'number' && v > 0 ? `$${v}/card` : null)], ['issueusd', (v) => (typeof v === 'number' && v > 0 ? `$${v}/issue` : null)],
+    ['landAs', (v) => (v === 'pr' ? 'Target: PR' : v === 'main' ? 'Target: Main' : null)], ['cardusd', (v) => (typeof v === 'number' && v > 0 ? `${usd(v)}/card` : null)], ['issueusd', (v) => (typeof v === 'number' && v > 0 ? `${usd(v)}/issue` : null)],
     ['push', (v) => (typeof v === 'boolean' ? `Auto-push ${v ? 'on' : 'off'}` : null)], ['testskip', (v) => (v === true ? 'No Test step' : null)], ['split', (v) => (v === 'on' || v === 'shadow' ? `Split: ${fmt('split', v)}` : null)]];
   const highlights = (set) => HIGHLIGHT.map(([k, said]) => said(at(set, k))).filter(Boolean).slice(0, 4);
   function presetList(rec) {
