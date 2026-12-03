@@ -313,7 +313,8 @@ def psheals(acts, i):
 def psnap(f):
     """tests.patternScan (pssnap(), lib/patternscan.sh): {running: of all the pattern scans' records, the one running
     now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
-    last (the greatest end), with its selfHeals (psheals()), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
+    last (the greatest end), with its selfHeals (psheals()) and filed, each card filed ({"<n>": its issue or card}, the text
+    values alone; {} with none), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
     commits on main after it, None with no watermark or one main does not hold), lastScanId, lastScanAt and patterns,
     and tracked (each landed pattern with a number in baselinePerWeek and afterPerWeek, with delta, the second less the
     first). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's presets made in Python (presetlist(), pylib/snapshot/parts.py, given the preset settings as the keys
-of pylib/snapshot/facts.py), against the shell snapshot's (snapshot(), lib/snapshot.sh) on the same state folder:
-field by field the same JSON text. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+of pylib/snapshot/facts.py), against the value the bash snapshot gave (snapshot(), lib/snapshot.sh) on the same state
+folder: field by field the same JSON text. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_presets.py."""
 # unit: conveyor/pylib/snapshot/facts.py
 # unit: conveyor/pylib/snapshot/assemble.py
@@ -41,17 +41,14 @@ MINE = {"conveyorPreset": 1, "presets": [
 CONTROL = {"cap": 4, "pushCheck": True, "rules": {"teststep": "solo", "teststeponly": False, "pushbatch": False},
            "preset": {"id": "solo", "version": 1, "at": "2026-11-09T10:00:00Z", "set": {"cap": 1, "pushCheck": True,
                       "rules": {"teststep": "solo", "teststeponly": False, "pushbatch": False}}, "was": None}}
-# stub: gh that gives nothing, first on PATH, so the shell snapshot asks no real GitHub: no network in a test.
+# stub: gh that gives nothing, first on PATH, so the snapshot asks no real GitHub: no network in a test.
 GH = "#!/bin/sh\nexit 1\n"
 
-# The shell snapshot of the fixture (snapshot(), lib/snapshot.sh): its presets field; then the preset settings its
-# hand-off gives the Python snapshot, each from its one source (lib/preset.sh, suitetag() of lib/control.sh, CLINAMES),
-# and the limits names() loaded (snapargs()).
+# The preset settings the engine's hand-off (snapfacts(), lib/snapshot.sh) gives the Python snapshot, each from its one
+# source (lib/preset.sh, suitetag() of lib/control.sh, CLINAMES), and the limits names() loaded (snapargs()).
 SHELL = r"""
 export CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 XDG_CONFIG_HOME=$3
 . "$4/conveyor.sh" state-dir > /dev/null && for l in $SNAPLIBS; do . "$4/lib/$l.sh" || exit 9; done && names || exit 9
-r=$(snapshot) || exit 8
-jq -c '.presets' <<<"$r"
 jq -cn --arg p0 "$PRESETS0" --arg p "$PRESETS" --arg t "$PRESETTOP" --arg r "$PRESETRULES" --arg s "$(suitetag)" --arg c "$CLINAMES" \
   '["presets0=\($p0)", "presets=\($p)", "presettop=\($t)", "presetrules=\($r)", "suitetag=\($s)", "clinames=\($c)"]'
 jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
@@ -59,13 +56,26 @@ jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}"
 """
 
 
+def want(d):
+    """The presets field the bash snapshot gave of the fixture: each built-in of lib/presets.json as it is with builtin
+    true, then yours whole (the key this version does not know taken out), the two skipped and the preset in force."""
+    with open(os.path.join(CONVEYOR, "lib", "presets.json"), encoding="utf-8") as f:
+        built = [{**p, "builtin": True} for p in jqv.loads(f.read())["presets"]]
+    yours = [{"id": "mine", "name": "Mine", "version": 2, "set": {"cap": 3, "rules": {"P1": False}}, "builtin": False, "what": "", "from": None},
+             {"id": "night", "name": "Night", "version": 1, "set": {"cap": 1}, "builtin": False, "what": "", "from": None}]
+    return {"file": os.path.join(d, "cfg", "conveyor", "presets.json"), "unread": None, "presets": built + yours,
+            "skipped": [{"id": "mine", "key": "nosuchrule", "why": "this version of Conveyor has no such rule"},
+                        {"id": "broken", "key": None, "why": "not a whole preset: it needs an id, a name, a version and a set"}],
+            "here": {"id": "solo", "version": 1, "at": "2026-11-09T10:00:00Z", "name": "Solo", "now": 1, "changed": ["cap"]}}
+
+
 class Same(unittest.TestCase):
-    def test_presets_as_the_shell(self):
+    def test_presets(self):
         """Bug caught: the Python snapshot refused the preset settings (presets0, presets, presettop, presetrules,
-        suitetag: not keys of facts.py), so the shell's hand-off could not give them and presetlist() read none; and
+        suitetag: not keys of facts.py), so the engine's hand-off could not give them and presetlist() read none; and
         presetlist() left out cap0, host and suitetag, which the preset reader needs (presetcall(), lib/preset.sh), so
-        it was refused: presets was null where the shell snapshot lists the built-ins, yours, the skipped key and the
-        preset in force. Also: the presets0 and presets paths left out of the daemon's check of each path it is given
+        it was refused: presets was null where the bash snapshot listed the built-ins, yours, the skipped key and the
+        preset in force (want() is its value). Also: the presets0 and presets paths left out of the daemon's check of each path it is given
         (assemble.PATHS, each through mine()), and the process's clock left at UTC on a host outside UTC (a patch of TZ
         around the run that put the variable back but not the clock)."""
         with tempfile.TemporaryDirectory() as d:
@@ -86,14 +96,9 @@ class Same(unittest.TestCase):
                    "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
             rc, out, err = snapfix.bash(SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, **env)
             self.assertEqual(rc, 0, err[-2000:])
-            got, keys, consts = out.splitlines()
-            want = jqv.loads(got)
+            keys, consts = out.splitlines()
             keys = json.loads(keys)
-            # The shell snapshot reaches what the fixture is built for: without it the comparison below proves little.
-            self.assertIsInstance(want, dict, f"the shell snapshot has no presets: {got}")
-            self.assertEqual([p["id"] for p in want["presets"] if not p.get("builtin")], ["mine", "night"])
-            self.assertTrue(want["skipped"], want)
-            self.assertEqual((want["here"]["id"], want["here"]["changed"]), ("solo", ["cap"]))
+            w = want(d)
             pout, perr = io.StringIO(), io.StringIO()
             # The run is the daemon's own (snapshotrun()), its mine() a spy that calls the real one: a snapshotrun()
             # that stops giving mine() to assemble.run() then checks no path, and the spy sees none. The snapshot's
@@ -110,9 +115,9 @@ class Same(unittest.TestCase):
                 self.assertIn(kv[k], checked, f"the {k} path {kv[k]} was not given to the daemon's check of each path (daemon.snapshotrun(), assemble.PATHS)")
             py = jqv.loads(pout.getvalue())["presets"]
             self.assertIsInstance(py, dict, "the Python snapshot has no presets")
-            self.assertEqual(sorted(py), sorted(want))
-            for k in want:
-                self.assertEqual(enc(py[k]), enc(want[k]), f"presets.{k}: the Python snapshot's is the first, the shell's the second")
+            self.assertEqual(sorted(py), sorted(w))
+            for k in w:
+                self.assertEqual(enc(py[k]), enc(w[k]), f"presets.{k}: the Python snapshot's is the first, the bash snapshot's the second")
 
     def test_presets0_without_the_rest_refused(self):
         """Bug caught: a hand-off that gives presets0 but leaves out another preset key (here suitetag) was taken, and

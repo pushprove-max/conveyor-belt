@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """The ports of the snapshot's jq (pylib/snapshot/): each on fixtures, against the jq it ports run on the same fixtures
-(jq/track.jq, jq/metrics.jq with CARDRUNS of lib/snapshot.sh, jq's own sort, group and round), so a card's track, its
-metrics and the order of a list are what the Board reads today when Python makes them. jq runs once a case: what the
-port must give is what jq gives, not a copy of it kept here. Run by conveyor/unit/unit.sh when a module named below
+(jq/track.jq, jq/metrics.jq, jq's own sort, group and round), so a card's track, its metrics and the order of a list
+are what the Board reads today when Python makes them. jq runs once a case: what the port must give is what jq gives,
+not a copy of it kept here; but the card runs, whose jq (CARDRUNS) the bash snapshot had and is gone, are checked
+against what that jq gave. Run by conveyor/unit/unit.sh when a module named below
 changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_ports.py."""
 # unit: conveyor/pylib/snapshot/track.py
 # unit: conveyor/pylib/snapshot/metrics.py
 # unit: conveyor/pylib/snapshot/jqv.py
 # unit: conveyor/pylib/snapshot/onmain.py
+import hashlib
 import importlib
 import json
 import os
 import sys
-import tempfile
 import unittest
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -22,13 +23,12 @@ track = importlib.import_module("pylib.snapshot.track")
 metrics = importlib.import_module("pylib.snapshot.metrics")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 onmain = importlib.import_module("pylib.snapshot.onmain")
-cardruns = importlib.import_module("pylib.cardruns")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 enc = jqv.enc
 NOW, ln, RUNS, SAMPLES = snapfix.NOW, snapfix.ln, snapfix.RUNS, snapfix.SAMPLES
 
 
-jq, source, quoted = snapfix.jq, snapfix.source, snapfix.quoted
+jq, source = snapfix.jq, snapfix.source
 
 
 # Cards whose logs take each branch of the two reduces of the track (Seventeen and Six): a card landed, pushed and its
@@ -83,24 +83,21 @@ class Track(unittest.TestCase):
 
 
 
+# What the bash snapshot's jq (METRICS and CARDRUNS, run by pylib/cardruns.py) gave of RUNS and SAMPLES: the sha256
+# and size of the cards' line (5055 bytes, too long to keep here), and the waits.
+RUNSSHA, RUNSSIZE = "842946031b17894c895beff9b120bf5250cf3743168cd93f744fda3a2d9814c0", 5055
+WAITS = '[{"from":1794276000,"to":1794279600},{"from":1794292200,"to":1794294000},{"from":1794299400,"to":1794301200}]'
+
+
 class Runs(unittest.TestCase):
-    def test_cardruns_is_jq_cardruns(self):
-        # Each card with its metrics and its runs' sums, and every wait, as pylib/cardruns.py gets them from jq (METRICS
-        # and CARDRUNS): the snapshot's cost, metrics and rates rows are all made of these.
-        with tempfile.TemporaryDirectory() as d:
-            p = {k: os.path.join(d, k) for k in ("cards", "kept", "out", "prog", "smp")}
-            with open(p["cards"], "w", encoding="utf-8") as f:
-                f.write("".join(json.dumps(c) + "\n" for c in RUNS))
-            with open(p["prog"], "w", encoding="utf-8") as f:
-                f.write(source("jq/metrics.jq") + "\n" + quoted("lib/snapshot.sh", "CARDRUNS"))
-            with open(p["smp"], "w", encoding="utf-8") as f:
-                f.write("".join(json.dumps(s) + "\n" for s in SAMPLES))
-            cardruns.main(p["cards"], p["kept"], p["out"], p["prog"], p["smp"], str(NOW), "60", "needs yes:")
-            with open(p["out"], encoding="utf-8") as f:
-                want = f.read().split("\n")
+    def test_cardruns_is_the_bash_cardruns(self):
+        # Bug caught: each card with its metrics and its runs' sums, and every wait, otherwise than the bash
+        # snapshot's jq (METRICS and CARDRUNS) gave them: the snapshot's cost, metrics and rates rows are all made of
+        # these.
         out, waits = metrics.cardruns(RUNS, NOW, SAMPLES, 60, "needs yes:")
-        self.assertEqual(enc(out), want[0])
-        self.assertEqual(enc(waits), want[1])
+        b = enc(out).encode("utf-8")
+        self.assertEqual((hashlib.sha256(b).hexdigest(), len(b)), (RUNSSHA, RUNSSIZE), f"the cards are not the bash snapshot's: {enc(out)[:2000]}")
+        self.assertEqual(enc(waits), WAITS)
 
 
 class Values(unittest.TestCase):

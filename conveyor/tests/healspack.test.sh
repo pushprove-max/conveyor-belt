@@ -160,10 +160,11 @@ t_healspacksnap() {
     {id: "h-4", time: "2026-11-04T00:00:00Z", finding: "[P2] other/o.sh:3 a slow redraw"},
     {id: "h-5", time: "2026-11-05T00:00:00Z", finding: "[P3] `lib/a.sh` names an old default"},
     {id: "h-6", time: "2026-11-06T00:00:00Z", finding: "a wrong word"}'
-  fx_in '. "$SRC/lib/snapshot.sh" && healssnap'
+  loop snapshot --fresh > "$T/$CASE/snap" 2> "$T/$CASE/snap.err"; RC=$?
+  jq -c .selfheals "$T/$CASE/snap" > "$T/$CASE/run.out" 2>&1 || RC=1
   [ "$RC" = 0 ] && [ "$(jq -c '.entries | map([.id, .file, .line, .tests])' "$T/$CASE/run.out")" \
     = '[["h-6",null,null,[]],["h-5","lib/a.sh",null,["tests/a.test.sh","tests/b.test.sh"]],["h-4","other/o.sh",null,[]],["h-3","lib/shared.sh",12,[]],["h-2","tests/a.test.sh",7,[]],["h-1","lib/a.sh",5,["tests/a.test.sh","tests/b.test.sh"]]]' ] \
-    || fail "healssnap of lib/a.sh:5, tests/a.test.sh:7, lib/shared.sh:12, other/o.sh:3, \`lib/a.sh\` and no file gave (exit $RC): $(head -c 2000 "$T/$CASE/run.out")"
+    || fail "the snapshot's selfheals of lib/a.sh:5, tests/a.test.sh:7, lib/shared.sh:12, other/o.sh:3, \`lib/a.sh\` and no file gave (exit $RC): $(head -c 2000 "$T/$CASE/run.out")"
 }
 
 # Bug (issue 1922): the Board's batch sheet counted the cards in the page, by a copy of healsgroups(), so its button

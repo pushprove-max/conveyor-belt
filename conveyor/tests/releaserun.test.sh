@@ -47,11 +47,11 @@ wait_poll [ -e "$STUB/go2" ]; sleep 1' # sleep: the run takes a second at least,
 }
 # Bugs (#27): the Release panel shows a project that does not release with Conveyor (no docs/releases/ on main), and
 # fills in the tag's next minor (0.1.0 with no tag) where main already holds the notes of the release being prepared
-# (docs/releases/1.0.0.md). The engine's own releasemain() (lib/snapshot.sh),
+# (docs/releases/1.0.0.md). The snapshot's own releasemain() (pylib/snapshot/release.py),
 # called on one main as it moves.
 t_relnext() {
   setup '[]'
-  relmain() { relcall releasemain | jq -c "${1:-[.tag, .next, .notes, .releases]}"; }
+  relmain() { relpy 'release.releasemain(f)' | jq -c "${1:-[.tag, .next, .notes, .releases]}"; }
   relput() { mkdir -p "$R/${1%/*}" && printf '%s\n' "$2" > "$R/$1" && git -C "$R" add "$1" && git -C "$R" commit -q -m "add $1" || fail "the fixture could not be made"; }
   [ "$(relmain)" = '[null,"0.1.0",false,false]' ] || fail "a main with no docs/releases/ and no tag: $(relmain)"
   relput docs/releases/1.0.0.md '# 1.0.0'
@@ -72,7 +72,7 @@ t_relnext() {
   git -C "$R" tag v1.9.0 && git -C "$R" tag v1.10.0 && git -C "$R" tag v2.0.0-rc1
   [ "$(relmain)" = '["v1.10.0","1.11.0",false,true]' ] || fail "with tags v1.9.0, v1.10.0 and v2.0.0-rc1, not v1.10.0 and its next minor: $(relmain)"
 }
-# Bug it catches: each snapshot ran git log, git rev-list and jq over main's commits since the tag, though main and
+# Bug it catches: each snapshot ran git log and git rev-list over main's commits since the tag, though main and
 # its tags had not moved. releasemain() keeps its JSON in $STATE.release under a key of main's head, the newest tag and
 # main's docs/releases/ tree: an unchanged main gives the kept JSON back (here one marked by hand, so a remade one
 # shows), and a new commit, tag or notes file, or a kept file that is not JSON, makes it again. Bug it catches too: the
@@ -81,7 +81,7 @@ t_relnext() {
 t_relcache() {
   local f n
   setup '[]'
-  relmain() { relcall releasemain | jq -c "${1:-[.tag, .count, (.commits | length), .marked]}"; }
+  relmain() { relpy 'release.releasemain(f)' | jq -c "${1:-[.tag, .count, (.commits | length), .marked]}"; }
   relmark() { { sed -n 1p "$f"; sed -n 2p "$f" | jq -c '.marked = true'; } > "$f.new" && mv -f "$f.new" "$f" || fail "the kept release could not be marked"; }
   f=$(relcall eval 'printf %s "$STATE.release"')
   [ -n "$f" ] && [ ! -e "$f" ] || fail "the kept release is not new: $f"
@@ -90,16 +90,17 @@ t_relcache() {
   [ "$(relmain '.commits[0].subject')" = '"fix: change 55"' ] || fail "the commits listed are not the newest first: $(relmain '.commits[0]')"
   [ "$(sed -n 1p "$f")" = "$(git -C "$R" rev-parse HEAD) v1.0.0 $(git -C "$R" rev-parse refs/tags/v1.0.0) " ] || fail "the key is not main's head and the tag (no docs/releases/): $(sed -n 1p "$f")"
   relmark
-  # Bug it catches: a cache hit that still ran git log, git rev-list and jq -Rcs before it gave the kept JSON back.
-  # relspy runs releasemain() with git and jq wrapped to log those three calls to $T/$CASE.spy.
-  relspy() { rm -f "$T/$CASE.spy"; relcall eval 'git() { case $1 in log|rev-list) echo "git $1" >> "$T/$CASE.spy";; esac; command git "$@"; }
-    jq() { [ "$1" != -Rcs ] || echo "jq -Rcs" >> "$T/$CASE.spy"; command jq "$@"; }; releasemain' | jq -c "$1"; }
+  # Bug it catches: a cache hit that still ran git log and git rev-list before it gave the kept JSON back. relspy runs
+  # releasemain() with a git first on PATH that logs those two calls to $T/$CASE.spy.
+  mkdir -p "$T/$CASE/spybin" && printf '#!/usr/bin/env bash\ncase $1 in log|rev-list) echo "git $1" >> %q;; esac\nexec %q "$@"\n' "$T/$CASE.spy" "$(command -v git)" > "$T/$CASE/spybin/git" \
+    && chmod +x "$T/$CASE/spybin/git" || fail "the spy could not be made"
+  relspy() { rm -f "$T/$CASE.spy"; RELPATH=$T/$CASE/spybin relpy 'release.releasemain(f)' | jq -c "$1"; }
   [ "$(relspy .marked)" = true ] || fail "an unchanged main did not give the kept release back: $(relmain)"
   [ ! -s "$T/$CASE.spy" ] || fail "an unchanged main ran these before it gave the kept release back: $(tr '\n' ' ' < "$T/$CASE.spy")"
   git -C "$R" commit -q --allow-empty -m 'fix: one more' || fail "the fixture could not be made"
-  # The spy sees the three calls when main moved, so its empty log above is not a spy that sees nothing.
+  # The spy sees the two calls when main moved, so its empty log above is not a spy that sees nothing.
   [ "$(relspy '[.tag, .count, (.commits | length), .marked]')" = '["v1.0.0",56,50,null]' ] || fail "a new commit on main did not make the release again: $(relmain)"
-  [ "$(sort "$T/$CASE.spy" 2>/dev/null | tr '\n' ' ')" = 'git log git rev-list jq -Rcs ' ] || fail "the spy did not log git log, git rev-list and jq -Rcs when main moved: $(cat "$T/$CASE.spy" 2>/dev/null)"
+  [ "$(sort "$T/$CASE.spy" 2>/dev/null | tr '\n' ' ')" = 'git log git rev-list ' ] || fail "the spy did not log git log and git rev-list when main moved: $(cat "$T/$CASE.spy" 2>/dev/null)"
   relmark; git -C "$R" tag v1.1.0
   [ "$(relmain)" = '["v1.1.0",0,0,null]' ] || fail "a new v* tag did not make the release again: $(relmain)"
   relmark; mkdir -p "$R/docs/releases" && printf '# 1.2.0\n' > "$R/docs/releases/1.2.0.md" && git -C "$R" add docs/releases && git -C "$R" commit -q -m 'docs: notes' || fail "the fixture could not be made"
@@ -108,13 +109,13 @@ t_relcache() {
   [ "$(relmain '[.next, .count]')" = '["1.2.0",1]' ] || fail "a kept release that is not JSON was given back: $(relmain '[.next, .count]')"
 }
 # #2148: the Release panel waits for a draft saved in the state folder (relnotesfile(), lib/relskip.sh), which the
-# snapshot's release names in drafts (reldrafts(), lib/snapshot.sh). Bugs it catches: drafts left out, a draft with no
+# snapshot's release names in drafts (drafts(), pylib/snapshot/release.py). Bugs it catches: drafts left out, a draft with no
 # text or a file that is no X.Y.Z named, and a draft saved or removed after main's release was kept (an unchanged
 # main gives the kept JSON back, here marked by hand so a remade one shows) not seen until main moved.
 t_reldrafts() {
   local d f
   setup '[]'
-  relmain() { relcall releasemain | jq -c "${1:-[.drafts, .marked]}"; }
+  relmain() { relpy 'release.releasemain(f)' | jq -c "${1:-[.drafts, .marked]}"; }
   d=$(relcall relnotesfile 1.1.0) && d=${d%/*} && f=$(relcall eval 'printf %s "$STATE.release"') || fail "the fixture could not be made"
   [ "$(relmain)" = '[[],null]' ] || fail "with no state release folder, drafts is not []: $(relmain)"
   mkdir -p "$d" && printf '# 1.2.0\n' > "$d/1.2.0.md" && printf '# 1.1.0\n' > "$d/1.1.0.md" && printf ' \n\n' > "$d/1.3.0.md" && printf 'x\n' > "$d/notes.md" \

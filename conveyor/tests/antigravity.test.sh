@@ -11,6 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -58,9 +59,10 @@ t_agybuild() {
   [ "$(jq -c .model "$ST/control.json")" = '{"cli":"antigravity","model":"gem-1","effort":"high"}' ] \
     || fail "control model antigravity gem-1 high did not set the builder seat: $(jq -c .model "$ST/control.json")"
   [ "$(loop clis | jq -c .antigravity)" = '["gem-1","gem-2-high"]' ] || fail "conveyor.sh clis does not list antigravity with the models agy lists: $(loop clis)"
-  # The Board's seat pickers (modelsettings' clis): antigravity for each seat, as each can be saved on it.
-  fx_in 'modelsettings | jq -c "[.builder, .reviewer, .judge] | map(.clis.antigravity.efforts | length)"'
-  [ "$(cat "$T/$CASE/run.out")" = '[5,5,5]' ] || fail "modelsettings: antigravity and its efforts are not offered for each seat (builder, reviewer, judge): $(cat "$T/$CASE/run.out")"
+  # The Board's seat pickers (the snapshot's modelSettings clis): antigravity for each seat, as each can be saved on it.
+  # The snapshot is built in this shell (snapfresh), whose PATH has the agy stub; the tests' state daemon's has not.
+  out=$(snapfresh 2>/dev/null | jq -c '.modelSettings | [.builder, .reviewer, .judge] | map(.clis.antigravity.efforts | length)')
+  [ "$out" = '[5,5,5]' ] || fail "the snapshot's modelSettings: antigravity and its efforts are not offered for each seat (builder, reviewer, judge): $out"
   # The calls, one a line: the tool and its arguments, as agy names them. The test run asks for a larger heap than the
   # cap, which the guard refuses: one with no heap flag is run capped, not refused.
   jq -cn '["run_command", {CommandLine: "node --max-old-space-size=8192 --test a.test.js", Cwd: "."}], ["run_command", {CommandLine: "rg two"}], ["run_command", {CommandLine: "cat a.txt"}],

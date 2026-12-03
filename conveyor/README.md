@@ -3378,26 +3378,15 @@ socket named.
 The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold
 exactly. The message names the place of that number. Change that number, then run the action
-again. A number such as `50.0` is kept as it is written. To compare these actions with the shell's own, set
-`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh control` or `conveyor.sh preset`. These actions then run both ways:
-the `control` actions that `CTLPY` in `conveyor/lib/control.sh` names, and the `preset` actions `list`, `show`, `diff`,
-`apply`, `putback` and `undo`. The two ways use one clock and one read of the newest issue number. The other actions,
+again. A number such as `50.0` is kept as it is written. The `control` actions and the snapshot run only in Python.
+To compare the `preset` actions `list`, `show`, `diff`, `apply`, `putback` and `undo` with the shell's own, set
+`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh preset`. These actions then run both ways. The two ways use one
+clock and one read of the newest issue number. The other actions,
 such as `preset save`, `export`, `import` and `delete`, run only in the shell. When the exit codes, the bytes they print or the bytes of `control.json` are not the same, the command says
 how they differ and exits 1. The shell's change stays, and the action ends as it does without the check. With
-`CONVEYOR_PY_VERIFY=1` in the engine's environment, each seat, route, key and account a session asks for is also
-worked out both ways. When the two are not the same, stderr says which one differs, but not its value (a key can be
-in it), and the session gets no answer for it.
-
-To compare the snapshot with the shell's own build, set `CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh snapshot`
-(or in the environment of `conveyor.sh watch`). Each build of the snapshot then runs both ways, at one clock
-(`CONVEYOR_NOW` when you set it). Two
-readings of the machine can change between the two builds, so they can differ by a small amount: `health.diskFreeKb`
-by 1,048,576 KB (1 GiB) or less, and `testSlots.used` by 2 or less. When any other field is not the same, stderr
-names each field that differs (the first 20) with both values. The build is then not kept, and the snapshot exits 3.
-The Board shows the last snapshot that was kept, with the first line of that message as the reason the snapshot
-could not be made. An input of the snapshot (such as the card records) can change while the builds run. So the
-Python build runs once before the shell's build and once after it, and a field passes when the shell's build has it
-as one of the two Python builds has it. The snapshot you get is the second Python build.
+`CONVEYOR_PY_VERIFY=1` in the engine's environment, each account folder a session asks for is also worked out both
+ways. When the two are not the same, stderr says which one differs, but not its value, and the session gets no
+answer for it.
 
 The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conveyor/unit/unit.sh` runs them with
 `unittest` when the module changes, and all of them when `unit.sh` changes. A failed case makes `unit.sh` exit 1.

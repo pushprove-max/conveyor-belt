@@ -13,6 +13,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/daemon.py
 import calendar
 import contextlib
+import fcntl
 import glob
 import importlib
 import io
@@ -80,7 +81,7 @@ def fixture(d):
     return st, [f"main={main}", f"cards={cards}", "repo=example/ex", f"host={d}/host.json", f"home={d}", f"github={gh}",
                 f"now={NOW}", "tz=UTC", f"testpool=2:{d}/slots", f"cache={d}/cache", "shut=shut by hand", "ownshut=shut by the owner",
                 "engshut=shut by the engine", "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3",
-                'efforts={"claude":["low","high"]}', "snapkeep=20", "pushkeep=100", "flakydays=14", "locklimit=5", "tamax=3",
+                f"efforts={snapfix.quoted('lib/paths.sh', 'EFFORTS')}", "snapkeep=20", "pushkeep=100", "flakydays=14", "locklimit=5", "tamax=3",
                 "tadebugmax=3", "tadebuglimit=2700", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]',
                 "nowmax=3", "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}',
                 "clinames=", "clibin={}", "clittl=600", "limitcmd=false", f"bwhy={json.dumps(snapfix.BWHY)}"]
@@ -157,6 +158,29 @@ class Assemble(unittest.TestCase):
             self.assertEqual(json.load(f)["held"], [11], "the hold was not written during the copy")
         r = json.loads(out)
         self.assertEqual([x["issue"] for x in r["queue"]["order"]], [11], out[:600])
+
+    def test_adopt_lock_limit(self):
+        """Bug caught (#1489, the Python port of the shell's t_snaplimit): the snapshot's adopt of new issues waited on
+        the card records' lock past its limit, wrote its hold without the lock, or gave up the copy with it. Here
+        another writer holds the lock past the limit (1 s) while the control record holds every issue from #0 on and
+        has seen none: copy() must return 3 (the copy taken, the hold not saved) and leave the control record as it was."""
+        ctl = os.path.join(self.st, "control.json")
+        self.addCleanup(write, ctl, "{}\n")
+        was = '{"start":"held","startHeld":[{"from":0,"to":null}]}\n'
+        write(ctl, was)
+        f = assemble.Facts(self.st, assemble.parse([*self.args, "locklimit=1"]))
+        err = io.StringIO()
+        with open(f.state, "a", encoding="utf-8") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            k, rc = records.copy(f, ISSUES, err)
+        self.assertEqual(rc, 3, f"copy() of a lock held past its limit: {err.getvalue()}")
+        with open(ctl, encoding="utf-8") as h:
+            self.assertEqual(h.read(), was, "adopt wrote its hold without the card records' lock")
+        self.assertIn(LANDED, "".join(k.cards), "the copy was not taken once adopt gave up")
+        # The same record with the lock free: adopt holds the new issues, so the fixture does reach the hold.
+        k, rc = records.copy(f, ISSUES, err)
+        with open(ctl, encoding="utf-8") as h:
+            self.assertEqual((rc, json.load(h).get("held")), (0, [4, 5, 11]), err.getvalue())
 
     def test_pause_hook_points(self):
         """Bug caught: the Python build has no pause points, so a case that holds the build through CONVEYOR_SNAP_HOOK

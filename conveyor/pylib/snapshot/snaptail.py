@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot adds to its record ($d/out, snapmain.out()) before it prints it (lib/snapshot.sh snapshot(),
-past "> $d/out"): moved.json and the since of each issue in Held and Queue (movedsaw(), lib/control.sh), declined and
+past "> $d/out"): moved.json and the since of each issue in Held and Queue (movedsaw()), declined and
 declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommands, serena (bench.py), cost.replay,
 testActions, tests and testMap (tests.py; tests.settings.survey, tests.suitePlan and tests.suiteNow: suite.py), bench
 (bench.py), and cost.unpriced's order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and
@@ -77,7 +77,27 @@ def ruled(e, c):
 
 def movedsaw(f, o, t):
     """movedsaw <cols> <saw>, under moved.json's lock (the caller's): moved.json written with this sight, which it
-    gives; None when it cannot be worked out or written (moved.json then as it was)."""
+    gives; None when it cannot be worked out or written (moved.json then as it was).
+
+    The sight is the columns the snapshot saw ({"<issue>": {col, other, alone, by}}) when it listed the issues (t). An
+    issue in the column it was in keeps its time; one released from Held (left) and seen in Queue came there when it
+    was released; one in another column, seen for the first time, or released and seen back in Held, is dated t (when
+    it came there before the first snapshot is not known; when it was opened is not it). What was known at t or later
+    (a later snapshot's, a hold's or a release's) is kept as it is, so a snapshot that ends after a newer one never
+    writes its older sight over it; an issue no longer open is dropped. What it gives is its own sight, not what was
+    kept: a hold or release that came while it ran dates the column it moved the issue to, not the one this snapshot
+    shows. An issue the snapshot saw in Held with your hold as the only reason (alone), which the control record no
+    longer holds, is not dated: its entry stays as it is, so a hold taken back after the copy (a refused `unblock`) is
+    not written as a move to Held. One that a rule or something else keeps in Held is dated, whatever happened to your
+    hold. A release of an entry with no `by` (rules: the rules it saw) did not move an issue the snapshot saw in Held
+    with something besides your hold and the rules (other: a label, a dependency) or that those rules exclude: the
+    entry loses that left (one with no column goes), and the issue counts as held, so a label, or a rule turned off
+    before the release, keeps its Held time. A rule turned off after the release brings it back to Held: that entry
+    keeps its left. So does a first dependency it waits on, added after the release (dep, moveddep(), lib/control.sh):
+    for that entry its dependencies do not count (nodep in place of other), but a label or anything else besides them
+    still does. An entry with no column (a release before the first sight) is not kept. moved.json that cannot be read,
+    or does not hold an object, is read as {}; a control record that cannot be read leaves gone empty: the snapshot
+    keeps the holds it saw."""
     p = f.path("MOVED")
     try:
         m = loads(readtext(p) or "") if os.path.isfile(p) else None

@@ -60,7 +60,7 @@ def snapargs(main, d, sh):
     tdl)."""
     return [f"main={main}", f"cards={d}/cards", "repo=example/ex", f"host={d}/cfg/conveyor/host.json", f"home={d}", f"now={NOW}", "tz=UTC",
             f"testpool=2:{d}/slots", f"cache={d}/cache", "shut=shut by hand", "ownshut=shut by the owner", "engshut=shut by the engine",
-            "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3", 'efforts={"claude":["low","high"]}', "snapkeep=20",
+            "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3", f"efforts={quoted('lib/paths.sh', 'EFFORTS')}", "snapkeep=20",
             "pushkeep=100", f"flakydays={sh['fd']}", "locklimit=5", f"tamax={sh['tam']}", f"tadebugmax={sh['tdx']}",
             f"tadebuglimit={sh['tdl']}", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]', "nowmax=3",
             "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}', "clinames=", "clibin={}",

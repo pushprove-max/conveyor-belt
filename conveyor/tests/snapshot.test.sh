@@ -51,7 +51,7 @@ t_snaptestskip() {
 # build's pause point cardruns (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh), just before the card runs are read,
 # sends that TERM to its own group from the hook, which ignores it, as a step started after the TERM was sent: it never
 # gets it. The hook stands for that step for 1 s and notes whether the snapshot's scratch folder (in its own TMPDIR)
-# was still there all that time. Run with both builds (snapboth, helpers/snapboth.sh). Bug it catches: a stopped
+# was still there all that time (snapboth, helpers/snapboth.sh). Bug it catches: a stopped
 # snapshot that removes its folder while the step it runs still reads it, or a stop that ends the snapshot made
 # beside it.
 t_snapstop() { snapboth snapstopcase; }

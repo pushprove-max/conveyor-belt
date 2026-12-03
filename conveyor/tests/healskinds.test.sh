@@ -565,8 +565,9 @@ t_healssnapheal() {
   jq -cn '{id: "h-1", why: "it waits for the next turn"}, {id: "h-2", why: "it frees itself"}, {id: "h-3", why: "it waits", heal: "docs"},
     {id: "h-4", why: 5}, {id: "h-5", why: "a retry clears it", heal: "soon"}, {id: "h-6", why: "only the label is off"}, {id: "h-7", why: "it costs a little"} | . +{time: "2026-11-0\(.id[2:])T00:00:00Z", finding: "[P2] a.txt:1 \(.id)", effect: "self-heals"}' >> "$ST/selfheals.jsonl"
   jq -cn '{id: "d-1", time: "2026-11-01T00:00:00Z", finding: "[P3] a.txt:2 a stale guide", why: "only the comment is wrong", effect: "docs drift"}' >> "$ST/docsdrift.jsonl"
-  fx_in '. "$SRC/lib/snapshot.sh" && healssnap'
+  loop snapshot --fresh > "$T/$CASE/snap" 2> "$T/$CASE/snap.err"; RC=$?
+  jq -c .selfheals "$T/$CASE/snap" > "$T/$CASE/run.out" 2>&1 || RC=1
   got=$(jq -c '[.entries[] | [.id, .heal]], [.docs.entries[] | [.id, .heal]]' "$T/$CASE/run.out" 2>&1) || got=$(head -c 2000 "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ "$got" = $'[["h-7","extra"],["h-6","text"],["h-5","again"],["h-4",null],["h-3","docs"],["h-2",null],["h-1","wait"]]\n[["d-1","docs"]]' ] \
-    || fail "healssnap of h-1 'waits for the next turn', h-2 'frees itself', h-3 heal docs, h-4 a number as why, h-5 heal soon 'a retry', h-6 'the label', h-7 'costs', d-1 'the comment' gave (exit $RC): $got"
+    || fail "the snapshot's selfheals of h-1 'waits for the next turn', h-2 'frees itself', h-3 heal docs, h-4 a number as why, h-5 heal soon 'a retry', h-6 'the label', h-7 'costs', d-1 'the comment' gave (exit $RC): $got"
 }

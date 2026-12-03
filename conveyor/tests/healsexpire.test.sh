@@ -380,14 +380,18 @@ t_healssnapharmended() {
     hline h-4 F-4 '{"dropped": {"time": "2026-11-13T00:00:00Z", "why": "harm", "filed": "t-1"}}'
     hline h-6 F-6 '{"dropped": {"time": "2026-11-09T00:00:00Z", "why": "expired"}}'; } > "$ST/healsdropped.jsonl"
   hline h-5 F-5 '{"time": "2026-11-20T00:00:00Z", "expired": {"time": "2026-11-14T00:00:00Z", "why": "harm", "filed": 100203}}' > "$ST/selfheals.jsonl"
-  jq -cn '(["c100201", 100201, "picked"], ["c100201", 100201, "landed"], ["c100202", 100202, "picked"], ["ct1", null, "picked"], ["ct1", null, "closed"])
-    | {card: .[0], issue: .[1], step: .[2], time: "2026-11-15T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}' >> "$ST/cards.jsonl"
+  # Whole records, as the snapshot's check of the card records takes them (a landed line with its commit, a card of no
+  # GitHub issue with issue 0): a line it refuses is set aside, not read.
+  jq -cn '(["c100201", 100201, "picked"], ["c100201", 100201, "landed"], ["c100202", 100202, "picked"], ["ct1", 0, "picked"], ["ct1", 0, "closed"])
+    | {card: .[0], issue: .[1], step: .[2], time: "2026-11-15T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}
+    | if .step == "landed" then .sha = "ab" * 20 | .product = false else . end' >> "$ST/cards.jsonl"
   jq -cn '{card: "c100203", issue: 100203, step: "closed", time: "2026-11-15T00:00:00Z"}' > "$ST/archive/ended.jsonl"
   jq -cn '{cards: [{id: "t-1", card: "ct1", time: "2026-11-13T00:00:00Z"}]}' > "$ST/testactions/cards.json"
-  fx_in '. "$SRC/lib/snapshot.sh" && healssnap'
+  loop snapshot --fresh > "$T/$CASE/snap" 2> "$T/$CASE/snap.err"; RC=$?
+  jq -c .selfheals "$T/$CASE/snap" > "$T/$CASE/run.out" 2>&1 || RC=1
   got=$(jq -c '[.dropped[] | [.id, .dropped.ended]], [.entries[] | [.id, .expired.ended]]' "$T/$CASE/run.out" 2>&1) || got=$(head -c 2000 "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ "$got" = $'[["h-4",true],["h-3",false],["h-2",false],["h-1",true],["h-6",null]]\n[["h-5",true]]' ] \
-    || fail "healssnap of harm marks filed #100201 (landed), #100202 (picked), none, t-1 (its card ct1 closed), #100203 (closed in the ended list) and an expired mark gave (exit $RC): $got"
+    || fail "the snapshot's selfheals of harm marks filed #100201 (landed), #100202 (picked), none, t-1 (its card ct1 closed), #100203 (closed in the ended list) and an expired mark gave (exit $RC): $got"
 }
 
 # Two entries of one finding on the dropped record (two cards listed it before an entry was its finding; their ids tell

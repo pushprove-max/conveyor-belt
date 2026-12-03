@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Release panel's parts and the other parts read beside the records (lib/snapshot.sh): the whole-suite runs
-(suites(), suiteprog(), fulldead(), lib/fulltest.sh), main as the release sees it (releasemain(), kept in
-STATE.release, with reldrafts()), the drift watch (driftof(), bench/drift.sh, kept in STATE.drift), the pack's check
-run (checkrun(), CHECKRUN_OK, CHECKRUN_SHOW), the main-red entries queued (redqueued(), lib/cardlanes.sh) and the
-release bodies (relbodies())."""
+"""The Release panel's parts and the other parts read beside the records: the whole-suite runs (suites(), suiteprog(),
+fulldead(), lib/fulltest.sh), main as the release sees it (releasemain(), kept in STATE.release, with reldrafts()),
+the drift watch (driftof(), bench/drift.sh, kept in STATE.drift), the pack's check run (checkrun(), checkok(),
+checkshow()), the main-red entries queued (redqueued(), lib/cardlanes.sh) and the release bodies (relbodies())."""
 import contextlib
 import fcntl
 import glob
@@ -11,6 +10,7 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 import time
 
 from ..views import enc
@@ -457,18 +457,25 @@ def checkrun(f):
 
 
 def progress(f, cmd):
+    """The progress command's answer, run in main for 5 s at most. Its output goes to files, not pipes: a child it
+    leaves in the background keeps a pipe open past the 5 s, and reading the pipe to its end waited for that child."""
     try:
-        r = subprocess.run(["bash", "-c", cmd], cwd=f.main, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=5, check=False)
-    except subprocess.TimeoutExpired:
-        return {"error": "it took over 5 s"}
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            try:
+                r = subprocess.run(["bash", "-c", cmd], cwd=f.main, stdout=out, stderr=err, stdin=subprocess.DEVNULL, timeout=5, check=False)
+            except subprocess.TimeoutExpired:
+                return {"error": "it took over 5 s"}
+            out.seek(0)
+            err.seek(0)
+            so, se = (x.read().decode("utf-8", "replace") for x in (out, err))
     except OSError as e:
         return {"error": str(e)[:200]}
     if r.returncode != 0:
-        e = next((y for y in r.stderr.split("\n") if y), "")[:200]
+        e = next((y for y in se.split("\n") if y), "")[:200]
         return {"error": e or f"exit {r.returncode}"}
-    if not r.stdout.strip():
+    if not so.strip():
         return {"run": None}
-    return checkok(r.stdout)
+    return checkok(so)
 
 
 def relbodies(f, c):

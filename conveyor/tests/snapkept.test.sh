@@ -16,8 +16,8 @@
 # Bug: every reader (the Board, /units, each watcher) built its own snapshot, a minute of jq on a long history, and
 # gave up waiting before it ended. With a kept snapshot whose inputs did not change, the reader prints it, with its
 # age first, and neither it nor the writer it starts builds one (the hook notes each build at its pause point copied).
-# Every case of this file runs with both builds (snapboth and snaploop, helpers/snapboth.sh): each run builds the kept
-# snapshot with its own build (snapkept_setup) and reads and rebuilds it with that build.
+# Every case of this file runs by snapboth and snaploop (helpers/snapboth.sh): each run builds the kept snapshot
+# (snapkept_setup) and reads and rebuilds it.
 t_snapkeptread() { snapboth snapkeptreadcase; }
 snapkeptreadcase() {
   local log=$T/$CASE/builds out at
@@ -171,7 +171,7 @@ snapkeptrenamecase() {
 # build). After one new record line, the rebuild makes only the new card's row from the records, and takes each other
 # card's row from the rows kept beside them (cards.jsonl.rows, snaprows()). The build's pause hook at rows
 # (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh), just before the rows are made, gives c2's kept row a title no record
-# line has: the rebuild shows that title, and the new card. Run with both builds (snapboth, helpers/snapboth.sh).
+# line has: the rebuild shows that title, and the new card (snapboth, helpers/snapboth.sh).
 t_snapkeptlines() { snapboth snapkeptlinescase; }
 snapkeptlinescase() {
   local out hook=$T/$CASE/hook

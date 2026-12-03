@@ -219,7 +219,7 @@ HEALSSORT=${STATE%/*}/healssort.jsonl
 # is when that was known, other that the snapshot saw something besides your hold or a rule keep it in Held, by what a
 # rule of the control record reads of it (labels, fu: a follow-up, p: its priority), and left when `control release`
 # took it out of Held (a release of an issue something else holds, a rule as the record now stands among it, does not). No step records a move
-# between Held and Queue: a snapshot dates the moves it sees (movedsaw), and `control hold` and `release` their own
+# between Held and Queue: a snapshot dates the moves it sees (movedsaw(), pylib/snapshot/snaptail.py), and `control hold` and `release` their own
 # (movedhold). Each writes it under the lock.
 MOVED=${STATE%/*}/moved.json
 # The whole of the lists the snapshot cuts to their newest SNAPKEEP (lib/snapshot.sh), as the last snapshot left them:
@@ -479,9 +479,9 @@ OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | s
 # parent), so the snapshot names whose text it grew from (fromline) once the parent is closed too.
 FROMLINE='From: %s, who opened the issue this follows up.'
 # jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches,
-# and as the snapshot's reviewerrates() (lib/snapshot.sh) matches a review's finding to its declined line. Here, as
-# every command loads this file first, so the snapshot has it from any command.
-# shellcheck disable=SC2034 # read by lib/followups.sh, lib/declinedadd.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh, lib/donewhen.sh and lib/snapshot.sh
+# and as the snapshot's reviewerrates() (one() of pylib/snapshot/declined.py) matches a review's finding to its declined
+# line. Here, as every command loads this file first.
+# shellcheck disable=SC2034 # read by lib/followups.sh, lib/declinedadd.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh and lib/donewhen.sh
 HEALSONE='def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");'
 # That line for open issue <n> (its follow-up's or split part's), or nothing: fromof() of the issue in the open issues
 # the last pick asked GitHub for (ISSUES, asked(): the issue json a card holds has no author). Nothing for the owner's

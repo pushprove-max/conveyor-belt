@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh snapshot [--fresh]`: the snapshot the Board reads, built by pylib.snapshot (snapbuild; snapshot(),
-# lib/snapshot.sh, is its bash form, which CONVEYOR_PY_VERIFY=1 checks it against), sourced by conveyor.sh.
+# `conveyor.sh snapshot [--fresh]`: the snapshot the Board reads, built by pylib.snapshot (snapbuild), sourced by
+# conveyor.sh.
 # A reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once and builds nothing. Its first four fields are
 # snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
 # recordsNewer (the card records changed after that build began: snapprint) and controlNewer (the control record
@@ -171,48 +171,9 @@ snappy() {
   fi
   (PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.snapshot.__main__ "$ST" "${SNAPARGS[@]}" < /dev/null)
 }
-# The live readings each build takes for itself, which CONVEYOR_PY_VERIFY=1 lets differ within a limit: each a path
-# of the snapshot and the most its two numbers may differ by (health.diskFreeKb: 1 GiB in KB; testSlots.used: 2 slots).
-SNAPNEAR='[[["health", "diskFreeKb"], 1048576], [["testSlots", "used"], 2]]'
-# snapdiff <py> <bash> [<py2>]: each field (a path to a value that is no array or object, or an empty one) in which the
-# bash snapshot file differs from <py>, and from <py2> too when it is named, a line each, as its path, <py>'s value and
-# the bash one's ((none): it has no such field); nothing when they are the same field for field (SNAPNEAR's readings
-# within their limits).
-snapdiff() {
-  jq -rn --slurpfile a "$1" --slurpfile b "$2" --slurpfile c "${3:-$1}" --argjson near "$SNAPNEAR" '
-    def leaf: (type | IN("array", "object") | not) or length == 0;
-    def at($k): try getpath($k) catch null;
-    def say($i; $j; $v): if $i[$j] == null then "(none)" else $v | tojson end;
-    def diffs($p): reduce $near[] as [$k, $lim] ($b[0]; ($p | at($k)) as $x | at($k) as $y
-      | if ($x | type) == "number" and ($y | type) == "number" and ($x - $y | fabs) <= $lim then setpath($k; $x) else . end)
-      | . as $s | [$p | paths(leaf) | tojson] as $pa | [$s | paths(leaf) | tojson] as $sa
-      | ($pa | INDEX(.)) as $ia | ($sa | INDEX(.)) as $ib
-      | [($pa + $sa | unique)[] as $j | ($j | fromjson) as $k | ($p | at($k)) as $x | ($s | at($k)) as $y
-        | select($ia[$j] == null or $ib[$j] == null or $x != $y)
-        | {key: $j, value: "\($k | map(tostring) | join(".")): pylib.snapshot \(say($ia; $j; $x)), bash \(say($ib; $j; $y))"}];
-    diffs($c[0]) as $other | ($other | from_entries) as $o | diffs($a[0])[] | select($o[.key] != null) | .value'
-}
-# The snapshot build: pylib.snapshot's (snappy). With CONVEYOR_PY_VERIFY=1 the bash one (snapshot(), lib/snapshot.sh)
-# is built too, between two builds of pylib.snapshot, all three at one clock (the caller's CONVEYOR_NOW; the clock's
-# when unset). Each build reads its inputs (the card records, GitHub's answers, ...) for itself, so an input that
-# changes once while they run is read by the bash build as by one of the two others: as by the first when it changes
-# after the bash build read it, else as by the second, which reads after the bash build ends. So a field passes when
-# the bash build has it as either pylib.snapshot build has it (snapdiff), and the second is printed; else each field
-# that differs from both (the first 20, as the first build has it) is named on stderr, and the build fails with 3.
+# The snapshot build: pylib.snapshot's (snappy), on the facts snapfacts() (lib/snapshot.sh) gives it.
 snapbuild() {
-  [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] || { snapfacts && snappy; return; }
-  local -x CONVEYOR_NOW=${CONVEYOR_NOW:-$EPOCHSECONDS}
-  local rc d py=$KEPT.$BASHPID.py sh=$KEPT.$BASHPID.sh py2=$KEPT.$BASHPID.py2
-  snapfacts && snappy > "$py" || { rc=$?; rm -f "$py"; return "$rc"; }
-  snapshot > "$sh" || { rc=$?; rm -f "$py" "$sh"; echo "conveyor: CONVEYOR_PY_VERIFY: the bash snapshot build failed (exit $rc), so pylib.snapshot's is not checked" >&2; return 3; }
-  snapfacts && snappy > "$py2" || { rc=$?; rm -f "$py" "$sh" "$py2"; return "$rc"; }
-  d=$(snapdiff "$py" "$sh" "$py2") || d="the snapshots do not read as JSON"
-  [ -z "$d" ] || {
-    printf 'conveyor: CONVEYOR_PY_VERIFY: the snapshot of pylib.snapshot is not its bash form'"'"'s in %s field(s):\n%s\n' \
-      "$(grep -c '' <<<"$d")" "$(head -n 20 <<<"$d")" >&2
-    rm -f "$py" "$sh" "$py2"; return 3
-  }
-  cat "$py2" && rm -f "$py" "$sh" "$py2"
+  snapfacts && snappy
 }
 snapkeep() {
   local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's metrics.blockedSpend, metrics.splitOutcome and the h24 and d7 byOrigin of metrics.rates made in
 Python (blockedspend(), splitoutcome() of pylib/snapshot/metrics.py, splitgroups() of snapcost.py, byorigin() of
-timerates.py), against the shell snapshot's (snapshot(), lib/snapshot.sh, with jq/metrics.jq) on the same state
-folder: field by field the same JSON text; and the HISTORY file and historySum of history() (snaptail.py) against the
-shell's: byte for byte the same. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+timerates.py), against the values the bash snapshot gave (snapshot(), lib/snapshot.sh, with jq/metrics.jq) on the
+same state folder: field by field the same JSON text; and the HISTORY file and historySum of history() (snaptail.py)
+against the bash snapshot's: byte for byte the same (by its sha256). Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_blockspend.py."""
 # unit: conveyor/pylib/snapshot/metrics.py
 # unit: conveyor/pylib/snapshot/snaptail.py
@@ -13,6 +13,7 @@ repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_blo
 # unit: conveyor/pylib/snapshot/facts.py
 # unit: conveyor/pylib/snapshot/assemble.py
 import contextlib
+import hashlib
 import importlib
 import io
 import json
@@ -21,6 +22,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
@@ -37,7 +39,7 @@ PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", 
                    "nonProductAreas": []},
         "test": {"command": "true"}, "push": {"env": {}}, "models": {}}
 CONTROL = {"model": {"model": "claude-sonnet-5-5"}, "reviewer": {"model": "gpt-6.1-sol"}}
-# stub: gh that gives nothing, first on PATH, so the shell snapshot asks no real GitHub: no network in a test.
+# stub: gh that gives nothing, first on PATH, so the snapshot asks no real GitHub: no network in a test.
 GH = "#!/bin/sh\nexit 1\n"
 # A priced build ($2), review ($1), a failed session's spent or a fix ($1), and a split line's fields.
 B = {"tokens": {"claude": 1000000, "codex": 0}, "usage": {"input": 1000000, "write": 0, "write1h": 0, "read": 0, "output": 0}, "model": "claude-sonnet-5-5"}
@@ -121,65 +123,75 @@ TAC = {"cards": [{"id": f"e{n}", "card": f"c{n}"} for n in (1, 2, 3)]}
 DECLINED = {"id": "d1", "time": f"{DAYS9}T00:00:00Z", "card": "k1", "issue": 21, "finding": "[P2] a.txt:1 a nit", "by": "judge",
             "why": "claim wrong: guarded", "kind": "claim wrong", "repo": "main"}
 
-# The shell snapshot of the fixture (snapshot(), lib/snapshot.sh), with its HISTORY moved to $5: the four fields and
-# historySum; then the keys its hand-off gives
-# the Python snapshot from their one source (the shut reasons of lib/issues.sh and blockwhy()), and the limits names()
-# loaded (snapargs()). A reason "@NAME" in the records is the engine's text of that name, put in before the run.
-SHELL = r"""
-export CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 XDG_CONFIG_HOME=$3
-. "$4/conveyor.sh" state-dir > /dev/null && for l in $SNAPLIBS; do . "$4/lib/$l.sh" || exit 9; done && names || exit 9
-for f in "$STATE" "$RETRIED"; do
-  jq -c --arg o "$OWNSHUT" --arg s "$SHUT" --arg g "$GONE" '.reason |= ({"@OWNSHUT": $o, "@SHUT": $s, "@GONE": $g}[.] // .)' "$f" > "$f.new" && mv "$f.new" "$f" || exit 9
-done
-r=$(snapshot) || exit 8
-mv -f "$HISTORY" "$5" || exit 9
-jq -c '.metrics | {blockedSpend, splitOutcome, h24: .rates.h24.byOrigin, d7: .rates.d7.byOrigin}' <<<"$r"
-jq -c '.historySum' <<<"$r"
-jq -cn --arg s "$SHUT" --arg o "$OWNSHUT" --arg e "$ENGSHUT" --arg b "$(blockwhy)" '["shut=\($s)", "ownshut=\($o)", "engshut=\($e)", "bwhy=\($b)"]'
-jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
-  '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd}'
-"""
+# The engine's texts a reason "@NAME" in the records stands for (SHUT and OWNSHUT, lib/issues.sh; GONE, lib/run.sh),
+# put in before the run.
+NAMES = {"@SHUT": "the issue was closed by hand while the card was blocked", "@OWNSHUT": "shut by the owner",
+         "@GONE": "its process was gone: the machine or the loop stopped"}
+# The keys the engine's hand-off gave the snapshot from their one source (the shut reasons of lib/issues.sh and
+# blockwhy(), lib/snapshot.sh), and the limits it loaded (snapargs()).
+BWHY = {"ownshut": "shut by the owner",
+        "gone": ["its process was gone: the machine or the loop stopped", "its process was stopped by a signal, so the engine ended the card",
+                 "no process of this step ran for "],
+        "stall": "stalled twice at ",
+        "asks": ["the session changed nothing and asks the owner: ", "the session changed nothing and waits for the owner's decision: ",
+                 ".conveyor/decision.json", "asked more than ", "but only a Claude build session can ask"]}
+HANDOFF = [f"shut={NAMES['@SHUT']}", f"ownshut={NAMES['@OWNSHUT']}", "engshut=shut by the engine", f"bwhy={json.dumps(BWHY, separators=(',', ':'))}"]
 KEYS = ("shut=", "ownshut=", "engshut=", "bwhy=")
+LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
+# The bash snapshot's four fields of the fixture (metrics.blockedSpend, metrics.splitOutcome and the h24 and d7
+# byOrigin of metrics.rates), its historySum, and the sha256 and size of the HISTORY file it wrote.
+ZERO = '{"cards":0,"usd":0,"leftOut":0}'
+NONE = '{"cards":0,"landed":0,"blocked":0,"usd":0}'
+WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards":1,"usd":3,"leftOut":0}},'
+        '"askfile":{"blocked":{"cards":1,"usd":0,"leftOut":0},"retried":' + ZERO + '},'
+        '"cli-crash":{"blocked":{"cards":1,"usd":1,"leftOut":0},"retried":' + ZERO + '},'
+        '"timeout":{"blocked":{"cards":2,"usd":1,"leftOut":0},"retried":' + ZERO + '},'
+        '"no-change":{"blocked":{"cards":2,"usd":2,"leftOut":0},"retried":' + ZERO + '},'
+        '"process-gone":{"blocked":{"cards":1,"usd":2,"leftOut":0},"retried":' + ZERO + '},'
+        '"other":{"blocked":{"cards":1,"usd":0,"leftOut":0},"retried":' + ZERO + '}},'
+        '"splitOutcome":{"split":{"cards":3,"children":4,"parentUsd":4,"childUsd":6,"usd":10,"leftOut":1},'
+        '"kept":{"cards":1,"children":0,"parentUsd":2,"childUsd":0,"usd":2,"leftOut":0}},'
+        '"h24":{"github-issue":{"cards":12,"landed":1,"blocked":6,"usd":14},"split-slice":{"cards":4,"landed":2,"blocked":0,"usd":6},'
+        '"review-followup":{"cards":1,"landed":0,"blocked":1,"usd":1},"main-red":' + NONE + ',"release-fix":' + NONE + ',"other":' + NONE + '},'
+        '"d7":{"github-issue":{"cards":13,"landed":2,"blocked":6,"usd":16},"split-slice":{"cards":4,"landed":2,"blocked":0,"usd":6},'
+        '"review-followup":{"cards":1,"landed":0,"blocked":1,"usd":1},"main-red":' + NONE + ',"release-fix":' + NONE + ','
+        '"other":{"cards":1,"landed":0,"blocked":0,"usd":2}}}')
+HISTSUM = "3882786756-30422"
+HISTSHA, HISTSIZE = "a199dfbc44c8684ca7ec5d6e5542c762919efbaba67f9e0bde3061d27fd9758b", 31774
 
 
 class Same(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        """One fixture for both cases: the shell snapshot, its HISTORY moved aside (so the state folder has none), then
-        the Python snapshot of the same state folder, which must write its own."""
+        """One fixture for each case: the Python snapshot of a state folder with no HISTORY, which must write its own."""
         cls.tmp = tempfile.TemporaryDirectory()
         d = cls.tmp.name
         main = os.path.join(d, "main")
         st = os.path.join(main, "conveyor", "state")
-        cls.hist, cls.shhist = os.path.join(st, "history.json"), os.path.join(d, "history.shell.json")
+        cls.hist = os.path.join(st, "history.json")
+        lines = [{**x, "reason": NAMES.get(x["reason"], x["reason"])} for x in LINES]
         write(os.path.join(main, ".conveyor", "project.json"), json.dumps(PACK))
         write(os.path.join(main, ".gitignore"), "conveyor/\n")
         gitdo(d, "init", "-q", "-b", "main", main)
         gitdo(main, "add", "-A")
         gitdo(main, "commit", "-qm", "pack")
         write(os.path.join(st, "control.json"), json.dumps(CONTROL))
-        write(os.path.join(st, "cards.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] not in RETRIED))
-        write(os.path.join(st, "retried.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] in RETRIED))
+        write(os.path.join(st, "cards.jsonl"), "".join(json.dumps(x) + "\n" for x in lines if x["card"] not in RETRIED))
+        write(os.path.join(st, "retried.jsonl"), "".join(json.dumps(x) + "\n" for x in lines if x["card"] in RETRIED))
         write(os.path.join(st, "declined.jsonl"), json.dumps(DECLINED) + "\n")
         write(os.path.join(st, "testactions", "cards.json"), json.dumps(TAC))
         os.makedirs(os.path.join(d, "cards"))
         write(os.path.join(d, "bin", "gh"), GH)
         os.chmod(os.path.join(d, "bin", "gh"), 0o755)
-        env = {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}", "TZ": "UTC", "CONVEYOR_TEST_POOL": f"2:{d}/slots",
-               "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
-        cls.shrc, out, cls.sherr = snapfix.bash(SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, cls.shhist, **env)
         cls.pyrc, cls.py, cls.pyerr, cls.zones = None, None, "", None
-        if cls.shrc != 0:
-            return
-        got, cls.shsum, keys, consts = out.splitlines()
-        cls.want = jqv.loads(got)
+        cls.want = jqv.loads(WANT)
         pout, perr = io.StringIO(), io.StringIO()
-        args = [a for a in snapfix.snapargs(main, d, json.loads(consts)) if not a.startswith(KEYS)]
+        args = [a for a in snapfix.snapargs(main, d, LIMITS) if not a.startswith(KEYS)]
         # The tz key (snapargs()) sets UTC for the snapshot itself; the process stays in a zone that is not UTC
         # (awayzone()), so test_clock_zone_put_back sees whether the run put back the zone it found.
-        with snapfix.awayzone() as zn:
+        with snapfix.awayzone() as zn, mock.patch.dict(os.environ, {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}"}):
             with contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr):
-                cls.pyrc = assemble.run(st, [*args, *json.loads(keys)])
+                cls.pyrc = assemble.run(st, [*args, *HANDOFF])
             cls.zones = (zn, time.tzname)
         cls.pyerr = perr.getvalue()
         if cls.pyrc == 0:
@@ -190,18 +202,16 @@ class Same(unittest.TestCase):
         cls.tmp.cleanup()
 
     def shared(self):
-        """The record the Python snapshot printed, when both snapshots of the fixture ran; else the error of the one
-        that did not."""
-        self.assertEqual(self.shrc, 0, self.sherr[-2000:])
+        """The record the Python snapshot printed, when it ran; else its error."""
         self.assertEqual(self.pyrc, 0, self.pyerr[-2000:])
         rec = self.py
         assert isinstance(rec, dict), rec
         return rec
 
-    def test_blockedspend_splitoutcome_byorigin_as_the_shell(self):
+    def test_blockedspend_splitoutcome_byorigin(self):
         """Bug caught: the Python snapshot never built metrics.blockedSpend, metrics.splitOutcome nor the h24 and d7
-        byOrigin of metrics.rates (the shell builds them with blockedspend(), splitoutcome() and rates() of
-        jq/metrics.jq), so they were missing where the shell's give each blocked card's category, each split's spend
+        byOrigin of metrics.rates (the bash snapshot built them with blockedspend(), splitoutcome() and rates() of
+        jq/metrics.jq; WANT is its own), so they were missing where the bash's give each blocked card's category, each split's spend
         and each origin's cards; a blocked card was sorted with no bwhy, as the snapshot was given none; and history()
         (snaptail.py) failed on a card record with a fraction (the fixture's $0.5 steps: a Num of pylib/views.py, which
         copy.deepcopy could not copy), so the Python snapshot printed no record at all. Also: splitgroups() that
@@ -209,7 +219,7 @@ class Same(unittest.TestCase):
         was cut into (c3 left out), and a spend of a retried run's summed metrics in place of its own (thisRun)."""
         rec = self.shared()
         want = self.want
-        # The shell snapshot reaches what the fixture is built for: each category but none, a split and a kept
+        # The bash snapshot reached what the fixture is built for: each category but none, a split and a kept
         # outcome with children and leftOut, and two origins in each window; without it the comparison proves little.
         bs = want["blockedSpend"]
         self.assertEqual({k: (v["blocked"]["cards"], v["retried"]["cards"]) for k, v in bs.items()},
@@ -231,28 +241,28 @@ class Same(unittest.TestCase):
             self.assertIsInstance(py[k], dict, f"the Python snapshot has no {k}")
             self.assertEqual(sorted(py[k]), sorted(v), k)
             for f in v:
-                self.assertEqual(enc(py[k][f]), enc(v[f]), f"{k}.{f}: the Python snapshot's is the first, the shell's the second")
+                self.assertEqual(enc(py[k][f]), enc(v[f]), f"{k}.{f}: the Python snapshot's is the first, the bash snapshot's the second")
 
-    def test_history_file_and_historysum_as_the_shell(self):
-        """Bug caught: history() (snaptail.py) wrote another HISTORY than the shell's (snapshot(), lib/snapshot.sh)
-        for the same state, an entry left out or in another order (Python wrote 146 bytes where the shell wrote 981),
-        so historySum differed too and the Board read other lists than the shell's snapshot gives."""
+    def test_history_file_and_historysum(self):
+        """Bug caught: history() (snaptail.py) wrote another HISTORY than the bash snapshot did (snapshot(),
+        lib/snapshot.sh; HISTSHA, HISTSIZE and HISTSUM are its own) for the same state, an entry left out or in another
+        order (Python wrote 146 bytes where the bash wrote 981), so historySum differed too and the Board read other
+        lists than the bash snapshot gave."""
         rec = self.shared()
-        with open(self.shhist, encoding="utf-8") as f:
-            sh = f.read()
-        # The shell's HISTORY was moved out of the state folder, so a file here is the one the Python snapshot wrote.
+        # The state folder had no HISTORY, so a file here is the one the Python snapshot wrote.
         self.assertTrue(os.path.isfile(self.hist), f"the Python snapshot wrote no {self.hist}")
         with open(self.hist, encoding="utf-8") as f:
             py = f.read()
-        h = jqv.loads(sh)
-        # Each list of the shell's history has an entry, so no part of the file is compared empty.
+        h = jqv.loads(py)
+        # Each list of the history has an entry, so no part of the file is compared empty.
         for k, v in (("landed", h["landed"]), ("metrics.cards", h["metrics"]["cards"]), ("metrics.origins.h24", h["metrics"]["origins"]["h24"]),
                      ("metrics.origins.d7", h["metrics"]["origins"]["d7"]), ("metrics.blockedSpend", h["metrics"]["blockedSpend"]),
                      ("metrics.splitOutcome", h["metrics"]["splitOutcome"]), ("cost.cards", h["cost"]["cards"]),
                      ("cost.unpriced", h["cost"]["unpriced"]), ("declinedRest", h["declinedRest"]), ("pushedCards", h["pushedCards"])):
-            self.assertTrue(v, f"the shell's history has no {k}")
-        self.assertEqual(py, sh, "the history file: the Python snapshot's first, the shell's second")
-        self.assertEqual(rec["historySum"], json.loads(self.shsum), "historySum: the Python snapshot's first, the shell's second")
+            self.assertTrue(v, f"the history has no {k}")
+        b = py.encode("utf-8")
+        self.assertEqual((hashlib.sha256(b).hexdigest(), len(b)), (HISTSHA, HISTSIZE), "the history file is not the bash snapshot's")
+        self.assertEqual(rec["historySum"], HISTSUM, "historySum: the Python snapshot's first, the bash snapshot's second")
 
     def test_clock_zone_put_back(self):
         """Bug caught: a patch of TZ around the Python snapshot put the variable back but not the process's clock, so

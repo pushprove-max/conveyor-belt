@@ -10,7 +10,7 @@ snapkept_line() {
     '{card: $c, issue: $i, step: $s, time: $t, tokens: {claude: 1, codex: 0}, result: $r, sha: "", reason: "", repo: "snapkept_old"} * $x'
 }
 # Two issues with cards (one landed with a follow-up, one at its review with a finding the judge declined), a
-# retried card and a main-red card, then one snapshot built by the case's build (snaploop, helpers/snapboth.sh) and
+# retried card and a main-red card, then one snapshot built (snaploop, helpers/snapboth.sh) and
 # kept: the fixture of every case.
 snapkept_setup() {
   setup "[$(issue 1 2026-11-01),$(issue 2 2026-11-02),$(issue 3 2026-11-03)]"; mkdir -p "$ST"
@@ -83,7 +83,7 @@ snapkept_ino() { ls -i "$ST/snapshot.json" | awk '{print $1}'; }
 # loop.json as <json>, and it and the pack's folder (an input by its own time, snapinputs) dated in 2000 as the rest
 # (snapkept_quiet): the kept snapshot <s> (40) s old, due on the clock alone. Sets the caller's <at>, the second it was aged.
 snapkeptidleold() { at=$EPOCHSECONDS; jq -cn "$1" > "$ST/loop.json" && snapkept_quiet "${2:-40}" && touch -t 200001010000 "$ST/loop.json" "$R/.conveyor" || fail "the fixture's times could not be set"; }
-# A reader by the case's build (snaploop, helpers/snapboth.sh), and once the writer it started ended (a build it began
+# A reader (snaploop, helpers/snapboth.sh), and once the writer it started ended (a build it began
 # has ended too), whether a reader prints a kept snapshot dated at or after <at>: the writer dated it again or built it
 # anew. Bug: this wait asked for an age under 10 s, and the age counts from when a build began. A build that took over
 # 10 s (under a release run's load) was too old when it was put in place, and none was due again for 30 s (SNAPOLD), so

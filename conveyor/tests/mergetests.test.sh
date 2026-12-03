@@ -16,7 +16,8 @@ casefile() { echo case1 > "$R/a.test.sh"; git -C "$R" add a.test.sh; git -C "$R"
 # Bug (#435: 5 of 11 landing clashes in a day): two cards that both add a case at the end of one test file clashed at
 # landing, and the second went to a merge session. Card c7 (fx_wt), made on main before another card landed, adds
 # case8; that card's case7 lands meanwhile. At c7's landing, where its plain three-way merge conflicts, the test file
-# is merged keeping both sides (unionfit(), its own lines outside the test files being unionx()'s), with no session.
+# is merged keeping both sides (claimpy unionfit: unionfit() of pylib/claim/settle.py, its own lines outside the test
+# files being unionx()'s), with no session.
 # Bug (#451: a union merge, which git calls clean, can leave a test file that no longer parses): the union-merged file
 # is checked to parse (parses(), here through the pack's land.parse, which records each file it checks). What a file
 # that fails the check leads to is t_mergeparseclean's.
@@ -27,7 +28,7 @@ t_mergetests() {
   echo case7 >> "$R/a.test.sh"; git -C "$R" commit -qam "case7 lands"
   fx_in 'cd "$FXWT" && tf=$(git diff --cached --name-only --no-renames | testpaths) && ix=$(unionx "$FXWT" "$tf") && echo "tf=$tf" \
     && git diff --cached --binary --no-renames > "$FXWT.patch" && git reset -q --hard main && ! git apply --3way --index "$FXWT.patch" >/dev/null 2>&1 \
-    && git reset -q --hard main && unionfit "$FXWT" a.test.sh "$tf" "$ix" && parses "$FXWT"'
+    && git reset -q --hard main && claimpy unionfit "$FXWT" a.test.sh "$tf" "$ix" && parses "$FXWT"'
   [ "$RC" = 0 ] && grep -qx 'tf=a.test.sh' "$T/$CASE/run.out" \
     || fail "the two cases' clash in a.test.sh was not merged keeping both, or the merge was found not to parse: $(cat "$T/$CASE/run.out")"
   [ "$(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')" = "case1 case7 case8 " ] && [ "$(git -C "$FXWT" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] \

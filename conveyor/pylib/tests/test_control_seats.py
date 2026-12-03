@@ -253,7 +253,8 @@ class SeatsInForce(unittest.TestCase):
         self.assertEqual(json.loads(seats.allowed("", "", m0)), {"claude": ["c"], "codex": ["d"]})
 
     def test_settings_say_where_each_seat_comes_from_and_what_is_missing(self):
-        """Bug caught: modelsettings()'s port named a seed seat as the record's, offered the OpenCode builder an
+        """Bug caught: the seats' settings (once modelsettings() of lib/control.sh, now hostcli.modelsettings() of the
+        snapshot) named a seed seat as the record's, offered the OpenCode builder an
         effort, missed a CLI that is not installed, or gave the judge another default than the first model of
         another CLI; one it cannot work out was not null."""
         c = {"model": {"cli": "opencode", "model": "p/m", "effort": None}}
@@ -360,8 +361,9 @@ class Entry(Base):
 # The engine's own control(), sourced with the engine's facts (lib/control.sh; PYMOD of lib/records.sh; CAP0, EFFORTS,
 # CLINAMES, OKMODELS, MISSING and acctdir() of lib/paths.sh), its GitHub reads and side effects stubbed, the host's report
 # (hostclis) and the pack's models.allowed (packget) read from S/clis and S/allowed. Each line of S/actions runs under
-# CONVEYOR_PY_VERIFY=1, which makes the action both ways and refuses any difference in exit, stdout or control.json;
-# each line prints the action, its exit, verify's complaint and what pylib.control made (each kind once, by a comma).
+# CONVEYOR_PY_VERIFY=1, which checks a helper of lib/paths.sh or lib/preset.sh the action calls against its shell (the
+# action itself has no shell to check against); each line prints the action, its exit, verify's complaint and what
+# pylib.control made (each kind once, by a comma).
 HARNESS = r'''
 R=$1 S=$2
 HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds HOST=$S/host.json
@@ -414,11 +416,10 @@ done < "$S/lines"
 
 
 class Parity(Base):
-    def test_each_seat_and_account_action_is_byte_for_byte_lib_control_sh(self):
+    def test_each_seat_and_account_action_is_made_by_pylib_control(self):
         """Bug caught: control() made a seat, card or account action with jq alone (not in CTLPY, so pylib.control
-        never made it, even when it asked pylib.control a lookup on the way), or pylib.control's change differs from lib/control.sh's in its exit, the record it
-        prints or control.json's bytes. One bash for all the lines: the parity is with lib/control.sh's own
-        control(), which only a bash runs."""
+        never made it, even when it asked pylib.control a lookup on the way), or the action failed. One bash for all
+        the lines: control() is lib/control.sh's own, which only a bash runs."""
         self.put({"cards": {"9": {"reviewer": {"model": "gpt-x"}}}, "newer": {"t": "café"}})
         self.put('{"claude":null,"codex":["gpt-x"],"opencode":null,"antigravity":null}', os.path.join(self.dir, "clis"))
         self.put(ALLOWED, os.path.join(self.dir, "allowed"))
@@ -441,13 +442,13 @@ class Parity(Base):
         self.assertEqual([(*x[:3], "apply " + x[0].split()[0] in x[3].split(",")) for x in got],
                          [(x, "0", "", True) for x in actions], p.stdout)
 
-    def test_each_seat_route_account_and_preset_helper_is_byte_for_byte_the_shell(self):
-        """Bug caught: seat(), modelsallowed(), modelsettings(), proxyroute(), routekey(), codexargs(), acctdir(),
-        acctenv() or a preset action stayed on the shell's jq alone (pylib.control never made it, even when it asked
-        pylib.control a lookup on the way), or pylib.control's answer differs from the shell's own in its exit, its
-        bytes or control.json's, as when each side of a preset write read its own newest issue (pyonce(),
-        lib/control.sh). One bash for all the lines:
-        the parity is with the engine's own shell functions, which only a bash runs."""
+    def test_each_seat_route_account_and_preset_helper_is_made_by_pylib_control(self):
+        """Bug caught: seat(), modelsallowed(), proxyroute(), routekey(), codexargs(), acctdir(), acctenv() or a
+        preset action stayed on the shell's jq alone (pylib.control never made it, even when it asked pylib.control a
+        lookup on the way), or, for acctenv() (lib/paths.sh) and the preset actions (lib/preset.sh), which keep their
+        shell to check against, pylib.control's answer differs from the shell's own in its exit, its bytes or
+        control.json's, as when each side of a preset write read its own newest issue (pyonce(), lib/control.sh). One
+        bash for all the lines: the helpers are the engine's own shell functions, which only a bash runs."""
         self.put({"model": {"cli": "codex", "model": "gpt-x", "effort": "low"}, "cards": {"12": {"builder": {"model": "claude-b"}}},
                   "fix": {"model": "claude-a"}, "start": "held", "startHeld": [{"from": 3, "to": None}]})
         # agy lists gem-1 at two efforts: modelsettings()'s modelEfforts gives gem-1 those alone, on both sides.
@@ -462,10 +463,10 @@ class Parity(Base):
         self.put("sk-file\n", os.path.join(self.dir, "key"))
         os.chmod(os.path.join(self.dir, "key"), 0o600)
         # Each line, and what pylib.control must make for it: the helper's own answer, not only a lookup it asks on the
-        # way (seat() and modelsettings() ask allowed first, codexargs() asks routekey after its route).
+        # way (seat() asks allowed first, codexargs() asks routekey after its route).
         want = {"seat builder": "ask seats", "SEATCARD=12 seat builder": "ask seats",
                 "SEATCARD=12 PICKSEAT='{\"model\":\"claude-a\"}' seat judge": "ask seats", "seat fix": "ask seats",
-                "modelsettings": "ask settings", "proxyroute": "ask route", "PROXY_NOW=1 proxyroute": "ask route",
+                "proxyroute": "ask route", "PROXY_NOW=1 proxyroute": "ask route",
                 "PROXY_ROLE=reviewer proxyroute codex": "ask route", "routekey \"$(< \"$S/proxy\")\"": "ask routekey",
                 "routekey '{\"keyFile\":\"key\"}' service": "ask routekey", "codexargs": "ask codexroute",
                 "acctdir work": "ask acctdir", "acctenv work": "ask acctenv", "acctenv nobody": "ask acctenv",

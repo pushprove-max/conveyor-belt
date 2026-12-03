@@ -215,9 +215,10 @@ t_unblockmoved() {
 # file loaded without its last line, the call), so the stand-in can wrap control() after the file loads lib/control.sh.
 t_unblockrace() {
   setup '[]'
-  fx_in 'set -- unblock 9 --hold; eval "$(sed "\$d" "$SRC/commands/unblock.sh")"
+  fx_in "$(declare -f recsaw)"'
+    set -- unblock 9 --hold; eval "$(sed "\$d" "$SRC/commands/unblock.sh")"
     eval "$(declare -f control | sed "1s/^control/realcontrol/")"
-    control() { ! flock -n "$MOVED.lock" true || movedsaw "{\"9\":{\"col\":\"queue\",\"other\":false,\"by\":null,\"alone\":false}}" 2026-11-05T00:00:00Z >/dev/null
+    control() { ! flock -n "$MOVED.lock" true || recsaw "{\"9\":{\"col\":\"queue\",\"other\":false,\"by\":null,\"alone\":false}}" 2026-11-05T00:00:00Z >/dev/null
       movedread | jq -c ".[\"9\"]" > "$STUB/before"; realcontrol "$@"; }
     locked unblock 9 && exit 3; jq -c ".[\"9\"]" "$MOVED" > "$STUB/after"'
   [ "$RC" != 3 ] || fail "unblock 9 --hold, #9 with no card, exited 0: $(cat "$T/$CASE/run.out")"
@@ -233,9 +234,10 @@ t_unblockrace() {
 # The case polls for the background stand-in's mark: only a second process can wait on the lock the rollback holds.
 t_unblockundo() {
   setup '[]'
-  fx_in 'set -- unblock 9 --hold; eval "$(sed "\$d" "$SRC/commands/unblock.sh")"
+  fx_in "$(declare -f recsaw)"'
+    set -- unblock 9 --hold; eval "$(sed "\$d" "$SRC/commands/unblock.sh")"
     eval "$(declare -f ctlput | sed "1s/^ctlput/realctlput/")"
-    snap() { movedsaw "{\"9\":{\"col\":\"queue\",\"other\":false,\"by\":null,\"alone\":false}}" 2099-01-01T00:00:00Z >/dev/null; touch "$STUB/snapped"; }
+    snap() { recsaw "{\"9\":{\"col\":\"queue\",\"other\":false,\"by\":null,\"alone\":false}}" 2099-01-01T00:00:00Z >/dev/null; touch "$STUB/snapped"; }
     ctlput() { realctlput "$@" || return 1; jq -e ".held | index(9) == null" <<<"$2" >/dev/null || return 0
       if flock -n "$MOVED.lock" true; then movedlocked snap; else ( unset MOVED_IN; movedlocked snap ) 3>&- & fi; }
     locked unblock 9 && exit 3; exit 0'
@@ -254,7 +256,7 @@ t_unblockundo() {
 # hold taken off (a release) does not take its Held time away.
 t_unblocksnap() {
   setup '[]'
-  # Bug it catches (E1): movedsaw gave jq moved.json and control.json as arguments, and a file over 128 KiB (one
+  # Bug it catches (E1): the sight gave jq moved.json and control.json as arguments, and a file over 128 KiB (one
   # argument's limit on Linux) stopped jq with "Argument list too long". Both are padded over it: moved.json with old
   # Queue entries of other issues (dropped as not seen since), control.json with a field nothing reads.
   jq -c '.held = [7] | .pad = ("x" * 140000)' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
@@ -262,24 +264,22 @@ t_unblocksnap() {
   jq -c '. + ([range(10000; 12000) | {key: tostring, value: {col: "queue", other: false, by: null, seen: "2026-10-01T00:00:00Z",
     at: "2026-10-01T00:00:00Z", pad: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}] | from_entries)' "$STUB/moved.was" > "$ST/moved.json"
   jq -cn '[6, 7, 8, 9] | map({key: tostring, value: {col: "held", other: false, by: null, alone: (. != 6)}}) | from_entries' > "$STUB/cols.json"
-  # Each jq movedsaw starts is noted: it runs on every snapshot, and the live control record's read (gone) added a jq.
-  fx_in 'jq() { echo jq >> "$STUB/jq.log"; command jq "$@"; }; movedlocked movedsaw "$(cat "$STUB/cols.json")" 2026-11-05T00:00:00Z'
-  [ "$RC" = 0 ] || fail "movedsaw with a copy that held #6, #7, #8 and #9 exited $RC: $(cat "$T/$CASE/run.out")"
-  # Bug it catches (snapexec over its bound): movedsaw read moved.json, the stays, the live control record (gone) and the
-  # sight each with a jq of its own; one jq works all out.
-  [ "$(wc -l < "$STUB/jq.log")" -eq 1 ] || fail "movedsaw with a copy that held #6, #7, #8 and #9 started $(wc -l < "$STUB/jq.log") jq, not 1"
+  fx_in "$(declare -f recsaw)"'
+    movedlocked recsaw "$(cat "$STUB/cols.json")" 2026-11-05T00:00:00Z'
+  [ "$RC" = 0 ] || fail "the sight of a copy that held #6, #7, #8 and #9 exited $RC: $(cat "$T/$CASE/run.out")"
   [ "$(jq -c '[(.["6", "7"] | .at), has("9")]' "$ST/moved.json")" = '["2026-11-05T00:00:00Z","2026-11-05T00:00:00Z",false]' ] \
     || fail "#6 (a rule keeps it) and #7 (held) are not dated, or #9 (no longer held) is: $(cat "$ST/moved.json")"
   [ "$(jq -cS '.["8"]' "$ST/moved.json")" = "$(jq -cS '.["8"]' "$STUB/moved.was")" ] || fail "#8, no longer held, lost its Queue entry or its time: $(cat "$ST/moved.json")"
 }
 
-# The cases below give movedsaw() the sight of a snapshot whose copy of the control record saw P3 #9 in Held, at <saw>,
+# The cases below give movedsaw() (recsaw) the sight of a snapshot whose copy of the control record saw P3 #9 in Held, at <saw>,
 # with your hold alone (<alone>: true) or with the P3 rule (false), and with a label or dependency (<other>: true; false
 # when left out), and run `control` at the times it names.
 rulesaw() { # <saw> <alone> [<other>]
   jq -cn --argjson a "$2" --argjson x "${3:-false}" '{"9": {col: "held", other: $x, alone: $a, by: {labels: [], fu: false, p: "P3"}}}' > "$STUB/cols.json"
-  fx_in 'movedlocked movedsaw "$(cat "$STUB/cols.json")" '"$1"'T00:00:00Z'
-  [ "$RC" = 0 ] || fail "movedsaw of P3 #9 at $1 exited $RC: $(cat "$T/$CASE/run.out")"
+  fx_in "$(declare -f recsaw)"'
+    movedlocked recsaw "$(cat "$STUB/cols.json")" '"$1"'T00:00:00Z'
+  [ "$RC" = 0 ] || fail "the sight of P3 #9 at $1 exited $RC: $(cat "$T/$CASE/run.out")"
 }
 ruleon() { local t=$1; shift; CONVEYOR_NOW=$(date -u -d "$t" +%s) loop "$@" >/dev/null; }
 
