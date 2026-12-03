@@ -18,8 +18,8 @@
 # or a word that runs the next, as then, do, exec or xargs).
 # - raw-realpath: a `realpath` call; use p_realpath.
 # - raw-sha256sum: a `sha256sum` call; use p_sha256.
-# - raw-gnu-stat-date: `stat -c` or `date -d`, in conveyor/lib/, conveyor/commands/, conveyor/bench/ and
-#   .claude/hooks/; use portable.sh's p_stat, p_filekey or p_date.
+# - raw-gnu-stat-date: `stat -c`, `date -d` or `find -newermt`, in conveyor/lib/, conveyor/commands/, conveyor/bench/,
+#   conveyor/foreman/, conveyor/tools/ and .claude/hooks/; use portable.sh's p_stat, p_filekey, p_date or p_newer.
 # - sh-bashism: `$EPOCHSECONDS`, `$EPOCHREALTIME`, `[[`, `mapfile` or `local -A` in a file whose first line is
 #   `#!/bin/sh`, or in an `sh -c` string (on one line or on many).
 # A comment line is not read, nor the text after a ` #` outside quotes. A line opts out with `# lint-traps: <why>` on
@@ -35,7 +35,7 @@ for f in "$@"; do
   # ex: the file holds the raw calls on purpose (portable.sh) or is a test; gd: engine or hook code, for stat and date.
   ex=0 gd=0
   case /$f in */conveyor/lib/portable.sh | *.test.sh) ex=1 ;; esac
-  case /$f in */conveyor/lib/* | */conveyor/commands/* | */conveyor/bench/* | */.claude/hooks/*) gd=1 ;; esac
+  case /$f in */conveyor/lib/* | */conveyor/commands/* | */conveyor/bench/* | */conveyor/foreman/* | */conveyor/tools/* | */.claude/hooks/*) gd=1 ;; esac
   awk -v f="$f" -v pf="$pf" -v ex="$ex" -v gd="$gd" '
     function say(rule, why) { printf "%s:%d: %s: %s\n", f, NR, rule, why; bad = 1 }
     # bashism(t): whether the sh code t uses what bash has and sh (dash) does not.
@@ -122,8 +122,8 @@ for f in "$@"; do
         say("raw-realpath", "realpath is not on every macOS; use p_realpath from conveyor/lib/portable.sh")
       if (code ~ (cmd "sha256sum([ \t;|&<>]|$)"))
         say("raw-sha256sum", "sha256sum is not on macOS; use p_sha256 from conveyor/lib/portable.sh")
-      if (gd && code ~ (cmd "(stat([ \t][^;|&)]*)?[ \t](-[A-Za-z]*c|--format|--printf)|date([ \t][^;|&)]*)?[ \t](-[A-Za-z]*d|--date))"))
-        say("raw-gnu-stat-date", "stat -c and date -d are GNU only; use p_stat, p_filekey or p_date from conveyor/lib/portable.sh")
+      if (gd && code ~ (cmd "(stat([ \t][^;|&)]*)?[ \t](-[A-Za-z]*c|--format|--printf)|date([ \t][^;|&)]*)?[ \t](-[A-Za-z]*d|--date)|find[ \t][^;|&)]*[ \t]-newermt)"))
+        say("raw-gnu-stat-date", "stat -c, date -d and find -newermt are GNU only; use p_stat, p_filekey, p_date or p_newer from conveyor/lib/portable.sh")
       if (!bs && ((shf && bashism(code)) || shc(code)))
         say("sh-bashism", "sh (dash) has no such thing; write it for POSIX sh or run it with bash")
     }

@@ -62,7 +62,16 @@ check sha256-good '' 'h=$(p_sha256 < "$f")'
 check conveyor/lib/stat-bad raw-gnu-stat-date 's=$(stat -c %Y "$f")'
 check .claude/hooks/date-bad raw-gnu-stat-date 'e=$(date -u -d "$t" +%s)'
 check conveyor/commands/stat-good '' 's=$(p_stat "$f"); e=$(p_date "$t" +%s); d=$(date -u +%s)'
-# Bug: the rule is for engine and hook code only; a stat -c outside those folders was a finding.
+# Bug: find -newermt (GNU only; portable.sh wraps it as p_newer) passed the lint, and the rule did not read
+# conveyor/foreman/ or conveyor/tools/, so a stat -c or find -newermt there passed too.
+check conveyor/lib/newer-bad raw-gnu-stat-date '[ -n "$(find "$f" -newermt "@$t")" ] && echo new'
+check conveyor/foreman/newer-bad raw-gnu-stat-date 'find "$f" -newermt "@$t" -print'
+check conveyor/foreman/stat-bad raw-gnu-stat-date 's=$(stat -c %Y "$f")'
+check conveyor/tools/date-bad raw-gnu-stat-date 'e=$(date -d "$t" +%s)'
+check conveyor/foreman/newer-good '' 'p_newer "$f" 60 && find "$d" -newer "$f" -name x'
+# Bug: the rule is for engine and hook code only; a stat -c outside those folders was a finding. .claude/scripts/
+# stays out: dashboard.sh puts the Mac's GNU tools first on its PATH.
+check .claude/scripts/newer-outside '' 'find "$f" -newermt "@$t"'
 check scripts/stat-outside '' 's=$(stat -c %Y "$f")'
 # Bug: a bashism in a /bin/sh file, or in an `sh -c` string, passed the lint; dash fails on it.
 PRE='#!/bin/sh' check sh-dbracket sh-bashism 'if [[ -n "$x" ]]; then echo y; fi'
@@ -75,8 +84,9 @@ check sh-c-multiline sh-bashism "sh -c '" 'x=1' "[[ -n \$x ]] && echo y'"
 PRE='#!/bin/sh' check sh-good '' "[ -n \"\$x\" ] && grep -q '[[:space:]]' f"
 check bash-good '' 'if [[ -n "$x" ]]; then mapfile -t a < f; fi; bash -c "[[ -n \$EPOCHSECONDS ]]"'
 # Bug: portable.sh, which holds the raw calls, and test files, were findings.
-check conveyor/lib/portable '' 'p_realpath() { realpath -m -- "$1"; }' 'p_stat() { stat -c "%s %Y" "$@"; }'
-check conveyor/lib/x.test '' 'h=$(sha256sum < f); d=$(date -d "$t" +%s)'
+check conveyor/lib/portable '' 'p_realpath() { realpath -m -- "$1"; }' 'p_stat() { stat -c "%s %Y" "$@"; }' \
+  'p_newer() { [ -n "$(find "$1" -newermt "@$2")" ]; }'
+check conveyor/lib/x.test '' 'h=$(sha256sum < f); d=$(date -d "$t" +%s); find "$f" -newermt "@$t"'
 # Bug: a line the author kept on purpose, with its why above it, was a finding for one of the new rules.
 PRE='#!/bin/sh' check conveyor/lib/optout-new '' '# lint-traps: runs in a Linux container' 'd=$(realpath "$1")' \
   '# lint-traps: runs in a Linux container' 'h=$(sha256sum < f)' '# lint-traps: runs in a Linux container' \
