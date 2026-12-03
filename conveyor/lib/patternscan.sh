@@ -464,23 +464,32 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
 # The snapshot's tests.patternScan (lib/snapshot.sh): {running: of all the pattern scans' records (not only those
 # testacts() lists), the one running now, else the queued one asked first, null when none; a record that says running
 # whose runner is gone (as testacts() sets it failed) is none; latest: the pattern scan that ended done last (the
-# greatest end), {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, patterns, cards,
-# skipped, filed (each card filed: {"<n>": its issue or card}, as spfile() writes it; {} with none)}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
+# greatest end), {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, source, patterns, cards,
+# skipped, promoteHarm, dropStale, clusterBatches, filed (each card filed: {"<n>": its issue or card}, as spfile() writes it; {} with none),
+# selfHeals (of its dossier, $TESTACTS/<id>.facts: {promoteHarm, dropStale, escalationRadar, clusters} of its selfHeals;
+# null when the dossier has none or does not read as one object)}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
 # store (psstore()): watermarkSha; commitsSinceWatermark, the commits on main after the watermark (null with no
 # watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the effectiveness of each
 # landed pattern with both rates: [{id, landedSha, baselinePerWeek, afterPerWeek, delta: afterPerWeek -
 # baselinePerWeek}]}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
 # The records are each $TESTACTS/*.json but the store: when one of them does not read, none do, as in testacts().
 pssnap() {
-  local s=null w h m n=null a=[] r=null p dead=() fs=()
+  local s=null w h m n=null a=[] r=null p i hs=null dead=() fs=()
   [ ! -d "$TESTACTS" ] || for p in "$TESTACTS"/*.json; do [ ! -e "$p" ] || [ "$p" = "$TESTACTS/$PSSTORE" ] || fs+=("$p"); done
   [ "${#fs[@]}" = 0 ] || a=$(jq -cs 'map(objects | select(.action == "pattern-scan"))' "${fs[@]}" 2>/dev/null) || a=[]
   for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$a"); do kill -0 "$p" 2>/dev/null || dead+=("$p"); done
   r=$(jq -c '($ARGS.positional | map(tonumber)) as $d | [.[] | select(.state == "running" and (.pid | IN($d[]) | not))]
     + ([.[] | select(.state == "queued")] | sort_by(.asked)) | .[0]' --args "${dead[@]}" <<<"$a") && [ -n "$r" ] || r=null
-  s=$(jq -c '[.[] | select(.state == "done")] | max_by(.end) | if . == null then null else {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs,
+  s=$(jq -c '[.[] | select(.state == "done")] | max_by(.end) | if . == null then null else {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, source,
     patterns: (.patterns // []), cards: (.cards // []), skipped: (.skipped // []),
+    promoteHarm: (.promoteHarm // []), dropStale: (.dropStale // []), clusterBatches: (.clusterBatches // []),
     filed: ((.filed | objects | with_entries(select(.value | strings))) // {})} end' <<<"$a") && [ -n "$s" ] || s=null
+  i=$(jq -r '.id? | strings' <<<"$s")
+  if [[ $i =~ ^[0-9a-f]{12}$ ]]; then
+    hs=$(jq -cs 'if length == 1 then .[0] | objects | .selfHeals | objects | {promoteHarm, dropStale, escalationRadar, clusters} else null end // null' \
+      "$TESTACTS/$i.facts" 2>/dev/null) && [ -n "$hs" ] || hs=null
+  fi
+  [ "$s" = null ] || s=$(jq -c --argjson hs "$hs" '.selfHeals = $hs' <<<"$s")
   if [ ! -e "$TESTACTS/$PSSTORE" ]; then w=$PSEMPTY
   else w=$(jq -cs "$PSSTOREOK" "$TESTACTS/$PSSTORE" 2>/dev/null) && [ -n "$w" ] || w='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": null}'; fi
   h=$(jq -r '.watermarkSha | strings' <<<"$w")

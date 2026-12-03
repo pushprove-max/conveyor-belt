@@ -1820,6 +1820,10 @@ Pick the commits to scan in **Scan**:
 - **Area / file**: the whole history of one path. Type the path, such as `src/`.
 - **Diff scan**: the commits of one range. Type `base..head`, or the SHA of one commit.
 
+Pick what the scan reads in **Source**: **Commits + Self-heals**, **Commits only** or **Self-heals only**. When you
+do not pick one, a Diff scan reads the commits only, and the other modes read both. A scan of the self-heals reads
+the Self-heals list, its dropped entries and the docs list. It does not change them.
+
 The scan runs on the Tests model. To use a different model for one scan, pick a CLI, a model and an effort in
 **Model**. **Run scan** starts the scan (`conveyor.sh testaction pattern-scan`, in [commands](commands.md)). It changes
 nothing. With no Tests model and no model picked, the button is off and says why. While the scan runs, the box shows a
@@ -1835,8 +1839,31 @@ cards that you checked, with your edits (`conveyor.sh pattern-scan file`). The b
 before it files one: if it refuses one card, it files none. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
-cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss** and **File N selected
-cards** send to the build machine.
+cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
+cards** and the buttons of the self-heal parts below send to the build machine.
+
+When the scan read the self-heals, its drawer has four more parts:
+
+- **Promote to harm**: the self-heals that the scan finds to be real bugs, then the open P0 and P1 harm entries and
+  the entries on a file or of a kind that often moved up to harm before. Each shows its id, its severity and why.
+  **Move N up to harm** moves the entries that you checked up to harm (`conveyor.sh heals harm`). Click it, then
+  click it again. Each entry gets its own follow-up card at once and leaves the list.
+- **Drop stale / duplicate**: the self-heals whose file is gone, whose quoted line is gone, or that repeat a newer
+  entry on the same file and line. A duplicate names the newer entry that stays. **Drop N stale/duplicate** takes
+  the entries that you checked off the list (`conveyor.sh heals drop`). Click it, then click it again.
+- **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
+  many areas), their ids and the cause. When a card of the scan cites an entry of the group in its proof, **File
+  prevention card** files that card. Otherwise, **Batch-fix cluster** files batch cards of the entries
+  (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
+- **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The
+  scan puts the patterns of these places before P3 cleanup.
+
+At first, the entries that the scan names are checked, and the entries that only its dossier gives are not. A change
+of the entries that a button acts on ends its first click, and so does a wait of 5 s. Other changes on the page keep
+its question. When you move up more entries than the build
+machine takes in one request, the Board sends them in parts. An entry that you moved up or dropped shows so, and you cannot check it
+again. To start a scan of the self-heals alone from the Self-heals tab, use **Audit self-heal patterns**
+([Self-heals tab](#self-heals-tab)).
 
 Each landed pattern shows how many times a week it came back before its card landed and after: Before → After. A
 chip says "Helped" when it comes back less often now, "Still recurring" when it does not, and "Waiting for commits"
@@ -2394,7 +2421,11 @@ comes here and gets no follow-up card, except a finding of a release fix card or
 With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it, for the project that **Show** shows. Entries of
+  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it, for the project that **Show** shows.
+  **Audit self-heal patterns** starts a pattern scan of the Self-heals list alone, for the project that the tab shows:
+  click it, then click it again. The Tests tab of that project then opens, and its Commit patterns box shows the scan
+  ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
+  **Show**. When the build machine refuses the scan, the note above the rows says why. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it

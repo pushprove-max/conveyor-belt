@@ -99,7 +99,15 @@ def state(d, st, s1, s2, s3):
     # []); the store as psstore() writes it, with a key the snapshot leaves out.
     scan = {"action": "pattern-scan", "state": "done", "commit": s1, "cli": "claude", "model": "m", "effort": "low", "mode": "history",
             "since": "all", "area": None, "diffSpec": None, "diffs": "hotspots", "patterns": False, "cards": [{"n": 1}], "skipped": None}
-    write(os.path.join(ta, "0000000000a1.json"), json.dumps({**scan, "id": "0000000000a1", "start": "2026-11-04T00:00:00Z", "end": "2026-11-06T02:00:00Z"}))
+    # a1 has the self-heal triage of a scan of both sources (its clusterBatches false: []), and its dossier a
+    # selfHeals with a key the snapshot leaves out.
+    write(os.path.join(ta, "0000000000a1.json"), json.dumps({**scan, "id": "0000000000a1", "start": "2026-11-04T00:00:00Z", "end": "2026-11-06T02:00:00Z",
+                                                             "source": "both", "promoteHarm": [{"id": "h00000000000a", "severity": "P1", "reason": "r"}],
+                                                             "dropStale": [{"id": "h00000000000b", "kind": "duplicate", "reason": "r"}], "clusterBatches": False,
+                                                             "filed": {"1": "#5", "2": 7}}))
+    write(os.path.join(ta, "0000000000a1.facts"), json.dumps({"range": "all", "selfHeals": {
+        "openCount": 3, "promoteHarm": [{"id": "h00000000000a", "severity": "P1"}], "dropStale": [], "clusters": [{"id": "race", "count": 2, "sampleIds": ["h00000000000a"]}],
+        "escalationRadar": {"count": 1, "areas": [{"area": "engine", "count": 1}], "files": [], "families": []}}}))
     write(os.path.join(ta, "0000000000a2.json"), json.dumps({**scan, "id": "0000000000a2", "start": "2026-11-06T00:00:00Z", "end": "2026-11-06T01:00:00Z"}))
     write(os.path.join(ta, "0000000000a3.json"), json.dumps({**scan, "id": "0000000000a3", "start": "2026-11-09T00:00:00Z", "state": "failed"}))
     # Not yet ended: a4 says running but its runner is gone (testacts() sets it failed); a5 and a6 queued, a6 asked
@@ -251,6 +259,13 @@ class Same(unittest.TestCase):
         self.assertEqual((s["latest"]["id"], s["latest"]["patterns"], s["lastScanId"], [p["id"] for p in s["patterns"]], "other" in s),
                          ("0000000000a1", [], "0000000000a1", ["p1", "p2", "p3", "p4", "p5"], False))
         self.assertEqual((s["latest"]["commit"], s["latest"]["cards"], s["latest"]["skipped"]), (s["watermarkSha"], [{"n": 1}], []))
+        # Bugs caught: the Board's self-heal triage (parts/tests-patterns.js) has no data: latest leaves out its source,
+        # its triage lines, the cards filed or its dossier's selfHeals, or gives that part's other keys (openCount).
+        lt = s["latest"]
+        self.assertEqual((lt["source"], [x["id"] for x in lt["promoteHarm"]], lt["dropStale"][0]["kind"], lt["clusterBatches"], lt["filed"]),
+                         ("both", ["h00000000000a"], "duplicate", [], {"1": "#5"}))
+        self.assertEqual((sorted(lt["selfHeals"]), lt["selfHeals"]["escalationRadar"]["count"], lt["selfHeals"]["clusters"][0]["id"]),
+                         (["clusters", "dropStale", "escalationRadar", "promoteHarm"], 1, "race"))
         # Bug caught: the tracked rates of a landed pattern not shown, or shown for one with no measure since its
         # landing (p3), a rate that is no number (p4) or a pattern not landed (p5).
         self.assertEqual(s["tracked"], [{"id": "p2", "landedSha": s["watermarkSha"], "baselinePerWeek": 2, "afterPerWeek": 0.5, "delta": -1.5}])
@@ -280,10 +295,12 @@ class Same(unittest.TestCase):
         done = {"id": "0000000000b3", "action": "pattern-scan", "state": "done", "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z"}
         store = {"watermarkSha": "f" * 40, "lastScanId": "0000000000b1", "lastScanAt": None, "patterns": []}
         newer = {f"j{n:02d}.json": {"id": f"j{n:02d}", "action": "judge", "state": "done", "start": f"2026-11-{n + 2:02d}T00:00:00Z"} for n in range(21)}
+        # b3's dossier does not read (cut short): bug caught, the snapshot fails on it or gives a selfHeals from it.
         py, _ = self.compare(False, acts={"0000000000b1.json": live, "0000000000b2.json": queued, "0000000000b3.json": done,
-                                          "patterns.json": store, **newer})
+                                          "0000000000b3.facts": '{"selfHeals": {', "patterns.json": store, **newer})
         s = py["patternScan"]
         self.assertEqual((s["running"], s["latest"]["id"], s["commitsSinceWatermark"], s["lastScanId"]), (live, "0000000000b3", None, "0000000000b1"))
+        self.assertEqual((s["latest"]["selfHeals"], s["latest"]["source"], s["latest"]["promoteHarm"]), (None, None, []))
 
     def test_stale_versions(self):
         """Bug caught: when the bench source cannot be read, the Python snapshot does not fall back to the last list

@@ -230,14 +230,14 @@
   const ARM_MS = 5000;
   // A button with its own aria-label hears the ask too while armed: its label would hide the changed text. The armed
   // window's end is in data-arm-end; a caller that arms a new copy of a button armed before (a row drawn anew) sets it
-  // first, so the copy keeps the window of the first click and does not start a new one.
+  // first, so the copy keeps the window of the first click and does not start a new one. The label is b's nodes as drawn (text.fill's parts stay); ask is a text or nodes (a fragment text.fill drew).
   function twice(b, tier, ask, go) {
-    const label = b.textContent, named = b.getAttribute('aria-label');
+    const label = Array.from(b.childNodes, (n) => n.cloneNode(true)), named = b.getAttribute('aria-label'), words = typeof ask === 'string' ? ask : ask.textContent;
     let timer = null;
     b.classList.add(tier === 'final' ? 'btn-final' : 'btn-cost');
     b.dataset.guard = tier;
     const reset = () => {
-      window.clearTimeout(timer); timer = null; b.textContent = label; b.setAttribute('aria-pressed', 'false'); delete b.dataset.armed; delete b.dataset.armEnd;
+      window.clearTimeout(timer); timer = null; b.replaceChildren(...label.map((n) => n.cloneNode(true))); b.setAttribute('aria-pressed', 'false'); delete b.dataset.armed; delete b.dataset.armEnd;
       if (named !== null) b.setAttribute('aria-label', named);
     };
     b.setAttribute('aria-pressed', 'false');
@@ -245,8 +245,8 @@
       if (b.disabled) return;
       if (timer === null) {
         const now = Date.now(), set = Number(b.dataset.armEnd), end = set > now && set <= now + ARM_MS ? set : now + ARM_MS;
-        b.textContent = ask; b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; b.dataset.armEnd = String(end);
-        if (named !== null) b.setAttribute('aria-label', ask);
+        if (typeof ask === 'string') b.textContent = ask; else b.replaceChildren(ask.cloneNode(true)); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; b.dataset.armEnd = String(end);
+        if (named !== null) b.setAttribute('aria-label', words);
         timer = window.setTimeout(reset, end - now);
         return;
       }

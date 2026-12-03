@@ -379,7 +379,9 @@ Tests:
   `--model`, in a read-only session, for the bug classes that come back in the git history and for cards that stop
   them. `--source` sets what the scan reads: the commits, the self-heals lists, or both (the default; `commits` with
   `--diff`). A scan of the self-heals can also propose self-heals to move up to harm, to drop, or to fix as a batch.
-  It never changes the self-heals lists.
+  It never changes the self-heals lists. The Board's Commit patterns drawer shows these proposals. Its buttons run
+  `heals harm`, `heals drop` and `heals batch` on the entries that you pick, and **Audit self-heal patterns** on the
+  Self-heals tab starts a scan with `--source selfheals` ([Tests page](board.md#tests-page)).
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off

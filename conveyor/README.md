@@ -2747,7 +2747,10 @@ leaves it. When the store cannot be written, the scan ends failed.
 The snapshot gives the scans in `tests.patternScan`:
 - `running`: the pattern scan that runs now, or else the queued one that was asked first. It is `null` when there is
   none.
-- `latest`: the scan that ended done last, with its `patterns`, `cards`, `skipped` and `commit`, or `null`.
+- `latest`: the scan that ended done last, with its `patterns`, `cards`, `skipped`, `commit`, `source`,
+  `promoteHarm`, `dropStale` and `clusterBatches`, or `null`. Its `selfHeals` gives `promoteHarm`, `dropStale`,
+  `escalationRadar` and `clusters` of the `selfHeals` part of its dossier. It is `null` when the dossier has no such
+  part or does not read.
 - `watermarkSha`, `lastScanId`, `lastScanAt` and `patterns`: as in the store.
 - `commitsSinceWatermark`: the number of commits on main after `watermarkSha`. It is `null` when the store has no
   watermark or main does not hold it.

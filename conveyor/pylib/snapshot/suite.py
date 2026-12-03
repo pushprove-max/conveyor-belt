@@ -269,7 +269,8 @@ def spnow(f, c, pool):
         "test.cache": {"value": cm or "off", "on": cm == "manifest"} if pk else {"value": None, "on": None}}}
 
 
-PSKEYS = ("id", "start", "end", "commit", "cli", "model", "effort", "mode", "since", "area", "diffSpec", "diffs")
+PSKEYS = ("id", "start", "end", "commit", "cli", "model", "effort", "mode", "since", "area", "diffSpec", "diffs", "source")
+PSHEALKEYS = ("promoteHarm", "dropStale", "escalationRadar", "clusters")
 PSNONE = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "patterns": []}
 
 
@@ -295,10 +296,24 @@ def psrecords(acts):
     return [x for x in a if x.get("action") == "pattern-scan"]
 
 
+def psheals(acts, i):
+    """latest's selfHeals (pssnap()): {promoteHarm, dropStale, escalationRadar, clusters} of the selfHeals of the scan
+    i's dossier (<acts>/<i>.facts), None when the dossier has none or does not read as one object."""
+    if not isinstance(i, str) or not re.fullmatch(r"[0-9a-f]{12}", i):
+        return None
+    t = readtext(os.path.join(acts, f"{i}.facts"))
+    try:
+        vs = values(t) if t is not None else []
+    except Bad:
+        return None
+    sh = vs[0].get("selfHeals") if len(vs) == 1 and isinstance(vs[0], dict) else None
+    return {k: sh.get(k) for k in PSHEALKEYS} if isinstance(sh, dict) else None
+
+
 def psnap(f):
     """tests.patternScan (pssnap(), lib/patternscan.sh): {running: of all the pattern scans' records, the one running
     now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
-    last (the greatest end), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
+    last (the greatest end), with its selfHeals (psheals()), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
     commits on main after it, None with no watermark or one main does not hold), lastScanId, lastScanAt and patterns,
     and tracked (each landed pattern with a number in baselinePerWeek and afterPerWeek, with delta, the second less the
     first). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
@@ -309,7 +324,11 @@ def psnap(f):
     r = [x for x in ps if x.get("state") == "running" and not (isnum(x.get("pid")) and x["pid"] in dead)] \
         + sort_by([x for x in ps if x.get("state") == "queued"], lambda x: x.get("asked"))
     x = max_by([x for x in ps if x.get("state") == "done"], lambda x: x.get("end"))
-    s = None if x is None else {**{k: x.get(k) for k in PSKEYS}, **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped")}}
+    s = None if x is None else {
+        **{k: x.get(k) for k in PSKEYS},
+        **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped", "promoteHarm", "dropStale", "clusterBatches")},
+        "filed": {k: v for k, v in x["filed"].items() if isinstance(v, str)} if isinstance(x.get("filed"), dict) else {},
+        "selfHeals": psheals(acts, x.get("id"))}
 
     def one(name):
         try:

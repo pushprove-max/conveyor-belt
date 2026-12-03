@@ -66,13 +66,14 @@ test('Commit patterns: Run scan is disabled with no Tests model and no model pic
   assert.equal(act(box(w), 'pattern-run').disabled, false, 'a model picked for the run enables Run scan');
   w.reply = reply('0123456789ab');
   act(box(w), 'pattern-run').click();
-  assert.deepEqual(posts(w), [['pattern-scan', ['--model', 'codex:gpt-6.1-sol:high']]]);
+  assert.deepEqual(posts(w), [['pattern-scan', ['--source', 'both', '--model', 'codex:gpt-6.1-sol:high']]]);
   await settle();
 });
 
 // Bugs it guards: a mode sent the flags of another (Last 30d as all, an area with no --area, a diff as --since), or the
 // default in place of the path or range typed; an empty area or range was sent; the range typed was lost at the next
-// snapshot; the watermark's commits or the landed patterns' rates were not said.
+// snapshot; the watermark's commits or the landed patterns' rates were not said; a Diff scan with no Source picked sent
+// --source both, so it read the self-heals the engine leaves out of a diff.
 test('Commit patterns: each mode sends its exact flags, an empty area or diff sends nothing, and the range typed stays across a snapshot', async () => {
   const w = boot({ tab: 'tests' });
   deliver(w, withScan());
@@ -85,7 +86,9 @@ test('Commit patterns: each mode sends its exact flags, an empty area or diff se
     if (typed) type(act(box(w), `pattern-${mode}`), typed);
     w.reply = reply('0123456789ab');
     act(box(w), 'pattern-run').click();
-    assert.deepEqual(posts(w), [['pattern-scan', args]], `the mode ${mode}`);
+    // The Source goes after the mode's flags: not picked, Commits only for a Diff scan (the engine's own default with
+    // --diff), Commits + Self-heals for the others.
+    assert.deepEqual(posts(w), [['pattern-scan', [...args, '--source', mode === 'diff' ? 'commits' : 'both']]], `the mode ${mode}`);
     await settle();
   }
   next(w, withScan());

@@ -2,7 +2,7 @@
 // The Self-heals tab (issue 1562): the self-heals list of each project on a page of its own, after Benchmarks, drawn
 // from the Declined part's heals (panels/declined.js registers it). Its parts, top to bottom:
 //   the title line, with the days an entry stays unseen (the Rules setting healsdays, as the record gives it) and a link
-//     to that setting, when the list was read (kept through a failed read, with the list it read then), and for each
+//     to that setting, Audit self-heal patterns (parts/heals-audit.js), when the list was read (kept through a failed read, with the list it read then), and for each
 //     project when the sort of the queued follow-ups last ran and how many it moved, or that it has not run; under the
 //     title, "What is a self-heal?", closed at first (aboutEl, issue 1622);
 //   five tiles: on the list, areas ready to batch (READY entries or more), seen again in the last 7 days, leaving in
@@ -24,7 +24,7 @@
 // of healing is its heal (healof, conveyor/lib/heals.sh, gives it in the snapshot), "not read" when it is none of the
 // five ways (WAYS). An entry with no date or a project with no days shows "not read" for its days left and its age.
 (() => {
-  const DAY = 86400000, READY = 10, SOON = 7, HARM_MAX = 10, DROP_MAX = 400, LATELY = 7, HARMED = 30;
+  const DAY = 86400000, READY = 10, SOON = 7, LATELY = 7, HARMED = 30;
   const ROWS = 100;  // the entry rows drawn at first, and added by each Show more (drawEntries)
   const KINDS = [['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
@@ -226,7 +226,7 @@
       if (pick) pick.click();
       if (row && typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
     });
-    side.append(pill, link, h('p', 'sh-read'));
+    side.append(pill, link, audit.button(), h('p', 'sh-read'));  // Audit self-heal patterns: parts/heals-audit.js
     box.append(title, side);
     return box;
   }
@@ -238,7 +238,7 @@
     // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
     const only = ctx.param('project'), pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
     ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=rules&rule=healsdays${pick}#`));
-    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`);
+    ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`); audit.draw(head.querySelector('.sh-audit'));
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');
     read.hidden = at === null;
@@ -603,12 +603,12 @@
     gone.slice().sort((a, b2) => String(b2.dropped.time).localeCompare(String(a.dropped.time))).forEach((e) => ul.append(goneEl(e)));
     return ul;
   }
-  // POST /control heals <harm | drop> <ids>, a project at a time, at most HARM_MAX (a card each) or DROP_MAX ids a
+  // POST /control heals <harm | drop> <ids>, a project at a time, at most healsMax (parts/heals-audit.js) ids a
   // request, one after another; the first refusal stops the rest. An entry the host took is gone from the page at once.
   function send(rs, act) {
     const ctx = S.ctx, steps = [], by = new Map();
     rs.forEach((r) => by.set(r.e.repo, (by.get(r.e.repo) || []).concat(r)));
-    by.forEach((xs, repo) => { for (let i = 0; i < xs.length; i += act === 'harm' ? HARM_MAX : DROP_MAX) steps.push([repo, xs.slice(i, i + (act === 'harm' ? HARM_MAX : DROP_MAX))]); });
+    by.forEach((xs, repo) => { for (let i = 0, max = window.DASH_APP.healsMax[act]; i < xs.length; i += max) steps.push([repo, xs.slice(i, i + max)]); });
     S.busy = true; S.note = 'Sending…'; drawEntries();
     const said = [];
     const go = (i) => {
@@ -676,7 +676,7 @@
     if (t) t.focus({ preventScroll: true });
   }
   // The batch sheet (parts/heals-sheet.js): drawn in place of the page, from S.
-  let sheet = null;
+  let sheet = null, audit = null;
   function render(el, d, ctx) {
     S.ctx = ctx; S.el = el; S.at = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
     // An entry moved or dropped here is hidden until a snapshot no longer lists it; then it may come back as listed again.
@@ -775,7 +775,7 @@
     if (!countFor || countFor.d !== d || countFor.gone !== gone) countFor = { d, gone, n: liveOf(d).length };
     return countFor.n;
   }
-  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ }), {
+  window.DASH_APP.part('heals-page', () => (sheet = window.DASH_APP.use('heals-sheet', { S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ }), audit = window.DASH_APP.use('heals-audit', { S, h }), {
     id: 'selfheals',
     title: 'Self-heals',
     size: 'full',
