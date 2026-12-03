@@ -141,16 +141,18 @@ def command_of(text):
 def moved_command(text, what):
     """True when the note TEXT is the filed line WHAT as the hook before #2693 saved it with a [likely] first clause: that
     clause moved behind the clauses after it ("it should pass, cause not checked: setup fails" for "setup fails
-    [likely], it should pass"). Its cause part starts with the filed command, and its first clause (what the command
-    did) is one of the filed line's other clauses outside its own cause part; the clauses after it may be in other
-    words ("it should finish"). A note of another problem whose unchecked cause only names that command ("git push
-    fails, cause not checked: setup fails") stays, and so does one whose first clause the filed line names only in its
-    unchecked cause."""
+    [likely], it should pass"). Its cause part starts with the filed command, and each clause before that part (what
+    the command did) is one of the filed line's other clauses outside its own cause part, but for the last one (what
+    was expected) when there are two or more: it may be in other words ("it should finish"). A note of another problem
+    whose unchecked cause only names that command ("git push fails, cause not checked: setup fails") stays, and so
+    does one whose first clause the filed line names only in its unchecked cause, or one that saw something the filed
+    line does not say ("exits with status 2" when the filed line says "exits with status 1")."""
     def cause_at(cs):
         return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
     note, line = (x.replace("; ", ", ").split(", ") for x in (text, what))
     k, own = cause_at(note), {c.strip() for c in line[1:cause_at(line)]}
-    return 0 < k < len(note) and command_of(note[k]) == command_of(what) and note[0].strip() in own
+    return 0 < k < len(note) and command_of(note[k]) == command_of(what) \
+        and all(c.strip() in own for c in note[:max(k - 1, 1)])
 
 
 def unnote(notes, card, what):

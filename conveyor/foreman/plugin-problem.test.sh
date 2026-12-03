@@ -492,6 +492,13 @@ t_filedmoved() {
   out=$(turn u2 "$pre setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
   [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$keep" ] \
     || fail "the reply 'setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12' did not remove the older note 'exits with status 1, it should pass, cause not checked: setup fails' alone: $(cat "$FD/plugin-bugs.md")"
+  # Bug (review F1 of that fix): only the note's first clause was compared, so filing 'npm ci runs twice' with 'setup
+  # fails' among its clauses erased the unfiled note of another problem that saw exit status 2, not status 1.
+  local other='- 2026-11-20T09:40:00Z · card - · setup fails, exits with status 2, it should pass, cause not checked: npm ci runs twice, card -, evidence - · evidence: -'
+  printf '%s\n' "$other" >> "$FD/plugin-bugs.md"
+  out=$(turn u3 "$pre npm ci runs twice, setup fails, exits with status 1, it should run once, card -, evidence -, filed as #451"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$keep"$'\n'"$other" ] \
+    || fail "the reply 'npm ci runs twice, setup fails, exits with status 1, it should run once, card -, evidence -, filed as #451' removed the note of the status-2 problem: $(cat "$FD/plugin-bugs.md")"
 }
 
 # Bug (#2693 review F4, F5): a note that already held "filed as #<n>" (the hook saved filed lines before #2693) was

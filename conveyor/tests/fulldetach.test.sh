@@ -65,23 +65,34 @@ t_fulldetachstop() {
 
 # Bug this guards: the stop listed the run's process groups once, so a group the run started after that list and
 # before the TERM (testonce()'s timeout starting the test command) was never signalled and ran on. A ps stub holds the
-# stop's first list of the run's groups until the test command has started a group of its own (a `set -m` job); the
-# stop must end that group too. Real processes: what is under test is which groups a signal reaches.
+# stop's first list of the run's groups until the run has started `timeout` (which makes its group as testonce()'s
+# does); the stop must end that group too. The run is a stand-in with no TERM trap: a real run's trap (fulltest())
+# ends what it can still find under it (taend), and so can end the late group with a stop that missed it, so the
+# case would pass with the old stop. Real processes: what is under test is which groups a signal reaches.
 t_fulldetachstoplate() {
-  local pid out late real
+  local pid out late grp real rc
+  setup '[]'
   real=$(command -v ps)
-  fdstart 'wait_poll [ -e "$STUB/listed" ]; set -m; sleep 600 & echo $! > "$STUB/late-pid"; set +m; : > "$STUB/spawned"; ' # sleep: the late group the stop must end
-  # stub: ps, which in the stop's list of the run's groups (-p with two or more pids) holds once until the late group is there
+  # The stand-in run: its args name conveyor.sh, as fullstop() asks of the marker's pid, and it is a group of its own.
+  set -m
+  # fixed limit: timeout here only makes the late process group, as testonce()'s does; the stop ends it long before 600 s.
+  bash -c "$(wait_fn)"'; wait_poll [ -e "$1/listed" ]; timeout 600 sleep 600 & t=$!; wait_poll pgrep -P "$t" > /dev/null; echo "$t $(pgrep -P "$t")" > "$1/late-pid"; : > "$1/spawned"; wait_poll [ -e "$1/go" ]' conveyor.sh "$STUB" > "$T/$CASE.run" 2>&1 & pid=$! # sleep: the late group the stop must end
+  set +m
+  jq -cn --argjson p "$pid" '{since: "2026-12-03T00:00:00Z", sha: "0000000000000000000000000000000000000000", how: "run", pid: $p}' > "$ST/fulltest.jsonl.running"
+  # stub: ps, which in the stop's first list of the run's groups (-p with the run's pid) holds until the late group is there
   { printf '#!/usr/bin/env bash\n%s\n' "$(wait_fn)"; printf '%q "$@"; rc=$?\n' "$real"
-    echo 'if [ -n "${PSPAUSE:-}" ] && [ "$1 $2 $3" = "-o pgid= -p" ] && [[ $4 == *,* ]] && [ ! -e "$STUB/listed" ]; then : > "$STUB/listed"; wait_poll [ -e "$STUB/spawned" ]; fi; exit $rc'
+    echo 'if [ -n "${PSPAUSE:-}" ] && [ "$1 $2 $3" = "-o pgid= -p" ] && [[ ,$4, == *,$PSPAUSE,* ]] && [ ! -e "$STUB/listed" ]; then : > "$STUB/listed"; wait_poll [ -e "$STUB/spawned" ]; fi; exit $rc'
   } > "$STUB/ps" && chmod +x "$STUB/ps"
-  out=$(PSPAUSE=1 loop full-test stop 2>&1); local rc=$?
-  late=$(cat "$STUB/late-pid" 2>/dev/null); rm -f "$STUB/ps"
-  [ -e "$STUB/spawned" ] || fail "the run did not start its late group while the stop listed its groups: $out"
+  out=$(PSPAUSE=$pid loop full-test stop 2>&1); rc=$?
+  read -r grp late < "$STUB/late-pid" 2>/dev/null; rm -f "$STUB/ps"
+  ! kill -0 "$pid" 2>/dev/null || { kill -KILL -- "-$pid" 2>/dev/null; [ -z "$grp" ] || kill -KILL -- "-$grp" 2>/dev/null; fail "full-test stop left the run ($pid) running: $out"; }
+  [ -e "$STUB/spawned" ] || fail "the run did not start its late group while the stop listed its groups: $out $(cat "$T/$CASE.run")"
   if [ -n "$late" ] && kill -0 "$late" 2>/dev/null && [[ $(ps -o stat= -p "$late") != Z* ]]; then
-    kill -KILL "$late"; fail "full-test stop ($rc) left the group the run started after its list ($late) running: $out"
+    kill -KILL -- "-$grp"; fail "full-test stop ($rc) left the timeout group the run started after its list ($grp) running: $out"
   fi
   [ "$rc" = 0 ] || fail "full-test stop failed ($rc): $out"
+  [ "$(ftl '[.kind, .state, .reason]')" = '["run","error","stopped by the owner"]' ] \
+    || fail "the stopped run is not recorded as stopped by the owner: $(cat "$ST/fulltest.jsonl")"
 }
 
 # Bug this guards (issue 2691): Push now's push was a background job in its caller's process group too, so a timeout
