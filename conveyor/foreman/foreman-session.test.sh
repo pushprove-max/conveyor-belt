@@ -479,7 +479,7 @@ grep -qx 'alpha control adopt 31' "$T/calls" || fail "a quoted filing command's 
 # list was held as a filing.
 bs='\'
 # Each is no plain `gh issue create ... --body-file <path>`, so the Foreman's filing hook refuses it before it runs
-# (filing-cause.test.sh t_shapes).
+# (conveyor/pylib/tests/foreman/test_filing_cause.py Shapes).
 for cmd in "sub=create; gh issue \"\$sub\" --title example --body-file $b" 'gh issue ${sub} --title example' 'gh issue $(echo create) --title example' 'gh issue `echo new` --title example' \
   'sub=create; gh issue --repo example/alpha "$sub" --title example' 'gh issue -R example/alpha $sub' 'gh issue --repo=example/alpha $sub' \
   "gh issue --repo example/alpha create --title example --body-file $b" "gh issue -R example/alpha new --body-file $b" \
@@ -498,7 +498,7 @@ for cmd in "sub=create; gh issue \"\$sub\" --title example --body-file $b" 'gh i
   "curl --netrc https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'"; do
   : > "$T/calls"; : > "$FH"
   out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
-  # The Foreman's filing hook refuses a command it does not read (filing-cause.sh filing_read) before it runs, and it
+  # The Foreman's filing hook refuses a command it does not read (filing-cause.sh: filing_cause.py filing_read) before it runs, and it
   # sets no record. Either way it never runs unheld.
   { jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("reads only one plain filing command"))' <<<"$out" >/dev/null && [ ! -s "$T/calls" ]; } \
     || fail "a filing command the hook does not read was not refused before it ran ($cmd): $out $(cat "$T/calls")"

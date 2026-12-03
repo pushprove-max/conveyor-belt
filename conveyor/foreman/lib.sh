@@ -13,7 +13,7 @@
 FHERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$FHERE/../lib/portable.sh" && require_bash 5.1 && p_tools || exit 1
 . "$FHERE/../lib/standing.sh" && . "$FHERE/marks.sh" || exit 1 # HELDIN, for retryable(); MARKS, for claim_
-. "$FHERE/../lib/issueform.sh" || exit 1 # issueform() and ISSUEFORM_WHY, for ask() and the filing hook (filing-cause.sh)
+. "$FHERE/../lib/issueform.sh" || exit 1 # issueform() and ISSUEFORM_WHY, for ask()
 ENGINE=$FHERE/../conveyor.sh
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
 # LAUNCHER: the one command the start text gives for foreman.sh. Its path is the same in every version of the engine

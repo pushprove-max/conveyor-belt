@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 
+from .. import fences
 from ..snapshot.acts import values
 from ..snapshot.jqv import (
     JqError,
@@ -74,6 +75,11 @@ def _field(v, k):
     return v.get(k) if isinstance(v, dict) else None
 
 
+def host_file():
+    """The host file: host.json in conveyor/ of $XDG_CONFIG_HOME (default ~/.config)."""
+    return os.path.join(_env("XDG_CONFIG_HOME", _home() + "/.config"), "conveyor", "host.json")
+
+
 def git_main():
     """The main checkout of the checkout this runs in (its common git folder less /.git); "" outside one."""
     return (_out(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"]) or "").removesuffix("/.git")
@@ -86,7 +92,7 @@ def init():
     global CONVEYOR_MAIN, HOSTF, FD, NAME, MARK, PENDING
     CONVEYOR_MAIN = _env("CONVEYOR_MAIN") or git_main()
     os.environ["CONVEYOR_MAIN"] = CONVEYOR_MAIN
-    HOSTF = os.path.join(_env("XDG_CONFIG_HOME", _home() + "/.config"), "conveyor", "host.json")
+    HOSTF = host_file()
     FD = _env("CONVEYOR_FOREMAN_DIR")
     if not FD:
         m = mine(quiet=True)
@@ -145,6 +151,69 @@ def repo_name(m=None):
         return ""
     u = re.split(r"[/:]", u.removesuffix("/").removesuffix(".git"))[-1]
     return u if REPO_RE.fullmatch(u) else ""
+
+
+def record_of(slug, recs):
+    """The record, (repo, main) of recs, that holds an issue of the GitHub repository slug (owner/name): the first whose
+    main checkout has that repository, owner and name (repo_slug of a checkout on this machine, a worktree of it too;
+    else host_slug, read on the host its belt runs on); else the one named <name> (so a record whose main cannot be read
+    either way is still found by its name), unless its main has another repository: that is another project. Letter
+    case aside, as GitHub prints a repository's name in its own case. None when none is."""
+    n, other = slug.lower(), set()
+    for rec, main in recs:
+        if not main:
+            continue
+        # A folder here with no checkout in it (as an empty folder at a path of the belt's host is) is read on the host.
+        s = repo_slug(main) if os.path.exists(os.path.join(main, ".git")) else None
+        s = s or host_slug(main)
+        if not s:
+            continue
+        if s == n:
+            return rec, main
+        other.add(rec)
+    name = n.split("/", 1)[-1]
+    return next(((rec, main) for rec, main in recs if rec.lower() == name and rec not in other), None)
+
+
+# The Markdown section reader of the filing checks (filing_cause, filing_exceptions, filing_donewhen, check_issue;
+# filing_target reads the command alone, never the body). A heading is a whole line `## <name>`, up to three spaces
+# before it, its name the text after the blanks, less those at its end; a `#` or `##` line that is no such heading (`#
+# Title`, a bare `##`) ends the section, and a `###` line is in it.
+HEADING = re.compile(r" {0,3}##[ \t]+(.*[^ \t])[ \t]*")
+SECTION_END = re.compile(r" {0,3}##?(?:[ \t]|$)")
+# UNFENCED_WHY: the refusal of a body the fence reader (pylib/fences.py) does not read; %s is its refusal, which names
+# the line. Its bash twin is in lib/issueform.sh, for gh_write and conveyor.sh parts.
+UNFENCED_WHY = ("Not run: the fence reader cannot read this body (%s), so its sections could not be checked. Change that "
+                "line and file it again.")
+
+
+def unfenced(body):
+    """body with its fenced code blocks out, read by the one fence reader (pylib/fences.py; a CRLF line end is read as
+    LF first, the last line's too, as GitHub reads it; a CR anywhere else is refused). Raises fences.Unparsed, whose
+    text names the line, on a body the reader does not read."""
+    return fences.unfenced(body.replace("\r\n", "\n").removesuffix("\r") + "\n")
+
+
+def sections(text, heads=False):
+    """The sections of text, which must be a body with its fenced code taken out (unfenced() above, so a
+    heading in a fence is no heading): [(name, lines)], in order, name None for the lines before the first heading and
+    after a line that ends a section with none (HEADING, SECTION_END). With heads, [(name, the line that starts the
+    section, None for the first, lines)]."""
+    out = [(None, None, [])]
+    for line in text.split("\n"):
+        m = HEADING.fullmatch(line)
+        if m:
+            out.append((m.group(1), line, []))
+        elif SECTION_END.match(line):
+            out.append((None, line, []))
+        else:
+            out[-1][2].append(line)
+    return out if heads else [(n, ls) for n, _, ls in out]
+
+
+def has_heading(text, title):
+    """Whether text (as sections() takes it) has a `## <title>` heading, the title in its letter case."""
+    return any(n == title for n, _ in sections(text))
 
 
 def ledger(repo, main):

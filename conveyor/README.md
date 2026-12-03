@@ -393,7 +393,7 @@ A card the loop has picked is stopped with `conveyor.sh shut <card id>` as befor
 the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed shapes only:
 
 - A claim is a line that starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`
-  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`foreman/filing-cause.sh`, which runs the
+  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`lib/issueform.sh`, which runs the
   one fence reader, `pylib/fences.py`), and a claim in
   a fence does not count. An issue with a claim is held until it gets `benefitYes`.
 - `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its

@@ -117,7 +117,7 @@ filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=%22; gh issue create
 allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\x24(gh issue create -t y --body-file b.md)\""
 allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\u0060gh issue create -t y --body-file b.md\\u0060\""
 # The same text in a post to the issues list is still a filing: the Foreman's filing hook reads only gh issue create
-# (filing-cause.sh filing_shape), so it is refused as a command the hook does not read.
+# (pylib/foreman/filing_cause.py filing_shape), so it is refused as a command the hook does not read.
 local c="gh api repos/o/n/issues -f title=x -f body='The \`Depends\` line let #2057 build; it costs \$5.'"
 out=$(hook "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("not gh issue create (gh api"))' <<<"$out" >/dev/null \

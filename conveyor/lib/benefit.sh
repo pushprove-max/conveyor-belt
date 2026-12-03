@@ -92,13 +92,13 @@ benefityes() { # <open issues json>
 }
 # The code fences in the text the benefit hold reads (benefitwait, which upread() in lib/pick.sh gives the issues this
 # way): each issue with a claim in its text (benefitclaims) gets benefitmarked, that text as unfenced()
-# (foreman/filing-cause.sh, which runs pylib/fences.py, the one reader of code fences) marks it: \001 before each line
+# (lib/issueform.sh, which runs pylib/fences.py, the one reader of code fences) marks it: \001 before each line
 # in a block, \002 before its opening fence, so no line there starts `Benefit:` or `Guards:`. Each line end is first
 # made a \n (GitHub saves \r\n, and the reader refuses a CR), and a NUL in the text is taken out, as bash takes it out
 # of the text it reads (benefitlf). A text the reader refuses (HTML, a CR) gets no benefitmarked, so it stays held, and
 # its refusal, which names the line, goes to stderr. Only those issues run the reader, one each; a jq that fails, or a
 # reader that fails other than by a refusal, fails the call.
-. "${BASH_SOURCE[0]%/*}/../foreman/filing-cause.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 benefitmarked() { # <open issues json>
   local ts m
   ts=$(jq -c "$BENEFIT"' .[] | .body // "" | if benefitclaims then benefitlf else null end' <<<"$1") || return 1

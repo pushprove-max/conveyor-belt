@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""pylib/fences.py, the one reader of Markdown code fences (unfenced(), foreman/filing-cause.sh, runs it for the filing
-hook and every issue check; the benefit hold reads it through lib/benefit.sh and snapshot/benefitwait.py): one corpus
+"""pylib/fences.py, the one reader of Markdown code fences (pylib/foreman/ imports it for the filing hook and the
+issue checks, and unfenced() of lib/issueform.sh runs it for gh_write and conveyor.sh parts; the benefit hold reads it through lib/benefit.sh and snapshot/benefitwait.py): one corpus
 of the fence cases of the filing hook and the benefit hold, each run in this process, and the shapes it refuses.
 Run by conveyor/unit/unit.sh when pylib/fences.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 import io
@@ -205,7 +205,7 @@ class Cli(unittest.TestCase):
         return rc, out.getvalue().decode("utf-8", "surrogateescape")
 
     def test_main(self):
-        # Bug it catches: unfenced() (filing-cause.sh) reads the reader's exit and output; a refusal that exits 0, or
+        # Bug it catches: unfenced() (lib/issueform.sh) reads the reader's exit and output; a refusal that exits 0, or
         # names no line, lets the filing hook read a body it cannot, and a byte that is not UTF-8 must come back as it
         # went in.
         self.assertEqual(self.run_main(["0", "", "1"], "a\n~~~\n\udcffx\n"), (0, "a\n\x02~~~\n\x01\udcffx\n"))

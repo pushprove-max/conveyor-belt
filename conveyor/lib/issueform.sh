@@ -5,7 +5,22 @@
 # first line that starts with "Done when:" (any case) and has text after the colon is read: its text runs from the
 # colon to the next empty line or heading. It is cut at each "; ", a leading "and " is dropped from each piece, and
 # each piece that has text is one item.
-. "${BASH_SOURCE[0]%/*}/../foreman/filing-cause.sh" || return 1 # unfenced(), which issueform() reads the body through
+# unfenced <inline> <quote> <text> [<mark>]: the text without its fenced code blocks, as the one fence reader,
+# pylib/fences.py, reads it (its text says which shapes it reads, and what <inline>, <quote> and <mark> do): each line it
+# keeps, with a \n after it, and 0. A text with a shape the reader does not read (a carriage return not in a CRLF line
+# end, or a line that can open an HTML block) is refused: it prints the refusal, `line <n>: <what is there>`, and
+# returns 2. With <mark> 1 (the benefit hold, BENEFIT in lib/benefit.sh) each line is kept: a line in a block gets \001
+# before it and its opening fence \002, and a refusal is printed in the hold's line (HELD in pylib/fences.py). The text
+# goes to the reader on stdin, never in its arguments, which any local account can read. issueform() below reads the
+# body through it, as do conveyor.sh parts and the benefit hold; the Foreman's filing checks (pylib/foreman/) run the
+# same reader in-process.
+FENCES_PY=$(cd "${BASH_SOURCE[0]%/*}/../pylib" && pwd -P)/fences.py || return 1
+# Each CRLF line end is read as LF first, the last line's too (a command substitution that read a body file took its LF
+# and left its CR), as GitHub reads it; a CR anywhere else is refused.
+unfenced() { local t=${3//$'\r\n'/$'\n'}; python3 -I -S "$FENCES_PY" "$1" "$2" "${4:-0}" <<<"${t%$'\r'}"; }
+# UNFENCED_WHY: the refusal of a body the fence reader does not read; %s is unfenced's refusal, which names the line.
+# Its Python twin, for the filing checks, is pylib/foreman/common.py UNFENCED_WHY.
+UNFENCED_WHY='Not run: the fence reader cannot read this body (%s), so its sections could not be checked. Change that line and file it again.'
 # shellcheck disable=SC2034 # DWINLINE is read by SPLITSIZE (lib/slices.sh) and DONEWHEN (lib/donewhen.sh)
 DWINLINE='def dwinline: [splits("\r?\n")] as $l
     | ([range($l | length) | select($l[.] | test("^\\s*Done when:\\s*\\S"; "i"))] | first) as $i
@@ -18,6 +33,7 @@ DWINLINE='def dwinline: [splits("\r?\n")] as $l
 # the next "#" or "##" line (null with none); and dwbullets($t), the texts of that first section's
 # bullets at its least indent (a bullet indented more is part of an item), [] with none. DONEWHEN (lib/donewhen.sh)
 # reads an issue's items and a reply's D<n> lines by them, and issueform() below reads by them what DONEWHEN would.
+# The Foreman's filing checks read by their Python twins, with issueform's texts below (pylib/foreman/filing_donewhen.py).
 # shellcheck disable=SC2034 # DWSECT is read by DWITEMS (lib/donewhen.sh)
 DWSECT='def dwhead: test("^#{1,2}\\s+Done when\\s*$"; "i");
   def dwheads($t): [$t | splits("\r?\n")] as $l | [range($l | length) | select($l[.] | dwhead) | . + 1];
@@ -32,7 +48,7 @@ ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: th
 ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at lines <lines> of its body (a heading in a fenced code block counts too when it is before the section or before one of its bullets). Keep one "## Done when" section with all its bullets, take out each other "Done when" heading and file it again.'
 # issueform <body>: 0 when the body has a line "## Done when" (any case, at the start of the line; an indented, bold
 # or "###" one does not pass) followed, before the next heading, by a line "- <text>". Text in a fenced code block is
-# not read, a list item's block too, as the Foreman's filing hook takes them out (unfenced(), foreman/filing-cause.sh),
+# not read, a list item's block too, as the Foreman's filing hook takes them out (unfenced() above, pylib/fences.py),
 # so a quoted example of a section does not pass. A body with a second unfenced "# Done when" or "## Done when" line,
 # or with a fenced one before the first unfenced one or before one of its bullets, does not pass: the Done-when check
 # of a card's reply reads only the first such line, fenced or not, up to the next "#" or "##" line, fenced too
@@ -41,7 +57,7 @@ ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at l
 # with one Done-when heading whose section has a fenced "#" or "##" line before a bullet, or a fenced bullet at the
 # indent of the section's own bullets, does not pass: DONEWHEN ends the section at that line, or reads that bullet as an item. A CRLF
 # body is read as LF. It prints ISSUEFORM_TWICE with the line numbers of each Done-when heading, fenced too, and
-# returns 1. A body the fence reader refuses prints UNFENCED_WHY (filing-cause.sh), which names the line, and returns 1.
+# returns 1. A body the fence reader refuses prints UNFENCED_WHY (above), which names the line, and returns 1.
 # Otherwise prints ISSUEFORM_WHY and returns 1.
 issueform() {
   local b twice dw=$DWSECT'dwheads(.)' sect u

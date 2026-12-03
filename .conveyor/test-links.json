@@ -889,6 +889,42 @@
   "conveyor/foreman/pollwait.sh": [
     "conveyor/foreman/watch-conveyor-idle.test.sh"
   ],
+  "conveyor/pylib/foreman/common.py": [
+    "conveyor/foreman/check-issue.test.sh",
+    "conveyor/foreman/filing-cause.test.sh",
+    "conveyor/foreman/filing-donewhen.test.sh",
+    "conveyor/foreman/filing-exceptions.test.sh",
+    "conveyor/foreman/filing-hook.test.sh",
+    "conveyor/foreman/filing-repo.test.sh",
+    "conveyor/foreman/filing-target.test.sh"
+  ],
+  "conveyor/pylib/foreman/filing_cause.py": [
+    "conveyor/foreman/check-issue.test.sh",
+    "conveyor/foreman/filing-cause.test.sh",
+    "conveyor/foreman/filing-hook.test.sh",
+    "conveyor/foreman/filing-repo.test.sh",
+    "conveyor/foreman/filing-target.test.sh"
+  ],
+  "conveyor/pylib/foreman/filing_donewhen.py": [
+    "conveyor/foreman/check-issue.test.sh",
+    "conveyor/foreman/filing-cause.test.sh",
+    "conveyor/foreman/filing-donewhen.test.sh",
+    "conveyor/foreman/filing-hook.test.sh"
+  ],
+  "conveyor/pylib/foreman/filing_exceptions.py": [
+    "conveyor/foreman/check-issue.test.sh",
+    "conveyor/foreman/filing-cause.test.sh",
+    "conveyor/foreman/filing-exceptions.test.sh",
+    "conveyor/foreman/filing-hook.test.sh"
+  ],
+  "conveyor/pylib/foreman/filing_target.py": [
+    "conveyor/foreman/filing-hook.test.sh",
+    "conveyor/foreman/filing-repo.test.sh",
+    "conveyor/foreman/filing-target.test.sh"
+  ],
+  "conveyor/pylib/foreman/check_issue.py": [
+    "conveyor/foreman/check-issue.test.sh"
+  ],
   "conveyor/pylib/foreman/*.py": [
     "conveyor/foreman/foreman-projects.test.sh",
     "conveyor/foreman/foreman-session.test.sh",

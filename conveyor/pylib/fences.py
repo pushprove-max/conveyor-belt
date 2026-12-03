@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The one reader of Markdown code fences: unfenced(text) is the text without its fenced code blocks, and with mark
-it keeps each line and marks the fenced ones. The filing hook and every issue check (unfenced(), foreman/
-filing-cause.sh, which runs this file) and the benefit hold (lib/benefit.sh through unfenced(), and
+it keeps each line and marks the fenced ones. The filing hook and every issue check (pylib/foreman/, which
+imports it; unfenced() of lib/issueform.sh, which runs this file) and the benefit hold (lib/benefit.sh through unfenced(), and
 snapshot/benefitwait.py, which imports it) read fences only here.
 
 A fence is a line of three or more backticks or tildes, up to three spaces before them; an opener of backticks has no
