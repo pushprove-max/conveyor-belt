@@ -174,3 +174,77 @@ t_commitauditfsync() {
     == [[2, [$a, $b]]]' "$o/all.json" > /dev/null \
     || fail "commitaudit.py --since all --diffs all: raw-fsync not counted in exactly ${s[1]} and ${s[2]}: $(jq -c .diffSignatures "$o/all.json")"
 }
+
+# ca_heal <file> <id> <time> <effect> <finding> [<json of more keys>]: one entry of a self-heals list, as healsadd()
+# (lib/followups.sh) writes it.
+ca_heal() {
+  jq -cn --arg id "$2" --arg t "$3" --arg e "$4" --arg f "$5" --argjson x "${6:-{\}}" \
+    '{id: $id, time: $t, card: "c1", issue: 1, repo: "main", area: "engine", finding: $f, why: "", effect: $e, from: "review"} + $x' >> "$1" \
+    || fail "the fixture entry $2 of $1"
+}
+
+# Bugs caught: --state not read, or each part of selfHeals wrong: a batched entry or docs entry counted as open; a
+# non-object line stopping the read; a P1 harm entry not offered to move up, or an entry on a file 2 harm drops name
+# (conveyor/lib/c.sh) not offered; a stale entry missed (a file gone from HEAD, a quoted line gone from its file), or a
+# duplicate file:line that keeps the older entry; a hotspot without the bug commit that changed it; a cluster not by
+# family, or its sample ids not newest first. Also: a missing list read as an error, not as empty; --source commits writing selfHeals; --source both
+# with no --state, or no --since or --diff with --source both, taken.
+t_commitauditheals() {
+  local r=$T/$CASE/repo o=$T/$CASE st=$T/$CASE/state l=conveyor/lib
+  mkdir -p "$r/$l" "$st" "$o/none" && git init -q -b main "$r" || fail "the fixture repository"
+  printf 'keep me\nx=1\n' > "$r/$l/a.sh"; printf 'new line\n' > "$r/$l/b.sh"; printf 'c\n' > "$r/$l/c.sh"
+  ca_commit "$r" 0 'feat(engine): add the libs'
+  echo 'y=2' >> "$r/$l/a.sh"; ca_commit "$r" 1 "fix(engine): [P2] $l/a.sh:3 The value is lost."
+  ca_heal "$st/selfheals.jsonl" h000000000001 2026-01-01T00:00:01Z harm "[P1] $l/a.sh:2 The lock is still racy. At $l/a.sh:2: \`x=1\`"
+  ca_heal "$st/selfheals.jsonl" h000000000002 2026-01-02T00:00:01Z self-heals "[P3] $l/a.sh:2 The comment names the wrong file."
+  echo '"not an entry"' >> "$st/selfheals.jsonl"
+  ca_heal "$st/selfheals.jsonl" h000000000003 2026-01-03T00:00:01Z self-heals "[P2] $l/gone.sh:4 The temp file leaks."
+  ca_heal "$st/selfheals.jsonl" h000000000004 2026-01-04T00:00:01Z cleanup "[P2] $l/b.sh:1 The check is weak. At $l/b.sh:1: \`old line\`"
+  ca_heal "$st/selfheals.jsonl" h000000000005 2026-01-05T00:00:01Z harm "[P0] $l/b.sh:1 The batch holds it." '{"batched": 7}'
+  ca_heal "$st/selfheals.jsonl" h000000000006 2026-01-06T00:00:01Z self-heals "[P3] $l/c.sh:1 The check is weak."
+  ca_heal "$st/healsdropped.jsonl" h0000000000a1 2025-12-01T00:00:01Z harm "[P1] $l/c.sh:1 The lock races." '{"dropped": {"why": "harm"}}'
+  ca_heal "$st/healsdropped.jsonl" h0000000000a2 2025-12-02T00:00:01Z harm "[P2] $l/c.sh:1 The lock races again." '{"dropped": {"why": "harm"}}'
+  ca_heal "$st/healsdropped.jsonl" h0000000000a3 2025-12-03T00:00:01Z self-heals "[P3] $l/a.sh:1 A typo." '{"dropped": {"why": "fixed"}}'
+  ca_heal "$st/docsdrift.jsonl" d000000000001 2026-01-01T00:00:01Z 'docs drift' "[P3] docs/x.md:1 The page is stale."
+  ca_heal "$st/docsdrift.jsonl" d000000000002 2026-01-02T00:00:01Z 'docs drift' "[P3] docs/x.md:2 The page is stale." '{"batched": 8}'
+  ca_run "$r" "$o/heals.json" --state "$st" --source selfheals
+  jq -e --arg l "$l" '.range == "all" and (.selfHeals | .openCount == 5 and .droppedCount == 3 and .docsCount == 1
+    and .byEffect == {"cleanup": 1, "harm": 1, "self-heals": 3} and .bySeverity == {"P1": 1, "P2": 2, "P3": 2}
+    and .byArea == {"engine": 5} and .droppedByWhy == {"fixed": 1, "harm": 2} and .openHarmCount == 1 and .stillRate == 0.2
+    and (.byHealKind | add) == 5
+    and ([.promoteHarm[] | [.id, .reason]] == [["h000000000001", "open P1 harm"], ["h000000000006", "\($l)/c.sh moved up to harm 2 times"]])
+    and ([.dropStale[] | [.id, .kind, .keptId]] == [["h000000000003", "missing-file", null], ["h000000000004", "line-gone", null],
+      ["h000000000001", "duplicate", "h000000000002"]])
+    and .escalationRadar == {"count": 2, "areas": [{"area": "engine", "count": 2}], "files": [{"file": "\($l)/c.sh", "count": 2}],
+      "families": [{"family": "race", "count": 2}]}
+    and .hotspots[0] == {"file": "\($l)/a.sh", "openHeals": 2, "p01Heals": 1, "bugCommits": 1} and (.hotspots | length) == 4
+    and .clusters[0] == {"id": "other", "count": 2, "areaCount": 1, "sampleIds": ["h000000000006", "h000000000004"]}
+    and ([.clusters[] | [.id, .count]] | sort) == [["other", 2], ["race", 1], ["test-leak", 1], ["wording", 1]])' "$o/heals.json" > /dev/null \
+    || fail "commitaudit.py --state $st --source selfheals: wrong selfHeals: $(jq -c .selfHeals "$o/heals.json")"
+  ca_run "$r" "$o/none.json" --since all --state "$o/none"
+  jq -e '.selfHeals | .openCount == 0 and .droppedCount == 0 and .docsCount == 0 and .byEffect == {} and .stillRate == 0
+    and .hotspots == [] and .promoteHarm == [] and .dropStale == [] and .clusters == [] and .escalationRadar.count == 0' "$o/none.json" > /dev/null \
+    || fail "commitaudit.py --state $o/none (no list files): no empty selfHeals: $(jq -c .selfHeals "$o/none.json")"
+  ca_run "$r" "$o/commits.json" --since all --state "$st" --source commits
+  jq -e 'has("selfHeals") | not' "$o/commits.json" > /dev/null || fail "commitaudit.py --source commits: selfHeals written"
+  python3 -I -S "$SRC/tools/commitaudit.py" --repo "$r" --since all --source both --out "$o/bad.json" > "$o/bad.err" 2>&1
+  [ $? = 2 ] && grep -qF -- '--source both needs --state' "$o/bad.err" && [ ! -e "$o/bad.json" ] \
+    || fail "commitaudit.py --since all --source both (no --state): not refused with exit 2: $(cat "$o/bad.err")"
+  python3 -I -S "$SRC/tools/commitaudit.py" --repo "$r" --state "$st" --out "$o/bad.json" > "$o/bad.err" 2>&1
+  [ $? = 2 ] && [ ! -e "$o/bad.json" ] \
+    || fail "commitaudit.py --state $st (source both, no --since or --diff): not refused with exit 2: $(cat "$o/bad.err")"
+}
+
+# Bug caught: a selfHeals part that fit() does not cut, so a dossier goes over MAXBYTES (128 KiB): 60 open P1 harm
+# entries on files of 2000-character paths gone from HEAD give some 200 KB of hotspots, promoteHarm and dropStale.
+t_commitaudithealscap() {
+  local r=$T/$CASE/repo st=$T/$CASE/state d i
+  mkdir -p "$r" "$st" && git init -q -b main "$r" || fail "the fixture repository"
+  echo a > "$r/a.txt"; ca_commit "$r" 0 'feat(engine): add a file'
+  d=src/$(printf 'x%.0s' $(seq 1 2000))
+  for i in $(seq 10 69); do ca_heal "$st/selfheals.jsonl" "h0000000000$i" 2026-01-01T00:00:01Z harm "[P1] $d/f$i.sh:1 The write is lost."; done
+  ca_run "$r" "$T/$CASE/cap.json" --since all --state "$st"
+  [ "$(wc -c < "$T/$CASE/cap.json")" -le 131072 ] && jq -e '.selfHeals | .openCount == 60
+    and (.promoteHarm | length > 0) and (.dropStale | length > 0)' "$T/$CASE/cap.json" > /dev/null \
+    || fail "commitaudit.py --state $st: over 131072 bytes or cut to nothing: $(wc -c < "$T/$CASE/cap.json") bytes, $(jq -c '.selfHeals | {openCount, p: (.promoteHarm | length), s: (.dropStale | length), h: (.hotspots | length)}' "$T/$CASE/cap.json")"
+}

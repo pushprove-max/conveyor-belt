@@ -1421,6 +1421,7 @@
 {"area": "suiteaudit", "test": "suiteplan.test.sh"}
 {"area": "commitaudit", "test": "commitaudit.test.sh"}
 {"area": "commitaudit", "file": "conveyor/tools/commitaudit.py"}
+{"area": "commitaudit", "file": "conveyor/pylib/healaudit.py"}
 {"area": "snapshot", "test": "commitaudit.test.sh"}
 {"area": "suiteplan", "file": "conveyor/lib/suiteplan.sh"}
 {"area": "suiteplan", "test": "suiteplan.test.sh"}

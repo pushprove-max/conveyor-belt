@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> [--head <sha>] | --diff <base>..<head> | --diff <sha>)
 [--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] [--dismissed <id>[,<id>...]]
-[--landed <file>] --out <file>: the bug classes of a
+[--landed <file>] [--state <dir> [--source commits|selfheals|both]] --out <file>: the bug classes of a
 project's git history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary
 file beside it. It runs git only to read: it changes no repository and writes no file but <file> (and the --shas
 file). It uses Python's standard library only. It reads:
@@ -42,6 +42,11 @@ depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, def
   defenses {cardCoreWords, cardCoreLimit (bytes), cardRulesWords, areaRules [{glob, file, words}], lintScripts};
   hotspots [{file, bugCommits, recentBugCommits, diffLines}]: the files the most bug commits changed, at most
       MAXHOTSPOTS.
+With --state <dir> and --source selfheals or both (both is the default with --state; commits, with none), it reads the
+self-heals list, its dropped entries and the docs list of the state folder <dir> (a missing file as empty) and writes
+selfHeals too (selfheals(), pylib/healaudit.py), whose hotspots count the bug commits of the range above; --source
+selfheals with no --since or --diff reads the whole history (--since all). --source selfheals or both with no --state
+is a bad argument.
 sampleShas are newest first, at most MAXSAMPLES. When the JSON is over MAXBYTES, fit() cuts the sample lists, then
 the longest list, until it fits. With --shas <file>, the SHAs of the commits it read (the range's, as above: at most
 MAXCOMMITS, newest first) go to <file>, one a line, written as <file> is: lib/patternscan.sh checks a card's PROOF
@@ -58,6 +63,7 @@ import tempfile
 
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pylib.healaudit import selfheals
 from pylib.snapshot.facts import writeatomic
 
 MAXCOMMITS = 20000
@@ -522,9 +528,15 @@ def fit(doc):
             return t
         for x in doc['cascades'] + doc['diffSignatures']:
             x['sampleShas'] = x['sampleShas'][:n]
+        for x in doc['selfHeals']['clusters'] if 'selfHeals' in doc else []:
+            x['sampleIds'] = x['sampleIds'][:n]
         t = text()
     lists = [(doc, 'patternHits'), (doc, 'hotspots'), (doc, 'diffSignatures'), (doc, 'cascades'),
              (doc['defenses'], 'areaRules'), (doc['defenses'], 'lintScripts')]
+    if 'selfHeals' in doc:
+        sh, radar = doc['selfHeals'], doc['selfHeals']['escalationRadar']
+        lists += [(sh, 'hotspots'), (sh, 'promoteHarm'), (sh, 'dropStale'), (sh, 'clusters'), (radar, 'areas'),
+                  (radar, 'files'), (radar, 'families')]
     while len(t.encode()) > MAXBYTES:
         full = [(d, k) for d, k in lists if d[k]]
         if not full:
@@ -658,13 +670,26 @@ def run(a):
     keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
             'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
             'hotspots', 'dismissed', 'landed')
+    if a.source != 'commits':
+        doc['selfHeals'], keys = healsof(repo, a.state, commits), keys + ('selfHeals',)
     return fit({k: doc[k] for k in keys})
+
+
+def healsof(repo, state, commits):
+    """selfHeals of the state folder state, its files and quoted lines read on the repository's HEAD."""
+    head = revision(repo, 'HEAD', 'HEAD')
+    tree = {p for p in git(repo, 'ls-tree', '-r', '--name-only', '-z', head).split('\0') if p}
+    churn = {}
+    for c in commits:
+        for f in c['files'] if c['bug'] else ():
+            churn[f] = churn.get(f, 0) + 1
+    return selfheals(state, tree, lambda p: git(repo, 'cat-file', 'blob', f'{head}:{p}'), churn, TAG, STILL)
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog='commitaudit.py', description=__doc__.split('\n', 1)[0])
     p.add_argument('--repo', default='.')
-    g = p.add_mutually_exclusive_group(required=True)
+    g = p.add_mutually_exclusive_group()
     g.add_argument('--since')
     g.add_argument('--diff')
     p.add_argument('--area')
@@ -674,8 +699,17 @@ def main(argv=None):
     p.add_argument('--dismissed', default='')
     p.add_argument('--landed')
     p.add_argument('--head')
+    p.add_argument('--state')
+    p.add_argument('--source', choices=('commits', 'selfheals', 'both'))
     p.add_argument('--out', required=True)
     a = p.parse_args(argv)
+    a.source = a.source or ('both' if a.state is not None else 'commits')
+    if a.source != 'commits' and (a.state is None or not os.path.isdir(a.state)):
+        p.error(f'--source {a.source} needs --state <dir>, the state folder' + (f': {a.state!r} is no folder' if a.state else ''))
+    if a.since is None and a.diff is None:
+        if a.source != 'selfheals':
+            p.error('one of the arguments --since --diff is required')
+        a.since = 'all'
     if a.head is not None and a.diff:
         p.error('--head is for --since; --diff names its own head')
     if a.area is not None and (not a.area.strip('/') or a.area.startswith(('-', '/')) or '..' in a.area.split('/')):

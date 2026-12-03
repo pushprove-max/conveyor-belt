@@ -1629,6 +1629,17 @@ objects, with `side` (`add` or `del`), `files` and `exclude` (lists of globs) wh
 and `exclude` drop its hits: other text in the change never does. The built-in `raw-fsync` trap skips only the guarded
 `os.fsync` fallback of `flushed()` in `conveyor/pylib/tables.py`. The summary is at most 128 KiB: longer lists are cut.
 
+**The self-heals in the summary.** Give `--state <folder>`, the folder that holds `selfheals.jsonl`, and the summary
+also has `selfHeals`. It reads `selfheals.jsonl`, `healsdropped.jsonl` and `docsdrift.jsonl` of that folder and
+changes none of them. A missing file counts as empty. `--source` sets what the summary reads: `commits`, `selfheals` or
+`both`. With `--state`, the default is `both`. With `--source selfheals` and no `--since` or `--diff`, it reads the
+whole history. `selfHeals` counts the open entries by effect, severity, way of healing and area, and the dropped
+entries by reason. `hotspots` names the files of open entries, with the fix commits that changed each. `promoteHarm`
+names open P0 and P1 harm entries, and open entries on a file or of a kind that was moved up to harm two times or
+more. `dropStale` names open entries whose file is gone, whose quoted line is gone from its file, or that name the same
+file and line as a newer entry (`keptId`). `escalationRadar` counts the entries moved up to harm by area, file and
+kind. `clusters` groups the open entries by kind, with sample ids.
+
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
 report files, from the repository root (no `path`: the command's own output). After each test run, Conveyor reads
