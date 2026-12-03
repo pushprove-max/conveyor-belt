@@ -10,9 +10,6 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
-# fx_in reads its worktree's .unfixed (FXWT): these cases have no worktree.
-# shellcheck disable=SC2034 # read by fx_in (lib.sh)
-FXWT=$T/none
 
 # Issue 7 with <items> Done-when items, naming <files> files, padded so that its title and body hold <chars> characters
 # (the split check counts the title, a newline and the body). The rule is shadow, the stub judge keeps the issue.

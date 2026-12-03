@@ -22,7 +22,7 @@ SPLIT4='{"verdict":"split","why":"two parts","slices":[{"title":"part one","done
 relsplit() { # <mode: kept, lost, held or closed>
   local b=$'Change src/app.sh.\n\nDone when:\n- only'
   slices on "$SPLIT4" "[$(big 7 | jq -c '.body += "\n- fourth"')]"
-  jq -c --arg s "$(printf '%s' "$b" | sha256sum | cut -d' ' -f1)" '.released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
+  jq -c --arg s "$(printf '%s' "$b" | p_sha256)" '.released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
     "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   mkdir -p "$ST/released-bodies"; [ "$1" = lost ] || printf '%s' "$b" > "$ST/released-bodies/7.md"
   jq -j '.[] | select(.number == 7) | .title' "$STUB/issues.json" > "$ST/released-bodies/7.title" || fail "the released title of #7 could not be kept"
@@ -78,7 +78,7 @@ t_slicesrelbodyclosed() {
 # split's hold keeps the entry, so both briefs hold the released title and body, whole.
 t_slicesrelbodysplit() {
   slices on "$SPLIT2" "[$(big 7 | jq -c '.authorAssociation = "NONE"')]"
-  jq -c --arg s "$(jq -j '.[0].body' "$STUB/issues.json" | sha256sum | cut -d' ' -f1)" '.rules.splitissues = false | .released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
+  jq -c --arg s "$(jq -j '.[0].body' "$STUB/issues.json" | p_sha256)" '.rules.splitissues = false | .released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
     "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" && mkdir -p "$ST/released-bodies" \
     && jq -j '.[0].body' "$STUB/issues.json" > "$ST/released-bodies/7.md" && printf 'big 7' > "$ST/released-bodies/7.title" || fail "the release of #7 could not be written"
   fx_in 'splitcheck c1-7 7'

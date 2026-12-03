@@ -521,6 +521,9 @@ t_splitresumestale() {
 # there; it is asked on disk (rewrite retried sync).
 t_splitresumeretrysync() {
   slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  # An earlier retry's line (c3 of #5). Bug caught: a rollback that emptied the retried file erased each earlier retry.
+  fx_in 'jq -cn '"'"'{card: "c3", issue: 5, step: "picked", time: "2026-11-01T00:00:00Z", result: "ok"}'"'"' | stdb append retried'
+  [ "$RC" = 0 ] || fail "the earlier retry of c3 could not be recorded (exit $RC): $(cat "$T/$CASE/run.out")"
   killatfile 1
   fx_in 'echo "$BASHPID" > "$STUB/cardpid"; splitcheck c6 7'
   [ -e "$STUB/killed" ] || fail "card c6 was not stopped after its first slice (exit $RC): $(cat "$STUB/filed" 2>/dev/null)"
@@ -529,8 +532,8 @@ t_splitresumeretrysync() {
     || fail "revive \"\", with the retried file not synced, did not roll the retried file back once with a sync (rewrite retried sync): $(cat "$STUB/rollback" 2>&1)"
   [ "$(st 'select(.card == "c6" and .step == "start" and .plan != null) | .issue')" = 7 ] \
     && grep -qF 'could not be synced to disk and were taken out of' "$T/$CASE/run.out" \
-    && ! grep -qF '"card":"c6"' "$ST/retried.jsonl" 2>/dev/null \
-    || fail "revive \"\", with the retried file not synced, took c6's plan out of the card records, left c6's lines in the retried file or said nothing (exit $RC): $(cat "$ST/cards.jsonl") retried: $(cat "$ST/retried.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
+    && ! grep -qF '"card":"c6"' "$ST/retried.jsonl" 2>/dev/null && grep -qF '"card":"c3"' "$ST/retried.jsonl" 2>/dev/null \
+    || fail "revive \"\", with the retried file not synced, took c6's plan out of the card records, left c6's lines in the retried file, lost c3's earlier retry or said nothing (exit $RC):$(cat "$ST/cards.jsonl") retried: $(cat "$ST/retried.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
 # Card c6 splits #7, and the start line that holds its plan cannot be synced to disk. Bug caught (review of #1684): the
@@ -556,4 +559,18 @@ t_splitresumefollowupon() {
   fx_in 'splitcheck c7-7 7'
   [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(wc -l < "$STUB/filed" | tr -d ' ')" = 1 ] && [ "$(judged)" = 1 ] \
     || fail "splitcheck c7-7 7, with #7 now a follow-up, did not withdraw #100101 and build #7 whole (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+
+# The same, with #100101 picked (a card of its own starts) before c7-7. Bug caught: the follow-up branch went on to
+# build #7 whole (0) after splitend() refused to withdraw the picked #100101. c7-7 closes nothing and is blocked (1).
+t_splitresumefollowuptaken() {
+  slices on "$SPLIT2" "[$(big 7)]"; : > "$STUB/list-filed"
+  stopfiling
+  jq -c 'map(if .number == 7 then .labels += [{name: "conveyor-followup"}] else . end)' "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json" || fail "#7 could not be labelled"
+  fx_in 'record c9-100101 100101 picked ok'
+  [ "$RC" = 0 ] || fail "the pick of #100101 could not be recorded (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'splitcheck c7-7 7'
+  [ "$RC" = 1 ] && [ ! -e "$STUB/closed" ] && [ "$(st 'select(.card == "c7-7") | .step' | tr '\n' ' ')" = 'start blocked ' ] \
+    && st 'select(.step == "blocked" and .card == "c7-7") | .reason' | grep -q 'a card took #100101 already, so none is withdrawn' \
+    || fail "splitcheck c7-7 7, with #7 now a follow-up and #100101 picked, closed it or did not block with why (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }

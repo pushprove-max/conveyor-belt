@@ -193,6 +193,12 @@ t_slicecapretry() {
   [ ! -e "$STUB/closed" ] || fail "the umbrella #7 closed after retry $a with slice $g of its grown line (now in the retried records) still held: $(cat "$STUB/closed") $(cat "$T/$CASE/run.out")"
   [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | .sliceCards | map([.card, .state])')" = "[[\"$a\",\"landed\"],[\"$b\",\"landed\"],[\"$g\",\"waiting\"]]" ] \
     || fail "after retry $a, the snapshot's sliceCards of #7 does not name $a landed (through its new card $n) and $g, the slice of a's retried grown line, as waiting: $(loop snapshot --fresh | jq -c '.open.held')"
+  # The rows of a's new card and of the grown slice, with their parts ($b, which this case never picks, has no name on
+  # its landed row). Bug caught: places numbered the split line's cards alone, so $g had no part and $n was "1 of 2",
+  # while sliceCards above listed three.
+  out=$(loop snapshot --fresh | jq -c --arg n "$n" --arg g "$g" '[.belt[], .queue.cards[], .landed[], .needsYou.blocked[]] | map(select(.card | IN($n, $g)) | [.card, .part]) | sort')
+  [ "$out" = "$(jq -cn --arg n "$n" --arg g "$g" '[[$n, {n: 1, of: 3}], [$g, {n: 3, of: 3}]] | sort')" ] \
+    || fail "after retry $a, the snapshot's rows of $n (a's new card) and the grown slice $g are not parts 1 and 3 of 3: $out"
   fx_in 'append "$(line '"$g"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"; umbrellas "$(asked)"'
   [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] || fail "the umbrella #7 was not closed once $n (the new card of retried part $a), $b and the grown slice $g landed: $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
 }
