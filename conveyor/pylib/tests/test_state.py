@@ -36,7 +36,7 @@ def line(step, result="ok", **kw):
 
 # One whole line of each record kind the record check checks, each with the fields that kind carries.
 GOOD = [
-    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
+    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, dependsOn=[6, "o/r#2", "c20261101T000000-r-7"], entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
          beyond="control now", pick={
              "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "trial": False, "judged": True,
              "seats": {"reviewer": {"model": "m", "effort": "high"}},
@@ -109,6 +109,9 @@ WILLBAD = [json.dumps(line("fix", wontfix="option 1: WONT-FIX: leave it")), json
            json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
            json.dumps(line("review", willcheckSec=1)), json.dumps(line("picked", willcheckLockSec=1))]
 PORTBAD = [json.dumps(line("review", portDiff=True, scope="whole")), json.dumps(line("picked", portDiff=True))]
+# The pick's dependsOn (depsback(), lib/pick.sh) as the pick never writes it: an item that is no #N, repository issue or
+# card id, a lone value, or off a picked line.
+DEPSBAD = [json.dumps(line("picked", dependsOn=[True])), json.dumps(line("picked", dependsOn="#6")), json.dumps(line("worktree", dependsOn=[6]))]
 
 
 def fixtures():
@@ -136,7 +139,7 @@ def fixtures():
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
                     json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
                     json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-                    *WILLBAD,
+                    *WILLBAD, *DEPSBAD,
                     json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
                     json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
                     json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -231,6 +234,10 @@ class Check(Folder):
         # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by the check).
         will = {texts.index(t) + 1 for t in WILLBAD}
         self.assertEqual(will - refused, set(), f"the check tooka bad willcheck time fixture line: {[texts[i - 1] for i in sorted(will - refused)]}")
+        # A picked line's dependsOn of the wrong shape, or one off a picked line (bug: a dependsOn the pick never writes,
+        # which depsback() would block the card on at its build, taken by the check).
+        deps = {texts.index(t) + 1 for t in DEPSBAD}
+        self.assertEqual(deps - refused, set(), f"the check tooka bad dependsOn fixture line: {[texts[i - 1] for i in sorted(deps - refused)]}")
         # The last three fixture lines carry a lockSec of -1 and of "1" on a picked line, and one on a worktree line:
         # each must be refused (bug: a lockSec off a picked line).
         lock = set(range(len(texts) - 2, len(texts) + 1))

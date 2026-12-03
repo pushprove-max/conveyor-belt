@@ -2172,7 +2172,9 @@ depends() ( # <issue> <add|remove> <issue>...
   if [ "$how" = add ]; then
     for x; do jq -e --argjson x "$x" 'any(.[]; .number == $x)' <<<"$open" >/dev/null \
       || { echo "conveyor: #$x is not an open issue of this project; #$n cannot depend on it; nothing changed" >&2; exit 2; }; done
-    # A card of the issue with no closing line is running: it was picked already, and pick is the only reader.
+    # A card of the issue with no closing line is running: it was picked already, and the pick read the issue's Depends
+    # on lines. A card picked between this read and the write below reads them again just before its build session
+    # starts, and is given back (depsback(), lib/pick.sh).
     ! stdb ask issue cards "$n" 2>/dev/null | jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked", "pushed") | not))' >/dev/null 2>&1 \
       || { echo "conveyor: #$n: its card is already running; the dependency would not stop it; nothing changed" >&2; exit 2; }
   else

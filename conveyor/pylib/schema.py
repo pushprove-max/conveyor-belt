@@ -581,6 +581,7 @@ class CardRecord(Shape):
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
     origin: Annotated[Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"], ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
+    dependsOn: list[float | str] = ABSENT  # the picked line's: what the issue's Depends on lines named at the pick (depsback(), lib/pick.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
     bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
     willcheckLockSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -666,6 +667,7 @@ def card_rules(r):
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start",
         "lockSec" not in r or step == "picked",
+        "dependsOn" not in r or step == "picked",
         "reloadSec" not in r or step == "start",
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),

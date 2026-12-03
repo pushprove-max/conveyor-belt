@@ -74,6 +74,9 @@
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
   issue that a card on the belt waits on. To remove a wrong
   dependency, use the Board's **Depends on…** ×, or `conveyor.sh control depends <issue> remove <N>`.
+- Just before the build, a card reads its issue on GitHub again. If the issue has a `Depends on:` line that its pick did
+  not read, the card goes back to the queue with no block. The card's log names the new dependencies, and the issue
+  waits on them like any other.
 - `conveyor.sh retry <issue>` gives a blocked card back: the loop picks its issue again and starts from the card's kept
   work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
