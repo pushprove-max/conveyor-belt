@@ -194,7 +194,8 @@ HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
 HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.healtry
 # The pass that closes the open self-heals entries main now fixes, after landings (healsfixed(), lib/healsrejudge.sh):
-# HEALSFIXEDMARK the time of the last landed card record it finished and each card of that second it finished (`<time> <card>...`), then `<card> <id>`, one a line, for
+# HEALSFIXEDMARK the time of the last landed card record it finished and each card of that second it finished (`<time> <card>...`; a
+# line of that second counts as done only when the mark names its card), then `<card> <id>`, one a line, for
 # each entry it already asked of a landed card it did not finish, when a pass could ask only part of them (healsfixedpick()); HEALSFIXEDTRY an empty file touched when
 # a pass failed (no pass within the hour after its time); HEALSFIXEDLOCK its lock, so one pass runs at a time.
 # shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file

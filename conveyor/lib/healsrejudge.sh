@@ -95,13 +95,13 @@ healsfixedturn() {
   [ -z "$HEALSFIXER" ] || ! jobs -rp | grep -x "$HEALSFIXER" > /dev/null || return 0
   ( healsfixed ) 8>&- < /dev/null & HEALSFIXER=$!
 }
-# healsfixed(): the landed card records (step landed, result ok) after the mark (HEALSFIXEDMARK, lib/paths.sh: `<time>
-# <card>...`, the cards of that second it finished; a mark of a time alone takes the landings after that second) are
-# read in (time, card) order: those of a later second, and those of the mark's second that it does not name, so a
-# landing of that second appended after the pass, in any card order, is not skipped. Each is read with the files its
-# commit changed (git diff-tree in main's checkout; a commit main cannot read changes none). A mark line of another
-# shape fails the pass. With no mark it writes the newest landed time and its cards (or the start of 1970 for none)
-# and checks nothing, so a first pass does not check the whole history. Then healsfixedpick() names the open entries to
+# healsfixed(): the landed card records (step landed, result ok, a card id the judge's answer can name) after the mark
+# (HEALSFIXEDMARK, lib/paths.sh: `<time> <card>...`, the cards of that second it finished; a mark of a time alone, as
+# older code wrote it, names none) are read in (time, card) order: those of a later second, and those of the mark's
+# second that it does not name, so a landing of that second appended after the pass, in any card order, is not skipped.
+# Each is read with the files its commit changed (git diff-tree in main's checkout; a commit main cannot read changes
+# none). A mark line of another shape fails the pass. With no mark it writes the newest landed time and its cards (or
+# the start of 1970 for none) and checks nothing, so a first pass does not check the whole history. Then healsfixedpick() names the open entries to
 # ask, and healsfixedask() asks the judge and closes the fixed ones. The mark then moves to the last landed line whose
 # entries were all asked (with a `<card> <id>` line for each entry asked so far of a landed card not finished, when a
 # pass asks only part of its entries). A failed step writes no mark, keeps the entries the calls before it closed, and touches
@@ -118,11 +118,13 @@ healsfixed() {
   : > "$HEALSFIXEDTRY"; exec {fd}>&-
   echo "conveyor: the self-heals entries that landed cards fix could not all be checked, so the pass runs again in an hour" >&2; return 1
 }
+# The card ids healsfixed() reads (jq regex): the landed lines it reads, and the card a judge's FIXED line names.
+HEALSCARDRE='[0-9A-Za-z_.-]{1,80}'
 # The steps of healsfixed() in its folder <w>; fails when one fails.
 healsfixedrun() { # <w>
   local w=$1 mark s fl sub l
   mark=$(head -n 1 "$HEALSFIXEDMARK" 2>/dev/null) || mark=''
-  turncards | jq -Rc 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.card | strings | test("^\\S+$"))
+  turncards | jq -Rc --arg cre "$HEALSCARDRE" 'fromjson? | objects | select(.step == "landed" and .result == "ok" and (.card | strings | test("^" + $cre + "$"))
     and (.sha | strings | test("^[0-9a-f]{4,64}$")) and (.time | type) == "string") | {card, sha, time}' | jq -sc 'sort_by(.time, .card)' > "$w/landed" || return 1
   if [ -z "$mark" ]; then jq -r 'last.time as $t | if $t == null then "1970-01-01T00:00:00Z" else ([$t, (.[] | select(.time == $t) | .card)] | join(" ")) end' "$w/landed" > "$HEALSFIXEDMARK"; return; fi
   [[ $mark =~ ^[^[:space:]]+( [^[:space:]]+)*$ ]] || { echo "conveyor: line 1 of $HEALSFIXEDMARK is not <time> [<card>...]: $mark" >&2; return 1; }
@@ -132,7 +134,7 @@ healsfixedrun() { # <w>
     fl=$(git -C "$MAIN" diff-tree --no-commit-id --name-only -r "$s" 2>/dev/null) || { fl=''; echo "conveyor: main has no commit $s of landed card $(jq -r .card <<<"$l"), so no entry is checked for it" >&2; }
     sub=$(git -C "$MAIN" show -s --format=%s "$s" 2>/dev/null) || sub=''
     jq -c --arg f "$fl" --arg s "$sub" '. + {files: ($f | split("\n") | map(select(. != ""))), subject: $s}' <<<"$l" >> "$w/lands" || return 1
-  done < <(jq -c --arg m "$mark" '($m | split(" ")) as [$t] | ($m | split(" ") | .[1:]) as $c | .[] | select(.time > $t or ($c != [] and .time == $t and (IN(.card; $c[]) | not)))' "$w/landed")
+  done < <(jq -c --arg m "$mark" '($m | split(" ")) as [$t] | ($m | split(" ") | .[1:]) as $c | .[] | select(.time > $t or (.time == $t and (IN(.card; $c[]) | not)))' "$w/landed")
   [ -s "$w/lands" ] || return 0
   # The mark's lines after the first: `<card> <id>`, an entry an earlier pass asked of that landed card. A line of an
   # id alone (no card: the mark's shape before) is dropped, so that entry is asked again once; any other line fails.
@@ -213,8 +215,8 @@ healsfixedask() { # <w>
     jq -r --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" --arg d "$w/wt/.conveyor-landed" '.ask[$i:$i + $m][] | "\(.id): \(.finding)",
       (.cards[] | "  Landed card: \(.card): \(.subject); its change (git show) is the file \($d)/\(.sha).diff")' "$w/pick" > "$w/asked" || { rc=1; break; }
     CALLSTEP=sort CALLACT='the judge says which self-heals entries main now fixes' judgecall "$w/wt" "$(healsfixedprompt)" "# The entries"$'\n'"$(<"$w/asked")" >/dev/null || { rc=1; break; }
-    jq -cRn --slurpfile a "$w/pick" --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" '$a[0].ask[$i:$i + $m] as $b
-      | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*.]+$"; "") | capture("^(?<id>h[0-9A-Za-z-]{1,40}):?[[:space:]]+(?:(?<v>FIXED)[[:space:]]+(?<c>[0-9A-Za-z_.-]{1,80})|(?<o>OPEN))$")]
+    jq -cRn --slurpfile a "$w/pick" --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" --arg cre "$HEALSCARDRE" '$a[0].ask[$i:$i + $m] as $b
+      | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*.]+$"; "") | capture("^(?<id>h[0-9A-Za-z-]{1,40}):?[[:space:]]+(?:(?<v>FIXED)[[:space:]]+(?<c>" + $cre + ")|(?<o>OPEN))$")]
       | group_by(.id) | map(select(length == 1) | .[0] | select(.v == "FIXED")) as $f
       | $b[] | . as $e | ($f[] | select(.id == $e.id) | .c) as $c | select(any($e.cards[]; .card == $c)) | {id, card: $c}' "$w/wt.judge" >> "$w/fixed" 2>/dev/null || { rc=1; break; }
   done

@@ -212,15 +212,15 @@ t_healsfixedfail() {
 }
 
 # With no mark, a turn (turnask(), called whole as t_healsrejudgeturn calls it: a call of healsfixed() alone cannot show
-# that the turn starts it) writes the newest landed line's time and card and asks nothing. Bug: the turn never started the pass,
-# or a first pass checked the whole history of landings.
+# that the turn starts it) writes the newest landed line's time with its card and asks nothing. Bug: the turn never
+# started the pass, or a first pass checked the whole history of landings.
 t_healsfixedturn() {
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
   rm -f "$ST/selfheals.fixedmark"; echo 1 > "$ST/selfheals.healed"
   fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
     turnask; wait "$HEALSFIXER"'
   [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9' ] && [ "$(rjcalls)" = 0 ] && [ "$(fxids)" = h-a ] \
-    || fail "a turn with no mark did not write the newest landed time and card alone (calls $(rjcalls)): mark $(cat "$ST/selfheals.fixedmark" 2>&1); list $(fxids) $(cat "$T/$CASE/run.out")"
+    || fail "a turn with no mark did not write the newest landed time with its card c9-9 (calls $(rjcalls)): mark $(cat "$ST/selfheals.fixedmark" 2>&1); list $(fxids) $(cat "$T/$CASE/run.out")"
 }
 
 # A landing with more entries to ask than a pass may (the limit made 1 here): the first pass asks h-a alone and keeps
@@ -296,6 +296,64 @@ t_healsfixedsamesecondpart() {
   fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
   [ "$RC" = 1 ] && [ "$(rjcalls)" = 2 ] && grep -q 'line 2 of .*selfheals.fixedmark' "$T/$CASE/run.out" \
     || fail "healsfixed with the mark line 2 'c9-a h-a extra' did not fail with no call and name the line (rc $RC, calls $(rjcalls)): $(cat "$T/$CASE/run.out")"
+}
+
+# Three cards land in one second (records hold whole seconds): c9-9 changes a.sh (h-a), c90-90 changes b.sh (h-b),
+# and c10-10, whose id sorts first, adds c.sh (h-c) but writes its landed line while the first pass's judge call runs,
+# after that pass read the log (the batch lander writes one line a card). The first pass, of limit 1, asks h-a alone
+# and its mark names the time with c9-9; the second asks h-c and h-b; a third asks nothing. Bug: the mark kept the time
+# alone, so the next pass skipped c90-90's h-b; or it kept the last card alone and read only greater ids, so c10-10's
+# h-c was never asked.
+t_healsfixedsamesecondlate() {
+  local s
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-b|b.sh:1 the b is off. Proof: At b.sh:1: `old_b=1`' \
+    'h-c|c.sh:1 the c is off, with no quote'
+  echo 'new_b=1' > "$R/b.sh" && git -C "$R" commit -qam 'Fix the b' && s=$(git -C "$R" rev-parse HEAD) || fail "main's commit of c90-90 could not be made"
+  fxland c90-90 2026-12-02T10:00:00Z "$s"
+  echo 'c=1' > "$R/c.sh" && git -C "$R" add c.sh && git -C "$R" commit -qm 'Add the c' && s=$(git -C "$R" rev-parse HEAD) || fail "main's commit of c10-10 could not be made"
+  jq -cn --arg s "$s" '{card: "c10-10", issue: 8, step: "landed", time: "2026-12-02T10:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: ""}' > "$STUB/late.jsonl"
+  printf '%s\n' 'h-a OPEN' > "$STUB/judge.1"; printf '%s\n' 'h-b FIXED c90-90' 'h-c OPEN' > "$STUB/judge.2"
+  # each call's prompt, kept apart; the first call, after the pass read the log, appends c10-10's landed line to it
+  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges")"; [ "$(wc -l < "$STUB/judges")" != 1 ] || cat "$STUB/late.jsonl" >> '"'$ST/cards.jsonl'" > "$STUB/judge-cmd"
+  fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9' ] && grep -q '^h-a: ' "$STUB/judge-asked.1" \
+    && grep -q '"c10-10"' "$ST/cards.jsonl" \
+    || fail "a pass of limit 1, of c9-9 and c90-90 landed in one second, did not ask h-a and mark c9-9 with its time, or c10-10 did not land during its call (rc $RC, calls $(rjcalls)): mark $(paste -sd' ' "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
+  fx_in 'HEALSREJUDGEMAX=2 HEALSFIXEDCALLS=1; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 2 ] && grep -q '^h-b: ' "$STUB/judge-asked.2" && grep -q '^h-c: ' "$STUB/judge-asked.2" && [ "$(fxfixed)" = h-b:c90-90 ] \
+    && [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9 c10-10 c90-90' ] \
+    || fail "the second pass did not ask h-c of c10-10 and h-b of c90-90, landed in c9-9's second, and close h-b (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(fxfixed); mark $(paste -sd' ' "$ST/selfheals.fixedmark"); asked $(grep -h '^h-' "$STUB"/judge-asked.* | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+  fx_in 'HEALSREJUDGEMAX=2 HEALSFIXEDCALLS=1; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 2 ] && [ "$(fxids)" = 'h-a h-c' ] \
+    || fail "a third pass, after all three cards of the second were asked, asked again (rc $RC, calls $(rjcalls)): list $(fxids) $(cat "$T/$CASE/run.out")"
+}
+
+# E3 of the review, first input: with no mark, the first pass reads c9-9 alone and marks the time with c9-9; c90-90,
+# of the same second, writes its landed line after that pass read the log; the next pass asks its entry h-b. Bug: the
+# first pass wrote the time alone, which read as all of that second done, so h-b of c90-90 was never asked.
+t_healsfixedfirstlate() {
+  local s
+  fxstart 'h-b|b.sh:1 the b is off. Proof: At b.sh:1: `old_b=1`'
+  rm -f "$ST/selfheals.fixedmark"
+  fx_in 'healsfixed'
+  echo 'new_b=1' > "$R/b.sh" && git -C "$R" commit -qam 'Fix the b' && s=$(git -C "$R" rev-parse HEAD) || fail "main's commit of c90-90 could not be made"
+  fxland c90-90 2026-12-02T10:00:00Z "$s"
+  echo 'h-b FIXED c90-90' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxfixed)" = h-b:c90-90 ] && [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9 c90-90' ] \
+    || fail "after a first pass with no mark, c90-90 landed in c9-9's second was not asked and closed h-b (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(fxfixed); mark $(paste -sd' ' "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
+}
+
+# E3 of the review, second input: a mark of a time alone, as older code wrote it, names no card, so c9-9, landed in that
+# second, is read and h-a asked. Bug: a time alone read as all of that second done, so a card of that second that the
+# old pass had not read was never asked.
+t_healsfixedoldmark() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  echo '2026-12-02T10:00:00Z' > "$ST/selfheals.fixedmark"
+  echo 'h-a OPEN' > "$STUB/judge.1"
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && grep -q '^h-a: ' "$STUB/judge-asked" && [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9' ] \
+    || fail "a mark of the time 2026-12-02T10:00:00Z alone did not let the pass ask h-a of c9-9, landed at that time (rc $RC, calls $(rjcalls)): mark $(paste -sd' ' "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
 }
 
 fxfixed() { jq -r 'select(.dropped.why == "fixed") | "\(.id):\(.dropped.filed)"' "$ST/healsdropped.jsonl" 2>/dev/null | sort | paste -sd' ' -; } # each closed entry and the card it names, by id
