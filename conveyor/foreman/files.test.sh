@@ -29,9 +29,13 @@ allowed() {
   [ -z "$out" ] && [ ! -e "$T/calls" ] || fail "a command that files no issue was refused or held; command: $1; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
 }
 # filing <command>: the hook still reads it as a filing: refused (b.md has no Cause section and no Benefit line) or held.
+# Bug caught: any diagnostic on stderr or any control call passed as a refusal or a hold; only a PreToolUse deny on
+# a line of its own, or the call that sets alpha's new issues to start held, counts.
 filing() {
   out=$(hook "$1")
-  [ -n "$out" ] || [ -e "$T/calls" ] || fail "a command that files an issue was neither refused nor held; command: $1"
+  printf '%s\n' "$out" | jq -Rne '[inputs | fromjson? | select(.hookSpecificOutput.permissionDecision == "deny")] != []' > /dev/null 2>&1 \
+    || grep -qx 'alpha control start held' "$T/calls" 2>/dev/null \
+    || fail "a command that files an issue was neither refused nor held; command: $1; output: $out; calls: $(cat "$T/calls" 2>/dev/null)"
   rm -f "$T/calls"
 }
 
@@ -154,7 +158,8 @@ for c in "curl -s -X POST -H \"a: \$K\" -Hx:y%20-o https://api.github.com/repos/
   jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
     || fail "the strict read (foreman.sh filed) did not read a filing; command: $c"
 done
-allowed "curl -s -H ${q}x-goog-api-key: a%20b${q} -d ${q}{}${q} http://127.0.0.1:4000/v1/x"
+# The $K makes the command a filing unless unfiled drops it: so this fails if the %20 in the quoted value keeps it.
+allowed "curl -s -H \"x-goog-api-key: a%20\$K\" -d ${q}{}${q} http://127.0.0.1:4000/v1/x"
 }
 
 cases=(edit api search comment curl)

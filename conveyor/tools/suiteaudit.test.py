@@ -26,9 +26,10 @@ FILES = {
     # one case, the least CPU of the shell files with one case: the shell floor
     't/one.test.sh': 't_one() {\n  true\n}\n',
     # two cases, a sleep, runners run from a shell file (node with a flag before --test, bash on another test file),
-    # and a commented sleep that is no hit
+    # and a commented sleep that is no hit; a list of test files (line 10) runs none
     't/two.test.sh': 't_a() {\n  sleep 2\n}\n# sleep 5\nt_b() {\n  node --test x.test.mjs\n'
-                     '  (cd "$R" && X=1 bash .claude/a.test.sh) > out\n  node --max-old-space-size=4096 --test "$t"\n}\n',
+                     '  (cd "$R" && X=1 bash .claude/a.test.sh) > out\n  node --max-old-space-size=4096 --test "$t"\n}\n'
+                     "printf '%s\\n' t/a.test.sh t/b.test.sh > list\n",
     # two cases and less CPU than t/one.test.sh: no floor, as it has two cases
     't/pair.test.sh': 't_c() {\n  true\n}\nt_d() {\n  true\n}\n',
     # timed only in the archived (ended) and the retried card lines
@@ -190,7 +191,8 @@ class Audit(unittest.TestCase):
         # Bug caught: a language's sleep or process start not found, or a commented-out line counted.
         got = {(a['file'], a['pattern']): a['lines'] for a in self.f['antiPatterns']}
         self.assertEqual(got[('t/two.test.sh', 'sleep')], [2])
-        # Bug caught: bash on another test file, or node with a flag before --test, not found as a runner run.
+        # Bug caught: bash on another test file, or node with a flag before --test, not found as a runner run; or a
+        # list of test file paths (line 10: the sh of `a.test.sh b.test.sh`) taken for one.
         self.assertEqual(got[('t/two.test.sh', 'wraps a runner')], [6, 7, 8])
         for f in ('web/a.test.mjs', 'py/b.test.py', 'go/c_test.go', 'rs/d.rs', 'rb/e_test.rb'):
             self.assertIn((f, 'sleep'), got, f)

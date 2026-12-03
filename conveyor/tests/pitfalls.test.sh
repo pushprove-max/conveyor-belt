@@ -128,11 +128,13 @@ t_pitfallscmdagy() {
 
 # Bug: a later review of c1 gives its finding again at lib/a.sh:11, where the fix round moved line 10, with no id
 # mark; numbered() (lib/donewhen.sh) joins it to E1 by its moved key, and the review line's answers give it with E1's
-# first line, but the report reads the two texts as two findings and prints 4 findings from 3 cards.
+# first line, but the report reads the two texts as two findings and prints 4 findings from 3 cards. Bug caught too:
+# the unmarked finding took the first answer (E2, another finding's), not the one whose text it is: 4 from 3 again.
 t_pitfallsmoved() {
   pitrecs '[["c1", 6, "[P2] lib/a.sh:10 the lock is read twice", "harm", "c"],
     ["c1", 4, "[P2] lib/a.sh:11 the lock is read twice", "harm", "c", false,
-      [{"id": "E1", "answer": "[P2] lib/a.sh:11 the lock is read twice", "first": {"round": 1, "at": "lib/a.sh:10", "line": "[P2] lib/a.sh:10 the lock is read twice"}}]],
+      [{"id": "E2", "answer": "[P2] lib/d.sh:5 a slot is freed twice", "first": {"round": 1, "at": "lib/d.sh:4", "line": "[P2] lib/d.sh:4 a slot is freed twice"}},
+       {"id": "E1", "answer": "[P2] lib/a.sh:11 the lock is read twice", "first": {"round": 1, "at": "lib/a.sh:10", "line": "[P2] lib/a.sh:10 the lock is read twice"}}]],
     ["c2", 3, "[P2] lib/b.sh:1 a retry drops the card", "harm", "c"], ["c3", 2, "[P2] lib/c.sh:1 a stuck card", "harm", "c"]]'
   fx_in ". \"\$SRC/lib/pitfalls.sh\"; pitfallgroups | jq -r '.[] | \"\(.area) \(.effect) \(.count) \(.cards)\"'"
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "area:engine harm 3 3" ] \

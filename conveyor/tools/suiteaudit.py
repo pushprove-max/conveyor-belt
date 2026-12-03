@@ -64,9 +64,10 @@ RUNNERS = (('shell', ('.sh', '.bats')), ('node', ('.js', '.mjs', '.cjs', '.ts', 
 # starts a process (a runner's cold start in each case, or a shell file that runs another runner's tests).
 PATTERNS = {
     'shell': {'sleep': r'\bsleep\s+[0-9.]+',
-              # node with its flags before --test; bash or sh with its flags before another test file
+              # node with its flags before --test; bash or sh with its flags before another test file (a word of its
+              # own: the sh that ends a path in a list, `a.test.sh b.test.sh`, runs nothing)
               'wraps a runner': r'\b(node\s+(-\S+\s+)*--test|pytest|python3?\s+-m\s+(pytest|unittest)|go\s+test'
-                                r'|cargo\s+test|npx\s+(jest|vitest|mocha)|rspec|(bash|sh)\s+(-\S+\s+)*\S+\.test\.sh)\b'},
+                                r'|cargo\s+test|npx\s+(jest|vitest|mocha)|rspec|(?<![.-])(bash|sh)\s+(-\S+\s+)*\S+\.test\.sh)\b'},
     # child_process's calls, each with or without Sync; exec( alone, not a method such as a RegExp's .exec(
     'node': {'sleep': r'new\s+Promise\b.*\bsetTimeout\s*\(',
              'child process': r'\b(execSync|execFile|execFileSync|spawn|spawnSync|fork)\s*\(|(^|[^\w.$])exec\s*\('},

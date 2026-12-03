@@ -109,9 +109,29 @@ casereap() { # <case>
 # Bugs it catches: each case started python3 to make its keeper the case's subreaper, and once it ended a `ps` of the
 # machine and pgrep in its keeper (case_end) and in its slot's watcher (slot_watch), though most cases leave nothing.
 # A case that leaves nothing passes, and from its keeper's start to its slot's return no python3, ps, pgrep or sleep runs.
+# Bug it catches too: the timer could save its sleep's pid and, told to end, kill it before the stand-in logged a
+# line, so the log alone passed the old timer. The inner case waits until each other child of its keeper (the
+# watch, the timer) waits, and then fails when one of them has a process of its own. Waiting on the process state
+# is the only barrier: the timer that is right starts nothing a test could wait on. Without the stand-ins on PATH, so
+# that the wait's own pauses are not logged as the keeper's.
+noneleft_idle() { # <keeper pid> <the case's pid>: each child of the keeper but the case waits (state S)
+  local c s
+  for c in $(< "/proc/$1/task/$1/children"); do
+    [ "$c" = "$2" ] && continue
+    read -r _ _ s _ < "/proc/$c/stat" && [ "$s" = S ] || return 1
+  done
+}
 t_casenoneleft() {
   local d=$T/$CASE
-  t_noneleft() { :; }
+  t_noneleft() {
+    local k c kids
+    read -r _ _ _ k _ < "/proc/$BASHPID/stat" || return 1
+    PATH=${PATH#"$T/casenoneleft/bin:"} WAIT_CEILING=30 wait_until "noneleft_idle $k $BASHPID" || return 1
+    for c in $(< "/proc/$k/task/$k/children"); do
+      [ "$c" = "$BASHPID" ] || { kids=$(< "/proc/$c/task/$c/children") && [ -z "$kids" ]; } \
+        || { echo "the keeper's child $c ($(tr '\0' ' ' < "/proc/$c/cmdline")) runs a process of its own: $kids"; return 1; }
+    done
+  }
   casereap noneleft; [ $? != 3 ] || return 0
   grep -qx 'ok noneleft' "$d/out" || fail "the case run with the subreaper builtin loaded did not end and pass: $(cat "$d/out")"
   wait_until slot_try || fail "the runner's slot did not come back once the case that left nothing had ended"
