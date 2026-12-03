@@ -456,3 +456,55 @@ t_repeatnotesnap() {
   [ "$(loop snapshot --fresh | jq -c .repeatNotes)" = "$(jq -cn --arg a "$a" --arg c "$c" '[$a, $c]')" ] \
     || fail "the snapshot does not give the two open repeated-block notes alone ($(grep '^- ' "$b")): $(loop snapshot --fresh | jq -c .repeatNotes)"
 }
+
+# `foreman note-drop <line>` (notedrop(), lib/control.sh) takes each line equal to <line> out of the Foreman's
+# plugin-bugs.md and prints how many, so a Board on another machine can drop a note it filed or dismissed from the
+# build machine's copy, where repeatnotesigs() counts it. Bugs it catches: the line stays (still counted); another
+# line goes with it (a note that only starts with the same text, the header, a blank line); a second copy stays; an
+# absent line or no file is an error rather than 0; an empty <line> takes the blank lines out.
+t_repeatnotedrop() {
+  local b a c h out rc
+  setup '[]'
+  b=$ST/foreman/plugin-bugs.md
+  out=$(loop foreman note-drop '- absent'); rc=$?
+  [ "$rc:$out" = 0:0 ] || fail "foreman note-drop '- absent' with no plugin-bugs.md: wanted 0 and exit 0, got '$out' (exit $rc)"
+  a='- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: land: no push (3 cards in 30 days): land: no push · evidence: repeats.json in the state folder'
+  c="$a more"
+  h='# Plugin problems the Foreman noted (for the conveyor-belt repo)'
+  mkdir -p "$ST/foreman"
+  printf '%s\n\n%s\n%s\n%s\n' "$h" "$a" "$c" "$a" > "$b"
+  # A file of private notes (0600) stays private when the drop runs under umask 022: the bug was a new copy of the
+  # umask's mode (0644), readable by other users.
+  chmod 600 "$b"
+  out=$(umask 022; loop foreman note-drop "$a"); rc=$?
+  [ "$rc:$out" = 0:2 ] || fail "foreman note-drop '$a', there twice: wanted 2 and exit 0, got '$out' (exit $rc)"
+  [ "$(cat "$b")" = "$(printf '%s\n\n%s' "$h" "$c")" ] || fail "foreman note-drop '$a' did not leave the header, the blank line and the other note alone: $(cat "$b")"
+  [ -n "$(find "$b" -perm 600)" ] || fail "foreman note-drop '$a' under umask 022 changed plugin-bugs.md from mode 0600: $(ls -l "$b")"
+  out=$(loop foreman note-drop "$a"); rc=$?
+  [ "$rc:$out" = 0:0 ] || fail "foreman note-drop '$a', no longer in the file: wanted 0 and exit 0, got '$out' (exit $rc)"
+  [ "$(cat "$b")" = "$(printf '%s\n\n%s' "$h" "$c")" ] || fail "foreman note-drop '$a' with the line absent changed the file: $(cat "$b")"
+  ! loop foreman note-drop '' 2>/dev/null || fail "foreman note-drop '' (no note line) was not refused"
+  [ "$(cat "$b")" = "$(printf '%s\n\n%s' "$h" "$c")" ] || fail "foreman note-drop '' changed the file: $(cat "$b")"
+}
+
+# notedrop() reads plugin-bugs.md only once it holds noprice.lock, the lock repeatnote() and noprice() append under.
+# The case holds that lock, lets notedrop() reach its flock (a FIFO says so), appends a note as a writer would, then lets
+# go. Bug it catches: a drop that read the file before the lock (or took none) replaced it with its older copy, and the
+# note appended meanwhile was lost. With no flock call at all, the FIFO is never written and the case fails.
+t_repeatnotedroplock() {
+  local a='- 2026-12-01T00:00:00Z · card c20261201T000000-y-1 · Repeated block: land: no push (3 cards in 30 days): land: no push · evidence: -'
+  local n='- 2026-12-01T00:00:00Z · card c20261201T000000-y-2 · Repeated block: review N: cause (3 cards in 30 days): review 1: cause · evidence: -'
+  setup '[]'
+  mkdir -p "$ST/foreman" && printf '%s\n' "$a" > "$ST/foreman/plugin-bugs.md"
+  fx_in "A=$(printf %q "$a") N=$(printf %q "$n") F=$(printf %q "$ST/foreman"); $(cat <<'EOF'
+mkfifo "$F/at"; exec 7<> "$F/at" 8>> "$F/noprice.lock"; command flock 8 || exit 5
+flock() { echo at >&7; command flock "$@"; } # the drop at its lock: the case may write
+( notedrop "$A" > "$F/drop.out" ) & p=$!
+read -r -t 30 _ <&7 || { echo "notedrop never reached a flock"; kill "$p"; exit 6; }
+printf '%s\n' "$N" >> "$F/plugin-bugs.md"; command flock -u 8; wait "$p"; echo "drop $? $(cat "$F/drop.out")"
+EOF
+)"
+  grep -qx 'drop 0 1' "$T/$CASE/run.out" || fail "notedrop '$a' with noprice.lock held: wanted exit 0 and 1 removed: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$ST/foreman/plugin-bugs.md")" = "$n" ] \
+    || fail "notedrop '$a' lost the note appended under noprice.lock while it waited, or kept '$a': $(cat "$ST/foreman/plugin-bugs.md")"
+}

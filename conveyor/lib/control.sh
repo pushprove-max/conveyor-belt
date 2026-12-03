@@ -392,6 +392,28 @@ foremandir() {
 # The first line of a plugin-bugs.md, as foreman/stop.sh writes it: noprice() and repeatnote() (lib/repeats.sh) put it
 # over the first note of an empty file.
 PLUGINNOTESHEAD='# Plugin problems the Foreman noted (for the conveyor-belt repo)'
+# `conveyor.sh foreman note-drop <line>` (commands/foreman.sh): each line of the Foreman's plugin-bugs.md equal to
+# <line>, as a whole line, taken out, under the lock noprice() and repeatnote() append under (noprice.lock beside it),
+# so a note appended meanwhile is not lost; prints how many were taken out, 0 (no such line, or no file) not an error.
+# It is for a Board on another machine to run here after its own File or Dismiss, so repeatnotesigs() (lib/repeats.sh)
+# stops counting the note. Only a note line ("- ...", one line) is taken: an empty <line> would take the blank lines
+# out. The new copy is made from the file with its mode (cp -p) before it is cut, so a file of private notes stays so.
+notedrop() { # <line>
+  local d f n
+  [[ $1 == "- "* && $1 != *$'\n'* && $1 != *$'\r'* ]] \
+    || { echo "conveyor: foreman note-drop takes one note line, \"- \" then its text on one line; nothing changed" >&2; return 2; }
+  d=$(foremandir) && [ -n "$d" ] || { echo "conveyor: the Foreman's folder could not be found; nothing changed" >&2; return 1; }
+  f=$d/plugin-bugs.md
+  [ -e "$f" ] || { echo 0; return 0; }
+  n=$( { flock -w 30 9 || exit 1
+      n=$(grep -cxF -- "$1" "$f"); [ $? -le 1 ] || exit 1
+      if [ "$n" != 0 ]; then
+        cp -p "$f" "$f.drop" && { grep -vxF -- "$1" "$f" > "$f.drop"; [ $? -le 1 ]; } && mv -f "$f.drop" "$f" || { rm -f "$f.drop"; exit 1; }
+      fi
+      echo "$n"; } 9>>"$d/noprice.lock" 2>/dev/null) \
+    || { echo "conveyor: $f could not be rewritten; nothing changed" >&2; return 1; }
+  echo "$n"
+}
 NOPRICE=${STATE%/*}/noprice.json
 NOPRICE_CMD=${CONVEYOR_NOPRICE_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_limit.py" unpriced'} # run as LIMIT_CMD is (lib/paths.sh)
 NOPRICE_K=''
