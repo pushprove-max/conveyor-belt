@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: a card with no GitHub issue held for the owner's yes (a lint policy change or a visible change) is put
-# to the owner as one open decision, yes-<card>, in the decision ledger, which auto decide answers by its usual rules,
-# and the answer "Approve and retry" takes the Board's Approve (yescards(), lib/needsask.sh, which needsask() runs).
-# Each case starts from the real held card (cyblocked, helpers/cardyes.sh) and calls needsask() or the loop's job
-# (needsjob()) through fx_in (lib.sh), with the ledger in the case's folder.
+# Engine cases: a card held for the owner's yes (a lint policy change or a visible change), of a GitHub issue or of
+# none, is put to the owner as one open decision, yes-<card>, in the decision ledger, which auto decide answers by its
+# usual rules, and the answer "Approve and retry" takes the Board's Approve (yescards(), lib/needsask.sh, which
+# needsask() runs). Each case with no issue starts from the real held card (cyblocked, helpers/cardyes.sh); the case of
+# an issue's card from its records (nainit, helpers/needsask.sh). Each calls needsask() or the loop's job (needsjob())
+# through fx_in (lib.sh), with the ledger in the case's folder.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -46,6 +47,50 @@ t_needsyesauto() {
   [ "$(nyyes)" = 'Visible change approved: a lint policy change: .conveyor/lint-traps.sh' ] \
     || fail "the answer did not put one approval line naming the change on $CYCARD: $(cat "$ST/testactions/cards.json") $(cat "$T/$CASE/run.out")"
   naretried "$CYCARD" || fail "the answer did not retry $CYCARD: $(cat "$ST/retried.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# nyissue: the card of GitHub issue #7, CYCARD, held for the owner's yes to a lint policy change (the LINTYES block of
+# D1), with one pass that put yes-<card> and its answer "Approve and retry" (as auto records it); the body each gh issue
+# edit is given goes to $STUB/edited.7.
+nyissue() {
+  setup "[$(issue 7 2026-01-01)]"; nainit 7; CYCARD=c20261201T000000-r-7 # a card id the ledger's reader takes (CARDIDRE)
+  jq -c --arg c "$CYCARD" '.card = $c | if .kept then .kept = "kept/\($c)" else . end' "$ST/cards.jsonl" > "$T/$CASE/cards.new" \
+    && mv "$T/$CASE/cards.new" "$ST/cards.jsonl" && mkdir -p "$ST/kept/$CYCARD" && mv "$ST/kept/c0-7/c0-7.patch" "$ST/kept/$CYCARD/$CYCARD.patch" \
+    || fail "#7's card could not be given the id $CYCARD"
+  nyreason '"lint policy: needs Dana'"'"'s yes: it changes lint policy: .conveyor/lint-traps.sh"'
+  # stub: the body gh issue edit is given, kept to compare; the shared stub writes only an issue it filed
+  printf '%s\n' '[ "$4" != --body-file ] || { cat -- "$5" > "$STUB/edited.$n"; exit 0; }' > "$STUB/edit-cmd"
+  nask
+  jq -e --arg q "Card $CYCARD (#7) needs your yes on a lint policy change: .conveyor/lint-traps.sh." \
+    'length == 1 and (.[0] | .question == $q and .proposedDefault == "Approve and retry" and .answeredAt == null)' <<<"$(nyrows)" > /dev/null \
+    && [ -z "$(nadec "$CYCARD")" ] || fail "the pass did not put one open decision yes-$CYCARD alone for #7's lint policy yes: $(cat "$CONVEYOR_LEDGER" 2>&1) $(cat "$T/$CASE/run.out")"
+  bash "$SRC/../.claude/scripts/decision.sh" answer "yes-$CYCARD" 'Approve and retry' > /dev/null || fail "the answer to yes-$CYCARD was not recorded"
+}
+
+# Bug it catches: a card of a GitHub issue (#7) held for the owner's yes to a lint policy change (LINTYES) got no
+# decision, neither yes-<card> nor blocked-<card>, so auto had nothing to answer and the card waited for the owner. One
+# pass puts yes-<card> (nyissue); answered "Approve and retry", the next writes the approval line at the end of #7's
+# body, as the Board's Approve does, and gives #7 back.
+t_needsyesissue() {
+  local want
+  nyissue; nask
+  want=$'body of 7\n\nVisible change approved: a lint policy change: .conveyor/lint-traps.sh'
+  [ "$(cat "$STUB/edited.7" 2>&1)" = "$want" ] || fail "#7's body was not given the approval line: $(cat "$STUB/edited.7" 2>&1) $(cat "$T/$CASE/run.out")"
+  naretried "$CYCARD" || fail "the answer did not retry #7: $(cat "$ST/retried.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the owner's `shut` of #7's card after the pass read the card records and before it wrote the approval
+# line was undone: the line went on #7 and the retry queued #7 again. The pass here takes the records read before the
+# shut (yescards() is given them as needsask() gives them), so the shut lands at that point; the gate (yesgate()) reads
+# the records again under their lock, writes no line on #7 and gives nothing back.
+t_needsyesshut() {
+  local out
+  nyissue; cp "$ST/cards.jsonl" "$T/$CASE/before-shut.jsonl" || fail "the records before the shut could not be kept"
+  out=$(loop shut "$CYCARD" 2>&1) || fail "shut $CYCARD failed: $out"
+  fx_in "yescards \"\$(cat '$T/$CASE/before-shut.jsonl')\""
+  [ ! -e "$STUB/edited.7" ] && ! naretried "$CYCARD" \
+    || fail "a shut after the records were read did not stop the approval of #7: $(cat "$STUB/edited.7" 2>&1) $(cat "$ST/retried.jsonl" 2>&1) $(cat "$T/$CASE/run.out")"
+  grep -q "card $CYCARD no longer waits for your yes" "$T/$CASE/run.out" || fail "the pass did not say why #7 got no approval line: $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs it catches: (1) the answer's retry refused (here: the card's process still ending, retry()'s #585 refusal) and

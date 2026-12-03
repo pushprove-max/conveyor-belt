@@ -609,11 +609,11 @@ asks the host about the record over ssh. Open decisions for that record come fro
   that fails on main, and the engine holds: the recommended step is "Release it, first in the order". On `narrow`, auto
   decides one only when you gave that answer to the same question before. After an engine upgrade, the engine can ask
   this decision again with no recommended step, when it cannot tell if an older engine acted on your answer. Auto
-  does not decide that one: it stays under "Waiting for the owner". A card with no GitHub issue that stops for your
-  yes to a lint policy change or a visible change: the recommended step is "Approve and retry", which approves the
-  card as **Approve** on the Board does and gives it back. Auto leaves any of them under "Waiting for the
-  owner" when its text holds a word of `auto.reserved`, such as `delete`. A card of a GitHub issue stopped for your
-  yes, and a main-red fix card, are not decisions, so auto does not touch them.
+  does not decide that one: it stays under "Waiting for the owner". A card that stops for your yes to a lint
+  policy change or a visible change: the recommended step is "Approve and retry", which approves the card as
+  **Approve** on the Board does (on its GitHub issue, when it has one) and gives it back. Auto leaves any of them under
+  "Waiting for the owner" when its text holds a word of `auto.reserved`, such as `delete`. A main-red fix card is not
+  a decision, so auto does not touch it.
 - Auto goes on deciding on the build machine (the host that has the card record) while your machine is off or the
   Foreman session is not running. Each time the engine posts a new open decision, the engine decides it by the same
   rules as `auto decide`. It logs each decision in the auto log on that host, then takes the step that the answer

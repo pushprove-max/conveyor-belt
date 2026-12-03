@@ -70,12 +70,13 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   not picked without one. Off, no card or issue waits for that line: the build brief and the review do not ask for it,
   the build brief of a follow-up still gives the line of the parent issue that it inherits the yes from, the reviewer still answers the USER-VISIBLE line (kept on the card's review line), and the card lands as any other.
   A visible change landed while it is off was never approved; the Board says so beside the switch.
-  A card with no GitHub issue that stops for this yes, or for the yes to a lint policy change, is also an open
-  decision, `yes-<card>`, once. Its recommended option is "Approve and retry": the loop does what the Board's Approve
-  does (`conveyor.sh cardyes <card> "Visible change approved: ..."`, then `retry <card>`). "Leave it held" changes
-  nothing. `auto decide` answers it by its usual rules, so with auto on the card does not wait for you, unless its text
-  holds a word of `auto.reserved` or an item of your profile. An answer that is neither option opens the decision
-  again. If you approve, retry or shut the card first, the loop closes the decision.
+  A card that stops for this yes, or for the yes to a lint policy change, is also an open decision, `yes-<card>`,
+  once. Its recommended option is "Approve and retry": the loop does what the Board's Approve does. A card with no
+  GitHub issue gets `conveyor.sh cardyes <card> "Visible change approved: ..."`, then `retry <card>`. A card of a
+  GitHub issue gets the line `Visible change approved: ...` at the end of the issue's text, then `retry <issue>`.
+  "Leave it held" changes nothing. `auto decide` answers it by its usual rules, so with auto on the card does not wait
+  for you, unless its text holds a word of `auto.reserved` or an item of your profile. An answer that is neither
+  option opens the decision again. If you approve, retry or shut the card first, the loop closes the decision.
 - `lint`: the rule Lint check, on by default. On, each card's change goes through the review gate (Lint, below)
   before each review and the landing gate before it lands. The exception is a review of the change that the landing
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
