@@ -40,7 +40,7 @@ again() { # <reply>: the same turn's next stop after a refusal: Claude Code's st
 start() { echo '{}' | bash "$SRC/foreman.sh" start 2>&1 | jq -r '.hookSpecificOutput.additionalContext // empty'; }
 
 # D1: in the plugin's own repository a plugin problem with no issue number is refused, with the reason and the form;
-# the same line with "filed as #<n>" passes, and the note made at the refusal then names the issue (one note).
+# the same line with "filed as #<n>" passes, and removes the note made at the refusal (#2693: no note is left).
 t_home() {
   fixture home "git@github.com:${OWN#https://github.com/}.git"
   out=$(turn u1 "$LINE"$'\nI still need to file #7.')
@@ -54,8 +54,9 @@ t_home() {
   out=$(again "$LINE, filed as #449"); [ -z "$out" ] || fail "a plugin problem filed as an issue was refused: $out"
   # Bug (#478 E2): a later stop noted a refused reply's unfiled line again, so the filed problem was listed at start-up.
   out=$(again 'Filed #449.'); [ -z "$out" ] || fail "a reply after the filed one was refused for a refused reply's line: $out"
-  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 1 ] && grep -qE '^- .* · card c20261118T045400-alpha-7 · running cards keep .*, filed as #449 · evidence: ~/cards/c20261118T045400-alpha-7\.err$' "$FD/plugin-bugs.md" \
-    || fail "the note does not name the issue it was filed as, once: $(cat "$FD/plugin-bugs.md")"
+  # Bug (#2693): the filed line was kept as a note, so /units counted a problem that needed no filing.
+  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 0 ] \
+    || fail "the note made at the refusal was kept, or noted again, after the reply '$LINE, filed as #449': $(cat "$FD/plugin-bugs.md")"
   # D3: the start-up text names a noted entry with no issue, and leaves out the one that names its issue.
   # (E2, #479) A saved note "filed as #0" (written by hand, or by a stop hook before #479) names no issue, so it is
   # listed as unfiled: the start-up filter took any number and hid it.
@@ -208,17 +209,17 @@ t_zero() {
     || fail "a plugin problem filed as #0 passed as filed: $out"
   out=$(start); grep -q '^- .*running cards keep .*evidence: ' <<<"$out" || fail "the start-up text hides a note filed as #0: $out"
   out=$(turn u2 "$LINE, filed as #449"); [ -z "$out" ] || fail "the line with a valid issue number was refused: $out"
-  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 1 ] && grep -q 'running cards keep .*, filed as #449 · evidence: ' "$FD/plugin-bugs.md" \
-    || fail "the valid number did not take the place of the #0 note: $(cat "$FD/plugin-bugs.md")"
+  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 0 ] \
+    || fail "the line filed as #449 did not remove the #0 note: $(cat "$FD/plugin-bugs.md")"
   out=$(start); ! grep -q 'running cards keep' <<<"$out" || fail "the start-up text lists the note filed as #449 as unfiled: $out"
 }
 
-# Bug (R28): a line ending ",filed as #449" (no space) passed the stop hook, but the start-up list did not know its
-# note as filed and listed it as unfiled again.
+# Bug (R28): a line ending ",filed as #449" (no space) passed the stop hook, but was not known as filed: it was noted
+# and listed as unfiled at start-up.
 t_nospace() {
   fixture nospace "git@github.com:${OWN#https://github.com/}.git"
   out=$(turn u1 "$LINE,filed as #449"); [ -z "$out" ] || fail "the line ending ',filed as #449' was refused: $out"
-  grep -q 'running cards keep .*,filed as #449 · evidence: ' "$FD/plugin-bugs.md" || fail "the note does not end ',filed as #449': $(cat "$FD/plugin-bugs.md")"
+  ! grep -q '^- ' "$FD/plugin-bugs.md" 2>/dev/null || fail "the line ending ',filed as #449' was noted: $(cat "$FD/plugin-bugs.md")"
   out=$(start); ! grep -q 'running cards keep' <<<"$out" || fail "the start-up text lists the note ending ',filed as #449' as unfiled: $out"
 }
 
@@ -226,7 +227,7 @@ t_nospace() {
 # shared a note's card and evidence path replaced that note, so a different problem erased it; and a note with no
 # card or evidence, filed in the form with "card -, evidence -", stayed listed as unfiled. The start-up list gives
 # each note the line that marks it filed, in the form with the note's card and evidence fields (bug #481: they were
-# left out, so the line did not say the card and evidence the form asks for); saying it, or the form built from the note's own fields, replaces only it.
+# left out, so the line did not say the card and evidence the form asks for); saying it, or the form built from the note's own fields, removes only it.
 # A wake refusal there gives the filed form.
 t_legacy() {
   local L1='- 2026-11-18T09:54:00Z · card c20261116T101500-alpha-7 · setup never sets linkFromMain, so card c20261116T101500-alpha-7 has no packages; evidence ~/cards/c20261116T101500-alpha-7/test.log. · evidence: ~/cards/c20261116T101500-alpha-7/test.log'
@@ -234,16 +235,14 @@ t_legacy() {
   printf -- '%s\n- 2026-11-18T10:10:00Z · card - · npm ci runs twice · evidence: -\n' "$L1" > "$FD/plugin-bugs.md"
   out=$(turn u1 'Plugin problem (for the conveyor-belt repo): the test log omits the exit status, card c20261116T101500-alpha-7, evidence ~/cards/c20261116T101500-alpha-7/test.log, filed as #450')
   [ -z "$out" ] || fail "a filed plugin problem was refused: $out"
-  grep -qxF -- "$L1" "$FD/plugin-bugs.md" && [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 3 ] \
-    || fail "a different problem with the same card and evidence replaced an older note: $(cat "$FD/plugin-bugs.md")"
+  grep -qxF -- "$L1" "$FD/plugin-bugs.md" && [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 2 ] \
+    || fail "a filed line for a different problem with the same card and evidence removed an older note, or was noted: $(cat "$FD/plugin-bugs.md")"
   say=$(start | grep -A1 -xF -- "$L1" | sed -n '2s/^ *//p')
   [ "$say" = 'Plugin problem (for the conveyor-belt repo): setup never sets linkFromMain, so card c20261116T101500-alpha-7 has no packages; evidence ~/cards/c20261116T101500-alpha-7/test.log., card c20261116T101500-alpha-7, evidence ~/cards/c20261116T101500-alpha-7/test.log, filed as #<n>' ] \
     || fail "the start-up text does not give the line that marks the older note filed: $say"
   out=$(turn u2 "${say%<n>}449"$'\nPlugin problem (for the conveyor-belt repo): npm ci runs twice, card -, evidence -, filed as #451')
   [ -z "$out" ] || fail "a filed plugin problem was refused: $out"
-  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 3 ] && grep -q '^- 2026-11-18T09:54:00Z · card c20261116T101500-alpha-7 · setup .*, filed as #449 · evidence: ' "$FD/plugin-bugs.md" \
-    && grep -qxF -- '- 2026-11-18T10:10:00Z · card - · npm ci runs twice, card -, evidence -, filed as #451 · evidence: -' "$FD/plugin-bugs.md" \
-    || fail "a filed line did not take its older note's place: $(cat "$FD/plugin-bugs.md")"
+  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 0 ] || fail "a filed line did not remove its older note: $(cat "$FD/plugin-bugs.md")"
   out=$(start); ! grep -q 'WARNING: plugin problems' <<<"$out" || fail "the start-up text lists a filed note as unfiled: $out"
   echo 'Conveyor: alpha: blocked: #7' > "$FD/last-wake.txt"
   out=$(turn u2 '#12 landed.' 'Stop hook feedback: Conveyor: alpha: blocked: #7')
@@ -286,11 +285,39 @@ t_other() {
   out=$(start)
   grep -q 'only they can fix or file it' <<<"$out" && ! grep -q 'filed as #<n>\|running cards keep' <<<"$out" \
     || fail "in another project the start-up text does not leave the plugin problem to the owner: $out"
-  # Bug (#483): here the owner files it, so the Foreman reporting the issue they filed replaced the first note; it
-  # must add its own row, as before #450.
+  # Bug (#2693): here too a filed problem stayed in the notes, so /units counted it; the Foreman's line that names the
+  # issue the owner filed removes the note.
   out=$(turn u2 "$LINE, filed as #449"); [ -z "$out" ] || fail "a filed plugin problem was refused in another project: $out"
-  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 2 ] && grep -q ' · running cards keep .*alpha-7\.err · evidence: ' "$FD/plugin-bugs.md" \
-    || fail "in another project a filed line replaced the older note: $(cat "$FD/plugin-bugs.md")"
+  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 0 ] || fail "in another project the reply '$LINE, filed as #449' did not remove its note: $(cat "$FD/plugin-bugs.md")"
+}
+
+# Bug (#2693): every plugin-problem line was noted, filed or not, and nothing removed a note, so /units showed 7
+# plugin problems that were all filed. D1: a filed line adds no note. D3: a filed line for another card, or another
+# command on the same card, removes no note. D2: the filed line of the noted card and command removes the note, the
+# header stays and /units prints no pluginbugs line. Two CLI runs of the /units fetch (the note counted, then gone),
+# as only the fetch prints that line.
+t_filedleaves() {
+  fixture filedleaves https://github.com/example/alpha
+  local pre='Plugin problem (for the conveyor-belt repo):' fetch=$SRC/../../hooks/units-fetch.sh
+  out=$(turn u1 "$pre setup fails twice, it should pass once, card c20261118T045400-alpha-7, evidence -, filed as #12")
+  [ -z "$out" ] || fail "a filed plugin problem was refused: $out"
+  ! grep -q '^- ' "$FD/plugin-bugs.md" 2>/dev/null || fail "the line filed as #12 was noted: $(cat "$FD/plugin-bugs.md")"
+  out=$(turn u2 "$LINE"); [ -z "$out" ] || fail "an unfiled plugin problem was refused in another project: $out"
+  note=$(grep '^- ' "$FD/plugin-bugs.md")
+  [ "$(grep -c '^- ' <<<"$note")" = 1 ] || fail "the reply '$LINE' was not noted once: $(cat "$FD/plugin-bugs.md" 2>&1)"
+  [ "$( (cd "$M" && bash "$fetch") | grep -c "^pluginbugs"$'\t1\t')" = 1 ] || fail "the /units fetch does not count the unfiled note"
+  out=$(turn u3 "${LINE/c20261118T045400-alpha-7,/c20261118T045400-alpha-8,}, filed as #12"$'\n'"$pre the lock stays held, card c20261118T045400-alpha-7, evidence -, filed as #13")
+  [ -z "$out" ] || fail "filed plugin problems were refused: $out"
+  [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$note" ] || fail "a filed line for another card or command removed or added a note: $(cat "$FD/plugin-bugs.md")"
+  # Bug (review E1): the file was replaced by a new one, so a 0600 plugin-bugs.md became 0644 under umask 022.
+  chmod 600 "$FD/plugin-bugs.md" || fail "the notes file was not made 0600"
+  out=$(umask 022; turn u4 "$pre Running cards keep the old engine code , after a restart too, card c20261118T045400-alpha-7, evidence -, filed as #12")
+  [ -z "$out" ] || fail "a filed plugin problem was refused: $out"
+  [ "$(ls -l "$FD/plugin-bugs.md" | cut -c1-10)" = -rw------- ] || fail "removing a filed note changed the mode of plugin-bugs.md: $(ls -l "$FD/plugin-bugs.md")"
+  ! grep -q '^- ' "$FD/plugin-bugs.md" && grep -qxF '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$FD/plugin-bugs.md" \
+    || fail "the filed line of the same card and command did not remove its note, or the header went: $(cat "$FD/plugin-bugs.md")"
+  out=$( (cd "$M" && bash "$fetch") | grep '^pluginbugs')
+  [ -z "$out" ] || fail "the /units fetch still counts plugin problems after the last was filed: $out"
 }
 
 # Bug (#1350): a line with no card id got its first issue number as its note's card, so the Board's report hid that
@@ -380,6 +407,10 @@ t_guessend() {
   out=$(turn u1 "$LINE [likely]"); [ -z "$out" ] || fail "the plugin problem '$LINE [likely]' was refused: $out"
   grep -qE '^- [^ ]+ · card c20261118T045400-alpha-7 · cause not checked: running cards keep the old engine code, card c20261118T045400-alpha-7, evidence ~/cards/c20261118T045400-alpha-7\.err · evidence: ~/cards/c20261118T045400-alpha-7\.err$' "$FD/plugin-bugs.md" \
     || fail "the plugin problem '$LINE [likely]' was not noted with its claim in the cause part: $(cat "$FD/plugin-bugs.md" 2>&1)"
+  # Bug (#2693 review E3): the note's command starts with "cause not checked:", so the filed line, whose command does
+  # not, left the note in /units.
+  out=$(turn u2 "$LINE, filed as #449"); [ -z "$out" ] || fail "the plugin problem '$LINE, filed as #449' was refused: $out"
+  ! grep -q '^- ' "$FD/plugin-bugs.md" || fail "the reply '$LINE, filed as #449' did not remove the note of '$LINE [likely]': $(cat "$FD/plugin-bugs.md")"
 }
 
 # Bug (review of #1357): with empty fields ("card -, evidence -") a [likely] tag at the end took "evidence -" for the
@@ -396,14 +427,13 @@ t_guessempty() {
     || fail "the plugin problem '$line' did not keep its cause part before the empty fields: $(cat "$FD/plugin-bugs.md" 2>&1)"
 }
 
-# Bug (#1357): in the plugin's own repository a [likely] clause before "filed as #<n>" passes as a filed line and keeps
-# its issue number at the end of the note, after the cause part.
+# Bug (#1357): in the plugin's own repository a [likely] clause before "filed as #<n>" passes as a filed line, so
+# (#2693) it adds no note.
 t_guesshome() {
   fixture guesshome "git@github.com:${OWN#https://github.com/}.git"
   line="$LINE, filed as #449"; line=${line/, card /, the lock seems stale [likely], card }
   out=$(turn u1 "$line"); [ -z "$out" ] || fail "the filed plugin problem '$line' with [likely] was refused: $out"
-  grep -qE ' · running cards keep the old engine code, cause not checked: the lock seems stale, card c20261118T045400-alpha-7, evidence ~/cards/c20261118T045400-alpha-7\.err, filed as #449 · evidence: ' "$FD/plugin-bugs.md" \
-    || fail "the filed plugin problem '$line' was not noted with its cause part before the card and its issue at the end: $(cat "$FD/plugin-bugs.md" 2>&1)"
+  ! grep -q '^- ' "$FD/plugin-bugs.md" 2>/dev/null || fail "the filed plugin problem '$line' was noted: $(cat "$FD/plugin-bugs.md")"
 }
 
 # Bug (#1352): the start text asked for "what you saw", so a guess fitted the form. It asks for the command, what it

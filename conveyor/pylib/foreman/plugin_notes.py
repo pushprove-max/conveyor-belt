@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """The plugin-problem lines of the Foreman's reply (stop.py reply): a line in the form PLUG, "Plugin problem (for the
 conveyor-belt repo): <the command or step>, <what it did>, <what was expected>", reports a suspected defect in Conveyor
-itself. Each such line is noted once in $FD/plugin-bugs.md (time, card, what was seen, evidence path) before any check,
-so the finding outlives a refused or short reply; hooks/units-fetch.sh and the Board read that file.
+itself. Each such line that is not filed yet is noted once in $FD/plugin-bugs.md (time, card, what was seen, evidence
+path) before any check, so the finding outlives a refused or short reply; a filed line removes its note (Notes.drop),
+so hooks/units-fetch.sh and the Board count only the problems still to file.
 A line may carry a part "cause not checked: <text>" before its card and evidence: a guess at the cause. No line is
 refused for [likely]: a clause that holds it outside that part is noted moved into the part (plug_cause), with the
 clauses before it that it goes on (one with no subject, "is stale", or a hedge word, "maybe", takes the clause before
 it), so the marker is never lost and the report shows the text as a cause that was not checked."""
 import os
 import re
+import shutil
 import time
 
 from . import common
@@ -117,29 +119,29 @@ def card_of(base):
     return ""
 
 
-def renote(notes, what, seen):
-    """In the plugin's own repository a filed line takes the place of the first note that names no issue and says the
-    same thing: its own text (the line the start-up list gives for it), or that text with its own card and evidence
-    fields after it. Never a note that only shares a card or path: that may be a different problem. The notes' new
-    text, or None when no note is that one."""
-    lines = notes.split("\n")
-    if lines[-1] == "":
-        lines.pop()
-    for k, x in enumerate(lines):
+def command_of(text):
+    """The command or step a note or line names: its text before the first comma, trimmed, in lower case (C locale),
+    without the "cause not checked:" label plug_cause puts there when the claim was tagged [likely]."""
+    s = text.split(",", 1)[0].strip(" \t\n\r\f\v").translate(ASCIILOWER)
+    return re.sub(r"^cause not checked:\s*", "", s)
+
+
+def unnote(notes, card, what):
+    """The notes' text without each note that names no issue and has the card (- for none) and the command or step
+    (command_of) of a filed line: that line says the problem is filed. A note for another card, or another command on
+    the same card, may be a different problem and stays; so does the header. None when no note is removed."""
+    lines, w, kept = notes.split("\n"), command_of(what), []
+    for x in lines:
         i = x.find(" · card ")
-        if not x.startswith("- ") or i < 0 or FILEDNOTE.search(x.translate(ASCIILOWER)):
-            continue
-        r = x[i + len(" · card "):]
-        j = r.find(" · ")
-        t = r[j + len(" · "):]
-        e = t.rfind(" · evidence: ")
-        if j < 0 or e < 0:
-            continue
-        card, ev, t = r[:j], t[e + len(" · evidence: "):], t[:e]
-        if t == what or f"{t}, card {card}, evidence {ev}" == what:
-            lines[k] = f"{x[:i]} · card {card} · {seen} · evidence: {ev}"
-            return "\n".join(lines) + "\n"
-    return None
+        if x.startswith("- ") and i >= 0 and not FILEDNOTE.search(x.translate(ASCIILOWER)):
+            r = x[i + len(" · card "):]
+            j = r.find(" · ")
+            t = r[j + len(" · "):] if j >= 0 else ""
+            e = t.rfind(" · evidence: ")
+            if j >= 0 and e >= 0 and r[:j] == card and command_of(t[:e]) == w:
+                continue
+        kept.append(x)
+    return None if len(kept) == len(lines) else "\n".join(kept)
 
 
 class Notes:
@@ -176,21 +178,26 @@ class Notes:
         self.home = common.plugin_home() if self.home is None else self.home
         return self.home
 
-    def put(self, what, seen, base):
+    def drop(self, what, base):
+        """A filed line: it is not noted, and it removes the notes unnote finds for it. The new file takes the old one's
+        mode before it replaces it, so a 0600 file stays 0600 whatever the umask."""
+        old = common._read(self.path, whole=True)
+        new = unnote(old, card_of(base) or "-", what) if old else None
+        if new is None:
+            return
+        try:
+            with open(self.path + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(new)
+            shutil.copymode(self.path, self.path + ".new")
+            os.replace(self.path + ".new", self.path)
+        except OSError:
+            pass
+
+    def put(self, seen, base):
         """Notes the line once: a reply that says it again (after a refusal) adds no second note."""
         old = common._read(self.path, whole=True)
         if f" · {seen} · evidence: " in old:
             return
-        if what != seen and old and self.plugin_home():
-            new = renote(old, what, seen)
-            if new is not None:
-                try:
-                    with open(self.path + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
-                        f.write(new)
-                    os.replace(self.path + ".new", self.path)
-                except OSError:
-                    pass
-                return
         m = EVIDENCE.search(base)
         ev = (m.group(0) if m else "").removesuffix(".")
         try:
@@ -203,9 +210,10 @@ class Notes:
 
 
 def note_lines(reply, notes):
-    """Notes each plugin-problem line of the reply; the lines that name no issue they were filed as. A line that holds
-    "filed as #<n>", with any words after the number, names the issue it was filed as; an issue number is 1 or more:
-    "filed as #0" names no issue, so that line is noted without it, as unfiled."""
+    """Notes each plugin-problem line of the reply that names no issue it was filed as, and returns those lines. A line
+    that holds "filed as #<n>", with any words after the number, names the issue it was filed as: it is not noted, and
+    it removes its unfiled note (Notes.drop). An issue number is 1 or more: "filed as #0" names no issue, so that line
+    is noted without it, as unfiled."""
     unfiled = []
     for line in reply.split("\n"):
         m = re.match(PLUG, line, re.IGNORECASE)
@@ -214,23 +222,19 @@ def note_lines(reply, notes):
             continue
         notes.lock()
         # The "filed as #<n>" end is set aside, so a cause part never swallows it. A number that names no issue is left
-        # out of the note, so the line with a valid number later takes its place.
+        # out of the note, so the line with a valid number later removes it.
         s = NOISSUE.search(seen)
         sfx = s.group(0) if s else ""
         body, base = plug_cause(seen[:len(seen) - len(sfx)])
-        f = FILED.search(sfx)
-        if f:
-            # A filed end keeps only its part up to the number in the note: words after it ("(first in the queue).")
-            # would hide the issue from the notes' readers (context_notes, the Board's NOTE_FILED).
-            n = "#" + f.group(1)
-            seen, what = body + sfx[:sfx.find(n) + len(n)], body
-        elif not body:
+        if FILED.search(sfx):
+            # A filed line needs no filing, so it is not noted (#2693): /units counts only the notes left.
+            notes.drop(body, base)
+            continue
+        if not body:
             # A line whose only text is an end that names no issue ("filed as #0 (x)") has no problem to note, but it
             # is still not filed: it is refused as unfiled, not skipped.
             unfiled.append(sfx or line)
             continue
-        else:
-            seen = what = body
-            unfiled.append(what)
-        notes.put(what, seen, base)
+        unfiled.append(body)
+        notes.put(body, base)
     return unfiled
