@@ -528,8 +528,10 @@ fi
 # closes. So a quote that cannot open (status"Done., an inch mark 5") stops each later removal on
 # its line, and no quote's closing mark ever opens a pair (status"Waiting [". I haven't filed it. See ".github".
 # keeps its middle sentence). An apostrophe between letters ('I haven't filed it') is no quote at all, which leaves a
-# single quote unsure, so a single quote's text never holds a sentence end before a space (status'Waiting ['. I
-# haven't filed it. See ['.github']. keeps its middle sentence). Each
+# single quote unsure (a possessive, the maintainers' notes, or a stray quote, path=' .github', can look like its
+# closing mark), so a single quote's text is one clause: it never holds a sentence end (".", "!", "?") or a clause end
+# (";", ":", ",") before a space (status'Waiting ['. I haven't filed it. See ['.github']. keeps its middle sentence,
+# and status'Waiting ['/retry; I haven't filed it; see the maintainers' notes. keeps its ";" clause). Each
 # straight-quote removal runs again until none is left, as a match takes the space after it that the next quote
 # opens after ('not yet' 'I haven't filed it'). An offer ("want me to", "shall I") is refused in any sentence. A deferral is read from UNDONE: SENT without each clause that gives its reason
 # ("because", "needs your yes", "it's the owner's call"): the refusal asks for that reason, so a clause that has
@@ -539,9 +541,9 @@ fi
 LQ=$'\xe2\x80\x9c' RQ=$'\xe2\x80\x9d' LS=$'\xe2\x80\x98' RS=$'\xe2\x80\x99'
 SQ="[^$LS$RS]|[[:alnum:]]${RS}[[:alnum:]]" AP=$'\x01' # a single quote's text: an apostrophe in a word stays in it (as AP while quotes come out)
 # OQ: the line up to a straight double quote that opens (no such quote before it); SO: the same for a single quote;
-# SC: a single quote's text (no sentence end before a space); CQ: what may come after a straight quote that closes.
+# SC: a single quote's text (no sentence or clause end before a space); CQ: what may come after a straight quote that closes.
 OQ='^(([^"]*[[:space:]([])?[*_]*)' CQ='([]),.;:!?*_]*([[:space:]]|$))'
-SO=${OQ//\"/\'} SC="([^'.!?]|[.!?][^'[:space:]])*"
+SO=${OQ//\"/\'} SC="([^'.!?;:,]|[.!?;:,][^'[:space:]])*[;:,]?"
 SENT=$(sed -E "s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g; s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g
   s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
   s/${LQ}[^$LQ$RQ]*([.!?])$RQ/\\1/g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}($SQ)*([.!?])$RS/\\2/g; s/${LS}($SQ)*$RS//g

@@ -82,6 +82,9 @@ t_home() {
 # middle sentence and its deferral passed; so did one after "**" after a sentence end (status"**Done.**" ...
 # See "**#7**".). A quote in square brackets (["because the queue is held"]) stayed in, and gave its sentence a reason.
 # A reason clause whose quote ("no follow-ups") comes out still gives its reason: only a quote left in takes it away.
+# Follow-up E2: a possessive later on the line (the maintainers' notes) kept a whole quote ('shall I') in. E4: a
+# quote closed after ":" ('want me to file it:') stayed in. E6: one closed after "s" ('want me to list files') was
+# read as a possessive and stayed in. E7: one closed after a space ('should I ') stayed in.
 t_unfinishedscope() {
   fixture unfinishedscope "git@github.com:${OWN#https://github.com/}.git"
   local r
@@ -90,6 +93,10 @@ t_unfinishedscope() {
     'The hook matches phrases like "want me to" and `not yet sent`.' \
     $'The hook matches \xe2\x80\x9cwant me to\xe2\x80\x9d and \xe2\x80\x98not filed yet\xe2\x80\x99.' \
     "The hook matches 'shall I'." \
+    "The hook matches 'shall I' in the maintainers' notes." \
+    "The hook matches 'want me to file it:'." \
+    "The hook matches 'want me to list files' in this reply." \
+    "The hook matches 'should I ' before a verb." \
     'The hook matches "Stop. Want me to file it?"' \
     "The hook matches 'I haven't filed it'." \
     "The hook matches 'not yet' 'I haven't filed it'." \
@@ -121,7 +128,11 @@ t_unfinishedscope() {
   # deferral between. E4: a quote whose text starts with "." stayed in, and its "because" excused the deferral.
   # Follow-up F1: the quote after "=" (path='.github') opens before a word, so it must not close the quote after "["
   # and hide the ";" clause between. F2: a quote left in after an inch mark (["when ..."]) read as the later event
-  # that ties "I'll file it" to the future.
+  # that ties "I'll file it" to the future. Follow-up E1: with a space after it (path=' .github'), that quote looked
+  # like a closing one, so the quote after "[" paired with it and hid the ";" clause between. Follow-up E1: a quote
+  # after a space ('/retry ') closed a pair, or opened one up to a possessive (maintainers'), and hid the same clause.
+  # E3: a quote after "**" (**' .github'), or a possessive, closed the quote after "[" and hid the same clause.
+  # E5: the same with a closing quote after "s" (.github/settings') read as a possessive.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
     "I haven't filed it since yesterday." \
@@ -153,6 +164,12 @@ t_unfinishedscope() {
     'I haven'"'"'t filed it, and the log says ["because the queue is held"].' \
     "I haven't filed it, and the log says ['because the queue is held']." \
     "The label reads status'Waiting ['/retry; I haven't filed it; see path='.github'." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see path=' .github'." \
+    "The label reads status'Waiting ['/retry, I haven't filed it, see path=' .github'." \
+    "The log says '/retry '; I haven't filed it; see the maintainers' notes." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see **' .github'**." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see the maintainers' notes." \
+    "The label reads status'Waiting ['/retry; I haven't filed it; see path=' .github/settings' for details." \
     'The pipe is 5" long. I'"'"'ll file it, and the log says ["when the queue clears"].'; do
     rm -f "$FD/reply-mark"
     out=$(turn u3 "$r")
