@@ -145,7 +145,13 @@
     "conveyor/lib/issues.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/healsrejudge.sh": ".conveyor/rules/records-state.md",
     "conveyor/lib/claim.sh": ".conveyor/rules/records-state.md",
-    "conveyor/pylib/*": ".conveyor/rules/records-state.md"
+    "conveyor/pylib/*": ".conveyor/rules/records-state.md",
+    "conveyor/tests/*": ".conveyor/rules/test-hygiene.md",
+    ".claude/scripts/__tests__/*": ".conveyor/rules/test-hygiene.md",
+    "conveyor/pylib/tests/*": ".conveyor/rules/test-hygiene.md",
+    "*.test.sh": ".conveyor/rules/test-hygiene.md",
+    "*.test.mjs": ".conveyor/rules/test-hygiene.md",
+    "*.test.tsx": ".conveyor/rules/test-hygiene.md"
   },
   "split": {
     "doneWhen": 4,

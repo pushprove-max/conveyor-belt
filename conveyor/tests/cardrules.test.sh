@@ -153,7 +153,7 @@ t_teststeponlypack() {
   ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
 }
 
-# This repository's own areas map and its four area rule files (#2658), in a fixture project. Bug it catches: two
+# This repository's own areas map and its five area rule files (#2658, #2670), in a fixture project. Bug it catches: two
 # globs of the map name the same rule file, and an issue that names a path of each got that file twice; or an issue
 # that names no mapped path (docs/board.md) got an area rule file; or a rule file grew past 150 words.
 t_arearulesonce() {
@@ -164,10 +164,25 @@ t_arearulesonce() {
     || fail "this repository's area rule files or its areas map could not be copied into the fixture"
   fx_in 'cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/session.sh and conveyor/lib/review.sh break\"}" > "$T/$CASE/rules.two" \
     && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none" \
-    && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/healsrejudge.sh breaks\"}" > "$T/$CASE/rules.heals"'
+    && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/healsrejudge.sh breaks\"}" > "$T/$CASE/rules.heals" \
+    && cardrules "{\"title\": \"t\", \"body\": \"conveyor/tests/cardrules.test.sh and .claude/scripts/__tests__/dashboard-view.health.test.mjs break\"}" > "$T/$CASE/rules.tests" \
+    && ok=1 && for p in conveyor/tests/helpers/swebench.sh .claude/scripts/__tests__/dashboard_handlers.py \
+      conveyor/pylib/tests/test_snapshot_more.py README.test.sh hooks/units.test.mjs hooks/units.test.tsx; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.glob.${p##*/}" || ok=
+    done && [ -n "$ok" ]'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
   two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
-  for f in board-state guards cli-adapters records-state; do
+  # Bug it catches (#2670): each of the two test files matches two test globs, and the issue got
+  # .conveyor/rules/test-hygiene.md twice, or not at all.
+  h=$(head -n 1 "$R/.conveyor/rules/test-hygiene.md")
+  [ "$(grep -cxF -- "$h" "$T/$CASE/rules.tests")" = 1 ] \
+    || fail "an issue naming conveyor/tests/cardrules.test.sh and .claude/scripts/__tests__/dashboard-view.health.test.mjs did not get .conveyor/rules/test-hygiene.md exactly once: $(cat "$T/$CASE/rules.tests")"
+  # Bug it catches (#2670): the map lost one of the six test globs. Each path below matches only that one glob.
+  for f in "$T/$CASE"/rules.glob.*; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] || fail "an issue naming the test file ${f##*/rules.glob.} did not get .conveyor/rules/test-hygiene.md exactly once: $(cat "$f")"
+  done
+  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.glob.*' | wc -l)" = 6 ] || fail "the card rules were not made for all six test paths"
+  for f in board-state guards cli-adapters records-state test-hygiene; do
     n=$(wc -w < "$R/.conveyor/rules/$f.md"); [ "$n" -le 150 ] || fail "the area rule file .conveyor/rules/$f.md has $n words, over 150"
     h=$(head -n 1 "$R/.conveyor/rules/$f.md")
     ! grep -qxF -- "$h" <<<"$none" || fail "an issue naming docs/board.md got the area rule file .conveyor/rules/$f.md: $none"
