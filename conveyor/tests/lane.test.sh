@@ -186,9 +186,12 @@ t_lanepreview() {
   # The preview: the lane's change, reviewed by the card reviewer with the class rule; a class back once is a repeat
   # (exit 0), back after that round a stop (exit 3), a rebase onto a newer main in between included. Each round is
   # handed the earlier rounds' classes. An UNPROVEN or NEW CARD line never counts toward a repeat, however it reads.
+  # stub: a Codex that numbers each review round; the shared one keeps no prompt or staged files per round
   cat > "$STUB/codex" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-}" != debug ] || exit 1 # `codex debug models` (the host's report) is no review: it lists none
+# Bug: `codex exec --help` (codexcaps(), run by each review) counted as round 1, so every round read the wrong answer.
+[ "$*" != "exec --help" ] || exit 0
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
 echo x >> "$STUB/reviews"; n=$(wc -l < "$STUB/reviews"); cat > "$STUB/prompt.$n"; git diff --cached --name-only > "$STUB/staged.$n"; cat "$STUB/review.$n" > "$out" || exit 1
 echo '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":7}}'
