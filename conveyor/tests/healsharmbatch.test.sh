@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 120
+# timeout: 240
+# The limit is harmbatchloop's: its two real loop runs build four cards on one core, and on a machine at load 40 to 50
+# they took over 120 s times the load factor (188 s and 233 s), with no wait of the loop's own to blame.
 # Engine cases: the rule Harm batches (rules.harmbatch, off at first). With it on, the loop files the parked harm
 # entries of the self-heals list (effect harm, no batch card holds them) as one queued harm batch card an area
 # (healsharmbatch(), lib/healsharmbatch.sh, which run() calls after the pick at a turn with a free slot, lib/run.sh).
@@ -85,8 +87,14 @@ t_harmbatchwait() {
 # so its card was never built.
 t_harmbatchloop() {
   setup "[$(issue 4 2000-01-01T00:00:00Z P2)]"; harmlist; touch "$STUB/list-filed"
-  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
-  tune '.tunables.idle = 100 | .tunables.poll = 100'
+  # The first run's cards all block (#4 and #6 at review 1, as no review stub is written; #100101 at its Done-when
+  # check): 3 blocked in a row, the default rule blockrun, which paused the picks, so the second run ended before it
+  # picked #100102 (blockhold(), lib/blockrun.sh). This case is not about that pause, so it is off.
+  loop control rules harmbatch=on blockrun=0 > /dev/null || fail "control rules harmbatch=on blockrun=0 was refused"
+  # #4 and #6 block as their review CLI stopped before any work, so a turn apiPause (60 s at first) after the block
+  # puts them back and picks them again (startagain(), lib/issues.sh): a slow run builds them twice (with apiPause 0
+  # the first run took 136 s). No such put-back within the case: apiPause is an hour.
+  tune '.tunables.idle = 100 | .tunables.poll = 100 | .tunables.apiPause = 3600'
   # Each card writes a file of its own, so the cards land side by side.
   echo 'n=$(grep -o "Issue #[0-9]*" "$STUB/brief" | head -n 1 | tr -dc 0-9); echo "$n" > "f$n.txt"' > "$STUB/build"
   # Issue #6 is opened once #4 is picked, so the turn after that pick starts a card too: a loop that files only at a
