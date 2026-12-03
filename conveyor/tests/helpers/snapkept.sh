@@ -10,7 +10,8 @@ snapkept_line() {
     '{card: $c, issue: $i, step: $s, time: $t, tokens: {claude: 1, codex: 0}, result: $r, sha: "", reason: "", repo: "snapkept_old"} * $x'
 }
 # Two issues with cards (one landed with a follow-up, one at its review with a finding the judge declined), a
-# retried card and a main-red card, then one snapshot built and kept: the fixture of every case.
+# retried card and a main-red card, then one snapshot built by the case's build (snaploop, helpers/snapboth.sh) and
+# kept: the fixture of every case.
 snapkept_setup() {
   setup "[$(issue 1 2026-11-01),$(issue 2 2026-11-02),$(issue 3 2026-11-03)]"; mkdir -p "$ST"
   {
@@ -22,7 +23,7 @@ snapkept_setup() {
   } > "$ST/cards.jsonl"
   { snapkept_line c0 2 picked ok 00 '{"title": "two"}'; snapkept_line c0 2 blocked blocked 01 '{"reason": "brief: failed"}'; } > "$ST/retried.jsonl"
   echo '{"by": "judge", "card": "c2", "issue": 2, "finding": "P2 not so", "time": "2026-11-17T10:05:00Z"}' > "$ST/declined.jsonl"
-  loop snapshot --fresh > /dev/null || fail "the first snapshot exited non-zero"
+  snaploop snapshot --fresh > /dev/null || fail "the first snapshot exited non-zero"
   [ -s "$ST/snapshot.json" ] || fail "the first snapshot was not kept: $(ls "$ST")"
 }
 # Every input of the kept snapshot dated in 2000, and the kept snapshot itself <s> seconds old: none changed since.
@@ -90,4 +91,20 @@ snapkeptidleold() { at=$EPOCHSECONDS; jq -cn "$1" > "$ST/loop.json" && snapkept_
 snapkeptidlewait() {
   snapkept_pipe writers; CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot < /dev/null > /dev/null 7> "$T/$CASE/writers.pipe" || fail "the reader exited non-zero"
   snapkept_ended writers; CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot < /dev/null | jq -e --argjson at "$at" '(.snapshotAt | fromdate) >= $at' > /dev/null
+}
+snapkept_says() { # <running> <cards>: a live loop.json, last written at 10:05:30
+  jq -cn --argjson p "$$" --argjson r "$1" --argjson c "$2" '{pid: $p, state: "running", building: $r, waiting: 0, running: $r, cards: $c}' > "$ST/loop.json" \
+    && TZ=UTC touch -t 202611171005.30 "$ST/loop.json" || fail "loop.json could not be written"
+}
+# The Board's panels (panels(), .claude/scripts/dashboard_panels.sh) from the snapshot <file> as one record's read, the
+# parts beside it (limit, decisions, lanes, Foremen) and the kept Foreman note times (dashboard.sh foreman_notes)
+# none: the Board's own jq program, not the page server.
+snapkept_board() { # <file>
+  ( export HERE=$SRC/../.claude/scripts RUN=$T/$CASE/board OUT=$T/$CASE/board NOW; NOW=$(date +%s)
+    iso() { (export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"); }
+    foreman_notes() { echo '{}'; }
+    mkdir -p "$RUN" && . "$HERE/dashboard_panels.sh" || exit 1
+    jq -c '{host: "h", local: true, reachable: true, error: null, records: [{repo: "alpha", snap: ., steered: true, repoUrl: null, lastPushAt: null, readAt: .snapshotAt}]}' "$1" > "$RUN/conveyor.json" \
+      && echo '{"limit": null}' > "$RUN/limit.json" && echo '{"decisions": null, "unsent": []}' > "$RUN/decisions.json" \
+      && echo '{"records": []}' > "$RUN/lanes.json" && echo '{"foremen": null}' > "$RUN/foremen.json" && panels ) 2>&1
 }

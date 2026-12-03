@@ -181,7 +181,8 @@ def ghok(f):
         rd = str(os.stat(os.path.join(f.github, "gh")).st_mtime_ns)
         if (readtext(os.path.join(f.github, "gh")) or "").rstrip("\n") == "true":
             return True, "", rd
-        w = (readtext(os.path.join(f.github, "ghwhy")) or "")[:300]
+        # Its trailing newlines dropped, as the $(…) of ghok() (lib/issues.sh) drops them.
+        w = (readtext(os.path.join(f.github, "ghwhy")) or "")[:300].rstrip("\n")
         return False, w or "the GitHub folder says signed out, with no reason", rd
     rd = str(int(time.time() * 1e6))
     try:
