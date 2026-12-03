@@ -5,7 +5,7 @@
 // limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
 // usedFor: [what it is used for] | null, cards (a card runs on it; null: not known), others (the Rules tab can move its work to another account)}]} | null,
-// stream: {live, heardAt, since, error, writtenAt} | null (Conveyor's live stream), update: {checkedAt, head, error, ahead, moved: {from, to, at,
+// stream: {live, heardAt, since, error, rebuilding?} | null (Conveyor's live stream; its age is alive.js's), update: {checkedAt, head, error, ahead, moved: {from, to, at,
 // restart, restartFailed?} | null} | null (the main checkout brought forward to origin/main), pluginBugs: [{repo, projects, count, file, url}] (the plugin
 // problems each Foreman noted, their file, and the Board's copy of it)}.
 // A row whose chip is a fault or a warning is failing: the failing rows come first, faults before warnings, each with
@@ -478,14 +478,14 @@ window.DASH_APP.panel({
   },
   tick(el, ctx) {
     window.DASH_APP.use('health-tuning', {}).wake(el); // the Performance tab's live reads, back in view
-    // A Live whose stream has not been written to in time turns into its age, with no new data to say so; a row that
-    // turns into a warning so leaves the rows that are fine (the panel is drawn again).
+    // A Live not heard from in time turns into its age, with no new data to say so, as a row does when alive.js brings
+    // another heard time; a row that turns fine or not so moves (the panel is drawn again).
     let moved = false;
-    el.querySelectorAll('dd[data-live-until]').forEach((dd) => {
-      if (Date.now() > Number(dd.dataset.liveUntil)) {
-        dataRow(dd, dd.stream, ctx);
-        if (dd.closest('.checks-fine') && healthRank(dd) < 2) moved = true;
-      }
+    const heardAt = typeof ctx.feed === 'function' ? ctx.feed().heardAt || '' : '';
+    el.querySelectorAll('dd[data-heard-at]').forEach((dd) => {
+      if (dd.dataset.heardAt === heardAt && !(Date.now() > Number(dd.dataset.liveUntil))) return;  // no liveUntil: NaN
+      const was = healthRank(dd); dataRow(dd, dd.stream, ctx);
+      if ((dd.closest('.checks-fine') && healthRank(dd) < 2) || healthRank(dd) > was) moved = true;
     });
     // A kept snapshot shown as new that is now over a minute old: the panel is drawn again, with its Snapshot row.
     if (el.dataset.snapOldAt && Date.now() > Number(el.dataset.snapOldAt)) moved = true;
@@ -748,21 +748,21 @@ function healthError(text, ctx) {
     : first.length > HEALTH_LINE ? `${first.slice(0, HEALTH_LINE - 1)}…` : first;
   return { line, raw };
 }
-// The live feed rewrites the stream (writtenAt) every 10 s while it runs, and builds data.js again with each change, or
-// after 45 s with none (dashboard_stream.py KEEP), so data.js and this page's feed carry a write at most about 60 s old:
-// a stream not written to for STREAM_EXPIRE_MS is one whose feed has stopped, whatever its last word said.
+// data.js is built only on a change, so the stream's age comes from alive.js (ctx.feed().heardAt: when the Board's live
+// feed last heard from the host, which beats every 10 s; alive.js is written and read every 15 s): a stream not heard
+// from for STREAM_EXPIRE_MS is one whose feed or host has stopped, whatever its last word said.
 const STREAM_EXPIRE_MS = 90000;
-// The Data row's chip and detail, drawn into dd: Live while Conveyor's stream from the host is live, its feed still
-// writes, and this page's own feed is open; otherwise its age, counting each second: from when the host was last heard
-// from, or, with the stream up and this page reading data.js every 15 s, from when data.js was published. Its age
-// carries its next step.
+// The Data row's chip and detail, drawn into dd: Live while Conveyor's stream is live, alive.js says the host was heard
+// from in time, and this page's own feed is open; otherwise its age, counting each second: from when the host was last
+// heard from (alive.js, else data.js's stream with no live feed running), or, with the stream up and this page reading
+// data.js every 15 s, from when data.js was published. Its age carries its next step.
 function dataRow(dd, s, ctx) {
   const h = ctx.h;
-  const f = typeof ctx.feed === 'function' ? ctx.feed() : { open: false, updatedAt: null };
-  const written = typeof s.writtenAt === 'string' ? Date.parse(s.writtenAt) : NaN;
-  const until = Number.isNaN(written) ? 0 : written + STREAM_EXPIRE_MS;
-  const live = !!s.live && Date.now() <= until;
+  const f = typeof ctx.feed === 'function' ? ctx.feed() : { open: false, updatedAt: null, heardAt: null };
+  const heardAt = typeof f.heardAt === 'string' ? f.heardAt : null, heard = heardAt === null ? NaN : Date.parse(heardAt);
+  const until = Number.isNaN(heard) ? 0 : heard + STREAM_EXPIRE_MS, live = !!s.live && Date.now() <= until;
   dd.stream = s;
+  dd.dataset.heardAt = heardAt || '';  // tick() draws the row again when alive.js brings another time
   delete dd.dataset.liveUntil;
   // A record whose host's snapshot is rebuilding past its time limit (dashboard_stream.py stream.rebuilding): its
   // counts come live, the rest is as old as the kept snapshot. Said when it is more than a minute behind. The list
@@ -777,7 +777,7 @@ function dataRow(dd, s, ctx) {
     return;
   }
   if (live || behind.length) dd.dataset.liveUntil = String(until); // a rebuilding note, live or not, goes when Live would
-  const from = live ? (typeof f.updatedAt === 'number' ? new Date(f.updatedAt).toISOString() : null) : s.heardAt;
+  const from = live ? (typeof f.updatedAt === 'number' ? new Date(f.updatedAt).toISOString() : null) : heardAt || s.heardAt;
   const c = ctx.chip(healthAge(from, ctx), 'warn');
   if (typeof from === 'string') c.lastChild.dataset.ageFrom = from;
   // The stream's own error is one line from the host: its sentence, and the raw line under "Raw error" (healthError).

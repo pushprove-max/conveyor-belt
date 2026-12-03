@@ -465,8 +465,9 @@
       // hours(): the Time set in Customize, 12-hour or 24-hour. updatedAt(): when the collector began the snapshot drawn
       // now (ms by the page host's clock), or null.
       hours: () => (prefs || prefsOf(stored())).time, updatedAt: () => updatedAt,
-      // Whether this page has the live feed open, and when what it shows was published (ms, or null).
-      feed: () => ({ open: feedOpen, updatedAt }),
+      // Whether this page has the live feed open, when what it shows was published (ms, or null), and when the host was
+      // last heard from by the Board's live feed (alive.js's stream.heardAt, an ISO time, or null while no feed writes).
+      feed: () => ({ open: feedOpen, updatedAt, heardAt: alive && alive.stream && typeof alive.stream.heardAt === 'string' ? alive.stream.heardAt : null }),
       // number(key, value, format): a figure that counts from the value this panel showed under that key last time.
       number: (key, value, fmt) => counter(p.nums, key, value, fmt),
       // headActs(...nodes): the panel's actions on its whole list, drawn in its heading; with none, the heading has none.

@@ -66,7 +66,8 @@ def live(n, action='Bash: npm test', cards=('c1',), files=None, at_end=False):
 class Pace(unittest.TestCase):
     def feed(self, seconds, line):
         """Runs the publisher for `seconds` on the fake clock, the host sending line(n, feed, rec) at second n (None:
-        nothing). Gives the build times as seconds from the start, and how many lines came and stream.json writes."""
+        nothing). Gives the build times as seconds from the start, and how many lines that are not beats came and
+        stream.json writes."""
         out = tempfile.TemporaryDirectory()
         self.addCleanup(out.cleanup)
         clock = Clock(START + seconds)
@@ -75,7 +76,7 @@ class Pace(unittest.TestCase):
         ds.time = clock
         ds.subprocess.run = lambda *a, **k: builds.append(clock.t - START) or type('R', (), {'returncode': 0})()
         put = ds.put
-        ds.put = lambda o, d: puts.append(d) or put(o, d)
+        ds.put = lambda o, d, whole=True: (puts.append(d) if whole else None) or put(o, d, whole)
         self.addCleanup(setattr, ds, 'put', put)
         f = ds.Feed(out.name, '/nowhere/dashboard.sh', out.name, 'h', '/h', [('r', '/h')], None)
         f.dirty, f.urgent = Event(clock), Event(clock)
@@ -94,7 +95,7 @@ class Pace(unittest.TestCase):
                 f.publish_next()
         except Stop:
             pass
-        return builds, len(lines), len(puts)
+        return builds, sum(1 for e in lines if not (isinstance(e, dict) and e.get('type') == 'beat')), len(puts)
 
     def test_figures_only_build_at_most_every_15_s(self):
         # Bug caught: a running card's figures change every second, and each change built data.js again 2 s after
@@ -105,8 +106,9 @@ class Pace(unittest.TestCase):
         # Then every 15 s exactly: closer is the bug, further leaves the figures behind for longer than docs/board.md says.
         apart = [b - a for a, b in zip(builds[1:], builds[2:])]
         self.assertEqual(apart, [15.0] * 4, 'figures-only lines were not built 15 s apart: %s' % builds)
-        # Each line, beats too, is in stream.json at once: /units reads it, not data.js.
-        self.assertEqual(puts, lines, 'stream.json was not written for each line')
+        # Each content line is in stream.json at once, and the beats after 60 s are not (issue 2672: a beat rewrote
+        # the whole file); dashboard-stream-alive.test.py checks the files a beat does replace.
+        self.assertEqual(puts, lines, 'stream.json was not written for each content line alone')
 
     def test_other_changes_build_2_s_after_the_last_build(self):
         # Bug caught: a change the owner acts on waiting behind figures-only lines for up to 15 s, or built sooner than

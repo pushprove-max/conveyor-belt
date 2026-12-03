@@ -713,13 +713,13 @@ copy_view() {
 # alive -- the --loop heartbeat, $OUT/alive.js: the time now and the cycle stamps the loop left in $OUT/.cycle. The
 # page tells a slow cycle (fresh heartbeat, old data.js) from a stopped collector (no heartbeat) by it. `view` is a
 # checksum of the installed page files, as copy_view last worked it out ($OUT/.view; null before it has, which the
-# page does not compare): a page left open reloads when it changes. No page file is read here.
+# page does not compare): a page left open reloads when it changes. No page file is read here. `stream` is the live feed's stream-alive.json ({heardAt, host}) while under STREAM_FRESH s old, else null: the page counts the stream's age from it.
 alive() {
-  local at age=null view=null  # snapshotAgeSec: how old the published data.js is, null before the first
+  local at age=null view=null stream=null  # snapshotAgeSec: how old the published data.js is, null before the first
   at=$(stat -c %Y "$OUT/data.js" 2>/dev/null) && age=$(( $(date +%s) - at ))
   view=$(cat "$OUT/.view" 2>/dev/null) && [[ $view =~ ^[0-9]+$ ]] && view="\"$view\"" || view=null
-  printf 'window.DASH_ALIVE = {"at":"%s","view":%s,"snapshotAgeSec":%s,%s};\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "$view" "$age" \
+  at=$(stat -c %Y "$OUT/stream-alive.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$STREAM_FRESH" ] && stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["heardAt", "host"] and (.heardAt | type == "string" or . == null) and (.host | type == "string" or . == null))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
+  printf 'window.DASH_ALIVE = {"at":"%s","view":%s,"snapshotAgeSec":%s,"stream":%s,%s};\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$view" "$age" "$stream" \
     "$(cat "$OUT/.cycle" 2>/dev/null || echo '"cycleStartedAt":null,"lastCycleSec":null')" > "$OUT/.alive.js.$BASHPID" \
     && mv -f "$OUT/.alive.js.$BASHPID" "$OUT/alive.js"
 }

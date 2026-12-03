@@ -4,7 +4,7 @@
 
 dashboard.sh --loop runs it beside the page server. For every record conveyor/host.json names it keeps one
 `conveyor.sh watch` running (conveyor/pylib/watch.py says what each line holds): over ssh to the build machine (at host.json's
-`ssh` target), or here on one machine (config()). After each line it writes <dashboard folder>/stream.json, the same
+`ssh` target), or here on one machine (config()). After each content line it writes <dashboard folder>/stream.json, the same
 object dashboard.sh's conveyor() gives ({host, local, reachable, error, records}), with ssh (the ssh target its
 snapshots come from, null on one machine: /units takes the feed's test map only from its own machine), each record with main (its main
 checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
@@ -13,22 +13,25 @@ snapshot began, by this machine's clock: the snapshotAt the host wrote in it, le
 did not read yet) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
 is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot line was a rebuild that timed out, with
-lag the seconds its kept snapshot is behind, counted to when this file was written), writtenAt (when this file was
-written: every TICK seconds at least)}. After a line that changed something it
+lag the seconds its kept snapshot is behind, counted to when this file was written)}. It writes stream.json only
+after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as
+it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
+host}, under ALIVE_MAX bytes) and units-feed.json (below); dashboard.sh's heartbeat copies the alive file into
+alive.js, and the page counts the stream's age from that. After a line that changed something it
 has `dashboard.sh --publish` build data.js again from that and the slower parts the last cycle read, so a card's step
 reaches the page without waiting for the 60 s cycle, and the slow reads (the usage limit, GitHub, cost history) never
 hold it up. A build starts at most every GAP seconds: the changes in that time go into the next one, none is lost. A
 live line that changes only a running card's figures (figures_only) is built SLOW seconds after the last build (this
 feed's or the cycle's) at the soonest, as such a line comes every second while a step runs; any other change in that wait builds after GAP. A
-line that changes nothing (a beat) builds nothing; with no change for KEEP seconds data.js is built once more, so its
-writtenAt stays within the page's window (health.js STREAM_EXPIRE_MS) and the page sees a feed that stopped. A
-record's live line is laid over its last snapshot's belt.
+line that changes nothing (a beat) builds nothing, however long the belt stays quiet. A record's live line is laid
+over its last snapshot's belt.
 
 A stream that ends, or says nothing for DEAD seconds (the host beats every 10 s), is closed and opened again after
 1 s, then 2, 4 ... up to 30 s between tries; each new stream begins with a whole snapshot. While a record's stream is
 down its last snapshot stays, marked stale (live false, with heardAt), and records is null only until every record
-has sent one. stream.json is written at least every TICK seconds while this runs, so its age says whether it does.
-/units reads units-feed.json, written with it: the same, each snapshot cut to what /units draws.
+has sent one. stream-alive.json is written at least every TICK seconds while this runs, so its age says whether it
+does (dashboard_panels.sh stream_conv). /units reads units-feed.json: stream.json as it would be now, each snapshot
+cut to what /units draws, written as often as the alive file, as /units takes its age for the feed's.
 Test seams: CONVEYOR_STREAM_DEAD, CONVEYOR_STREAM_TICK and CONVEYOR_STREAM_BACKOFF (the first wait, s).
 """
 import calendar
@@ -52,7 +55,8 @@ BACKOFF = float(os.environ.get('CONVEYOR_STREAM_BACKOFF') or 1)
 BACKOFF_MAX = 30.0
 GAP = 2.0    # s from the start of one build of data.js to the start of the next, at least
 SLOW = 15.0  # the same, when the only changes since the last build are a running card's figures (figures_only)
-KEEP = 45.0  # s with no change after which data.js is built again for its writtenAt: under health.js STREAM_EXPIRE_MS
+ALIVE = 'stream-alive.json'  # the feed's heartbeat, beside stream.json: {heardAt, host}
+ALIVE_MAX = 200  # bytes the alive file stays under: a host name that would make it longer is cut
 OPEN = set()  # the ssh of every stream open now: each in a group of its own, so each is ended with this process
 
 
@@ -217,12 +221,26 @@ def units_doc(d):
     return dict(d, records=[dict(r, snap=units_snap(r.get('snap'))) if isinstance(r, dict) else r for r in d['records']])
 
 
-def put(out, d):
-    """<out>/stream.json replaced by d, whole: a reader never sees half of it. Then <out>/units-feed.json: the same, each
-    snapshot cut to what /units draws (units_doc), so it stays under the cap /units reads under as the history grows."""
+def alive_doc(d):
+    """The alive file of the feed document d: {heardAt: d's stream.heardAt, host: d's host}, each a string or null. A
+    host name that would make the file ALIVE_MAX bytes or more is cut by half until it does not."""
+    s = d.get('stream') if isinstance(d.get('stream'), dict) else {}
+    heard = s.get('heardAt') if isinstance(s.get('heardAt'), str) else None
+    host = d.get('host') if isinstance(d.get('host'), str) else None
+    while host and len(json.dumps({'heardAt': heard, 'host': host}, separators=(',', ':')).encode()) >= ALIVE_MAX:
+        host = host[:len(host) // 2]
+    return {'heardAt': heard, 'host': host}
+
+
+def put(out, d, whole=True):
+    """<out>/stream.json replaced by d, whole: a reader never sees half of it; with whole false (a line that changed
+    nothing, a tick) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
+    (units_doc), so it stays under the cap /units reads under as the history grows. Last <out>/stream-alive.json
+    (alive_doc), the same way."""
     tmp = os.path.join(out, '.stream.json.%d' % threading.get_ident())
+    docs = ([('stream.json', d)] if whole else []) + [('units-feed.json', units_doc(d)), (ALIVE, alive_doc(d))]
     try:
-        for name, doc in (('stream.json', d), ('units-feed.json', units_doc(d))):
+        for name, doc in docs:
             with open(tmp, 'w') as f:
                 json.dump(doc, f, separators=(',', ':'))
             os.chmod(tmp, 0o644)
@@ -412,8 +430,9 @@ class Feed:
                     rec['failedAt'] = now
                 rec['failed'] = '%s: %s' % (self.host, str(ev.get('error') or 'the snapshot failed')[:200])
                 changed = True
-        # stream.json is replaced before the publisher is told, so a publish that starts at once reads this change.
-        self.write()
+        # stream.json is replaced before the publisher is told, so a publish that starts at once reads this change; a
+        # line that changed nothing (a beat, a clock line) replaces only the small files (put).
+        self.write(changed)
         if changed:
             if not slow:
                 self.urgent.set()
@@ -469,14 +488,14 @@ class Feed:
                     'stream': {'live': live, 'heardAt': None if None in heard else iso(min(heard)),
                                'since': None if live else iso(min(r['downAt'] or time.time() for r in down)),
                                'error': None if live else '; '.join(sorted({r['error'] for r in down if r['error']})) or None,
-                               'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt']))} for r in recs if r['keptAt'] is not None and not stale(r)],
-                               'writtenAt': iso(time.time())}}
+                               'rebuilding': [{'repo': r['repo'], 'lag': max(0, int(time.time() - r['keptAt']))} for r in recs if r['keptAt'] is not None and not stale(r)]}}
 
-    def write(self):
+    def write(self, whole=True):
         # One write at a time: a document built earlier never replaces one built later; none once the host file changed.
+        # whole: stream.json too (put).
         with self.wlock:
             if not self.gone:
-                self._write()
+                self._write(whole=whole)
 
     def changed(self, host):
         """The host file changed: /control reads it per request, so the page stops showing this feed's cards
@@ -488,7 +507,7 @@ class Feed:
         with self.wlock:
             self.gone = True
             self._write({'host': host, 'reachable': None, 'error': why, 'records': [],
-                         'stream': {'live': False, 'heardAt': None, 'since': t, 'error': why, 'writtenAt': t}})
+                         'stream': {'live': False, 'heardAt': None, 'since': t, 'error': why}})
         try:
             run = subprocess.run(['bash', self.dash, '--publish'], capture_output=True, text=True, timeout=120)
             if run.returncode != 0:
@@ -497,8 +516,8 @@ class Feed:
             sys.stderr.write('dashboard_stream: publish failed: %s\n' % e)
         end()
 
-    def _write(self, d=None):
-        put(self.out, d or self.doc())
+    def _write(self, d=None, whole=True):
+        put(self.out, d or self.doc(), whole)
 
     # ---- data.js, built again after a change: one build at a time, at most every GAP s (SLOW s while only figures
     # changed), and the changes during the wait or a build give one more ----
@@ -542,11 +561,8 @@ class Feed:
             now = config(self.main)
             if now != (self.cfg, None):
                 self.changed(now[0][0] if now[1] is None else now[0])
-            self.write()
-            # A tick builds nothing while lines change nothing, but data.js carries writtenAt too: built again after
-            # KEEP s, so the page sees this feed stop (its Live expires) without the 60 s cycle, and not before.
-            if time.monotonic() - self.built >= KEEP:
-                self.dirty.set()
+            # The alive file's age says this feed runs (stream_conv); stream.json and data.js stay as they are.
+            self.write(whole=False)
 
     def run(self):
         os.makedirs(self.out, exist_ok=True)
@@ -578,7 +594,7 @@ def main(argv):
         t = iso(time.time())
         os.makedirs(out, exist_ok=True)
         put(out, {'host': cfg, 'reachable': None, 'error': why, 'records': None,
-                  'stream': {'live': False, 'heardAt': None, 'since': t, 'error': 'the live stream cannot start: %s' % why, 'writtenAt': t}})
+                  'stream': {'live': False, 'heardAt': None, 'since': t, 'error': f'the live stream cannot start: {why}'}})
         while config(main) == (cfg, why):
             time.sleep(TICK)
         end()  # the host file changed: dashboard.sh --loop starts the stream again on it

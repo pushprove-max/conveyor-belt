@@ -83,8 +83,8 @@
 #           stopped process under it}, null when it runs or likewise), limit (this machine's usage-limit reading: its cost, Codex and API spend figures), limits (the
 #           weekly limit reading of each account the cards run on, as each record's guard reads it: limitsOf), accounts (every Claude account read here
 #           and on the host, each with its own usage and what it is used for: accountsOf), stream
-#           ({live, heardAt, since, error, writtenAt}: whether Conveyor's part is the live feed's, when the host was last
-#           heard from, and when the feed last wrote it), update (--update's last word: {checkedAt, head, error, ahead (main's commits origin/main lacks, else null), moved:
+#           ({live, heardAt, since, error, rebuilding?}: whether Conveyor's part is the live feed's, and when the host was
+#           last heard from as of the last change; the page takes how long ago from alive.js), update (--update's last word: {checkedAt, head, error, ahead (main's commits origin/main lacks, else null), moved:
 #           {from, to, at, restart, restartFailed?} | null}; null before its first run).
 #   lanes   records: for each record of the host file, its repo, fast (branch, commits ahead of main, landing: the
 #           card of that record that lands them) and research (branch, run); a lane the record does not name is null.
@@ -676,12 +676,12 @@ PANELS_JQ='
           todayEstimate: ($s.cost.todayEstimate | numbers // 0)}],
         foremen: ($fm.foremen | if type == "array" then map(objects | fmlive) else . end), foremenError: $fm.error}} end)}'
 
-# stream_conv -- the live feed's Conveyor part: stream.json, when dashboard_stream.py wrote it in the last
-# STREAM_FRESH seconds and it holds a snapshot of every record. Nothing printed and 1 otherwise.
-STREAM_FRESH=60  # stream.json older than this: the live feed is not running (it rewrites the file every 10 s)
+# stream_conv -- the live feed's Conveyor part: stream.json, when dashboard_stream.py wrote it or stream-alive.json in the last STREAM_FRESH seconds (it
+# writes stream.json only on a change, the alive file after every line and every 10 s) and it holds a snapshot of every record. Nothing printed and 1 otherwise.
+STREAM_FRESH=60  # the newer of those files older than this: the live feed is not running
 stream_conv() {
   local f=$OUT/stream.json at
-  at=$(stat -c %Y "$f" 2>/dev/null) && [ $(( $(date +%s) - at )) -le $STREAM_FRESH ] || return 1
+  at=$( (stat -c %Y "$OUT/stream-alive.json" "$f" 2>/dev/null || :) | sort -n | tail -n 1) && [ -n "$at" ] && [ $(( $(date +%s) - at )) -le $STREAM_FRESH ] || return 1
   jq -ce 'select(objects and (.records | type == "array") and (.stream | type == "object"))' "$f" 2>/dev/null
 }
 

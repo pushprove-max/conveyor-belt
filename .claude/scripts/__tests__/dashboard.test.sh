@@ -341,7 +341,13 @@ touch -d '2 minutes ago' "$OUT/stream.json"; quiet; : > "$T/ssh-calls"
 run
 [ -s "$T/ssh-calls" ] || fail "a stream.json the feed no longer writes was taken for a live one"
 q '.panels.health.data.stream.live == false and (.panels.health.data.stream.error | test("live feed has stopped"))' "a stopped feed is said to be stopped"
-rm "$OUT/stream.json"
+# Issue 2672: the feed rewrites stream.json only on a change, and stream-alive.json after every line. Bug caught: a
+# quiet feed's minutes-old stream.json beside a fresh alive file was taken for a stopped feed, so each cycle asked the host.
+feed true c-quiet; touch -d '2 minutes ago' "$OUT/stream.json"; echo '{"heardAt":null,"host":"devbox"}' > "$OUT/stream-alive.json"; : > "$T/ssh-calls"
+run
+[ ! -s "$T/ssh-calls" ] || fail "a quiet feed (stream.json 2 minutes old, stream-alive.json fresh) was taken for a stopped one: $(cat "$T/ssh-calls")"
+q '(.panels.belt.data.cards | map(.card)) == ["c-quiet"]' "a cycle takes Conveyor's part from a quiet feed whose alive file is fresh"
+rm "$OUT/stream.json" "$OUT/stream-alive.json"
 ) & PIECES+=($!)
 pieces
 ) & started contract
@@ -469,6 +475,16 @@ if not ([p.code for p in two] == [200, 200] and two[0].out.getvalue() == two[1].
     bad.append('two asks at once on a cold copy read the host once: %s, %d reads' % ([p.code for p in two], reads()))
 old = time.time() - 120  # the live feed stopped: no ledger key, the copy kept while it is young
 os.utime(STREAM, (old, old))
+# Issue 2672: the feed rewrites stream.json only on a change, and stream-alive.json after every line: a fresh alive
+# file beside an old stream.json is a quiet feed that runs. Bug caught: a quiet feed lost its ledger key.
+ALIVE = os.path.join(OUT, 'stream-alive.json')
+json.dump({'heardAt': None, 'host': 'devbox'}, open(ALIVE, 'w'))
+if ds.ledger_key(OUT) is None:  # dashboard_server_base.py, run into the server's module (run_part)
+    bad.append('a quiet feed (stream.json 120 s old, stream-alive.json fresh) has no ledger key')
+os.utime(ALIVE, (old, old))
+if ds.ledger_key(OUT) is not None:
+    bad.append('a feed whose stream.json and stream-alive.json are both 120 s old has a ledger key')
+os.remove(ALIVE)
 n = len(started)
 f = get()
 if not (f.code == 200 and json.loads(f.out.getvalue()).get('panels') and reads() == 5 and len(started) == n):

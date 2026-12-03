@@ -20,7 +20,7 @@ NOTES_LIMIT = 60       # GET and POST /release-notes: the one command on the hos
 GH_LIMIT = 90          # POST /plugin-file: its one conveyor.sh gh-write, whose gh call gh_write stops at 60 s (lib/issues.sh)
 RESTART_COOLDOWN = 60  # seconds between restarts; the stamp is a file because the restart kills this server
 HISTORY_TTL = 60       # GET /history with no live feed gives the kept copy while it is this young (dashboard.sh's HISTORY_TTL)
-STREAM_FRESH = 60      # stream.json older than this: no live feed, so no ledger key (dashboard_panels.sh's STREAM_FRESH)
+STREAM_FRESH = 60      # stream.json and stream-alive.json older than this: no live feed, so no ledger key (dashboard_panels.sh's STREAM_FRESH)
 HISTORY_LIMIT = 90    # GET /history: dashboard.sh --history's one ssh command (its SSH_LIMIT, 60 s) and the build
 WORK_LIMIT = 90        # GET /work: dashboard.sh --work's one ssh command (its SSH_LIMIT, 60 s) and the merge
 TUNING_LIMIT = 90      # GET /tuning: dashboard.sh --tuning's one command (its SSH_LIMIT, 60 s) and the cut
@@ -658,10 +658,10 @@ def drop_history_key(directory):
 
 def ledger_key(directory):
     """dashboard.sh's ledger_key of the live feed (stream.json in the served folder), as a list: each record's repo,
-    snapshot historySum and day. None when the feed is not fresh (its stream_conv) or a record has no historySum."""
+    snapshot historySum and day. None when the feed is not fresh (its stream_conv: the newer of stream.json and stream-alive.json is past STREAM_FRESH) or a record has no historySum."""
     path = os.path.join(directory, 'stream.json')
     try:
-        if time.time() - os.stat(path).st_mtime > STREAM_FRESH:
+        if time.time() - max([os.stat(p).st_mtime for p in (path, os.path.join(directory, 'stream-alive.json')) if os.path.exists(p)] or [0]) > STREAM_FRESH:
             return None
         with open(path, 'rb') as f:
             feed = json.load(f)

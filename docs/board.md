@@ -370,6 +370,18 @@ The status mark in the head tells you how new the data is:
 When the mark says **Stale**, **No data** or **Feed stopped**, a line under the head tells you what to do. When it
 says **Live** or **Polling**, there is no line.
 
+The **Age of the data on this page** row in Health says **Live** when all three of these are true:
+
+- The stream from the build machine is live.
+- The Board's feed heard from the build machine in the last 90 seconds.
+- The page's own feed is open.
+
+The build machine sends a short signal on its stream about every 10 seconds, also when no card changes. Each time the
+Board's feed gets a line, it keeps the time in `stream-alive.json`, in the Board's folder. The Board copies that time
+into `alive.js`, and the page reads it about every 15 seconds. The Board makes its data again only when the data
+changes, so a belt with no work stays **Live**. When the build machine stops sending, or the Board's feed stops, the
+row stops saying **Live**. It then shows how long ago the Board last heard from the build machine.
+
 Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
 this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
 more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last

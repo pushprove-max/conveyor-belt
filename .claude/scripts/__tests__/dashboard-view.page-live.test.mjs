@@ -7,6 +7,13 @@ import { readFileSync } from 'node:fs';
 import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssRule, cssVars, contrast } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// The page's read of alive.js answered as the Board's heartbeat writes it, with the live feed's stream-alive.json
+// heard at `at` (ms). Defined in this file, not in the helpers: the bug check puts only the card's test files on main's
+// code, where a new helper is missing.
+const heard = (w, at) => {
+  w.DASH_ALIVE = { at: iso(w.clock), view: null, snapshotAgeSec: 5, cycleStartedAt: null, lastCycleSec: null, stream: { heardAt: iso(at), host: 'buildhost' } };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+};
 // A case loads only the panels it reads (`list`): a tab's panels are on the page only while that tab is open, and
 // each panel file a worker loads is code it compiles again, so loading every panel is most of the file's time.
 
@@ -580,7 +587,8 @@ test('health says how old what the page shows is: Live, or the seconds since the
   // The stream is up again and this page's feed is open: Live.
   es.readyState = 1; es.emit('open');
   const up = clone(data.panels.health);
-  up.data.stream = { live: true, heardAt: iso(w.clock), since: null, error: null, writtenAt: iso(w.clock) };
+  up.data.stream = { live: true, heardAt: iso(w.clock), since: null, error: null };
+  heard(w, w.clock);
   es.emit('panel', { id: 'health', part: up, updatedAt: iso(w.clock) });
   assert.match(text(), /Age of the data on this page.*Live.*each change as it happens/);
   assert.doesNotMatch(text(), /s old/);
@@ -592,29 +600,42 @@ test('health says how old what the page shows is: Live, or the seconds since the
   assert.match(text(), /Age of the data on this page.*3 s old.*this page asks the build machine for news every 15 s/);
 });
 
-test('health stops saying Live when the live feed stops writing, with no new data to say so', () => {
+// Issue 2672: data.js is built only on a change (no keep-alive publish), so the page takes the stream's age from
+// alive.js, which carries the live feed's stream-alive.json. Bug caught: Live read when data.js was written, so a quiet
+// live feed went to "the live feed stopped" 90 s after its last change; or Live stayed once the host went quiet.
+test('health says Live from alive.js with no new data.js, and stops when alive.js stops hearing the host', () => {
   const w = boot({ feed: true, list: ['health'] });
   const es = w.sources[0];
   const data = full();
-  data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null, writtenAt: iso(T0) };
+  data.panels.health.data.stream = { live: true, heardAt: iso(T0), since: null, error: null };
+  heard(w, T0);
   es.readyState = 0; es.emit('error'); // the feed opens after a first failed try: the page is drawn from data.js meanwhile
   deliver(w, data);
   es.readyState = 1; es.emit('open');
   es.emit('panel', { id: 'health', part: clone(data.panels.health), updatedAt: iso(T0) });
   const text = () => panel(w, 'health').textContent;
   assert.match(text(), /Age of the data on this page.*Live/);
-  // A quiet feed builds data.js again only every 45 s (dashboard_stream.py KEEP), so its writtenAt can be about 60 s
-  // old: still live then. Bug caught: a 30 s window called a quiet live feed stopped between those builds.
-  tick(w, 89000);
-  assert.match(text(), /Age of the data on this page.*Live/, 'within the feed\'s rewrite window it is still live');
+  // Ten quiet minutes: no data.js and no part comes, only alive.js every 15 s with the host's last beat.
+  for (let i = 0; i < 40; i += 1) { tick(w, 15000); refresh(w); heard(w, w.clock - 5000); }
+  assert.equal(pending(w, 'data.js'), null, 'the page asked for data.js while its feed was open');
+  assert.match(text(), /Age of the data on this page.*Live/, 'a quiet live feed stays Live on alive.js alone');
+  // The host goes quiet: alive.js keeps its last heard time, 5 s before now.
+  tick(w, 84000);
+  assert.match(text(), /Age of the data on this page.*Live/, 'within STREAM_EXPIRE_MS (90 s) of the last line it is still live');
   tick(w, 2000);
   assert.doesNotMatch(text(), /Live/);
   assert.match(text(), /Age of the data on this page.*91 s old.*the live feed stopped/, 'its age counts from when the host was last heard');
-  // A live stream that names no write time is not taken as live.
-  const old = clone(data.panels.health);
-  old.data.stream = { live: true, heardAt: iso(w.clock), since: null, error: null };
-  es.emit('panel', { id: 'health', part: old, updatedAt: iso(w.clock) });
-  assert.match(text(), /Age of the data on this page.*0 s old.*the live feed stopped/);
+  // Heard again: Live at the next tick, with no new data.js.
+  refresh(w); heard(w, w.clock);
+  tick(w, 1000);
+  assert.match(text(), /Age of the data on this page.*Live/, 'a host heard again is Live again');
+  // alive.js with no stream (the feed no longer writes its alive file): not live, aged from data.js's heardAt.
+  refresh(w);
+  w.DASH_ALIVE = { at: iso(w.clock), view: null, snapshotAgeSec: 5, cycleStartedAt: null, lastCycleSec: null, stream: null };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+  tick(w, 1000);
+  assert.doesNotMatch(text(), /Live/, 'alive.js with no stream was taken for a live one');
+  assert.match(text(), /Age of the data on this page.*11 min old.*the live feed stopped/);
 });
 
 test('the live feed: a change to a panel of the other tab is kept and drawn when that tab opens; its count on the tab moves at the next frame', () => {
