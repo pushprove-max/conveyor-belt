@@ -167,6 +167,17 @@ RELBODIES=${STATE%/*}/released-bodies
 # may run older code than health's, which then reads the record another way; health takes the loop's word that it
 # picks nothing.
 SAYS=${STATE%/*}/loop.json
+# What loop.json (SAYS) says of its loop now: 0 when the process it names runs and started when it says (p_alive), 1
+# when that process is gone or the pid now runs a process started at another time, 2 when it says nothing (no
+# loop.json, or another shape). Only the shape the loop writes is read (turnsay() and sayself(), lib/run.sh:
+# {"pid":<n>,"started":"<ps lstart>",...}, jq -c). A loop killed alone leaves its cards' processes, forks of it that
+# hold its run lock, so the lock is held with no loop (issue 2710): health and the snapshot (healthin.loopruns() too)
+# read a lock held under a gone loop as no loop, and run() ends those processes (runreap()).
+saysloop() {
+  local lj
+  { lj=$(< "$SAYS"); } 2>/dev/null && [[ $lj =~ ^\{\"pid\":([1-9][0-9]*),\"started\":\"([^\"\\]+)\"[,}] ]] || return 2
+  p_alive "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+}
 # The declined list: every review finding that is not built, one line each: {id, time, card, issue, finding, by (who
 # declined it: code, judge or owner), why, kind (when the reason has one), repo}, ruled (when the latest ruling was
 # made) and was (the rulings it replaced: [{time, by, why, kind}], oldest first) once it was declined under another

@@ -214,16 +214,27 @@ def says(f):
     return v if isinstance(v, dict) else None
 
 
+SAYSLOOP = re.compile(r'\{"pid":([1-9][0-9]*),"started":"([^"\\]+)"[,}]')
+
+
+def loopgone(f):
+    """saysloop() (lib/paths.sh) returning 1: loop.json, in the shape the loop writes, names a process that is gone or
+    a pid that now runs a process started at another time."""
+    m = SAYSLOOP.match(readtext(f.path("SAYS")) or "")
+    return m is not None and not procs.alive(int(m.group(1)), m.group(2))
+
+
 def loopruns(f):
-    """Whether the loop runs: its lock on STATE.run is held."""
+    """Whether the loop runs: its lock on STATE.run is held, and loop.json names no loop that is gone (the lock is then
+    held by the cards' processes it left: issue 2710)."""
     try:
         fd = os.open(f.state + ".run", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o644)
     except OSError:
-        return True
+        return not loopgone(f)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        return True
+        return not loopgone(f)
     finally:
         os.close(fd)
     return False

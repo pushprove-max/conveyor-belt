@@ -722,8 +722,12 @@ run() { # [max-cards] [serve]
   # flock still refuses one opened anew beside a running loop: the variable alone never passes the lock. No hook,
   # session, review or test under the loop is given fd 8 (git(), above, and the 8>&- where each starts), so one that
   # sets the variable opens the file anew and is refused.
+  # The start lock (sl), from before the run lock to the loop's first loop.json: runreap() (lib/machine.sh) runs under it, so it never takes a loop that has just taken the lock, and not yet said so, for one left by a gone loop.
+  local sl; exec {sl}>>"$STATE.runstart" && flock -w 30 "$sl" || { echo "conveyor: another loop has been starting here for 30 seconds" >&2; exit 1; }
   if [ -n "${CONVEYOR_ADOPT:-}" ] && [ /dev/fd/8 -ef "$STATE.run" ]; then adopt=$CONVEYOR_ADOPT; held=${CONVEYOR_KIDS:-}; else exec 8>>"$STATE.run"; fi; unset CONVEYOR_ADOPT CONVEYOR_KIDS
-  flock -n 8 || { echo "conveyor: a loop is already running here; a second one would pass the builder cap" >&2; exit 1; }
+  flock -n 8 || { [ -z "$adopt" ] && runreap; } || { echo "conveyor: a loop is already running here; a second one would pass the builder cap" >&2; exit 1; }
+  # Said now (sayself()), for a card it adopted that begins a step before its first turn: the commit read as its files loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
+  self=$(p_started $$); sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"; exec {sl}>&-
   # The cards in flight of the loop this one restarted from, as "<pid> <card> <issue> <commit>" lines: still this
   # process's children, running the code they started on. They are this loop's own cards from here on.
   while read -r p c n k; do [ -z "$p" ] || { mine[$p]="$c $n"; took[$p]=$k; }; done <<<"$adopt"
@@ -731,10 +735,7 @@ run() { # [max-cards] [serve]
   # A loop killed during its push left it. A push record whose process lives is a push that runs (the Board's Push
   # now, under the push lock): it stays.
   p=$(jq -r '.pid | numbers' "$PUSHING" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null || rm -f "$PUSHING"
-  self=$(p_started $$); codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
-  # Said now (sayself()), for a card it adopted that begins a step before its first turn: the commit read as its files
-  # loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
-  sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"
+  codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   # A wake (wakeloop(), lib/control.sh, on a hold, a release, an order, a filing, a card's end (cardrun()) or a ready card queued (tcadd())) is URG: it kills the turn's timer, as the turn's own end does,
   # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).

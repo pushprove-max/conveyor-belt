@@ -350,6 +350,15 @@ p_cwds() {
   else find /proc/[0-9]*/cwd -maxdepth 0 -printf '%h\t%l\n' 2>/dev/null | sed 's|^/proc/||'; fi
 }
 
+# The processes that hold <file> open, one pid a line (the calling shell's own too, while it holds it): those of this
+# user, as the system lets it read them. lsof and find fail on a process they may not read, or one that ended as they
+# read it, after their other lines: that is no failure here, where the engine's pipefail would read it as one.
+p_holders() { # <file>
+  local f; f=$(p_realpath "$1") || return 1
+  if p_darwin; then { lsof -t -- "$f" 2>/dev/null || :; } | sort -un
+  else { find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -printf '%l\t%h\n' 2>/dev/null || :; } | awk -F'\t' -v f="$f" '$1 == f { split($2, a, "/"); print a[3] }' | sort -un; fi
+}
+
 # 0 when <pid>'s environment, as it started, holds the entry <name>=<value> whole, 1 when it does not or cannot be read
 # (the process is gone, or another user's). Each entry is read apart from the others, as ps joins them with spaces, so
 # that a value holding " <name>=<value>" reads as that entry too. On macOS the kernel gives them (sysctl

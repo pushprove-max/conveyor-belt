@@ -571,7 +571,8 @@ health() {
   cap=$(capnow "$c") || cap=null
   # The guard's reading is that of the accounts the next card will use.
   [ "$(jq -r .guard <<<"$c")" = null ] || r=$(guardread "$c" ask); [ -n "$r" ] || r=null
-  ( flock -n 9 ) 9>>"$STATE.run" && loop=false
+  # The loop runs while its run lock is held and loop.json names no gone loop (saysloop(), lib/paths.sh: issue 2710).
+  { ( flock -n 9 ) 9>>"$STATE.run" || { saysloop; [ $? = 1 ]; }; } && loop=false
   # The engine (the loop's own process, as loop.json names it, idle or running cards) while the loop runs, and each
   # open card's process, when a stop signal holds it (state T, p_stopped): nothing of theirs moves until it is given
   # SIGCONT, and the loop's own stall watcher stops with it. {engine: {pid, since, pids} or null, cards: {"<card>": {pid,

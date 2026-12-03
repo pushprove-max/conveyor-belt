@@ -73,6 +73,29 @@ machineleft() {
   { ps -axo pid=,ppid=,stat= | awk -v p=$$ -v me="$me" -v rd="$MACHINE_READERS " '$2 == p && $1 != me && $3 !~ /^Z/ && !index(rd, " " $1 " ") { print $1 }'
     ps axeww -o pid=,args= | awk -v m="$m" 'index($0 " ", " " m " ") { print $1 }'; } | sort -u | grep -vxF "${MACHINE_ERRPID:-}"
 }
+# The run lock held while loop.json names a loop that is gone (saysloop(), lib/paths.sh): that loop was killed alone (a
+# stop of it, as after an update), and what holds its lock is its cards' processes (forks of it, so still `conveyor.sh
+# serve` or `run`), which go on with no loop over them (issue 2710). Each process that holds the run file open and
+# runs conveyor.sh run or serve is ended with all under it (freeze(), lib/run.sh: TERM, then KILL for one still there
+# 3 s later, as machinestop() above), and the lock taken on fd 8: one engine runs after it. A process that only tries
+# the lock (health) is none of them. In run() (lib/run.sh), under its start lock, with fd 8 open on the run file and
+# refused; 1 when loop.json names no gone loop, or the lock is still held 10 s later.
+runreap() {
+  local h all left p i=0
+  saysloop; [ $? = 1 ] || return 1
+  exec 8>&- # this shell's own fd on the run file, then no holder
+  h=$(p_holders "$STATE.run" | grep -vxF "$$") && [ -n "$h" ] \
+    && h=$(p_procs | awk -v h=" $(paste -sd' ' - <<<"$h") " 'index(h, " " $1 " ") && $0 ~ /conveyor\.sh (run|serve)( |$)/ { print $1 }') || h=''
+  all=$(for p in $h; do freeze "$p"; done)
+  if [ -n "$all" ]; then
+    echo "conveyor: the loop loop.json names is gone, and its cards' processes ($(paste -sd' ' - <<<"$h")) still held its run lock: they are ended, with all under them" >&2
+    kill -TERM $all 2>/dev/null; kill -CONT $all 2>/dev/null
+    # ps fails once one of them is gone, after the lines of the others: no failure here, under the engine's pipefail.
+    while left=$({ ps -o pid=,stat= -p "$(paste -sd, - <<<"$all")" 2>/dev/null || :; } | awk '$2 !~ /Z/ { print $1 }') && [ -n "$left" ] && [ $((i++)) -lt 30 ]; do sleep 0.1; done
+    [ -z "$left" ] || kill -KILL $left 2>/dev/null
+  fi
+  exec 8>>"$STATE.run" && flock -w 10 8
+}
 # Whether this process is the child subreaper of what it starts (Linux). No process can read that of itself but by
 # prctl, which bash cannot call, so it is tried: a process whose parent has ended has this process as its parent
 # only when it is that (or is the first process of its PID namespace, which is the same to those under it).

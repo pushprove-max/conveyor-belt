@@ -258,7 +258,10 @@ cycle, an add to an issue whose card is already running, and a remove of a numbe
 ## The loop's turn
 
 `run()` in `lib/run.sh` is the loop of `conveyor.sh run` and `conveyor.sh serve`. It takes the run lock and then
-goes turn after turn. Each turn calls these functions in this order:
+goes turn after turn. A loop that was stopped alone, for example after an update, can leave the processes of its cards
+behind. They hold its run lock, and no loop is over them. When `loop.json` names a loop whose process is gone, the
+next `run` or `serve` stops those processes, says so on one line and takes the lock. `conveyor.sh health` then says
+`"loop": false` until that start, as the snapshot does. Each turn calls these functions in this order:
 
 - `turnopen` reads the pack, the machine hold and the control record, and starts the push when one is due. It also
   finds the code that a `serve` restarts on.

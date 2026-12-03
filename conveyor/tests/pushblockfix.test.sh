@@ -180,6 +180,43 @@ t_pushblockinflight() {
   exec {lk}>&-
 }
 
+# Issue 2710, Done when 3. What must stay true: under a live loop, health and the snapshot the Foreman reads both read
+# the loop as running: each reads loop.json beside the run lock (saysloop(), lib/paths.sh; healthin.loopruns()).
+# Bug it catches: a reader that took the live loop's own loop.json (the shape turnsay() writes) for a gone loop, so
+# the push wake for a fix card that had just moved from its build step to its bugproof step said no loop runs to pick
+# it: start the loop. A stand-in for the loop's process holds the run lock and loop.json names it, as turnsay()
+# writes it; the fix card's lines run through its build's ok line, the point where its bug-card check (bugproof.sh)
+# runs, which writes no start line; the real snapshot and the real watcher (watchpoll) then name the card in flight,
+# asking nothing.
+t_pushblocklive() {
+  local l1 c t f=$T/$CASE wake=''
+  blockedpush
+  fx_in 'locked redpick; echo "exit $?"'
+  [ "$(tail -n 1 "$f/run.out")" = 'exit 0' ] && c=$(head -n 1 "$f/run.out") && c=${c%% *} && [ -n "$c" ] || fail "the pick failed: $(cat "$f/run.out")"
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  fx_in 'for s in split worktree deps brief; do append "$(line '"$c"' 0 "$s" ok)" || exit 1; done && append "$(line '"$c"' 0 start ok "{\"of\":\"build\"}")" \
+    && append "$(line '"$c"' 0 build ok)"'
+  [ "$RC" = 0 ] || fail "the fix card's lines through its build were not written: $(cat "$f/run.out")"
+  mkfifo "$f/hold" || fail "the case's fifo was not made"
+  # The loop's process: it holds the run lock until it is killed. h is not local: the EXIT trap reads it.
+  ( exec 8>>"$ST/cards.jsonl.run" && flock 8 && read -r _ < "$f/hold" ) & h=$!
+  trap 'kill $h 2>/dev/null' EXIT
+  # A poll of the stand-in: its lock taken shows only in the lock, as a loop's does.
+  wait_until "! kill -0 $h 2>/dev/null || ! flock -n '$ST/cards.jsonl.run' true" || fail "the loop's stand-in did not take the run lock"
+  t=$( . "$SRC/lib/portable.sh"; p_started "$h") && [ -n "$t" ] || fail "ps gave no start time for the loop's stand-in $h"
+  jq -cn --argjson p "$h" --arg t "$t" '{pid: $p, started: $t, state: "running", reason: null, commit: null, checkout: null, building: 1, waiting: 0, reviewing: 0, testing: 0, running: 1}' > "$ST/loop.json" \
+    || fail "loop.json could not be written"
+  [ "$(loop health | jq -c .loop)" = true ] || fail "health does not read the live loop of loop.json $(cat "$ST/loop.json") as running"
+  loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" || fail "the snapshot failed: $(cat "$f/snap.err")"
+  [ "$(jq -c '[.health.loop, (.health.pushError.fix | .card, .state, .needsYou)]' "$f/snap")" = "[true,\"$c\",\"build\",false]" ] \
+    || fail "the snapshot under the live loop does not read the loop running and fix card $c in flight past its build: $(jq -c '[.health.loop, .health.pushError]' "$f/snap")"
+  watchpoll 0
+  grep -qF "its fix card $c is in flight, in its build step: the push waits until it lands on main, and nothing is asked of you" <<<"$wake" \
+    && ! grep -qE 'is gone|start the loop|resume the loop|Push now' <<<"$wake" \
+    || fail "the watcher's wake under a live loop (pushError $(jq -c .health.pushError "$f/snap")) does not say fix card $c is worked past its build: ${wake:-no wake} $(cat "$f/watch.err" 2>/dev/null)"
+  kill "$h"; wait "$h" 2>/dev/null; trap - EXIT
+}
+
 # Issue 2061, the other order, of the same fact as t_pushblockinflight. Bug it catches: a fix card picked after the
 # snapshot read the main-red record (no fix card yet) was on the printed belt (in the copy of the card records, or in
 # recordsNow's started) while the push block read its card as not picked, and the watcher sent no wake for it. The

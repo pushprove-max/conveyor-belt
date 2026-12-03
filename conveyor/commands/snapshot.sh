@@ -363,14 +363,13 @@ snapprint() {
   # health.loop as loop.json (SAYS) says now, as recordsNow is: true while the process it names runs and started when
   # it says (p_alive), else false. A loop that starts writes loop.json, and one that ends changes no file, so the kept
   # snapshot can say either wrong until the next build, and the stream built one with --fresh for each (watch.py).
-  # Only the shape the loop writes is read (run.sh: {"pid":<n>,"started":"<ps lstart>",...}, jq -c): with no
-  # loop.json, or any other shape, the kept health.loop stands. The kept value is set only when it can differ: loop.json
+  # Only the shape the loop writes is read (saysloop(), lib/paths.sh): with no loop.json, or any other shape, the kept
+  # health.loop stands. The kept value is set only when it can differ: loop.json
   # is newer than the build (a loop started since), or no loop runs and the kept snapshot says true somewhere (one
   # grep: an idle machine's reads run no jq for it). A loop that ran at the build and still runs is the build's true.
   # Programs more, only while loop.json has that shape: p_alive's ps (two while the process lives), and that grep.
-  local lj lv=''
-  { lj=$(< "$SAYS"); } 2>/dev/null && [[ $lj =~ ^\{\"pid\":([1-9][0-9]*),\"started\":\"([^\"\\]+)\"[,}] ]] \
-    && { lv=false; ! p_alive "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || lv=true; }
+  local lv=''
+  saysloop; case $? in 0) lv=true ;; 1) lv=false ;; esac
   if [ -n "$lv" ] && { [ "$SAYS" -nt "$KEPT" ] || { [ "$lv" = false ] && LC_ALL=C grep -q '"loop":true' "$KEPT"; }; }; then
     jf+=" | (.health | objects | .loop) = $lv"
   fi
