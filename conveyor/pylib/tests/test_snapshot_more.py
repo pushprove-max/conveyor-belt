@@ -98,6 +98,10 @@ BODIES = [
     "## Benefit\nNo live case known. This fix prevents data loss by changing how the worker prevents data loss.",
     "## Benefit\nNo live case known. This change fixes security review typos to explain whether the worker prevents data loss without adding a new compliance risk.",
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers' restart.",
+    # The port paired the apostrophes of two plural possessives as a quote, and let a question after a full guard
+    # cancel it: the jq frees both.
+    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers' restart on the servers' disks.",
+    "## Benefit\nNo live case known. This fix prevents data loss during training on how the worker prevents silent fallback without adding a new compliance risk.",
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during a retry of a failed write on a busy host.",
     "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss during a retry of a failed write is possible.",
     # A guard freed from `without` names only its own risks (not `security` of `security review`); a possessive in the

@@ -115,8 +115,8 @@ def pairs(s):
     s = gsub(s, r"\\(?<e>.)", escaped)
     s = gsub(s, "(?<=[\\(\\[])[\"'“”‘’](?=[\\)\\]])", "")
     s = gsub(s, "(?<=[[:alnum:]])['’](?=[[:alnum:]])", "")
-    for o, e in (("“", "”"), ('"', '"'), ("‘", "’"), ("'", "'")):
-        s = gsub(s, T(f"(?<c>{o}([^{o}{e}\\n]|<<benefitwrap>>)*{e})"), quote)
+    for o, e, b in (("“", "”", ""), ('"', '"', ""), ("‘", "’", ""), ("'", "'", "(?<![[:alnum:]])")):
+        s = gsub(s, T(f"{b}(?<c>{o}([^{o}{e}\\n]|<<benefitwrap>>)*{e})"), quote)
     return s
 
 
@@ -162,7 +162,7 @@ def denies(s):
         return True
     w = _split(s, rx(D["benefitwithout"], "i"))
     if test(" ".join(w[1:]), T(r"(<<benefitrisk>>)|\brisks?\b"), "i"):  # the guard before `without` counts: is it asked?
-        if test(w[0], T(r"\b(whether|how|why)\b.*<<benefitguard>>"), "i") or not test(w[0], D["benefitguard"], "i"):
+        if not test(w[0], T(r"^((?!\b(whether|how|why)\b).)*<<benefitguard>>"), "i"):
             return True
     elif test(w[0], T(r"^((?!<<benefitguardhead>>).)*\b(whether|how|why)\b.*<<benefitguardhead>>"), "i"):
         return True

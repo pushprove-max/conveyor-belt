@@ -55,6 +55,12 @@ t_benefitheal() {
     false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss is possible during a worker\'s restart.'
     # Bug: the harm check kept the straight apostrophe of a plural possessive (`workers'`), so the denial carried over.
     false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers\' restart.'
+    # Bug: the quote reader paired the apostrophes of two plural possessives as a quote and swapped the words between
+    # them for a mark, so the harm check failed and the denial carried over.
+    false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers\' restart on the servers\' disks.'
+    # Bug: a question after a guard (`on how the worker prevents ...`) cancelled the full guard before it, so the issue
+    # was held although `prevents data loss during training` is a real guard.
+    false $'Fix the write.\n\nNo live case known. This fix prevents data loss during training on how the worker prevents silent fallback without adding a new compliance risk.'
     # Each fix keeps its own shape: a harm with a phrase after it still names the risk, and a risk both readings name
     # still counts.
     false $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while concurrent writes can cause data loss during restarts.'
