@@ -17,7 +17,7 @@ judging() { # <issues json> [on | off: the control record's judge, on when not g
 case "$*" in *"--tools Read,Grep,Glob"*)
   cat > "$STUB/judge-asked"; echo "$*" >> "$STUB/judges"; [ ! -f "$STUB/judge-cmd" ] || . "$STUB/judge-cmd"
   [ ! -f "$STUB/judge-pre" ] || cat "$STUB/judge-pre"
-  jq -cn --rawfile r "$STUB/judge.$(wc -l < "$STUB/judges")" --argjson x "$(cat "$STUB/judge-extra" 2>/dev/null || echo '{}')" '{type: "result", is_error: false, result: $r, usage: {input_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 2}} + $x'
+  jq -cn --rawfile r "$STUB/judge.$(wc -l < "$STUB/judges" | tr -d ' ')" --argjson x "$(cat "$STUB/judge-extra" 2>/dev/null || echo '{}')" '{type: "result", is_error: false, result: $r, usage: {input_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 2}} + $x'
   exit ;;
 esac
 cat > "$STUB/brief"; echo "$*" >> "$STUB/sessions"; . "$STUB/build"

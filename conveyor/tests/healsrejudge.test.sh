@@ -25,7 +25,7 @@ rjlist() {
 }
 rjstart() { judging '[]'; rm -f "$ST/selfheals.healed"; rjlist > "$ST/selfheals.jsonl"; } # a judge case with the list and no mark
 rjheals() { heals '[.id, (.heal // "-")] | join(":")' | paste -sd' ' -; } # each entry's id and heal, in list order
-rjcalls() { { wc -l < "$STUB/judges"; } 2>/dev/null || echo 0; } # how many judge calls the stub took
+rjcalls() { local n; n=$(wc -l 2> /dev/null < "$STUB/judges") || n=0; echo "${n// /}"; } # how many judge calls the stub took (macOS wc pads the count with spaces)
 
 # The Done-when case: of three open entries, two with no way of healing go to the judge in one call and both get its
 # answers; the one with heal, the batched one and the harm one are not sent and do not change. The mark is written,
@@ -120,7 +120,7 @@ t_healsrejudgebig() {
   judging '[]'; rm -f "$ST/selfheals.healed"
   jq -cn '"x" * 4000 as $x | range(1; 42) | {id: "h-\(.)", card: "c1-7", issue: 7, repo: "r", why: "w", effect: "self-heals", from: "review", finding: "F-\(.) \($x)"}' > "$ST/selfheals.jsonl"
   seq 1 40 | sed 's/.*/F&: wait/' > "$STUB/judge.1"; echo 'F1: text' > "$STUB/judge.2"
-  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges")"' > "$STUB/judge-cmd" # each call's findings, kept apart
+  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges" | tr -d " ")"' > "$STUB/judge-cmd" # each call's findings, kept apart
   fx_in 'healsrejudge'
   [ "$RC" = 0 ] && [ "$(rjcalls)" = 2 ] && [ "$(heals '.heal' | sort | uniq -c | awk '{print $2 $1}' | paste -sd' ' -)" = 'text1 wait40' ] \
     && [ "$(heals 'select(.id == "h-41") | .heal')" = text ] && [ "$(cat "$ST/selfheals.healed")" = 1 ] \
@@ -230,7 +230,7 @@ t_healsfixedturn() {
 t_healsfixedpart() {
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-n|a.sh:1 the count is off, with no quote'
   printf '%s\n' 'h-a OPEN' > "$STUB/judge.1"; printf '%s\n' 'h-n FIXED c9-9' > "$STUB/judge.2"
-  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges")"' > "$STUB/judge-cmd" # each call's prompt, kept apart
+  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges" | tr -d " ")"' > "$STUB/judge-cmd" # each call's prompt, kept apart
   fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
   [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(paste -sd' ' "$ST/selfheals.fixedmark")" = '2026-12-01T00:00:00Z c9-9 h-a' ] \
     || fail "a pass that may ask 1 entry, of a landing with 2, did not ask one and keep the mark's time with h-a (rc $RC, calls $(rjcalls)): mark $(paste -sd' ' "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
@@ -314,7 +314,7 @@ t_healsfixedsamesecondlate() {
   jq -cn --arg s "$s" '{card: "c10-10", issue: 8, step: "landed", time: "2026-12-02T10:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: ""}' > "$STUB/late.jsonl"
   printf '%s\n' 'h-a OPEN' > "$STUB/judge.1"; printf '%s\n' 'h-b FIXED c90-90' 'h-c OPEN' > "$STUB/judge.2"
   # each call's prompt, kept apart; the first call, after the pass read the log, appends c10-10's landed line to it
-  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges")"; [ "$(wc -l < "$STUB/judges")" != 1 ] || cat "$STUB/late.jsonl" >> '"'$ST/cards.jsonl'" > "$STUB/judge-cmd"
+  echo 'cp "$STUB/judge-asked" "$STUB/judge-asked.$(wc -l < "$STUB/judges" | tr -d " ")"; [ "$(wc -l < "$STUB/judges" | tr -d " ")" != 1 ] || cat "$STUB/late.jsonl" >> '"'$ST/cards.jsonl'" > "$STUB/judge-cmd"
   fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
   [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9' ] && grep -q '^h-a: ' "$STUB/judge-asked.1" \
     && grep -q '"c10-10"' "$ST/cards.jsonl" \
@@ -418,7 +418,7 @@ fxjudge() {
       if ($0 ~ /; its change \(git show\) is the file [^ ]+$/) { any = 1; p = $NF; r = 0
         while ((getline x < p) > 0) { r++; if (x ~ /^\+count=2$/) c = k }
         close(p); if (r == 0) bad = 1 } }
-    END { out() }' "$STUB/judge-asked" > "$STUB/judge.$(wc -l < "$STUB/judges")"
+    END { out() }' "$STUB/judge-asked" > "$STUB/judge.$(wc -l < "$STUB/judges" | tr -d ' ')"
 }
 fxjudging() { echo "$(declare -f fxjudge); fxjudge" > "$STUB/judge-cmd"; } # the judge answers as fxjudge() does
 fxcount() { # <card> <time> [<file>...]: the card lands a commit that adds the line count=2 to a.sh, the fix, and changes each file given
@@ -461,7 +461,11 @@ t_healsfixeddiff() {
 # that were gone and h-c stayed open; or the folder was not emptied between calls, so the second call's judge also read
 # c9-9's change, which no entry of that call is asked with.
 t_healsfixeddiffcalls() {
-  local s9 s10
+  local s9 s10 PATH=$PATH w
+  # a wc that pads its count to 8 places as macOS wc does, first on PATH for the stub and the case's own counts: on
+  # Linux the case passed with the padded counts unread (rjcalls() gave '       2', not 2, and the stub read judge.       1)
+  w=$(command -v wc) && mkdir -p "$T/$CASE/macwc" && printf '#!/usr/bin/env bash\nset -o pipefail; %q "$@" | awk %q\n' "$w" '{n = $1; $1 = ""; printf "%8s%s\n", n, $0}' > "$T/$CASE/macwc/wc" \
+    && chmod +x "$T/$CASE/macwc/wc" && export PATH=$T/$CASE/macwc:$PATH && [ "$(wc -l <<<x)" = '       1' ] || fail "the macOS-like wc was not made"
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|b.sh:1 the b is wrong. Proof: At b.sh:1: `old_b=1`'
   fxcount c10-10 2026-12-02T11:00:00Z b.sh; s9=$(git -C "$R" rev-parse HEAD~1) s10=$(git -C "$R" rev-parse HEAD)
   # each call's folder of changes, listed: the folder is the one the call's first Landed card line names; the call's
@@ -485,7 +489,7 @@ t_healsfixeddiffstall() {
   fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|a.sh:1 the count is wrong. Proof: At a.sh:1: `old_x=1`'
   fxcount c10-10 2026-12-02T11:00:00Z
   # The judge makes no progress on the second call's first try, and the watch ends it.
-  echo "$(declare -f fxjudge); [ \"\$(wc -l < \"\$STUB/judges\")\" != 2 ] || exec sleep 60; fxjudge" > "$STUB/judge-cmd" # sleep: a stall the watch ends
+  echo "$(declare -f fxjudge); [ \"\$(wc -l < \"\$STUB/judges\" | tr -d ' ')\" != 2 ] || exec sleep 60; fxjudge" > "$STUB/judge-cmd" # sleep: a stall the watch ends
   fx_in 'STUCK=2 HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=2; healsfixed'
   [ "$RC" = 0 ] && [ "$(rjcalls)" = 3 ] && [ "$(fxfixed)" = 'h-a:c10-10 h-c:c10-10' ] \
     || fail "h-a and h-c, asked in two calls of 1 entry after c10-10 fixed the count, the second call stalled once, were not both closed as fixed by c10-10 (rc $RC, tries $(rjcalls)): dropped $(fxfixed); last asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
