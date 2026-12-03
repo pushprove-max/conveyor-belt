@@ -410,6 +410,34 @@ t_decisioncodex() {
     && [ -z "$(st 'select(.step == "decision") | .card')" ] || fail "askowner() on a Codex build's record did not refuse it: $(cat "$T/$CASE/run.out")"
 }
 
+# Issue 2725. Bug it catches: a Claude build whose output names its session id and model but no usage on its last
+# answer (it ended on its question) got no .claudelast from claudelast(), so askowner() blocked it with "only a Claude
+# build session can ask" and the owner never saw the question. The card's build session (buildsession(), as
+# cardbuild() runs it) writes a valid decision file; its stream names b1-2 and its model, and no answer of it has a
+# usage. The card waits on an open decision, and `decide <card> 1` resumes that session with option 1.
+t_decisionnousage() {
+  local c=c20260101T000000-belt-7 p
+  setup '[]'; usdcard 7 "$c"
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree
+  echo 'case " $* " in *" --resume "*) cp "$STUB/brief" "$STUB/answer" ;; *) mkdir -p .conveyor && cp "$STUB/ask.json" .conveyor/decision.json ;; esac' > "$STUB/build"
+  printf '%s\n' "$ASKJSON" > "$STUB/ask.json"
+  jq -cn '{type: "system", subtype: "init", session_id: "b1-2", model: "m"},
+    {type: "assistant", session_id: "b1-2", message: {content: [{type: "text", text: "I asked the owner."}]}},
+    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage" \
+    || fail "the stand-in build stream could not be written"
+  # The wait is askowner()'s own, which only another process (decide) ends.
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'SEATCARD=7; w=$CARDS/'"$c"'; cd "$R" && began '"$c"' 7 build || exit 1
+    t=$(buildsession '"$c"' 7 "$w" "Do it."); rc=$?; printf "%s\n" "$t"; echo "ask: $rc"' & p=$!
+  wait_until '[ -n "$(askcard)" ] || ! kill -0 '"$p"' 2>/dev/null' "cat '$T/$CASE/run.out'" || fail "the build neither asked nor ended"
+  [ -n "$(askcard)" ] || { wait "$p"; fail "the Claude build with no usage on its last answer got no open decision: $(cat "$T/$CASE/run.out")"; }
+  loop decide "$c" 1 > /dev/null 2>&1 || fail "decide $c 1 failed"
+  wait "$p"
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the build did not go on with the answer: $(cat "$T/$CASE/run.out")"
+  grep -q -- '--resume b1-2' "$STUB/sessions" && grep -qx 'The owner chose option 1: one' "$STUB/answer" \
+    || fail "decide $c 1 did not resume session b1-2 with option 1: $(cat "$STUB/sessions") / $(cat "$STUB/answer" 2>&1)"
+}
+
 # Picked card <card> of issue <n> asks <decision json> and gets option 1 (askdirect()). Its worktree is main with no
 # change and its resumed session changes nothing, replying <reply>. The build line is written from askowner()'s fields
 # (as checked() writes it, lib/card.sh), then the card's review step finds no change (emptychange(), then nochange(),

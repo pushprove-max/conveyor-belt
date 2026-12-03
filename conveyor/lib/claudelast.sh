@@ -4,7 +4,8 @@
 # does for claudepurge(), ocpurge() and agypurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
 # SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread(); an agy session's conversation id,
 # AGYCONVID), agent (claude, opencode, codex or antigravity),
-# end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens; for OpenCode its
+# end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens, null when its
+# output shows none; for OpenCode its
 # last step_finish's; for agy the input and cache reads of its last step that ended with a usage, agyuse (AGYUSE,
 # lib/agy.sh) splitting either shape; a Codex session's input tokens of its last request, from the last token_count event of the session
 # file Codex keeps, cxroll(), null when there is none), compacted (whether the session compacted its context: a Claude
@@ -15,8 +16,8 @@
 # one before, for fixwarm()), and for a Claude session disallowed, mcp and proxyNow (the --disallowedTools builder()
 # gave it, BUILDNOTOOLS with SERENA_NO; the MCP config of its --mcp-config, null for none; and whether it ran through
 # the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
-# or rebase session ends, and removed when a session on another agent ends, or when the output names no id (a Claude,
-# OpenCode or agy session's, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
+# or rebase session ends, and removed when a session on another agent ends, or when the output names no id (for an
+# OpenCode or agy session, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
 # session's file is kept while the record names it, for `codex exec resume`, and removed when the record goes or names
 # another session (cxlastpurge()).
 # FIXRESUMEAGE: a fix resumes a session that ended this many seconds ago at most, under the 5 minutes the card's
@@ -48,7 +49,10 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
       id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn "$CLCTX" "$1.out" 2>/dev/null)
       cp=$(jq -Rn "$CPBOUND" "$1.out" 2>/dev/null); [ -z "$id" ] || [[ " ${7:-} " != *" $id "* ]] || cp=true
-      [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
+      # No usage on any of its answers (CLCTX: a session that ended on its question to the owner, an output cut short): on record
+      # still, ctx null, so askowner() (lib/decision.sh) can resume it with the owner's answer; no fix resumes it
+      # (fixresume()) and no ping warms it (warmdue()).
+      [[ $ctx =~ ^[0-9]+$ ]] || ctx=null ;;
     opencode) id=$(jq -rRn "$OCSESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "step_finish") | .part.tokens? | objects] | last
         | select(. != null) | [.input, .cache.read?, .cache.write?] | select(all(type == "number")) | add' "$1.out" 2>/dev/null)
