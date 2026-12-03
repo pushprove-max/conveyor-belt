@@ -93,12 +93,13 @@ hm_exit1() { # the bug: the agy stub made for exit 124 exits 1, so agy is never 
 }
 # Bugs: code that runs an agent CLI showed the bearer token of the CLI's error in its stdout, its stderr or the record
 # it writes, for one CLI and exit past the first (a signal's exit too); agy's error result did not carry the token; OpenCode 2.x's row
-# sent 1.x's error shape ({name, data}), so the table never ran the 2.x error the engine reads; or
+# sent 1.x's error shape ({name, data}), so the table never ran the 2.x error the engine reads, and its shape check
+# passed a 2.x error with no error.type; or
 # cr_check passed such code, or a runner that never ran the CLI or wrote no record, or did not run each CLI of the table
 # at each exit (a stub's log held the exit it was meant to end with, not the one it ended with), or ran other CLIs than
 # the one a case named, or a CLI the table does not have.
 t_hmredact() {
-  local d=$T/$CASE e cli rc want='' HM_RAW HM_AT
+  local d=$T/$CASE e cli rc v2 want='' HM_RAW HM_AT
   eval "$(sed -n '/^cliwords() {/,/^}/p' "$SRC/lib/session.sh")"
   for cli in $CR_CLIS; do
     cr_payload "$cli" | grep -qF "$CR_MARK" || fail "cr_payload $cli has no $CR_MARK"
@@ -106,8 +107,12 @@ t_hmredact() {
   done
   cr_payload agy | jq -e --arg m "$CR_MARK" '.event == "result" and .result.status == "ERROR" and (.result.error.message | contains($m))' > /dev/null \
     || fail "cr_payload agy is not an agy error result with $CR_MARK in result.error.message: $(cr_payload agy)"
-  cr_payload opencode-v2 | jq -e --arg m "$CR_MARK" '.type == "error" and (.error | has("data") | not) and (.error.status | numbers) and (.error.message | contains($m))' > /dev/null \
+  v2='.type == "error" and (.error | has("data") | not) and (.error.type | strings) and (.error.status | numbers) and (.error.message | contains($m))'
+  cr_payload opencode-v2 | jq -e --arg m "$CR_MARK" "$v2" > /dev/null \
     || fail "cr_payload opencode-v2 is not OpenCode 2.x's error ({type, message, status}, APISAID) with $CR_MARK in error.message: $(cr_payload opencode-v2)"
+  # the bug: the check passed a 2.x error with no error.type, a field of the shape APISAID reads
+  e=$(cr_payload opencode-v2 | jq -c 'del(.error.type)')
+  ! jq -e --arg m "$CR_MARK" "$v2" <<< "$e" > /dev/null || fail "the opencode-v2 shape check passed $e, which has no error.type"
   ! cr_payload gemini 2>/dev/null || fail "cr_payload of a CLI it does not know passed"
   ! cr_check hm_run '' 2>/dev/null || fail "cr_check with no folder passed"
   for e in hm_none hm_mute; do
