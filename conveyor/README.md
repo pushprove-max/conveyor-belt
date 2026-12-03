@@ -1592,8 +1592,8 @@ trap, such as a raw `os.fsync` or `realpath` call. `defenses` gives the size of 
 change, give `--diff <base>..<head>` or `--diff <sha>`: `patternHits` names each trap line of that diff, with its
 file and line. Add your own traps in a JSON file with `--patterns <file>`: a list of `{"id", "regex", "reason"}`
 objects, with `side` (`add` or `del`), `files` and `exclude` (lists of globs) when you need them. Only a trap's `files`
-and `exclude` drop its hits: other text in the change never does. The built-in `raw-fsync` trap skips the file of
-the project's own flush, `conveyor/pylib/tables.py`. The summary is at most 128 KiB: longer lists are cut.
+and `exclude` drop its hits: other text in the change never does. The built-in `raw-fsync` trap skips only the guarded
+`os.fsync` fallback of `flushed()` in `conveyor/pylib/tables.py`. The summary is at most 128 KiB: longer lists are cut.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of

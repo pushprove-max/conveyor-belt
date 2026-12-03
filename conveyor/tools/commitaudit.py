@@ -18,7 +18,7 @@ only. It reads:
       first, whose line counts this pass replaces); none, no lines, so no diffSignatures, and the line counts of
       --numstat alone, which counts none in a file git takes as binary;
   the patterns: PATTERNS, and those of --patterns <file> (a JSON list of objects of the same keys, pattern()); only a
-      pattern's own files and exclude drop a hit (Matches);
+      pattern's own files and exclude drop a hit, and raw-fsync's guarded fallback in flushed() (Matches);
   the defenses: the core card rules (CONVEYOR_CARD_RULES, else ../rules/card-core.md, as lib/paths.sh RULES), the
       byte limit tests/cardrules.test.sh holds them to, the pack's card rules (<repo>/.conveyor/card-rules.md), its area
       rules (areas) and its lint commands (lint.commands) in <repo>/.conveyor/project.json.
@@ -72,13 +72,15 @@ GITLOG = ['-c', 'core.quotePath=false', 'log', '--no-merges', '--no-renames', '-
 GITDIFF = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
            '--text']
 # The built-in diff traps: bugs this engine fixed more than once. The engine's portable helpers file is their one home,
-# and the records' flush (flushed(), with its F_FULLFSYNC) is os.fsync's.
+# and the records' flush (flushed(), with its F_FULLFSYNC) is os.fsync's: of that file, only its guarded fallback
+# (FALLBACK, at the end of `def flushed(fd):`) is no raw-fsync hit (fallback()); any other os.fsync there is.
 # CODE: a line that is not a comment (a `#` line of shell or Python).
 PORTABLE = 'conveyor/lib/portable.sh'
 FSYNC = 'conveyor/pylib/tables.py'
+FALLBACK = ['    full = getattr(fcntl, "F_FULLFSYNC", None)', '    if full is None:', '        os.fsync(fd)']
 CODE = r'^(?!\s*#)'
 PATTERNS = [
-    {'id': 'raw-fsync', 'regex': CODE + r'.*\bos\.fsync\(', 'exclude': [FSYNC],
+    {'id': 'raw-fsync', 'regex': CODE + r'.*\bos\.fsync\(',
      'reason': "os.fsync does not make a macOS drive flush its own cache, so a synced write can still be lost in a power cut"},
     {'id': 'raw-realpath', 'regex': CODE + r'.*\brealpath\b', 'exclude': [PORTABLE],
      'reason': 'realpath follows links out of the folder it checks, and stock macOS realpath has no -m: use p_realpath (lib/portable.sh)'},
@@ -138,14 +140,31 @@ def regex(entry, key, where):
 
 
 class Matches:
-    """The patterns the changed lines of one commit or diff match. Only a pattern's own file scope (files, exclude)
-    drops a hit: no other line of the change can, so a comment or a name added beside a trap never hides it."""
+    """The patterns the changed lines of <rev> (a commit, or a diff's head) in <repo> match. Only a pattern's own file
+    scope (files, exclude) drops a hit, and of raw-fsync's, the guarded fallback of flushed() as <rev> has it
+    (fallback()): no other line of the change can, so a comment or a name added beside a trap never hides it."""
 
-    def __init__(self, pats):
-        self.pats, self.found = pats, []
+    def __init__(self, pats, repo, rev):
+        self.pats, self.found, self.repo, self.rev, self.files = pats, [], repo, rev, {}
 
     def line(self, side, path, no, text):
-        self.found += [(p, path, no) for p in self.pats if p['side'] == side and applies(p, path) and p['rx'].search(text)]
+        self.found += [(p, path, no) for p in self.pats if p['side'] == side and applies(p, path) and p['rx'].search(text)
+                       and not (p['id'] == 'raw-fsync' and path == FSYNC and self.fallback(path, no, text))]
+
+    def fallback(self, path, no, text):
+        """Whether line <no> of <path> at the revision is the hit's own <text> and ends FALLBACK, under
+        `def flushed(fd):` as the last line above it that starts in column 1; a file the revision does not have is no
+        fallback. Its lines are cut at '\\n' only, as git numbers them: splitlines() also cuts at U+2028 and the like,
+        so a docstring could move the fallback's text onto the line number of a raw os.fsync."""
+        if path not in self.files:
+            r = subprocess.run(['git', '-C', self.repo, 'cat-file', 'blob', f'{self.rev}:{path}'],
+                               capture_output=True, env=ENV, check=False)
+            self.files[path] = r.stdout.decode('utf-8', 'replace').split('\n') if r.returncode == 0 else []
+        lines = self.files[path]
+        if no < len(FALLBACK) or no > len(lines) or lines[no - 1] != text \
+                or lines[no - len(FALLBACK):no] != FALLBACK:
+            return False
+        return next((x for x in reversed(lines[:no]) if x[:1].strip()), None) == 'def flushed(fd):'
 
 
 def patterns(path):
@@ -334,7 +353,7 @@ def scan(repo, revs, paths, diffs, pats):
     for ev in events(gitlines(repo, GITLOG + (['-p', '-U0'] if diffs else ['--numstat']) + revs + ['--', *paths])):
         if ev[0] == 'commit':
             cur = commit(ev[1])
-            cur['m'] = Matches(pats)
+            cur['m'] = Matches(pats, repo, cur['sha'])
             commits.append(cur)
         elif cur is None:
             continue
@@ -476,7 +495,7 @@ def revision(repo, rev, what):
 
 
 def hits(repo, base, head, paths, pats):
-    m = Matches(pats)
+    m = Matches(pats, repo, head)
     for ev in events(gitlines(repo, GITDIFF + [base, head, '--', *paths])):
         if ev[0] in ('add', 'del'):
             m.line(*ev)

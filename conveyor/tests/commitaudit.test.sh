@@ -143,3 +143,34 @@ t_commitauditcap() {
     and (.patternHits | length > 0 and length < 2000) and .hotspots != []' "$T/$CASE/cap.json" > /dev/null \
     || fail "commitaudit.py --diff <root>: over 131072 bytes or cut to nothing: $(wc -c < "$T/$CASE/cap.json") bytes, $(jq -c '{unpackedFindings, hits: (.patternHits | length), hotspots: (.hotspots | length)}' "$T/$CASE/cap.json")"
 }
+
+# Bug caught: the raw-fsync trap skipped all of pylib/tables.py, so a raw os.fsync in place of flushed() in ondisk(), or
+# a flushed() with no F_FULLFSYNC guard round its os.fsync, scanned clean. Only the guarded fallback may stay unreported.
+# Bug caught too: the file read by splitlines(), which also cuts at U+2028: the 6 in flushed()'s docstring put the
+# fallback's lines at the line number of the raw os.fsync in ondisk() (14), which then scanned clean.
+t_commitauditfsync() {
+  local r=$T/$CASE/repo o=$T/$CASE f=conveyor/pylib/tables.py s=() top guard ls=$'\xe2\x80\xa8 '
+  mkdir -p "$r/conveyor/pylib" && git init -q -b main "$r" || fail "the fixture repository"
+  top=('import fcntl' 'import os' '' 'def flushed(fd):' "    \"\"\"Flush fd.$ls$ls$ls$ls$ls$ls\"\"\"")
+  guard=('    full = getattr(fcntl, "F_FULLFSYNC", None)' '    if full is None:' '        os.fsync(fd)' '    else:'
+    '        fcntl.fcntl(fd, full)')
+  printf '%s\n' "${top[@]}" "${guard[@]}" '' 'def ondisk(f):' '    f.flush()' '    flushed(f.fileno())' > "$r/$f"
+  ca_commit "$r" 0 'feat(engine): flush the records'; s[0]=$(git -C "$r" rev-parse HEAD)
+  printf '%s\n' "${top[@]}" "${guard[@]}" '' 'def ondisk(f):' '    f.flush()' '    os.fsync(f.fileno())' > "$r/$f"
+  ca_commit "$r" 1 'fix(engine): [P1] conveyor/pylib/tables.py:14 The flush is slow.'; s[1]=$(git -C "$r" rev-parse HEAD)
+  printf '%s\n' "${top[@]}" '    os.fsync(fd)' '' 'def ondisk(f):' '    f.flush()' '    os.fsync(f.fileno())' > "$r/$f"
+  ca_commit "$r" 2 'fix(engine): [P1] conveyor/pylib/tables.py:6 The flush is slow.'; s[2]=$(git -C "$r" rev-parse HEAD)
+  ca_run "$r" "$o/root.json" --diff "${s[0]}"
+  jq -e '.patternHits == []' "$o/root.json" > /dev/null \
+    || fail "commitaudit.py --diff ${s[0]}: the guarded os.fsync fallback of flushed() reported: $(jq -c .patternHits "$o/root.json")"
+  ca_run "$r" "$o/ondisk.json" --diff "${s[1]}"
+  jq -e --arg f "$f" '[.patternHits[] | [.patternId, .file, .line]] == [["raw-fsync", $f, 14]]' "$o/ondisk.json" > /dev/null \
+    || fail "commitaudit.py --diff ${s[1]}: the raw os.fsync in ondisk() not reported: $(jq -c .patternHits "$o/ondisk.json")"
+  ca_run "$r" "$o/bare.json" --diff "${s[2]}"
+  jq -e --arg f "$f" '[.patternHits[] | [.patternId, .file, .line]] == [["raw-fsync", $f, 6]]' "$o/bare.json" > /dev/null \
+    || fail "commitaudit.py --diff ${s[2]}: the unguarded os.fsync of flushed() not reported: $(jq -c .patternHits "$o/bare.json")"
+  ca_run "$r" "$o/all.json" --since all --diffs all
+  jq -e --arg a "${s[2]}" --arg b "${s[1]}" '[.diffSignatures[] | select(.id == "raw-fsync") | [.commits, .sampleShas]]
+    == [[2, [$a, $b]]]' "$o/all.json" > /dev/null \
+    || fail "commitaudit.py --since all --diffs all: raw-fsync not counted in exactly ${s[1]} and ${s[2]}: $(jq -c .diffSignatures "$o/all.json")"
+}
