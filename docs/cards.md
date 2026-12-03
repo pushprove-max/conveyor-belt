@@ -440,7 +440,12 @@ no longer waits on the question, the decision closes.
 card and its issue: when they are spent, the answer blocks the card.
 
 A card can ask 2 decisions. A third request blocks the card with the reason "asked more than 2 decisions". A
-decision file that is not in this form also blocks the card, and the reason says why. Only the build session can ask:
+decision file that is not in this form also blocks the card, and the reason says why. A build on Codex, OpenCode or
+another CLI cannot wait for your answer: its question blocks the card, and the card keeps the question in
+`kept/<card id>/decision.json` in the state folder. `conveyor.sh decide <card id> <option number>` then keeps that
+option as your decision, and `decide <card id> <decision>` keeps your words. `retry` starts a new build with it. For a
+card of a GitHub issue, the decision is kept in `decided/<issue>.md` in the state folder, and the brief of each next
+card of the issue has it after the issue's text. Only the build session can ask:
 the file that a fix or rebase session writes is removed, and the card does not wait. The decision file is never part
 of the card's change: the work that a blocked or shut card keeps does not have it.
 

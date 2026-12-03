@@ -4,7 +4,8 @@
 # session on Claude Code asks: each build session of cardbuild() (lib/card.sh) runs through buildsession(), a build's
 # resume by the rule Mutation checks too (mutsession(), lib/mutate.sh), and
 # session() removes the file that any other session leaves, unread; one of another CLI has no session to resume, so its
-# request blocks the card. askowner() records a decision step with the question and options; the card keeps its slot and its
+# request blocks the card, its checked question kept (askkept()) for `conveyor.sh decide <card> <option number>` to
+# keep that option as the owner's decision for the card's next build (decidekept()). askowner() records a decision step with the question and options; the card keeps its slot and its
 # worktree and waits, with no time limit, for `conveyor.sh decide <card> <option number>` (decideanswer()), or for
 # `conveyor.sh shut`, which ends its process. The answer resumes the same Claude session (the id of its
 # <worktree>.claudelast) with the chosen option as its next message. A card asks ASKMAX times at most: one more request
@@ -23,14 +24,36 @@ ASKNOTOWNER="an answer not the owner's, "
 ASKNOTWHO="${ASKNOTOWNER%, } (auto decide's or a Foreman's)"
 # The decision file of <worktree> as one compact {question, options}: one JSON object of those two keys alone, the
 # question a text of 1 to ASKQMAX characters, 2 to 4 options each a text of 1 to ASKOMAX characters, none blank. Any
-# other shape prints why and fails.
-askread() { # <worktree>
+# other shape prints why and fails. With <file> (a question askowner() kept, askkept()), that file is read in place of
+# <worktree>'s, and named in the reason.
+askread() { # <worktree> [<file>]
   local r
   r=$(jq -cs --argjson q "$ASKQMAX" --argjson o "$ASKOMAX" 'select(length == 1) | .[0]
     | select(type == "object" and (keys == ["options", "question"]) and (.question | type == "string" and test("\\S") and length <= $q)
-      and (.options | type == "array" and length >= 2 and length <= 4 and all(type == "string" and test("\\S") and length <= $o)))' "$1/$ASKFILE" 2>/dev/null) \
-    && [ -n "$r" ] || { echo "its decision file $ASKFILE is not one JSON object of a question (up to $ASKQMAX characters) and 2 to 4 options (up to $ASKOMAX characters each), so the engine did not ask the owner"; return 1; }
+      and (.options | type == "array" and length >= 2 and length <= 4 and all(type == "string" and test("\\S") and length <= $o)))' "${2:-$1/$ASKFILE}" 2>/dev/null) \
+    && [ -n "$r" ] || { echo "its decision file ${2:-$ASKFILE} is not one JSON object of a question (up to $ASKQMAX characters) and 2 to 4 options (up to $ASKOMAX characters each)$([ -n "${2:-}" ] || echo ', so the engine did not ask the owner')"; return 1; }
   printf '%s\n' "$r"
+}
+# Where askowner() keeps the checked question of <card>'s build on another CLI, which blocks: beside its kept work.
+askkept() { printf '%s\n' "$ST/kept/$1/decision.json"; } # <card>
+# The owner's decisions kept for the next builds of GitHub issue <issue> (decideissue()), which the brief puts after
+# the issue's body (issuepart(), lib/session.sh): the section under DECIDEHEAD that carddecide() keeps in a body.
+issuedecided() { printf '%s\n' "$ST/decided/$1.md"; } # <issue>
+# The kept decisions of the GitHub issue <issue json> (issuedecided()), for the brief; nothing for none, or for a card
+# with no GitHub issue (number 0: carddecide() keeps them in its body). Fails when they are there but cannot be read:
+# a brief without them would build against the owner's decision.
+decidedpart() { # <issue json>
+  local n f d
+  n=$(jq -r '.number | numbers' <<<"$1"); [[ $n =~ ^[1-9][0-9]*$ ]] || return 0
+  f=$(issuedecided "$n"); [ -e "$f" ] || return 0
+  d=$(<"$f") && printf '%s' "$d"
+}
+# Option <n> of <question> (askread()'s output) of <card>; when it has none, why on stderr, naming how many it has, and fails.
+askoption() { # <card> <question json> <option number>
+  local o
+  o=$(jq -r --arg a "$3" 'select($a | test("^[1-9]$")) | .options[($a | tonumber) - 1] | strings' <<<"$2")
+  [ -n "$o" ] || { echo "conveyor: card $1 asked a decision of $(jq '.options | length' <<<"$2") options: give the number of one, 1 to $(jq '.options | length' <<<"$2"), not $(printf '%q' "$3"); nothing changed" >&2; return 1; }
+  printf '%s\n' "$o"
 }
 # One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints
 # the fields of the step's line; fails with the reason the card is blocked with.
@@ -67,7 +90,10 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   q=$(askread "$wt") || { askspent "$wt" "$4"; echo "$q"; return 1; }
   s=$(jq -ce --argjson f "$4" 'select(.step == "build" and (.agent // "claude") == "claude" and (.id | type == "string" and test("^[0-9A-Za-z-]+$")) and (.model | type == "string" and . != ""))
     | {id, seat: {model, agent: "claude", effort: ($f.effort | strings // "")}}' "$wt.claudelast" 2>/dev/null) && id=$(jq -r .id <<<"$s") \
-    || { askspent "$wt" "$4"; echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it"; return 1; }
+    || { askspent "$wt" "$4"; f=$(askkept "$c")
+      # Its checked question kept, for decide (decidekept()); a keep that fails says decide cannot take a number of it.
+      if mkdir -p "${f%/*}" 2>/dev/null && printf '%s\n' "$q" 2>/dev/null > "$f"; then f=''; else rm -f "$f"; f="; its question could not be kept in $f, so decide takes no option number of it"; fi
+      echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it$f"; return 1; }
   rm -f "$wt.decided"; record "$c" "$2" decision ok "$(jq -c '{decision: .}' <<<"$q")"
   # No time limit: the answer (decideanswer(): the owner's, auto decide's or a Foreman's) or the end of this process (shut) ends the wait. Looked for
   # each LIVE seconds (the pack's tunables.live), as a running step's live record is written.
@@ -143,7 +169,9 @@ askspent() { # <worktree> <the asking session's fields> [reason] [step: build (t
 # and no line when the card waits on no decision: testaction.sh then reads the call as a decision kept on the card
 # (carddecide(), lib/testcardact.sh: in its entry, or in its GitHub issue's body). Exit 2 and a line when the number
 # is no option, or the card was answered already, or when the card waits on no decision and the decision is only
-# digits: a bare option number is no decision in words, and carddecide() would keep it as the decision text. With --asked <time> (the Board's option buttons: the time of the
+# digits: a bare option number is no decision in words, and carddecide() would keep it as the decision text; but such a
+# number, or a decision in words, of a card with a kept question (its build on another CLI asked, askowner()) goes to
+# decidekept(). With --asked <time> (the Board's option buttons: the time of the
 # decision line whose question the button shows), exit 2 and a line, never 3, unless the card waits on that very
 # decision: a button of a question the card no longer asks (it asks another, or it was answered, shut or blocked) never
 # answers another question, nor keeps its number as a blocked card's decision.
@@ -164,17 +192,58 @@ decideanswer() { # <card> <option number> [--asked <time>]
     [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] && [ "$(jq -r .at <<<"$q")" = "$at" ] \
       || { echo "conveyor: card $1 waits on no decision asked at $(printf '%q' "$at") now: it asks another, or it was answered, shut or blocked; nothing changed" >&2; return 2; }
   else
-    # A bare number names an option of an asked decision: with none waiting, carddecide() would keep the number itself.
-    [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] || { [[ $2 =~ ^[0-9]+$ ]] || return 3
+    # A bare number names an option of an asked decision: with none waiting, carddecide() would keep the number itself;
+    # of a card whose build on another CLI asked and blocked, an option of its kept question, and words its decision
+    # (decidekept(): a card of a GitHub issue too, which carddecide() refuses).
+    [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] || { [ ! -e "$(askkept "$1")" ] || { decidekept "$1" "$2"; return; }
+      [[ $2 =~ ^[0-9]+$ ]] || return 3
       echo "conveyor: card $1 waits on no decision its build session asked, so $2 names no option: give the decision in words; nothing changed" >&2; return 2; }
   fi
   q=$(jq -c .d <<<"$q")
-  o=$(jq -r --arg a "$2" 'select($a | test("^[1-9]$")) | .options[($a | tonumber) - 1] | strings' <<<"$q")
-  [ -n "$o" ] || { echo "conveyor: card $1 asked a decision of $(jq '.options | length' <<<"$q") options: give the number of one, 1 to $(jq '.options | length' <<<"$q"), not $(printf '%q' "$2"); nothing changed" >&2; return 2; }
+  o=$(askoption "$1" "$q" "$2") || return 2
   case ${CONVEYOR_DECIDEBY:-} in '' | decision) ;; *) echo "conveyor: CONVEYOR_DECIDEBY is $(printf '%q' "$CONVEYOR_DECIDEBY"): it is decision (an answer not the owner's) or unset (the owner's); nothing changed" >&2; return 2 ;; esac
   d=$wt.decided.$$; printf '%s\n' "$2" ${CONVEYOR_DECIDEBY:+"$CONVEYOR_DECIDEBY"} > "$d" || { rm -f "$d"; echo "conveyor: the answer of card $1 could not be written to $d; nothing changed" >&2; return 2; }
   ln "$d" "$wt.decided" 2>/dev/null || { rm -f "$d"; echo "conveyor: card $1 has an answer to its decision already; nothing changed" >&2; return 2; }
   rm -f "$d"
   rm -f "$wt/$ASKFILE"
   echo "conveyor: card $1 goes on with option $2: $o"
+}
+# `conveyor.sh decide <card> <option number | decision>` of a card whose build on another CLI asked a decision and was
+# blocked (askowner()): option <n> of its kept question (askkept(), checked again by askread()), or the decision in
+# words, is kept as the owner's decision for the card's next build, under the lock: on a card with no GitHub issue by
+# carddecide() (lib/testcardact.sh), on a card of a GitHub issue by decideissue(); `retry` then starts a new build with
+# it in its brief, and no session is resumed. Exit 2 and a line, nothing changed, for a number that is no option (it
+# names how many there are), a kept file of another shape (named), a blank decision, and an answer that is not the
+# owner's (CONVEYOR_DECIDEBY: the decision is kept as the owner's). Else the keeper's own exit and lines.
+decidekept() { # <card> <option number | decision>
+  local q o=$2
+  if [[ $2 =~ ^[0-9]+$ ]]; then
+    q=$(askread "" "$(askkept "$1")") || { echo "conveyor: card $1 kept the question its build asked, but $q; nothing changed" >&2; return 2; }
+    o=$(askoption "$1" "$q" "$2") || return 2
+  fi
+  [[ -n ${o//[[:space:]]/} ]] || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
+  [ -z "${CONVEYOR_DECIDEBY:-}" ] || { echo "conveyor: an answer to the question card $1 kept is kept as the owner's decision for its next build, so it is the owner's alone, not one of CONVEYOR_DECIDEBY $(printf '%q' "$CONVEYOR_DECIDEBY"); nothing changed" >&2; return 2; }
+  if [[ $1 =~ -0$ ]]; then locked carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi
+}
+# The owner's decision <decision> on <card> of a GitHub issue, whose build on another CLI asked (decidekept()), under
+# the lock: added to the issue's kept decisions (issuedecided()), under DECIDEHEAD with the scope line
+# DECIDECARD and a heading of its time, each line quoted, as carddecide() keeps one; the brief of each next card of
+# the issue holds them after its body (issuepart()). Refused, naming its state (tcfixed(), lib/partwait.sh), when the
+# card or the issue's last card is in flight, landed or closed: no card then builds with it. Exit 2 and a line when
+# refused; 1 when a record does not read or is not written. Nothing changes then.
+decideissue() { # <card> <decision>
+  local n f b='' at why c
+  n=$(cardall "$1" | jq -rs 'map(select(.step == "picked")) | first | .issue | numbers') && [[ $n =~ ^[1-9][0-9]*$ ]] \
+    || { echo "conveyor: the GitHub issue of card $1 could not be read from its lines; nothing changed" >&2; return 1; }
+  for c in "$1" "$(stdb ask issue cards "$n" 2>/dev/null | jq -rs 'map(.card | strings) | last // ""')"; do
+    [ -n "$c" ] || continue
+    why=$(tcfixed "$c") || { echo "conveyor: the lines of card $c could not be read; nothing changed" >&2; return 1; }
+    [ -z "$why" ] || { echo "conveyor: card $c of issue #$n $why, so no next card would build with the decision; nothing changed" >&2; return 2; }
+  done
+  f=$(issuedecided "$n")
+  [ ! -e "$f" ] || b=$(<"$f") || { echo "conveyor: the decisions kept for issue #$n in $f could not be read; nothing changed" >&2; return 1; }
+  at=$(clock)
+  mkdir -p "${f%/*}" && jq -rn --arg b "$b" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'"\n\n" + ($b | decided($h; $n; $at; $d) | sub("\\A\n+"; ""))' > "$f.new" \
+    && mv -f "$f.new" "$f" || { rm -f "$f.new"; echo "conveyor: the decisions kept for issue #$n could not be written to $f; nothing changed" >&2; return 1; }
+  echo "conveyor: issue #$n keeps the owner's decision of $at: its next card is built and reviewed with it (give the blocked card back with \`conveyor.sh retry $n\`)"
 }

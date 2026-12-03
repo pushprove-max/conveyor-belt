@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # The brief is generated: the fixed header, the issue (with a split slice's parent issue), the card's record, and the rulings naming the issue's areas,
 # from the ruling log the pack names (rulings.log; ~/ is the user's home); a pack that names none gives no rulings.
-# The brief's issue part, up to its card record, with the withdrawn Done-when items after the body (withdrawnpart(), lib/dwgone.sh) and <parent> (parentbrief(), lib/paths.sh) after them when given (card() puts a main-red fix card's grown entry in its place).
+# The brief's issue part, up to its card record, with the owner's decisions kept for a GitHub issue (decidedpart(), lib/decision.sh) and the withdrawn Done-when items after the body (withdrawnpart(), lib/dwgone.sh) and <parent> (parentbrief(), lib/paths.sh) after them when given (card() puts a main-red fix card's grown entry in its place).
 issuepart() { # <issue json> [<parent>]
-  local w; w=$(withdrawnpart "$1") || return 1; jq -r --arg w "$w" --arg p "${2:-}" '"# Issue #\(.number): \(.title)\n\n\(.body)\($w)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
+  local w d; w=$(withdrawnpart "$1") && d=$(decidedpart "$1") || return 1; jq -r --arg w "$w" --arg d "$d" --arg p "${2:-}" '"# Issue #\(.number): \(.title)\n\n\(.body)\($d)\($w)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
 }
 brief() { # <card> <issue json> <header>
   local log

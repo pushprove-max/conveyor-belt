@@ -175,7 +175,12 @@
   the command writes the text, the command says which card and exits 1: that card can be built without the
   decision. An id that names no card is
   refused: the command says it is no card id. It refuses a decision that is only a number
-  when the card does not wait on a question that its build session asked: give the decision in words. When it refuses,
+  when the card does not wait on a question that its build session asked: give the decision in words. When a build on
+  another CLI than Claude Code asked a question and the card blocked, the card keeps that question. Then a number
+  keeps the text of that option as the decision, and words keep the words. A number that is not one of the options is
+  refused, and the line says how many options there are. On such a card of a GitHub issue, the decision is kept in
+  `decided/<issue>.md` in the state folder, under `## Owner decisions`, and the brief of each next card of the issue
+  has it after the issue's text: give the card back with `conveyor.sh retry <issue>`. When it refuses,
   it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
 - `conveyor.sh decide <card id> <option number> [--asked <time>]` answers a card that waits for your decision: its
