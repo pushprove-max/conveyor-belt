@@ -46,6 +46,10 @@ class PatternScan(unittest.TestCase):
             (act('pattern-scan', '--diff', 'f' * 120), ['testaction', 'pattern-scan', '--diff', 'f' * 120]),
             (act('pattern-scan', '--since', '1d', '--model', 'codex:gpt-6.1-sol:minimal'), ['testaction', 'pattern-scan', '--since', '1d', '--model', 'codex:gpt-6.1-sol:minimal']),
             (act('pattern-scan', '--since', '3650d', '--area', 'conveyor/lib/'), ['testaction', 'pattern-scan', '--since', '3650d', '--area', 'conveyor/lib/']),
+            # --source: each value the host takes (patternscan()), and both with --diff, which the host allows.
+            (act('pattern-scan', '--source', 'commits'), ['testaction', 'pattern-scan', '--source', 'commits']),
+            (act('pattern-scan', '--source', 'selfheals', '--since', '30d'), ['testaction', 'pattern-scan', '--source', 'selfheals', '--since', '30d']),
+            (act('pattern-scan', '--diff', 'main~3..main', '--source', 'both'), ['testaction', 'pattern-scan', '--diff', 'main~3..main', '--source', 'both']),
             (act('pattern-scan-file', ID), ['pattern-scan', 'file', ID]),
             (act('pattern-scan-file', ID, '--cards', '1,3', '--edit', '3', 'A title', 'Line one\nLine two'),
              ['pattern-scan', 'file', ID, '--cards', '1,3', '--edit', '3', 'A title', 'Line one\nLine two']),
@@ -70,8 +74,10 @@ class PatternScan(unittest.TestCase):
         bad += [('--model', m) for m in ('claude:opus', 'gemini:m:high', 'claude:m:ultra', 'claude::high', 'claude:-x:high', 'claude:m:high;id',
                                          'claude:claude-opus-5-5:minimal', 'codex:gpt-6.1-sol:max', 'antigravity:gem-1:minimal')]
         bad += [('--since', s) for s in ('-1', 'a..b', '', 's' * 121, '0d', '00d', '3651d', '10000d')] + [('--diffs', 'some')]
+        # --source: any value but commits, selfheals or both (the host's exit 2), its case or spacing changed included.
+        bad += [('--source', s) for s in ('', 'all', 'Commits', 'selfheal', 'both ', 'commits,selfheals', '-x', 'both;id')]
         bodies = [act('pattern-scan', k, v) for k, v in bad] + [
-            act('pattern-scan', '--area'), act('pattern-scan', '--area', 'a', '--area', 'b'), act('pattern-scan', '--output', 'x'),
+            act('pattern-scan', '--area'), act('pattern-scan', '--area', 'a', '--area', 'b'), act('pattern-scan', '--source', 'commits', '--source', 'both'),act('pattern-scan', '--output', 'x'),
             act('pattern-scan', '--since', 'all', '--diff', 'main'), act('pattern-scan', 'stop'), act('pattern-scan', 'stop', 'nope'),
             act('pattern-scan', 'stop', ID, 'x'), act('pattern-scan-file'), act('pattern-scan-file', 'nope'),
             act('pattern-scan-file', ID, '--cards', '0'), act('pattern-scan-file', ID, '--edit', '2', 'A title'),

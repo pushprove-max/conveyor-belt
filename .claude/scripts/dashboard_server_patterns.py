@@ -3,8 +3,8 @@
 # own: the Tests page's Commit Pattern Scan, an admin's alone as the suite plan is (the handler's check), each value
 # checked here in the shape conveyor.sh takes it (patternscan() and tamodel(), lib/patternscan.sh and lib/testdebug.sh),
 # before any command is built from it; the host checks again what only it can see (a commit, a path, an installed CLI).
-# pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model
-# <cli>:<model>:<effort>] starts `testaction pattern-scan`, each flag at most once and never --since with --diff;
+# pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--source
+# <commits|selfheals|both>] [--model <cli>:<model>:<effort>] starts `testaction pattern-scan`, each flag at most once and never --since with --diff;
 # pattern-scan stop <id> stops it (`testaction pattern-scan stop`); pattern-scan-file <id> [--cards <n>,...] [--edit <n>
 # <title> <body>]... files its cards (`pattern-scan file`, as suite-plan-file: suite_plan_script()); and
 # pattern-scan-dismiss <id> <pattern id> --why <reason> marks one of its patterns an accepted limit (`pattern-scan dismiss`).
@@ -25,6 +25,7 @@ PS_SIDE = re.compile(r'(?!-)[A-Za-z0-9_./^~:-]+')  # one side of --diff: a commi
 PS_SINCE = re.compile(r'(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_./-]{0,119}')
 PS_PATTERN = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a pattern's id, as psdismiss() takes it
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
+PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it
 PS_EFFORTS_LINE = re.compile(r"EFFORTS='(\{.*\})'")
 
 
@@ -79,7 +80,7 @@ def ps_since_ok(x):
     return PS_SINCE.fullmatch(x) is not None
 
 
-PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--model': pattern_scan_model_ok}
+PS_FLAGS = {'--since': ps_since_ok, '--area': ps_area_ok, '--diff': ps_diff_ok, '--diffs': PS_DIFFS.__contains__, '--source': PS_SOURCES.__contains__, '--model': pattern_scan_model_ok}
 
 
 def pattern_scan_ok(a, v):
