@@ -158,6 +158,19 @@ out=$(source "$SRC/filing-cause.sh" && FT_UNREAD=none.md FT_STDIN='' FT_DWODD=''
 [[ $out == *none.md*'cannot be read'*'## Done when'* ]] || fail "donewhen_refusal with the unread body file none.md did not name it; output: $out"
 }
 # Only the last body counts, as gh files the last of a repeated `--body` or `-b`.
+# Bug caught: GH_FIELDOPT read a field option only with a blank or `=` after it, but gh's flag parser also takes a
+# field joined to it (`-fbody=<v>`), so both body readers took an earlier `body=` field and a last body with no
+# Benefit: line (inline_bodies) or no section (dw_bodies) passed. A field option word written with a quote (`'-f'`)
+# is one dw_bodies cannot read: it is refused by that word, not read past.
+t_joinfield() {
+case_ joinfield
+# good: the proof input's first field value, written as the proof writes it (`body=$'...'`).
+local good="body=\$'Benefit: a row.\n## Done when\n- The row shows.'"
+nobenefit "gh api repos/example/alpha/issues -f title=x -f $good -fbody='See body=Benefit: example'"
+nodonewhen "gh api repos/example/alpha/issues -f title=x -f $good -Fbody='Benefit: a row.'"
+oddbody "gh api repos/example/alpha/issues -f title=x -f $good '-f' body='See body=Benefit: example'" "'-f'"
+filed "gh api repos/example/alpha/issues -f title=x -f 'body=Benefit: a row.' -f$good"
+}
 t_lastbody() {
 case_ lastbody
 # Bug caught: filing_part added a `"$(cat <file>)"` body's file to the Done-when text even when a later `--body`
@@ -279,7 +292,7 @@ askd parts 7 --new "Part one" "$yes" "Part two" "$no" "Part three" "$yes"
   || fail "ask alpha parts 7 --new, part two with no Done-when section, did not end 2 naming part 2 with nothing filed (exit $rc): $err"
 }
 
-cases=(hook lastbody ask)
+cases=(hook joinfield lastbody ask)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

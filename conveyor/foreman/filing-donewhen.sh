@@ -15,8 +15,9 @@
 # shape (`"$(cat a.md b.md)"`, `"$(cat a.md)"x`) prints its option word and exits 4.
 # The words before the option are matched whole from the text start (pre), as in inline_bodies, so an option written
 # inside a quote (a title's `--body "`) is text. A body in any other place (a `printf` piped in) is not read, so the
-# check refuses it. A word Bash reads as a body option (`-b<v>`, `--body`, `--body=<v>`) that is not written bare from
-# its first character (`'-bText'`, `"--body"`, `\-b`) is a shape this reader does not read: it prints that word and
+# check refuses it. A word Bash reads as a body option (`-b<v>`, `--body`, `--body=<v>`) or a field option (`-f<v>`,
+# `-F`, `--field`, `--raw-field=<v>`) that is not written bare from its first character (`'-bText'`, `"--body"`, `\-b`,
+# `'-f'`) is a shape this reader does not read: it prints that word and
 # exits 4, unless the word before it is a bare option of gh's that takes the next word as its value (`--title '-b is a
 # flag'`), and that option is no option's value itself.
 dw_bodies() {
@@ -36,7 +37,8 @@ dw_bodies() {
     # `--title '-b is a flag'` the next word is no value. Any other word before it (`--web`, `-b<v>`) takes no value.
     iv=''
     [[ $p =~ $GH_VALOPT ]] && [ -z "$pv" ] && iv=1
-    if [[ $m == *[\'\"\\]* ]] && [[ $(shell_word "$m") =~ ^(-b|--body(=|$)) ]] && ! [[ $m =~ ^(-b|--body(=|$)) ]] \
+    if [[ $m == *[\'\"\\]* ]] && [[ $(shell_word "$m") =~ ^(-[bfF]|--(body|field|raw-field)(=|$)) ]] \
+      && ! [[ $m =~ ^(-[bfF]|--(body|field|raw-field)(=|$)) ]] \
       && [ -z "$iv" ]; then
       printf '%s\n' "$m"; return 4
     fi
@@ -68,8 +70,9 @@ dw_bodies() {
 # GH_VALOPT: a bare option word of gh's that takes the next word as its value (`--title`, `-t`: whole, with no value of
 # its own, as `-b<v>` has).
 # GH_FIELDOPT: a `gh api` field option and the blank or `=` before its `<name>=<value>` word (`-f body=x`), as the body
-# readers find a `body=` field (dw_bodies, inline_bodies).
-GH_FIELDOPT='(-f|-F|--field|--raw-field)[[:space:]=]+'
+# readers find a `body=` field (dw_bodies, inline_bodies). gh's flag parser also takes the field joined to a short
+# option (`-fbody=x`, `-Fbody=@x.md`), so `-f` and `-F` need no blank; `--field` and `--raw-field` need one or `=`.
+GH_FIELDOPT='(-[fF]|--field[[:space:]=]|--raw-field[[:space:]=])[[:space:]=]*'
 GH_VALOPT='^(-[abFfHlmpqRTtX]|--(title|body|body-file|assignee|label|milestone|project|repo|template|recover|field|raw-field|header|method|input|jq))$'
 # owned <text> <option> <word>: 0 when the option word found right after the text (a `--body`, `-b<v>` or `-f`, matched
 # whole from the text start by a body reader: inline_bodies, the cat bodies of filing_part, dw_bodies) is the value of
@@ -226,6 +229,6 @@ issue_no_donewhen() {
 donewhen_refusal() {
   if unread_refusal '"## Done when" section'; then :
   elif [ -n "$FT_DWODD" ]; then
-    printf 'Not run: the body option %s is written with a quote, a backslash or a cat that is not one whole word of one plain file name, so its "## Done when" section could not be checked. Write it as --body <text>, -b <text> or --body "$(cat <file>)", and run the command again.' "$FT_DWODD"
+    printf 'Not run: the body option %s is written with a quote, a backslash or a cat that is not one whole word of one plain file name, so its "## Done when" section could not be checked. Write it as --body <text>, -b <text>, -f body=<text> or --body "$(cat <file>)", and run the command again.' "$FT_DWODD"
   else printf '%s' "$ISSUEFORM_WHY"; fi
 }
