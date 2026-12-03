@@ -111,6 +111,19 @@ t_issueformnbsp() {
   done
 }
 
+# Bug caught: the gate counted the Done-when headings with an awk rule whose whitespace was a space or a tab alone,
+# while DONEWHEN's jq (DWSECT) reads a no-break space (U+00A0) as whitespace too. A second unfenced heading with a
+# no-break space after "Done when", or after its "##", passed as one heading, and DONEWHEN read only the first
+# section's item x, never y. Each body is refused, naming both heading lines.
+t_issueformnbsphead() {
+  local b out n s=$' '
+  for b in $'## Done when\n- x\n## Done when'"$s"$'\n- y' $'## Done when\n- x\n##'"$s"$'Done when\n- y'; do
+    n=$(jq -Rsc "$DWSECT"'[dwheads(.), dwbullets(.)]' <<<"$b")
+    [ "$n" = '[[1,3],["x"]]' ] || fail "DWSECT read the headings and items $n of the body '$b', not [[1,3],[\"x\"]]: the case no longer shows the bug"
+    ! out=$(issueform "$b") && [ "$out" = "${ISSUEFORM_TWICE//<lines>/1, 3}" ] || fail "issueform did not refuse the body '$b' naming its headings at lines 1, 3: $out"
+  done
+}
+
 # Each engine template files a body issueform passes, with the bullet the issue's design names for it. Each case files
 # through the template's own function, as the loop calls it: a template with no section is refused by gh_write.
 t_issueformflaky() {

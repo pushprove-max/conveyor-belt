@@ -19,8 +19,8 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
-from unittest import mock
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
@@ -74,12 +74,17 @@ def slices(*names):
 # by the owner, then retried (owner-shut, retried); b2 (#2) its process gone (process-gone); b4 (#4) asked the owner
 # (askfile); b5 (#5) a failed session with a spent (cli-crash); b11 (#11) a review stall (timeout); b7 (#7) timed out,
 # then its issue shut by hand (SHUT: timeout); b8 (#8) no change; b9 (#9) its worktree (other); b10 (#10) blocked 9
-# days ago (left out). Split: s1 (#20) a priced split call into e1 (landed) and e2 (a build with no price, on the
-# belt), both split-slice; s2 (#24) filed #25, whose card f1 landed; k1 (#21) kept, landed; k2 (#22) kept 9 days ago
-# (left out). Origins: github-issue and split-slice in the 24 hours, o1 (no origin: other) and g2 3 days ago for d7.
+# days ago (left out); b1r, the retry of #1 after b1, blocked again (no-change): its metrics sum both runs, so its
+# spend is its own run's alone (metrics.thisRun), $2, not the $5 of both. Split: s1 (#20) a priced split call into the
+# entries e1 and e2, whose cards c1 (landed) and c2 (a build with no price, on the belt) are split-slice (each card
+# found by its entry, testactions/cards.json); c1's grown change cut into the entry e3, whose card c3 is a slice of
+# that split too; s1 retried, and its next run s1r (#20, no split line of its own) a parent under s1's split; s2 (#24)
+# filed #25, whose card f1 landed; k1 (#21) kept, landed; k2 (#22) kept 9 days ago (left out). Origins: github-issue
+# and split-slice in the 24 hours, o1 (no origin: other) and g2 3 days ago for d7.
 LINES = [
     pk("b1", 1), ln("b1", 1, "08:00", "build", "ok", **B), bl("b1", 1, "09:20", "build: session failed (exit 1)", spent={"step": "build", **F}),
     ln("b1", 1, "09:30", "closed", "ok", reason="@OWNSHUT"),
+    pk("b1r", 1, hm="09:40"), ln("b1r", 1, "10:00", "build", "ok", **B), bl("b1r", 1, "10:20", "build: the session made no change"),
     pk("b2", 2), ln("b2", 2, "08:00", "build", "ok", **B), bl("b2", 2, "08:30", "@GONE"),
     pk("b4", 4), bl("b4", 4, "08:00", "build: the session changed nothing and asks the owner: which file?"),
     pk("b5", 5, "review-followup"), bl("b5", 5, "08:00", "build: session failed (exit 1)", spent={"step": "build", **F}),
@@ -91,9 +96,12 @@ LINES = [
     at(DAYS9, "b10", 10, "08:30", "blocked", "fail", reason="build: the session made no change"),
     pk("s1", 20), ln("s1", 20, "10:00", "split", "split", **F, sec=30, split={**SP, "verdict": "split", "slices": slices("A", "B"), "cards": ["e1", "e2"]}),
     ln("s1", 20, "10:01", "closed", "ok"),
-    pk("e1", 0, "split-slice", "10:30", noIssue="Split part of #20"), ln("e1", 0, "11:00", "build", "ok", **B),
-    ln("e1", 0, "11:30", "landed", "ok", sha="a2", product=False),
-    pk("e2", 0, "split-slice", "10:30", noIssue="Split part of #20"), ln("e2", 0, "11:00", "build", "ok", tokens={"claude": 500000, "codex": 0}),
+    pk("s1r", 20, hm="10:40"), ln("s1r", 20, "11:00", "build", "ok", **B),
+    pk("c1", 0, "split-slice", "10:30", noIssue="Split part of #20", entry="e1"), ln("c1", 0, "11:00", "build", "ok", **B),
+    ln("c1", 0, "11:10", "grown", "split", grown={"files": 9, "limit": 6, "mode": "on", "verdict": "split", "why": "", "cards": ["e3"]}),
+    ln("c1", 0, "11:30", "landed", "ok", sha="a2", product=False),
+    pk("c2", 0, "split-slice", "10:30", noIssue="Split part of #20", entry="e2"), ln("c2", 0, "11:00", "build", "ok", tokens={"claude": 500000, "codex": 0}),
+    pk("c3", 0, "split-slice", "11:20", noIssue="Split part of #20", entry="e3"), ln("c3", 0, "11:40", "build", "ok", **B),
     pk("s2", 24), ln("s2", 24, "10:00", "split", "split", **F, sec=30, split={**SP, "verdict": "split", "slices": slices("C"), "filed": [25]}),
     ln("s2", 24, "10:01", "closed", "ok"),
     pk("f1", 25, "split-slice", "10:30"), ln("f1", 25, "11:00", "build", "ok", **B), ln("f1", 25, "11:30", "landed", "ok", sha="a4", product=False),
@@ -105,7 +113,9 @@ LINES = [
     at(DAYS3, "g2", 3, "11:00", "picked", "ok", title="G2", origin="github-issue"), at(DAYS3, "g2", 3, "11:10", "build", "ok", **B),
     at(DAYS3, "g2", 3, "11:30", "landed", "ok", sha="a5", product=False),
 ]
-RETRIED = ("b1",)
+RETRIED = ("b1", "s1")
+# The cards with no GitHub issue by entry (TACARDS): each slice's entry and the card it has now.
+TAC = {"cards": [{"id": f"e{n}", "card": f"c{n}"} for n in (1, 2, 3)]}
 # A declined line 9 days old (DECLINED): it goes to declinedRest, so the history holds one; k1's pushed line above
 # puts k1 in pushedCards.
 DECLINED = {"id": "d1", "time": f"{DAYS9}T00:00:00Z", "card": "k1", "issue": 21, "finding": "[P2] a.txt:1 a nit", "by": "judge",
@@ -151,21 +161,26 @@ class Same(unittest.TestCase):
         write(os.path.join(st, "cards.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] not in RETRIED))
         write(os.path.join(st, "retried.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] in RETRIED))
         write(os.path.join(st, "declined.jsonl"), json.dumps(DECLINED) + "\n")
+        write(os.path.join(st, "testactions", "cards.json"), json.dumps(TAC))
         os.makedirs(os.path.join(d, "cards"))
         write(os.path.join(d, "bin", "gh"), GH)
         os.chmod(os.path.join(d, "bin", "gh"), 0o755)
         env = {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}", "TZ": "UTC", "CONVEYOR_TEST_POOL": f"2:{d}/slots",
                "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
         cls.shrc, out, cls.sherr = snapfix.bash(SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, cls.shhist, **env)
-        cls.pyrc, cls.py, cls.pyerr = None, None, ""
+        cls.pyrc, cls.py, cls.pyerr, cls.zones = None, None, "", None
         if cls.shrc != 0:
             return
         got, cls.shsum, keys, consts = out.splitlines()
         cls.want = jqv.loads(got)
         pout, perr = io.StringIO(), io.StringIO()
         args = [a for a in snapfix.snapargs(main, d, json.loads(consts)) if not a.startswith(KEYS)]
-        with contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr), mock.patch.dict(os.environ, {"TZ": "UTC"}):
-            cls.pyrc = assemble.run(st, [*args, *json.loads(keys)])
+        # The tz key (snapargs()) sets UTC for the snapshot itself; the process stays in a zone that is not UTC
+        # (awayzone()), so test_clock_zone_put_back sees whether the run put back the zone it found.
+        with snapfix.awayzone() as zn:
+            with contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr):
+                cls.pyrc = assemble.run(st, [*args, *json.loads(keys)])
+            cls.zones = (zn, time.tzname)
         cls.pyerr = perr.getvalue()
         if cls.pyrc == 0:
             cls.py = jqv.loads(pout.getvalue())
@@ -189,17 +204,22 @@ class Same(unittest.TestCase):
         jq/metrics.jq), so they were missing where the shell's give each blocked card's category, each split's spend
         and each origin's cards; a blocked card was sorted with no bwhy, as the snapshot was given none; and history()
         (snaptail.py) failed on a card record with a fraction (the fixture's $0.5 steps: a Num of pylib/views.py, which
-        copy.deepcopy could not copy), so the Python snapshot printed no record at all."""
+        copy.deepcopy could not copy), so the Python snapshot printed no record at all. Also: splitgroups() that
+        credits only a parent with a split line of its own (s1r left out) or gives a split no slice its grown change
+        was cut into (c3 left out), and a spend of a retried run's summed metrics in place of its own (thisRun)."""
         rec = self.shared()
         want = self.want
         # The shell snapshot reaches what the fixture is built for: each category but none, a split and a kept
         # outcome with children and leftOut, and two origins in each window; without it the comparison proves little.
         bs = want["blockedSpend"]
         self.assertEqual({k: (v["blocked"]["cards"], v["retried"]["cards"]) for k, v in bs.items()},
-                         {"owner-shut": (0, 1), "askfile": (1, 0), "cli-crash": (1, 0), "timeout": (2, 0), "no-change": (1, 0),
+                         {"owner-shut": (0, 1), "askfile": (1, 0), "cli-crash": (1, 0), "timeout": (2, 0), "no-change": (2, 0),
                           "process-gone": (1, 0), "other": (1, 0)}, bs)
+        # b1r's own run ($2, b8 has none), not both runs of #1 ($5): a spend of the summed metrics charges b1 again.
+        self.assertEqual(bs["no-change"]["blocked"]["usd"], 2, bs)
+        # Split parents s1, its retry s1r (no split line of its own) and s2; slices c1, c2, f1 and c3 (by c1's grown line).
         so = want["splitOutcome"]
-        self.assertEqual((so["split"]["cards"], so["split"]["children"], so["split"]["leftOut"], so["kept"]["cards"]), (2, 3, 1, 1), so)
+        self.assertEqual((so["split"]["cards"], so["split"]["children"], so["split"]["leftOut"], so["kept"]["cards"]), (3, 4, 1, 1), so)
         for w in ("h24", "d7"):
             self.assertGreater(want[w]["github-issue"]["cards"], 0, want[w])
             self.assertGreater(want[w]["split-slice"]["usd"], 0, want[w])
@@ -233,6 +253,14 @@ class Same(unittest.TestCase):
             self.assertTrue(v, f"the shell's history has no {k}")
         self.assertEqual(py, sh, "the history file: the Python snapshot's first, the shell's second")
         self.assertEqual(rec["historySum"], json.loads(self.shsum), "historySum: the Python snapshot's first, the shell's second")
+
+    def test_clock_zone_put_back(self):
+        """Bug caught: a patch of TZ around the Python snapshot put the variable back but not the process's clock, so
+        on a host outside UTC each later test in the process ran at UTC (assemble.zone() put back the UTC it saw)."""
+        self.shared()
+        z = self.zones
+        assert z is not None, "the Python snapshot did not run"
+        self.assertEqual(z[1], z[0], "the Python snapshot left the process's clock at another zone than the one it found")
 
     def test_no_blocked_and_no_split_cards_as_jq(self):
         """Bug caught: with no card that ended blocked or split (no card at all, or one landed card), the port left a

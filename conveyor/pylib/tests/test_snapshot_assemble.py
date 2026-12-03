@@ -315,8 +315,8 @@ class Turn(unittest.TestCase):
         """Bug caught: in the daemon the snapshot reads the folder's database in memory outside the folder's turn, so a
         state call of the same folder (staterun()) writes the records in the middle of the snapshot's read. What must
         stay true: a state call through the daemon waits while the snapshot's read of that folder holds the turn. The
-        snapshot is paused inside its read (at the retried lines, read in the transaction that gives the card lines
-        since its kept copy); a `stdb append cards` sent through the daemon then must
+        snapshot is paused inside its read (at the card lines since its kept copy, state.since(), so a card read moved
+        out of the turn fails too); a `stdb append cards` sent through the daemon then must
         wait for the turn, the records unchanged, and go on once the read ends; the snapshot holds the records as they
         were. Two daemon calls in threads, as the daemon serves each call in a thread of its own: the wait is on the
         turn's lock, which no call in one thread can show."""
@@ -339,13 +339,15 @@ class Turn(unittest.TestCase):
                 self.lock.release()
         setattr(tables, "NEWLOCK", Turnlock)  # noqa: B010 (a lock of another type than the module's)
         state = importlib.import_module("pylib.state")
-        real, snap = state.answer, []
+        real, snap = state.since, []
 
-        def answer(db, q, a):
-            if threading.current_thread() is snap[0] and (q, a) == ("lines", ["retried"]) and not paused.is_set():
+        # The pause is at the card read itself (state.since() of cards), not at a later read in its turn: a card
+        # read moved before the turn then pauses outside it, and the append goes on.
+        def since(db, folder, a):
+            if threading.current_thread() is snap[0] and a[:1] == ["cards"] and not paused.is_set():
                 paused.set()
                 go.wait(60)
-            return real(db, q, a)
+            return real(db, folder, a)
         new = line("c20261110T040000-ex-12", 12, "picked", "04:00:00", title="twelve")
         got = {}
 
@@ -358,7 +360,7 @@ class Turn(unittest.TestCase):
                                                         *[(b"A", a.encode()) for a in self.args], (b"D", b""))))
         app = threading.Thread(target=call, args=("append", (b"F", self.st.encode()), (b"A", b"append"), (b"A", b"cards"), (b"D", b""),
                                                   (b"I", (new + "\n").encode()), (b"E", b"")))
-        with mock.patch.object(state, "answer", answer):
+        with mock.patch.object(state, "since", since):
             snap[0].start()
             self.assertTrue(paused.wait(60), "the snapshot never read the card lines")
             app.start()

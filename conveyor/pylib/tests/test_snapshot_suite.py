@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -159,8 +160,10 @@ def shellparts():
 
 
 def stale(st, src):
-    """versions.json as an earlier hour left it for the source src."""
-    write(os.path.join(st, "bench", "swe", "versions.json"), json.dumps({"key": f"{src} 2026-11-09T05", "versions": [{"name": "v0.1.0", "commit": "abc"}]}))
+    """versions.json as the hour before NOW's left it for the source src: one hour old, so a snapshot that keeps the
+    list longer than its hour (a day) reads it in place of the source."""
+    hour = time.strftime("%Y-%m-%dT%H", time.gmtime(NOW - 3600))
+    write(os.path.join(st, "bench", "swe", "versions.json"), json.dumps({"key": f"{src} {hour}", "versions": [{"name": "v0.1.0", "commit": "abc"}]}))
 
 
 class Same(unittest.TestCase):
@@ -240,7 +243,8 @@ class Same(unittest.TestCase):
     def test_url_source_read_again(self):
         """Bug caught: when the bench source is a URL (no folder) that git can read and versions.json holds only an
         earlier hour's list, the Python snapshot gives that stale list and does not read the source again with
-        git ls-remote, as the shell does once its cache hour ends."""
+        git ls-remote, as the shell does once its cache hour ends. The kept list is one hour old (stale()), so a list
+        kept for a day fails here too."""
         with tempfile.TemporaryDirectory() as d:
             # A git bundle: a file, not a folder, that git ls-remote reads as it reads a URL, with no network.
             repo, bundle = os.path.join(d, "r"), os.path.join(d, "src.bundle")

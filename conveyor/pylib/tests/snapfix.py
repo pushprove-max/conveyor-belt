@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
 test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py, test_snapshot_queued.py,
-test_snapshot_presets.py): the run of a jq program or a shell function of the engine on a fixture, the text of one, the
-Python snapshot's args for a fixture, a fixture's file and git command, and card rows; no cases
+test_snapshot_presets.py, test_snapshot_blockspend.py): the run of a jq program or a shell function of the engine on a
+fixture, the text of one, the Python snapshot's args for a fixture, a fixture's file and git command, a zone that is
+not UTC (awayzone()), and card rows; no cases
 of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
+import contextlib
 import json
 import os
 import re
 import subprocess
+import time
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
@@ -78,6 +81,24 @@ def write(path, text):
 def gitdo(repo, *a):
     """git -C repo a, as a fixed committer; an exit not 0 fails the test."""
     subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+
+
+@contextlib.contextmanager
+def awayzone():
+    """The process's TZ, and its clock with it (time.tzset()), at XST+5, a zone that is not UTC, while the block runs,
+    as on a host outside UTC; both put back after it. Yields that zone's time.tzname, which a snapshot run in the block
+    must leave as it found it."""
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "XST+5"
+    time.tzset()
+    try:
+        yield time.tzname
+    finally:
+        if old is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
 
 
 def bash(script, *args, **env):

@@ -699,16 +699,23 @@ boardtests() {
 # source its log names (`TESTRUN lines`, linesof below; testlines.tsv beside the passes, conveyor/lib/testlines.sh),
 # each with the source's content then (a git blob). A change touches a record when it changes or removes a line the
 # test ran, or adds lines where the test ran (conveyor/jq/ranlines.jq, which the engine's list of a card's tests
-# reads too: cachereaders()). A record whose blob is gone counts as touched. With no record file (no engine here, a
-# state folder with none), each test file, as before.
+# reads too: cachereaders()). A record whose blob is gone counts as touched. A record of a run on another version of
+# the test file or of an input of its last pass than TXFROM has (its tree none, or another that differs there:
+# linesoff() of conveyor/lib/testlines.sh, as the engine's list reads its records) is not read: the test file is
+# listed, as with no record. Bug: such a record, which ran other lines, left a test that runs the changed line off the
+# list. With no record file (no engine here, a state folder with none), each test file, as before.
 LINESREC=
 ranlines() {
-  local f=$1 ts rows b d=''
+  local f=$1 ts rows b d='' tr
   ts=$(cat)
   [ -n "$ts" ] || return 0
   [ -n "$LINESREC" ] || LINESREC=${PASSES:+${PASSES%/*}/testlines.tsv}
-  [ -s "$LINESREC" ] && [ -f conveyor/jq/ranlines.jq ] || { printf '%s\n' "$ts"; return 0; }
+  [ -s "$LINESREC" ] && [ -f conveyor/jq/ranlines.jq ] && [ -f conveyor/lib/testlines.sh ] && tr=$(git rev-parse -q --verify "$TXFROM^{tree}" 2>/dev/null) \
+    || { printf '%s\n' "$ts"; return 0; }
   rows=$(awk -F'\t' -v f="$f" 'NR == FNR { want[$0] = 1; next } $2 == f && ($1 in want)' <(printf '%s\n' "$ts") "$LINESREC")
+  # shellcheck disable=SC2034 # STATE and TESTCACHE are read by conveyor/lib/testlines.sh (linesoff())
+  [ -z "$rows" ] || rows=$(STATE=$LINESREC TESTCACHE=$PASSES; . conveyor/lib/testlines.sh && rowsless "$rows" "$(linesoff . "$rows" "$tr")") \
+    || { printf '%s\n' "$ts"; return 0; }
   [ -n "$rows" ] || { printf '%s\n' "$ts"; return 0; }
   grep -vxF -f <(cut -f1 <<<"$rows") <<<"$ts"
   while IFS= read -r b; do

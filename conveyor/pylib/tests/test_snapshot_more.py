@@ -283,6 +283,17 @@ class Record(unittest.TestCase):
         empty = snapmain.out(inputs([], []))
         self.assertEqual([empty["belt"], empty["landed"], empty["landedCount"]], [[], [], 0])
 
+    def test_first_go_counted(self):
+        """Bug caught: cost.firstGoCount left at 0 (or firstGoOf not counting the reviewed landings), so Cost shows 0%
+        GO on the first review for every Python snapshot with reviewed landings. Two landed today: g1 GO at its first
+        review, g2 NO-GO then GO; lib/snapshot.sh gives 1 GO of 2, a share of 0.5."""
+        rv = [{"step": "review", "result": r, "time": f"2026-11-10T0{n}:00:00Z"} for n, r in enumerate(("GO", "NO-GO", "GO"), 1)]
+        runs = [snapfix.card("g1", 7, "landed", "2026-11-10T00:30:00Z", "2026-11-10T02:00:00Z", steps=rv[:1]),
+                snapfix.card("g2", 8, "landed", "2026-11-10T01:30:00Z", "2026-11-10T04:00:00Z", steps=rv[1:])]
+        cs, ws = metrics.cardruns(runs, snapfix.NOW, [], 60, "needs yes:")
+        r = snapmain.out(inputs(cs, ws))
+        self.assertEqual([r["cost"][k] for k in ("firstGo", "firstGoCount", "firstGoOf")], [0.5, 1, 2])
+
 
 # Open issues that wait on each other (1 and 2; 3, 4 and 5 through 4's other repository line, open), one waiting on a
 # landed issue (6 on 9) and one on an issue that is not open (7 on 8).

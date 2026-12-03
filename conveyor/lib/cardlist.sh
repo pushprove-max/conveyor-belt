@@ -327,21 +327,25 @@ covwhy() { # <why file> <list file>
 # list gave only a count of files, so a list that ran more than it should could not be read for why; and a file the
 # coverage map selected for a change to the body of flaky() was given cov:conveyor/lib/flaky.sh, not cov:flaky.
 listreasons() { # <worktree>
-  local ch c l r rr='' n=0
+  local ch c l r rr='' n=0 tr
   local -A rw=()
   ch=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null) || return 1
   # reader:<src>: the first line of the change, as readersin() reads it (lessshared()), whose readers (cachereaders())
   # hold the file. Bug: the first input of the file's last pass that the change touched was named, a file most tests
   # read (sharedRead) too, which readersin() rules out: a change to tests/lib.sh and e.txt gave reader:tests/lib.sh.
+  # The rows of the lines each test ran are read as readersin() reads them (pyreaders(); its twin readerssh()), of the
+  # card's HEAD tree (tr): bug, a row of another version of a helper the test reads left it off its own source's
+  # readers here, so the reason named the change's first file (reader:a.txt for a reader of s.js alone).
   if [ ${#READADD[@]} != 0 ]; then
     c=$(git -C "$1" -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- 2>/dev/null) || return 1
     c=$(lessshared "$1" "$c")
+    tr=$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || tr=''
     while IFS= read -r l && [ "$n" -lt ${#READADD[@]} ]; do
       [ -n "$l" ] || continue
       while IFS= read -r r; do
         [ -n "$r" ] && [ -z "${rw[$r]:-}" ] || continue
         rw[$r]=1; rr+=$r$'\t'${l#*$'\t'}$'\n'; n=$((n + 1))
-      done < <(cachereaders "$l" "$1" | grep -xF -f <(printf '%s\n' "${READADD[@]}"))
+      done < <(cachereaders "$l" "$1" "$tr" | grep -xF -f <(printf '%s\n' "${READADD[@]}"))
     done <<<"$c"
   fi
   # Each input from a file: the map, or a list of many files, is past the length of one argument. A map that cannot be read is none ($tm[0] null).
