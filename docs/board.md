@@ -1762,7 +1762,7 @@ issue number, as a link, and the issue title.
 
 ## Tests page
 
-The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the
+The Tests tab shows, from top to bottom: the Test map with the Suite speed box beside it, the Commit patterns box, the
 figures, the table of test files, Test edits by cards, Removed by Optimize, and Recent actions. The settings of the
 tests are in the Test settings panel, after the Tests panel on the same tab.
 
@@ -1807,6 +1807,40 @@ wall time and the CPU seconds of the newest full-suite run before the plan and o
 with all the cards in it. A run that started before the last card landed does not count, even when it ended after it.
 The times after show after the next full-suite run. With no full-suite run before the plan, the drawer says that there
 are no times to compare.
+
+The Commit patterns box (Commit Pattern Scan) finds the kinds of bugs that come back in your git history, and proposes cards to stop them.
+The box shows how many commits main has had since the last scan, or "Not scanned yet". It also shows how many of the
+landed patterns now come back less often than before, as "X of Y landed patterns reduced recurrence".
+
+Pick the commits to scan in **Scan**:
+
+- **Incremental**: the commits since the last scan, or all commits when no scan ran yet.
+- **Last 30d**: the commits of the last 30 days.
+- **All commits**: the whole history.
+- **Area / file**: the whole history of one path. Type the path, such as `src/`.
+- **Diff scan**: the commits of one range. Type `base..head`, or the SHA of one commit.
+
+The scan runs on the Tests model. To use a different model for one scan, pick a CLI, a model and an effort in
+**Model**. **Run scan** starts the scan (`conveyor.sh testaction pattern-scan`, in [commands](commands.md)). It changes
+nothing. With no Tests model and no model picked, the button is off and says why. While the scan runs, the box shows a
+bar of the time used, the text of the session as it comes, **Stop** and **Copy**. Only an admin can start or stop a
+scan.
+
+When a scan is done, its drawer opens in the box. The patterns are in groups by tier: Lint checks, Test invariants,
+Area rules, Brief hints, Refactors and Ignored rules. Each pattern shows its severity, how many times a week it comes
+back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. Under each pattern are its
+cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
+origin is on GitHub), its text, and a fold where you can edit its title and text. **File N selected cards** files the
+cards that you checked, with your edits (`conveyor.sh pattern-scan file`). A card that is filed shows "Filed as" and
+its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
+(`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
+cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss** and **File N selected
+cards** send to the build machine.
+
+Each landed pattern shows how many times a week it came back before its card landed and after: Before → After. A
+chip says "Helped" when it comes back less often now, "Still recurring" when it does not, and "Waiting for commits"
+until a scan counts the commits after the landing. A pattern with no signature shows "Not measured": a scan cannot
+count it.
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the

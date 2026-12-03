@@ -1354,8 +1354,8 @@ strong.text-pill { font-weight: 700; }
   .tests:has(> .tests-map + .tests-speed) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tests:has(> .tests-map + .tests-speed) > :not(.tests-map):not(.tests-speed) { grid-column: 1 / -1; }
 }
-.tests-speed, .tests-speed-plan, .tests-speed-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
-.tests-speed-edit { margin-left: var(--sp-3); }
+.tests-speed, .tests-speed-plan, .tests-speed-cards, .tests-patterns, .tests-patterns-drawer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-dismiss { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }

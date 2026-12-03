@@ -387,7 +387,7 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
 # testacts() lists), the one running now, else the queued one asked first, null when none; a record that says running
 # whose runner is gone (as testacts() sets it failed) is none; latest: the pattern scan that ended done last (the
 # greatest end), {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, patterns, cards,
-# skipped}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
+# skipped, filed (each card filed: {"<n>": its issue or card}, as spfile() writes it; {} with none)}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
 # store (psstore()): watermarkSha; commitsSinceWatermark, the commits on main after the watermark (null with no
 # watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the effectiveness of each
 # landed pattern with both rates: [{id, landedSha, baselinePerWeek, afterPerWeek, delta: afterPerWeek -
@@ -401,7 +401,8 @@ pssnap() {
   r=$(jq -c '($ARGS.positional | map(tonumber)) as $d | [.[] | select(.state == "running" and (.pid | IN($d[]) | not))]
     + ([.[] | select(.state == "queued")] | sort_by(.asked)) | .[0]' --args "${dead[@]}" <<<"$a") && [ -n "$r" ] || r=null
   s=$(jq -c '[.[] | select(.state == "done")] | max_by(.end) | if . == null then null else {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs,
-    patterns: (.patterns // []), cards: (.cards // []), skipped: (.skipped // [])} end' <<<"$a") && [ -n "$s" ] || s=null
+    patterns: (.patterns // []), cards: (.cards // []), skipped: (.skipped // []),
+    filed: ((.filed | objects | with_entries(select(.value | strings))) // {})} end' <<<"$a") && [ -n "$s" ] || s=null
   if [ ! -e "$TESTACTS/$PSSTORE" ]; then w=$PSEMPTY
   else w=$(jq -cs "$PSSTOREOK" "$TESTACTS/$PSSTORE" 2>/dev/null) && [ -n "$w" ] || w='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": null}'; fi
   h=$(jq -r '.watermarkSha | strings' <<<"$w")

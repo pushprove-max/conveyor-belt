@@ -159,8 +159,8 @@
 #           with its labels and reasons, and every open issue) and readAt (when the build of the record's snapshot
 #           began: by this machine's clock from the live feed, else the host's snapshotAt; older than updatedAt when
 #           the snapshot is; null from a snapshot that does not say).
-#   tests   the Tests page, of the same record (repo null when none is; repos and others as the Board's): tests (the
-#           snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
+#   tests   the Tests page, of the same record (repo null when none is; repos and others as the Board's): repoUrl (its
+#           repository's https address, else null), tests (the snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
 #           filed for it ($TAFILED) with its url, state (closed for an open one the snapshot's open issues lack), landed commit, fix and the proof's before and after CPU s, the pack's test
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
 #           actions, each with its text, allowed, the pack's models by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
@@ -588,7 +588,7 @@ PANELS_JQ='
       # Board'"'"'s Close its issue as done, or by hand): it is closed. With no list of open issues it stays as it is.
       def shut($o): if $o != null and .state == "open" and (.issue | IN($o[]) | not) then .state = "closed" else . end;
       def testsOf: . as $r | (.snap.open.issues | if type == "array" then [.[].issue] else null end) as $oi
-        | {repo, tests: (.snap.tests | if type != "object" then null
+        | {repo, repoUrl: (.repoUrl // null), tests: (.snap.tests | if type != "object" then null
         elif (.files | type) == "array" then .files |= map(if type == "object" then (.runs |= runsOf($r))
           | if (.failures | type) == "array" then .failures |= map(if type == "object" then tag($r) else . end) else . end
           | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),

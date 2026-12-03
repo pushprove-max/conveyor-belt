@@ -539,6 +539,10 @@ q '.panels.tests.data | (.testActions.actions | map([.id, .text])) == [["0123456
 # Bug (#178): the Tests page had no test map to show, nor a tool to build it with. Each project's own reaches it.
 q '.panels.tests.data | .testMap == {state: "none", tool: "V8 coverage", build: null} and .others.widgetshop.testMap == null' \
   "the Tests part holds its project's test map part"
+# Bug: the Tests part had no repository address, so a pattern scan's proof commits were links only once a test run
+# with a GitHub issue showed on the page. Each project's own, from its origin, reaches it.
+q '[.panels.tests.data.repoUrl, .panels.tests.data.others.widgetshop.repoUrl] == ["https://github.com/example/sample-project", "https://github.com/example/WidgetShop"]' \
+  "each Tests part carries its record's repository address"
 # Bug (#237): the Board had no drift watch to show beside the benchmark results. Each project's own reaches the
 # Benchmarks tab's part (#326: a tab of its own, so a part of its own).
 q '.panels.bench.data | .repo == "sample" and .drift == {before: {cards: 5}, after: {cards: 2}, small: ["after"]} and .others.widgetshop.drift == null' \

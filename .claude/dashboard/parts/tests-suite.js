@@ -137,15 +137,17 @@
     el.append(ul, apply);
     return el;
   }
-  // A card's editor (a fold): its title and its text, as typed here, else the plan's.
-  function editor(c, pk) {
-    const h = S.ctx.h, d = h('details', 'tests-speed-edit'), was = S.el && S.el.querySelector(`.tests-speed-card[data-item="card:${c.n}"] .tests-speed-edit`);
+  // A card's editor (a fold): its title and its text, as typed here, else the plan's. o: the box's class (its cards are
+  // .<cls>-card), the act of its fields and the most its text may be; the Commit patterns box's cards use it too
+  // (parts/tests-patterns.js).
+  function editor(c, pk, o = { cls: 'tests-speed', act: 'suite-card', max: FILE_MAX }) {
+    const h = S.ctx.h, d = h('details', `${o.cls}-edit`), was = S.el && S.el.querySelector(`.${o.cls}-card[data-item="card:${c.n}"] .${o.cls}-edit`);
     d.open = !!(was && was.open);
     const e = () => { if (!pk.edits.has(c.n)) pk.edits.set(c.n, { title: c.title, body: c.body }); return pk.edits.get(c.n); };
     const cur = pk.edits.get(c.n) || c;
     d.append(h('summary', null, 'Edit the title and text'),
-      field('suite-card-title', `Title of card ${c.n}`, cur.title, (v) => { e().title = v; }, { max: TITLE_MAX }),
-      field('suite-card-body', `Text of card ${c.n}`, cur.body, (v) => { e().body = v; }, { area: true, max: FILE_MAX }));
+      field(`${o.act}-title`, `Title of card ${c.n}`, cur.title, (v) => { e().title = v; }, { max: TITLE_MAX }),
+      field(`${o.act}-body`, `Text of card ${c.n}`, cur.body, (v) => { e().body = v; }, { area: true, max: o.max }));
     return d;
   }
   function cardList(p, pk) {
@@ -180,8 +182,9 @@
     return el;
   }
   // File the cards selected: each one edited here goes with its title and text; one with a title of more than one line
-  // or none, or with no text, is said and nothing is sent.
-  function fileCards(p, pk, sel) {
+  // or none, or with no text, is said and nothing is sent. action: suite-plan-file, or the Commit patterns box's
+  // pattern-scan-file, which takes the same arguments.
+  function fileCards(p, pk, sel, action = 'suite-plan-file') {
     const args = [p.id, '--cards', sel.map((c) => c.n).join(',')];
     for (const c of sel) {
       const e = pk.edits.get(c.n);
@@ -191,7 +194,7 @@
       if (!b) { say(`Not filed: the text of card ${c.n} is empty.`); return; }
       args.push('--edit', String(c.n), t, b);
     }
-    send('suite-plan-file', args, (t) => `Filed: ${t.replace(/\n/g, ' ')}`);
+    send(action, args, (t) => `Filed: ${t.replace(/\n/g, ' ')}`);
   }
   // Once the filed cards landed: the newest timed full-suite run at the plan's start against the newest one of a
   // commit that holds the cards (p.after, spsnap()): a run that ended after they landed may have tested an older commit.
@@ -228,6 +231,6 @@
       clockTook, field, plural, NO_SEAT, TITLE_MAX, draw } = shared);
     NAME = shared.ACTS['suite-plan'];
     Object.assign(S, { spTarget: TARGET, spPick: null });
-    return { suitePart };
+    return { suitePart, editor, fileCards, filedOf };
   });
 })();
