@@ -8,14 +8,16 @@ since it blocked, a change of its state (health no longer holds it blocked as th
 fresh_gone), an act logged under a standing kind (a row of a ruling log written at or after the block time health gives,
 and not marked void, nor the engine's log of a follow-up it let through: common_wake.act_row), a retry of the card id
 the line or health gives, or with neither, of a card of the issue the line names (its blocked line in retried.jsonl of
-the record's host, given back at or after that block time, or else the wake's time: common_wake.hostretried, read also
+the record's host, given back at or after that block time, or else the block time the line's first wake gives, or else
+the wake's time: common_wake.hostretried, read also
 when health does not read; issue 2712) or an AskUserQuestion of this
 turn whose one question names it and whose result is no error (one a hook denied never reached the owner). The lines
 are read from last-wake.txt only in a turn that the wake opens (a meta entry that holds it), and only for a project
 this Foreman watches (mine): wake text the owner pastes or quotes in a prompt is no wake, and another Foreman's
 project is not this one's. A card whose record's health does not read (the build host not reached) is still held: its
 block time is then read from the snapshot the watcher kept of that record for the card id its line names, and only
-when that snapshot does not list that card does its act count from the wake's time (last-wake.txt's).
+when that snapshot does not list that card does its act count from the block time the line's first wake gives, or,
+with none, from the wake's time (last-wake.txt's).
 The ruling logs read are this Foreman's own ($FD/rulings.jsonl) and the one of the record's host (common_wake.hostacts). A
 text names the card only by its id, or, for a card the line names by its issue ("#<n>"), by its project with that issue
 written together ("<project> #<n>", "<project> issue #<n>", not after a "/"), or by the GitHub repository of the
@@ -58,13 +60,25 @@ def wake_left(turn, w, repos):
     if not w or not turn["meta"] or w not in turn["opening"]:
         return []
     out = []
-    for x in common._read(common.FD + "/last-wake.txt").split("\n"):
-        line = x if NYR.fullmatch(x) else ""
-        m, i = re.match(r"[A-Za-z0-9._-]+: ", x), x.find(" is blocked since ")
-        if m and i > m.end() and re.match(r"[0-9T:-]+Z: ", x[i + len(" is blocked since "):]):
-            line = x[:m.end()] + "not yet reported: blocked " + x[m.end():i]
-        out += [line] if line and line not in out else []
+    for line, _ in wake_lines():
+        out += [line] if line not in out else []
     return [x for x in out if x.split(": ", 1)[0] in repos]
+
+
+def wake_lines():
+    """Each "not yet reported" line of last-wake.txt, in order, with the block time its first wake gives it
+    ("<repo>: <ref> is blocked since <time>: <why>", a time of the full form "YYYY-MM-DDTHH:MM:SSZ"), or "" when the
+    line gives none (watch-conveyor.sh unreported's) or gives it in another form."""
+    out, cut = [], " is blocked since "
+    for x in common._read(common.FD + "/last-wake.txt").split("\n"):
+        line, t = (x if NYR.fullmatch(x) else ""), ""
+        m, i = re.match(r"[A-Za-z0-9._-]+: ", x), x.find(cut)
+        tm = re.match(r"([0-9T:-]+Z): ", x[i + len(cut):]) if m and i > m.end() else None
+        if m and tm:
+            line = x[:m.end()] + "not yet reported: blocked " + x[m.end():i]
+            t = tm.group(1) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", tm.group(1)) else ""
+        out += [(line, t)] if line else []
+    return out
 
 
 def _cat(pattern):
@@ -169,6 +183,13 @@ class Cards:
         wake = common.FD + "/last-wake.txt"
         # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
         self.wt = todate(int(os.stat(wake).st_mtime)) if os.path.exists(wake) else ""
+        # The block time each line of the wake gives (wake_lines), read before the wake's time: a waiter delivers a
+        # wake after the card blocked, and a step taken between the two is a step on it (issue 2712 review). A line the
+        # wake holds twice takes the later time, and none when a copy of it gives none.
+        ws = {}
+        for line, t in wake_lines():
+            ws.setdefault(line, []).append(t)
+        self.ws = {k: max(v) if all(v) else "" for k, v in ws.items()}
         self.slug, self.hostacts, self.hostwait, self.hostretried = {}, {}, {}, {}
         self.auto, self.autoread = None, False
 
@@ -240,7 +261,7 @@ class Cards:
         n = nm.group(1) if nm else ""
         slug = self._slug(r) if n else self.slug.get(r, "")
         since, hc, hw = self.entry(r, ref, c, kind, kept)
-        since, c = since or self.wt, c or hc
+        since, c = since or self.ws.get(line, "") or self.wt, c or hc
         if names(self.turn["asks"], c, r, n, slug):
             return True
         if kind == "asks":
@@ -256,7 +277,8 @@ class Cards:
         """Whether `retry` gave back the card c at or after since, its block time (retried.jsonl on the record's host),
         read even when its health does not (issue 2712: a kept snapshot from before the retry held it). A line that
         names the card by its issue n alone, with no card id from it or health, takes a retry of any card of that issue
-        since the wake (since is then the wake's time): the card the wake named was that issue's blocked one. A line
+        since the block time its first wake gives, or else since the wake's time: the card the wake named was that
+        issue's blocked one. A line
         that names neither has none: a name can be shared."""
         if not c and not n:
             return False

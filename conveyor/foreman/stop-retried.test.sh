@@ -71,21 +71,22 @@ out=$(stop true); [ -z "$out" ] || fail "retried.jsonl [$(cat "$T/state/retried.
 }
 
 # A card's own first wake names it by its issue alone ("alpha: #7 is blocked since ...", no card id), put 2026-03-01,
-# with health not read and no kept snapshot read for a line of no card id. A retry of a card of #7 before the wake, or
-# of another issue's card (#8) after it, is no step on the wake's card; c7's retry after the wake is. Bug caught
-# (issue 2712 review): only a line with a card id was looked up in retried.jsonl, so the wake's line of #7 still held
-# the stop after `retry c7`, though the status line of c7 was cleared.
+# with health not read and no kept snapshot read for a line of no card id. A retry of a card of #7 before its block
+# time ($SINCE, the time the wake's line gives), or of another issue's card (#8) after it, is no step on the wake's
+# card; c7's retry on 2026-02-01, after the block but before the waiter put the wake, is. Bugs caught (issue 2712
+# reviews): only a line with a card id was looked up in retried.jsonl, so the wake's line of #7 still held the stop
+# after `retry c7`, though the status line of c7 was cleared; and the wake's line counted a retry from the wake's time,
+# not from the block time it gives, so a retry made while the wake was pending still held the stop.
 t_firstwake() {
 fixture firstwake "Conveyor: alpha: blocked: #7"$'\n'"alpha: #7 is blocked since $SINCE: tests failed"
 local out
 touch -t 202603011200 "$FD/last-wake.txt" || exit 1 # -t: macOS has no -d; local time, a day off at most
-{ line c7 blocked 2026-02-01T00:00:00Z; line c8 blocked 2026-06-01T00:00:00Z | jq -c '.issue = 8'; } > "$T/state/retried.jsonl" || exit 1
+{ line c7 blocked 2025-12-31T00:00:00Z; line c8 blocked 2026-06-01T00:00:00Z | jq -c '.issue = 8'; } > "$T/state/retried.jsonl" || exit 1
 out=$(stop)
-{ jq -e '.decision == "block"' <<<"$out" > /dev/null 2>&1 && grep -qF 'alpha: not yet reported: blocked #7' <<<"$out" \
-  && ! grep -qF '(card c7)' <<<"$out"; } \
-  || fail "wake put 2026-03-01 naming alpha #7 with no card id, health not read, retried.jsonl [$(cat "$T/state/retried.jsonl")], reply Idle: the stop was not refused for the wake's #7 line alone: $out"
-line c7 blocked 2026-06-01T00:00:00Z >> "$T/state/retried.jsonl" || exit 1
-out=$(stop true); [ -z "$out" ] || fail "the same, then c7 given back 2026-06-01 after the wake, reply Idle: the stop was refused: $out"
+{ jq -e '.decision == "block"' <<<"$out" > /dev/null 2>&1 && grep -qF 'alpha: not yet reported: blocked #7' <<<"$out"; } \
+  || fail "wake put 2026-03-01 naming alpha #7 blocked since $SINCE with no card id, health not read, retried.jsonl [$(cat "$T/state/retried.jsonl")], reply Idle: the stop was not refused naming #7: $out"
+line c7 blocked 2026-02-01T00:00:00Z >> "$T/state/retried.jsonl" || exit 1
+out=$(stop true); [ -z "$out" ] || fail "the same, then c7 given back 2026-02-01, after its block at $SINCE and before the wake was put, reply Idle: the stop was refused: $out"
 }
 
 cases=(noretry retried firstwake)
