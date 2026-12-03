@@ -1581,6 +1581,20 @@ runs from the checkout's root, it gives the built-in worker as a `test.poolComma
 ([configuration.md](../docs/configuration.md#which-tests-a-card-runs)). For Vitest, Jest, Go and Rust, it gives a card
 to write instead.
 
+**The bug history.** `python3 conveyor/tools/commitaudit.py --since <all|sha|tag|Nd> --out <file>`, run in the
+checkout, writes a JSON summary of the review findings in the git history to `<file>`. It changes no file but
+`<file>`. `--since <sha>` reads only the commits after that commit. `--since 30d` reads the commits of the last 30
+days. `--area <folder>` reads only the commits that change that folder. The summary counts the findings by
+severity and by follow-up depth. `cascades` names the files that got many findings in a week or many deep follow-ups.
+`hotspots` names the files that the most fix commits changed. `diffSignatures` counts the commits that added a known
+trap, such as a raw `os.fsync` or `realpath` call. `defenses` gives the size of the card rules and the lint commands.
+`--diffs none` skips the diff lines, and `--diffs all` reads all of them, not only the hotspots' lines. To check one
+change, give `--diff <base>..<head>` or `--diff <sha>`: `patternHits` names each trap line of that diff, with its
+file and line. Add your own traps in a JSON file with `--patterns <file>`: a list of `{"id", "regex", "reason"}`
+objects, with `side` (`add` or `del`), `files` and `exclude` (lists of globs) when you need them. Only a trap's `files`
+and `exclude` drop its hits: other text in the change never does. The built-in `raw-fsync` trap skips the file of
+the project's own flush, `conveyor/pylib/tables.py`. The summary is at most 128 KiB: longer lists are cut.
+
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
 report files, from the repository root (no `path`: the command's own output). After each test run, Conveyor reads
