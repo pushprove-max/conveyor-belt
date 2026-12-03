@@ -403,7 +403,9 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       [[ $bw =~ ^[0-9]+$ ]] || bw=''; [[ $bwa =~ ^([0-9]+:[0-9]+\ )*$ ]] || bwa=''; [[ $be =~ ^[0-9]+$ ]] || be=''
       # shellcheck disable=SC2034 # TEST_STEPWAIT, TEST_STEPWAITAT and TEST_STEPEND are read by testrec() (lib/testrun.sh) for card()'s test line
       [ "$bf" != true ] || { trc=$bt; sec=$bs; TEST_OWNSKIP=''; TEST_WAIT=''; stepwait none; TEST_STEPWAIT=$bw TEST_STEPWAITAT=$bwa TEST_STEPEND=$be; TEST_RUN=''; TEST_FREE=''; rm -f "$3.batch" "$3.idle"; locked waitlap "$1" "$3" || :; capowed "$1" "$2" "$3" "$5"; return 4; }
-      if kill -0 "$bp" 2>/dev/null; then [ -n "$w" ] || { : > "$3.idle"; sleep "$LIVE"; continue; }; else rm -f "$3.batch"; fi
+      # The batch card gone, its mark is read again under the lock before it goes (batchgone()): that card can land
+      # the card or fail it (landed, fail) and end between the read above and this look at its pid.
+      if kill -0 "$bp" 2>/dev/null; then [ -n "$w" ] || { : > "$3.idle"; sleep "$LIVE"; continue; }; else locked batchgone "$3" || continue; fi
     fi
     # Told to wait, it is stacked on that card instead when it can be (stackto()): fitted below onto the stack's base
     # (onto), not main, and reviewed there; not while a batch holds it, nor on the card that has the landing turn
@@ -755,6 +757,9 @@ gather() { # <card> <worktree> <the card's pid>; under the lock: prints the batc
   printf '%s\n' "${bc[@]}"
 }
 unbatch() { local m; for m in "$@"; do rm -f "$CARDS/$m.batch"; done; } # <card>...: out of the batch; each waits on at its claim, as before
+# <worktree>, under the lock, once the batch card that took it has ended: removes its <worktree>.batch unless that card
+# landed it or failed it first (landed or fail set, as settle() reads them); 1 then, and the mark stays for settle().
+batchgone() { ! jq -e 'objects | (.landed | . != null and . != false) or (.fail | . != null and . != false)' "$1.batch" >/dev/null 2>&1 || return 1; rm -f "$1.batch"; }
 # card()'s batch, its cards out of it (the card itself has no mark). The change the card's claim keeps is its own again,
 # not the batch's (gather()): a card stacked on it now (stackto()) is fitted onto main plus this card's change, never
 # onto one that holds the stacked card's own change already (it was then sent to a session to fit a change already

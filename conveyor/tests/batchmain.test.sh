@@ -185,6 +185,23 @@ EOF
   [ "$(tail -n 2 "$R/a.txt" | tr '\n' ' ')" = "seven eight " ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "main does not hold both changes, or a mark is left: $(cat "$R/a.txt"; ls "$T/$CASE/cards")"
 }
 
+# Bug it catches (the race t_stackbatch met under load): a card a batch took (c7 here, as #8 there) read its
+# <worktree>.batch with no landed and no fail set; before its look at the batch card's pid, that card landed it
+# (landed on the mark) and ended. settle() saw the pid gone and removed the mark, landed set, without reading it again,
+# so the card went on to land a change already on main. kill -0 on the batch card's pid is the weak point: there the
+# batch card publishes landed and ends, through the real settle(). The mark must be read again: settle() returns 3, the
+# mark kept with its landed set.
+t_batchlandedgone() {
+  setup '[]'; fx_wt 'echo seven >> b.txt' b.txt one
+  echo '{"by":"c6","pid":424242}' > "$FXWT.batch"
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck=""
+    kill() { [ "$*" = "-0 424242" ] || { command kill "$@"; return; }
+      jq -c ". + {landed: \"abc123\"}" "$FXWT.batch" > "$FXWT.batch.new" && mv -f "$FXWT.batch.new" "$FXWT.batch"; return 1; }
+    settle c7 7 "$FXWT" "Build the issue." land "$(issue 7 2026-01-01)"; echo "settle: $?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "settle: 3" ] && [ "$(jq -r .landed "$FXWT.batch" 2>/dev/null)" = abc123 ] \
+    || fail "c7 removed the mark of the batch that landed it and went on to land again: $(cat "$T/$CASE/run.out"; cat "$FXWT.batch" 2>/dev/null)"
+}
+
 # Bug: a batch that did not land left its card's claim keeping the whole batch's change (gather()). #8, out of the
 # batch and waiting on #7, was stacked (stackto()) onto main plus that change, #8's own change in it already: it went
 # to a session to fit a change that was there, gave way for it, and #9 went past it. unmate() makes the change #7's
