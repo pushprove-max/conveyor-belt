@@ -43,10 +43,14 @@ old=$(wpid); read -r g _ < "$FD/watchers.pid"
 wait_until "[ \"\$(ps -o pgid= -p $g | tr -d ' ')\" = $g ] && ps -o args= -p $old | grep -q '^sleep'" || fail "the stand-in's watcher $g is not its own group, or the stand-in $old has not ignored TERM yet"
 # The stop, as the Stop hook runs it: it runs on as the new waiter.
 echo '{}' | CONVEYOR_FOREMAN_WATCHERS='sleep 600' bash "$SRC/waiter.sh" > /dev/null 2>&1 & sw=$! # sleep: the new waiter's watcher
+# Issue 2714: while the old waiter is told to end, waiter.ending names it, so /units reads its watchers as starting.
+# Bug it catches: with no mark, /units said each watcher was down in the take-over's gap.
+wait_until "[ \"\$(cat $FD/waiter.ending 2>/dev/null)\" = $old ] && alive $old" || fail "no waiter.ending names the old waiter $old while the stop takes over: $(cat "$FD/waiter.ending" 2>&1)"
 # D1: the stand-in is gone within 15 s (10 s for the TERM, then the KILL), and the stop is the waiter that holds the lock.
 WAIT_CEILING=$(loadlimit 15) wait_until "! alive $old" || fail "the old waiter $old that ignores TERM still runs after $(loadlimit 15) s of a stop's take-over: $(cat "$FD/waiter.log")"
 wait_until "[ \"\$(wpid)\" = $sw ]" || fail "waiter.pid does not name the stop's waiter $sw: $(cat "$FD/waiter.pid"); $(cat "$FD/waiter.log")"
 alive "$sw" || fail "the stop $sw that took over did not run on as the waiter: $(cat "$FD/waiter.log")"
+wait_until "[ ! -e $FD/waiter.ending ]" || fail "waiter.ending is left after the stop wrote its own waiter.pid: $(cat "$FD/waiter.ending")"
 ! flock -n "$FD/waiter.lock" true || fail "no waiter holds waiter.lock after the stop took over: $(cat "$FD/waiter.log")"
 grep -q "the waiter $old did not stop in 10 s: killed" "$FD/waiter.log" || fail "the stop did not log the KILL of $old: $(cat "$FD/waiter.log")"
 # D2: the killed stand-in could not stop its watcher; the new waiter stops the group watchers.pid lists.

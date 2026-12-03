@@ -121,7 +121,8 @@ wait_until '[ "$(logged "is down until the next stop")" = 1 ]' || fail "a watche
 grep -qxF "echo \$\$ >> $T/starts; exit 1" "$FD/watchers.down" || fail "watchers.down does not name the watcher set down: $(cat "$FD/watchers.down")"
 stop "echo \$\$ >> $T/long; sleep 600"; rc=$? # sleep: a watcher that finds nothing
 [ "$rc" = 2 ] && grep -q '^WATCHER DOWN: ' "$T/wake" || fail "the stop did not deliver the WATCHER DOWN of the turn (exit $rc): $(cat "$T/wake")"
-! grep -q . "$FD/watchers.down" || fail "the next stop's waiter still names a watcher down in watchers.down: $(cat "$FD/watchers.down")"
+# Issue 2714: a new waiter that starts all four leaves no watchers.down. Bug it catches: a blank file left behind.
+[ ! -e "$FD/watchers.down" ] || fail "the next stop's waiter, which starts all its watchers, left a watchers.down: '$(cat "$FD/watchers.down")'"
 }
 
 # The same rule in the stop's waiter: it wakes the session, and the waiter that listens next leaves that watcher out.

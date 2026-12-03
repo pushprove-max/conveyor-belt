@@ -48,9 +48,9 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 # folder holding a role mark (session) that names a session, or its launcher's settings (settings.json). The line:
 #   foreman <session the mark names> <waiter.pid's pid> <its commit, - from a checkout> <its session> <1 when that pid
 #   runs conveyor/foreman/waiter.sh, else 0> <the commit the project runs now, as waiter.sh moved() reads it, empty when
-#   none> <each watcher, name:up, name:down, or name:starting while the waiter has not started all
-#   its watchers yet (watchers.pid missing, older than waiter.pid or short of them; one watchers.down names is down),
-#   while the waiter runs> <the waiter's state: listening, starting again
+#   none> <each watcher, name:up, name:down when watchers.down names it (the waiter gave up on it or leaves it
+#   out), else name:starting (not started yet, or in its restart's pause; each one while waiter.ending names the
+#   waiter), while the waiter runs> <the waiter's state: listening, starting again
 #   or down: <why>, as lib.sh waiter_state reads it from waiter.pid and waiter.log>
 # The waiter writes waiter.pid only once it holds waiter.lock, and holds it while it runs, so a live waiter.sh by that
 # pid holds the lock: the lock is not tried here, as a try that held it while a waiter started would make that waiter
@@ -77,18 +77,19 @@ foreman_line() {
       procs=$(p_procs)
       if awk -v p="$wpid" '$1 == p && index($0, "/conveyor/foreman/waiter.sh") { f = 1 } END { exit !f }' <<<"$procs"; then
         live=1
-        # The waiter writes waiter.pid, then watchers.pid again after each watcher it starts, a line for each one
-        # started (waiter.sh start). watchers.down, written before waiter.pid, names each watcher it leaves out
-        # (CONVEYOR_FOREMAN_DOWN): that one is down. Any other not running is starting while watchers.pid is missing,
-        # older than waiter.pid or names fewer watchers than the waiter starts; a waiter of an engine that writes no
-        # watchers.down is done starting once its watchers.pid is newer.
-        nw=$(p_mtimens "$fd/waiter.pid") nwp=$(p_mtimens "$fd/watchers.pid") out='' want=1 got=0
-        [ ! -f "$fd/watchers.down" ] || { out=$(cat "$fd/watchers.down" 2>/dev/null); want=4; }
-        for w in conveyor limit alerts idle; do ! grep -qxF "watch-$w.sh" <<<"$out" || want=$((want - 1)); done
-        [ -z "$nwp" ] || [ "$nwp" -lt "${nw:-0}" ] || got=$(grep -c '^[0-9]' "$fd/watchers.pid" 2>/dev/null)
-        gone=down; [ "${got:-0}" -ge "$want" ] || gone=starting
+        # Only the waiter knows when a watcher is down: it starts one that exited again after a pause, and gives up
+        # on one only past its restarts in an hour (WATCHER DOWN), then names it in watchers.down, as it names each one
+        # a held waiter leaves out (CONVEYOR_FOREMAN_DOWN; waiter.sh). So a watcher watchers.down names is down, and
+        # any other not running is starting: not started yet, or in the pause before its restart. waiter.ending, which
+        # a stop writes with the pid of the waiter it takes over from before its TERM, names a waiter that is ending:
+        # while waiter.pid names that pid, each watcher is starting, as the stop starts its own waiter next.
+        out='' ending=''
+        [ ! -f "$fd/watchers.down" ] || out=$(cat "$fd/watchers.down" 2>/dev/null)
+        { read -r ending _ < "$fd/waiter.ending"; } 2>/dev/null
         for w in conveyor limit alerts idle; do
-          s=$gone; ! grep -qxF "watch-$w.sh" <<<"$out" || s=down
+          s=starting
+          if [ "$ending" = "$wpid" ]; then watch="$watch${watch:+ }$w:$s"; continue; fi
+          ! grep -qxF "watch-$w.sh" <<<"$out" || s=down
           # The script, or the Python module a ported watcher execs into (its command line then names only the module).
           awk -v p="$wpid" -v n="/watch-$w.sh" -v m="pylib.foreman.watch_${w//-/_} " \
             '$2 == p && (index($0, n) || index($0 " ", m)) { f = 1 } END { exit !f }' <<<"$procs" && s=up
