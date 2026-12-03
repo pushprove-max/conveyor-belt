@@ -112,3 +112,28 @@ t_pslandoffmain() {
   [ "$RC" = 0 ] && [ "$out" = filed ] && [ "$(cat "$T/$CASE/run.out")" = "landed $h" ] \
     || fail "p-x, filed as #5: its landing at $x (off main) did not leave it filed, or, set landed at $x, its landing on main at $h did not set it landed at $h ($RC): $out / $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught: a store can hold a landed pattern whose signature no scan counts (raw-fsyn, kept by a parser from before
+# the signature check). The history scan's dossier gives it commits null, psstore() kept only its null afterPerWeek, and
+# the Board showed it Waiting for commits for ever. psstore() now keeps signatureKnown: false for p-legacy (a store
+# from before the field, with no signatureKnown key: the record the Board met) and p-typo (over a stale true), true for
+# p-ok, whose signature the dossier counts (0 commits); p-moved, landed again at another commit while the scan ran, and
+# p-none, which the dossier did not measure, keep no key ("absent": jq gives null for a missing key too).
+t_psstoresigknown() {
+  setup '[]'; local st=$ST/testactions l=1111111111111111111111111111111111111111 m=2222222222222222222222222222222222222222
+  mkdir -p "$st" || fail "no test actions' folder"
+  jq -cn --arg l "$l" --arg m "$m" '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [
+    {id: "p-legacy", status: "landed", landedSha: $l, signature: "raw-fsyn", afterPerWeek: null},
+    {id: "p-typo", status: "landed", landedSha: $l, signature: "raw-fsyn", signatureKnown: true, afterPerWeek: null},
+    {id: "p-ok", status: "landed", landedSha: $l, signature: "raw-fsync", afterPerWeek: null},
+    {id: "p-moved", status: "landed", landedSha: $m, signature: "raw-fsyn", afterPerWeek: null},
+    {id: "p-none", status: "landed", landedSha: $l, signature: "raw-fsyn", afterPerWeek: null}]}' > "$st/patterns.json"
+  echo '{"id": "0000000000c0", "action": "pattern-scan", "mode": "history", "area": null, "patterns": []}' > "$st/0000000000c0.json"
+  jq -cn --arg l "$l" 'def e($id; $n): {id: $id, landedSha: $l, commits: $n, weeks: (if $n == null then null else 1 end),
+    afterPerWeek: $n, baselineHealsPerWeek: null, afterHealsPerWeek: null};
+    {headSha: null, range: null, landed: [e("p-legacy"; null), e("p-typo"; null), e("p-ok"; 0), e("p-moved"; null)]}' > "$st/0000000000c0.facts"
+  fx_in '. "$SRC/lib/patternscan.sh" || exit 9; TESTACTS=$ST/testactions; r=$(cat "$TESTACTS/0000000000c0.json"); psstore "$r" "$r" || exit 3
+    jq -c "[.patterns[] | [.id, (if has(\"signatureKnown\") then .signatureKnown else \"absent\" end), .afterPerWeek]]" "$TESTACTS/patterns.json"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[["p-legacy",false,null],["p-typo",false,null],["p-ok",true,0],["p-moved","absent",null],["p-none","absent",null]]' ] \
+    || fail "a history scan whose dossier counts no commits of raw-fsyn did not keep signatureKnown false on p-legacy (no key before) and p-typo, true on p-ok, and no key on p-moved and p-none ($RC): $(cat "$T/$CASE/run.out")"
+}

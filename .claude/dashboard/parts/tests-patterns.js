@@ -368,7 +368,9 @@
     return d;
   }
   // Each landed pattern of the store: its rate a week before → after its card landed, and whether that helped. One with
-  // no signature is never measured (commitaudit.py landed() counts the commits of a signature only): Not measured.
+  // no signature is never measured (commitaudit.py landed() counts the commits of a signature only): Not measured. So
+  // is one whose signature a scan found it counts no commits of (signatureKnown false, psstore()): a typo such as
+  // raw-fsyn, which no later scan rates.
   function landed() {
     const h = S.ctx.h, xs = list(ps().patterns).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'landed');
     if (!xs.length) return null;
@@ -377,9 +379,9 @@
     ul.append(h('li', 'board-label', 'Landed patterns'));
     xs.forEach((x) => {
       const t = tracked().find((y) => y.id === x.id), li = h('li', 'tests-patterns-after'), said = h('span', 'tests-patterns-summary');
-      const sig = typeof x.signature === 'string' && x.signature !== '';
+      const named = typeof x.signature === 'string' && x.signature !== '', sig = named && x.signatureKnown !== false;
       const [word, tone] = t ? (t.afterPerWeek < t.baselinePerWeek ? ['Helped', 'ok'] : ['Still recurring', 'warn']) : sig ? ['Waiting for commits', 'quiet'] : ['Not measured', 'quiet'];
-      const rate = t ? `Before → After: ${t.baselinePerWeek} → ${t.afterPerWeek} a week` : sig ? 'Before → After: no rate after yet' : 'Before → After: no signature to count';
+      const rate = t ? `Before → After: ${t.baselinePerWeek} → ${t.afterPerWeek} a week` : sig ? 'Before → After: no rate after yet' : named ? 'Before → After: no scan counts its signature' : 'Before → After: no signature to count';
       li.dataset.item = `landed:${x.id}`;
       S.ctx.text.fill(said, `\`${x.id}\`${typeof x.summary === 'string' ? `: ${x.summary}` : ''}`, null, new Set(), 'notes');
       li.append(S.ctx.chip(rate, 'info'), ' ', S.ctx.chip(word, tone), ' ', said);

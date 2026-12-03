@@ -23,14 +23,14 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature,
-# baselinePerWeek, healIds, area}], landedSha, afterPerWeek, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
+# baselinePerWeek, healIds, area}], landedSha, afterPerWeek, signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
 # are objects, each with an id; else nothing (psstore() and pssnap() read it so).
 PSSTORE=patterns.json PSLOCK=patterns.lock
 PSSTOREOK='if length == 1 then .[0] else null end | objects | select(.patterns | type == "array" and all(.[]; type == "object" and (.id | type) == "string"))'
 # The store before any scan wrote it; a pattern of a scan's proposals as the store first keeps it, proposed.
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
-PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null,
+PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: null,
   healIds: ((.healIds | arrays) // []), baselineHealsPerWeek: null, afterHealsPerWeek: null};'
 
 # What the session is asked. The proposals are read from its PATTERN lines and CARD blocks (psparse()).
@@ -387,7 +387,9 @@ psend() { # <text file> <the record> <state>
 # the last N days, or from a later commit, or one from a commit with no watermark to hold it to, leaves it). And only
 # forward: never to a commit that does not hold the one it names (one that is no longer a commit is passed). Each
 # landed pattern that the dossier measured (its landed list, psfacts()) takes its afterPerWeek, while it is still landed
-# at that landedSha (null for one with no known signature, which clears a rate kept from before), and its
+# at that landedSha (null for one with no known signature, which clears a rate kept from before), signatureKnown
+# (false when the dossier counts no commits of its signature: none, or one no scan counts, which no later scan
+# measures, so the Board shows it Not measured, not Waiting for commits; true when it counts them), and its
 # baselineHealsPerWeek and afterHealsPerWeek (the self-heals a week on the files of its healIds, before and after
 # landedSha; null for one with none). A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
 psstore() { # <the record> <its proposals>
@@ -414,7 +416,7 @@ psstore() { # <the record> <its proposals>
           | ($n | psentry($area)) as $x
           | if $i == null then .patterns += [$x] elif .patterns[$i].status == "proposed" then .patterns[$i] = $x else . end)
       | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .afterPerWeek = $e.afterPerWeek
-        | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
+        | .signatureKnown = (($e.commits | type) == "number") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
       && taput "$f" "$new" && rc=0
   fi
   exec {lock}>&-

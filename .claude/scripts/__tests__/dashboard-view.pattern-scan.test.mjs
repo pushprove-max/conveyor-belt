@@ -27,14 +27,16 @@ const LATEST = {
     { n: 3, title: 'Drop the old rule', pattern: 'old-rule', tier: 'RULE-AUDIT', target: 'conveyor/rules/card-core.md', proof: [B], body: 'Drop it.\n\n## Done when\n- gone' }],
 };
 const entry = (id, status, o = {}) => ({ id, tier: 'LINT', severity: 'P2', summary: `The ${id} bug`, target: 'a.sh', status, baselinePerWeek: 1, afterPerWeek: null, landedSha: null, ...o });
-// The store: two patterns proposed, one dismissed, and four landed: one that helped, one that still recurs, one with no
-// rate after it yet and one with no signature, which the engine never measures.
+// The store: two patterns proposed, one dismissed, and five landed: one that helped, one that still recurs, one with no
+// rate after it yet, one with no signature, which the engine never measures, and one stored with a signature a scan
+// counts no commits of (raw-fsyn, signatureKnown false), which no scan will rate either.
 const PS = {
   running: null, latest: LATEST, watermarkSha: A, commitsSinceWatermark: 7, lastScanId: SCAN, lastScanAt: '2026-11-21T00:10:00Z',
   patterns: [entry('sleep-poll', 'proposed'), entry('unquoted-var', 'proposed'), entry('old-rule', 'dismissed', { dismissReason: 'Covered by `lint-js.sh`' }),
     entry('fewer-retries', 'landed', { baselinePerWeek: 3, afterPerWeek: 1, landedSha: A, signature: 'sig-3' }),
     entry('lock-race', 'landed', { baselinePerWeek: 1, afterPerWeek: 1.5, landedSha: B, signature: 'sig-4' }),
-    entry('new-lint', 'landed', { baselinePerWeek: 2, landedSha: B, signature: 'sig-5' }), entry('no-sig', 'landed', { baselinePerWeek: 2, landedSha: B, signature: null })],
+    entry('new-lint', 'landed', { baselinePerWeek: 2, landedSha: B, signature: 'sig-5' }), entry('no-sig', 'landed', { baselinePerWeek: 2, landedSha: B, signature: null }),
+    entry('sig-typo', 'landed', { baselinePerWeek: 2, landedSha: B, signature: 'raw-fsyn', signatureKnown: false })],
   tracked: [{ id: 'fewer-retries', landedSha: A, baselinePerWeek: 3, afterPerWeek: 1, delta: -2 }, { id: 'lock-race', landedSha: B, baselinePerWeek: 1, afterPerWeek: 1.5, delta: 0.5 }],
 };
 const EMPTY = { running: null, latest: null, watermarkSha: null, commitsSinceWatermark: null, lastScanId: null, lastScanAt: null, patterns: [], tracked: [] };
@@ -233,5 +235,7 @@ test('Commit patterns: the drawer groups by tier, draws code spans, and sends on
 
   const after = Array.from(box(w).querySelectorAll('.tests-patterns-after'), (li) => Array.from(li.querySelectorAll(':scope > .chip'), (c) => c.textContent));
   assert.deepEqual(after, [['Before → After: 3 → 1 a week', 'Helped'], ['Before → After: 1 → 1.5 a week', 'Still recurring'],
-    ['Before → After: no rate after yet', 'Waiting for commits'], ['Before → After: no signature to count', 'Not measured']]);
+    ['Before → After: no rate after yet', 'Waiting for commits'], ['Before → After: no signature to count', 'Not measured'],
+    // Bug it catches: a landed pattern stored with a signature no scan counts (raw-fsyn) waited for commits for ever.
+    ['Before → After: no scan counts its signature', 'Not measured']]);
 });

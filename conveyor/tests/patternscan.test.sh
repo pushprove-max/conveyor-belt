@@ -81,7 +81,7 @@ pstext() { # <text file>: writes it, and PSWANT
   PSWANT=()
   add 'The patterns:' \
     'PATTERN: lint-fsync | LINT | P1 | .conveyor/lint-traps.sh | raw-fsync | 0.5 | raw fsync calls come back' \
-    '- PATTERN: `area-lock` | AREA-RULE | P2 | conveyor/lib/claim.sh | none | 1 | a lock read before it is held' \
+    '- PATTERN: `area-lock` | AREA-RULE | P2 | conveyor/lib/claim.sh | lock-race | 1 | a lock read before it is held' \
     'PATTERN: brief-quote | BRIEF-HINT | P2 | conveyor/lib/prompts.sh | none | 2 | paths not quoted' \
     'PATTERN: inv-atomic | TEST-INVARIANT | P1 | conveyor/tests/records.test.sh | none | 0.25 | a record written in place' \
     'PATTERN: refactor-jq | REFACTOR | P3 | conveyor/lib/records.sh | none | 1.5 | one jq filter copied' \
@@ -134,7 +134,7 @@ psread() { # <text file>:<id>...
 # with a tier of none of the six, missing fields, a field too many, a second id, a path out of the repository or a
 # second spelling of a path (//); any of these left out with no line or the wrong line in skipped. And a signature
 # the dossier's diffSignatures does not give (raw-fsyn for raw-fsync) kept, so its landed pattern waited for ever for a
-# rate no scan measures.
+# rate no scan measures; or a signature after the dossier's first refused (area-lock's lock-race, its second entry).
 t_psparse() {
   setup '[]'; local d=$T/$CASE TESTACTS=$T/$CASE/acts out want
   mkdir -p "$TESTACTS" || fail "no test actions' folder"
@@ -147,7 +147,7 @@ t_psparse() {
   psread "$d/scan.txt:0000000000a1" "$d/scan.txt:0000000000a2" "$d/scan.txt:0000000000a3" "$d/scan.txt:0000000000a4" \
     "$d/scan.txt:0000000000a5" "$d/scan.txt:0000000000e1" "$d/empty.txt:0000000000e2"
   out=$(cat "$d/0000000000a1.out")
-  [ "$(jq -c '[.patterns[] | [.id, .tier, .severity, .target, .signature, .baselinePerWeek]]' <<<"$out")" = '[["lint-fsync","LINT","P1",".conveyor/lint-traps.sh","raw-fsync",0.5],["area-lock","AREA-RULE","P2","conveyor/lib/claim.sh",null,1],["brief-quote","BRIEF-HINT","P2","conveyor/lib/prompts.sh",null,2],["inv-atomic","TEST-INVARIANT","P1","conveyor/tests/records.test.sh",null,0.25],["refactor-jq","REFACTOR","P3","conveyor/lib/records.sh",null,1.5],["audit-rule","RULE-AUDIT","P2","conveyor/rules/ste80.md",null,3],["core-add","BRIEF-HINT","P2","conveyor/rules/card-core.md",null,1],["core-case","BRIEF-HINT","P2","conveyor/rules/CARD-CORE.md",null,1]]' ] \
+  [ "$(jq -c '[.patterns[] | [.id, .tier, .severity, .target, .signature, .baselinePerWeek]]' <<<"$out")" = '[["lint-fsync","LINT","P1",".conveyor/lint-traps.sh","raw-fsync",0.5],["area-lock","AREA-RULE","P2","conveyor/lib/claim.sh","lock-race",1],["brief-quote","BRIEF-HINT","P2","conveyor/lib/prompts.sh",null,2],["inv-atomic","TEST-INVARIANT","P1","conveyor/tests/records.test.sh",null,0.25],["refactor-jq","REFACTOR","P3","conveyor/lib/records.sh",null,1.5],["audit-rule","RULE-AUDIT","P2","conveyor/rules/ste80.md",null,3],["core-add","BRIEF-HINT","P2","conveyor/rules/card-core.md",null,1],["core-case","BRIEF-HINT","P2","conveyor/rules/CARD-CORE.md",null,1]]' ] \
     || fail "the patterns of $d/scan.txt are not its 8 that read, one of each tier, with their fields: $(jq -c .patterns <<<"$out")"
   [ "$(jq -r '[.cards[] | . as $c | [.n, .tier, .pattern, .proof == [$a, $b], .body == "Make \($c.pattern) hold.\n\n## Done when\n- \($c.pattern) holds"]] | map(tojson) | join(" ")' --arg a "$PSA" --arg b "$PSB" <<<"$out")" \
     = '[1,"LINT","lint-fsync",true,true] [2,"AREA-RULE","area-lock",true,true] [3,"BRIEF-HINT","brief-quote",true,true] [4,"TEST-INVARIANT","inv-atomic",true,true] [5,"REFACTOR","refactor-jq",true,true] [6,"RULE-AUDIT","audit-rule",true,true]' ] \

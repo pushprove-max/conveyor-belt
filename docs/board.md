@@ -1879,7 +1879,7 @@ again. To start a scan of the self-heals alone from the Self-heals tab, use **Au
 Each landed pattern shows how many times a week it came back before its card landed and after: Before → After. A
 chip says "Helped" when it comes back less often now, "Still recurring" when it does not, and "Waiting for commits"
 until a scan counts the commits after the landing. A pattern with no signature shows "Not measured": a scan cannot
-count it.
+count it. A pattern whose signature a scan does not know shows "Not measured" too, with "no scan counts its signature".
 
 "Test history starts at" in the Test settings sets a UTC time, such as `2026-11-21T00:00:00Z`. The page counts only the
 runs, failed steps and flaky entries on or after it: the table, the figures (with the slot wait and run time of the
