@@ -153,7 +153,7 @@ t_teststeponlypack() {
   ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
 }
 
-# This repository's own areas map and its five area rule files (#2658, #2670), in a fixture project. Bug it catches: two
+# This repository's own areas map and its six area rule files (#2658, #2670), in a fixture project. Bug it catches: two
 # globs of the map name the same rule file, and an issue that names a path of each got that file twice; or an issue
 # that names no mapped path (docs/board.md) got an area rule file; or a rule file grew past 150 words.
 t_arearulesonce() {
@@ -178,6 +178,8 @@ t_arearulesonce() {
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.guard.${p##*/}" || ok=
     done && [ -n "$ok" ] && for p in .claude/dashboard/panels/board.js .claude/dashboard/parts/board-rows.js; do
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.board.${p##*/}" || ok=
+    done && [ -n "$ok" ] && for p in conveyor/foreman/stop.sh conveyor/foreman/watch-conveyor.sh conveyor/lib/machine.sh; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.foreman.${p##*/}" || ok=
     done && [ -n "$ok" ]'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
   two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
@@ -191,7 +193,7 @@ t_arearulesonce() {
     [ "$(grep -cxF -- "$h" "$f")" = 1 ] || fail "an issue naming the test file ${f##*/rules.glob.} did not get .conveyor/rules/test-hygiene.md exactly once: $(cat "$f")"
   done
   [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.glob.*' | wc -l)" = 6 ] || fail "the card rules were not made for all six test paths"
-  for f in board-state guards cli-adapters records-state test-hygiene; do
+  for f in board-state guards cli-adapters records-state test-hygiene foreman-process; do
     n=$(wc -w < "$R/.conveyor/rules/$f.md"); [ "$n" -le 150 ] || fail "the area rule file .conveyor/rules/$f.md has $n words, over 150"
     h=$(head -n 1 "$R/.conveyor/rules/$f.md")
     ! grep -qxF -- "$h" <<<"$none" || fail "an issue naming docs/board.md got the area rule file .conveyor/rules/$f.md: $none"
@@ -231,6 +233,14 @@ t_arearulesonce() {
       || fail "an issue naming ${f##*/rules.board.} did not get .conveyor/rules/board-state.md exactly once: $(cat "$f")"
   done
   [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.board.*' | wc -l)" = 2 ] || fail "the card rules were not made for both Board panel paths"
+  # Bug it catches: the Foreman stop and watch paths and conveyor/lib/machine.sh were mapped to no area rule, so a card
+  # on them missed the pid-and-start-time check and the second-actor test rule.
+  h=$(head -n 1 "$R/.conveyor/rules/foreman-process.md")
+  for f in "$T/$CASE"/rules.foreman.*; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && grep -qF 'pid and start time' "$f" \
+      || fail "an issue naming ${f##*/rules.foreman.} did not get .conveyor/rules/foreman-process.md exactly once: $(cat "$f")"
+  done
+  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.foreman.*' | wc -l)" = 3 ] || fail "the card rules were not made for all three Foreman paths"
 }
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
