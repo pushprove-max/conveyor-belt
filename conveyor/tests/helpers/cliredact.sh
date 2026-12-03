@@ -14,15 +14,18 @@ CR_CLIS='claude codex opencode-v1 opencode-v2 agy'
 CR_CODES='0 1 124 143 137'
 
 # cr_payload <cli>: the error the CLI prints when its provider refuses the call, in that CLI's shape, with CR_MARK in
-# the request headers it echoes.
+# the request headers it echoes. Its status is CR_STATUS, 401 when it is not set: a 401 ends the try at once, a 429 is
+# a refusal apitries() (lib/session.sh) tries 5 times before it fails the step with the API's words.
 cr_payload() {
-  local m="API Error: 401 {\"error\":\"invalid key\",\"request\":{\"headers\":{\"Authorization\":\"$CR_MARK\"}}}"
+  local c=${CR_STATUS:-401} m
+  [[ $c =~ ^[1-5][0-9][0-9]$ ]] || { echo "cr_payload: CR_STATUS '$c' is no HTTP status" >&2; return 1; }
+  m="API Error: $c {\"error\":\"invalid key\",\"request\":{\"headers\":{\"Authorization\":\"$CR_MARK\"}}}"
   case $1 in
     claude) jq -cn --arg m "$m" '{type:"result",subtype:"error_during_execution",is_error:true,result:$m}' ;;
     codex) jq -cn --arg m "$m" '{type:"error",message:$m}' ;;
-    opencode-v1) jq -cn --arg m "$m" '{type:"error",error:{name:"APIError",data:{message:$m,statusCode:401}}}' ;;
-    opencode-v2) jq -cn --arg m "$m" '{type:"error",error:{type:"provider.auth",message:$m,status:401}}' ;; # 2.x's error (APISAID, lib/session.sh)
-    agy) jq -cn --arg m "$m" '{event:"result",result:{status:"ERROR",error:{code:401,message:$m}}}' ;; # the error result agy.sh reads
+    opencode-v1) jq -cn --arg m "$m" --argjson c "$c" '{type:"error",error:{name:"APIError",data:{message:$m,statusCode:$c}}}' ;;
+    opencode-v2) jq -cn --arg m "$m" --argjson c "$c" '{type:"error",error:{type:"provider.auth",message:$m,status:$c}}' ;; # 2.x's error (APISAID, lib/session.sh)
+    agy) jq -cn --arg m "$m" --argjson c "$c" '{event:"result",result:{status:"ERROR",error:{code:$c,message:$m}}}' ;; # the error result agy.sh reads
     *) echo "cr_payload: no CLI $1; one of: $CR_CLIS" >&2; return 1 ;;
   esac
 }

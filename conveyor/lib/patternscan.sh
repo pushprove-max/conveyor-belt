@@ -163,7 +163,7 @@ psgone() {
   jq -cse "$PSSTOREOK"' | [.patterns[] | select(.status == "dismissed") | .id] | unique' "$TESTACTS/$PSSTORE" 2>/dev/null
 }
 # Each filed pattern whose card landed, set landed in the store under its lock, as psmark() writes it: landedSha is the
-# SHA of the newest landed line (step landed, result ok, a full SHA) of the card records of any of its filedIssues (or
+# SHA of the newest landed line (by its time, then its card: step landed, result ok, a full SHA) of the card records of any of its filedIssues (or
 # its filedIssue, in a store written before filedIssues), each an issue's number; or, for a card with no GitHub issue,
 # of the Tests page's card it names ($TESTACTS/cards.json: its id, the card it started as, or one it was before). The
 # pattern takes the signature, baselinePerWeek, healIds and area (the scan's) that filedEvidence keeps for the link of
@@ -195,7 +195,7 @@ psland() {
       | [$vs[] | numbers] as $nums
       | [$vs[] | strings | . as $v | (first($tc[] | select(.id == $v) | .ids) // [$v])[]] as $ids
       | [$l[] | select((.issue | IN($nums[])) or (.card | IN($ids[])))] as $m
-      | if $m == [] then . else $m[-1] as $x
+      | if $m == [] then . else ($m | sort_by((.time | strings) // "", (.card | strings) // "") | .[-1]) as $x
         | ([.filedEvidence | arrays | .[] | objects | select(((.ref | type) == "number" and .ref == $x.issue)
             or ((.ref | type) == "string" and (.ref as $v | (first($tc[] | select(.id == $v) | .ids) // [$v]) | any(.[]; . == $x.card))))] | .[-1]) as $e
         | .status = "landed" | .landedSha = $x.sha

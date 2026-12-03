@@ -35,7 +35,7 @@ pickbranch() { # <branch> <issue> <title> <main's commit> [<slice: its card id>]
     # (tcfree() under the same lock) gives no new entry the same id.
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
       || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing recorded" >&2; return 1; }
-    card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") && ent=$(slicetake "$5" "$card") || rc=1
+    card=$(tcfree "$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") && slicetake "$5" "$card" && ent=$SLICEENT || rc=1
     exec {lock}>&-; [ "$rc" = 0 ] || return 1
   fi
   l=$(line "$card" "$2" picked ok "$(jq -cn --arg t "${3:0:200}" --arg b "$1" --arg m "$4" --arg p "${6:-}" --arg e "$ent" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'{title:$t,branch:$b,base:$m} | .origin = cardorigin($fu) | . + (if $p == "" then {} else {tip:$p} end) + (if $e == "" then {} else {entry:$e} end)')") && pickedput "$l" "$2" "$card" && echo "$card"
@@ -62,9 +62,12 @@ offmain() { # <main's commit>
 # and the Board count the slice done by any of them. A landed line whose commit main does not hold (offmain()) is
 # not done, as umbrellas() and the snapshot do not count it: with push off and the pack's defaultBranch set to a branch
 # from before the slice landed, the slice waits, and land-branch lands it again. Main unread: each landed line is done.
-# Prints the entry's id, which pickbranch() puts on the card's picked line.
+# Sets SLICEENT to the entry's id, which pickbranch() puts on the card's picked line: a variable, not its output, as
+# pickbranch() holds the record's lock while it runs, and a $(...) around it would wait, the lock held, for every
+# process that keeps its output open (bug: a writer it started that waited for that lock deadlocked the pick).
 slicetake() { # <slice: its card id> <card>
   local rec cur got='' all c fin rc=1
+  SLICEENT=''
   if ! rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || ! cur=$(jq -er --arg s "$1" 'first(.[] | select(. as $e | $s | IN($e.id, $e.card, ($e.was // [])[]))) | .card // ""' <<<"$rec"); then
     echo "conveyor: slice $1 is not in the record of the cards with no GitHub issue; nothing recorded" >&2
@@ -86,7 +89,7 @@ slicetake() { # <slice: its card id> <card>
     echo "conveyor: slice $1 is done already, as card $fin; land the further change on a branch with another name; nothing recorded" >&2
   elif jq -c --arg s "$1" --arg c "$2" '{cards: map(if . as $e | $s | IN($e.id, $e.card, ($e.was // [])[]) then (if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c else . end)}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS"; then rc=0
-    jq -r --arg s "$1" 'first(.[] | select(. as $e | $s | IN($e.id, $e.card, ($e.was // [])[]))) | .id // empty | strings' <<<"$rec"
+    SLICEENT=$(jq -r --arg s "$1" 'first(.[] | select(. as $e | $s | IN($e.id, $e.card, ($e.was // [])[]))) | .id // empty | strings' <<<"$rec")
   else rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing recorded" >&2; fi
   return $rc
 }

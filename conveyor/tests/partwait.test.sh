@@ -38,6 +38,23 @@ t_pwblock() {
     || fail "a second turn picked a card or blocked B again: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWB\")")"
 }
 
+# Bug it catches: a review follow-up whose `Depends on:` line on shut A is in its parent issue's body (pdeps,
+# tcparents()), not its own, was held by the pick but never blocked, so it had no record that offers Retry.
+pwparent() { # <the pick, as fx_in runs it>
+  pwshut
+  jq '.cards[1] |= (.body = "Do b." | .label = "Review follow-up of #7")' "$ST/testactions/cards.json" > "$ST/testactions/cards.new" \
+    && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "B could not be made a review follow-up of #7"
+  printf 'Fix it.\n\nDepends on: %s\n' "$PWA" > "$STUB/body.7" # #7 closed: GitHub gives its body on a view
+  fx_in "$1"
+  [ "$(cat "$T/$CASE/run.out")" = 'pick: ' ] || fail "with A shut, the pick took a card: $(cat "$T/$CASE/run.out")"
+  [ "$(st "select(.card == \"$PWB\" and .step == \"blocked\") | [.reason, .waitsOn] | @json")" = "$(jq -cn --arg r "$PWWHY" --arg a "$PWA" '[$r, $a]')" ] \
+    || fail "B, which waits on A through #7's Depends on: line, was not blocked with the reason that names A: $(st "select(.card == \"$PWB\")")"
+}
+t_pwblockparent() { pwparent 'p=$(locked pick "" "" "[]" 2>/dev/null) && echo "pick: $p"'; }
+# Bug it catches: the normal pick (plan, commit, then its give-backs: tcback(), lib/pickplan.sh) blocked the part
+# with the saved cards alone, not their parents' `Depends on:` lines, so the same follow-up was held and never blocked.
+t_pwblockparentpick() { pwparent 'p=$(pick "" "" "[]" 2>/dev/null) && echo "pick: $p"'; }
+
 # D2. Bug it catches: a retry of A left B blocked, or B blocked again at once. `retry A` gives B back too: its
 # blocked line goes out with the retry's time, and the next turn picks A again, while B waits on it, unblocked.
 t_pwretry() {

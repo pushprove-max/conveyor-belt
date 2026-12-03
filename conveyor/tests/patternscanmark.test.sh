@@ -79,6 +79,22 @@ t_pslandarchived() {
     || fail "p-x, filed as #5, was not set landed by #5's landed line in the ended list alone ($RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug caught: psland() took the last landing in read order, the ended list first, so an older live landing (#5, kept
+# by the archive as its follow-up is open) beat a newer archived one (#6) of the same pattern: p-x took #5's SHA and
+# a0's evidence, not #6's and b0's.
+t_pslandnewest() {
+  psmarkscans; local a b out
+  a=$(git -C "$R" rev-parse HEAD) && git -C "$R" commit -q --allow-empty -m 'prevention b' && b=$(git -C "$R" rev-parse HEAD) || fail "the second commit on main"
+  jq -cn --arg s "$a" '{card: "c-a0", issue: 5, step: "landed", result: "ok", sha: $s, time: "2026-11-01T00:00:00Z"}' >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in '. "$SRC/lib/patternscan.sh" || exit 9; TESTACTS=$ST/testactions; psmark 0000000000a0 p-x filed "#5" && psmark 0000000000b0 p-x filed "#6" || exit 4
+    mkdir -p "${ENDED%/*}" && jq -cn --arg s '"$b"' "{card: \"c-b0\", issue: 6, step: \"landed\", result: \"ok\", sha: \$s, time: \"2026-11-02T00:00:00Z\"}" >> "$ENDED" || exit 5
+    psland'
+  out=$(jq -c '[.patterns[0] | .status, .landedSha, .signature]' "$ST/testactions/patterns.json")
+  [ "$RC" = 0 ] && [ "$out" = "[\"landed\",\"$b\",\"sig-b\"]" ] \
+    || fail "p-x, landed as #5 (live, older) and #6 (archived, newer), did not take #6's SHA and b0's evidence ($RC): $out $(cat "$T/$CASE/run.out")"
+}
+
 # Bug caught: psland() gave jq the landed lines as one argument, which Linux refuses over 128 KiB, so once the ended
 # list held that much no pattern was set landed again. Here 200 other landed lines of 1,000 padding characters each
 # (about 220 KiB) come before #5's. The jq builtin the tests load has no such limit: enable -n puts the real program back.

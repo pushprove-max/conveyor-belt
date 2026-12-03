@@ -108,6 +108,39 @@ EOT
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [ "$c3" = 2 ] \
     || fail "after a stalled try spent \$1 and its resume \$2 with no reply, the empty-end resume's cap ('$c3') is not 2 of the card's \$5: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: a stalled try spent $1 and its stall retry was refused by the API (429, no usage), so the step's
+# record was marked unread (BOTHTRIES); the caps priced it as an estimate and dropped it as $0. The API retry got
+# --max-budget-usd 5, not 4, and the empty-end resume after that retry spent $2 got 3, not 2.
+t_emptystallapiusd() {
+  local c3 c4
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one; tune '.tunables.stuck = 2 | .tunables.reviewPause = 1 | .tunables.apiPause = 0.02'
+  cat > "$STUB/build" <<'EOT'
+n=$(wc -l < "$STUB/sessions")
+[ "$n" != 1 ] || { echo '{"type":"assistant","session_id":"0aa1-b2","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":50000}}}'; exec sleep 60; } # sleep: a stalled try, ended by the engine
+[ "$n" != 2 ] || { echo '{"type":"result","is_error":true,"result":"API Error: 429 Too Many Requests"}'; exit 1; }
+echo '{"type":"assistant","session_id":"0aa1-b2"}'; [ "$n" != 4 ] || echo two >> a.txt
+jq -cn --arg r "$([ "$n" != 4 ] || echo Built.)" '{type: "result", is_error: false, result: $r, num_turns: 10, usage: {input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100000}}'; exit 0
+EOT
+  seatset model claude-opus-5-5; loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export CONVEYOR_CLAUDEHEADLESS=0001; f=$(session "$FXWT" "Build the issue.") && printf "line=%s\n" "$f"'
+  c3=$(sed -n '3s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions"); c4=$(sed -n '4s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions")
+  [ "$(wc -l < "$STUB/sessions")" = 4 ] && [ "$c3" = 4 ] && [ "$c4" = 2 ] \
+    || fail "a stalled try spent \$1, its retry was refused with no usage: the API retry's cap ('$c3') is not 4 or, after it spent \$2 with no reply, the empty-end resume's ('$c4') is not 2: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a try on claude-sonnet-5-5 spent $1 (100k output at $10/M) and was refused (429); staff changed the
+# builder model, and the next try on claude-opus-5-5 spent $2 (100k at $20/M) and was refused too. APIFOLD keeps the
+# first try in alsoUsed, which the pricer reads only with unread set, and the caps' floor (stepswork floor, apitries(),
+# session1()) deleted unread: the tries counted $2, not $3, so the next try's cap was $3 of $5, not $2.
+t_emptyfloormodels() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'p="{\"step\":\"build\",\"model\":\"claude-sonnet-5-5\",\"sec\":1,\"usage\":{\"input\":0,\"write\":0,\"write1h\":0,\"read\":0,\"output\":100000}}"
+    f=$(jq -c --argjson p "$p" "$APIFOLD" <<<"${p/sonnet/opus}") && printf "fold=%s\n" "$(jq -c "[(.unread | type), (.alsoUsed | length)]" <<<"$f")" \
+    && printf "floor=%s\n" "$(jq -cn --argjson f "$f" "[\$f]" | stepswork floor | jq -c "[.usd == 3, .state]")"'
+  grep -qx 'fold=\["string",1\]' "$T/$CASE/run.out" || fail "the fold of a sonnet try into an opus one is not unread with the sonnet try in alsoUsed: $(cat "$T/$CASE/run.out")"
+  grep -qx 'floor=\[true,"known"\]' "$T/$CASE/run.out" || fail "the floor of a \$1 sonnet try folded into a \$2 opus one is not \$3, known: $(cat "$T/$CASE/run.out")"
+}
 
 # The build stub's try that ran no model turn: a session id, then a result with no reply and 0 output tokens, exit 0
 # at once. Tries up to <empty> end so; a later one makes a change and replies, with output tokens.

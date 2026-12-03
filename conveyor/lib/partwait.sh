@@ -15,7 +15,8 @@ PARTNOTE='def partnote($t; $c): "Scope: the Done when section below is the amend
 PARTNOTEAT='Scope: the Done when section below is the amend of '
 
 # Under the record's lock (testpick()), with the card records read (testpick()'s have): each part not picked yet, not
-# held, that waits on a sibling whose card's last line is a closed or shut one and that has no landed line, is given a
+# held, that waits on a sibling (by its own `Depends on:` line, or a review follow-up by its parent issue's: pdeps,
+# tcparents()) whose card's last line is a closed or shut one and that has no landed line, is given a
 # card (its entry's id, else a new one, as testpick() picks, also kept in its depBlocks) with a picked line and one blocked line. Prints the cards
 # json with those cards set; when a part cannot be blocked, the cards json as it is then, and the part waits.
 partshut() { # <the record's cards json> <the card lines read, one a line>
@@ -25,7 +26,7 @@ partshut() { # <the record's cards json> <the card lines read, one a line>
     | ($l | map(select(.card | type == "string")) | group_by(.card) | map({key: .[0].card, value: last.step}) | from_entries) as $last
     | def sib($d): first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) // null;
     $r | to_entries[] | select((.value.held | not) and (.value.card == null or $have[.value.card] == null)) | .key as $i
-    | first(.value | carddeps[] | sib(.) | select(. != null and (.card | type) == "string" and $landed[.card] == null and ($last[.card] // "" | IN("closed", "shut")))) // empty
+    | first(.value | .body = (.body // "") + "\n" + (.pdeps // "") | carddeps[] | sib(.) | select(. != null and (.card | type) == "string" and $landed[.card] == null and ($last[.card] // "" | IN("closed", "shut")))) // empty
     | [$i, .card, "waits on \(.card) (\(.title // "no title")), which was shut without landing: retry the sibling, or shut this part"] | @tsv') \
     || { echo "conveyor: the cards that wait on a shut sibling could not be read; they wait" >&2; printf '%s' "$rec"; return 0; }
   while IFS=$'\t' read -r i k why; do

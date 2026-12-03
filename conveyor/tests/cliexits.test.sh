@@ -125,6 +125,26 @@ t_cliexitnooutcodex() { ce_noout codex; }
 t_cliexitnooutopencodev1() { ce_noout opencode-v1; }
 t_cliexitnooutopencodev2() { ce_noout opencode-v2; }
 t_cliexitnooutagy() { ce_noout agy; }
+# Bug: a build the model API refused with a 429 at each of 5 tries (apitries(), lib/session.sh) put the API's words
+# under its reason with no cliwords(), so a bearer token in them went to the card's line and the comment on its issue.
+# The table's 401 ends a try at once and never reaches that reason. A case for each CLI of the table.
+# ce_apirun: ce_run's, and on exit 1 the reason is the fifth refusal's, so a build that stopped at the first 429 with
+# the ordinary failure (redacted, so the token checks pass) fails the cell.
+ce_apirun() { # <cli> <stub> <record file> <exit>
+  ce_run "$@" || return 1
+  [ "$4" != 1 ] || grep -qF 'build: the model API refused (429) at each of 5 tries' "$3" \
+    || { echo "ce_apirun: the build on $1 refused with a 429 (exit 1) did not block with the reason of the fifth try: $(head -c 300 "$3")" >&2; : > "$3"; return 1; }
+}
+ce_api() { # <cli>
+  local e CE_STEP=build
+  ce_row "$1" model
+  e=$(CR_STATUS=429 cr_check ce_apirun "$T/$CASE/table" "$1" 2>&1) || fail "the build on $1 refused with a 429: $(tr '\n' ' ' <<<"$e")"
+}
+t_cliexitapiclaude() { ce_api claude; }
+t_cliexitapicodex() { ce_api codex; }
+t_cliexitapiopencodev1() { ce_api opencode-v1; }
+t_cliexitapiopencodev2() { ce_api opencode-v2; }
+t_cliexitapiagy() { ce_api agy; }
 # Bug: a Claude review (claudereview()) or an agy review (antigravityreview(), lib/agy.sh) that failed put the CLI's
 # raw stderr, with its bearer token, in its reason, so in the card's line and the comment on its issue. A case for each
 # CLI of the table, as each has a review of its own.

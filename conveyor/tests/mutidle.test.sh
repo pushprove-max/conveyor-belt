@@ -157,9 +157,11 @@ t_mutstepsec() {
 
 # The Test step's runs and its mutation check each keep the seconds they ran in. A one-second run ended 3 seconds ago
 # (stepwait end, TEST_STEPEND), then settle() waited for the records lock. With the rule Mutation checks off (the real
-# mutgate()) the end, sec and the slot wait stay: the lock wait is no running time, even when bash's clock ticks
-# during its rule lookup (mutin() moves SECONDS one second; bug it catches: mutstep() took that tick for a check that
-# ran, and moved the end past the lock wait and added the wait to sec). With mutwhen=test and no changed test file the
+# mutgate()) the lock wait is in sec, in TEST_STEPWAITAT and noted as the card's wait records, and the end moves to
+# the check's start alone, so the slot wait stays 0, even when bash's clock ticks during its rule lookup (mutin() moves
+# SECONDS one second; bug it catches: mutstep() took that tick for a check that ran, and moved the end one second past
+# the check's start). Bug it catches too: with the rule off the wait was in neither sec nor the waits, so the Health
+# panel's Slot/lock wait (perf_pipe(), lib/perf.sh) lost it. With mutwhen=test and no changed test file the
 # same tick is the check's search for files, and stays in sec (bug it catches: mutstep() dropped a check's seconds when
 # it checked no file). A check that then moves bash's
 # clock one second (no real wait) ends the runs one second after its start, and the lock wait, from the run's end to
@@ -175,12 +177,14 @@ t_mutstepend() {
   fx_in 'e=$((EPOCHSECONDS - 3)); sec=1 TEST_STEPWAIT=0 TEST_STEPEND=$e
     eval "mutin0() $(declare -f mutin | tail -n +2)"; mutin() { SECONDS=$((SECONDS + 1)); mutin0 "$@"; }
     mutstep "$T/$CASE/cards/c7"; rc=$?
-    echo "off: $(mutwhen) rc=$rc moved=$((TEST_STEPEND - e)) sec=$sec wait=$TEST_STEPWAIT at=$TEST_STEPWAITAT"
+    echo "off: $(mutwhen) rc=$rc e=$e moved=$((TEST_STEPEND - e)) sec=$sec wait=$TEST_STEPWAIT at=$TEST_STEPWAITAT waits=$(jq -sc . "$CARDS/c7.waits" 2>&1)"
     CARDCTL="{\"rules\":{\"mutwhen\":\"test\",\"mutmin\":50}}"; mutstep "$R"; echo "on: rc=$? line=$MUTLINE off=$MUTOFF sec=$sec"
     unset CARDCTL; sec=1 TEST_STEPWAIT=0 TEST_STEPEND=$e TEST_STEPWAITAT=""
     mutgate() { SECONDS=$((SECONDS + 1)); MUTOFF=""; return 0; }; mutstep "$T/$CASE/cards/c7"
     echo "check: rc=$? e=$e end=$TEST_STEPEND sec=$sec wait=$TEST_STEPWAIT at=$TEST_STEPWAITAT"'
-  grep -qx 'off: off rc=0 moved=0 sec=1 wait=0 at=' "$T/$CASE/run.out" \
+  local oe o
+  read -r oe o <<< "$(sed -n 's/^off: off rc=0 e=\([0-9]*\) moved=\([0-9]*\) .*/\1 \2/p' "$T/$CASE/run.out")"
+  [ -n "$o" ] && [ "$o" -ge 3 ] && grep -qxF "off: off rc=0 e=$oe moved=$o sec=$((1 + o)) wait=0 at=$oe:$((oe + o))  waits=[{\"name\":\"records\",\"sec\":$o}]" "$T/$CASE/run.out" \
     || fail "mutstep with the rule off after a one-second run that ended 3 seconds before it (TEST_STEPEND=now-3, sec=1): $(cat "$T/$CASE/run.out")"
   local e end s w f t r
   s=$(sed -n 's/^on: rc=0 line=\[\] off= sec=\([0-9]*\)$/\1/p' "$T/$CASE/run.out")

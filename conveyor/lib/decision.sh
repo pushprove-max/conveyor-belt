@@ -69,7 +69,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
     | {id, seat: {model, agent: "claude", effort: ($f.effort | strings // "")}}' "$wt.claudelast" 2>/dev/null) && id=$(jq -r .id <<<"$s") \
     || { askspent "$wt" "$4"; echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it"; return 1; }
   rm -f "$wt.decided"; record "$c" "$2" decision ok "$(jq -c '{decision: .}' <<<"$q")"
-  # No time limit: the owner's answer (decideanswer()) or the end of this process (shut) ends the wait. Looked for
+  # No time limit: the answer (decideanswer(): the owner's, auto decide's or a Foreman's) or the end of this process (shut) ends the wait. Looked for
   # each LIVE seconds (the pack's tunables.live), as a running step's live record is written.
   until [ -e "$wt.decided" ]; do sleep "$LIVE"; done
   a=$(<"$wt.decided"); rm -f "$wt.decided" "$wt/$ASKFILE"
@@ -92,8 +92,8 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
     "$BOTHTRIES"' | del(.wontfix) | if $w == "" then . else . + {wontfix: $w} end' <<<"$f"
 }
 # At the review step of <card> whose staged change is no change (nochange(), lib/followups.sh): when the card's last
-# session line (build, fix or rebase) is a build line with the owner's answer that ends the card with no change
-# (wontfix, askowner(): the engine writes it, so no file a session can write stands for the owner) and the worktree is
+# session line (build, fix or rebase) is a build line with an answer to its decision (the owner's, auto decide's or a
+# Foreman's) that ends the card with no change (wontfix, askowner(): the engine writes it from that answer) and the worktree is
 # untouched, the card closes with no review (wontclose(), under the lock), else it is blocked with why. Fails, and does
 # nothing, for any other card: nochange() then goes on as before.
 wontfix() { # <card> <issue> <worktree>
