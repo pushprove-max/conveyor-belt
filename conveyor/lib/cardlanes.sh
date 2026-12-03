@@ -89,21 +89,27 @@ lanekey() { # <control record>
 # --only) only what it names, and no main-red fix card. An urgent pick (turnpick(), lib/run.sh) takes only the issues
 # it names (ONLY), but the kinds queued are those of the queue the loop's pick below the cap reads (LANEMODE, set only
 # by that pick: its retried or ""; LANEONLY: the run's --only, "" for none): a lane lends itself to an urgent issue
-# only while none of its own kinds is queued there.
+# only while none of its own kinds is queued there. The pick's plan keeps the kinds queued, each by its candidate, and
+# those lines (kinds, upkinds: planput(), lib/pickplan.sh), and its commit takes them, reading no queue again, less the
+# kinds of the candidates the turn took on that plan (plankinds()); only the plan comes from the control record it is
+# given.
 lanequeue() { # <control record> <held> <open issues json> <retried or "">
-  local k u up m=$4 o=${ONLY:-} kf
+  local k u up m=$4 o=${ONLY:-} kf x
+  if [ "${PICKPASS:-}" = commit ]; then k=$(planget kinds) && up=$(planget upkinds) || return 1; else
   kf='INDEX(.number) as $i | $u[] | "\(.) \($i[tostring] | cardkind($fu))"'
   u=$(upnext "$3" "$4" | jq -c 'map(.number)') || return 1
   up=$(jq -r --arg fu "$FOLLOWUP" --argjson u "$u" "$CARDKIND$kf" <<<"$3") || return 1
-  k=${up//[0-9 ]/}$'\n'
+  k=$up$'\n' # "<candidate> <kind>" lines (plankinds(), lib/pickplan.sh)
   if [ -n "${LANEMODE+x}" ]; then
     m=$LANEMODE o=${LANEONLY:-}
     u=$(ONLY=$o upnext "$3" "$m" | jq -c 'map(.number)') && u=$(jq -r --arg fu "$FOLLOWUP" --argjson u "$u" "$CARDKIND$kf" <<<"$3") || return 1
-    k+=${u//[0-9 ]/}$'\n'
+    k+=$u$'\n'
   fi
   # A look that fails adds nothing, as a failed redpick() or testpick() leaves the queue to go on (pick()).
-  if [ -z "$m" ] && [ -z "$o" ] && [ -s "${MAINRED:-}" ] && u=$(REDPROBE=1 redpick); then k+=$u$'\n'; fi
-  if [ -z "$m" ] && [ -s "${TACARDS:-}" ] && u=$(ONLY=$o TCPROBE=1 testpick "$3"); then k+=$u$'\n'; fi
+  if [ -z "$m" ] && [ -z "$o" ] && [ -s "${MAINRED:-}" ] && u=$(REDPROBE=1 redpick); then while read -r x; do [ -z "$x" ] || k+="- $x"$'\n'; done <<<"$u"; fi
+  if [ -z "$m" ] && [ -s "${TACARDS:-}" ] && u=$(ONLY=$o TCPROBE=id testpick "$3"); then k+=$u$'\n'; fi
+  planput kinds "$k" && planput upkinds "$up" || return 1; fi
+  k=$(plankinds "$k")
   lanejq "$1" "$2" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")" || return 1
   [ -z "$up" ] || printf '%s\n' "$up"
 }

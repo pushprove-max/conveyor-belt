@@ -294,16 +294,19 @@ goes turn after turn. Each turn calls these functions in this order:
   no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
   300 seconds, and at the first turn after one of the inputs changes.
 
-A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, and it asks
-GitHub what the queue needs. Then it takes the lock and chooses again from the records, the control record and the
-release run as they are then, with the answers GitHub gave to the plan. It does not ask GitHub again. While a pick
-holds the lock, no card can write its records, but no card waits for a GitHub read. So the pick does not take an issue
-or a card that was held, shut or picked by another process during the plan, and it obeys a cap, a rule, a pause or a
-release run that changed during the plan. If the second choice needs a GitHub answer that the plan did not get, the
-pick takes nothing and makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends.
-The picks of one turn share the plan of the first pick: a further pick makes a new plan only when its second choice
-needs a GitHub answer that the plan did not get. A pick of the `control now` list, and each pick of a turn that starts
-while a release run is under way, makes its own plan.
+A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, it asks GitHub
+what the queue needs, and it keeps the list of candidates in their order. Then it takes the lock and goes down that
+list. It does not read the queue again, and it does not ask GitHub again. It checks each candidate against the
+records, the control record and the release run as they are then. While a pick holds the lock, no card can write its
+records, but no card waits for a GitHub read or for a read of the queue. So the pick does not take an issue or a card
+that was held, shut or picked by another process during the plan, nor an issue whose text changed after the plan
+(for example, a `Depends on` line from the same-file check), and it obeys a cap, a rule, a pause or a release
+run that changed during the plan. A card or an issue that comes during the plan waits for the next plan. When 3
+candidates fail the check, or the second step needs an answer that the plan did not get, the pick takes nothing and
+makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends. The picks of one turn
+share the plan of the first pick: a candidate that the turn took is not a failed candidate, and a further pick makes a
+new plan only for the causes above. A pick of the `control now` list, and each pick of a turn that starts while a
+release run is under way, makes its own plan.
 The pick counts a card with no GitHub issue that is due to be tried again as given back, so it can take that card at
 once. The card's old records move to the retried file after the pick. A pick while the loop is paused, and a pick for
 the slot past the cap, make a plan in the same way. A pick can hold the
