@@ -91,7 +91,9 @@
   A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.
   When you answer a card's question, run `conveyor.sh decide <card> <answer>` before `retry`. For a card of a GitHub
   issue, you can also answer in the issue: edit its body, or add a comment. An edit or comment counts when it comes from the
-  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. Without an answer kept after the card blocked,
+  account `gh` is signed in as, the repository's owner, or a login in the pack's `owners` setting. The next card's
+  brief shows your answer under `## Owner decisions`: each such comment after the card blocked, and the text under a
+  `## Owner decision` heading of the body that you wrote, oldest first. A heading in a code block does not count. Without an answer kept after the card blocked,
   `retry`, `retry --fresh` and `retry <issue> --usd` refuse the card, change nothing and exit 2. The refusal names
   `decide` and `--no-decision`. `retry <issue | card id> --no-decision` gives the card back with no answer. `retry`
   of a split's umbrella checks each slice in the same way: it gives back the other slices and names each slice it

@@ -62,20 +62,59 @@ ownerblock() { # <issue | card id>
   jq -cs --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" '[.[] | objects | select(.step == "blocked")] | last
     | select(. != null and (.reason | strings | (index(": ") // -2) as $i | .[$i + 2:] | startswith($a) or startswith($n))) | {card, time}' <<<"$l"
 }
-# The times of the owner's edits of <issue>'s body and of the owner's comments on it, a JSON array, as GitHub gives
-# them; fails when GitHub cannot be read. The owner is the account gh is signed in as (GitHub's viewer, the one the
+# The jq filter of a body's sections under a heading written by hand, `## Owner decision` or `## Owner decisions` (any
+# case, a colon after it too), each up to the next heading of level 1 or 2, joined by a blank line ("" with none). Its
+# input is the body as unfenced() marks it (lib/issueform.sh, the one fence reader): a line of a fenced code block
+# (\001 or \002 before it) is no heading, and is kept as text without its mark. Bug: a heading in a fenced example was
+# read as the owner's answer, and a heading line in a fenced example in the answer cut it.
+OWNSECJQ='split("\n") as $l
+  | [range(0; $l | length) | select($l[.] | test("^##[ \t]+owner decisions?[ \t]*:?[ \t]*$"; "i")) as $i | $l[$i + 1:]
+    | (first(range(0; length) as $j | select(.[$j] | test("^#{1,2}[ \t]")) | $j) // length) as $e
+    | .[:$e] | map(sub("^[\u0001\u0002]"; "")) | join("\n") | sub("^\\s+"; "") | sub("\\s+$"; "") | select(. != "")] | join("\n\n")'
+# The owner's answer in an issue's body, of <its versions> (relv(), RELVJQ in lib/relfix.sh: oldest first) and <the
+# owner's logins>, a JSON array: {at, text, body: true}, the sections OWNSECJQ reads in the body as it is now, with the
+# time and author of the oldest version of the run of versions up to now that each hold that same text: the one that
+# wrote it. Nothing when the body has no such section, a login not the owner's wrote it, or that run reaches a deleted
+# version or one the fence reader refuses (who wrote it is then not known). Bug: the body's last editor was taken for
+# the section's author, so another login's section the owner only fixed a typo in became the owner's decision, and the
+# owner's section another login edited after was dropped. A body now that names an owner decision (any case) and that
+# the fence reader refuses fails, printing `refused: <the reader's refusal, which names the line>`.
+ownbodysec() { # <versions json> <logins json>
+  local n i t m s sec='' by='' at=''
+  n=$(jq length <<<"$1") || return 1
+  for ((i = n - 1; i >= 0; i--)); do
+    t=$(jq -er --argjson i "$i" '.[$i].text | strings' <<<"$1") || { by=''; break; }
+    if ! m=$(unfenced 0 "" "$t" 1); then
+      if [ "$i" = $((n - 1)) ] && grep -qi 'owner decision' <<<"$t"; then printf 'refused: %s\n' "$(unfenced 0 "" "$t")"; return 1; fi
+      by=''; break
+    fi
+    s=$(jq -Rsr "$OWNSECJQ" <<<"$m") || return 1
+    if [ "$i" = $((n - 1)) ]; then [ -n "$s" ] || return 0; sec=$s; elif [ "$s" != "$sec" ]; then break; fi
+    by=$(jq -r --argjson i "$i" '.[$i].by // ""' <<<"$1") && at=$(jq -r --argjson i "$i" '.[$i].at' <<<"$1") || return 1
+  done
+  jq -cn --argjson w "$2" --arg by "$by" --arg at "$at" --arg s "$sec" '{at: $at, text: $s, body: true} | select($by != "" and ($by | IN($w[])))'
+}
+# What the owner said on <issue>, {at, said}: at, the times of the owner's edits of its body and of the owner's comments
+# on it, as GitHub gives them; said, [{at, text}], each such comment's time and text, then the owner's answer in the
+# body (ownbodysec() above), with body true and the time of the version that wrote it (empty when the body was never
+# edited). When ownbodysec() refuses the body: refused, its refusal. Fails when GitHub cannot be read. The owner is the
+# account gh is signed in as (GitHub's viewer, the one the
 # Foreman answers with: in an organization's repository the owner login is the organization's), the repository's owner
 # or a login of the pack's owners (PACKOWNERS), and a comment of the OWNER association. The engine's own block comment ("**Blocked: ", blockcomment(),
 # lib/push.sh), which the same account can post, is no decision. Read before the lock: a GitHub call can take as long
 # as the network does.
 ownersaid() { # <issue>
-  local h c
+  local h c w v b
   names && h=$(relhist "$1") && c=$(timeout 60 gh issue view "$1" --json comments) || return 1
-  jq -cen --argjson h "$h" --argjson c "$c" --argjson ow "${PACKOWNERS:-[]}" --arg k "i$1" '
-    ([$h.data.viewer.login?, $h.data.repository.owner.login? | strings] + [$ow[]? | strings]) as $who
-    | [($h.data.repository[$k].userContentEdits.nodes? // [])[] | select(.editor.login? | IN($who[])) | .editedAt | strings]
-      + [($c.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
-        | select(.body | strings | startswith("**Blocked: ") | not) | .createdAt | strings]'
+  w=$(jq -c --argjson ow "${PACKOWNERS:-[]}" '[.data.viewer.login?, .data.repository.owner.login? | strings] + [$ow[]? | strings]' <<<"$h") \
+    && v=$(jq -c --arg k "i$1" "$RELVJQ"'relv(.data.repository[$k]?) // []' <<<"$h") || return 1
+  b=$(ownbodysec "$v" "$w") || [[ $b == refused:* ]] || return 1
+  jq -cen --argjson h "$h" --argjson c "$c" --argjson who "$w" --arg k "i$1" --arg b "$b" '
+    [($c.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
+        | select(.body | strings | startswith("**Blocked: ") | not) | {at: (.createdAt | strings), text: .body}] as $cm
+    | {at: ([($h.data.repository[$k].userContentEdits.nodes? // [])[] | select(.editor.login? | IN($who[])) | .editedAt | strings] + [$cm[].at]),
+      said: ([$cm[] | select(.text | test("\\S"))] + [$b | select(. != "" and (startswith("refused: ") | not)) | fromjson])}
+    + if $b | startswith("refused: ") then {refused: $b[9:]} else {} end'
 }
 # Under the lock: retry of a card blocked on the owner's question (ownerblock()) goes on only with a decision kept after
 # that block: of a GitHub issue, an edit of its body or a comment of the owner since (OWNERSAID, read before the lock);
@@ -89,7 +128,18 @@ ownerdecided() { # <issue | card id>
   c=$(jq -r .card <<<"$b"); t=$(jq -r .time <<<"$b")
   if [[ $1 =~ ^[0-9]+$ ]]; then
     [ "$OWNERSAID" != unread ] || { echo "conveyor: card $c of issue #$1 waits for the owner's decision, and issue #$1 could not be read on GitHub to find one given since it blocked at $t; nothing changed: try again, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`" >&2; return 1; }
-    ! jq -e --arg t "$t" 'any(.[]; . > $t)' <<<"$OWNERSAID" >/dev/null || return 0
+    # The owner's answers it goes on with, kept on the blocked line that retry() moves (SAIDCARD, SAIDFILE: MOVETAG,
+    # lib/issues.sh) for the next card's brief (saidbody(), lib/lane.sh): each comment since the block, and the body's
+    # section of the owner's decision, dated now when the body was never edited. A body the fence reader refuses
+    # (refused, ownbodysec()) keeps nothing: its line is named.
+    if jq -e --arg t "$t" 'any(.at[]; . > $t)' <<<"$OWNERSAID" >/dev/null; then
+      d=$(jq -r '.refused // empty' <<<"$OWNERSAID")
+      [ -z "$d" ] || { echo "conveyor: card $c of issue #$1 waits for the owner's decision, and the fence reader cannot read the body of issue #$1 ($d), so an owner decision in it could not be kept for its next card; nothing changed: change that line, then retry, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`" >&2; return 1; }
+      # shellcheck disable=SC2034 # SAIDCARD is read by retry()'s MOVETAG (lib/issues.sh)
+      SAIDCARD=$c; jq -c --arg t "$t" --arg now "$(clock)" '[.said[] | select(.body == true or .at > $t) | {at: (if .at == "" then $now else .at end), text}]' <<<"$OWNERSAID" > "$SAIDFILE" \
+        || { echo "conveyor: the owner's answers on issue #$1 could not be kept for its next card; nothing changed" >&2; return 1; }
+      return 0
+    fi
     echo "conveyor: card $c of issue #$1 waits for the owner's decision, and no edit of the issue's body and no comment of the owner on it came after it blocked at $t: answer in issue #$1, or keep the answer with \`conveyor.sh decide $c <decision>\`, then retry, or give it back with no decision with \`conveyor.sh retry $1 --no-decision\`; nothing changed" >&2
     return 2
   fi
@@ -347,13 +397,15 @@ if [ -n "${CONVEYOR_REVIEWRETRY:-}" ]; then RETRYBY=review-retry; elif [ -n "${C
 RLDEPTH='' RLLED=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
 [ "$RETRYBY" != review-land ] || [[ ! $2 =~ ^[0-9]+$ ]] || RLDEPTH=$(fudepth "$(gh issue view "$2" --json number,title,body,labels,milestone)") || RLDEPTH=''
 # So is what the owner said on an issue whose card waits for the owner's decision (ownersaid(), ownerdecided()): unread
-# when it is not asked or cannot be read.
-OWNERSAID=unread
+# when it is not asked or cannot be read. SAIDFILE holds the answers ownerdecided() keeps for that card, SAIDCARD.
+# shellcheck disable=SC2034 # SAIDCARD is read by retry()'s MOVETAG (lib/issues.sh)
+OWNERSAID=unread SAIDCARD=''
+SAIDFILE=$(mktemp) || { echo "conveyor: a temporary file could not be made; nothing changed" >&2; exit 1; }
 [ -n "$NODECISION" ] || [[ ! $2 =~ ^[0-9]+$ ]] || [ -z "$(ownerblock "$2" 2>/dev/null)" ] || OWNERSAID=$(ownersaid "$2" 2>/dev/null) || OWNERSAID=unread
 # The two forms of a block for the owner's yes (yesforms(), the pack's owner.name), which again() reads for an
 # approval's retry (CONVEYOR_RETRYYES).
 [ -z "${CONVEYOR_RETRYYES:-}" ] || { packget owner.name RYOWNER && yesforms "$RYOWNER"; } \
-  || { echo "conveyor: the pack's owner.name could not be read; nothing changed" >&2; exit 1; }
+  || { echo "conveyor: the pack's owner.name could not be read; nothing changed" >&2; rm -f "$SAIDFILE"; exit 1; }
 # The `Depends on:` line that holds the issue (cardbaddeps | badrule: DEPS, lib/prompts.sh), as the pick and the
 # snapshot's held list name it (jq/upnext.jq): an empty one among them. Read of GitHub before the lock, and said on
 # stderr before the retry, whatever the retry does: a card given back is not picked while that line stands. A refusal
@@ -361,4 +413,4 @@ OWNERSAID=unread
 # it, or the issue cannot be read. Bug (#2731): retry named a card's process, not that line.
 DEPSHOLD=''; [[ ! $2 =~ ^[0-9]+$ ]] || DEPSHOLD=$(ghissue "$2" fresh 2>/dev/null | jq -r "$DEPS"'cardbaddeps | badrule // empty' 2>/dev/null) || DEPSHOLD=''
 [ -z "$DEPSHOLD" ] || echo "conveyor: issue #$2 waits on $DEPSHOLD; the pick does not take it while that line stands" >&2
-locked again "$2" ${FRESH:+fresh}
+locked again "$2" ${FRESH:+fresh}; rc=$?; rm -f "$SAIDFILE"; exit "$rc"

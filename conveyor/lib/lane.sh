@@ -261,16 +261,38 @@ branchkepttip() { # <card> <its lines> <tip now>
 # with TACARDSHELD set: testpick() holds it while it gives a card back (retry()), and a second lock of the same file
 # would wait on that one for ever.
 # The heading of the owner's decisions on a card with no GitHub issue (carddecide(), lib/testcardact.sh, which is
-# sourced with this file), which branchrebody() keeps. Each decision under it has a heading of DECIDEAT and its time
-# (DECIDEJQ, lib/testcardact.sh), which `retry` reads (ownerdecided(), commands/retry.sh).
+# sourced with this file), which branchrebody() keeps, and in the brief of a GitHub issue's card (saidbody(), below). Each decision under it has a heading of DECIDEAT and its time
+# (DECIDEJQ, below), which `retry` reads (ownerdecided(), commands/retry.sh).
 # shellcheck disable=SC2034 # DECIDEAT is read in lib/testcardact.sh and commands/retry.sh
 DECIDEHEAD='## Owner decisions' DECIDEAT="### The owner's decision of "
 # The jq def decidesec($h): of a body's lines (its input), the index of the section of the owner's decisions that
-# carddecide() wrote (DECIDEJQ, lib/testcardact.sh): a <h> line (DECIDEHEAD), a blank line, then the scope line of the
+# carddecide() wrote (DECIDEJQ, below): a <h> line (DECIDEHEAD), a blank line, then the scope line of the
 # card's kind (DECIDENOTE, DECIDEPART, DECIDENOTES or DECIDECARD); null when it has none. A DECIDEHEAD line of the
 # card's own text (a land-branch card's commit message) is not that section.
 DECIDESEC='def decidesec($h): . as $o | first(range(0; length) | select($o[.] == $h and $o[. + 1] == ""
   and ($o[. + 2] // "" | test("^Scope: .* Each decision below is the owner'"'"'s, recorded after it at the time its heading names; ")))) // null;'
+# The scope line of a card that has none of its own kind (carddecide(), lib/testcardact.sh), and of a GitHub issue's
+# card (saidbody(), below).
+DECIDECARD='Scope: the text above is the card, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
+# A text with decision <d> of time <at> added at its end, under heading <h> and scope line <n> when it has no section
+# of the owner's decisions yet (decidesec(), DECIDESEC above: a <h> line of the card's own text is none).
+# The decision's own heading is $ap (the caller's --arg ap: DECIDEAT, above) and <at>.
+DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | decidesec($h) then "" else "\n\n" + $h + "\n\n" + $n end)
+  + "\n\n" + $ap + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";'
+# <the issue json> of GitHub issue <issue> (cardissueof(), lib/card.sh) with the owner's answers that `retry` kept on
+# the issue's blocked lines (ownerSaid: ownerdecided(), commands/retry.sh) added at its body's end, each under
+# DECIDEHEAD with the scope line DECIDECARD (DECIDEJQ), by the time of each answer, oldest first (bug: a body's answer
+# came after the owner's later correction in a comment), a text kept by more than one retry once. Bug:
+# the answer, in a comment or in the body, reached the build with nothing to mark it as the owner's, so the next card
+# asked the same question again. Fails, with a line, when the retried lines cannot be read.
+saidbody() { # <issue> <the issue json>
+  local r
+  r=$(stdb ask issue retried "$1") || { echo "conveyor: #$1: the card records given back could not be read for the owner's answers" >&2; return 1; }
+  printf '%s\n%s\n' "$2" "$r" | jq -cn --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" --argjson i "$1" "$DECIDESEC$DECIDEJQ"'input as $v
+    | [inputs | objects | select(.issue == $i and .step == "blocked") | {time, said: (.ownerSaid | arrays)}] | sort_by(.time)
+    | reduce ([.[].said[] | objects | select((.at | type) == "string" and (.text | type) == "string")]
+        | to_entries | unique_by(.value.text) | sort_by(.value.at, .key)[].value) as $s ($v; .body = ((.body // "") | decided($h; $n; $s.at; $s.text)))'
+}
 branchrebody() { # <card> <branch> <issue> [non-empty: the patch was made again from <issue>'s tip: its labels too]
   local lock='' rec
   if [ -z "${TACARDSHELD:-}" ]; then

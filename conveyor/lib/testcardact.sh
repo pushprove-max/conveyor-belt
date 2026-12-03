@@ -198,13 +198,8 @@ cardjoin() { # <card id> <its lines> <"declined", "decided" or "" (Approve)>
 DECIDENOTE='Scope: the Findings section above is the review finding, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and a finding differ, do what the decision says.'
 DECIDEPART='Scope: the text above is the split part, as it was made. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
 DECIDENOTES='Scope: the text above is the release notes card, as release-prep made it. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
-DECIDECARD='Scope: the text above is the card, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
 DECIDEONLY='a decision is kept only for a card that is blocked, shut or not picked yet'
-# A text with decision <d> of time <at> added at its end, under heading <h> and scope line <n> when it has no section
-# of the owner's decisions yet (decidesec(), DECIDESEC in lib/lane.sh: a <h> line of the card's own text is none).
-# The decision's own heading is $ap (the caller's --arg ap: DECIDEAT, lib/lane.sh) and <at>.
-DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | decidesec($h) then "" else "\n\n" + $h + "\n\n" + $n end)
-  + "\n\n" + $ap + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";'
+# DECIDECARD and DECIDEJQ are in lib/lane.sh, as the brief of a GitHub issue's card reads them too (saidbody()).
 carddecide() { # <card id> <decision>
   [ $# = 2 ] && [[ -n ${2//[[:space:]]/} ]] || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
   [[ $1 =~ $CARDIDRE ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
