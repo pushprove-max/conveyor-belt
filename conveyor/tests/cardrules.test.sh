@@ -162,6 +162,7 @@ t_arearulesonce() {
   mkdir -p "$R/.conveyor/rules" && cp "$SRC"/../.conveyor/rules/*.md "$R/.conveyor/rules/" \
     && tune --slurpfile p "$SRC/../.conveyor/project.json" '.areas = $p[0].areas' \
     || fail "this repository's area rule files or its areas map could not be copied into the fixture"
+  mkdir -p "$R/hooks" || fail "the fixture's top hooks/ folder could not be made"
   fx_in 'cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/session.sh and conveyor/lib/review.sh break\"}" > "$T/$CASE/rules.two" \
     && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none" \
     && cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/healsrejudge.sh breaks\"}" > "$T/$CASE/rules.heals" \
@@ -176,15 +177,17 @@ t_arearulesonce() {
     done && [ -n "$ok" ] && for p in conveyor/lib/benefit.sh conveyor/lib/donewhen.sh conveyor/lib/issueform.sh \
       conveyor/pylib/snapshot/benefit.py conveyor/pylib/snapshot/benefitwait.py; do
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.guard.${p##*/}" || ok=
-    done && [ -n "$ok" ] && for p in .claude/dashboard/panels/board.js .claude/dashboard/parts/board-rows.js; do
-      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.board.${p##*/}" || ok=
-    done && [ -n "$ok" ] && for p in conveyor/foreman/stop.sh conveyor/foreman/watch-conveyor.sh conveyor/lib/machine.sh; do
+    done && [ -n "$ok" ] && for p in .claude/dashboard/panels/board.js .claude/dashboard/parts/board-rows.js \
+      panels/board.js parts/board-rows.js; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.board.${p//\//_}" || ok=
+    done && [ -n "$ok" ] \
+    && cardrules "{\"title\": \"t\", \"body\": \"board.js and hooks/sources.ts break\"}" > "$T/$CASE/rules.notail" \
+    && for p in conveyor/foreman/stop.sh conveyor/foreman/watch-conveyor.sh conveyor/lib/machine.sh; do
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.foreman.${p##*/}" || ok=
     done && [ -n "$ok" ]'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
   two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
-  # Bug it catches (#2670): each of the two test files matches two test globs, and the issue got
-  # .conveyor/rules/test-hygiene.md twice, or not at all.
+  # Bug it catches (#2670): each of the two test files matches two test globs, and the issue got test-hygiene.md twice, or not at all.
   h=$(head -n 1 "$R/.conveyor/rules/test-hygiene.md")
   [ "$(grep -cxF -- "$h" "$T/$CASE/rules.tests")" = 1 ] \
     || fail "an issue naming conveyor/tests/cardrules.test.sh and .claude/scripts/__tests__/dashboard-view.health.test.mjs did not get .conveyor/rules/test-hygiene.md exactly once: $(cat "$T/$CASE/rules.tests")"
@@ -225,14 +228,21 @@ t_arearulesonce() {
   for f in "$T/$CASE"/rules.guard.benefit.py "$T/$CASE"/rules.guard.benefitwait.py; do
     [ "$(grep -cxF -- "$h" "$f")" = 1 ] || fail "an issue naming ${f##*/rules.guard.} lost .conveyor/rules/records-state.md: $(cat "$f")"
   done
-  # Bug it catches: the Board panel (panels/board.js and parts/board-*.js) saves part of a setting and keeps drafts
-  # like the Rules panel, but was not mapped to .conveyor/rules/board-state.md, so a card on it missed those rules.
+  # Bug it catches: the Board panel (panels/board.js and parts/board-*.js) saves part of a setting and keeps drafts like
+  # the Rules panel, but got no .conveyor/rules/board-state.md: it was not mapped, or the issue named it without
+  # .claude/dashboard/ (panels/board.js, parts/board-rows.js) and the whole glob was matched to the path as written.
   h=$(head -n 1 "$R/.conveyor/rules/board-state.md")
   for f in "$T/$CASE"/rules.board.*; do
     [ "$(grep -cxF -- "$h" "$f")" = 1 ] && grep -qF 'never cuts an array' "$f" \
-      || fail "an issue naming ${f##*/rules.board.} did not get .conveyor/rules/board-state.md exactly once: $(cat "$f")"
+      || fail "an issue naming ${f##*/rules.board.} (/ as _) did not get .conveyor/rules/board-state.md exactly once: $(cat "$f")"
   done
-  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.board.*' | wc -l)" = 2 ] || fail "the card rules were not made for both Board panel paths"
+  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.board.*' | wc -l)" = 4 ] || fail "the card rules were not made for all four Board panel paths"
+  # Bug it catches: the tail match was too wide. A bare file name (board.js) got the Board rules, or a path whose first
+  # folder is at the top of the checkout (hooks/sources.ts, with hooks/ made above) got .claude/hooks/*'s guards.md.
+  for f in board-state guards; do
+    ! grep -qxF -- "$(head -n 1 "$R/.conveyor/rules/$f.md")" "$T/$CASE/rules.notail" \
+      || fail "an issue naming board.js and hooks/sources.ts got .conveyor/rules/$f.md: $(cat "$T/$CASE/rules.notail")"
+  done
   # Bug it catches: the Foreman stop and watch paths and conveyor/lib/machine.sh were mapped to no area rule, so a card
   # on them missed the pid-and-start-time check and the second-actor test rule. Each brief must hold the whole file, and
   # the file must keep its three rules: a brief cut short, or a file that lost rule 2 or 3, fails here.
