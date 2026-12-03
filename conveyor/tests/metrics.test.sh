@@ -42,7 +42,8 @@ EOF
   loop run >/dev/null || fail "run exited non-zero"
   [ "$(st 'select(.step == "build") | [.stats, (.sec | type)] | tojson')" = '[{"turns":3,"apiSec":3,"tools":{"Bash":2,"Read":1},"refused":1,"cacheHit":0.97,"models":["claude-opus-5-5"],"byModel":{"claude-opus-5-5":{"input":0,"write":0,"read":0,"output":0}}},"number"]' ] \
     || fail "the build's session stats: $(st 'select(.step == "build")')"
-  [ "$(st 'select(.step == "review") | [.result, .counts, .model, (.sec | type), .stats] | tojson')" = '["GO",{"P0":0,"P1":0,"P2":0,"P3":0},"x","number",{"turns":1,"tools":{"command_execution":2}}]' ] \
+  # cacheHit 0.6: the codex events above read 60 of their 100 input tokens from the cache (REVIEWREAD, lib/session.sh).
+  [ "$(st 'select(.step == "review") | [.result, .counts, .model, (.sec | type), .stats] | tojson')" = '["GO",{"P0":0,"P1":0,"P2":0,"P3":0},"x","number",{"cacheHit":0.6,"turns":1,"tools":{"command_execution":2}}]' ] \
     || fail "the review's measurements: $(st 'select(.step == "review")')"
   [ "$(st 'select(.step == "test" and .before == null) | .tests | tojson')" = '{"files":1,"total":7,"passed":6,"failed":0,"skipped":1}' ] || fail "the test run's counts: $(st 'select(.step == "test" and .before == null)')"
   [ "$(st 'select(.step | IN("worktree", "brief", "landed")) | [.step, .limit, .depth, .diff] | tojson' | tr '\n' ' ')" \
