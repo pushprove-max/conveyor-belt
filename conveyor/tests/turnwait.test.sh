@@ -81,9 +81,13 @@ t_runghostjob() {
   kill "$card" 2>/dev/null; wait "$card" 2>/dev/null; mine=()
   [ "$running" = 1 ] && [ "$runcards" = $'c1-1\n' ] \
     || { unset -f jobs; fail "with an ended job and a pid of another process listed beside the card, cardsrun() counted running=$running, cards '${runcards//$'\n'/ }': want 1, c1-1"; }
-  prober=$ghost; cardsrun; unset -f jobs
-  [ "$running" = 0 ] || fail "with the card gone, cardsrun() still counted running=$running from an ended job and a pid of another process"
-  runends || fail "runends() kept the run going on a machine hold's look (prober) that had ended"
+  prober=$ghost; cardsrun
+  [ "$running" = 0 ] \
+    || { unset -f jobs; fail "with the card gone, cardsrun() still counted running=$running from an ended job and a pid of another process"; }
+  # The stand-in stays until runends() has run: the real job list no longer holds the reaped prober, so a runends()
+  # that trusts `jobs -rp` would pass only with the stand-in gone.
+  runends || { unset -f jobs; fail "runends() kept the run going on a machine hold's look (prober) that had ended and that \`jobs -rp\` still listed"; }
+  unset -f jobs
 }
 
 # Bug (1.12.0 release, serve): a `run` counted its cards running (cardsrun()) after its turn's turnended() had looked at
