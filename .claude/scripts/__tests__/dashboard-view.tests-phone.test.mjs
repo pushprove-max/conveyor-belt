@@ -24,16 +24,25 @@ const rules = (() => {
   }
   return out;
 })();
+// The Board's named containers, each the body of one panel: { name: the panel's id }, from the rules of app.css that
+// make a panel's body a container (`.panel[data-panel="<id>"] > .panel-body { container: <name> / inline-size; }`).
+const CONTAINERS = Object.fromEntries([...css.matchAll(/\.panel\[data-panel="([a-z-]+)"\]\s*>\s*\.panel-body\s*\{\s*container:\s*([a-z][a-z0-9-]*)\s*\/\s*inline-size;?\s*\}/g)]
+  .map(([, panel, name]) => [name, panel]));
+// The panels of the Tests page: the Tests panel and Test settings (PART in panels/tests.js).
+const TESTS_PANELS = ['tests', 'tests-settings'];
 // Whether at-rule q holds on a phone. Only the shapes known here are read: a @media or @container of (min-width: Npx)
-// and (max-width: Npx) parts joined by "and" (a container, which may have a name, is taken as the phone's width), and a
-// @media of prefers-color-scheme: dark or prefers-reduced-motion: reduce (a phone at its default: no). Any other throws
-// with it: a word after @media (not, only, screen) and a container name of not, and, or, only or none among them.
+// and (max-width: Npx) parts joined by "and" (a container with no name is taken as the phone's width; a named one is
+// too when it is the body of a Tests page panel, and never holds when it is another panel's, as nothing of the Tests
+// page is in it), and a @media of prefers-color-scheme: dark or prefers-reduced-motion: reduce (a phone at its
+// default: no). Any other throws with it: a word after @media (not, only, screen), a container name of not, and, or,
+// only or none among them, and a container name that no panel body of app.css is.
 function holds(q) {
   const m = /^@(media|container(?: (?!(?:not|and|or|only|none) )[a-z][a-z0-9-]*)?) (\(.+)$/.exec(q);
-  if (m) m[1] = m[1].split(' ')[0];
-  if (m && m[1] === 'media' && /^\((prefers-color-scheme: dark|prefers-reduced-motion: reduce)\)$/.test(m[2])) return false;
+  const [kind, name] = m ? m[1].split(' ') : [];
+  if (kind === 'media' && /^\((prefers-color-scheme: dark|prefers-reduced-motion: reduce)\)$/.test(m[2])) return false;
   const parts = m ? m[2].split(' and ').map((p) => /^\((min|max)-width: (\d+)px\)$/.exec(p)) : [null];
-  if (parts.some((p) => !p)) throw new Error(`app.css: an at-rule these cases cannot read: ${q}`);
+  if (parts.some((p) => !p) || (name && !Object.hasOwn(CONTAINERS, name))) throw new Error(`app.css: an at-rule these cases cannot read: ${q}`);
+  if (name && !TESTS_PANELS.includes(CONTAINERS[name])) return false;
   return parts.every(([, k, n]) => (k === 'min' ? PHONE >= Number(n) : PHONE <= Number(n)));
 }
 // The declarations on a phone of every rule whose selector list names `sel` exactly, merged in order (a later one
@@ -116,8 +125,14 @@ test('Tests on a phone: holds() refuses an at-rule with a word it cannot read, a
   assert.equal(holds('@media (max-width: 700px)'), true, 'holds("@media (max-width: 700px)")');
   assert.equal(holds('@media (min-width: 701px)'), false, 'holds("@media (min-width: 701px)")');
   assert.equal(holds('@media (min-width: 380px) and (max-width: 700px)'), true, 'holds("@media (min-width: 380px) and (max-width: 700px)")');
-  assert.equal(holds('@container rules-panel (max-width: 520px)'), true, 'holds("@container rules-panel (max-width: 520px)")');
+  assert.equal(holds('@container test-settings (max-width: 520px)'), true, 'holds("@container test-settings (max-width: 520px)")');
   assert.equal(holds('@container (max-width: 380px)'), false, 'holds("@container (max-width: 380px)")');
+  // Bug: a named container was taken as the phone's width whatever panel it is, so a phone override of a Tests page
+  // grid put under `@container rules-panel (...)`, the Rules panel's body, passed these cases and applied nowhere on
+  // the Tests page. A container that is no panel body of app.css is a name not read, so it throws.
+  assert.equal(holds('@container rules-panel (max-width: 520px)'), false, 'holds("@container rules-panel (max-width: 520px)"): the Rules panel holds nothing of the Tests page');
+  assert.throws(() => holds('@container tests-nowhere (max-width: 520px)'), (e) => e.message.includes('@container tests-nowhere (max-width: 520px)'),
+    'holds("@container tests-nowhere (max-width: 520px)") throws and names it');
   assert.equal(holds('@media (prefers-color-scheme: dark)'), false, 'holds("@media (prefers-color-scheme: dark)")');
 });
 

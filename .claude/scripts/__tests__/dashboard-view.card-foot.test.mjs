@@ -281,3 +281,22 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   assert.equal(w.donewhenAsks.length, 3, 'doneWhen {items: 5, met: 5, failed: []}: the open line reads the new check');
   assert.deepEqual(items().map((x) => x[0]), ['D1', 'D2', 'D3', 'D4', 'D5'], 'doneWhen {items: 5, met: 5, failed: []}: each item shows');
 });
+
+// Bug it catches: the case above opens a fully met line only after the line was already open, so the redraw read its
+// items; a toggle handler that read nothing for a check with no failed item (failed: []) passed it. Here the line is
+// closed on a fresh Board, and only the owner's open of it can read the items.
+test("a fully met Done-when line, opened on a fresh Board, reads and shows its items", async () => {
+  const w = boot({ tab: 'control', open: ['landed'] });  // Landed today starts collapsed
+  const data = full();
+  data.panels.board.data.landed[0].doneWhen = { items: 2, met: 2, failed: [] };
+  w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
+    { n: 1, text: 'the first thing', builder: 'D1 met: case one', reviewer: null }, { n: 2, text: 'the second thing', builder: 'D2 met: case two', reviewer: null }] }) };
+  deliver(w, data);
+  const det = () => panel(w, 'landed').querySelector('li[data-key="sample/c5-7"] details.board-donewhen');
+  assert.ok(det() && !det().open, 'the Landed today row of sample/c5-7 with doneWhen {items: 2, met: 2, failed: []} has a closed Done-when line');
+  assert.equal(w.donewhenAsks, undefined, 'doneWhen {items: 2, met: 2, failed: []}: nothing is read before the line is opened');
+  det().open = true; det().dispatchEvent(new w.Event('toggle'));
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.deepEqual(w.donewhenAsks, ['donewhen?repo=sample&card=c5-7'], 'doneWhen {items: 2, met: 2, failed: []}: the open asks for the items, once');
+  assert.deepEqual(Array.from(det().querySelectorAll('.board-donewhen-items > li'), (li) => dwParts(li)[0]), ['D1', 'D2'], 'doneWhen {items: 2, met: 2, failed: []}: each item shows');
+});

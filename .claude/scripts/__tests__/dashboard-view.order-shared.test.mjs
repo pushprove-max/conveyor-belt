@@ -310,12 +310,14 @@ test('Last change here keeps the Undo of Order first after a Hold and after a Mo
   await settle(); await settle();
   assert.deepEqual(bodies(w).map((x) => x.action), ['hold'], 'Hold of #21 on the Board');
   assert.ok(lastUndo(w, [22, 20]), 'Last change here keeps the Undo of Order first of #22 after Hold of #21 answered the same order [22, 20]');
-  w.reply = record({ order: [22, 21, 20] });
+  // Bug this part catches too: the Move up only reorders the pins there are (no pin added), and the answer is that
+  // order; a Last change here that kept its Undo only when a pin was added would fail here.
+  w.reply = record({ order: [20, 22], held: [21] });
   act(bcard(w, 20), 'up').click();
   await settle(); await settle();
-  assert.equal(bodies(w)[0].action, 'order', 'Move up of #20 on the Board');
-  assert.deepEqual(JSON.parse(w.localStorage.getItem(LAST)).sample.undo, [['order-back', ['["20"]', '["22"]']]], 'the kept last change keeps its Undo after the Board answered order [22, 21, 20]');
-  assert.ok(lastUndo(w, [22, 21, 20]), 'Last change here shows the Undo of Order first of #22 after the Board answered order [22, 21, 20]');
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["22","20"]', '20', '22'], repo: 'sample' }], 'Move up of #20 on the Board over pins [22, 20]: a reorder, no pin added');
+  assert.deepEqual(JSON.parse(w.localStorage.getItem(LAST)).sample.undo, [['order-back', ['["20"]', '["22"]']]], 'the kept last change keeps its Undo after the Board answered order [20, 22]');
+  assert.ok(lastUndo(w, [20, 22]), 'Last change here shows the Undo of Order first of #22 after the Board answered order [20, 22]');
 });
 
 // Bug it catches (E3): a pin change from the other panel took off an Undo that sends no order (Queue, Hold), though

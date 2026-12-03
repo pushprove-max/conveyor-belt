@@ -207,26 +207,29 @@ test('Tests in place: an Optimize row keeps its node when its issue lands, and a
   assert.match(causeRow.textContent, /^mergeclean \| shared state/, `it shows its own cause: ${causeRow.textContent}`);
 });
 
-// Bug it catches: a refresh focused the first control with the focused control's action: the last filter chip (Waits)
-// gave the focus to All, the second Recent actions row's file button to the first row's, and the second rule's field
-// to the first rule's.
+// Bug it catches: a refresh focused the first control with the focused control's action: the Waits filter chip gave
+// the focus to All, the second Recent actions row's file button to the first row's, and the second rule's field to
+// the first rule's. The chip is Waits by name: the snapshot has a file Slow on purpose, a chip after Waits. Each
+// refresh also checks, with the spy, that nothing in the panels is drawn again with replaceChildren.
 test('Tests in place: a refresh leaves the focus on the control that had it, not on the first control with its action', () => {
   const w = boot({ tab: 'tests' });
   const d = snap({ acts: [rec(), rec({ id: 'fedcba987654', file: X, start: iso(Date.now() - 200000) })] });
   d.panels.tests.data.tests.rules.list.push({ name: 'flaky often', on: true, measure: 'flaky', limit: 2, runs: 1, minRuns: 0, days: 7 });
   deliver(w, d);
   results(w).open = true;
-  const chips = Array.from(tp(w).querySelectorAll('.tests-filters [data-act="filter"]')), last = chips.at(-1).dataset.filter;
-  assert.ok(chips.length >= 2 && results(w).querySelectorAll('[data-act="goto"]').length === 2, 'two filter chips and two action rows with a file button show');
+  const waits = () => tp(w).querySelector('.tests-filters [data-act="filter"][data-filter="waits"]');
+  assert.ok(waits() && waits() !== tp(w).querySelector('.tests-filters [data-act="filter"]') && results(w).querySelectorAll('[data-act="goto"]').length === 2, 'the Waits filter chip, not the first chip, and two action rows with a file button show');
   // The rule's field is drawn anew at each refresh, so it is found again by its rule; the chip and the button are kept.
-  [[`the last filter chip (${last})`, () => tp(w).querySelector(`.tests-filters [data-filter="${last}"]`)],
+  [['the Waits filter chip', waits],
     ['the second action row\'s file button', () => act(resultRow(w, 'fedcba987654'), 'goto')],
     ['the second rule\'s limit field', () => auto(w).querySelector('.tests-rule[data-rule="flaky often"] [data-act="rule-limit-field"]')]].forEach(([name, find], i) => {
     const el = find();
     el.focus();
     const d2 = clone(d);
     d2.panels.tests.data.tests.files.forEach((f) => { f.cpu += i + 1; });
+    const calls = spy(w);
     next(w, d2);
+    assert.deepEqual(calls, [], `no replaceChildren in the panels at the refresh with ${name} focused`);
     assert.equal(w.document.activeElement, find(), `${name} has the focus after a refresh that changed only the CPU figures`);
     if (i < 2) assert.equal(find(), el, `${name} is the node it was`);
   });
@@ -244,7 +247,9 @@ test('Test settings in place: a rule\'s limit field kept focused at a refresh sh
   next(w, d2);
   assert.equal(act(rule(), 'rule-limit-field'), el, 'the focused limit field is the node it was after a refresh of the CPU figures');
   type(el, '1.5');
-  assert.ok(!act(rule(), 'rule-limit-save').hidden && rule().textContent.includes('Unsaved'), 'typing 1.5 after the refresh shows Save and Unsaved');
+  // The limit row's Unsaved chip is found and checked shown: textContent has its word even while it is hidden.
+  const flag = Array.from(el.closest('.rules-row').querySelectorAll('.chip')).find((c) => c.textContent.includes('Unsaved'));
+  assert.ok(!act(rule(), 'rule-limit-save').hidden && flag && !flag.hidden, 'typing 1.5 after the refresh shows Save and the limit row\'s Unsaved chip');
   act(rule(), 'rule-limit-save').click();
   await settle();
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'testrules', args: ['set', 'over usual', 'limit', '1.5'], repo: 'sample' } }]);
