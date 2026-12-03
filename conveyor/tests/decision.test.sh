@@ -459,6 +459,11 @@ t_decisionwontauto() {
     && [ "$(cat "$STUB/closed" 2>&1)" = 7 ] && grep -qF "an answer not the owner's (auto decide's or a Foreman's) chose to leave this issue as it is, option 1:" "$STUB/close-comments" \
     && ! grep -qF 'the owner chose' "$STUB/close-comments" \
     || fail "option 1 answered by a decision not the owner's: card $c's closed line or #7's comment does not say so, or credits the owner: $r $(cat "$STUB/close-comments" 2>&1)"
+  # Bug it catches too: the resumed build's message (askowner()) said the owner chose option 1 for this same answer.
+  [ "$(head -n 1 "$STUB/brief")" = '# The answer to your decision' ] \
+    && grep -qxF "An answer not the owner's (auto decide's or a Foreman's) chose option 1: WONT-FIX: leave the gap open (Recommended)" "$STUB/brief" \
+    && ! grep -qi 'the owner chose\|the owner.s decision' "$STUB/brief" \
+    || fail "option 1 answered by a decision not the owner's: the resumed build's message does not say so, or credits the owner: $(cat "$STUB/brief" 2>&1)"
 }
 
 # Issue 2676 (D2). Bug it would catch: a session with no change was closed as won't fix with no such answer. The

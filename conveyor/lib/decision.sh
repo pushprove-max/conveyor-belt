@@ -18,6 +18,9 @@ ASKWONTFIX='WONT-FIX: '
 # ASKNOTOWNER: the start of the build line's wontfix when the answer was not the owner's (CONVEYOR_DECIDEBY decision,
 # decideanswer()): wontclose() then credits that answer, never the owner.
 ASKNOTOWNER="an answer not the owner's, "
+# ASKNOTWHO: who chose, for such an answer, in the resumed session's message (askowner()) and the won't-fix close
+# (wontclose()), so neither credits the owner.
+ASKNOTWHO="${ASKNOTOWNER%, } (auto decide's or a Foreman's)"
 # The decision file of <worktree> as one compact {question, options}: one JSON object of those two keys alone, the
 # question a text of 1 to ASKQMAX characters, 2 to 4 options each a text of 1 to ASKOMAX characters, none blank. Any
 # other shape prints why and fails.
@@ -56,7 +59,7 @@ askall() { # <card> <issue> <worktree> <fields>
 # line prices it: a request past ASKMAX, a file of another shape, a session that is not a Claude build session (no id
 # to resume: only a Claude Code build may ask, rules/card-core.md), or a resumed session that did not start or failed.
 askowner() { # <card> <issue> <worktree> <the asking session's fields>
-  local c=$1 wt=$3 k q id a o f s m w=''
+  local c=$1 wt=$3 k q id a o f s m w='' who=''
   rm -f "$wt.spent"
   k=$(stdb ask card "$c" | jq -s 'map(select(.step == "decision")) | length') && [[ $k =~ ^[0-9]+$ ]] \
     || { askspent "$wt" "$4"; echo "the card records could not be read to count the decisions this card asked"; return 1; }
@@ -71,7 +74,8 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   until [ -e "$wt.decided" ]; do sleep "$LIVE"; done
   a=$(<"$wt.decided"); rm -f "$wt.decided" "$wt/$ASKFILE"
   # A second line "decision": an answer that is not the owner's (decideanswer()). Any other second line leaves $a no number.
-  [[ $a != *$'\n'decision ]] || { a=${a%$'\n'decision}; w=$ASKNOTOWNER; }
+  # The resumed session is told who chose (who: empty for the owner), for any option, not only a won't-fix one.
+  [[ $a != *$'\n'decision ]] || { a=${a%$'\n'decision}; w=$ASKNOTOWNER; who=$ASKNOTWHO; }
   o=$(jq -r --arg a "$a" '($a | tonumber? // 0) as $n | select($n >= 1) | .options[$n - 1] | strings' <<<"$q") && [ -n "$o" ] \
     || { askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
   if [[ $o == "$ASKWONTFIX"*[![:space:]]* ]]; then w="${w}option $a: $o"; else w=''; fi
@@ -79,7 +83,8 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh).
   began "$c" "$2" build >&2
   m=$(jq -c --arg c "$c" --argjson n "$2" --arg r "$REPO" 'del(.ok) + {card: $c, issue: $n, repo: $r, step: "build", time: (now | todate)}' <<<"$4")
-  f=$(ASKOK=1 ASKRESUME=$id ASKSEAT=$(jq -c .seat <<<"$s") SPENTMORE=$m session "$wt" "$(jq -r --arg a "$a" --arg o "$o" '"# The owner'"'"'s decision\nYou asked: \(.question)\nThe owner chose option \($a): \($o)\nGo on with the issue on that choice."' <<<"$q")") \
+  f=$(ASKOK=1 ASKRESUME=$id ASKSEAT=$(jq -c .seat <<<"$s") SPENTMORE=$m session "$wt" "$(jq -r --arg a "$a" --arg o "$o" --arg w "$who" '(if $w == "" then "# The owner'"'"'s decision" else "# The answer to your decision" end)
+    + "\nYou asked: \(.question)\n\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)\nGo on with the issue on that choice."' <<<"$q")") \
     || { askspent "$wt" "$4"; echo "$f"; return 1; }
   # wontfix: this answer's alone, never an earlier answer's (the asking session's fields, of an earlier resume) nor one
   # of the session's own fields.
@@ -104,7 +109,7 @@ wontfix() { # <card> <issue> <worktree>
 # a Foreman's) names it as such. Prints the reason when it fails.
 wontclose() { # <card> <issue> <answer: [ASKNOTOWNER]option <n>: <text>>
   local err l who='the owner' a=$3
-  [[ $a != "$ASKNOTOWNER"* ]] || { who="${ASKNOTOWNER%, } (auto decide's or a Foreman's)"; a=${a#"$ASKNOTOWNER"}; }
+  [[ $a != "$ASKNOTOWNER"* ]] || { who=$ASKNOTWHO; a=${a#"$ASKNOTOWNER"}; }
   l=$(line "$1" "$2" closed ok "$(jq -cn --arg r "Won't fix: $who chose to end the card with no change, $a" --argjson e "$(ending)" --argjson w "$(waited)" '{reason:$r} + $e + $w')") \
     || { echo "$who chose to end the card with no change, but the engine cannot make the closed line, so it did not close the issue"; return 1; }
   [ "$2" = 0 ] || err=$(gh_write issue close "$2" --reason "not planned" --comment "Conveyor card $1 changed nothing: $who chose to leave this issue as it is, $a" 2>&1 >/dev/null) \
