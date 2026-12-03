@@ -34,7 +34,8 @@ and exit 64 for a wrong argument."""
 import re
 import sys
 
-ITEM = re.compile(r" {0,3}(?:[-*+]|[0-9]+[.)])[ \t]")
+# An ordered marker has one to nine digits (CommonMark 5.2): `1234567890.` is paragraph text.
+ITEM = re.compile(r" {0,3}(?:[-*+]|[0-9]{1,9}[.)])[ \t]")
 HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
 BREAK = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
 SETEXT = re.compile(r" {0,3}=+[ \t]*$")
@@ -205,13 +206,13 @@ class Reader:
     def para(self, rec):
         """P, L and LI after rec, a line that is no fence. A thematic break, and a `=` underline under a paragraph (a
         Setext heading), end the paragraph, so an ordered list that does not start at 1 can start on the next line. A
-        line indented four columns in its item with no paragraph open is indented code, which opens no paragraph, so a
-        `=` line after it is text, not an underline."""
+        line indented four columns in its item with no paragraph open, or at the start of a new list item (which no
+        paragraph of the item before goes on), is indented code: it ends any paragraph and opens none, so a `=` line
+        after it is text, not an underline."""
         if blank(rec) or HEADING.match(rec) or BREAK.match(self.base) or (
-                self.P and not self.M and SETEXT.match(self.base)):
+                self.P and not self.M and SETEXT.match(self.base)) or (
+                (not self.P or self.M) and col(self.base) >= 4):
             self.P = False
-        elif not self.P and col(self.base) >= 4:
-            pass
         elif self.W:
             if not self.L or self.I1 < self.LI:
                 self.LI = self.W1

@@ -96,6 +96,12 @@ t_fenced() {
   refused 1 '"## Done when" section' "$(body done.md "${GOOD/'## Done when'/$'````\n## Done when'}"$'\n````')"
   # A fenced What to build heading needs no Design section.
   passes "$(body build.md "${GOOD/$'## What to build\nA clear on save.\n## Design'/$'```\n## What to build\n```'}")"
+  # Bug caught: indented code that starts a new list item kept the paragraph of the item before open, so `=======`
+  # read as its underline and `2. ~~~` opened a fence that hid the Cause heading GitHub shows.
+  passes "$(body code-item.md "${GOOD/'## Cause'/$'\n- First item\n-     Example\n=======\n2. ~~~\n   ## Cause'}")" --kind fix
+  # Bug caught: a ten-digit `1234567890.` was read as a list marker (CommonMark allows nine digits), so it ended the
+  # paragraph, `continued` ended the list, and the fence that hides the Cause heading on GitHub was not read.
+  refused 1 '"## Cause" section' "$(body ten-digit.md "${GOOD/'## Cause'/$'\n- First item\n  1234567890.     Example\ncontinued\n    ~~~\n  ## Cause\n    ~~~'}")" --kind fix
 }
 
 # A file over 262,144 bytes is refused with a size error; one at the limit is read.
