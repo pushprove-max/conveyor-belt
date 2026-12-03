@@ -4,7 +4,8 @@
 # Engine cases: the pick plans outside the card records' lock, with its GitHub reads, and holds it only to choose again
 # on the records read there, with the plan's GitHub answers, and append the picked line (pick(), lib/pickplan.sh).
 # Each case runs the loop's pick turn (turnpick, lib/run.sh), the real caller, but t_pickplanpause, which calls pick()
-# as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read.
+# as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read; and
+# t_pickplanbackparents, which calls the give-backs after a commit (tcback()) with the plan's reading it is given.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -161,6 +162,35 @@ t_pickplancommit() {
   grep -q '^upnext plan free$' <<<"$calls" && grep -q '^testpick plan free$' <<<"$calls" && grep -q '^farstates plan free$' <<<"$calls" \
     || fail "the plan's calls of upnext(), testpick() and farstates() were not seen, so the watch proves nothing: $calls"
   ! grep -qE ' commit | held$' <<<"$calls" || fail "the pick's commit built the candidate list again, or a read of it ran under the records' lock: $calls"
+}
+
+# Bug it catches: the give-backs after the commit (tcback()) read the review follow-ups' parent issues again under the
+# records' lock (tcparents(): a closed parent's body asked of GitHub). They take the plan's lines by parent instead:
+# cX (in the plan) and cY (filed since, same parent #7) get #7's lines, cZ (parent #8, none read) and cP (no follow-up,
+# a stale pdeps) none. With no plan reading, the give-backs say so and block by the cards' own lines only.
+t_pickplanbackparents() {
+  setup "[]"
+  mkdir -p "$ST/testactions" && jq -n '{cards: [
+    {id: "cX", title: "x", body: "Do x.", time: "2026-11-01T00:00:00Z", card: null, label: "Review follow-up of #7", parent: 7},
+    {id: "cY", title: "y", body: "Do y.", time: "2026-11-02T00:00:00Z", card: null, label: "Review follow-up of #7", parent: 7},
+    {id: "cZ", title: "z", body: "Do z.", time: "2026-11-03T00:00:00Z", card: null, label: "Review follow-up of #8", parent: 8},
+    {id: "cP", title: "p", body: "Do p.", time: "2026-11-04T00:00:00Z", card: null, label: "Card", pdeps: "Depends on: #6"}]}' > "$ST/testactions/cards.json" \
+    && jq -cn '[{id: "cX", label: "Review follow-up of #7", parent: 7, pdeps: "Depends on: #9"}, {id: "cQ", label: "Review follow-up of #8", parent: 8}]' > "$T/$CASE/plan" \
+    || fail "the record of the cards with no GitHub issue, or the plan's reading of it, was not written"
+  # stub: a gh that counts each call (in ghcalls) and fails, ahead of the fixture's on the PATH, as the parents' read runs gh under timeout, not a function
+  mkdir -p "$T/$CASE/bin" && printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$T/$CASE/ghcalls'; exit 1" > "$T/$CASE/bin/gh" && chmod +x "$T/$CASE/bin/gh" \
+    || fail "the counting gh stub was not written"
+  fx_in 'PATH=$T/$CASE/bin:$PATH; partshut() { printf "%s\n" "$1" > "$T/$CASE/p"; }; tcback null "$(cat "$T/$CASE/plan")"; echo "back: $?"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  grep -qx 'back: 0' <<<"$out" && [ ! -e "$T/$CASE/ghcalls" ] \
+    && [ "$(jq -c 'map([.id, .pdeps])' "$T/$CASE/p" 2>&1)" = '[["cX","Depends on: #9"],["cY","Depends on: #9"],["cZ",null],["cP",null]]' ] \
+    || fail "with the plan's reading, the give-backs did not take #7's lines for cX and cY alone, or asked GitHub ($(cat "$T/$CASE/ghcalls" 2>/dev/null)): $(cat "$T/$CASE/p" 2>&1): $out"
+  rm -f "$T/$CASE/p"
+  fx_in 'PATH=$T/$CASE/bin:$PATH; partshut() { printf "%s\n" "$1" > "$T/$CASE/p"; }; tcback null ""; echo "back: $?"'
+  out=$(cat "$T/$CASE/run.out")
+  grep -qx 'back: 0' <<<"$out" && [ ! -e "$T/$CASE/ghcalls" ] && grep -qF "the pick's plan kept no reading of the review follow-ups' parent issues" <<<"$out" \
+    && [ "$(jq -c 'map(.id)' "$T/$CASE/p" 2>&1)" = '["cX","cY","cZ","cP"]' ] \
+    || fail "with no plan reading, the give-backs did not say so and block by the record alone, or asked GitHub ($(cat "$T/$CASE/ghcalls" 2>/dev/null)): $(cat "$T/$CASE/p" 2>&1): $out"
 }
 
 # Bug it catches: each pick of a loop turn after the third on the turn's shared plan (PICKTURN) counted the
