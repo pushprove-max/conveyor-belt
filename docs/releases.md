@@ -22,7 +22,8 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    `conveyor.sh heals docs <area>`, or the loop files them while the rule `rules.docsweeps` is on
    ([Harm or self-heals](cards.md#harm-or-self-heals)). Then it scans the changes since the last tag for known bug
    patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
-   `release/run.json` in the cards folder, with at most 20 items. A warning does not stop the release. When the scan
+   `release/run.json` in the cards folder, with at most 20 items. The Board's Release panel lists them above
+   **Release** ([The Board](board.md#release)). A warning does not stop the release. When the scan
    fails or does not end in 15 seconds, `patternWarnings` keeps the reason and the command continues. A project with
    no release tag gets no scan. A model writes a draft of the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their

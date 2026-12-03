@@ -985,6 +985,9 @@ strong.text-pill { font-weight: 700; }
 .panel[data-panel="release"][data-size="small"] .release-steps .row-main,
 .panel[data-panel="release"][data-size="small"] .release-go { flex-direction: column; align-items: stretch; }
 .panel[data-panel="release"][data-size="small"] .release-version { width: 100%; }
+/* The diff scan's warnings above the version and Release (parts/release-scan.js): a reason block with the warn rule. */
+.why-block.release-scan { --why: var(--warn); margin: var(--sp-2) 0; }
+.release-scan-items { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
 /* The release notes under step 1 (#release-notes, parts/release-notes.js): the notes as text at a reading width, Edit,
    and in their place the text box, as wide as the step, with Save and Cancel; the style check's findings under it.
    A desktop gives the box the most lines, a tablet fewer; a phone fewer again, in a font no phone zooms in on, with

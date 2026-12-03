@@ -1621,6 +1621,16 @@ To release from the panel:
 **Release** is disabled until it can run. Its text says what it waits for. For a version that is released already, it
 says "v<version> is already released".
 
+`release-prep` scans the changes since the newest tag for known bug patterns ([Releases](releases.md#making-a-release)).
+When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says
+the tag and the commit of the scan and how many warnings it found. Under that, it lists each warning that
+`release/run.json` keeps: its kind (trap, pattern or cascade), its pattern, its severity when it has one, its file and
+line, and what it found. When the scan found more warnings than the box lists, the last line says how many it does not
+list.
+Read the warnings before you release. They do not stop the release, and **Release** stays as the notes and the suite
+make it. The box does not show when the scan found no warnings, when the scan failed or when the project has no
+release tag.
+
 - **Draft notes**, **Run the full test suite**, **Run suite again** and **Run again on the new main** run `conveyor.sh release-run prep <version>`. Conveyor
   runs `conveyor.sh release-prep <version>` and nothing more. If the version has no notes in the state folder and none
   on `main`, it writes a draft of them to the state folder. Then it runs the suite on the head of `main`: the whole suite, or only some of its files
