@@ -226,6 +226,19 @@ class LintPyTraps(unittest.TestCase):
         self.assertEqual(self.found("b.py", bare), [(6, "realpath-contain")])
         self.assertEqual(self.found("tests/c.py", check), [])
 
+    def test_opt_out_marker_inside_a_string_hides_no_finding(self):
+        # Bug: the opt-out was searched in raw lines, so a string that holds `# lint-traps: x` on the line above (or a
+        # line of a triple-quoted string) hid a realpath-contain or raw-fsync finding with no comment at all.
+        check = ("import os\n\n\ndef read(root, name):\n    p = os.path.realpath(os.path.join(root, name))\n"
+                 "    label = \"# lint-traps: status\"\n    if p.startswith(root):\n        return open(p).read()\n"
+                 "    return label\n")
+        self.assertEqual(self.found("a.py", check), [(7, "realpath-contain")])
+        raw = RAW.replace("    os.fsync", "    s = '''\n    # lint-traps: in a string'''\n    os.fsync")
+        self.assertEqual(self.found("b.py", raw), [(7, "raw-fsync")])
+        # A real comment after code on the line above still opts out.
+        kept = check.replace("\"# lint-traps: status\"", "\"x\"  # lint-traps: the name is only shown")
+        self.assertEqual(self.found("c.py", kept), [])
+
     def test_two_files_each_reported_and_an_empty_one_passes(self):
         # Bug: the second file's finding was lost, or an empty file failed.
         self.put("a.py", RAW)

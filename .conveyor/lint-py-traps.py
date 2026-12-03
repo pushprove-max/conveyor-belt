@@ -15,12 +15,15 @@
   strings through os.path's abspath, dirname, join, normpath or realpath, each name bound only by its import and to
   one function, in a file that never binds `__file__` itself) is not one; any other value in it (a parameter, an
   os.environ read) is, and test files are not read.
-A line opts out with `# lint-traps: <why>` on it or on the line above; the why is required. Exit 1 with a finding, 0
+A line opts out with a `# lint-traps: <why>` comment on it or on the line above (a string that holds it is not one);
+the why is required. Exit 1 with a finding, 0
 with none, 2 when a file cannot be read or parsed, or is not a .py file."""
 import ast
+import io
 import os
 import re
 import sys
+import tokenize
 
 OPTOUT = re.compile(r"#[ \t]*lint-traps:[ \t]*[^ \t]")
 FULL = "F_FULLFSYNC"
@@ -67,7 +70,9 @@ def names(tree):
 def findings(path, text):
     """The (line, rule, why) findings of the Python source text of path; SyntaxError when it cannot be parsed."""
     tree = ast.parse(text, filename=path)
-    lines = text.splitlines()
+    # The lines whose comment (a COMMENT token, never a string) holds the opt-out.
+    marked = {t.start[0] for t in tokenize.generate_tokens(io.StringIO(text).readline)
+              if t.type == tokenize.COMMENT and OPTOUT.search(t.string)}
     mods, funcs = names(tree)
     rel = os.path.normpath(os.path.relpath(path)).replace("\\", "/")
     out = []
@@ -92,8 +97,7 @@ def findings(path, text):
         return optout(line)
 
     def optout(line):
-        near = lines[max(line - 2, 0):line]
-        return any(OPTOUT.search(x) for x in near)
+        return line in marked or line - 1 in marked
 
     visit(tree, None)
     which = pathnames(tree, mods)
