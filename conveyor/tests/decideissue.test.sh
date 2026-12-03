@@ -139,6 +139,29 @@ t_decideissuerelyes() {
     || fail "the brief of released issue 7's next card, after the owner's approval line, decide $DIC 'Use the left panel' and retry 7, lost the decision or the approval: $out"
 }
 
+# Bug it catches: as t_decideissuerelyes, but the release kept no place (7.rev: its read of GitHub failed), so decide
+# keeps the released text as 7.revtext with no place, and the pick's plan reads it again (relrevs() read, then put,
+# lib/relfix.sh). A read for the kept text with the decision (no version of the issue) keeps no place, or another
+# text's, not the released text's (0), so relyes() counts no line and the next brief loses the owner's approval line.
+t_decideissuerelrev() {
+  disetup '.authorAssociation = "NONE" | .author = "a" | .edits = [{by: "a", at: "2026-01-01T00:00:00Z", text: .body}]'; local out b
+  direlease 2026-10-31T00:00:00Z
+  b=$(dibody)
+  jq -c 'map(if .number == 7 then .body += "\n\nVisible change approved: left panel" | .edits += [{by: "m", at: "2026-11-01T00:01:30Z", text: .body}] else . end)' "$STUB/issues.json" > "$STUB/i.new" \
+    && mv "$STUB/i.new" "$STUB/issues.json" || fail "the owner's approval line could not be added to issue 7"
+  out=$(CONVEYOR_NOW=1793491320 loop decide "$DIC" 'Use the left panel' 2>&1) || fail "decide $DIC of a released issue with no kept place failed: $out"
+  [ ! -e "$ST/released-bodies/7.rev" ] && [ "$(cat "$ST/released-bodies/7.revtext")" = "$b" ] \
+    || fail "decide $DIC with no kept place did not keep the released text with no place: $(cat "$ST/released-bodies/7.rev" "$ST/released-bodies/7.revtext" 2>&1)"
+  fx_in 'c=$(ctl) && relrevs "$(cat "$STUB/issues.json")" "$c" read && relrevs "$(cat "$STUB/issues.json")" "$c" put'
+  [ "$RC" = 0 ] && [ "$(cat "$ST/released-bodies/7.rev" 2>&1)" = 0 ] \
+    || fail "the pick's read again of issue 7's place, after decide $DIC, did not keep the released text's place 0: exit $RC: $(cat "$T/$CASE/run.out" "$ST/released-bodies/7.rev" 2>&1)"
+  out=$(loop retry 7 2>&1) || fail "retry 7 after decide $DIC did not give the card back: $out"
+  fx_in 'brief '"$DIC2"' "$(cardissueof '"$DIC2"' 7 "" "")" header'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $out == *"> Use the left panel"* ]] && [[ $out == *"Visible change approved: left panel"* ]] \
+    || fail "the brief of released issue 7's next card, after decide $DIC with no kept place, the pick's read again and retry 7, lost the decision or the approval: $out"
+}
+
 # Bug it catches: decide with the id of a card given back checked only that card, so it edited the issue while the
 # issue's next card was in flight. Refused naming the next card; issue 7's body stays as it was.
 t_decideissueold() {
