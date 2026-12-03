@@ -88,3 +88,25 @@ t_uncoveredunknown() {
   [ "$(rd "$T/$CASE/long.info")" = '{"unknown":"the coverage report names line 9 of src/a.js, which has 2 lines in the tested patch"}' ] \
     || fail "a report that does not fit the tested patch was read: $(rd "$T/$CASE/long.info")"
 }
+
+# Bug caught: lcov()'s realpath check found src/a.js in the tested tree, and main() then opened root/src/a.js again by
+# name, so a link put there between the check and the open made it count the lines of a file outside the tree (a
+# report line past the tree's file read as reached). The swap runs in added(), which main() calls between the two.
+t_uncoveredlink() {
+  local d=$T/$CASE/d out
+  mkdir -p "$d/src" && printf 'a\nb\n' > "$d/src/a.js" && seq 9 > "$T/$CASE/outside.js" \
+    && printf 'SF:src/a.js\nDA:2,1\nDA:9,0\nend_of_record\n' > "$T/$CASE/r.info" || fail "the fixture"
+  out=$(python3 -I -c 'import importlib.util, json, os, sys
+s = importlib.util.spec_from_file_location("uncovered", sys.argv[1]); m = importlib.util.module_from_spec(s)
+s.loader.exec_module(m)
+real, at, to = m.added, sys.argv[3], sys.argv[4]
+def swap(text):
+    os.remove(at); os.symlink(to, at)
+    return real(text)
+m.added = swap
+sys.argv = ["uncovered.py", "lcov", sys.argv[2], "0", sys.argv[5]]
+print(json.dumps(m.main(), separators=(",", ":")))' "$SRC/tools/uncovered.py" "$d" "$d/src/a.js" "$T/$CASE/outside.js" \
+    "$T/$CASE/r.info" <<<$'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1,0 +2 @@\n+b')
+  [ "$out" = '{"unknown":"the coverage report names src/a.js, which the tested patch does not have"}' ] \
+    || fail "a link put in the tested tree after the check was read as the tested file: $out"
+}

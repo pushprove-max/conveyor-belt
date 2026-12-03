@@ -50,4 +50,5 @@ def main():
         sys.stdout.buffer.write(path + b"\0")
 
 
-main()
+if __name__ == "__main__":  # the engine runs it as __main__ (PYMOD, lib/records.sh); tools/uncovered.py imports read()
+    main()
