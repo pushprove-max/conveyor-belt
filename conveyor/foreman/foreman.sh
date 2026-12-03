@@ -219,8 +219,11 @@ live() {
   while IFS=$'\t' read -r repo main; do
     [ -n "$repo" ] || continue
     i=$((i + 1)); rc=$(cat "$tmp/$i.rc")
-    if [ "$rc" = 0 ] && out=$(jq -r --arg repo "$repo" "$BELT" "$tmp/$i.out" 2>"$tmp/$i.err"); then mapfile -t -O "${#lines[@]}" lines <<<"$out"
-    else [ "$rc" != 0 ] || rc=1; must+=("${#lines[@]}"); lines+=("Conveyor $repo: unavailable: $(why "$rc" "$tmp/$i.err")"); fi
+    # A note the snapshot gave on its stderr as it read (a set-aside record that stays, said once: qsay(), lib/views.sh)
+    # is a line of its own, never cut: dropped here, no later read says it again.
+    if [ "$rc" = 0 ] && out=$(jq -r --arg repo "$repo" "$BELT" "$tmp/$i.out" 2>"$tmp/$i.jq"); then mapfile -t -O "${#lines[@]}" lines <<<"$out"
+      while IFS= read -r line; do [ -z "${line//[[:space:]]/}" ] || { must+=("${#lines[@]}"); lines+=("$repo: $line"); }; done < "$tmp/$i.err"
+    else [ "$rc" != 0 ] || { rc=1; mv -f "$tmp/$i.jq" "$tmp/$i.err"; }; must+=("${#lines[@]}"); lines+=("Conveyor $repo: unavailable: $(why "$rc" "$tmp/$i.err")"); fi
   done <<<"$recs"
   while IFS=$'\t' read -r repo main; do
     [ -n "$repo" ] || continue

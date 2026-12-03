@@ -220,13 +220,23 @@ t_cardsweep() {
 # (codesweep()) removed that copy, past the 20 newest here, and the card ended before its first step. Here c-6 is
 # such a card, live, with a new .code.pid and $A's path got as the old code got it: the sweep must keep $A's copy, and
 # the next sweep, once the .code.pid is past its load time, remove it while the card still runs.
+# Bug it catches too: a sweep that ran before such a card wrote its .code.pid (c-7, picked now, no worktree line yet)
+# missed it and removed the copy its old cardload() then got. Odd data: a pick of 700 s ago with no worktree line (c-8,
+# a card that died starting) holds the cache no longer, nor c-7 once its worktree line is written.
 t_oldcardsweep() {
   local out c i
   setup "[$(issue 6 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
-  out=$(serveeng "$D/conveyor" 'RAN=$A; me=$BASHPID; ln -s "$me"$'"'\t'"'"$(p_started "$me")" "$CARDS/c-6.code.pid" && mkdir "$CARDS/c-6.code" && a=$(codecache "$A") || exit 9
+  ocsline() { jq -cn --arg c "$1" --arg s "$2" --argjson a "$3" '{card: $c, issue: 7, step: $s, time: (now - $a | todate), tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}'; } # <card> <step> <seconds ago>
+  ocsline c-8 picked 700 > "$ST/cards.jsonl" || fail "the card records were not written"
+  # c-7's picked line, then its worktree line, by the engine's own writers, as pick() (lib/pick.sh) and the card write them.
+  out=$(serveeng "$D/conveyor" 'RAN=$A; l=$(line c-7 7 picked ok) && pickedput "$l" 7 c-7 || exit 9
+    a=$(codecache "$A") || exit 9; codesweep; [ -f "$a/lib/card.sh" ] && echo "starting kept"
+    append "$(line c-7 7 worktree ok)" || exit 9
+    me=$BASHPID; ln -s "$me"$'"'\t'"'"$(p_started "$me")" "$CARDS/c-6.code.pid" && mkdir "$CARDS/c-6.code" || exit 9
     codesweep; [ -f "$a/lib/card.sh" ] && echo "loading kept"
     touch -h -t 202001010000 "$CARDS/c-6.code.pid" || exit 9; codesweep; [ -e "$a" ] || echo "loaded swept"; [ -d "$CARDS/c-6.code" ] && echo "copy kept"' 2>&1)
+  grep -qxF "starting kept" <<<"$out" || fail "a loop start removed $A's shared copy while c-7, picked now with no worktree line or .code.pid, could still load it with no lock: $out"
   grep -qxF "loading kept" <<<"$out" || fail "a loop start removed $A's shared copy while c-6, live with a new .code.pid, loaded it with no lock: $out"
   grep -qxF "loaded swept" <<<"$out" && grep -qxF "copy kept" <<<"$out" || fail "the sweep once c-6's .code.pid was old did not remove $A's copy alone, or removed c-6's own copy: $out"
 }

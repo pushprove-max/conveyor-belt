@@ -160,15 +160,15 @@ codecache() { # <commit> [<plugin folder>]
 # At a loop start: each card's copy of its commit (cardload()) and each <worktree>.code.pid whose card is not in flight: the process its .code.pid names is gone (a card killed at any point, before its worktree line too, left it),
 # it has none, or its card has a closing line. A copy whose live card's lines cannot be read stays. The .code.pid is a symbolic link made in one step before the copy's folder, and removed after it: a sweep that runs while a card loads
 # (a loop restarted after a push, beside a card a serve picked) sees no folder without it, nor a part-written one. Then the cache of engine commits (codecache()) keeps its 20 newest commits, by their folder's time, the commit's,
-# when no card reads it (codeuse()); while one does, the next loop start sweeps it. A card in flight whose .code.pid is under 10 minutes old may still be loading, with code from before codeuse() that takes no lock (a card the loop started just before it restarted onto newer code): the cache then stays whole, for the next loop start.
+# when no card reads it (codeuse()); while one does, the next loop start sweeps it. A card in flight whose .code.pid is under 10 minutes old may still be loading, with code from before codeuse() that takes no lock (a card the loop started just before it restarted onto newer code): the cache then stays whole, for the next loop start. So it does for a card picked under 10 minutes ago with no worktree or closing line since (its picked line names it before its process writes a .code.pid; bug: a sweep that ran first missed it, and removed the copy its old cardload() then got), or records that cannot be read.
 codesweep() {
-  local f d c p t old=() busy=''
+  local f d c p t old=() busy='' o
   for f in "$CARDS"/*.code "$CARDS"/*.code.pid; do
     [ -e "$f" ] || [ -L "$f" ] || continue; d=${f%.pid}; c=${d##*/}; c=${c%.code}
     { t=$(readlink "$d.pid") && p=${t%%$'\t'*} && p_alive "$p" "${t#*$'\t'}" && [ "$(stdb ask ended "$c")" != true ]; } 2>/dev/null && { ! p_newer "$d.pid" 600 || busy=1; continue; }
     rm -rf "$d" "$d.pid"
   done
-  [ -z "$busy" ] || return 0; local cc=("$ST"/codecache/*/); [ ! -d "${cc[0]}" ] || mapfile -t old < <(ls -dt "${cc[@]}" | tail -n +21); [ "${#old[@]}" = 0 ] || codeuse x rm -rf -- "${old[@]%/}" || :
+  [ -n "$busy" ] || { o=$(set -o pipefail; recs 2>/dev/null | jq -s --argjson now "$EPOCHSECONDS" '[group_by(.card)[] | (map(.step) | rindex("picked")) as $i | select($i != null) | .[$i:] | select((.[0].time | fromdate? // 0) > $now - 600 and all(.[]; .step | IN("worktree", "landed", "closed", "blocked") | not))] | length > 0' 2>/dev/null) && [ "$o" = false ]; } || busy=1; [ -z "$busy" ] || return 0; local cc=("$ST"/codecache/*/); [ ! -d "${cc[0]}" ] || mapfile -t old < <(ls -dt "${cc[@]}" | tail -n +21); [ "${#old[@]}" = 0 ] || codeuse x rm -rf -- "${old[@]%/}" || :
 }
 # <the plugin's folder> <commit> [<commit>, the folder's files by default]: true when no engine file differs between the two; false when one does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
 # folder it runs from: every file under conveyor/ but its tests and state folders, its *.test.sh files, its README.md

@@ -34,7 +34,8 @@ wcsect() { awk '$0 == "# What the review will check" { s = 1; print; next } s &&
 # one the judge accepted (cards.jsonl) or one of a review with no judge (retried.jsonl, a card given back by retry);
 # the newest is not first; one given on two review lines of a card is listed twice; one whose file is under a folder
 # the issue's path leaves out (conveyor/lib/a.sh for lib/a.sh, which main does not have) is missed; one on another
-# file whose path ends with the named one (conveyor/README.md for README.md, which main has) is listed; one of a
+# file whose path ends with the named one (conveyor/README.md for README.md, which main has) is listed; one on the
+# named file itself is missed when main tracks it beside such a file (README.md:20, the retried one); one of a
 # review whose judge failed (no
 # accepted list: the review's findings stand) is left out; one on a file the issue names only in its title (as a flaky
 # test issue does) is missed; one on a file with no extension (conveyor/tests/stubs/codex) is missed; one whose card
@@ -53,7 +54,7 @@ t_willcheckfiles() {
     ["c2", 40, "[P1] lib/a.sh:5 An old finding.", "accepted"], ["c3", 2, "[P2] lib/other.sh:1 Another file.", "accepted"],
     ["c4", 1, "[P2] lib/a.sh:7 The judge declined it.", "declined"], ["c5", 1, "[P2] lib/a.sh:8 A reused review.", "reused"],
     ["c8", 0.2, "[P2] lib/t.test.sh:4 Named in the title.", "accepted"], ["c10", 0.1, "[P2] tools/codex:2 A word is no path.", "accepted"]]'
-  wcrecs retried '[["c6", 1, "[P3] lib/a.sh:20 A stale name stays! It reads badly.", "unjudged"]]'
+  wcrecs retried '[["c6", 1, "[P3] README.md:20 A stale name stays! It reads badly.", "unjudged"]]'
   wcarch cards-2026-06 '[["c9", 3.5, "[P2] conveyor/tests/stubs/codex:19 The stub drops its exit code.", "accepted"]]'
   wcarch retried-2026-06 '[["c7", 0.5, "[P1] lib/a.sh:30 A failed judge leaves it.", "unruled"]]'
   ISSUE=$(wcissue $'Fix `lib/a.sh`, README.md and the codex stub, conveyor/tests/stubs/codex.\n\n## Done when\n- A test shows the lock is read once\n- The docs page says so\n- The lock is taken once\n- A test shows the flake is gone' \
@@ -65,7 +66,7 @@ The review holds each line of the issue's Done when (D1 is its first line) to th
     && [ "$(sed -n '3,5s/: .*//p' <<<"$s" | tr '\n' ' ')" = "- D1, D4 (test) - D2 (docs) - D3 (behaviour) " ] && [ "$(tail -n 6 <<<"$s")" = "Review findings accepted in the last 30 days on the files this issue names, newest first:
 - lib/t.test.sh:4 Named in the title.
 - lib/a.sh:30 A failed judge leaves it.
-- lib/a.sh:20 A stale name stays!
+- README.md:20 A stale name stays!
 - conveyor/lib/a.sh:12 The lock is read twice.
 - conveyor/tests/stubs/codex:19 The stub drops its exit code." ] \
     || fail "the section of an issue naming lib/a.sh, README.md and conveyor/tests/stubs/codex, and lib/t.test.sh in its title (exit $RC), has not its 4 items under their 3 kinds and its 5 accepted findings (2 of the archive), newest first: $out"
@@ -79,16 +80,18 @@ The review holds each line of the issue's Done when (D1 is its first line) to th
 # The archive run (archiverun(), lib/archive.sh), which the loop runs while card workers build, moves a finished card's
 # lines from the live records to the archive. What must stay true: a finding is in one of willcheck()'s reads, before
 # the move or after it. Bug: willcheck() read the archive, the run moved the card, then willcheck() read the live
-# records, and the card's accepted finding was in neither read. The case stops willcheck() after its archive reads,
-# starts the real archive run, and lets willcheck() go on once that run holds the archive's lock, or waits for it.
+# records, and the card's accepted finding was in neither read. The case stops willcheck() after its archive reads
+# and the retried records, as its last live read (recs()) begins, starts the real archive run, and lets willcheck() go
+# on once that run holds the archive's lock, or waits for it. Bug, too: a lock let go before that last read (stopped
+# inside the archive reads, the run still waited, so such a lock passed).
 t_willcheckmove() {
   setup "[$(issue 7 2026-01-01)]"
   jq -cn --arg t "$(jq -rn 'now - 3 * 86400 | todate')" '{card: "c1", issue: 7, time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"} as $b
     | ($b + {step: "picked"}), ($b + {step: "review", result: "NO-GO", judge: {accepted: [{n: 1, finding: "[P2] lib/a.sh:3 A moved finding.", reason: "real", cost: "none"}]}}),
       ($b + {step: "closed", reason: "shut by the owner"})' > "$ST/cards.jsonl" || fail "the card records could not be written"
-  ISSUE=$(wcissue 'Fix `lib/a.sh`.') fx_in 'export CONVEYOR_NOW=$EPOCHSECONDS; eval "wcold_$(declare -f archsince)"
-    archsince() { wcold_archsince "$@" || return; [ "$1" != retried ] || { ev_signal read && ev_wait go; }; }
-    willcheck c1-7 "$ISSUE" > "$T/$CASE/wc" & w=$!
+  ISSUE=$(wcissue 'Fix `lib/a.sh`.') fx_in 'export CONVEYOR_NOW=$EPOCHSECONDS; eval "wcold_$(declare -f recs)"
+    recs() { [ -z "${WCSTOP:-}" ] || { ev_signal read && ev_wait go; } || return; wcold_recs "$@"; } # WCSTOP: willcheck()'"'"'s read alone, not the archive run'"'"'s
+    WCSTOP=1 willcheck c1-7 "$ISSUE" > "$T/$CASE/wc" & w=$!
     ev_wait read || exit 3
     ( flock() { if [ "$1" != 5 ]; then command flock "$@"; elif command flock -n 5; then echo got > "$T/$CASE/lock"; ev_signal lock
         else echo waits > "$T/$CASE/lock"; ev_signal lock; command flock 5; fi; }; archiverun ) & a=$!

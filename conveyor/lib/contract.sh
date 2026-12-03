@@ -149,15 +149,14 @@ contractgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>
 # follows it), it ran past its time limit (PUSHLATE), or it could not run.
 PUSHLATE='its checks not finished'
 pushgaterun() { # <card> <worktree>
-  local c=$1 wt=$2 p base head pe e=() u pf lim out rc k
+  local c=$1 wt=$2 p base head e=() u pf lim out rc k
   PUSH_WHY=''
   p=$(cd "$MAIN" && git rev-parse --git-path hooks/pre-push 2>/dev/null) || return 0
   [[ $p == /* ]] || p=$MAIN/$p
   [ -x "$p" ] && grep -qF CONVEYOR_PUSH_GATE "$p" 2>/dev/null || return 0
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && head=$(cd "$wt" && git commit-tree "$(git write-tree)" -p "$base" -m "conveyor push checks" 2>&1) \
     || { PUSH_WHY="push check: the engine could not make the card's change a commit, so its push checks did not run and nothing landed: ${head:-}"; return 1; }
-  packget push.env pe && { [ -z "$pe" ] || mapfile -d '' -t e < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$pe"); } \
-    || { PUSH_WHY="push check: the pack's push.env could not be read, so the push checks did not run and nothing landed"; return 1; }
+  pushenv e || { PUSH_WHY="push check: the pack's push.env could not be read, so the push checks did not run and nothing landed"; return 1; }
   u=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) || u=$REMOTE
   slot_pool 2>/dev/null || { PUSH_WHY="push check: the test slots folder could not be made, so the push checks did not run and nothing landed"; return 1; }
   if [ -z "$SLOT_HOME" ]; then until slot_try || slot_wait; do pushgatelive "$wt" "$(slot_waiting)"; done; fi

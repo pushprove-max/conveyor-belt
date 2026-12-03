@@ -88,6 +88,7 @@ GOOD = [
          misses={"prefix": {"n": 1, "tokens": 2}, "tool": {"n": 0, "tokens": 0}, "wait": {"n": 0, "tokens": 0}},
          cacheFirst={"read": 1, "write": 2}, diag={"toolsExposed": 3, "toolsExtra": {"TodoWrite": 0}, "compactions": 1, "toolOutMax": 4, "toolOutBytes": 5, "cli": "2.1.334", "serviceTier": "flex"}, alsoUsed=[{"model": "m", "usage": {}, "stats": {}}], spent={"step": "review", "usd": 1},
          waits=[{"name": "slot", "sec": 3}], **{"pass": 2}),
+    line("review", "go", portDiff=True),  # the one review of a port (cardreview()): refused, its line was set aside
     line("bugproof", speed={"file": "a", "before": 1, "after": None, "fix": "split", "into": ["b"]}),
     line("bugproof", "wide", wide={"command": "c", "given": 1, "ran": 9}),
     line("bugproof", "skipped"),
@@ -103,6 +104,7 @@ ODD = {"x": [1]}
 # willcheck()'s times as willtimed() must never write them: below 0, not a number, or off a build or fix line.
 WILLBAD = [json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
            json.dumps(line("review", willcheckSec=1)), json.dumps(line("picked", willcheckLockSec=1))]
+PORTBAD = [json.dumps(line("review", portDiff=True, scope="whole")), json.dumps(line("picked", portDiff=True))]
 
 
 def fixtures():
@@ -124,7 +126,7 @@ def fixtures():
     texts = [json.dumps(o) for o in out]
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
                     json.dumps(line("picked", newField=1)), json.dumps(line("review", scope="partial")), json.dumps(line("picked", scope="fix")), json.dumps(line("picked", pingedAt=T)),
-                    json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
+                    *PORTBAD, json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
                     json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
                     json.dumps(line("picked", lane=1.5)),
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
@@ -217,6 +219,9 @@ class Check(Folder):
         # A ping's end time off a warm line (bug: a pingedAt warmping() never writes there, taken by both checks).
         ping = texts.index(json.dumps(line("picked", pingedAt=T))) + 1
         self.assertIn(ping, refused, f"check.jq took a picked line with pingedAt: {texts[ping - 1]}")
+        # portDiff with a scope, or off a review line (bug: a mark cardreview() never writes, taken by both checks).
+        port = {texts.index(t) + 1 for t in PORTBAD}
+        self.assertEqual(port - refused, set(), f"check.jq took a bad portDiff fixture line: {[texts[i - 1] for i in sorted(port - refused)]}")
         # willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and a picked line (bug: a time
         # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by either check).
         will = {texts.index(t) + 1 for t in WILLBAD}

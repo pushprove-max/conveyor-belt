@@ -543,6 +543,9 @@ class CardRecord(Shape):
     trust: Literal[True] = ABSENT
     # What a review read (card.sh cardreview()): the whole change, the fix alone (fixonly()) or a last review it reuses.
     scope: Literal["whole", "fix", "reused"] = ABSENT
+    # A review of a port's difference from its kept patch, with no scope: a name of its own, which an older check does not
+    # know and leaves for a newer reader, where a scope it does not know is bad (jq/check.jq).
+    portDiff: Literal[True] = ABSENT
     wait: float | None = ABSENT
     slotWait: float | None = ABSENT
     # When a test step waited for slots (testrec(), lib/testrun.sh): [from, to] pairs of epoch seconds.
@@ -676,6 +679,7 @@ def card_rules(r):
         "trust" not in r or step == "review",
         "scope" not in r or step == "review",
         "pingedAt" not in r or step == "warm",
+        "portDiff" not in r or (step == "review" and "scope" not in r),
         ("stop" in r) == ("pass" in r or "rounds" in r),
         g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),

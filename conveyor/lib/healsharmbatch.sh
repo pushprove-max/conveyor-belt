@@ -6,7 +6,7 @@
 # The loop's harm batches (run(), lib/run.sh: after the pick, at a turn with a slot still free, whether or not the
 # pick started a card, while it runs; at most once a minute: HEALSHARMED, this process's), only while the control record's rules.harmbatch is true
 # (`control rules harmbatch=on`; false at first and in a record with no such key): for each area of the self-heals list
-# with a parked harm entry (effect harm, no batch card holds it) and no open card that holds a harm entry of that area
+# with a parked harm entry (harmentry, below: effect harm, or a parked cleanup; no batch card holds it) and no open card that holds such an entry of that area
 # (healssweepopen() on the self-heals list), one harm batch card of up to HEALSBATCHMAX such entries, in list order
 # (healsbatch() --queue: released at once, so a project whose new issues start held builds it with no owner step).
 # An entry whose card has not ended waits, as healsbatch() has it: the area's entries are offered HEALSBATCHMAX at a
@@ -21,11 +21,23 @@ HEALSHARMED=-1000000
 # snapshot's harm marks, healsended(), lib/snapshot.sh).
 # shellcheck disable=SC2034 # read by healssweepopen() (lib/heals.sh) and healsended() (lib/snapshot.sh)
 HEALSENDEDJQ='def healscardsended: group_by(.card) | length > 0 and all(any(.step | IN("landed", "closed")));'
+# jq: harmentry, of an entry of the self-heals list, whether a harm batch card takes it (healsharmbatch(); the open
+# check, healssweepopen(), lib/heals.sh): effect harm, or effect cleanup with the reason of a finding parked there in
+# place of a follow-up (FULOW or P2BATCH, lib/followups.sh, or FUCAP at any cap: fucapwhy), which followups() and
+# capheals() write as cleanup for its [cleanup] mark (cleanmark(), lib/followups.sh). fucapwhy, of a reason: FUCAP
+# under any rule Follow-up depth (FUCAPAT, lib/paths.sh). Its arguments: harmargs <array name>. Bug: a parked cleanup
+# entry was never filed by the loop, so with p2followups batch and harmbatch on it waited for a batch by hand.
+# shellcheck disable=SC2034 # read by lib/heals.sh
+HEALSHARMJQ='def fucapwhy: type == "string" and startswith($capa) and endswith($capc) and (ltrimstr($capa) | rtrimstr($capc) | test("^[0-9]+$"));
+  def harmentry: .effect == "harm" or (.effect == "cleanup" and (.why | IN($fulow, $p2batch) or fucapwhy));'
+# shellcheck disable=SC2034 # harmargv: a name for the caller's array, which it fills
+harmargs() { local -n harmargv=$1; harmargv=(--arg fulow "$FULOW" --arg p2batch "$P2BATCH" --arg capa "${FUCAPAT%%"%s"*}" --arg capc "${FUCAPAT#*"%s"}"); }
 healsharmbatch() {
   [ -s "$SELFHEALS" ] && [ $((SECONDS - HEALSHARMED)) -ge 60 ] || return 1
   HEALSHARMED=$SECONDS
   [ "$(ctl 2>/dev/null | jq -r '.rules.harmbatch' 2>/dev/null)" = true ] || return 1 # the rule is off, or the record cannot be read: no card
-  local a ids out rc=1; local -A seen=() # seen: the areas done this turn (filed, open or failed), each as "x<area>"
+  local a ids out rc=1 ha; local -A seen=() # seen: the areas done this turn (filed, open or failed), each as "x<area>"
+  harmargs ha
   # One line a part of an area: its label ("" for none), the unit separator (not whitespace, so an empty area stays a
   # field), the part's ids.
   while IFS=$'\x1f' read -r a ids; do
@@ -35,7 +47,7 @@ healsharmbatch() {
     out=$(healsbatch "${a:--}" '' --queue --title "Harm batch: ${a:-no area}" $ids 2>&1); case $? in
       0) printf '%s\n' "$out"; rc=0; seen[x$a]=1 ;; 2) ;;
       *) echo "conveyor: no harm batch card of ${a:-no area} was filed: ${out:0:400}" >&2; seen[x$a]=1 ;; esac
-  done < <(jq -rs --argjson m "$HEALSBATCHMAX" 'map(objects | select(.batched == null and .effect == "harm")) | group_by(.area // "")[]
+  done < <(jq -rs --argjson m "$HEALSBATCHMAX" "${ha[@]}" "$HEALSHARMJQ"'map(objects | select(.batched == null and harmentry)) | group_by(.area // "")[]
     | . as $g | range(0; length; $m) | "\($g[0].area // "")\u001f\($g[.:. + $m] | map(.id) | join(" "))"' "$SELFHEALS" 2>/dev/null)
   return "$rc"
 }

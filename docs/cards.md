@@ -646,7 +646,8 @@ it, and reads the code before it accepts a finding marked `differs` or `none`. T
 keeps the number of findings of each mark as `proofLines`.
 
 Each review's line also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
-the last review's findings, and `reused` when the last review stands and no new review runs.
+the last review's findings, and `reused` when the last review stands and no new review runs. The one review of a port,
+which reads only what the port changed from the kept patch, has no `scope`: its line has `portDiff` set to `true`.
 
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
 ([Setup](setup.md)), it can also run `cb-ast run -p '<pattern>' -l <language>`, an ast-grep search that cannot
@@ -864,7 +865,8 @@ whatever kind the judge gives it.
   instead. Below the follow-up depth cap, a `harm` finding that names one of the pack's `pipelineFiles` goes to the
   self-heals list too, unless the standing kind `review-followup` lets it through (Declined findings and follow-ups,
   below). At the cap, a P0 or P1 gets a card of its own, and a P2 or P3 goes to the self-heals list. Such a finding keeps the
-  kind `harm` on the list: the Self-heals page shows it under the Real bugs chip.
+  kind `harm` on the list: the Self-heals page shows it under the Real bugs chip. A P2 or P3 of these with the mark
+  `[cleanup]` (below) goes on the list as `cleanup`.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
   finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
@@ -913,7 +915,9 @@ the rule below is on. The Foreman's status gives the count and does not report t
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
 entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
 and no open harm batch card. The card holds up to 10 of the area's `harm` entries, and it goes to the queue, so you
-do not have to release it. When that card lands or closes, the next `harm` entries of the area get a new card. The
+do not have to release it. The loop also takes a `cleanup` entry that went on the list in place of a follow-up (a
+`[cleanup]` P2 or P3 of a follow-up card, of a card at the depth cap, or of the rule `rules.p2followups` set to
+`batch`), as it takes a `harm` entry. It does not take a `cleanup` entry that the judge sorted. When that card lands or closes, the next `harm` entries of the area get a new card. The
 rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.

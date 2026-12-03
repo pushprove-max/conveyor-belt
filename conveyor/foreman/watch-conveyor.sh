@@ -418,7 +418,7 @@ if [ "${1:-}" = --status ]; then
       age=$(jq -r --argjson now "$now" "$SUITE"'[.health.time | strings | fromdate?][0] | if . == null then "at an unknown time"
         elif $now - . < 60 then "under a minute ago" else "\($now - . | took) ago" end' <<<"$rec" 2>/dev/null) && [ -n "$age" ] || age='at an unknown time'
       echo "$repo: the last snapshot, made $age (a new one failed: $why):"
-    else keepsnap "$repo" "$rec"; fi
+    else keepsnap "$repo" "$rec"; awk -v r="$repo" 'NF { print r ": " $0 }' "$errf"; fi # and its notes: one said once (a set-aside record that stays: qsay(), lib/views.sh) dropped here is said by no later read
     rec=$(recheck "$repo" "$main" "$rec")
     # The engine the snapshot names stopped (health engineStopped), read again now as ps shows it on the machine the
     # snapshot came from (#1107): a snapshot made before a SIGCONT, minutes old, still names it stopped. One that runs

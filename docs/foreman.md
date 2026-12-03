@@ -62,7 +62,7 @@ is checked once each project of the group has a kept status made after the minut
 Claude Code keeps the output of a hook over 10,000 characters out of the session. So the Foreman's start sends its text
 in three outputs, each kept short. The first holds the fixed text, the rules of auto mode, the standing kinds of routine
 and the live summary. The live summary gets only the room that the text before it leaves, and is cut
-at a whole line. Run `conveyor.sh foreman status` for the full status of the cards. The Board's Needs you panel shows
+at a whole line. A note that a project's snapshot gave as it was read shows as `<project>: <note>` and is never cut. Run `conveyor.sh foreman status` for the full status of the cards. The Board's Needs you panel shows
 all open decisions. The start does not hold the Foreman's steps for a release's suite, a pack that is not committed
 and a card that waits for main. It names a command that prints them, and the Foreman runs it when one of them comes
 up. When the rules of auto mode and the standing kinds leave no room for the live summary, the start
@@ -162,6 +162,8 @@ see only that project. It shows:
 - when a new snapshot fails, the last saved one with its age and why the new read failed, as
   `<project>: the last snapshot, made <age> (a new one failed: <why>):`, and when no snapshot can be read or found,
   `<project>: no snapshot (<why>)`
+- each note the snapshot gave as it was read, as `<project>: <note>`: a record set aside that stays set aside is said
+  once only, so this line is the one place it shows
 - each card on the belt, one a line: its issue, step, time in that step and title
 - when the card records changed after the last snapshot was made, "as of <time>, the belt has changed since" after the
   count of cards on the belt. The cards building and the blocked cards then come from the card records and

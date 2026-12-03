@@ -99,15 +99,34 @@ t_restartmarklost() {
 # Bug it catches: the mark taken off a run that its release-run prep had already taken up would let the next loop
 # start that run a second time. Here the mark is made and the release lock taken once the restart lets the release
 # locks go (relthaw()), before relrelost() looks (a run cannot take the lock during the restart, as
-# t_restartrelrefused shows): the record keeps its mark.
+# t_restartrelrefused shows): the record keeps its mark. RELLOST_WAIT cut to 1 s: the lock is held past it.
 t_restartmarkrun() {
   mrred
   mrrun "$MARKRED"'
+    RELLOST_WAIT=1
     eval "heldgo() $(declare -f relthaw | tail -n +2)"
     relthaw() { heldgo; markred; exec 7>>"${MRRED%/*}/lock"; flock -n 7; }
     machinerestart'
   [ "$RC" = 0 ] || fail "machine-restart with no card failed (exit $RC): $(cat "$T/$CASE/run.out")"
   jq -e '.restarted == "2026-11-01T02:00:00Z"' "$MRRED" > /dev/null || fail "the mark of beta's red run was taken off while its release-run prep held the release lock: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: a new loop's look whether a release run is under way (relunder(), lib/pick.sh) holds the release lock
+# for a moment and starts no run; relrelost() took the lock with no wait, so a look that held it then kept the mark,
+# and no loop started the run. Here that look, the real relunder() on beta's cards folder, runs once the restart lets
+# the locks go (relthaw()); its flock holds beta's release lock until relrelost() asks for it, then lets it go: the
+# mark must come off.
+t_restartmarkprobe() {
+  mrred
+  mrrun "$MARKRED"'
+    eval "heldgo() $(declare -f relthaw | tail -n +2)"
+    relthaw() { heldgo; markred; : >> "${MRRED%/*}/lock" || return
+      ( CARDS=${MRRED%/release/run.json}; flock() { command flock "$@" || return; : > "$T/$CASE/probe"; ev_signal held; ev_wait free; }; relunder ) & ev_wait held; }
+    # The look lets go a moment after relrelost() asks: as it waits (-w), or once a try with no wait (-n) has failed.
+    flock() { local r; [ -e "$T/$CASE/probe" ] || { command flock "$@"; return; }; rm -f "$T/$CASE/probe"
+      if [ "$1" = -n ]; then command flock "$@"; r=$?; ev_signal free; return "$r"; fi; ev_signal free; command flock "$@"; }
+    machinerestart'
+  [ "$RC" = 0 ] || fail "machine-restart with no card failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -e '.state == "failed" and .restarted == null' "$MRRED" > /dev/null || fail "beta's red run kept the mark no loop starts again, as a look at its release lock held it while relrelost() asked: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
 }
 # The release fixture (runsetup, helpers/releaseboard.sh) as beta, a project the host file's records name, and a red
 # release-prep record in its cards folder, as beta's loop on an older pin starts that run again (relfixes(),

@@ -349,14 +349,14 @@ healsharm() { # <id>...
   return $rc
 }
 # <card> <issue> <area | ""> <finding>: a harm finding of a card at the follow-up depth cap (capheals(), followups(),
-# lib/followups.sh). A P2 or P3 goes on the self-heals list (healsadd()) with FUCAP as its reason and effect harm. A P0
+# lib/followups.sh). A P2 or P3 goes on the self-heals list (healsadd()) with FUCAP as its reason and effect harm, or cleanup when marked [cleanup] (cleanmark()). A P0
 # or P1 (P1 when it names none) goes there and is moved up at once (healsharm(), harmcap set to this finding: the card
 # has this text and level, whatever entry it matched, and its body names the cap), so it gets its own card and leaves
 # no list entry and no new dropped record; one already in a batch card is that card's. Prints the card it
 # filed (#<issue>, or the card id), even when the hold of a held one then fails. Bug: a P1 at the cap was only listed.
 healscap() {
-  local id out rc m='' re='\[P([0-3])\]'; [[ ! $4 =~ $re ]] || m=${BASH_REMATCH[1]} # its first [P<n>]
-  id=$(healsadd "$1" "$2" "$3" "$FUCAP" "$4" review harm) || return 1
+  local id out rc m='' e=harm re='\[P([0-3])\]'; [[ ! $4 =~ $re ]] || m=${BASH_REMATCH[1]}; [[ $m != [23] ]] || ! cleanmark "$4" || e=cleanup # m: its first [P<n>]; e: cleanup for a listed P2 or P3 marked so
+  id=$(healsadd "$1" "$2" "$3" "$FUCAP" "$4" review "$e") || return 1
   [[ $m != [23] ]] || return 0
   out=$(harmcap=$4 healsharm "$id"); rc=$?; [ "$rc" != 2 ] || return 0
   out=$(sed -n 's/^conveyor: entry .* moved up to harm: filed \([^ ]*\)$/\1/p' <<<"$out" | tail -n 1)
@@ -432,9 +432,9 @@ healssweptnow() {
 # whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
 # no second card is filed on no answer. A card shut before it lands gives its entries back (healsfree(),
 # lib/followups.sh), so it holds none. With <list> the self-heals list (healsharmbatch()), the same for a card that
-# holds a harm entry of <area> (a harm batch card).
+# holds an entry of <area> that a harm batch card takes (a harm batch card: harmentry, lib/healsharmbatch.sh).
 healssweepopen() { # <area> [<list>]
-  local b st c lf=${2:-$DOCSDRIFT} h=''; [ "$lf" != "$SELFHEALS" ] || h=harm
+  local b st c lf=${2:-$DOCSDRIFT} h='' ha; [ "$lf" != "$SELFHEALS" ] || h=harm; harmargs ha
   while IFS= read -r b; do
     [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
     if [[ $b =~ ^[0-9]+$ ]]; then
@@ -451,7 +451,7 @@ healssweepopen() { # <area> [<list>]
       [ -z "$c" ] || { cardall "$c" | jq -e 'select(.step | IN("landed", "closed"))' >/dev/null 2>&1; } || return 0
     fi
     HEALSENDED[$b]=1
-  done < <(jq -r --arg a "$1" --arg h "$h" 'objects | select(.batched != null and (.area // "") == $a and ($h == "" or .effect == $h)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
+  done < <(jq -r --arg a "$1" --arg h "$h" "${ha[@]}" "$HEALSHARMJQ"'objects | select(.batched != null and (.area // "") == $a and ($h == "" or harmentry)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
   return 1
 }
 # release-prep (commands/release-prep.sh): the docs list's open entries by area, one line ("area:board 2, no area 1"),
@@ -752,12 +752,11 @@ healsparked() { # <old cards>
     and any(.[]; .step == "picked" and (.time | fromdateiso8601? // 0) > now - 3600)) | "starting" else select(($w.engine // "") != $r and $l[$w.pid | tostring]) | "\($w.pid)\t\($w.started)" end] | .[]' <<<"$o") || return 0
   while IFS=$'\t' read -r p t; do [ -z "$p" ] || { [ "$p" != starting ] && ! p_alive "$p" "$t"; } || return 0; done <<<"$o"; }
   ( flock -n 9 || exit 0
-    # FUCAP at any cap ($a, the number, $c): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
-    q='def parked: type == "object" and .batched == null and .effect == "self-heals"
-      and (.why == $b or (.why | type == "string" and startswith($a) and endswith($c) and (ltrimstr($a) | rtrimstr($c) | test("^[0-9]+$"))));'
-    set -- "${FUCAPAT%%"%s"*}" "${FUCAPAT#*"%s"}"
-    n=0; [ ! -s "$f" ] || n=$(jq -n --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
-    [ "$n" = 0 ] || { jq -c --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
+    # FUCAP at any cap (fucapwhy): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
+    q=$HEALSHARMJQ'def parked: type == "object" and .batched == null and .effect == "self-heals" and (.why == $fulow or (.why | fucapwhy));'
+    harmargs ha
+    n=0; [ ! -s "$f" ] || n=$(jq -n "${ha[@]}" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
+    [ "$n" = 0 ] || { jq -c "${ha[@]}" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
     if [ "$m" = "$HEALSPARKEDAS" ] && [ "$n" = 0 ]; then exit 0; fi
     echo "$HEALSPARKEDAS" > "$HEALSPARKED" || exit 1

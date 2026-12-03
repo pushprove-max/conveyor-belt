@@ -1461,7 +1461,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
-  list that has parked `harm` entries and no open harm batch card. The card holds up to 10 of those entries and goes
+  list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
+  place of a follow-up. The card holds up to 10 of those entries and goes
   to the queue, so you do not have to release it. The loop files it at a turn that has a free slot. When it is off,
   only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
@@ -1470,7 +1471,8 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   with no level counts as P1. It is `queue` at first, and a control record with no `rules.p2followups` reads as
   `queue`. With `queue`, each follow-up goes to the queue. With `hold`, Conveyor files each follow-up held, so it
   waits for your release. With `batch`, Conveyor files no follow-up: each finding goes on the self-heals list as a
-  `harm` entry of the parent issue's area, for a harm batch card. A review that has a P0 or P1 finding files its
+  `harm` entry of the parent issue's area, for a harm batch card. A finding with the mark `[cleanup]` goes on the list
+  as a `cleanup` entry, and a harm batch card takes it too. A review that has a P0 or P1 finding files its
   follow-ups as `queue` does, whatever the rule.
   `conveyor.sh control rules p2followups=queue|hold|batch` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)).

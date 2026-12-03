@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the rule p2followups (queue, hold or batch: p2rule() and followups(), lib/followups.sh) for the
-# follow-ups of a review with no P0 or P1 finding.
+# follow-ups of a review with no P0 or P1 finding, and the kind a P2 or P3 parked on the self-heals list in place of
+# a follow-up (P2BATCH, FULOW, FUCAP) takes.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -37,16 +38,30 @@ t_fup2holdp1() {
 }
 
 # p2followups batch: a review whose findings are a P2 and a P3 files no follow-up; each goes on the self-heals list
-# under the parent's area, with effect harm (what a harm batch card takes) and P2BATCH as its reason. Bug it catches:
-# an immediate follow-up card filed under batch, or the findings lost, or written as a kind no harm batch takes.
+# under the parent's area, with effect harm (what a harm batch card takes) and P2BATCH as its reason, and a P3 marked
+# [cleanup] with effect cleanup. Bug it catches: an immediate follow-up card filed under batch, or the findings lost,
+# or written as a kind no harm batch takes; or the [cleanup] one written as harm, so its batch was built as a bug.
 t_fup2batch() {
-  local p='[P2] a.txt:2 the word is wrong' q='[P3] a.txt:3 the name is odd'
+  local p='[P2] a.txt:2 the word is wrong' q='[P3] a.txt:3 the name is odd' c='[P3][cleanup] a.txt:4 the comment is stale'
   setup "[$(issue 7 2026-01-01 area:engine)]"
   loop control rules p2followups=batch > /dev/null || fail "control rules p2followups=batch was refused"
-  printf '%s\n' "$p" "$q" 'VERDICT: NO-GO' > "$STUB/r.review"
+  printf '%s\n' "$p" "$q" "$c" 'VERDICT: NO-GO' > "$STUB/r.review"
   fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" && printf "%s\n" "$P2BATCH"'
   [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '[]' ] && [ ! -s "$STUB/filed" ] \
-    && jq -e -s --arg p "$p" --arg q "$q" --arg w "$(sed -n 2p "$T/$CASE/run.out")" \
-      'map(.finding) == [$p, $q] and all(.why == $w and $w != "" and .effect == "harm" and .issue == 7 and .area == "area:engine")' "$ST/selfheals.jsonl" > /dev/null \
-    || fail "followups of card c1-7 with p2followups batch and the findings '$p' and '$q' did not file none and put both on the self-heals list under area:engine with P2BATCH and effect harm (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+    && jq -e -s --arg p "$p" --arg q "$q" --arg c "$c" --arg w "$(sed -n 2p "$T/$CASE/run.out")" \
+      'map(.finding) == [$p, $q, $c] and map(.effect) == ["harm", "harm", "cleanup"] and all(.why == $w and $w != "" and .issue == 7 and .area == "area:engine")' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "followups of card c1-7 with p2followups batch and the findings '$p', '$q' and '$c' did not file none and put all on the self-heals list under area:engine with P2BATCH and effect harm, harm and cleanup (exit $RC): $(cat "$T/$CASE/run.out") filed: $(cat "$STUB/filed" 2>&1) list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# Bug it catches: a [cleanup] P3 of a follow-up card (depth 1, FULOW) or of a card at the depth cap (FUCAP, healscap())
+# went on the self-heals list as harm, so the batch that takes it was built as a bug and blocked for having no failing
+# test. Odd data: the P2 with no mark beside it stays harm.
+t_fup2parkclean() {
+  local p='[P2] a.txt:2 the word is wrong' c='[P3][cleanup] a.txt:4 the comment is stale' d='[P2] a.txt:5 the case is odd' e='[P3][cleanup] a.txt:6 the name is old'
+  setup "[$(issue 7 2026-01-01 area:engine | jq -c '.body = "Follow-up to #6\n\nFollow-up depth: 1"')]"
+  printf '%s\n' "$p" "$c" 'VERDICT: NO-GO' > "$STUB/r.review"; printf '%s\n' "$d" "$e" 'VERDICT: NO-GO' > "$STUB/s.review"
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review" && printf "%s\n" "$FULOW" "$FUCAP" && fudepth() { return 1; } && followups c2-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/s.review"'
+  [ "$RC" = 0 ] && jq -e -s --arg p "$p" --arg c "$c" --arg d "$d" --arg e "$e" --arg l "$(sed -n 2p "$T/$CASE/run.out")" --arg k "$(sed -n 3p "$T/$CASE/run.out")" \
+      'map([.finding, .why, .effect]) == [[$p, $l, "harm"], [$c, $l, "cleanup"], [$d, $k, "harm"], [$e, $k, "cleanup"]]' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "followups of c1-7 (depth 1, findings '$p' and '$c') and c2-7 (at the cap, findings '$d' and '$e') did not list each P2 as harm and each [cleanup] P3 as cleanup, with FULOW, then FUCAP (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }

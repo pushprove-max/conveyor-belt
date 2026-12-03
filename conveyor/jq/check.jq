@@ -28,7 +28,7 @@ def diagok: type == "object" and (keys - ["cli", "compactions", "serviceTier", "
 def waitpairs: type == "array" and length > 0 and all(.[]; type == "array" and length == 2 and all(.[]; type == "number") and .[0] <= .[1]);
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
-  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "judgedAt", "pingedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
+  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "judgedAt", "pingedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope", "portDiff",
   "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "missModels", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
@@ -144,6 +144,10 @@ def ok: . as $r | (keys - known) == need
         and ((has("trust") | not) or (.trust == true and .step == "review"))
         # What a review read (card.sh cardreview()): the whole change, the fix alone (fixonly()) or a last review it reuses; on a review line.
         and ((has("scope") | not) or (.step == "review" and (.scope | IN("whole", "fix", "reused"))))
+        # A review of a port's difference from its kept patch (card.sh cardreview()): only ever true, on a review line
+        # with no scope. A name of its own, not a scope: an older check knows scope and would set such a line aside
+        # as bad, where a name it does not know leaves the line for a newer reader (kind, below).
+        and ((has("portDiff") | not) or (.portDiff == true and .step == "review" and (has("scope") | not)))
         # Why the fix loop ended (card.sh, loopstop()), on the review that ended it and the filed line, with the
         # reviews counted then: this card's (pass) and its earlier cards' (rounds).
         and (has("stop") | not) == ((has("pass") or has("rounds")) | not)
@@ -360,7 +364,7 @@ def typed:
   and (.origin | alt(IN("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other")))
   and (.route | alt(IN("proxy", "subscription"))) and all(.wholeSuite, .checks; alt(. == true))
   and ((has("sameClass") | not) or .sameClass == true) and ((has("trust") | not) or .trust == true)
-  and ((has("scope") | not) or (.scope | IN("whole", "fix", "reused")))
+  and ((has("scope") | not) or (.scope | IN("whole", "fix", "reused"))) and ((has("portDiff") | not) or .portDiff == true)
   and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))
   and ((has("lockSec") | not) or (.lockSec | type == "number" and . >= 0))
   and ((has("reloadSec") | not) or (.reloadSec | type == "number" and . >= 0))
