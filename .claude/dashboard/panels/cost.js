@@ -155,7 +155,7 @@ window.DASH_APP.panel({
       if (typeof c.firstGo === 'number' && c.firstGoOf > 0) {
         const p = h('p', 'foot');
         p.dataset.figure = 'firstGo';
-        p.textContent = `First review GO: ${Math.round((Math.round(c.firstGo * c.firstGoOf) * 100) / c.firstGoOf)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`;
+        ctx.text.fill(p, `First review GO: ${Math.round((Math.round(c.firstGo * c.firstGoOf) * 100) / c.firstGoOf)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`, null, new Set(), 'foot');
         out.push(p);
       }
       if (c.unpricedSteps && Array.isArray(c.unpriced)) {

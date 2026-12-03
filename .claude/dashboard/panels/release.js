@@ -295,8 +295,9 @@
     const stoppable = !!stopOf;
     const chip = chipOf({ going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting }, run, cur, notes, green);
     // Release reuses a passed release-prep of v on main's head, main not moved since (release-run); else it runs the
-    // suite first.
-    const reuse = passed && !moved && cur.step === 'release-prep' && cur.state === 'passed';
+    // suite first. It reads the state the run's end holds (endState while the map runs, relend() in release-prep.sh), as
+    // release-run does (relstart()): a passed suite whose status post failed ends refused, and Release runs it again.
+    const reuse = passed && !moved && cur.step === 'release-prep' && (cur.endState ?? cur.state) === 'passed';
     return { cur, going, mapping, mapFailed, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
   }
 

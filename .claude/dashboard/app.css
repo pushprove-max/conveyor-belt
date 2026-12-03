@@ -1219,7 +1219,7 @@ strong.text-pill { font-weight: 700; }
 .pre-acts { padding-top: var(--sp-2); border-top: 1px solid var(--surface-2); }
 .pre-also { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); min-height: 32px; }
 .pre-diff .pre-check input, .pre-also input { width: 18px; height: 18px; }
-/* The box's whole cell is its label: a press anywhere in it sets the box (44px high on a phone). */
+/* The box's label (.pre-hit) fills its cell but for the cell's padding: a press on the label sets the box (44px high on a phone). */
 .pre-hit { display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .pre-usedby, .pre-none { margin: 0; }
 .pre-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }

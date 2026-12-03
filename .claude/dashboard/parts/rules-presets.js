@@ -58,7 +58,7 @@
   // area labels (labels), Serena's roles (roles), the lanes (lanes), an account (account), the suite machine (machine)
   // or the daily dollar limit (usd) have a control of their own (of those, labels, lanes, account, machine and usd are
   // the Rules tab's own), and Combined run is due a UTC time of day too, as on the Rules tab. The choices of
-  // Mutation checks and its minimum score are the Rules tab's own, filled when rules.js asks for the part.
+  // Mutation checks and its minimum score, and of the card and issue dollar limits (Off and USD_STEPS, rules-moves.js), are the Rules tab's own, filled when rules.js asks for the part.
   // A rule with no row on the Rules tab (the fix seats, Blocked cards in a row) has its name from the docs, in the
   // group of what it sets.
   const RULES = [
@@ -84,8 +84,8 @@
     ['flakyheld', 'Flaky-test issues start held', 'A flaky-test issue that Conveyor files or opens again is held until you release it.', 'queue', ON], ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
     ['split', 'Split large issues', 'On: a large issue becomes 2 or 3 slices. Shadow: the verdict is recorded, and the issue is built whole.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
     ['pick', null, null, 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
-    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
+    ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', []],
+    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []],
     ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug never leaves.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
@@ -794,7 +794,7 @@
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER, CAP0,
       LANE_KINDS, lanesCtl, SERENA_ROLES, SUITE_KINDS, presetMachine, presetMachineBad, usdCtl } = shared); SH = shared;
     [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
-    RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]);
+    RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights };  // the setup's Step 0 cards show the chips too
   });
 })();

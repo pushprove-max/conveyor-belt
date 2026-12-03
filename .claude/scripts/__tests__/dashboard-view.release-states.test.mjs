@@ -251,6 +251,18 @@ test('while the coverage map is made after a passed suite whose status was not p
   assert.ok(act(card(w), 'release-stop'), 'Stop shows while the map is made');
 });
 
+// Bug it guards: while the map is made, a run whose status post failed keeps its state passed and holds refused as
+// endState (relend() in release-prep.sh). release-run reads endState, so it runs the suite again, but the panel read
+// the state alone and said Release uses the suite that passed.
+test('while the coverage map is made after a passed suite whose end is refused, step 2 does not say Release uses that suite', () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([{ ...RUN, ended: '2026-11-14T08:25:00Z', state: 'passed', endState: 'refused', suiteResult: 'passed', mode: 'parallel', failed: 0, cases: [],
+    files: { done: 2, of: 2, failed: [] }, coverage: 'running' }]));
+  const s2 = stepOf(w, 'full-suite');
+  assert.match(s2.querySelector('.release-line').textContent, /^Passed on bbbbbbbbbbbb · makes the coverage map · /, 'the suite\'s own result still shows');
+  assert.doesNotMatch(s2.textContent, /Uses the suite that passed/, `endState refused: release-run runs the suite again (step 2: ${s2.textContent})`);
+});
+
 // Bug it guards: Release without tests released on one click (a release cannot be undone), a first click kept armed
 // for good (a click minutes later released with no warning), the words named no version, or the button ignored the
 // version typed and sent the box's first one (release.next, 1.0.0).

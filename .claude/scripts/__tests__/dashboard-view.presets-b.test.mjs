@@ -248,8 +248,8 @@ test('Presets: after Apply, the line above the list says what was sent, with Und
   assert.deepEqual(await sent(w, () => act(line, 'preset-undo').click()), [{ action: 'preset', args: ['undo', '--at', AT], repo: 'sample' }]);
 });
 
-// Bug this guards (review): the box of a diff row was its own small target; a press anywhere in its cell must set it.
-test('Presets: a press on the cell of a diff row\'s box clears the box', () => {
+// Bug this guards (review): the box of a diff row was its own small target; a press on the label round it must set it.
+test('Presets: a press on the label round a diff row\'s box clears the box', () => {
   const w = open();
   deliver(w, data());
   act(pp(w), 'preset-pick-saved-3').click();
@@ -280,7 +280,7 @@ test('Presets: on a phone a card\'s pick and a diff row\'s box are 44px, and on 
   const phone = css.slice(css.indexOf('/* Phone: one preset card a line'));
   const block = phone.slice(0, phone.indexOf('\n}\n'));
   assert.match(block, /\.btn\.pre-pick, [^{]*\{ min-height: 44px; \}/, 'the card\'s pick button is 44px');
-  assert.match(block, /\.pre-diff \.pre-hit \{ min-width: 44px; min-height: 44px;/, 'the box\'s cell is 44px');
+  assert.match(block, /\.pre-diff \.pre-hit \{ min-width: 44px; min-height: 44px;/, 'the box\'s label is 44px');
   assert.match(css, /@media \(min-width: 1101px\) \{ \.pre-detail \{ position: sticky;/, 'the preset picked stays in view beside the cards');
 });
 

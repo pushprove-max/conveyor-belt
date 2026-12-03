@@ -486,7 +486,7 @@
   // Closes the Other of the Rules tab's dollar row key, as its preset or Off does: for the setup, which takes a click on
   // the pressed choice before the row's own click does (panels/rules.js). Whether one was open.
   const usdShut = (key) => USD_OTHER.delete(`${S.d.repo}|${key}`);
-  const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows
+  const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows, here and in the Presets editor (rules-presets.js)
   const USD_ROWS = [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
     ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
     ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day; at 90% no new card starts', [50, 100, 200, 500, 1000]]];
@@ -562,6 +562,6 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw } = shared);
     return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
-      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl, usdShut };
+      held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });
 })();
