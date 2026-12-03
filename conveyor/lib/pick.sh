@@ -573,20 +573,22 @@ drypick() { # <open issues file> <state folder>
 # slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again, but only when no other such card comes first: OVLTURN again, turnpick(); so does the start of the last issue it judged). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it. The picks share one plan (PICKTURN, pick(), lib/pickplan.sh), but in a turn that began while a release run was under way (relunder()), where each plans its own and the check runs again after each card with no GitHub issue.
 # Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale and the loop may not pick on it (no more picks this turn; the loop restarts once its restart is due: due and new, turnopen() and turncount(), lib/run.sh). A pick that finds it stale while due is empty (engine code landed after the turn began) works out due as the next turn would (turnpicked(), turndue()): set (the next turn would pick on the same stale code), it picks again at once and the turn goes on (#2565); still empty (not a `serve`, a release run under way, the pinned install not there), the turn ends.
-# No pick after the first is made once a wake came after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read; checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads the issues again. Why the picks stopped goes in TURNEND, the turn line's end (turnlog(), lib/turns.sh): full (the cap), api (apifresh), wake (nudged), stale (status 2), else turnpick()'s TURNWHY (empty, judged or none).
+# A wake after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read, checked just before each pick, after stdbkeeps, or after a pick that started none, does not end the turn's picks while its plan has startable cards (issue 2689): the picks after it commit on the turn's plan alone (PLANONLY, pick(), lib/pickplan.sh), and its now pick reads the record's now list again before each pick (NOWCTL, turnpick(): the cards a `control now` added start first). They go on until one starts none; run() then starts the next turn at once, which reads the issues again. A turn with no shared plan (a release run under way) still makes no pick after a wake. Why the picks stopped goes in TURNEND, the turn line's end (turnlog(), lib/turns.sh): full (the cap), api (apifresh), wake (a wake came, and the plan had no more to start), stale (status 2), else turnpick()'s TURNWHY (empty, judged or none).
 # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh, PICKTURN by pick() in lib/pickplan.sh, TURNEND by turnlog() in lib/turns.sh
 turnpicks() {
-  local r s k OVLTURN=open OVLN='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
+  local r s k f woke='' PLANONLY='' NOWCTL='' OVLTURN=open OVLN='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
   turnpicked; r=$?; s=$r
-  while [ "$r" = 0 ]; do
-    building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
-    k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
+  while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ -z "$woke" ] && [ -n "$PICKTURN" ] && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
+    [ "$r" != 0 ] || building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
+    f=$(ctl 2>/dev/null) || f=''; k=$(jq -r --argjson d "$CAP0" '.cap // $d' <<<"$f" 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] || { TURNEND=full; break; }; ! apifresh || { TURNEND=api; break; }
-    stdbkeeps; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNEND=wake; break; }
-    turnpicked; r=$?; [ "$r" != 2 ] || s=2
+    stdbkeeps; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || [ -n "$PICKTURN" ] || { TURNEND=wake; break; }
+    [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { woke=1 PLANONLY=1; }
+    [ -z "$woke" ] || [ -z "$f" ] || NOWCTL=$(jq -c --argjson n "$(nowof "$f")" '.now = $n' <<<"${ctl:-null}" 2>/dev/null) || NOWCTL=''
+    turnpicked; r=$?; case $r in 0) [ "$s" = 2 ] || s=0 ;; 2) s=2 ;; esac
   done
-  case $r in 1) TURNEND=${TURNWHY:-none} ;; 2) TURNEND=stale ;; esac; [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
+  case $r in 1) TURNEND=${woke:+wake}; TURNEND=${TURNEND:-${TURNWHY:-none}} ;; 2) TURNEND=stale ;; esac; [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
 }
 turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNWHY=wake; return 1; }; turnpick; } # one pick of turnpicks(), above; its pick again after a stale answer is a pick after the first, so a wake since the turn's issue read stops it as it stops turnpicks()
 

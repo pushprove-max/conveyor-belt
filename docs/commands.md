@@ -214,8 +214,8 @@
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the
   other issues. `control unpin` takes an issue number or a card ID. Any other word is refused, and the order
   stays as it was. An order wakes the running loop, as a hold or a release does. A turn that is filling free slots
-  then makes no more picks, and the next turn starts at once with the issues read again. With no wake, a turn fills
-  every free slot.
+  then starts only the cards it had already chosen, and the next turn starts at once with the issues read again. With
+  no wake, a turn fills every free slot.
 
 ## Every command `conveyor.sh` takes
 
@@ -238,8 +238,9 @@ The loop:
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
-  cap`). It stops at the first pick that starts no card, and tries again at the next turn. It also stops when a hold,
-  a release, an order, the end of a card or a new card that is not held wakes it. The next turn then starts at once.
+  cap`). It stops at the first pick that starts no card, and tries again at the next turn. A hold, a release, an
+  order, the end of a card or a new card that is not held wakes it. The turn then starts the cards it had already
+  chosen, in free slots, and stops. Cards that `control now` added start first. The next turn then starts at once.
   With no wake, a turn fills every free slot.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
@@ -596,7 +597,8 @@ Reading the belt:
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
   loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
   an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side
-  error), `wake` (a wake came after the turn read the issues), `stale` (a pick found the loop's code stale), `judged`
+  error), `wake` (a wake came after the turn read the issues, and no card the turn had chosen was left to start),
+  `stale` (a pick found the loop's code stale), `judged`
   (the same-file check lets no more issues start in this turn: the issues it judged have started or got a dependency,
   or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for
   a different reason, for example a pause or a limit) or `nopick` (the turn made no pick).

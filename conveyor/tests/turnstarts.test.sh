@@ -124,19 +124,21 @@ t_turnstalepin() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && grep -qx "due \[/.*/$pin/conveyor/conveyor\.sh\]" "$T/$CASE/picks" \
     || fail "a serve from an install whose code went stale after the turn's first start, with the pinned commit installed and verified, did not start #3 in the same turn on the pin's conveyor.sh: started $(started), picks and due: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
 }
-# Bug caught: turnpicked()'s pick again after a stale answer had no wake check, so a release that woke the loop while
-# turndue() verified the pin let the retry start #3 from the turn's old issue list. As t_turnstalepin, with a wake
-# during turndue(): the turn starts #2 alone, and its line ends wake.
+# Bug caught (issue 2689): a wake while turndue() verified the pin, after a stale answer, ended the turn, so #3, on
+# the turn's plan, waited for the next turn with a slot free. A wake has the turn start the rest of its plan, and no
+# new plan from the turn's old issue list. As t_turnstalepin, with a wake during turndue(): the turn starts #3 on its
+# one plan, and ends full.
 t_turnstalewake() {
   turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 3
   local pin=0123456789012345678901234567890123456789
-  turnrun "$turnline"'stale() { [ -e "$T/$CASE/stale" ]; }; FOLLOW=""; enginepin() { printf -v "$1" %s '"$pin"'; }
+  turnrun "$turnline$turncount"'
+    stale() { [ -e "$T/$CASE/stale" ]; }; FOLLOW=""; enginepin() { printf -v "$1" %s '"$pin"'; }
     installed() { [ "$1" = '"$pin"' ] && [ "$2" = ro ]; }; machined() { [ "$1" = "$VERSIONS/'"$pin"'/conveyor/conveyor.sh" ]; }
     eval "$(declare -f turndue | sed "1s/^turndue /realturndue /")"; turndue() { realturndue; nudged=${nudged:-0}1; }
     eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
     turnpick() { local r; realturnpick; r=$?; : > "$T/$CASE/stale"; return $r; }'
-  [ "$(started)" = "2 " ] && [ "$(turnend)" = "wake " ] \
-    || fail "a wake while turndue() verified the pin did not stop the turn's pick again after its stale answer: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+  [ "$(started)" = "check 2 3 " ] && [ "$(plans)" = 1 ] && [ "$(turnend)" = "full " ] \
+    || fail "a wake while turndue() verified the pin did not have the turn's pick again after its stale answer start #3 on its one plan: started $(started), $(plans) plans, ends $(turnend); $(cat "$T/$CASE/run.out")"
 }
 # Bug (issue 2565): engine code that landed in the checkout of a `serve` loop run from it (FOLLOW) during a turn made
 # the turn's next pick answer stale and end the turn; the next turn then set due and picked on the same stale code
@@ -159,9 +161,10 @@ t_turnstaledue() {
 # Bug (issue 2095): a turn filled every free slot from the issues it read once at its start, so an issue filed and
 # released while its picks ran (about a minute each) waited for the whole fill. #1 is in flight, #2 queued; after the
 # first pick starts #2, as the turn reads the card records again (stdbkeeps), #4 is filed and released: the real
-# release wakes the loop (wakeloop(), a URG to run()'s trap). The turn picks no more, and run() starts the next turn at once
-# (no turnwait()), whose real turnask() reads the issues again: it starts #4. run() is called whole, with the turn's
-# other steps as stubs: a call of turnpicks() alone cannot show that the next turn reads the issues with no wait.
+# release wakes the loop (wakeloop(), a URG to run()'s trap). The turn's one pick after it commits on the turn's plan
+# alone (issue 2689), which has no #4, and run() starts the next turn at once (no turnwait()), whose real turnask()
+# reads the issues again: it starts #4. run() is called whole, with the turn's other steps as stubs: a call of
+# turnpicks() alone cannot show that the next turn reads the issues with no wait.
 t_turnfresh() {
   turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')"
   loop control hold 4 > /dev/null || fail "control hold 4 was refused"
@@ -180,46 +183,67 @@ t_turnfresh() {
     # The loop runs in the subshell of fx_in, where $$ (what sayself() records) is the runner: the record names this shell, so the release wakes run() itself.
     sayself() { local p=$BASHPID; jq -cn --argjson p "$p" --arg t "$(p_started "$p")" "{pid: \$p, started: \$t}" > "$SAYS"; }
     POLL=0 IDLE=0 run "" serve'
-  [ "$(sed -n '2,/^turn$/p' "$T/$CASE/picks" 2>/dev/null | tr '\n' ' ')" = "pick turn " ] \
-    || fail "the turn woken by the release of #4, filed during its picks, picked again from its old issues; turns and picks: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n '2,/^turn$/p' "$T/$CASE/picks" 2>/dev/null | tr '\n' ' ')" = "pick pick turn " ] \
+    || fail "the turn woken by the release of #4, filed during its picks, did not make its one pick on its plan and end; turns and picks: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
   grep -qx 'turn 2 began; waited: no' "$T/$CASE/run.out" && [ "$(started)" = "2 4 " ] \
     || fail "run() did not start the next turn at once, or that turn did not read the issues again and start #4: started $(started); $(cat "$T/$CASE/run.out")"
 }
-# Bug (issue 2095): a wake (wakeloop(): a release, a hold, an order) during a turn's slot fill was read only by the wait
-# after it. A wake after the turn began its issue read ends the fill; one from before (nudged, run()'s URG trap, counts
-# the wakes) does not, as the issues the turn read already show it, even in the same second. Here a wake comes in the
-# second of the read, before it, and another as the turn reads the records (stdbkeeps) after its second pick, the last
-# step before a pick: #2 and #3 start, #4 and #5 do not. Bug (issue 2566): the turn line did not say a wake stopped
-# the picks (end wake).
+# Bug (issue 2689): a wake (wakeloop(): a release, a hold, an order, a card's end) after a turn began its issue read
+# ended the slot fill, so with 5 slots free and 5 cards on the turn's plan the turn started 1 or 2 and the others
+# waited for the next turn's reads (about a minute each). A wake after the read now has the turn start the rest of
+# its plan, with no new plan (PLANONLY, pick(), lib/pickplan.sh); one from before the read (nudged, run()'s URG trap,
+# counts the wakes) is no wake of this turn. Cap 6, #1 in flight, #2 to #6 queued on their own files: a wake comes in
+# the second of the read, before it, and another as the turn reads the records (stdbkeeps) after its second pick. The
+# turn starts all 5 on its one plan and one same-file check, and ends full.
 t_turnnudged() {
-  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')"
-  turnrun "$turnline"'SECONDS=100 nudged=100 tnkeeps=0
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh' 'Change f() in f.sh')" 6
+  turnrun "$turnline$turncount"'
+    SECONDS=100 nudged=100 tnkeeps=0
     eval "$(declare -f stdbkeeps | sed "1s/^stdbkeeps /realstdbkeeps /")"
-    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"; turnpick() { echo pick >> "$T/$CASE/picks"; realturnpick; }
     stdbkeeps() { realstdbkeeps; tnkeeps=$((tnkeeps + 1)); [ "$tnkeeps" != 3 ] || nudged=$((nudged + 1)); }'
-  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && [ "$(wc -l < "$T/$CASE/picks")" = 2 ] \
-    || fail "a turn woken in the second of its issue read, before it, and again as it read the records after its second pick did not start #2 and #3 and stop: started $(started), $(wc -l < "$T/$CASE/picks" 2>&1) picks; $(cat "$T/$CASE/run.out")"
-  [ "$(turnend)" = "wake " ] || fail "the turn that a wake stopped after its second pick did not write one turn line with end wake: ends $(turnend)"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 2 3 4 5 6 " ] && [ "$(plans)" = 1 ] \
+    || fail "a turn with 5 free slots and #2 to #6 on its plan, woken after its second pick, did not start all 5 on one plan and one check: started $(started), $(plans) plans; $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "full " ] || fail "the turn that filled its 5 free slots after a wake did not write one turn line with end full: ends $(turnend)"
+}
+# Bug (issue 2689): a `control now` during a turn's pick passed over the turn's planned cards: its commit refused to
+# pick below the now card (nowjoined()), and the commit after it found the record's startSeen grown by the issue now
+# released ("a rule of the control record changed"), so the turn ended with slots free. Cap 6, #1 in flight, #2 to #4
+# queued and #5 held; between the first pick's plan and its commit, `control now 5` releases #5 and wakes the loop. The
+# turn starts #5 (its now pick), then #2, #3 and #4 on its plan, and passes none over.
+t_turnnowplan() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')" 6
+  loop control hold 5 > /dev/null || fail "control hold 5 was refused"
+  turnrun "$turnline"'eval "$(declare -f pickrun | sed "1s/^pickrun /realpickrun /")"
+    pickrun() { local r; realpickrun "$@"; r=$?; [ "${PICKPASS:-}" = plan ] && [ ! -e "$T/$CASE/nowed" ] || return $r
+      : > "$T/$CASE/nowed"; bash "$SRC/conveyor.sh" control now 5 > /dev/null || echo "control now 5 was refused" >&2; return $r; }
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; realturnpick; r=$?; [ ! -e "$T/$CASE/nowed" ] || [ -e "$T/$CASE/woke" ] || { : > "$T/$CASE/woke"; nudged=$((${nudged:-0} + 1)); }; return $r; }'
+  [ "$(started)" = "5 2 3 4 " ] && ! grep -q 'passed over\|was refused' "$T/$CASE/run.out" \
+    || fail "a turn given control now 5 between its first plan and its commit did not start #5, then #2, #3 and #4 of its plan, with none passed over: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "wake " ] || fail "the turn woken by control now, whose plan then ran out with a slot free, did not write end wake: ends $(turnend)"
 }
 # Bug (issue 2095 review): run()'s URG trap must count each wake (nudged), as turnpicks() compares the count with the
 # one at the turn's issue read (ISSUESWOKE). A trap that set nudged=1 ended a fill at the first wake alone: a turn that
 # began after a wake, with no turnwait() to clear it, read ISSUESWOKE=1, and its own wake left nudged at 1. Each turn
-# here gets a real URG, sent to the loop's own shell after its first pick: turn 1 starts #2 and stops, turn 2 (at once,
-# with no wait) starts #3 and stops; #4 and #5 do not start. run() is called whole, with the turn's other steps as
-# stubs: only the real run() sets the trap, and only its next turn shows the count the wake left.
+# here gets a real URG, sent to the loop's own shell after its first pick, with #2 and #3 queued: turn 1 starts #2,
+# then #3 on its plan (issue 2689) and ends wake; turn 2 (at once, with no wait) finds nothing, makes its one pick on
+# its plan after the wake, and ends wake too (a trap that missed its wake ends it empty, with no such pick). run() is
+# called whole, with the turn's other steps as stubs: only the real run() sets the trap, and only its next turn shows
+# the count the wake left.
 t_turnwoke() {
-  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')"
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')"
   # The stubs' counter is named apart from run()'s own locals, which would hide it.
   fx_in 'cardrun() { echo "$2" >> "$T/$CASE/started"; }
     eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
     turnpick() { local r; echo pick >> "$T/$CASE/picks"; realturnpick; r=$?; [ "$(tail -n 2 "$T/$CASE/picks" | tr "\n" " ")" != "turn pick " ] || kill -URG "$BASHPID"; return $r; }
     twturns=0; turnopen() { twturns=$((twturns + 1)); echo turn >> "$T/$CASE/picks"; [ "$twturns" -le 2 ] || exit 0
-      stdbkeeps; ctl=$(ctl); cap=$(jq .cap <<<"$ctl"); pct="" now=running why="" nopack="" nocli="" mhold="" guard=""; }
+      stdbkeeps; ctl=$(ctl); cap=$(jq .cap <<<"$ctl"); pct="" now=running why="" nopack="" nocli="" mhold="" guard="" new="" idles=0; }
     turncount() { building=$(($(cat "$T/$CASE/started" 2>/dev/null | wc -l) + 1)); inuse=$building RUNNING=$building running=$building; }
-    turnwait() { echo "a turn waited"; }; turnended() { :; }; turnside() { :; }; archiverun() { :; }; runends() { return 1; }; sayself() { :; }; speedretry() { :; }
+    turnwait() { echo wait >> "$T/$CASE/picks"; }; turnended() { :; }; turnside() { :; }; archiverun() { :; }; runends() { return 1; }; sayself() { :; }; speedretry() { :; }
     POLL=0 IDLE=0 run "" serve'
-  [ "$(started)" = "2 3 " ] && [ "$(tr '\n' ' ' < "$T/$CASE/picks" 2>&1)" = "turn pick turn pick turn " ] && ! grep -qx 'a turn waited' "$T/$CASE/run.out" \
-    || fail "two turns, each sent a real URG after its first pick, did not each start one card (#2, then #3) and go on to the next turn at once: started $(started); turns and picks: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
+  [ "$(started)" = "2 3 " ] && [ "$(tr '\n' ' ' < "$T/$CASE/picks" 2>&1)" = "turn pick pick pick turn pick pick wait turn " ] \
+    || fail "two turns, each sent a real URG after its first pick, did not start #2 and #3 in turn 1, go on to turn 2 at once, and make turn 2's pick on its plan after its wake: started $(started); turns and picks: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "wake wake " ] || fail "the two turns, each woken after its first pick, did not each write end wake: ends $(turnend)"
 }
 # Bug (issue 1874): run() sent a stale result of a later pick (turnpicks() status 2) down the path of a turn that
 # picked nothing, so the loop waited (turnwait(), POLL or IDLE seconds) before the turn that restarts it. It starts
