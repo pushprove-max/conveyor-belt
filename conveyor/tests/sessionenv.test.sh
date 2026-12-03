@@ -195,7 +195,8 @@ t_sessionast() {
 # text given makes the claude stub's --help; the four Claude launchers (a Claude review, a Claude judge, a Claude test
 # action, then a build in a shell of its own, as session1() starts it) run in one engine shell, as `conveyor.sh run`
 # loads it. The stub keeps a line per call: "help", or the session's arguments; like an older Claude Code, it refuses
-# a flag its help does not list. With a third argument, askmodel() (lib/pick.sh) runs too, after the test action.
+# a flag its help does not list, and keeps each flag it refused in $STUB/refused. With a third argument, askmodel()
+# (lib/pick.sh) runs too, before the others.
 dynlaunch() { # <the help text> [the CONVEYOR_CLAUDEDYN the engine shell starts with] [the CONVEYOR_CLAUDEHEADLESS it starts with]
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' "$1" > "$STUB/help"
@@ -206,7 +207,7 @@ cat > /dev/null
 [ "$1" != --help ] || { echo help >> "$STUB/calls"; cat "$STUB/help"; exit 0; }
 echo "$*" >> "$STUB/calls"
 for f in --exclude-dynamic-system-prompt-sections --disable-slash-commands --no-chrome --permission-prompts --max-budget-usd; do
-  [[ " $* " != *" $f "* ]] || grep -q -- "$f " "$STUB/help" || { echo "error: unknown option '$f'" >&2; exit 1; }
+  [[ " $* " != *" $f "* ]] || grep -q -- "$f " "$STUB/help" || { echo "$f" >> "$STUB/refused"; echo "error: unknown option '$f'" >&2; exit 1; }
 done
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
 EOF
@@ -217,10 +218,11 @@ EOF
     w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && echo two >> "$w/a.txt" && git -C "$w" add a.txt || exit 1
     # shellcheck disable=SC2034 # read by builder(), lib/session.sh
     USDLEFT=3.25 # the card's dollars left, as usdstop() (lib/records.sh) keeps them, for every launcher: only the build may pass them on
+    # First, so no launcher before it has read the help: it gets the flags only if it reads them itself (claudedyn()).
+    [ $# -lt 3 ] || { mkdir -p "$CARDS/ask" && askmodel "$CARDS/ask" 60 low "" question; }
     claudereview "$w" brief instructions m medium
     CALLSEAT='{"agent":"claude","model":"m","effort":"low"}' judgecall "$w" judge "F1 a finding"
     mkdir -p "$CARDS/ta" "$TESTACTS" && tarun '{"id": "ta1", "cli": "claude", "model": "m", "effort": "low", "action": "explain"}' "$CARDS/ta" question
-    [ $# -lt 3 ] || { mkdir -p "$CARDS/ask" && askmodel "$CARDS/ask" 60 low "" question; }
     ( builder "$w" brief m medium "" claude ) ) > "$T/$CASE/out" 2>&1
 }
 
@@ -248,19 +250,21 @@ t_sessiondynold() {
 }
 
 # Bugs it catches: a build, Claude review, Claude judge, Claude test action or askmodel() ran headless without
-# --disable-slash-commands and --no-chrome on a Claude Code that lists them; a Claude review or judge got no
+# --disable-slash-commands and --no-chrome on a Claude Code that lists them (askmodel() first, so one that does not
+# read the help itself has none to reuse); a Claude review or judge got no
 # --permission-prompts none beside --permission-mode default, or another session got it; or a stale kept answer (here
 # a CONVEYOR_CLAUDEHEADLESS of two digits, with CONVEYOR_CLAUDEDYN kept) did not read the help again; or the build
 # was not given --max-budget-usd with the card's dollars left on a Claude Code that lists it, or another session was.
 t_sessionheadless() {
   dynlaunch $'Options:\n  --disable-slash-commands  Disable all skills\n  --no-chrome  Disable Chrome\n  --permission-prompts <mode>  How to ask\n  --max-budget-usd <amount>  Stop at' 0 11
   [ "$(grep -cx help "$STUB/calls" 2>/dev/null)" = 1 ] && [ "$(grep -cvx help "$STUB/calls")" = 5 ] \
-    || fail "dynlaunch with CONVEYOR_CLAUDEHEADLESS=11: the help was not read once or the 5 sessions (review, judge, test action, askmodel, build) did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
+    || fail "dynlaunch with CONVEYOR_CLAUDEHEADLESS=11: the help was not read once or the 5 sessions (askmodel, review, judge, test action, build) did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
   [ "$(grep -c -- ' --disable-slash-commands\( \|$\)' "$STUB/calls")" = 5 ] && [ "$(grep -c -- ' --no-chrome\( \|$\)' "$STUB/calls")" = 5 ] \
     || fail "with a claude whose --help lists --disable-slash-commands and --no-chrome, not each of the 5 sessions was given both: $(cat "$STUB/calls")"
-  [ "$(grep -c -- '--permission-prompts' "$STUB/calls")" = 2 ] && [ "$(grep -c -- '--permission-mode default --permission-prompts none ' "$STUB/calls")" = 2 ] \
-    && sed -n 2,3p "$STUB/calls" | grep -q -- '--permission-prompts none' \
-    || fail "with a claude whose --help lists --permission-prompts, the review and the judge (sessions 1 and 2) alone were not given --permission-prompts none after --permission-mode default: $(cat "$STUB/calls")"
+  # Each of the review's and the judge's lines (3 and 4, after the help and askmodel) has it: two sessions that have
+  # it, one of them another, would pass a count alone.
+  [ "$(grep -c -- '--permission-prompts' "$STUB/calls")" = 2 ] && [ "$(sed -n 3,4p "$STUB/calls" | grep -c -- '--permission-mode default --permission-prompts none ')" = 2 ] \
+    || fail "with a claude whose --help lists --permission-prompts, the review and the judge (call lines 3 and 4) alone were not each given --permission-prompts none after --permission-mode default: $(cat "$STUB/calls")"
   [ "$(grep -c -- '--max-budget-usd' "$STUB/calls")" = 1 ] && tail -n 1 "$STUB/calls" | grep -q -- ' --max-budget-usd 3.25\( \|$\)' \
     || fail "with a claude whose --help lists --max-budget-usd and USDLEFT 3.25, the build (the last session) alone was not given --max-budget-usd 3.25: $(cat "$STUB/calls")"
 }
@@ -272,8 +276,10 @@ t_sessionheadlessold() {
   dynlaunch $'Options:\n  --disable-slash-commands-all  Another\n  --no-chromes  Another\n  --permission-prompts-all  Another\n  --max-budget-usd-all  Another' 0 ''
   [ "$(grep -cx help "$STUB/calls" 2>/dev/null)" = 1 ] && [ "$(grep -cvx help "$STUB/calls")" = 5 ] \
     || fail "with a claude whose --help lacks the flags, the help was not read once or the 5 sessions did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
-  ! grep -q -- '--disable-slash-commands \|--no-chrome \|--permission-prompts \|--max-budget-usd ' "$STUB/calls" && ! grep -q 'unknown option' "$T/$CASE/out" \
-    || fail "with a claude whose --help lacks the flags, a session was given one: $(cat "$STUB/calls") $(cat "$T/$CASE/out")"
+  # A flag last on its line ends with no space; a refusal the builder's err keeps never reaches the out file: the stub's own record has it.
+  ! grep -q -- '--disable-slash-commands\( \|$\)\|--no-chrome\( \|$\)\|--permission-prompts\( \|$\)\|--max-budget-usd\( \|$\)' "$STUB/calls" \
+    && [ ! -e "$STUB/refused" ] && ! grep -q 'unknown option' "$T/$CASE/out" \
+    || fail "with a claude whose --help lacks the flags, a session was given one: $(cat "$STUB/calls") refused: $(cat "$STUB/refused" 2>&1) $(cat "$T/$CASE/out")"
 }
 
 # The --max-budget-usd of a build: card c7-7 of #7 runs its build through session() as card() starts it (usdstop(),
@@ -316,6 +322,14 @@ t_budgetraise() {
   jq -c '.usdraise = {"7": 4}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the raise could not be written"
   b=$(budgetbuild cardusd=10 issueusd=off) || exit 1
   [ "$b" = 3 ] || fail "cardusd 10, #7 raised to \$4, c7-7 spent \$1: the build got --max-budget-usd '$b', not 3: $(cat "$STUB/sessions")"
+}
+# Bug it catches: the raise (usdraise) capped a build only when the rule cardusd was already on, so an issue the owner
+# raised with cardusd and issueusd off had its build run with no cap.
+t_budgetraiseoff() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 1
+  jq -c '.usdraise = {"7": 4}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the raise could not be written"
+  b=$(budgetbuild cardusd=off issueusd=off) || exit 1
+  [ "$b" = 3 ] || fail "cardusd and issueusd off, #7 raised to \$4, c7-7 spent \$1: the build got --max-budget-usd '$b', not 3: $(cat "$STUB/sessions")"
 }
 
 # Bug it catches: a card one of whose steps has no price (its total not known) gave its build the whole limit, as if the
@@ -433,11 +447,12 @@ t_warmtestfixlost() {
 }
 
 # A warm-resumed fix (warmfix, helpers/warmfix.sh) whose own first answer reads <read> and writes <write> cache tokens;
-# prints the fix step line's [resumedFix, cacheFirst] from the card records, after warmrecok checks the line.
+# prints the fix step line's [resumedFix, cacheFirst] from the card records, after warmrecok checks the line. The
+# result's totals are 1000 read and 300 written more than that first answer, so a line that took the totals is told apart.
 warmfirst() { # <read> <write>
   WARMREC=1 warmfix 60000 'cl ".end -= 100"; jq -cn "{type: \"system\", subtype: \"init\", session_id: \"b1-2\"},
     {type: \"assistant\", session_id: \"b1-2\", message: {model: \"m\", usage: {input_tokens: 10, cache_read_input_tokens: '"$1"', cache_creation_input_tokens: '"$2"', output_tokens: 5}}},
-    {type: \"result\", is_error: false, session_id: \"b1-2\", num_turns: 1, usage: {input_tokens: 10, cache_read_input_tokens: '"$1"', cache_creation_input_tokens: '"$2"', output_tokens: 5}}" > "$STUB/claude-usage"'
+    {type: \"result\", is_error: false, session_id: \"b1-2\", num_turns: 1, usage: {input_tokens: 10, cache_read_input_tokens: ('"$1"' + 1000), cache_creation_input_tokens: ('"$2"' + 300), output_tokens: 5}}" > "$STUB/claude-usage"'
   [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
   warmrecok
   jq -c '[.resumedFix, .cacheFirst]' "$T/$CASE/fixrec"
@@ -494,11 +509,13 @@ deltaok() { # <file> <what it was told on>
     || fail "$2: the fix was not told the delta alone (willcheck, the attempts record, FIX, FIXBACK, FIXCLASS, the findings, no card prompt): $(cat "$1")"
 }
 # Fails when brief <file> is not the whole fix prompt: card prompt line <first> first, then willcheck, the attempts
-# record, FIX and the findings last; a fix told the card prompt alone, or the delta alone, fails.
+# record with the judge's reason, FIX with FIXBACK and FIXCLASS, and the findings last; a fix told the card prompt
+# alone, the delta alone, or the whole prompt less one of those parts, fails.
 fullok() { # <file> <first> <what it was told on>
-  [ "$(head -n 1 "$1")" = "$2" ] && grep -qx '# What the review will check' "$1" && grep -qx 'APPROACH-ONE' "$1" \
-    && grep -q '^# Reviewer findings: fix these findings' "$1" && [ "$(tail -n 1 "$1")" = 'E1 a finding' ] \
-    || fail "$3: the fix was not told the whole prompt (card prompt '$2', willcheck, the attempts record, FIX, the findings): $(cat "$1")"
+  [ "$(head -n 1 "$1")" = "$2" ] && grep -qx '# What the review will check' "$1" && grep -qx 'APPROACH-ONE' "$1" && grep -qx 'JUDGE-ONE' "$1" \
+    && grep -q '^# Reviewer findings: fix these findings' "$1" && grep -q '^A finding came back after a fix round' "$1" && grep -q '^The last review found more of the same kind' "$1" \
+    && [ "$(tail -n 1 "$1")" = 'E1 a finding' ] \
+    || fail "$3: the fix was not told the whole prompt (card prompt '$2', willcheck, the attempts record with the judge's reason, FIX, FIXBACK, FIXCLASS, the findings): $(cat "$1")"
 }
 # Bug it catches: a fix that resumed a warm session that did not compact was told the card prompt again (the whole
 # fixprompt()), or a delta that lacks the willcheck section, the attempts record with the judge's reasons, FIXBACK,

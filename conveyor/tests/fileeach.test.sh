@@ -242,6 +242,26 @@ t_fileeachpooltime() {
     || fail "b.test.sh and c.test.sh did not both pass after the other worker's end: $(cat "$T/$CASE/wt.test")"
 }
 
+# Bug it catches: a pool file past its time limit whose worker wrote `-- ok <file>` after the run's look for its end
+# line found none, and before the timeout cut the file's output, was printed passed while its log line said
+# `-- timeout`: the cut took the worker's output as it was then, not as the look read it. An awk earlier in PATH
+# plays the worker at that point: at the first look for hold.test.sh's end line (one that found none: no
+# `<line> <exit>`) once its 2 s limit is past, it adds the worker's `-- ok hold.test.sh` just after the look's read, once.
+t_fileeachpoolrace() {
+  local pc a; a=$(command -v awk)
+  sidewt 1; pc=$(poolcmd); mkdir -p "$T/$CASE/bin"
+  printf '%s\n' '# timeout: 2' "echo \$EPOCHSECONDS > '$T/$CASE/began'; exec sleep 30" > "$T/$CASE/wt/hold.test.sh" # sleep: a file its time limit stops
+  printf '%s\n' '#!/usr/bin/env bash' "o=\$('$a' \"\$@\"); r=\$?; [ -z \"\$o\" ] || printf '%s\n' \"\$o\"" \
+    "[[ \$o != *' '* ]] && [[ \" \$* \" == *' f=hold.test.sh '*'\"-- ok \" f'* ]] && [ ! -e '$T/$CASE/wrote' ] && [ -s '$T/$CASE/began' ] || exit \$r" \
+    "[ \"\$EPOCHSECONDS\" -ge \$((\$(cat '$T/$CASE/began') + 2)) ] || exit \$r" \
+    ": > '$T/$CASE/wrote'; echo '-- ok hold.test.sh' >> \"\${!#}\"; exit \$r" > "$T/$CASE/bin/awk" && chmod +x "$T/$CASE/bin/awk" || fail "the awk stand-in"
+  PATH=$T/$CASE/bin:$PATH SIDEPOOL=$pc siderun hold.test.sh > "$T/$CASE/out" 2>&1
+  [ -e "$T/$CASE/wrote" ] && grep -qxF -- '-- timeout hold.test.sh' "$T/$CASE/wt.testlog/files" \
+    || fail "the worker's late end line was never written at the timeout's look, so the case proves nothing: $(cat "$T/$CASE/wt.testlog/files" "$T/$CASE/out" 2>&1)"
+  ! grep -qxF -- '-- ok hold.test.sh' "$T/$CASE/wt.test" && grep -q '^conveyor: hold.test.sh timed out' "$T/$CASE/wt.test" \
+    || fail "hold.test.sh, logged -- timeout, is printed with the pass its worker wrote after the look that found no end line: $(cat "$T/$CASE/wt.test")"
+}
+
 # Bug it catches (#2049 follow-up): when the run's limit stopped a pool run (fe_stop), each busy worker's file was
 # printed `== <file>` with none of its output, as that output was left in the worker's own log, then deleted. Two
 # files that never end on a pool of two slots and the run's limit (testTimeout 2): each is printed begun, with no end line.

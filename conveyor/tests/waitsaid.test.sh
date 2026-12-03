@@ -21,6 +21,22 @@ t_waitsaidlog() {
   [ "$(cat "$T/$CASE/run.out")" = rc=127 ] && grep -Eq '^bash: wait: pid [0-9]+ is not a child of this shell$' "$T/$CASE/log" \
     || fail "watch <pid> <wt>.events <wt>.live review, its wait lost by the shell: the card log (its stderr) has no line of the shell's message, or <wt>.events.wait was kept (out: $(cat "$T/$CASE/run.out"); log: $(cat "$T/$CASE/log"))"
 }
+# Bug it catches: a real caller of watch() (codexreview() for a review, testonce() for a test step) that sent watch()'s
+# stderr elsewhere lost the shell's message from the card log (the caller's stderr), though watch() alone wrote it.
+# <call> runs in the engine's shell, its stderr the case's log, with the first step watch() waits for lost.
+waitsaidcaller() { # <call> <what it is>
+  setup '[]'
+  fx_in "$LOSTWAITFIRST"'
+    w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w.testlog" || exit 9
+    '"$1"' > /dev/null 2> "$T/$CASE/log"; echo "rc=$?"'
+  [ -e "$STUB/waitlost" ] || fail "$2: its wait never lost its status, so the case proves nothing: $(cat "$T/$CASE/run.out")"
+  grep -Eq '^bash: wait: pid [0-9]+ is not a child of this shell$' "$T/$CASE/log" \
+    || fail "$2, its wait lost by the shell: the card log (its stderr) has no line of the shell's message (out: $(cat "$T/$CASE/run.out"); log: $(cat "$T/$CASE/log"))"
+}
+# shellcheck disable=SC2016 # expanded in the engine's shell
+t_waitsaidcodexreview() { waitsaidcaller 'REVIEW_TIMEOUT=60 codexreview "$w" brief instructions m low' "codexreview <worktree> brief instructions m low"; }
+# shellcheck disable=SC2016 # expanded in the engine's shell
+t_waitsaidtestonce() { waitsaidcaller 'LIVE=0.2 STUCK=1200 TEST_TIMEOUT=60 SLOT_HOME=$T/$CASE/slot testonce "$w" true' "testonce <worktree> true"; }
 
 # Bug it catches: session1() added "the shell said" to a failed session's reason on every CLI but Antigravity
 # (agyfailed() printed only agy's stderr), so an agy build that did work, reported an error and whose status the shell

@@ -8,3 +8,8 @@
 LOSTWAITDEF='wait() { case " $* " in *" $bp "*) ;; *) builtin wait "$@"; return ;; esac
   if [ "$1" = -n ]; then builtin wait "$@"; [ "$who" != "$bp" ] || who=""; return 0; fi
   : > "$STUB/waitlost"; echo "bash: wait: pid $1 is not a child of this shell" >&2; return 127; }'
+# The same for a step its engine caller starts itself (codexreview(), testonce()), its pid not the case's: with no $bp,
+# the step is the first that watch() waits for (`wait -n -p who <pid> <timer>`).
+# shellcheck disable=SC2016 # engine commands, expanded in the engine's shell
+LOSTWAITFIRST="$LOSTWAITDEF"'
+  eval "lostwait_$(declare -f wait)"; wait() { [ -n "${bp:-}" ] || [ "${1:-} ${2:-} ${3:-}" != "-n -p who" ] || bp=$4; lostwait_wait "$@"; }'
