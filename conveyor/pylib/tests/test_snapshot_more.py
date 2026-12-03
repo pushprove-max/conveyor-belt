@@ -76,6 +76,12 @@ BODIES = [
     "Fix the docs.\n\n~~~\n~~~\nBenefit: Not measured.",
     "Fix the docs.\n\n~~~\nBenefit: Not measured.\n\n\n",
     "", None,
+    # #17: `Benefit: Not measured`, `Security` in a first fence and a guard sentence in a second whose time phrase
+    # (`during security reviews`) names a risk the fix does not guard; the old risk reader counted that `security` as
+    # guarded and freed the claim with no approval.
+    ("Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged."
+     "\n~~~\n\n~~~\nThis change does not say\n\nThis fix prevents data loss during security reviews without adding a new"
+     " compliance risk.\n~~~"),
 ]
 
 
@@ -96,8 +102,9 @@ class Hold(unittest.TestCase):
         self.assertEqual(enc(got), want)
         # Bug it catches: a claim read from the wrong lines (prose, a fenced claim) or one a benefitYes did not release;
         # #8, a text saved with \r\n, freed when its closing fence with \r after it did not close the block; #11 and #12,
-        # marks or NULs in the text that hid a claim.
-        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 99], enc(got))
+        # marks or NULs in the text that hid a claim; #17, a risk word in the guard's time phrase or a fence that freed
+        # the claim, in the snapshot (this port) or the picker (the jq above, BENEFIT of lib/benefit.sh).
+        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 17, 99], enc(got))
 
     def test_marked_keeps_the_body_out_of_arguments(self):
         # Bug: marked() passed the issue body as an argument of bash, which any local account reads with ps; a private
