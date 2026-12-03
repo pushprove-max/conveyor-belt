@@ -618,7 +618,7 @@ session1() {
     signinstop "${3:-build}"; printf '%s\n' "$NOSTART_WHY"; return 1
   fi
   [ "$agent" != claude ] || routedone 1
-  [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; fi; [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; printf '%s\n' "$(tail -n 60 "$1.err")"; return 1; } # ws: watch()'s own wait, whose words reach no .err, on every CLI
+  [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; fi; [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; cliwords "$(tail -n 60 "$1.err")"; return 1; } # ws: watch()'s own wait, whose words reach no .err, on every CLI
   echo "session ended with an error result, or with no result"; return 1
 }
 # The exit of a session or review as its reason says it: the timeout is named only when the exit is the timeout's (124).
@@ -680,7 +680,8 @@ loginfallback() { # <exit> <claude|codex|opencode> <its output file> [<its stder
 # The words of a CLI that failed, fit to keep in a record or to show: the last 12 lines of <text> that are not blank,
 # each cut at 300 characters, with the user's home written ~, what looks like a credential (a value after key, token,
 # secret, password or authorization and a colon or =, quoted or not, one after Bearer, a run of 24 or more letters,
-# digits, - and _) left out, and every line the privacy check's patterns hit left out (nostart(), bench/swe.sh).
+# digits, - and _) left out, and every line the privacy check's patterns hit left out (nostart(), bench/swe.sh, and the
+# stderr under the reason of a failed session (session1()) or of a failed Claude or agy review).
 cliwords() { # <text>
   local words hits
   # Cut after what is left out, so no part of a credential cut short is kept.

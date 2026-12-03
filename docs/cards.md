@@ -347,6 +347,10 @@ finished, the card goes on to review. If the session failed, the reason `session
 lines of the CLI's error output. For each step, a build, a review or a test run, the card log also shows the shell's
 message.
 
+A failed session, and a failed Claude or Antigravity review, shows at most the last 12 lines of the CLI's error output
+that are not blank. Conveyor cuts each line at 300 characters. It changes that output as it does for a session that
+did not start: your home folder shows as `~`, and text that looks like a credential is not shown.
+
 A failed Codex review has no line of the CLI's output under its reason. The reason names the file that keeps that
 output, such as `<card>.review.events`, in the card's kept folder: `kept/<card>` in the state folder (`conveyor.sh
 state-dir` prints it). The CLI's error output is beside it, as `<card>.review.err`. A later review of the same card

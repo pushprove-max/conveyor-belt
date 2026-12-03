@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the exit-path table of the agent CLIs (helpers/cliredact.sh, .conveyor/rules/cli-adapters.md) run on a
+# build session, session() (lib/session.sh), and on a review, review() (lib/review.sh): each CLI ends on each exit path
+# with a bearer token in its words; a step that fails is then blocked with its reason by block() (lib/push.sh), as the
+# card's steps do. The token must show in neither the engine's log (what it prints) nor the record (the step's fields,
+# the card's lines and the comment on its issue). One case for each step and CLI of the table, as cases run side by side.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/cliredact.sh"
+
+# ce_row <cli> <model|reviewer>: issue 7 open, the seat (the builder's or the reviewer's) on the table's CLI <cli>, and
+# that CLI on PATH as a stub that sends each call but its probes (its version, help, models or `conversations clean`)
+# to the table's stub of the cell cr_check runs, $T/$CASE/table/bin/<cli>, with the CLI's shared stub as CR_BEFORE, so
+# the run does its work and then ends on the cell's exit; the probes go to the shared stub alone.
+ce_row() {
+  local n=$1 real
+  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.apiPause = 0'; mkdir -p "$T/$CASE/cards"
+  case $1 in
+    # A review's answer on each CLI is one verdict() reads, so a review that ends on exit 0 is one reviewed() takes.
+    claude) [ "$2" = model ] || { seatset reviewer claude-opus-5-5
+      jq -cn '{type: "result", is_error: false, result: "VERDICT: GO", usage: {input_tokens: 10, output_tokens: 5}}' > "$STUB/claude-usage"; } ;;
+    codex) export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME"; echo 'VERDICT: GO' > "$STUB/codex-answer"
+      tune '.models.allowed["codex-builder"] = ["cx-1"] | .models.allowed.codex += ["cx-1"]'; seatset "$2" cx-1 ;;
+    opencode-v1 | opencode-v2) n=opencode; echo 'VERDICT: GO' > "$STUB/opencode-answer"
+      [ "$1" = opencode-v1 ] || echo 'opencode v2.4.1' > "$STUB/opencode-version"
+      tune '.models.allowed.opencode = ["opencode:p/m"]'; seatset "$2" opencode:p/m ;;
+    agy) jq -c --arg k "$2" '.[$k] = {cli: "antigravity", model: "gem-1"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+      # stub: agy is not installed where the tests run, and a real one would call Google's API; it lists gem-1, cleans
+      # a conversation, and ends a run with a SUCCESS result after its init event
+      printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' '[ "$1" != conversations ] || exit 0' \
+        'cat > /dev/null; echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\",\"init\":{\"model\":\"gem-1\"}}"' \
+        'echo "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"VERDICT: GO\",\"num_turns\":1,\"usage\":{\"input_tokens\":30,\"output_tokens\":4}}}"' \
+        > "$STUB/agy.shared" && chmod +x "$STUB/agy.shared" || fail "the agy stub" ;;
+    *) fail "ce_row: no CLI $1 in the table" ;;
+  esac
+  real=$STUB/$n.shared
+  # stub: the shared stub stays for the probes and does the work of each run before the cell's stub ends it
+  [ -e "$real" ] || mv "$STUB/$n" "$real" || fail "the shared $n stub"
+  # stub: sends each run but a probe to the cell's stub, which runs the shared stub's work and then ends on its exit
+  printf '#!/usr/bin/env bash\ncase " $* " in *" --version "* | *" --help "* | " models "* | " debug "* | " conversations "*) exec %q "$@" ;; esac\nCR_BEFORE=%q exec %q "$@"\n' \
+    "$real" "$real" "$T/$CASE/table/bin/$1" > "$STUB/$n" && chmod +x "$STUB/$n" || fail "the $n stub"
+}
+# The table's runner (cr_check <runner> <folder> [<cli>]) of the step CE_STEP (build or review): the step on a fresh card
+# c<n>-7, on a worktree of main with the card's change staged (a review reviews one, and block() keeps it as a patch and
+# so comments on the issue, as on a real card), as the card runs it (session() or review()), blocked with its reason when
+# it fails, as the card blocks it (card.sh). Prints the engine's log; writes the record: on exit 0 the step's fields and,
+# for a review, the verdict it wrote (verdict(), as reviewed() reads it); on any other exit the card's lines and the
+# comment on issue 7. Writes none, saying why, when the step did not end as the cell's exit makes it end.
+ce_run() { # <cli> <stub> <record file> <exit>
+  local c run
+  echo "$1" >> "$STUB/runs"; c=c$(wc -l < "$STUB/runs")-7; rm -f "$STUB/comments"
+  if [ "$CE_STEP" = build ]; then run="session \"\$w\" 'Build the issue.'"; else run="review \"\$w\" 'Review the change.'"; fi
+  fx_in "w=\$CONVEYOR_CARDS/$c; git -C \"\$CONVEYOR_MAIN\" worktree add -q --detach \"\$w\" && echo '{}' > \"\$w.settings\" \
+      && echo change > \"\$w/ce.txt\" && git -C \"\$w\" add ce.txt || exit 9
+    if r=\$($run); then printf '%s\n' \"\$r\" > $(printf %q "$3"); [ $CE_STEP = build ] || echo \"verdict \$(verdict \"\$w.review\")\" >> $(printf %q "$3")
+    else block $c 7 \"\$w\" \"$CE_STEP: \$r\"; fi"
+  cat "$T/$CASE/run.out"
+  [ "$RC" = 0 ] || { echo "ce_run: the $CE_STEP of $c did not run (exit $RC)" >&2; return 1; }
+  if [ "$4" = 0 ]; then
+    # Exit 0: the step succeeded with its fields, and a review wrote a verdict reviewed() takes (not none).
+    { grep -q '"input' "$3" && { [ "$CE_STEP" = build ] || { grep -q '^verdict ' "$3" && ! grep -qx 'verdict none' "$3"; }; }; } \
+      || { echo "ce_run: the $CE_STEP of $c did not succeed on exit 0: $(head -c 300 "$3" 2>/dev/null)" >&2; : > "$3"; return 1; }
+    return 0
+  fi
+  # Any other exit: the step failed, the card was blocked with its reason, and the reason was posted on issue 7.
+  [ ! -s "$3" ] || { echo "ce_run: the $CE_STEP of $c succeeded on exit $4: $(head -c 300 "$3")" >&2; : > "$3"; return 1; }
+  jq -c --arg c "$c" 'select(.card == $c)' "$ST/cards.jsonl" > "$3"
+  grep -qF "$CE_STEP: " "$3" && head -n 1 "$STUB/comments" 2>/dev/null | grep -q '^7 ' \
+    || { echo "ce_run: no $CE_STEP reason for $c, or no comment on issue 7: $(head -c 300 "$3"); $(head -c 300 "$STUB/comments" 2>/dev/null)" >&2; : > "$3"; return 1; }
+  cat "$STUB/comments" >> "$3"
+}
+# ce_table <build|review> <cli>: the table's row of <cli>, each exit path run on the step.
+ce_table() {
+  local e CE_STEP=$1
+  if [ "$1" = build ]; then ce_row "$2" model; else ce_row "$2" reviewer; fi
+  # cr_check fails a cell whose stub did not run; a step may run it more than once (OpenCode tries a failed build again).
+  e=$(cr_check ce_run "$T/$CASE/table" "$2" 2>&1) || fail "the $1 on $2: $(tr '\n' ' ' <<<"$e")"
+}
+
+# Bug: a build session that ended on an exit path but success (a failure, the timeout, SIGTERM or a crash after its
+# stream) put the CLI's raw stderr, with its bearer token, in the block reason (session1()), so in the card's line and
+# the comment on its issue. A case for each CLI of the table.
+t_cliexitclaude() { ce_table build claude; }
+t_cliexitcodex() { ce_table build codex; }
+t_cliexitopencodev1() { ce_table build opencode-v1; }
+t_cliexitopencodev2() { ce_table build opencode-v2; }
+t_cliexitagy() { ce_table build agy; }
+# Bug: a Claude review (claudereview()) or an agy review (antigravityreview(), lib/agy.sh) that failed put the CLI's
+# raw stderr, with its bearer token, in its reason, so in the card's line and the comment on its issue. A case for each
+# CLI of the table, as each has a review of its own.
+t_cliexitrevclaude() { ce_table review claude; }
+t_cliexitrevcodex() { ce_table review codex; }
+t_cliexitrevopencodev1() { ce_table review opencode-v1; }
+t_cliexitrevopencodev2() { ce_table review opencode-v2; }
+t_cliexitrevagy() { ce_table review agy; }

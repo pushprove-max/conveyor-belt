@@ -128,7 +128,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
     # One that reported no token usage, or failed (below), keeps its events and err as a failed OpenCode review's are (reviewkeep()).
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
   else
-    kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"$'\n'"$(tail -n 60 "$1.err")"
+    kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"$'\n'"$(cliwords "$(tail -n 60 "$1.err")")"
     jq -Rrn "$AGYANSWER" "$1.events" > "$1.review.new" 2>/dev/null
     [ "$(verdict "$1.review.new")" != none ] || no=2; fi
   # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()).
