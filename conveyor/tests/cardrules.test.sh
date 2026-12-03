@@ -176,6 +176,8 @@ t_arearulesonce() {
     done && [ -n "$ok" ] && for p in conveyor/lib/benefit.sh conveyor/lib/donewhen.sh conveyor/lib/issueform.sh \
       conveyor/pylib/snapshot/benefit.py conveyor/pylib/snapshot/benefitwait.py; do
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.guard.${p##*/}" || ok=
+    done && [ -n "$ok" ] && for p in .claude/dashboard/panels/board.js .claude/dashboard/parts/board-rows.js; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.board.${p##*/}" || ok=
     done && [ -n "$ok" ]'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
   two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
@@ -221,6 +223,14 @@ t_arearulesonce() {
   for f in "$T/$CASE"/rules.guard.benefit.py "$T/$CASE"/rules.guard.benefitwait.py; do
     [ "$(grep -cxF -- "$h" "$f")" = 1 ] || fail "an issue naming ${f##*/rules.guard.} lost .conveyor/rules/records-state.md: $(cat "$f")"
   done
+  # Bug it catches: the Board panel (panels/board.js and parts/board-*.js) saves part of a setting and keeps drafts
+  # like the Rules panel, but was not mapped to .conveyor/rules/board-state.md, so a card on it missed those rules.
+  h=$(head -n 1 "$R/.conveyor/rules/board-state.md")
+  for f in "$T/$CASE"/rules.board.*; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && grep -qF 'never cuts an array' "$f" \
+      || fail "an issue naming ${f##*/rules.board.} did not get .conveyor/rules/board-state.md exactly once: $(cat "$f")"
+  done
+  [ "$(find "$T/$CASE" -maxdepth 1 -name 'rules.board.*' | wc -l)" = 2 ] || fail "the card rules were not made for both Board panel paths"
 }
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,

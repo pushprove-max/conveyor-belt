@@ -133,6 +133,8 @@
   "areas": {
     ".claude/dashboard/parts/rules-*.js": ".conveyor/rules/board-state.md",
     ".claude/dashboard/panels/rules.js": ".conveyor/rules/board-state.md",
+    ".claude/dashboard/panels/board.js": ".conveyor/rules/board-state.md",
+    ".claude/dashboard/parts/board-*.js": ".conveyor/rules/board-state.md",
     "conveyor/foreman/filing-*.sh": ".conveyor/rules/guards.md",
     "conveyor/opencode/*": ".conveyor/rules/guards.md",
     "conveyor/agy/*": ".conveyor/rules/guards.md",
