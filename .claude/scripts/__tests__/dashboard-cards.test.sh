@@ -161,7 +161,8 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
     "order": [{"issue": 20, "title": "Next up", "priority": "P1", "followup": true, "retried": false}], "holding": [{"issue": 30, "title": "Held one"}],
     "skipped": [{"issue": 31, "title": "Infra one", "rule": "area:infra"}],
     "waiting": [{"issue": 32, "title": "Second half", "priority": "P2", "followup": false, "retried": false, "created": "2026-11-01T00:00:00Z", "waitsFor": [20]}],
-    "cards": [{"card": "c20261102T000001-sample-0", "kind": "Docs sweep"}]},
+    "cards": [{"card": "c20261102T000001-sample-0", "kind": "Docs sweep"}],
+    "laneBusy": [{"kind": "followup", "count": 1, "cards": ["c20261102T000002-sample-0"], "lanes": [1, 2]}]},
   "control": {"mode": "pause", "cap": null, "guard": 90, "held": [30], "order": [], "rules": {"P0": true, "P1": true, "P2": true, "followups": true, "never": ["area:infra"], "healsdays": 30}, "model": null, "reviewer": null, "judgeOn": true, "suiteMachine": {"kind": "ssh", "target": "dev@192.0.2.7", "dir": "~/suite"}},
   "modelSettings": {"builder": {"model": "claude-x", "effort": "medium", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-x"], "efforts": ["low"]},
     "judge": {"model": "claude-j", "effort": "high", "modelFrom": "seed", "effortFrom": "seed", "choices": ["claude-j"], "efforts": ["high"], "default": "claude-j"}},
@@ -405,6 +406,10 @@ q '[.panels.health.data.records[] | .fullTest] | (.[0].command == true and .[0].
 q '.panels.rules.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Rules part gives the snapshot's queue.cards"
 # The Held column of Held and queued issues draws the held ones of these cards: the Board's part gives them too.
 q '.panels.board.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Board part gives the snapshot's queue.cards"
+# Bug it catches: the Board part dropped the snapshot's queue.laneBusy, so the Queue could not tag the rows that wait
+# for busy lanes; a snapshot without it (widgetshop's) gives [], not null.
+q '.panels.board.data | .laneBusy == [{kind: "followup", count: 1, cards: ["c20261102T000002-sample-0"], lanes: [1, 2]}] and .others.widgetshop.laneBusy == []' \
+  "the Board part gives the snapshot's queue.laneBusy, [] without one"
 # The pack's Land as (#247): without it, the Rules tab shows Main for a project whose pack lands as a pull request.
 q '.panels.rules.data.packLandAs == "pr"' "the Rules part gives the pack's push.landAs"
 # Merge PR (#248): the pack's rule for the Rules tab, and the open pull request for the Control tab's Merge. Without

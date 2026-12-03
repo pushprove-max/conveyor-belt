@@ -1062,6 +1062,7 @@ footer {
       <li>A free lane starts the first queued card of its first kind. If none is queued, it checks its second kind, and so on. Cards of the same kind follow queue order. When a card can start on both a typed lane and an open lane, it starts on the typed lane first.</li>
       <li>By default, <strong>Lends itself to any card</strong> is Off. A typed lane with nothing of its kinds queued stays free, so urgent kinds (such as a test fix) start as soon as they arrive. Turn <strong>Lends itself to any card</strong> On to let an idle typed lane start the next queued card of any kind.</li>
       <li>While lanes do not lend themselves, no lane starts a queued card whose kind matches no lane (unless an active card waits for it, or it is a main-red fix while all lanes are full). <strong>Needs you</strong> lists that kind with a <strong>No lane</strong> chip, its queued count, and a <strong>View in Lanes</strong> link.</li>
+      <li>While lanes do not lend themselves, a queued card whose lanes all hold a card waits for one of those cards to end, even when other lanes are free. The <strong>Queue</strong> tags each such card with the lanes it waits for, such as <code>Waits for Card 1 to Card 4</code>.</li>
       <li>The queue preview under <strong>Lanes</strong> shows which lane each queued card will start on. Once picked, a card keeps its lane until it finishes and shows its lane tag (such as <code>Card 2</code>) in the color of its kind in <strong>On the belt</strong>. Lane changes apply to the next card started.</li>
     </ul>
 

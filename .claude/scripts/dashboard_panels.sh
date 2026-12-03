@@ -107,9 +107,9 @@
 #           held, queue (pick order), skipped and waits (the issues that wait on an open issue they depend on,
 #           with waitsFor; each null, with issuesError, when GitHub did not list the issues), cards (the snapshot's
 #           queue.cards, the waiting cards with no GitHub issue: the Held column shows the held ones; null when their
-#           record was not read), awaitingDeploy (the open issues labelled awaiting-deploy: built, waiting for the
-#           owner's PROD deploy, each with issue, title and since; the Queue column shows them in a group of their own;
-#           null when GitHub did not list the issues), building and review (each
+#           record was not read), laneBusy (the snapshot's queue.laneBusy, the kinds whose lanes all hold a card: the
+#           Queue tags their rows; [] from a snapshot without it), awaitingDeploy (the open issues labelled awaiting-deploy: built, waiting for the
+#           owner's PROD deploy, each with issue, title and since; the Queue column shows them in a group of their own; null when GitHub did not list the issues), building and review (each
 #           card with stays: Stop now leaves it running, so it is not counted as requeued, and beyond: why it took a
 #           slot beyond the cap, else null; a building card also files and tests, a running test run's progress as its
 #           track has it), waiting
@@ -331,7 +331,7 @@ PANELS_JQ='
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
          foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null),
+       today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null), laneBusy: ($s.queue.laneBusy | arrays // []),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
        unpushed: ($s.health.unpushed // null | if . == null then null else map({card, issue, name: (.name // null), since}) | few($r) end), fullTest: ($s.fullTest // null),
        landingPr: ($s.health.landingPr // null), pushing: ($s.health.pushing // null), pushLast: ($s.health.pushLast // null),
