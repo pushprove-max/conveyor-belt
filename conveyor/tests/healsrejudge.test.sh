@@ -336,6 +336,21 @@ t_healsfixeddiffcalls() {
     || fail "h-a and h-c, asked in two calls of 1 entry after c10-10 fixed the count, were not both closed as fixed by c10-10 (rc $RC, calls $(rjcalls)): dropped $(fxfixed); last asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
 }
 
+# As t_healsfixeddiffcalls, with the second call's first try stalled: the watch ends it after STUCK seconds and
+# judgecall() runs the same prompt once more, which must still find the changes it names. Bug: each try's clean of the
+# worktree (git clean, judgetry()) deleted the changes and only the pass wrote them, once a call, so the try after the
+# stall named files that were gone and h-c stayed open. A real stall, not a written stall mark: the watch's end of the
+# try and its clean are the path under test.
+t_healsfixeddiffstall() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|a.sh:1 the count is wrong. Proof: At a.sh:1: `old_x=1`'
+  fxcount c10-10 2026-12-02T11:00:00Z
+  # The judge makes no progress on the second call's first try, and the watch ends it.
+  echo "$(declare -f fxjudge); [ \"\$(wc -l < \"\$STUB/judges\")\" != 2 ] || exec sleep 60; fxjudge" > "$STUB/judge-cmd" # sleep: a stall the watch ends
+  fx_in 'STUCK=2 HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=2; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 3 ] && [ "$(fxfixed)" = 'h-a:c10-10 h-c:c10-10' ] \
+    || fail "h-a and h-c, asked in two calls of 1 entry after c10-10 fixed the count, the second call stalled once, were not both closed as fixed by c10-10 (rc $RC, tries $(rjcalls)): dropped $(fxfixed); last asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+}
+
 # F3 of the review of #2618, its proof: a commit made outside Conveyor removes the line h-a quotes and fixes it (c9-9's
 # commit with its landed line taken out), and then c10-10 changes another line of a.sh. The judge, given c10-10's
 # change, says OPEN, and h-a is credited to no card. Bug: h-a was credited to c10-10, the last card that changed a.sh,

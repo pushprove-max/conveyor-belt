@@ -191,8 +191,9 @@ healsfixedask() { # <w>
   git -C "$MAIN" worktree add -q --detach "$w/wt" >/dev/null 2>&1 || return 1
   for ((i = 0; rc == 0 && i < n; i += HEALSREJUDGEMAX)); do
     rm -f "$w/wt.judge"
-    # Written again for each call: judgecall() cleans the worktree (git clean) after its call.
-    mkdir -p "$w/wt/.conveyor-landed" || { rc=1; break; }
+    # Written again for each call, in a folder that ignores itself: each try of judgecall() cleans the worktree (git
+    # clean, judgetry()), which keeps ignored files, and a try after a stall runs the same prompt with no call here.
+    rm -rf "$w/wt/.conveyor-landed" && mkdir "$w/wt/.conveyor-landed" && echo '*' > "$w/wt/.conveyor-landed/.gitignore" || { rc=1; break; }
     while IFS= read -r s; do
       git -C "$MAIN" show --format= --no-color --no-ext-diff --no-renames "$s" > "$w/wt/.conveyor-landed/$s.diff" || { rc=1; break; }
     done < <(jq -r --argjson i "$i" --argjson m "$HEALSREJUDGEMAX" '[.ask[$i:$i + $m][].cards[].sha] | unique[]' "$w/pick")
