@@ -40,67 +40,98 @@ enc = importlib.import_module("pylib.snapshot.jqv").enc
 
 
 snapfix = importlib.import_module("pylib.tests.snapfix")
-jq, source, NOW = snapfix.jq, snapfix.source, snapfix.NOW
+jq, source, quoted, NOW = snapfix.jq, snapfix.source, snapfix.quoted, snapfix.NOW
 
 
 def edit(by, text, at, deleted=None):
     return {"editor": {"login": by}, "diff": text, "editedAt": at, "deletedAt": deleted}
 
 
-A = "Some text.\nBenefit approved: the owner"
-# GitHub's answer for five issues: an approval in a text never edited, by the owner; one the owner added to a
-# collaborator's text; one a stranger added; one whose edit was deleted; and one whose approval the owner's later edit
-# moved by a word, so it is still the owner's; and (#7) one where the owner adds their own heading and approval above a
-# collaborator's, then takes out only the collaborator's heading and approval: the owner's line, kept in the save's
-# common start, is still a yes.
-B7 = ["Note one.\nNote two.\n## Collaborator\nBenefit approved: 2026-11-27",
-      "## Owner\nBenefit approved: 2026-11-27\nNote one.\nNote two.\n## Collaborator\nBenefit approved: 2026-11-27",
-      "## Owner\nBenefit approved: 2026-11-27\nNote one.\nNote two."]
-# (#8) the owner adds the same approval directly below a collaborator's, then takes out their own and changes the title:
-# the line left in the common end is no yes, as the collaborator's copy can take its place.
-B8 = ["Title\nBenefit approved: 2026-11-27\nDetails", "Title\nBenefit approved: 2026-11-27\nBenefit approved: 2026-11-27\nDetails",
-      "Revised title\nBenefit approved: 2026-11-27\nDetails"]
-ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"},
-    "i1": {"number": 1, "body": A, "author": {"login": "boss"}, "userContentEdits": {"totalCount": 0, "nodes": []}},
-    "i2": {"number": 2, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
-        edit("me", A, "2026-11-02T00:00:00Z"), edit("col", "Some text.", "2026-11-01T00:00:00Z")]}},
-    "i3": {"number": 3, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
-        edit("col", "Some text.", "2026-11-01T00:00:00Z"), edit("eve", A, "2026-11-02T00:00:00Z")]}},
-    "i4": {"number": 4, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
-        edit("col", "Some text.", "2026-11-01T00:00:00Z"), edit("me", A, "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z")]}},
-    "i5": {"number": 5, "body": "Benefit approved: by the owner\nMore.", "author": {"login": "col"}, "userContentEdits": {
-        "totalCount": 3, "nodes": [edit("col", "More.", "2026-11-01T00:00:00Z"),
-                                   edit("boss", "Benefit approved: the owner\nMore.", "2026-11-02T00:00:00Z"),
-                                   edit("col", "Benefit approved: by the owner\nMore.", "2026-11-03T00:00:00Z")]}},
-    "i7": {"number": 7, "body": B7[2], "author": {"login": "col"}, "userContentEdits": {"totalCount": 3, "nodes": [
-        edit("col", B7[0], "2026-11-01T00:00:00Z"), edit("boss", B7[1], "2026-11-02T00:00:00Z"),
-        edit("boss", B7[2], "2026-11-03T00:00:00Z")]}},
-    "i8": {"number": 8, "body": B8[2], "author": {"login": "col"}, "userContentEdits": {"totalCount": 3, "nodes": [
-        edit("col", B8[0], "2026-11-01T00:00:00Z"), edit("boss", B8[1], "2026-11-02T00:00:00Z"),
-        edit("boss", B8[2], "2026-11-03T00:00:00Z")]}}}}}
-OPEN = [{"number": n, "title": f"t{n}", "body": A} for n in (1, 2, 3, 4, 5, 7, 8)] + [{"number": 6, "title": "t6", "body": "none"}]
+A = "Some text.\nBenefit: Not measured."
+B = A + "\nBenefit approved: 2026-12-02"
+T = [A + "\nBenefit approved: cachee e timings measured.", A + "\nBenefit approved: cache timings measured."]
+
+
+def issue(n, body=B, author="col", edits=(), total=None, comments=(), labels=()):
+    return {"number": n, "body": body, "author": {"login": author} if author else None,
+            "userContentEdits": {"totalCount": len(edits) if total is None else total, "nodes": list(edits)},
+            "comments": {"nodes": list(comments)}, "timelineItems": {"nodes": list(labels)}}
+
+
+def say(by, body, edited=None):
+    return {"author": {"login": by}, "body": body, "lastEditedAt": edited}
+
+
+def tag(by, kind="LabeledEvent", name="benefit-approved"):
+    return {"__typename": kind, "actor": {"login": by}, "label": {"name": name}}
+
+
+# GitHub's answer for the held issues, one shape each (viewer me, repository owner boss, pack owner pk, collaborator
+# col): the owner's own text (#1); the owner's line added to a collaborator's text (#2); a line a stranger added (#3);
+# a history with a deleted version (#4) or not read whole (#5); the owner's typo fix of a collaborator's approval line
+# (#6); a collaborator's save after the owner's line (#7); comments of the owner, the viewer, the pack owner, a
+# collaborator, an edited one, an empty line and one over 500 characters (#8 to #14); the label by the owner, by a
+# collaborator, taken off and of another name (#15 to #18); no author and no history (#19); the owner's fix of a
+# collaborator's line whose letters do not start `benefit` (`Benfeit approved:`, #21); a later owner edit that changes
+# a line and adds a second approval line, which must not cancel the first owner line (#22); an owner line taken out
+# that comes back by the owner's typo fix of a collaborator's `Benfeit approved:` line, which must stay held (#23).
+ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"}, **{f"i{x['number']}": x for x in [
+    issue(1, author="boss"),
+    issue(2, edits=[edit("me", B, "2026-11-02T00:00:00Z"), edit("col", A, "2026-11-01T00:00:00Z")]),
+    issue(3, edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("eve", B, "2026-11-02T00:00:00Z")]),
+    issue(4, edits=[edit("col", A, "2026-11-01T00:00:00Z", "2026-11-03T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z")]),
+    issue(5, edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z")], total=3),
+    issue(6, body=T[1], edits=[edit("col", T[0], "2026-11-01T00:00:00Z"), edit("boss", T[1], "2026-11-02T00:00:00Z")]),
+    issue(7, body=B + "\nMore.", edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z"),
+                                        edit("col", B + "\nMore.", "2026-11-03T00:00:00Z")]),
+    issue(8, body=A, comments=[say("boss", "Approve.\nBenefit approved: 2026-12-02")]),
+    issue(9, body=A, comments=[say("me", "Benefit approved: 2026-12-02")]),
+    issue(10, body=A, comments=[say("pk", "Benefit approved: 2026-12-02")]),
+    issue(11, body=A, comments=[say("col", "Benefit approved: 2026-12-02")]),
+    issue(12, body=A, comments=[say("boss", "Benefit approved: 2026-12-02", "2026-12-03T00:00:00Z")]),
+    issue(13, body=A, comments=[say("boss", "Benefit approved:  ")]),
+    issue(14, body=A, comments=[say("boss", "Benefit approved: " + "x" * 483)]),
+    issue(15, body=A, labels=[tag("boss")]),
+    issue(16, body=A, labels=[tag("col")]),
+    issue(17, body=A, labels=[tag("boss"), tag("col", "UnlabeledEvent")]),
+    issue(18, body=A, labels=[tag("boss", name="approved")]),
+    issue(19, body=A, author=None, edits=[]),
+    issue(21, body=A + "\nBenefit approved: cache timings measured.",
+          edits=[edit("col", A + "\nBenfeit approved: cache timings measured.", "2026-11-01T00:00:00Z"),
+                 edit("boss", A + "\nBenefit approved: cache timings measured.", "2026-11-02T00:00:00Z")]),
+    issue(22, body="Keys.\n" + B + "\nBenefit approved: verified.",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z"),
+                 edit("boss", "Keys.\n" + B + "\nBenefit approved: verified.", "2026-11-03T00:00:00Z")]),
+    issue(23, body=B, edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", B, "2026-11-02T00:00:00Z"),
+                             edit("boss", A, "2026-11-03T00:00:00Z"),
+                             edit("col", B.replace("Benefit approved", "Benfeit approved"), "2026-11-04T00:00:00Z"),
+                             edit("boss", B, "2026-11-05T00:00:00Z")]),
+]}}}}
+OPEN = ([{"number": n, "title": f"t{n}", "body": A} for n in range(1, 20)] + [{"number": 20, "title": "t20", "body": "Benefit: Saves 2 s."}]
+        + [{"number": n, "title": f"t{n}", "body": A} for n in (21, 22, 23)])
+YES = [1, 2, 8, 9, 10, 15, 22]
 
 
 class Benefit(unittest.TestCase):
     def test_benefityes_is_jq(self):
-        # Whether an issue's `Benefit approved:` line is the owner's (benefityes(), lib/benefit.sh): a line a stranger
-        # put there must not release the benefit hold of the pick.
-        m = re.search(r"--slurpfile r <\(printf '%s\\n' \"\$r\"\) '([^']*)'", source("lib/benefit.sh"))
+        # Whether the owner gave a held issue a yes (benefityes(), lib/benefit.sh): a yes a stranger gave must not
+        # release the benefit hold of the pick, and the owner's must.
+        m = re.search(r"--slurpfile r <\(printf '%s\\n' \"\$r\"\) \"\$BENEFIT\"'([^']*)'", source("lib/benefit.sh"))
         if m is None:
             self.fail("no jq of benefityes() in lib/benefit.sh")
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump(ANSWER, f)
         try:
-            want = jq(m[1], OPEN, "--slurpfile", "r", f.name)
+            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--slurpfile", "r", f.name)
         finally:
             os.unlink(f.name)
-        got = benefit.benefityes(OPEN, ANSWER)
+        got = benefit.benefityes(OPEN, ANSWER, ["pk"])
         self.assertEqual(enc(got), want)
-        # Bug it catches: #7's owner line was taken as the copy taken out, as the copies of the line fell from two to one.
-        self.assertEqual([i.get("benefitYes") for i in got if i["number"] == 7], [True], "issue #7: " + enc(got))
-        # Bug it catches: #8's owner line, left in the common end, was kept for sure, so the owner's removed yes stayed.
-        self.assertEqual([bool(i.get("benefitYes")) for i in got if i["number"] == 8], [False], "issue #8: " + enc(got))
-        self.assertEqual(benefit.wanted(OPEN), [1, 2, 3, 4, 5, 7, 8])
+        # Bug it catches: a yes read from the wrong account, a typo fix (in any word of the line: #21), an edited
+        # comment or a removed label.
+        self.assertEqual([i["number"] for i in got if i.get("benefitYes")], YES, enc(got))
+        # Only the issues with a claim are asked about: #20 has a Benefit: line with no unmeasured token.
+        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + [21, 22, 23])
 
 
 class ReleaseFix(unittest.TestCase):

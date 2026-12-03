@@ -152,7 +152,7 @@ def benefityes(f, issues):
                 r = None
         if not isinstance(((r or {}).get("data") or {}).get("viewer", {}).get("login") if isinstance(r, dict) else None, str):
             raise GhFailed("the benefit approvals of the open issues could not be read (gh api graphql)") from None
-    return benefit.benefityes(issues, r)
+    return benefit.benefityes(issues, r, f.get("owners") or [])
 
 
 def ownerof(f):

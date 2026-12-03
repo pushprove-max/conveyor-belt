@@ -114,82 +114,12 @@ Each card builds, reviews, tests and lands as any card does. No size check split
 
 ## Build
 
-An issue that says no live case is known, or that the gain was not measured, does not start a card unless it names a
-risk it guards against: security, compliance, data loss, a silent fallback or fail-loud. The Board shows it as
-skipped by the rule `no live benefit`, a rule of Conveyor's own: you cannot queue it from the Board or change it in
-Rules. To release it, add a `Benefit approved:` line to the issue. Add it as the repository's owner, or with the
-GitHub account that Conveyor uses (the account gh is signed in as). Conveyor reads the edit history of the issue: the
-line releases the issue only when one of these two accounts added it. A line that another person added does not
-release the issue, also when the owner saves the text later. This is also true when the owner corrects that line: a
-new line counts as a correction of a line that another person wrote when each word differs by at most one letter
-or digit (added, removed or changed, or two that changed places), or by two removed letters. When two letters are
-removed, the word keeps more letters than it loses, or it loses only letters that are the same as the letter next to
-them, and it loses a first letter only when that letter is the same as the letter next to it. So `xowner`, `owenerr`,
-`aaowner` and `owner` are the same word, and so are `mmss` and `ms`, but `disapproved` and `approved` are not, and neither are
-`unmeasured` and `measured`, `No NNTP` and `NNTP`, `ms` and `hr`, `11` and `22` or `10000` and `100`. A
-word that is added or removed makes a new line, so a
-`Benefit not approved:` line that the owner changes to `Benefit approved:` releases the issue. If another person
-edits the text after the line is
-added, the issue is held again. A later edit by one of these two accounts, such as a typo fix, does not release it. To
-release it again, one of these two accounts adds a new `Benefit approved:` line. The old line can stay. If the edit history is not
-complete, for example when someone deleted a version, the issue stays held. A `Visible change approved:` line does not release it, and a
-condition in that line does not count as a risk. A risk named in a sentence that denies it, such as `This change does
-not affect security.` or `This change is unrelated to security.`, does not count either. A `not`, `no`, `without`
-or `unrelated` before the risk in the same sentence also cancels it across an `or`, a `when` and an `if`. So `This
-change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
-run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. A
-sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
-a code fence, a rule or a line that starts with a label such as `Guards:` or `**Guards:**` starts a new one. The
-line under a heading also starts a new one. Bold text that goes on past its colon, such as `**Security: Check
-failed**`, is no label, so it stays in the sentence above. Inside a code fence, no line is a heading, a label or a
-list item, so the lines in the fence stay one text. When the fence has a blank line, Conveyor reads the
-fence text two ways: as one text, and as one text for each part between blank lines. A risk in the fence counts only
-when both ways name it, so a `not` before the blank line still keeps the issue held. A line that starts with
-emphasis, such as `*when security checks run*.`, does not. A quote or a code span can wrap onto the next line, also
-before a label, but it stops at a blank line, a list item, a heading, a line that starts with `>`, a table row, a code fence or a rule. In a quote or a
-code span, only a risk word counts, and none counts when the quote says no to it, as in `"No data loss"`. No other word or mark
-in it ends a sentence, stops or starts a denial, or gives a reason. So `This fix prevents data loss after the log says
-"Write failed. Do not retry."` names a risk, and a code span such as `data.loss` is no risk. An `and`, a `but`, a semicolon outside a quote or a code span or a word that starts a reason or a condition of its own (`because`, `unless`, `while`,
-`whereas`, `although`, `though`) stops the denial. So `This fix does not retry failed writes because retrying can
-cause data loss.`, `The new worker won't because retrying can cause data loss.` and `This fix does not restore the
-backup unless the primary copy is at risk of data loss.` name a risk. The denial does not stop in four cases. A `not`
-or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
-option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
-denial: `This change does not touch the cache even while security checks run.` names no risk. It does not when the
-`while` part names the risk as a harm: something causes, leads to or results in the risk, or the risk occurs,
-happens, recurs, arises, persists, exists or is possible or likely. After the harm, only adverbs and a phrase such
-as `during restarts` can come. So `The old worker does not lock the cache even
-while data loss during concurrent writes is possible.` names one. `This change does not touch the cache even
-while security is being checked.`, `... even while security is likely to be checked.` and `... even while load tests
-can cause data loss warnings.` do not. A `because` part that a
-`but because` follows is the reason that the sentence denies, with or without commas: `This job does not run because a
-security check passes, but because the timer expires, as designed.` names no risk. The `but because` starts a new claim
-only when a clause with its own subject follows its reason: a comma and `it`, `they`, `we`, `he`, `she`, `I` or `you`,
-or such a word right after a short reason with `can`, `must`, `will` or another such verb, as in `it must`. A
-form of `be` is not such a verb: in `but because it was you who set the timer`, the reason stays denied. So `This fix does not retry failed writes because
-retrying can cause data loss but because the timer is shared, it leaves the schedule alone.` and `This fix does not
-retry failed writes because retrying can cause data loss, but because it must it still logs failures.` name a risk. A
-clause in any other form, such as `but because the timer is shared, the job waits`, keeps the first reason denied: add
-a `Benefit approved:` line to release such an issue. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
-`This cache fix does not change the rule that keeps writes although the security check fails.` names no risk. A
-`because` after such a part still stops the denial: `This fix does not retry writes that
-fail because retrying can cause data loss.` names a risk. So a `because` inside a quote does not stop it: `This cache fix
-does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
-is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits
-(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. A backslash escapes the character after it, as in
-JSON text: `\\` is a backslash, and an escaped quote mark (`\"`) does not start or end a quote but counts as another
-quote mark. When any other quote mark is in the sentence, the `because`
-does not stop the denial, and the issue waits for `Benefit approved:`. An `and` in a list of the things the sentence denies does not stop it: `This
-change does not address latency and data loss caused by write errors.` names no risk. A comma stops it too, unless
-the comma is
-part of a list that ends in `or`: `This change does not affect security, introduce a compliance risk, or delay the
-build.` names no risk. A word after the risk that denies something else does not cancel it either. So `The old write
-order can cause data loss without a crash.`, `The old code runs without a lock and can cause data loss.` and `If the
-write is not synced, this change prevents data loss.` name a risk. So does `This fix prevents data loss and compliance
-risks caused by write errors without adding a new security risk.` The risk after `without` in that sentence is not a
-risk that the issue guards against. In such a sentence, only the risks that the guard names count: in `The security
-review says this fix prevents data loss without adding a new compliance risk.`, `security` does not count. A guard after `whether`, `how` or `why` is a question: `How this fix prevents data
-loss without a new security risk is unclear.` and `How this fix prevents data loss is unclear.` name no risk. An issue that does not use those words is not held.
+An issue with a `Benefit:` or `Guards:` line that says `Not measured` or `No live case` does not start a card until
+the owner approves it. The Board shows it as skipped by the rule `no live benefit`, a rule of Conveyor's own: you
+cannot queue it from the Board or change it in Rules. To release it, add a comment with a line such as
+`Benefit approved: 2026-12-02, approve and build` as the repository's owner, or add the label `benefit-approved`.
+[The benefit hold](configuration.md#the-benefit-hold) gives the lines that Conveyor reads, who the owner is, and when
+a line in the issue text counts.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
 (its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex

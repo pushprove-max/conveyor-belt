@@ -35,7 +35,7 @@ NO_BENEFIT='Not run: each issue you file needs a line "Benefit: <the live case i
 # is in the item in the same way, and in the outer item when it is indented less than a nested one. A thematic break
 # (`***`) ends the list. A tab indents to the next multiple of four columns, after a list marker too. An ordered marker that
 # does not start at 1 is no list marker on a line that goes on a paragraph (outside a list), as such a list cannot
-# interrupt the paragraph. With <mark> 1 (the benefit hold, BENEFIT in lib/pick.sh, and its port) each line is kept: a line
+# interrupt the paragraph. With <mark> 1 (the benefit hold, BENEFIT in lib/benefit.sh, and its port) each line is kept: a line
 # in a block gets \001 before it and its opening fence \002, and its closing fence stays as it is.
 unfenced() { # <inline> <quote> <text> [<mark>]
   awk -v inline="$1" -v bq="$2" -v q="'" -v dq='"' -v mark="${4:-0}" '

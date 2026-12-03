@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""More of the snapshot's port (pylib/snapshot/) on fixtures: the benefit hold of the pick (BENEFIT, lib/pick.sh),
+"""More of the snapshot's port (pylib/snapshot/) on fixtures: the benefit hold of the pick (BENEFIT, lib/benefit.sh),
 the files a failed test case counts for (OWNERS, lib/testfiles.sh) and the dollars of a list of steps (lib/snapshot.sh),
 each against that jq run on the same fixtures; the cards folder's live records, claims and main-red titles; the loop's
 state; and the machine's processes and disk. Run by conveyor/unit/unit.sh when a module named below changes, or from
@@ -54,91 +54,50 @@ enc = importlib.import_module("pylib.snapshot.jqv").enc
 jq, quoted = snapfix.jq, snapfix.quoted
 
 
-# Issue texts the benefit hold reads: no live case and no measured gain, with no risk named (held); the same with a
-# risk it guards against (security); a risk named only to deny it (DENY3 and the other denials: the risk is not what
-# the change guards); an approval line with no benefitYes from GitHub (still held); the claims only inside a code
-# block or a quote; a measured gain; and none at all.
+# Issue texts the benefit hold reads: a `Benefit:` or `Guards:` claim (held); one with a named risk (still held);
+# prose with no claim line, a claim line with no unmeasured token, one with no space after the label or indented, and
+# an approval line (none held: only benefitYes releases a claim); the claims only inside a code fence (not held).
 BODIES = [
-    "## Benefit\nNo live case is known. The gain was not measured.",
-    "## Benefit\nNo live case is known. The gain was not measured. It guards against a security hole.",
-    "## Benefit\nNo live case is known. The gain was not measured. A security flaw that the change does not touch stays.",
-    "## Benefit\nNo live case is known. The gain was not measured. This is unrelated to security.",
-    "## Benefit\nNo live case is known. The gain was not measured. Data loss, which it can't cause, is not the point.",
-    "## Benefit\nNo live case is known. The gain was not measured.\nBenefit approved: yes",
-    "## Benefit\n```\nNo live case is known. The gain was not measured.\n```\n> No live case is known.",
-    "## Benefit\nA live case: #12 failed twice. Measured: 40% faster.",
-    # The port read `_` as a word edge or as the apostrophe of `n't` other than the jq does: a name such as
-    # `.metadata_never_index` or `region_t` is no denial, `__never__` emphasis is one, and `region_t` in a `that`
-    # clause is no `n't` either.
-    "## Benefit\nNo live case known. Handling .metadata_never_index prevents data loss.",
-    "## Benefit\nNo live case known. Checking each region_t prevents data loss.",
-    "## Benefit\nNo live case known. This change renames the option __never__ because security checks run.",
-    "## Benefit\nNo live case known. Data loss that region_t sees does not matter.",
-    # The bodies benefitheal.test.sh holds the jq to, so the port of each fix is held to the jq: `operator.not_` is no
-    # denial, `**Guards:**` guards, `it was you` is no new claim, `likely to be checked`, `likely unaffected` and
-    # `data loss warnings` are no harm, and a risk counts only when both readings of a fence name it.
-    "## Benefit\nNo live case known. Using operator.not_ prevents data loss.",
-    "## Benefit\nNo live case known.\n\n**Guards:** data loss on restart without adding a new security risk.",
-    "## Benefit\nNo live case known. This job does not run because a security check passes but because it was you who set the timer.",
-    "## Benefit\nNo live case known. This change does not touch the cache even while security is likely to be checked.",
-    "## Benefit\nNo live case known. This change does not touch the cache even while load tests can cause data loss warnings.",
-    "## Benefit\nNo live case known. This change does not touch the cache even while security during a retry of a failed write is likely unaffected.",
-    "## Benefit\nNot measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~\n\n~~~\nThis change does not affect\n\ndata loss.\n~~~",
-    # A risk after `without` is no named risk; a `***` in a list item keeps the item; `how` makes the guard a question;
-    # the harm's phrase, before or after `is possible`, has any number of words (the port took at most five).
-    ("## Benefit\nNot measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~\n\n~~~\nThis change does not say\n\n"
-     "this fix prevents data loss without adding a new security risk.\n~~~"),
-    "## Benefit\nNot measured\n\n- Example:\n\n  ***\n\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~",
-    "## Benefit\nNo live case known. How this fix prevents data loss caused by write errors seems unclear without a compliance review.",
-    # The port asked whether the guard was a question only before a `without` risk, and kept the straight apostrophe
-    # of a plural possessive in the harm: each body the jq holds or frees, the port must too.
-    "## Benefit\nNo live case known. Benefit: Whether this fix prevents data loss caused by write errors seems unclear.",
-    "## Benefit\nNo live case known. How this fix prevents data loss is unclear.",
-    "## Benefit\nNo live case known. Verify whether this entry is correct: Guards: data loss without adding a new security risk.",
-    "## Benefit\nNo live case known. This fix prevents data loss by changing how the worker prevents data loss.",
-    "## Benefit\nNo live case known. This change fixes security review typos to explain whether the worker prevents data loss without adding a new compliance risk.",
-    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers' restart.",
-    # The port paired the apostrophes of two plural possessives as a quote, and let a question after a full guard
-    # cancel it: the jq frees both.
-    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during the workers' restart on the servers' disks.",
-    # The unpaired apostrophes of two plural possessives kept a `because` reason inside the denial: the jq (its own
-    # case in tests/benefitheal.test.sh) frees this body, so the port must too.
-    "## Benefit\nNo live case known. This fix does not retry the workers' writes on the servers' disks that fail because retrying can cause data loss.",
-    "## Benefit\nNo live case known. This fix does not retry the workers’ writes on the servers’ disks that fail because retrying can cause data loss.",
-    # A closing quote with no opener (`rejected it’.`) is no possessive: the jq holds this body, so the port must too.
-    "## Benefit\nNo live case known. This fix does not change the warning that reads Write failed because the security check rejected it’.",
-    "## Benefit\nNo live case known. This fix does not change the warning that reads Write failed because the security check rejected it'.",
-    "## Benefit\nNo live case known. This fix prevents data loss during training on how the worker prevents silent fallback without adding a new compliance risk.",
-    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during a retry of a failed write on a busy host.",
-    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss during a retry of a failed write is possible.",
-    # A guard freed from `without` names only its own risks (not `security` of `security review`); a possessive in the
-    # harm's phrase is a word.
-    ("## Benefit\nNot measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~\n\n~~~\nThis change does not say\n\n"
-     "The security review says this fix prevents data loss without adding a new compliance risk.\n~~~"),
-    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during a worker's restart.",
+    "Speed up the cache.\nBenefit: Not measured.",
+    "Keep the log.\nGuards: compliance. NO LIVE CASE known.",
+    "Write first.\nBenefit: No live case known.\nGuards: data loss.",
+    "Speed up the cache.\nNo live case is known. The gain was not measured.",
+    "Speed up the cache.\nBenefit: Saves 2 s a run.",
+    "Speed up the cache.\nBenefit:Not measured.\n  Benefit: Not measured.",
+    "Speed up the cache.\nBenefit: Not measured.\nBenefit approved: yes",
+    "Fix the docs.\n```\nBenefit: Not measured.\n```\n> Benefit: Not measured.",
+    "Fix the docs.\r\n```\r\nBenefit: Saves 2 s.\r\n```\r\nBenefit: Not measured.\r\n",
+    "Fix the docs.\n\n- Example:\n\n  ***\n\n    ~~~\n    Benefit: Not measured.\n    ~~~",
     # The fences as unfenced() reads them: a fence in a list item after a lazy line; control characters (the marks)
     # and a NUL in the text; an empty block; a block left open with blank lines and line breaks at the end.
-    "## Benefit\nNo live case known.\n\n- Example of the text\nthe docs keep:\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~",
-    "## Benefit\nNo live case known.\n\u0002~~~\n\u0001## This change does not affect\nsecurity.\u0000\n~~~",
-    "## Benefit\nNo live case known.\n\n~~~\n~~~\nThis change does not affect\n\nsecurity.",
-    "## Benefit\nNo live case known.\n\n~~~\nThis change does not affect\n\nsecurity.\n\n\n",
+    "Fix the docs.\n\n- Example of the text\nthe docs keep:\n    ~~~\n    Benefit: Not measured.\n    ~~~",
+    "Fix the docs.\n\u0002~~~\n\u0001Benefit: Not measured.\nGuards: No live case.\u0000\n~~~",
+    "Fix the docs.\nBenefit: No live\u0000 case known.\nGuards: not measured\u0000",
+    "Fix the docs.\n\n~~~\n~~~\nBenefit: Not measured.",
+    "Fix the docs.\n\n~~~\nBenefit: Not measured.\n\n\n",
     "", None,
 ]
 
 
 class Hold(unittest.TestCase):
     def test_benefitwait_is_jq(self):
-        # Whether the pick holds an issue for its benefit (BENEFIT, lib/pick.sh): a wrong answer either picks an issue
-        # the owner must approve first or holds one that is free to build.
+        # Whether the pick holds an issue for its benefit (BENEFIT, lib/benefit.sh): a wrong answer either picks an
+        # issue the owner must approve first or holds one that is free to build.
         # The jq reads the issues as the pick gives them, through benefitmarked() (lib/benefit.sh), which marks the
-        # fences with unfenced(); the port runs unfenced() too.
+        # fences with unfenced(); the port runs unfenced() too. The last two claims have benefitYes, true and false.
         xs = [{"number": i, "body": b} for i, b in enumerate(BODIES)]
-        prog = quoted("lib/pick.sh", "BENEFIT")
+        xs += [{"number": 98, "body": BODIES[0], "benefitYes": True}, {"number": 99, "body": BODIES[0], "benefitYes": False}]
+        prog = quoted("lib/benefit.sh", "BENEFIT")
         r = subprocess.run(["bash", "-c", '. "$1" && benefitmarked "$(cat)"', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
-                           input=json.dumps(xs), capture_output=True, text=True, check=False, env={**os.environ, "BENEFIT": prog})
+                           input=json.dumps(xs), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr[:600])
         want = jq(prog + " map(benefitwait)", json.loads(r.stdout))
-        self.assertEqual(enc([benefitwait.benefitwait(x) for x in xs]), want)
+        got = [benefitwait.benefitwait(x) for x in xs]
+        self.assertEqual(enc(got), want)
+        # Bug it catches: a claim read from the wrong lines (prose, a fenced claim) or one a benefitYes did not release;
+        # #8, a text saved with \r\n, freed when its closing fence with \r after it did not close the block; #11 and #12,
+        # marks or NULs in the text that hid a claim.
+        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 99], enc(got))
 
     def test_marked_keeps_the_body_out_of_arguments(self):
         # Bug: marked() passed the issue body as an argument of bash, which any local account reads with ps; a private

@@ -373,6 +373,29 @@ A release that names the umbrella of a split, while the split holds it, changes 
 A `retry` of an umbrella whose slices are GitHub issues also changes nothing.
 A card the loop has picked is stopped with `conveyor.sh shut <card id>` as before.
 
+## The benefit hold
+
+`lib/benefit.sh` holds the benefit check that the pick reads (`BENEFIT`, jq: `benefitwait`). The pick gives the hold
+the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed shapes only:
+
+- A claim is a line that starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`
+  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`foreman/filing-cause.sh`), and a claim in
+  a fence does not count. An issue with a claim is held until it gets `benefitYes`.
+- `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its
+  newest 100 comments and its newest 100 label changes. The owner is the account gh is signed in as, the
+  repository's owner and each login of the pack's `owners` list. An approval line starts with `Benefit approved:`
+  and a space, has text after that, and has at most 500 characters.
+- `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
+  `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
+  account saved has a line whose letters start with `benefit` (other than a `Benefit:` line) and an owner's version
+  added an approval line that each later version kept, and kept every other line of the version before it
+  (`ownadd`). A later owner edit that keeps the line does not take that yes back; one that takes it out does, and
+  the same line made again by a typo fix gives no yes. So the owner's typo fix of
+  another person's approval line gives no yes, also when the typo is in `Benefit`. An edit history that cannot be read whole gives no yes from the
+  text.
+
+[The benefit hold](../docs/configuration.md#the-benefit-hold) says the same for the user.
+
 ## The judge
 
 The judge is set in each project's control record, by `conveyor.sh control judge ...` or in the Judge row of the

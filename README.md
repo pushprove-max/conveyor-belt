@@ -389,7 +389,8 @@ Next: [set up, start and start the Foreman](#quick-start).
 - **Issue-free cards.** Run internal card kinds without GitHub issues and file them on GitHub later.
 - **Code search.** Sessions use `ast-grep` for syntax search and optional Serena symbol search.
 - **Parent issues.** Group sub-issues under a parent issue that Conveyor skips and closes once all parts finish.
-- **Benefit checks.** Unmeasured issues without a live case wait for `Benefit approved:` unless they guard a named risk.
+- **Benefit checks.** An issue whose `Benefit:` or `Guards:` line says `Not measured` or `No live case` waits for the
+  owner's `Benefit approved:` comment or the `benefit-approved` label.
 - **Repeat-block detection.** Conveyor files a held issue when cards block repeatedly for the same reason.
 - **Rollout notes.** Builder and reviewer rollout notes carry into commits and appear under landed cards.
 

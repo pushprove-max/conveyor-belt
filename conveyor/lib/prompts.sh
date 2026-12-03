@@ -460,7 +460,7 @@ inheritance() { # <review file>
 }
 # Approve before build (the rule at the top). SEE reads an issue (jq): section is the text of its section headed
 # `## What customers or staff will see` (to the next heading of level one or two, or an approval line; null when it
-# has none, or an empty one), less its lines of a benefit approval (BENEFIT, lib/pick.sh), which end nothing: one put
+# has none, or an empty one), less its lines of a benefit approval (BENEFIT, lib/benefit.sh), which end nothing: one put
 # above the change would hide it; seen is "none", "nothing" (the section says `Nothing visible changes.`) or "change";
 # approvals counts its lines starting `Visible change approved:`; before($area; $np) is an issue not to be picked yet: its section names a change and it has
 # no approval line, and it is a product issue: its labels starting with the pack's areaPrefix ($area) are not

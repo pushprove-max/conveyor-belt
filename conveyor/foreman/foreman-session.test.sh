@@ -621,7 +621,7 @@ p=$(bash "$SRC/foreman.sh" procedures)
 for r in 'Each issue you file has a line `Benefit: <the live case it fixes, or the gain as measured>`, or `Guards: <the risk>`' \
   'An issue skipped by the rule `no live benefit` waits for the owner'"'"'s yes. Ask the owner by the picker.' \
   'says plainly that no live case is known or the gain was never measured' \
-  '"Recommended" goes on closing the issue or measuring first' 'add a line `Benefit approved: <date>` to the issue'; do
+  '"Recommended" goes on closing the issue or measuring first' 'add a comment with a line `Benefit approved: <date>'; do
   grep -qF -- "$r" <<<"$p" || fail "foreman.sh procedures does not print \"$r\": ${p: -800}"
 done
 out=$(sess s2 startup | bash "$SRC/foreman.sh" start); [ -z "$out" ] || fail "another session got the Foreman's start: $out"

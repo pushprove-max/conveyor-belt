@@ -1127,7 +1127,7 @@ footer {
     <h3>Approvals that protect high-impact changes</h3>
     <ul>
       <li>Changes to files listed in <code>pipelineFiles</code> (files that govern how your project builds, reviews, tests or lands) and changes to <code>lint.policy</code> files (linter configs or <code>.conveyor/size-exempt.txt</code>) stop in <strong>Needs you</strong> for your approval before building or landing.</li>
-      <li>If an issue says no live case is known or no gain was measured, and names no concrete risk (security, compliance, data loss, silent fallback or fail-loud), Conveyor skips it as <code>no live benefit</code>. Add a <code>Benefit approved:</code> line to the issue body from your GitHub account to release it.</li>
+      <li>If a <code>Benefit:</code> or <code>Guards:</code> line of an issue says <code>Not measured</code> or <code>No live case</code>, Conveyor skips it as <code>no live benefit</code>. To release it, add a comment with a <code>Benefit approved: &lt;your reason&gt;</code> line from the owner's GitHub account, or add the label <code>benefit-approved</code>.</li>
       <li>When <strong>Approve visible changes</strong> is On on the Rules tab (Off by default), Conveyor stops any product-code card that changes what customers or staff see (showing project screenshots above <strong>Approve</strong> if <code>review.screenshots</code> is configured). It waits for a <code>Visible change approved:</code> line on the issue, or on the card when there is no issue. Follow-ups and split parts inherit their parent's approval when the review confirms the change stays within what was approved.</li>
     </ul>
 

@@ -74,11 +74,15 @@ case $2 in
       # gqlBody differs when the text changed after the list); its author is its author login ({login} or a login), else o; its edit history
       # is its edits ([{by, at, text, deleted}], oldest first, the first the text as opened, as GitHub keeps it; a
       # deleted version has no text, and is deleted at its deletedAt, else at its at), of editTotal versions, else as many as it has.
+      # Its comments are its gqlComments ([{by, body, edited}], oldest first; edited: someone edited it) and its label
+      # events its labelEvents ([{by, label, removed}], oldest first; removed: the label was taken off).
       *userContentEdits*) n=$(qissues "$@" | jq -cs .)
         issues | jq -c --argjson ns "$n" '{data: {viewer: {login: "m"}, repository: ({owner: {login: "o"}}
           + (map(select(.number | IN($ns[]))) | map({key: "i\(.number)", value: {number, body: (.gqlBody // .body), author: {login: ((.author | objects | .login) // .author // "o")},
             userContentEdits: {totalCount: (.editTotal // (.edits // [] | length)), nodes: [.edits // [] | .[]
-              | {editedAt: .at, deletedAt: (if .deleted then .deletedAt // .at else null end), diff: (if .deleted then null else .text end), editor: {login: .by}}]}}}) | from_entries))}}' ;;
+              | {editedAt: .at, deletedAt: (if .deleted then .deletedAt // .at else null end), diff: (if .deleted then null else .text end), editor: {login: .by}}]},
+            comments: {nodes: [.gqlComments // [] | .[] | {author: {login: .by}, body, lastEditedAt: (if .edited then "2026-11-30T00:00:00Z" else null end)}]},
+            timelineItems: {nodes: [.labelEvents // [] | .[] | {__typename: (if .removed then "UnlabeledEvent" else "LabeledEvent" end), actor: {login: .by}, label: {name: .label}}]}}}) | from_entries))}}' ;;
       # One issue with who opened it (relIssue, lib/relfix.sh relissue()), from $STUB/issues.json (and $STUB/filed with
       # $STUB/list-filed, as the list gives them): its author ({login}
       # or a login, else o), authorAssociation (else OWNER), body, createdAt and state (else OPEN); an issue not there

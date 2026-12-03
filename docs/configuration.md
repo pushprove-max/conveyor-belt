@@ -1680,6 +1680,33 @@ The snapshot gives `by: {login, role, pastContributor}` for each open issue, eac
 of an open issue. `role` is the group. A follow-up or a split part of an issue that is not yours has a line in its
 body with the login of the person who opened that issue. The snapshot shows that login as `from`.
 
+### The benefit hold
+
+An issue that says its gain was not measured waits for your yes. Conveyor holds an open issue when a line of
+its text starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`. The words can be
+in any case. A line in a code fence does not count. Conveyor reads only that line: a risk that the issue names does
+not release it. The Board shows the issue as skipped by the rule `no live benefit` ([Build](cards.md#build)).
+
+The owner is the repository's owner, the GitHub account that Conveyor uses (the account gh is signed in as) or a login
+in the pack's `owners` list. An approval line starts with `Benefit approved:` and a space, then your reason, and has at
+most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. One of these releases the issue:
+
+- A comment by the owner with an approval line. Conveyor reads the newest 100 comments. A comment that someone edited
+  does not count, because each account that can write to the repository can edit any comment. To approve again, add
+  a new comment.
+- The label `benefit-approved`, when the owner added it last. When another person adds or removes the label after
+  that, the issue is held again. Conveyor reads the newest 100 label changes.
+- An approval line that the owner adds to the issue text. Conveyor reads the edit history of the text. The line counts
+  only when no version that another person saved has a line that starts with `Benefit` (in any case, also after marks
+  such as `>` or `**`), other than a `Benefit:` line. The edit that adds the approval line must also keep each other
+  line as it was. So when the owner corrects a typo in another person's approval line, the issue stays held. To change
+  other text, do it in a different edit. A later edit by the owner keeps the approval while the line stays in the
+  text. When the owner takes the line out, the approval ends: a correction of another person's line does not bring
+  it back. When another person edits the text after the owner, the issue is held again. The text
+  does not release the issue when its edit history has more than 100 versions or a deleted version.
+
+A `Visible change approved:` line does not release the issue.
+
 ### Rules presets
 
 A Rules preset is a named set of rule values. You apply it to a project in one step, and one Undo puts every rule
