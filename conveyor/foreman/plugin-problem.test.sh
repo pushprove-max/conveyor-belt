@@ -77,7 +77,10 @@ t_home() {
 # and a phrase quoted in a reply about the check itself. Bug caught too: a quoted phrase with a sentence end inside
 # ("Stop. Want me to file it?") was split before its quotes came out, and a single quote round "haven't" ended at its
 # apostrophe, so either phrase was refused. Review E2: a single quote right after another ('not yet' 'I haven't
-# filed it') found its opening space taken by the first match, so it was refused.
+# filed it') found its opening space taken by the first match, so it was refused. Review follow-up: a quote opened
+# after a sentence end (status"Done." I haven't filed it. See "#7".) and closed before "#", so the pair hid the
+# middle sentence and its deferral passed; so did one after "**" after a sentence end (status"**Done.**" ...
+# See "**#7**".). A quote in square brackets (["because the queue is held"]) stayed in, and gave its sentence a reason.
 t_unfinishedscope() {
   fixture unfinishedscope "git@github.com:${OWN#https://github.com/}.git"
   local r
@@ -121,7 +124,13 @@ t_unfinishedscope() {
     "I haven't filed the follow-up since your last message." \
     'Because the queue is held, I logged **`No action.`** I haven'"'"'t filed the follow-up.' \
     'The pipe is 5" long. I haven'"'"'t filed the follow-up. See "x".' \
-    'The label reads status"Done." I haven'"'"'t filed it. See "notes".'; do
+    'The label reads status"Done." I haven'"'"'t filed it. See "notes".' \
+    'The label reads status"Done." I haven'"'"'t filed it. See "#7".' \
+    "The label reads status'Done.' I haven't filed it. See '#7'." \
+    'The label reads status"**Done.**" I haven'"'"'t filed it. See "**#7**".' \
+    "The label reads status'**Done.**' I haven't filed it. See '**#7**'." \
+    'I haven'"'"'t filed it, and the log says ["because the queue is held"].' \
+    "I haven't filed it, and the log says ['because the queue is held']."; do
     rm -f "$FD/reply-mark"
     out=$(turn u3 "$r")
     jq -e '.decision == "block" and (.reason | contains("Unfinished work"))' <<<"$out" >/dev/null \
