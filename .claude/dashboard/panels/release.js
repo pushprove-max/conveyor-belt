@@ -244,8 +244,9 @@
     // version's notes are not written yet.
     if (released && !notes) return ['Released', 'ok'];
     if (!notes) return ['Notes missing', 'warn'];
-    if (!passed && !green) return ['Suite not run', 'quiet'];
+    // Before the suite's own word: a release made without tests (`release-run skip`) ran no suite, and is released.
     if (cur && cur.state === 'released') return ['Released', 'ok'];
+    if (!passed && !green) return ['Suite not run', 'quiet'];
     return ['Ready to release', 'ok'];
   }
 

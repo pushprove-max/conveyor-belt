@@ -266,10 +266,10 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
     # Every other kind of Needs you on the Board, from the list the Board reads too (.claude/scripts/dashboard_needs.json), each
     # read from the snapshot field the list names: waiting, before, blocked and stopped (the stopped engine) are read
     # from health, above (the push the Board lists under blocked wakes as "push failing"). A kind added to the list
-    # later wakes under its name. Each line is cut alone (one).
+    # later wakes under its name. Each line is cut alone (one). An item of issue 0 names none: a card asking is named by who.
     ($kinds[0][] | objects | select(.kind | IN("waiting", "before", "blocked", "stopped") | not) | (.kind | one) as $k | .from as $from
       | $snap | (try getpath($from) catch null) | (if type == "array" then .[] else . end) | objects
-      | ((.issue | numbers | "#\(.)") // "") as $n
+      | ((.issue | numbers | select(. > 0) | "#\(.)") // "") as $n
       | ([.issue, .ref, .commit, .time, .card] | map(select(. != null) | one) | join(":") | if . == "" then "" else ":" + . end) as $id
       | if $k == "pipeline" then ["pipeline:\(.issue)", "pipeline change held", $n,
           "pipeline change held: \($n)\((.parent | numbers | " (follow-up of #\(.))") // ""): \(.title // "")" | one]
@@ -279,7 +279,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
         elif $k == "testRules" then ["testRules\($id)", "test issues held", "", "the test rules matched \(.matched) files, over the cap of \(.cap) a day, so they filed none" | one]
         elif $k == "prices" then (.models | arrays | map(tostring) | select(. != [])) as $m | ($m | length) as $c | "\($c) models the belt runs or offers have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias" as $h | " (conveyor.sh prices missing lists them)" as $w
           | def names($i): if $i == 0 then $h + $w elif $i == $c then "\($h): \($m | join(", "))" else "\($h): \($m[0:$i] | join(", ")) and \($c - $i) more\($w)" end; ([range(1; $c + 1) | select(names(.) | gsub("\\s+"; " ") | length <= 240)] | last // 0) as $n | ["prices:\($m | join(","))", "models with no price", "", names($n) | one] # advice first, then whole names that fit in 240 characters (#2008)
-        elif $k == "unserved" then ["unserved:\(.kind)", "kind no lane takes", "", "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)" | one]
+        elif $k == "asks" then ["asks\($id)", "card asks you", $n, "\(if $n == "" then who else "\($n) (card \(.card // ""))" end) asks you: \(.question // "")" | one] elif $k == "unserved" then ["unserved:\(.kind)", "kind no lane takes", "", "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)" | one]
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
           "the whole test fails on main (\(if $n == "" then "no issue filed" else $n end)): \(.cases | if type == "array" then map(tostring) | join(", ") else "no case named" end)" | one]
         else ["\($k)\(if $id == "" then ":" + (tojson | one) else $id end)", $k, $n, "\($k): \($n) \(.title // .reason // tojson)" | one] end),

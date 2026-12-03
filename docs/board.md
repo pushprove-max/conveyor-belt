@@ -1190,7 +1190,8 @@ code blocks. Other markup in the text shows as typed. When Conveyor has no text 
 card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
 no **File on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already
-fixed**: its slices must land before Conveyor closes the issue. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
+fixed**: its slices must land before Conveyor closes the issue. The line under it says "Split into" and names the
+slices: the issues filed, or the card ids when the slices are cards with no GitHub issue. A split part shut with `conveyor.sh shut <card id> --done` shows **Already on main**. It has no
 commit to push, so its row has no **File on GitHub** either.
 
 ### Rules presets

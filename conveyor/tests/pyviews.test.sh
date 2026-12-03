@@ -60,6 +60,22 @@ t_pyviews() {
     || fail "a fix line whose judge is a string did not stop the views, naming the line and the field: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug caught: the bash form (SPENTSTEPS) dated a review's judge call by the review line, so one whose judge line was
+# written before the local midnight (EST5: 04:59:59Z) and its review line after it counted today, where the snapshot
+# (jq/rows.jq) and pylib.views count it the day before: CONVEYOR_PY_VERIFY=1 refused dayspent() with 3, or, with both
+# forms wrong, today said $2 where the review's $1 alone is today's.
+t_pyviewsjudgeday() {
+  setup '[]'
+  local repo=${R##*/} u='{input:0,write:0,write1h:0,read:0,output:50000}'
+  jq -cn --arg repo "$repo" "{card:\"c1-5\",issue:5,step:\"judge\",time:\"2026-11-01T04:59:59Z\",tokens:{claude:50000,codex:0},result:\"ok\",sha:\"\",reason:\"\",repo:\$repo,
+    of:\"review\",model:\"claude-opus-5-5\",sec:3,usage:$u}" >> "$ST/cards.jsonl"
+  jq -cn --arg repo "$repo" "{card:\"c1-5\",issue:5,step:\"review\",time:\"2026-11-01T05:00:03Z\",tokens:{claude:50000,codex:0},result:\"GO\",sha:\"\",reason:\"\",repo:\$repo,
+    model:\"claude-opus-5-5\",usage:$u,judge:{sec:3,model:\"claude-opus-5-5\",tokens:{claude:50000,codex:0},usage:$u}}" >> "$ST/cards.jsonl"
+  CONVEYOR_PY_VERIFY=1 CONVEYOR_NOW=$PYVNOW TZ=EST5 fx_in 'cardsteps c1-5 | jq -c "map([.step, .time])"; echo "rc $?"; dayspent; echo "rc $?"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' '[["review","2026-11-01T05:00:03Z"],["judge","2026-11-01T04:59:59Z"]]' 'rc 0' '{"usd":1,"unpriced":0}' 'rc 0')" ] \
+    || fail "a judge line at 04:59:59Z and its review at 05:00:03Z (EST5, now $PYVNOW), under CONVEYOR_PY_VERIFY=1: the judge call is not dated by its judge line in both forms, or today is not the review's \$1: $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs caught: the cards' rows (rows(): cards(), and the snapshot's summary, given states) or health's line of each
 # card line (linesum() of HEALTHLINE) are not the bytes their bash forms (jq/rows.jq, HEALTHLINE) give, which
 # CONVEYOR_PY_VERIFY=1 holds each answer against: a card blocked with the spent of a failed session and a step only a

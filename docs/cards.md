@@ -435,7 +435,8 @@ choice. It writes `.conveyor/decision.json` in its worktree, with a question and
 The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
 slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
 "waits for your decision". On the Board, Needs you shows the card's question with one button for each option
-([Needs you](board.md#needs-you)). Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
+([Needs you](board.md#needs-you)). The **Needs you** tile and the count on the Overview tab include the card, and the
+Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
 same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
 its build step again and leaves Needs you.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see

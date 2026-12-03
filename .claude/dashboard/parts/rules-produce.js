@@ -25,6 +25,9 @@
     const skipped = new Set(list(d.skipped).map((x) => x.issue));
     return list(d.waits).filter((x) => list(x.waitsFor).length && x.forced !== true && !mine.has(x.issue) && !skipped.has(x.issue) && !other.get(x.issue));
   }
+  // A line under a row that can hold a rule's own text (a skip reason that quotes a Depends on: line): through the
+  // shared text parts, so its text in backticks is a code span.
+  const fromText = (t) => window.DASH_APP.text.fill(S.ctx.h('span', 'board-from'), t, null, new Set(), 'notes');
   // Every issue that waits on another card, also one held or skipped as well, each with what else keeps it (also: null
   // when nothing does). The waiting list and its count show these; Builds next and Queue anyway only the waiters.
   function waitingAll() {
@@ -170,7 +173,7 @@
       li.dataset.issue = String(x.issue);
       li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'),
         h('span', 'board-from', `waits on ${list(x.waitsFor).map(dep).join(', ')}`));
-      if (also) li.append(h('span', 'board-from', also));
+      if (also) li.append(fromText(also));
       else if (anyway) li.append(force(x));
       depControls(li, x);
       ul.append(li);
@@ -183,7 +186,7 @@
     ul.append(...folded('waiting', waitingCards(), (x) => cardRow('rules-wait', x,
       h('span', 'board-from', `waits on ${x.waitsFor.map(on(x)).join(', ')}`),
       ...(x.held ? [h('span', 'board-from', 'also held')] : []),
-      ...(x.rule ? [h('span', 'board-from', `also skipped: ${why(x.rule)}`)] : []))));
+      ...(x.rule ? [fromText(`also skipped: ${why(x.rule)}`)] : []))));
     return ul;
   }
   function produce(all) {
@@ -329,10 +332,10 @@
       sk.forEach((x) => {
         const li = h('li', 'rules-skip');
         li.dataset.issue = String(x.issue);
-        li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), h('span', 'board-from', why(x.rule)));
+        li.append(S.ctx.issueLink(x), h('span', 'board-title', x.title || 'untitled'), fromText(why(x.rule)));
         ul.append(li);
       });
-      ul.append(...folded('skipped', skc, (x) => cardRow('rules-skip', x, h('span', 'board-from', why(x.rule)))));
+      ul.append(...folded('skipped', skc, (x) => cardRow('rules-skip', x, fromText(why(x.rule)))));
       el.append(h('h4', 'board-label', 'Skipped'), ul);
     }
   }

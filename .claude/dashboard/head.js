@@ -132,6 +132,12 @@
     el.replaceChildren(...parts);
     if (held) { const again = el.querySelector(`[data-act="${held}"]`); if (again) again.focus({ preventScroll: true }); }
   }
+  // The cards of Needs you's part d that ask: each with a card id, a question, when it asked and 2 to 4 options, all
+  // text; an entry of any other shape is left out. The Needs you tile counts them here, and the Needs you panel lists
+  // and counts them with it (panels/needs.js): this file loads on every page, a panel file only where panels are drawn.
+  const asksOf = (d) => (d.cards && Array.isArray(d.cards.asks) ? d.cards.asks.filter((x) => x && typeof x.card === 'string' && typeof x.question === 'string' && typeof x.since === 'string'
+    && Array.isArray(x.options) && x.options.length >= 2 && x.options.length <= 4 && x.options.every((o) => typeof o === 'string')) : []);
+  window.DASH_APP.asksOf = asksOf;
   window.DASH_APP.head({
     label: 'At a glance',
     // set(read): the state the host took the machine to, while the state read is still the one it was sent in, or null
@@ -180,7 +186,8 @@
       // hold only the newest each snapshot keeps; a dash when a record did not give its count.
       { key: 'landed', label: 'Landed today', panel: 'landed', drop: 3,
         read: (part) => { const l = part('landed'); return { value: l ? n(l.count) : null }; } },
-      // Cards stopped for the owner: waiting for their yes, or blocked. Red when any, green at none. With more than
+      // Cards stopped for the owner: waiting for their yes, blocked, or asking a decision (cards.asks, read as the
+      // Needs you panel reads it: asksOf, above). Red when any, green at none. With more than
       // one project on the host, each project's count follows, so a block in the project not on screen is seen.
       { key: 'needs', label: 'Needs you', panel: 'needs',
         read: (part) => {
@@ -188,10 +195,11 @@
           // With one item a project of the held issues a collaborator or someone outside opened (cards.opened), as
           // the Needs you panel shows them.
           const asks = c && Array.isArray(c.opened) ? Array.from(new Set(c.opened.filter((x) => x && typeof x.repo === 'string').map((x) => x.repo))) : [];
-          const cards = c && Array.isArray(c.waiting) && Array.isArray(c.blocked) ? c.waiting.length + c.blocked.length : null;
+          const stopped = c && Array.isArray(c.waiting) && Array.isArray(c.blocked) ? c.waiting.concat(c.blocked, asksOf({ cards: c })) : null;
+          const cards = stopped === null ? null : stopped.length;
           const k = cards === null ? null : cards + asks.length;
           const repos = part('board') && Array.isArray(part('board').repos) ? part('board').repos : [];
-          const per = k !== null && repos.length > 1 ? repos.map((r) => `${r} ${c.waiting.concat(c.blocked).filter((x) => x && x.repo === r).length + (asks.includes(r) ? 1 : 0)}`).join(' · ') : null;
+          const per = k !== null && repos.length > 1 ? repos.map((r) => `${r} ${stopped.filter((x) => x && x.repo === r).length + (asks.includes(r) ? 1 : 0)}`).join(' · ') : null;
           const said = [cards ? `${plural(cards, 'card is', 'cards are')} stopped for you` : '', asks.length ? 'issues opened by others wait for your yes' : ''].filter(Boolean).join(', and ');
           return { value: k, tone: k === null ? null : k > 0 ? 'bad' : 'ok', sub: per ? `· ${per}` : null,
             said: k > 0 ? `${said}${per ? ` (${per})` : ''}` : null };

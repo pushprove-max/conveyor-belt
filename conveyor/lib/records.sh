@@ -529,15 +529,15 @@ stepsusd() {
 # and keep-warm pings (warm lines: warmstop(), lib/claudelast.sh; one with no usage reached no model and costs
 # nothing, so it leaves no total unpriced) their step lines hold (stepsusd), a failed one a blocked line keeps (spent) too, and each judge call a review line (or that failed session) holds in its judge, a step of its own as the Board's trial cost prices it (swe_cost(),
 # bench/swe.sh): a judge with no sec (judgecall() writes it once a call ran) ran no call and costs nothing. Each is at
-# the rate of the day of its line (its time, which a blocked line's step and a judge call take from it). The issue's
+# the rate of the day of its line (its time, which a blocked line's step and a judge call take from it; a review's judge call takes the time of the card's judge line right before the review line, as the snapshot dates it). The issue's
 # are from the card records and the retried lines of the issue (this repository's). A total is null when one of its steps
 # has no price or its lines could not be read, and the issue's is null for issue 0, which has no cards beside the card's
 # own: no limit is checked on a null total (usdstop(), below). Both are rounded to the cent. SPENTMORE, when set, is
 # one step line of the card not yet in the records (a build session that asked the owner: askowner(), lib/decision.sh),
 # counted in both.
-SPENTSTEPS='[.[] | objects | .time as $t
+SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review" then .j[$x.card | tostring] else null end) | .j |= (del(.[$x.card | tostring]) | if $x.step == "judge" and $x.of == "review" then .[$x.card | tostring] = $x.time else . end); .t as $jt | $x | .time as $t
   | (if (.step | IN("seats", "build", "review", "fix", "rebase")) or (.step == "warm" and (.usage | type) == "object") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
-  | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: $t})]'
+  | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: ($jt // $t)}))]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the
 # card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the
 # line and the field named on stderr; a field or step only a newer engine knows passes. With CONVEYOR_STDB_SOCK set

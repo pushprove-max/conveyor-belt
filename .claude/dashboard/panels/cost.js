@@ -149,10 +149,13 @@ window.DASH_APP.panel({
         .map(([k, n]) => `${n} after ${k === 'more' ? 'more than 3' : k} ${k === '1' ? 'review' : 'reviews'}`);
       out.push(h('p', 'foot', after.length ? `Landed in the last 7 days: ${after.join(', ')}.` : 'No card landed in the last 7 days.'));
       // firstGo: the share of the reviewed landings (firstGoOf of them) whose first review was GO; not shown with none.
+      // The snapshot rounds the share to 3 places (0.455 for 5 of 11), so the percent is from the count it stands for,
+      // not rounded a second time (46% for 5 of 11), and in whole numbers: 0.145 * 100 is below 14.5 in floating point,
+      // where 29 * 100 / 200 is 14.5.
       if (typeof c.firstGo === 'number' && c.firstGoOf > 0) {
         const p = h('p', 'foot');
         p.dataset.figure = 'firstGo';
-        p.textContent = `First review GO: ${Math.round(c.firstGo * 100)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`;
+        p.textContent = `First review GO: ${Math.round((Math.round(c.firstGo * c.firstGoOf) * 100) / c.firstGoOf)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`;
         out.push(p);
       }
       if (c.unpricedSteps && Array.isArray(c.unpriced)) {

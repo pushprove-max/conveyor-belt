@@ -523,9 +523,9 @@ PANELS_JQ='
            perLandedUsd: ([$R[] | {n: (.snap.cost.landedAfter | add), usd: .snap.cost.perLanded} | select(.n > 0)]
              | if length == 0 or any(.usd == null) then null else (map(.usd * .n) | add) / (map(.n) | add) * 10000 | round / 10000 end),
            # The share of reviewed landings whose first review was GO, the share of each project weighted by how many it is over;
-           # null with none (or only snapshots from before it was there).
+           # null with none (or only snapshots from before it was there); a share is to 3 places, so its GOs are rounded whole (0.14 of 559 is 78).
            firstGo: ([$R[].snap.cost | select((.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number")]
-             | if length == 0 then null else (map(.firstGo * .firstGoOf) | add) / (map(.firstGoOf) | add) * 1000 | round / 1000 end),
+             | if length == 0 then null else (map(.firstGo * .firstGoOf | round) | add) / (map(.firstGoOf) | add) * 1000 | round / 1000 end),
            firstGoOf: ([$R[].snap.cost.firstGoOf | numbers] | add // 0),
            unpricedSteps: ([$R[].snap.cost.unpricedSteps] | add),
            # The figures above are the dollars of the priced steps: how many steps each leaves out, and which and why
