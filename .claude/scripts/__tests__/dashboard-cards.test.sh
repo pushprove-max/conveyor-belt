@@ -865,6 +865,24 @@ grep -vxF -- "$RN1" "$SN" > "$SN.new" && mv "$SN.new" "$SN"
 run
 [ "$(grep -c ' · Repeated block: ' "$SN")" = 1 ] && grep -qxF -- "$RN2" "$SN" || fail "a repeated-block note dismissed here came back from the host's snapshot ($RS): $(cat "$SN")"
 [ "$(sort "${SN%/*}/repeat-notes.txt" 2>&1)" = $'build: the process was gone (pid N)\nreview N: cause' ] || fail "repeat-notes.txt does not list each added signature once: $(cat "${SN%/*}/repeat-notes.txt" 2>&1)"
+# Bug (a project checked out only on the build machine): with no checkout here whose origin is widgetshop, its folder
+# was looked for under the host's main (/srv/cd), which is not on this machine, and the host's notes in its snapshot
+# were never added, so Plugin problems could not show, file or dismiss them. The Board's own folder keeps them.
+git -C "$T/widgetshop-here" remote remove origin
+WN=$OUT/foremen/widgetshop/plugin-bugs.md
+WS2=$(jq -cn --arg a "$RN1" --arg n "${PN//new-9/new-4}" '{repeatNotes: [$a], priceNotes: [$n]}')
+answer "$(snap)" "$P_URL" 1794000000 "$(snap "$WS2")" "$C_URL" 0
+run
+[ "$(grep '^- ' "$WN" 2>&1)" = "${PN//new-9/new-4}"$'\n'"$RN1" ] \
+  || fail "with ssh and no checkout of widgetshop here, its snapshot's notes ($WS2) are not in the Board's folder: $(cat "$WN" 2>&1)"
+q '.panels.health.data.pluginBugs | map(select(.repo == "widgetshop")) | map([.file, (.notes | map(.line))]) == [["'"$WN"'", ["'"${PN//new-9/new-4}"'", "'"$RN1"'"]]]' \
+  "with ssh and no checkout of widgetshop here, Plugin problems does not offer its host's notes from the Board's folder"
+q '.panels.machine.data.foremen | map(select(.projects == ["widgetshop"]) | .held) == [false]' "a project with no checkout here has a Foreman that holds the role"
+# Dismissed here (the server takes the line out), the note does not come back from the host's snapshot.
+grep -vxF -- "$RN1" "$WN" > "$WN.new" && mv "$WN.new" "$WN"
+run
+[ "$(grep -c '^- ' "$WN")" = 1 ] && ! grep -qF ' · Repeated block: ' "$WN" \
+  || fail "with no checkout of widgetshop here, a dismissed note came back from the host's snapshot ($WS2): $(cat "$WN")"
 # Bug (R10): with the Board's checkout and the build machine's at the same path, the record's main exists here too, and
 # the host's note was never added: the import ran only for a main not on this machine. ssh names the host.
 mkdir -p "$T/same/conveyor/state/foreman"

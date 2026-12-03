@@ -420,7 +420,7 @@ lanes() {
 # (its folder's mark names one), since: when the mark claimed it; lastWakeAt: when a wake was last relayed (last-wake.txt); waiting: the wakes owed to it, not relayed yet (pending/), the first line of
 # each. The machine part adds its notes on blocked cards at each publish (fmlive, dashboard_panels.sh): with no mark and no note, no Foreman: held false, and the page says so. When the host file names
 # an ssh target and a Foreman's first record's main is not on this machine (the belt runs on the host), the Foreman runs in a checkout here whose remote is that repository (lib.sh's mine and FD), so its
-# folder is read there (checkout_of); with no such checkout, under main as before. A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
+# folder is read there (checkout_of); with no such checkout, the host file's stateDir for its own checkout, else the Board's own foremen/<first project>/ (no Foreman runs here, and the host's notes need a folder on this machine). A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
 # the host notes a model with no built-in price in the host's folder (noprice(), conveyor/lib/control.sh), which this machine does not read: each such note the snapshot of one of the Foreman's projects
 # gives (priceNotes, in <conveyor part>) is added to the folder read here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note dismissed or filed
 # here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here; while no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give is. Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the note: the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
@@ -441,7 +441,7 @@ checkout_of() {
   return 1
 }
 foremen() { # <conveyor part>
-  local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away
+  local cfg=$HOST_FILE rows projects main hm sd ssh led here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none
   # The copies are made again each read: a Foreman whose notes are gone has none left.
   rm -rf "$OUT/plugin-bugs"
   [ -e "$cfg" ] || cfg=$PP_MAIN/conveyor/host.json
@@ -465,16 +465,16 @@ foremen() { # <conveyor part>
     && IFS= read -r -d '' ssh && IFS= read -r -d '' led; do
     # With ssh, the belt runs on the host, whether or not its main is also a path here (the same path on both): the
     # Foreman is here, and a main not on this machine is the host's, so the Foreman runs in a checkout matched by its remote.
-    away=''
+    away='' none=''
     if [ -n "$ssh" ] && [ -d "$main" ]; then
       away=1
     elif [ -n "$ssh" ]; then
       [[ $led != "~/"* ]] || led=$HOME/${led#"~/"}
-      here=$(checkout_of "$(jq -r '.[0]' <<<"$projects")" "$led") && main=$here && away=1
+      if here=$(checkout_of "$(jq -r '.[0]' <<<"$projects")" "$led"); then main=$here; else none=1; fi; away=1
     fi
     dir=$main/conveyor/state
     [ -z "$sd" ] || { [ "$main" != "$hm" ] && [ "$(cd "$main" 2>/dev/null && pwd -P)" != "$(cd "$hm" 2>/dev/null && pwd -P || echo "$hm")" ]; } || dir=$sd
-    dir=$dir/foreman
+    if [ -n "$none" ] && [ "$dir" != "$sd" ]; then dir=$OUT/foremen/$(jq -r '.[0] | gsub("[^A-Za-z0-9._-]"; "_")' <<<"$projects"); else dir=$dir/foreman; fi
     # The host's notes for models with no built-in price (noprice()'s form) and its repeated-block notes (repeatnote()'s, lib/repeats.sh), one line each: once a model or signature, as the ledger (price-notes.txt, repeat-notes.txt) lists.
     [ -z "$away" ] || ( mkdir -p "$dir" && { flock -w 30 9 || exit 1
       while IFS= read -r -d '' k && IFS= read -r -d '' m && IFS= read -r -d '' n && IFS= read -r -d '' l; do
