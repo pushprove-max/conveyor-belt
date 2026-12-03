@@ -669,7 +669,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # did its work outside the repository: records in the state folder, issues filed) goes to one review the same way
 # (OUTSIDE): it checks the issue's Done-when lines against the evidence the line names, and on its GO
 # doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings.
-# Anything else blocks the card with the reason; there is no fix round.
+# The owner's answer that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round.
 # The untouched worktree is first moved to main as it stands, so the reviewer reads today's main, not the one the
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless
 # every file the ALREADY-DONE line names is the same on the new main (issue 552: on a busy belt main moves during
@@ -691,6 +691,7 @@ nochange() { # <card> <issue> <worktree> <brief>
     if [ -n "$t" ]; then why+=" The build session ended with exit 0 and no reply after $t turns, twice (resumed once)."; else why+=" The session ended well (exit 0) but left no reply."; fi
     why+=$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
   ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return
+  ! wontfix "$c" "$n" "$wt" || return # the owner chose to end the card with no change (lib/decision.sh): it closes, with no review
   r=$(lastreply "$wt.out" whole)
   said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac

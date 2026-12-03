@@ -64,6 +64,7 @@ GOOD = [
                                  "slices": [{"title": "t", "dependsOn": [], "doneWhen": [], "files": ["a"]}]}),
     line("amend", amend={"card": None, "entry": "e", "old": ["a"], "new": ["b"]}),
     line("decision", decision={"question": "q", "options": ["a", "b"]}),
+    line("build", wontfix="option 1: WONT-FIX: leave it"),
     line("build", mutationResumes=2, mutation=[{"file": "a", "seed": 1, "tried": 3, "killed": 2, "noresult": 0, "score": 66,
                                                 "survived": [{"source": "s", "line": 3, "kind": "k", "before": "b", "after": "c"}]}]),
     line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"], "open": True}],
@@ -105,7 +106,8 @@ GOOD = [
 ]
 ODD = {"x": [1]}
 # willcheck()'s times as willtimed() must never write them: below 0, not a number, or off a build or fix line.
-WILLBAD = [json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
+WILLBAD = [json.dumps(line("fix", wontfix="option 1: WONT-FIX: leave it")), json.dumps(line("build", "fail", wontfix="option 1: WONT-FIX: x")),
+           json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
            json.dumps(line("review", willcheckSec=1)), json.dumps(line("picked", willcheckLockSec=1))]
 PORTBAD = [json.dumps(line("review", portDiff=True, scope="whole")), json.dumps(line("picked", portDiff=True))]
 

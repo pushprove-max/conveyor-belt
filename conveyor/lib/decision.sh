@@ -12,6 +12,9 @@
 # ASKOMAX: the ledger's 500 characters an option (decision.sh add --options) less the "4. " its number takes there
 # (askcards(), lib/needsask.sh), so every option askread() takes shows whole in the ledger.
 ASKMAX=2 ASKQMAX=2000 ASKOMAX=497
+# ASKWONTFIX: the start of an option that ends the card with no change (won't fix, rules/card-core.md). askowner()
+# puts such an answer on the build line (wontfix), and wontfix() closes the card on it when its session changes nothing.
+ASKWONTFIX='WONT-FIX: '
 # The decision file of <worktree> as one compact {question, options}: one JSON object of those two keys alone, the
 # question a text of 1 to ASKQMAX characters, 2 to 4 options each a text of 1 to ASKOMAX characters, none blank. Any
 # other shape prints why and fails.
@@ -50,7 +53,7 @@ askall() { # <card> <issue> <worktree> <fields>
 # line prices it: a request past ASKMAX, a file of another shape, a session that is not a Claude build session (no id
 # to resume: only a Claude Code build may ask, rules/card-core.md), or a resumed session that did not start or failed.
 askowner() { # <card> <issue> <worktree> <the asking session's fields>
-  local c=$1 wt=$3 k q id a o f s m
+  local c=$1 wt=$3 k q id a o f s m w=''
   rm -f "$wt.spent"
   k=$(stdb ask card "$c" | jq -s 'map(select(.step == "decision")) | length') && [[ $k =~ ^[0-9]+$ ]] \
     || { askspent "$wt" "$4"; echo "the card records could not be read to count the decisions this card asked"; return 1; }
@@ -66,13 +69,40 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   a=$(<"$wt.decided"); rm -f "$wt.decided" "$wt/$ASKFILE"
   o=$(jq -r --arg a "$a" '($a | tonumber? // 0) as $n | select($n >= 1) | .options[$n - 1] | strings' <<<"$q") && [ -n "$o" ] \
     || { askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
+  [[ $o != "$ASKWONTFIX"*[![:space:]]* ]] || w="option $a: $o"
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh).
   began "$c" "$2" build >&2
   m=$(jq -c --arg c "$c" --argjson n "$2" --arg r "$REPO" 'del(.ok) + {card: $c, issue: $n, repo: $r, step: "build", time: (now | todate)}' <<<"$4")
   f=$(ASKOK=1 ASKRESUME=$id ASKSEAT=$(jq -c .seat <<<"$s") SPENTMORE=$m session "$wt" "$(jq -r --arg a "$a" --arg o "$o" '"# The owner'"'"'s decision\nYou asked: \(.question)\nThe owner chose option \($a): \($o)\nGo on with the issue on that choice."' <<<"$q")") \
     || { askspent "$wt" "$4"; echo "$f"; return 1; }
-  jq -c --argjson f "$(jq -c '{reason: "it asked the owner a decision", spent: del(.ok)}' <<<"$4")" "$BOTHTRIES" <<<"$f"
+  # wontfix: this answer's alone, never an earlier answer's (the asking session's fields, of an earlier resume) nor one
+  # of the session's own fields.
+  jq -c --argjson f "$(jq -c '{reason: "it asked the owner a decision", spent: del(.ok, .wontfix)}' <<<"$4")" --arg w "$w" \
+    "$BOTHTRIES"' | del(.wontfix) | if $w == "" then . else . + {wontfix: $w} end' <<<"$f"
+}
+# At the review step of <card> whose staged change is no change (nochange(), lib/followups.sh): when the card's last
+# session line (build, fix or rebase) is a build line with the owner's answer that ends the card with no change
+# (wontfix, askowner(): the engine writes it, so no file a session can write stands for the owner) and the worktree is
+# untouched, the card closes with no review (wontclose(), under the lock), else it is blocked with why. Fails, and does
+# nothing, for any other card: nochange() then goes on as before.
+wontfix() { # <card> <issue> <worktree>
+  local a err
+  a=$(stdb ask card "$1" 2>/dev/null | jq -rn --arg c "$1" '[inputs | objects | select(.card == $c and (.step | IN("build", "fix", "rebase")))] | last // {}
+    | select(.step == "build") | .wontfix | strings | .[0:1000]' 2>/dev/null)
+  [ -n "$a" ] && [ -z "$(git -C "$3" status --porcelain 2>&1)" ] || return 1
+  reading fresh >/dev/null 2>&1 # the after reading of the closed line, asked for outside the lock
+  if err=$(locked wontclose "$1" "$2" "$a"); then clean "$3"; else ncblock "$1" "$2" "$3" "$err." ''; fi
+}
+# The closed line of <card>, its reason the owner's answer, and its issue (none for issue 0) closed as not planned
+# with that answer as its comment. Prints the reason when it fails.
+wontclose() { # <card> <issue> <answer: option <n>: <text>>
+  local err l
+  l=$(line "$1" "$2" closed ok "$(jq -cn --arg r "Won't fix: the owner chose to end the card with no change, $3" --argjson e "$(ending)" --argjson w "$(waited)" '{reason:$r} + $e + $w')") \
+    || { echo "the owner chose to end the card with no change, but the engine cannot make the closed line, so it did not close the issue"; return 1; }
+  [ "$2" = 0 ] || err=$(gh_write issue close "$2" --reason "not planned" --comment "Conveyor card $1 changed nothing: the owner chose to leave this issue as it is, $3" 2>&1 >/dev/null) \
+    || { echo "the owner chose to end the card with no change. The engine could not close the issue:${err:0:400}"; return 1; }
+  append "$l" || { echo "the engine closed the issue, but it could not write the closed line"; return 1; }
 }
 # The asking session's fields (askowner()) in <worktree>.spent, which block() (lib/push.sh) puts on the blocked line's
 # spent, so the card and its issue are charged for it: folded (BOTHTRIES) into what a failed resumed session left there,

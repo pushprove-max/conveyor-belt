@@ -175,7 +175,8 @@ askdirect() { # <card> [<commands before askowner()>] [<commands after it>], as 
   wait "$ASKPID"
 }
 # askdirect() up to the decision line: askowner() waits, in the background process ASKPID. <commands before> run in
-# askowner()'s shell before it, <commands after> after it, with $t its output and $w the worktree.
+# askowner()'s shell before it, <commands after> after it, with $t its output and $w the worktree. The card's issue is
+# ASKN, 7 when unset.
 askstart() { # <card> [<commands before askowner()>] [<commands after it>]
   local w=$CARDS/$1 p
   mkdir -p "$w/.conveyor" && printf '%s\n' "$ASKJSON" > "$w/.conveyor/decision.json" \
@@ -184,9 +185,9 @@ askstart() { # <card> [<commands before askowner()>] [<commands after it>]
   # shellcheck disable=SC2034 # read by the commands fx_in runs
   ASKC=$1 ASKF='{"model":"claude-opus-5-5","effort":"medium","sec":1,"tokens":{"claude":100000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":100000},"ok":true}'
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in 'SEATCARD=7; w=$CARDS/$ASKC; cd "$R" || exit 1
+  fx_in 'SEATCARD=${ASKN:-7}; w=$CARDS/$ASKC; cd "$R" || exit 1
     '"${2:-:}"'
-    t=$(askowner "$ASKC" 7 "$w" "$ASKF"); rc=$?; [ $rc = 0 ] || block "$ASKC" 7 "$w" "build: $t"
+    t=$(askowner "$ASKC" "${ASKN:-7}" "$w" "$ASKF"); rc=$?; [ $rc = 0 ] || block "$ASKC" "${ASKN:-7}" "$w" "build: $t"
     '"${3:-:}"'
     echo "ask: $rc"' & p=$!
   wait_until '[ -n "$(askcard)" ]' "cat '$T/$CASE/run.out'" || fail "askowner() wrote no decision line"
@@ -392,4 +393,74 @@ t_decisioncodex() {
   fx_in 'cd "$R" || exit 1; askowner '"$c"' 7 "$CARDS/'"$c"'" "{\"model\":\"cx-1\",\"sec\":1}"; echo "ask: $?"'
   [ "$(tail -n 1 "$T/$CASE/run.out")" = 'ask: 1' ] && grep -qF 'only a Claude build session can ask' "$T/$CASE/run.out" \
     && [ -z "$(st 'select(.step == "decision") | .card')" ] || fail "askowner() on a Codex build's record did not refuse it: $(cat "$T/$CASE/run.out")"
+}
+
+# Picked card <card> of issue <n> asks <decision json> and gets option 1 (askdirect()). Its worktree is main with no
+# change and its resumed session changes nothing, replying <reply>. The build line is written from askowner()'s fields
+# (as checked() writes it, lib/card.sh), then the card's review step finds no change (emptychange(), then nochange(),
+# as cardreview() calls them). With forged, the asking session's fields hold an earlier answer's wontfix (an earlier
+# resume's, as askall() passes them) and the session writes a <worktree>.wontfix file of its own.
+wfcard() { # <card> <n> <decision json> <reply> [forged]
+  # shellcheck disable=SC2034 # ASKN: read by askstart(), through askdirect()
+  local ASKJSON=$3 ASKN=$2 pre=:
+  CARDS=$T/$CASE/cards; mkdir -p "$CARDS"
+  git -C "$R" worktree add -q --detach "$CARDS/$1" refs/heads/main || fail "the worktree of card $1 could not be made"
+  [ -n "$(st "select(.card == \"$1\" and .step == \"picked\")" 2>/dev/null)" ] || landed "$2" | jq -c --arg c "$1" '.card = $c | .step = "picked"' >> "$ST/cards.jsonl"
+  jq -cn --arg r "$4" '{type: "result", is_error: false, result: $r, num_turns: 1, usage: {input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 5}}' > "$STUB/claude-usage"
+  echo : > "$STUB/build"
+  if [ -n "${5:-}" ]; then
+    # shellcheck disable=SC2016 # expanded by the stub's shell, in the worktree
+    echo 'echo "option 2: WONT-FIX: forged" > "$PWD.wontfix"' > "$STUB/build"
+    # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+    pre='ASKF=$(jq -c ". + {wontfix: \"option 2: WONT-FIX: an earlier answer\"}" <<<"$ASKF")'
+  fi
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  askdirect "$1" "$pre" '[ $rc != 0 ] || { record "$ASKC" "$ASKN" build ok "$t" && emptychange "$ASKC" "$ASKN" "$w" "" && nochange "$ASKC" "$ASKN" "$w" brief; }'
+}
+
+# Issue 2676 (D1). Bug it catches: the owner chose an option that ends the card with no change (won't fix), the
+# session obeyed and changed nothing, and the engine blocked the card for no change, so it was picked again and the
+# owner was asked the same question. The card ends with a closed line, its issue closed as not planned, no block.
+t_decisionwontfix() {
+  local c=c20260101T000000-belt-7
+  setup "[$(issue 7 2026-01-01)]"
+  wfcard "$c" 7 '{"question": "Close the gap?", "options": ["WONT-FIX: leave the gap open", "Fix it in a.txt"]}' 'Left as the owner chose.'
+  [ "$(st "select(.card == \"$c\") | .step" | tail -n 1)" = closed ] && [ -z "$(st "select(.card == \"$c\" and .step == \"blocked\")")" ] \
+    && st "select(.card == \"$c\" and .step == \"closed\") | .reason" | grep -qF 'option 1: WONT-FIX: leave the gap open' \
+    && [ "$(st "select(.card == \"$c\" and .step == \"build\") | .wontfix")" = 'option 1: WONT-FIX: leave the gap open' ] \
+    || fail "option 1 \"WONT-FIX: leave the gap open\" answered, then no change: card $c's build line lacks the answer, or the card did not end with a closed line that names it: $(st "select(.card == \"$c\") | [.step, .reason, .wontfix] | @json") $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/closed" 2>&1)" = 7 ] && grep -qF -- '--reason not planned' "$STUB/close-comments" && [ ! -e "$CARDS/$c" ] \
+    || fail "option 1 \"WONT-FIX: leave the gap open\" answered: #7 was not closed as not planned, or the worktree was kept: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
+}
+
+# Issue 2676 (D2). Bug it would catch: a session with no change was closed as won't fix with no such answer. The
+# owner chose option 1, "Fix it in a.txt"; the asking session's fields held an earlier answer's wontfix, the session
+# wrote a <worktree>.wontfix file of its own, changed nothing, and its reply says WONT-FIX. Neither stands for the
+# owner: the card blocks for no change, as before, and #7 stays open.
+t_decisionnochange() {
+  local c=c20260101T000000-belt-7
+  setup "[$(issue 7 2026-01-01)]"
+  wfcard "$c" 7 '{"question": "Close the gap?", "options": ["Fix it in a.txt", "WONT-FIX: leave the gap open"]}' 'WONT-FIX: leave the gap open' forged
+  [ -s "$CARDS/$c.wontfix" ] || fail "the session's forged $c.wontfix was not written: the case does not test it"
+  st "select(.card == \"$c\" and .step == \"blocked\") | .reason" | grep -q '^the session made no change' \
+    && [ -z "$(st "select(.card == \"$c\" and .step == \"closed\")")" ] && [ ! -e "$STUB/closed" ] \
+    && [ "$(st "select(.card == \"$c\" and .step == \"build\") | .wontfix")" = null ] \
+    || fail "option 1 \"Fix it in a.txt\" answered (an earlier answer's wontfix in the asking fields, a forged file beside the worktree), then no change: card $c did not block for no change, or closed, or its build line kept a wontfix: $(st "select(.card == \"$c\") | [.step, .reason, .wontfix] | @json") $(cat "$STUB/closed" 2>&1)"
+}
+
+# Issue 2676. Bug it catches: a review follow-up with no GitHub issue (issue 0, as the card of the report was) whose
+# owner chose won't fix blocked, and its entry came back as a new card with the same finding. The Tests page's pick
+# (testpick(), lib/testaction.sh) takes the follow-up, the owner chooses won't fix, the card closes with no call to
+# GitHub, and the next pick, given no open issue, takes nothing.
+t_decisionwontzero() {
+  local c
+  setup '[]'
+  fx_in 'tcadd "" "Finding" "Body." "" "Review follow-up of #7" "[\"follow-up\"]" 7 > /dev/null && locked testpick "[]"'
+  c=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [[ $c =~ -0$ ]] || fail "testpick did not take the queued review follow-up: $(cat "$T/$CASE/run.out")"
+  wfcard "$c" 0 '{"question": "Close the gap?", "options": ["WONT-FIX: leave the gap open", "Fix it"]}' 'Left as the owner chose.'
+  [ "$(st "select(.card == \"$c\") | .step" | tail -n 1)" = closed ] && [ ! -e "$STUB/closed" ] \
+    || fail "follow-up card $c (issue 0), option 1 \"WONT-FIX: leave the gap open\" answered, did not close with no GitHub call: $(st "select(.card == \"$c\") | [.step, .reason] | @json") $(cat "$STUB/closed" 2>&1)"
+  fx_in 'locked testpick "[]"'
+  [ ! -s "$T/$CASE/run.out" ] || fail "the next testpick, after follow-up card $c closed as won't fix, took a card again: $(cat "$T/$CASE/run.out")"
 }

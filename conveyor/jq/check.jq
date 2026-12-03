@@ -29,7 +29,7 @@ def waitpairs: type == "array" and length > 0 and all(.[]; type == "array" and l
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "judgedAt", "pingedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope", "portDiff",
-  "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "missModels", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumedEmpty", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "missModels", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -297,6 +297,8 @@ def ok: . as $r | (keys - known) == need
         and ((.step == "decision") == (.decision != null))
         and (.decision == null or (.result == "ok" and (.decision | type == "object" and keys == ["options", "question"] and (.question | type == "string")
           and (.options | type == "array" and length >= 2 and length <= 4 and all(.[]; type == "string")))))
+        # The owner's answer that ends the card with no change (askowner(), lib/decision.sh), on the build line it resumed.
+        and (.wontfix == null or (.step == "build" and .result == "ok" and (.wontfix | type == "string")))
         and (.plan == null or (.step == "start" and .of == "file" and (.plan | type == "object" and keys == ["cards", "split"]
           and (.cards | type == "boolean") and (.split | type == "object" and .verdict == "split" and (.slices | type == "array")))))
         and (.replaces == null or (.step == "start" and .of == "file" and (.replaces | type == "array"
@@ -424,6 +426,7 @@ def typed:
     and (.card == null or (.card | type == "string")) and ([.old, .new] | all(strs)) and .new != []))
   and (.decision | . == null or (type == "object" and keys == ["options", "question"] and (.question | type == "string")
     and (.options | strs and length >= 2 and length <= 4)))
+  and (.wontfix | . == null or type == "string")
   and (.plan | . == null or (type == "object" and keys == ["cards", "split"] and (.cards | type == "boolean")
     and (.split | type == "object" and .verdict == "split" and (.slices | type == "array"))))
   and (.replaces | . == null or (type == "array" and all(type == "object" and (keys == ["files", "n"] or (keys == ["files", "n", "open"] and .open == true))

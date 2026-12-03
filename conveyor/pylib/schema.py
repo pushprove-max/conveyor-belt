@@ -633,6 +633,7 @@ class CardRecord(Shape):
     amend: Amend | None = ABSENT
     decision: Decision | None = ABSENT
     skipped: Literal["owner"] | None = ABSENT
+    wontfix: str | None = ABSENT
     # The fields of a newer engine's line that this schema does not know (load()), as they were.
     extra: dict = field(default_factory=dict, metadata={"extra": True})
 
@@ -690,6 +691,7 @@ def card_rules(r):
         g("split") is None or (result in ("kept", "split") and (g("split")["verdict"] == "split") == (result == "split")),
         g("amend") is None or result == "ok",
         g("decision") is None or result == "ok",
+        g("wontfix") is None or (step == "build" and result == "ok"),
         all(g(k) is None or start_file for k in ("plan", "replaces", "handed")),
         g("slices") is None or (start_file and isinstance(g("replaces"), list)),
         g("lint") is None or result in ("pass", "findings", "error"),

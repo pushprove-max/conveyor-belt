@@ -383,6 +383,9 @@ slot and its worktree, and it waits for your answer with no time limit. `conveyo
 Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
 same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
 its build step again and leaves Needs you.
+An option that starts with `WONT-FIX: ` ends the card with no change. The card's next `build` line keeps your answer
+as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
+not blocked, and the belt does not pick the issue again.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
