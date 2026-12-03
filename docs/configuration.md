@@ -301,8 +301,9 @@ pytest one time, and it loads the modules that the `conftest.py` at the top of y
 still runs that `conftest.py` for each file, but its imports are already done. On Linux, each file runs in a copy of the worker, so
 the module globals that one file sets do not go to the next file. On macOS, each file runs in the worker itself, and
 the worker removes the modules of your checkout that the file imported. The worker also puts a space before an end
-line that your `conftest.py` writes, or that a test writes after its file has ended. Thus a line that your code
-writes to its standard output or standard error cannot give the result of a file.
+line that your `conftest.py` writes, or that a test writes after its file has ended. Your code runs in a process
+that the started worker reads, and the started worker keeps only its own end lines. Thus a line that your code writes
+to any output it has cannot give the result of a file.
 
 For `node:test`, Conveyor has a worker of this kind too: `conveyor/tools/reporters/conveyor_node_worker.mjs` in the
 plugin. Set `test.poolCommand` to `node <its path>`. The worker runs each file in a process of its own, so the globals

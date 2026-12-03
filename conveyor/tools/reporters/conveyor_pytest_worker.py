@@ -24,14 +24,16 @@ the worker, and what it writes after that is lost. Outside a file's run the work
 stdout (the result stream) but a file of its own (_Stray), set before pytest and conftest.py are imported: what
 project code writes there (conftest.py as it is imported, a thread or process a test left) reaches stdout only
 between the worker's own lines, escaped as a file's output is. A file forked on Linux gets no descriptor of the
-worker's saved stdout or stderr. The worker itself holds both (it writes its lines through one, and gives both back
-at its end), so code that runs in its own process (conftest.py's import; a file, off Linux) can still write to them
-by their numbers.
+worker's saved stdout or stderr. The process the pool starts runs no project code (_guard()): the worker is its child,
+whose stdout and stderr are a pipe, and it keeps as they are only the worker's own lines: the part of a line from a
+random key on, which the child alone gets. The rest is escaped, so code that writes to every descriptor it holds
+(conftest.py's import; a file, off Linux) still cannot give a file's end line.
 """
 
 import os
 import resource
 import select
+import subprocess
 import sys
 import threading
 import time
@@ -39,6 +41,8 @@ import traceback
 
 # The starts of the end lines the pool reads (fileeach.sh's fe_pool()): a line of a file's output never starts so.
 _ENDS = (b'-- ok ', b'-- FAIL ', b'-- timeout ')
+# Set by _guard() for its child alone: the descriptor of the pipe that gives the child its key.
+_KEY = 'CONVEYOR_PYTEST_WORKER_KEY_FD'
 
 
 def _forks():
@@ -91,10 +95,15 @@ def _write(fd, data):
         data = data[os.write(fd, data):]
 
 
-def _escaped(buf, data):
-    """(the whole lines of buf + data, each that starts as an end line does (_ENDS) with a space before it; the rest)."""
+def _escaped(buf, data, key=b''):
+    """(the whole lines of buf + data, each that starts as an end line does (_ENDS) with a space before it; the rest).
+    With a key, a line's part from the key on is a line of the worker's own (_guard()): kept as it is, the key cut."""
     *lines, rest = (buf + data).split(b'\n')
-    return b''.join((b' ' + x if x.startswith(_ENDS) else x) + b'\n' for x in lines), rest
+    out = []
+    for x in lines:
+        x, _, mine = x.partition(key) if key else (x, b'', b'')
+        out.append((b' ' + x if x.startswith(_ENDS) else x) + mine + b'\n')
+    return b''.join(out), rest
 
 
 class _Stray:
@@ -121,9 +130,10 @@ class _Stray:
             _write(to, out)
 
 
-def _relay(r, to, done):
+def _relay(r, to, done, key=b''):
     """Copies the file's output from the pipe r to the descriptor to, each line that starts as an end line does
-    (_ENDS) with a space before it, until the pipe ends or, once done() is true, nothing more waits in it. Closes r."""
+    (_ENDS) with a space before it (a worker's line kept, with a key: _escaped()), until the pipe ends or, once done()
+    is true, nothing more waits in it. Closes r."""
     buf = b''
     try:
         while True:
@@ -132,7 +142,7 @@ def _relay(r, to, done):
                 data = os.read(r, 65536)
                 if not data:
                     break
-                out, buf = _escaped(buf, data)
+                out, buf = _escaped(buf, data, key)
                 _write(to, out)
             elif fin:
                 break
@@ -210,7 +220,52 @@ def _run(pytest, args, res=1, hide=()):
     return code == 0, time.monotonic() - t0, _tree_cpu() - c0
 
 
+def _guard(argv):
+    """The worker as the pool starts it, which runs no project code: it starts its own command line again as a child
+    (_serve()), whose stdout and stderr are one pipe, and gives the child a random key through a pipe of its own. Of
+    each line the child writes, only the part from the key on is a line of the child's own, kept as it is; the rest is
+    escaped (_relay()). Code in the child (the root's conftest.py, a file off Linux) can write to each descriptor it
+    holds, but none of them reaches the result stream as it is. Returns the child's exit status (1 for a signal)."""
+    key = os.urandom(16).hex().encode()
+    # The command line as started, the interpreter's options with it; before Python 3.10 (no sys.orig_argv), the
+    # script and its arguments alone.
+    again = sys.orig_argv[1:] if hasattr(sys, 'orig_argv') else sys.argv
+    kr, kw = os.pipe()
+    r, w = os.pipe()
+    try:
+        p = subprocess.Popen([sys.executable, *again], stdout=w, stderr=w, pass_fds=(kr,),
+                             env=dict(os.environ, **{_KEY: str(kr)}))
+    except BaseException:
+        for fd in (r, w, kr, kw):
+            os.close(fd)
+        raise
+    os.close(w)
+    os.close(kr)
+    try:
+        _write(kw, key)
+    except OSError:
+        pass  # the child ended before it read its key: its exit status says why
+    os.close(kw)
+    _relay(r, 1, lambda: p.poll() is not None, key)
+    code = p.wait()
+    return code if code >= 0 else 1
+
+
 def main(argv):
+    """The guard (_guard()) as the pool starts the worker; in the guard's child, the worker itself (_serve())."""
+    fd = os.environ.pop(_KEY, None)
+    if fd is None:
+        return _guard(argv)
+    with os.fdopen(int(fd), 'rb') as f:
+        key = f.read()
+    if len(key) != 32:
+        sys.stderr.write(f'conveyor_pytest_worker: the key from descriptor {fd} is {len(key)} bytes, not 32\n')
+        return 1
+    return _serve(argv, key)
+
+
+def _serve(argv, key=b''):
+    """Runs each file read on stdin; each line of the worker's own (`==`, `TESTRUN sec`, the end line) starts with key."""
     # res, the result stream, is the worker's stdout as started; descriptors 1 and 2 are _Stray's file from here on,
     # before pytest or the root's conftest.py is imported, so only the worker's own lines reach res as they are.
     sys.stdout.flush()
@@ -226,10 +281,11 @@ def main(argv):
             if not path.strip():
                 continue
             stray.drain(res)
-            _write(res, os.fsencode(f'== {path}\n'))
+            _write(res, key + os.fsencode(f'== {path}\n'))
             ok, sec, cpu = _run(pytest, list(argv) + [path], res, (err,))
             stray.drain(res)
-            _write(res, os.fsencode(f'TESTRUN sec\t{path}\t{sec:.3f}\t{cpu:.3f}\n-- {"ok" if ok else "FAIL"} {path}\n'))
+            _write(res, key + os.fsencode(f'TESTRUN sec\t{path}\t{sec:.3f}\t{cpu:.3f}\n') +
+                   key + os.fsencode(f'-- {"ok" if ok else "FAIL"} {path}\n'))
     except BaseException:  # noqa: BLE001 - pytest not importable, or the worker's own fault: shown, escaped, then exit 1
         traceback.print_exc()
         return 1
