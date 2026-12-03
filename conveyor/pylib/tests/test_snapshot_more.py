@@ -74,6 +74,35 @@ BODIES = [
     "## Benefit\nNo live case known. Checking each region_t prevents data loss.",
     "## Benefit\nNo live case known. This change renames the option __never__ because security checks run.",
     "## Benefit\nNo live case known. Data loss that region_t sees does not matter.",
+    # The bodies benefitheal.test.sh holds the jq to, so the port of each fix is held to the jq: `operator.not_` is no
+    # denial, `**Guards:**` guards, `it was you` is no new claim, `likely to be checked`, `likely unaffected` and
+    # `data loss warnings` are no harm, and a risk counts only when both readings of a fence name it.
+    "## Benefit\nNo live case known. Using operator.not_ prevents data loss.",
+    "## Benefit\nNo live case known.\n\n**Guards:** data loss on restart without adding a new security risk.",
+    "## Benefit\nNo live case known. This job does not run because a security check passes but because it was you who set the timer.",
+    "## Benefit\nNo live case known. This change does not touch the cache even while security is likely to be checked.",
+    "## Benefit\nNo live case known. This change does not touch the cache even while load tests can cause data loss warnings.",
+    "## Benefit\nNo live case known. This change does not touch the cache even while security during a retry of a failed write is likely unaffected.",
+    "## Benefit\nNot measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~\n\n~~~\nThis change does not affect\n\ndata loss.\n~~~",
+    # A risk after `without` is no named risk; a `***` in a list item keeps the item; `how` makes the guard a question;
+    # the harm's phrase, before or after `is possible`, has any number of words (the port took at most five).
+    ("## Benefit\nNot measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~\n\n~~~\nThis change does not say\n\n"
+     "this fix prevents data loss without adding a new security risk.\n~~~"),
+    "## Benefit\nNot measured\n\n- Example:\n\n  ***\n\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~",
+    "## Benefit\nNo live case known. How this fix prevents data loss caused by write errors seems unclear without a compliance review.",
+    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during a retry of a failed write on a busy host.",
+    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss during a retry of a failed write is possible.",
+    # A guard freed from `without` names only its own risks (not `security` of `security review`); a possessive in the
+    # harm's phrase is a word.
+    ("## Benefit\nNot measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~\n\n~~~\nThis change does not say\n\n"
+     "The security review says this fix prevents data loss without adding a new compliance risk.\n~~~"),
+    "## Benefit\nNo live case known. The old worker does not lock the cache even while data loss is possible during a worker's restart.",
+    # The fences as unfenced() reads them: a fence in a list item after a lazy line; control characters (the marks)
+    # and a NUL in the text; an empty block; a block left open with blank lines and line breaks at the end.
+    "## Benefit\nNo live case known.\n\n- Example of the text\nthe docs keep:\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~",
+    "## Benefit\nNo live case known.\n\u0002~~~\n\u0001## This change does not affect\nsecurity.\u0000\n~~~",
+    "## Benefit\nNo live case known.\n\n~~~\n~~~\nThis change does not affect\n\nsecurity.",
+    "## Benefit\nNo live case known.\n\n~~~\nThis change does not affect\n\nsecurity.\n\n\n",
     "", None,
 ]
 
@@ -82,9 +111,30 @@ class Hold(unittest.TestCase):
     def test_benefitwait_is_jq(self):
         # Whether the pick holds an issue for its benefit (BENEFIT, lib/pick.sh): a wrong answer either picks an issue
         # the owner must approve first or holds one that is free to build.
+        # The jq reads the issues as the pick gives them, through benefitmarked() (lib/benefit.sh), which marks the
+        # fences with unfenced(); the port runs unfenced() too.
         xs = [{"number": i, "body": b} for i, b in enumerate(BODIES)]
-        want = jq(quoted("lib/pick.sh", "BENEFIT") + " map(benefitwait)", xs)
+        prog = quoted("lib/pick.sh", "BENEFIT")
+        r = subprocess.run(["bash", "-c", '. "$1" && benefitmarked "$(cat)"', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
+                           input=json.dumps(xs), capture_output=True, text=True, check=False, env={**os.environ, "BENEFIT": prog})
+        self.assertEqual(r.returncode, 0, r.stderr[:600])
+        want = jq(prog + " map(benefitwait)", json.loads(r.stdout))
         self.assertEqual(enc([benefitwait.benefitwait(x) for x in xs]), want)
+
+    def test_marked_keeps_the_body_out_of_arguments(self):
+        # Bug: marked() passed the issue body as an argument of bash, which any local account reads with ps; a private
+        # issue's body leaked. It goes on stdin.
+        body = "No live case known. A private body.\n~~~\nsecret line\n~~~"
+        real, seen = subprocess.run, []
+        def spy(args, **kw):
+            seen.append((args, kw.get("input")))
+            return real(args, **kw)
+        with mock.patch.object(benefitwait.subprocess, "run", spy):
+            got = benefitwait.marked(body)
+        self.assertEqual(got, "No live case known. A private body.\n\u0002~~~\n\u0001secret line\n~~~")
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(any("private" in a or "secret" in a for a in seen[0][0]), f"marked({body!r}) ran {seen[0][0]}")
+        self.assertEqual(seen[0][1], body, f"marked({body!r}) gave stdin {seen[0][1]!r}")
 
 
 class Owners(unittest.TestCase):

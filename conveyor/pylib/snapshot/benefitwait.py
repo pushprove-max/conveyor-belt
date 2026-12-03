@@ -3,9 +3,12 @@
 case is known or the gain was not measured, names no risk it guards against, and no `Benefit approved:` line the
 owner put there releases it. Each function has the name of the jq function it stands for; each pattern is that jq's,
 with <<name>> where the jq puts \\(name)."""
+import os
 import re
+import subprocess
 
-from .jqv import capture, gsub, rx, test
+from .facts import CODE
+from .jqv import gsub, rx, test
 
 D = {"benefitrisk": "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud",
      "benefitaux": "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had",
@@ -25,20 +28,23 @@ def T(s):
 D["benefitverb"] = T("<<benefitaux>>|stays?|stayed|remains?|remained|happens?|happened|occurs?|occurred|follows?|followed|results?|"
                      "resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came|persists?|persisted|continues?|"
                      "continued|starts?|started|begins?|began|exists?|existed|appears?|appeared|arises?|arose|recurs?|recurred")
-D["benefitsubject"] = T("<<benefitdet>>|any|this|these|those|his|<<benefitpronoun>>")
-D["benefitdeny"] = r"(^|[^[:alnum:]_])_*(no|not|never|none|nothing|nor|neither|cannot)_*($|[^[:alnum:]_])|n[^[:alnum:][:space:]_]t_*($|[^[:alnum:]_])"
+D["benefitwithout"] = r"\b(without|unrelated|irrelevant|independent|regardless)\b"
+D["benefitsubject"] =T("<<benefitdet>>|any|this|these|those|his|<<benefitpronoun>>")
+D["benefitdeny"] = r"(^|[^[:alnum:]_])(_+(no|not|never|none|nothing|nor|neither|cannot)_+|(no|not|never|none|nothing|nor|neither|cannot))($|[^[:alnum:]_])|n[^[:alnum:][:space:]_]t_*($|[^[:alnum:]_])"
 D["benefitblock"] = r"\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \t]|$)|[>|]|```|~~~|(-{3,}|\*{3,}|_{3,})[ \t]*(\n|$)"
 D["benefitwrap"] = T(r"\n(?![ \t]*(<<benefitblock>>))")
 D["benefitlabel"] = T(r"<<benefitword>>:|\*\*<<benefitword>>:\*\*")
-D["benefitguard"] = T(r"\b(prevents?|guards?(\s+against|:)?|stops?|avoids?|blocks?|fix(es)?)\s+((a|an|any|the|its)\s+)?(<<benefitrisk>>)(\s+risks?)?"
+D["benefitguard"] = T(r"\b(prevents?|guards?(\s+against|:(\*\*)?)?|stops?|avoids?|blocks?|fix(es)?)\s+((a|an|any|the|its)\s+)?(<<benefitrisk>>)(\s+risks?)?"
                       r"(\s+(caused|followed|led)\s+by(\s+[a-z0-9-]+([a-z0-9-]+)*)+)?((\s*,\s*|\s*,?\s+(and|or)\s+)((a|an|any|the|its)\s+)?"
                       r"(<<benefitrisk>>)(\s+risks?)?(\s+(caused|followed|led)\s+by(\s+[a-z0-9-]+([a-z0-9-]+)*)+)?)*(\s+(<<benefitprep>>)"
                       r"(\s+[a-z0-9-]+([a-z0-9-]+)*)+)?\s*$")
-D["benefitbutclaim"] = T(r"[^,]*,\s*(<<benefitpronoun>>)\b|\s*(<<benefitpronoun>>)\s+(<<benefitaux>>)\s+(<<benefitpronoun>>)\b")
+D["benefitmodal"] = "can|could|may|might|must|will|would|shall|should"
+D["benefitbutclaim"] = T(r"[^,]*,\s*(<<benefitpronoun>>)\b|\s*(<<benefitpronoun>>)\s+(<<benefitmodal>>)\s+(<<benefitpronoun>>)\b")
+D["benefitharmend"] = T(r"\b(\s+(<<benefitadverb>>)\b)*(\s+(<<benefitprep>>)(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+)+)?[^[:alnum:]]*$")
 D["benefitharm"] = T(r"^\s*while\b.*\b(causes?|caused|causing|leads?\s+to|led\s+to|results?\s+in|resulted\s+in)\s+((a|an|any|the|its)\s+)?"
-                     r"(<<benefitrisk>>)\b|^\s*while\s+((a|an|any|the|its)\s+)?(<<benefitrisk>>)(\s+risks?)?(\s+(<<benefitprep>>)"
-                     r"(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+){1,5})?(\s+(<<benefitaux>>|<<benefitadverb>>))*\s+"
-                     r"(occur(s|red)?|happen(s|ed)?|recur(s|red)?|arises?|arose|persist(s|ed)?|exists?|possible|likely)\b")
+                     r"(<<benefitrisk>>)(\s+risks?)?<<benefitharmend>>|^\s*while\s+((a|an|any|the|its)\s+)?(<<benefitrisk>>)(\s+risks?)?(\s+(<<benefitprep>>)"
+                     r"(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+)+)?(\s+(<<benefitaux>>|<<benefitadverb>>))*\s+"
+                     r"(occur(s|red)?|happen(s|ed)?|recur(s|red)?|arises?|arose|persist(s|ed)?|exists?|possible|likely)<<benefitharmend>>")
 JOIN = T(r"^\s*(,|\b(and|or)\b)\s*(nor\s+)?((a|an|any|the|its)\s+)?(<<benefitrisk>>)(\s+risks?)?(\s+(caused|followed|led)\s+by"
          r"(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+){1,5})?(\s+(<<benefitprep>>)(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+){1,5})?"
          r"(\s+(that|which|who|whom|whose|where)((\s+((<<benefitaux>>|not|never|cannot)\b|\s+[a-z]+n[^[:alnum:][:space:]_]t\b))*"
@@ -53,62 +59,34 @@ DENY3 = T(r"^\s*((,|\b(and|or|<<benefitcond>>)\b)\s*)?((a|an|any|the|its|this|th
           r"had)n)[a-z]+n[^[:alnum:][:space:]_]t|cannot)\s+[a-z-]+\s+(?!(<<benefitsubject>>|<<benefitprep>>)\b)[a-z-]+).*\s"
           r"(?!(that|which|who|whom|whose|where)\b)[a-z-]+\s+(((<<benefitverb>>)\s+(not|never)|[a-z]+n[^[:alnum:][:space:]_]t|cannot)\b)"
           r"(\s+(?!(<<benefitverb>>)\b)\S+)*(\s+(that|which|who|whom|whose|where)\b.*)?\s*$")
-BULLET = re.compile(r"([-*+]|[0-9]{1,9}[.)]) +")
+FILING = os.path.join(CODE, "foreman", "filing-cause.sh")
 
 
-def tabs(s):
-    """benefittabs: the line with the tabs of its list marks as spaces to the next stop of 4."""
-    c = capture(s, r"^(?<p>[ \t]*(([-*+]|[0-9]{1,9}[.)])[ \t]+)*)(?<r>.*)$")
-    if c is None:
-        return s
-    out = ""
-    for h in c["p"]:
-        out += " " * (4 - len(out) % 4) if h == "\t" else h
-    return out + c["r"]
+def marked(t):
+    """benefitmarked() of lib/benefit.sh for one text: t as unfenced() (foreman/filing-cause.sh, the one reader of
+    code fences) marks it, \\u0001 before each line in a block and \\u0002 before its opening fence. The text and the
+    answer lose their last line breaks, as the shell's command substitutions take them. The text goes on stdin, never
+    in the arguments, which any local account can read (ps): an issue body can be private."""
+    return subprocess.run(["bash", "-c", '. "$1" && unfenced 0 "" "$(cat)" 1', "_", FILING], input=t,
+                          capture_output=True, text=True, check=True).stdout.rstrip("\n")
 
 
 def fenced(t, split):
-    """benefitfenced($split): each line in a fenced code block marked with \\u0001 (with split, a blank line after
-    each opening fence, and blank lines in a block kept)."""
-    st = {"o": [], "f": None, "w": 0, "m": []}
+    """benefitfenced($split): the marked text t without its marks (with split, a blank line after each opening
+    fence, and blank lines in a block unmarked)."""
+    out = []
     for ln in t.split("\n"):
-        e = tabs(ln)
-        i = len(capture(e, "^(?<i> *)")["i"])
-        b = test(e, r"^[ \t]*$")
-        if st["f"] is not None and not b and i < st["w"]:
-            st["f"] = None
-        if st["f"] is None:
-            opened(st, ln, e, i, b, split)
+        if ln.startswith("\u0002"):
+            out.append(ln[1:] + ("\n" if split else ""))
+        elif split and test(ln, "^\u0001[ \t]*$"):
+            out.append(ln[1:])
         else:
-            c = capture(e[st["w"]:], r"^ {0,3}(?<m>`{3,}|~{3,})[ \t]*$")
-            if c is not None and c["m"][:1] == st["f"][:1] and len(c["m"]) >= len(st["f"]):
-                st["o"].append(ln)
-                st["f"] = None
-            elif b and split:
-                st["o"].append(ln)
-            else:
-                st["o"].append("\u0001" + ln)
-    return "\n".join(st["o"])
-
-
-def opened(st, ln, e, i, b, split):
-    c = capture(e, r"^(?<p> *(([-*+]|[0-9]{1,9}[.)]) +)*)(?<m>`{3,}|~{3,})(?<r>.*)$")
-    st["o"].append(ln)
-    if not b:
-        if test(e, r"^ {0,3}((-[ \t]*){3,}|(\*[ \t]*){3,}|(_[ \t]*){3,})$"):
-            st["m"] = []
-        else:
-            p = capture(e, r"^(?<p> *(([-*+]|[0-9]{1,9}[.)]) +)*)")["p"]
-            st["m"] = [m for m in st["m"] if m <= i] + [m.start() + len(m[0]) for m in BULLET.finditer(p)]
-    w = st["m"][-1] if st["m"] else 0
-    if c is not None and (c["m"][:1] == "~" or "`" not in c["r"]) and len(c["p"]) - w <= 3:
-        st["f"], st["w"] = c["m"], w
-        if split:
-            st["o"].append("")
+            out.append(ln)
+    return "\n".join(out)
 
 
 def carries(s):
-    return test(s, D["benefitdeny"], "i") or test(s, r"\b(without|unrelated|irrelevant|independent|regardless)\b", "i")
+    return test(s, D["benefitdeny"], "i") or test(s, D["benefitwithout"], "i")
 
 
 def unchanged(s):
@@ -154,8 +132,7 @@ def _split(s, r):
 
 def parts(b, split):
     """benefitparts($split): the text's clauses, each with the ones that only add a risk to it joined to it."""
-    s = gsub(b, "[\u0001-\u0003]", " ")
-    s = fenced(s, split)
+    s = fenced(b, split)
     s = gsub(s, r"(?<h>(^|\n)[ \t]*#{1,6}([ \t][^\n]*)?)(?=\n)", lambda d: d["h"] + "\n")
     s = gsub(s, T(r"(?<l>(^|\n)[ \t]*(<<benefitlabel>>)[^\n]*)(?=\n[ \t]*(<<benefitlabel>>))"), lambda d: d["l"] + "\n")
     s = gsub(s, T(r"\n(?![ \t]*(<<benefitblock>>|\*\*<<benefitword>>:\*\*))(?:(?<![.;!?]\n)|(?![ \t]*<<benefitword>>:))"), " ")
@@ -181,10 +158,10 @@ def denies(s):
     if test(s, T(r"(<<benefitdeny>>).*(<<benefitrisk>>)"), "i") \
             or test(s, T(r"(<<benefitrisk>>)((?!\b(that|which|who|whom|whose|where)\b).)*(<<benefitdeny>>)"), "i") or test(s, DENY3, "i"):
         return True
-    w = _split(s, rx(r"\b(without|unrelated|irrelevant|independent|regardless)\b", "i"))
+    w = _split(s, rx(D["benefitwithout"], "i"))
     after = " ".join(w[1:])
     if test(after, T(r"(<<benefitrisk>>)|\brisks?\b"), "i") \
-            and (test(w[0], T(r"\bwhether\b.*<<benefitguard>>"), "i") or not test(w[0], D["benefitguard"], "i")):
+            and (test(w[0], T(r"\b(whether|how|why)\b.*<<benefitguard>>"), "i") or not test(w[0], D["benefitguard"], "i")):
         return True
     return unchanged(s)
 
@@ -211,20 +188,31 @@ def inside(t, r, s):
         return True
     if test(s, T("\u0002" + r"\s*because\b((?!\bbecause\b).)*\bbut\s+because\b(?!<<benefitbutclaim>>)"), "i"):
         return True
-    if test(r, r"^\s*while\b", "i") and not test(r, D["benefitharm"], "i") and test(t, r"\beven\s*$", "i"):
+    if test(r, r"^\s*while\b", "i") and not test(gsub(r, "[’]", ""), D["benefitharm"], "i") and test(t, r"\beven\s*$", "i"):
         return True
     return (not test(r, r"^\s*because\b", "i") or quoted(s)) and test(t, T(r"\b(that|which|who|whom|whose|where)\b((?!(<<benefitdeny>>)).)*$"), "i")
 
 
+def riskkey(s):
+    """benefitriskkey: one key for each spelling of a risk word."""
+    return re.sub("^silently", "silent", re.sub("[^a-z]", "", s.lower()))
+
+
 def named(ps):
-    """benefitnamed: whether a clause names a risk that no denial before it carries over."""
+    """benefitnamed: the risks (by riskkey) the clauses name that no denial before them carries over."""
     p = [{"t": x, "k": kind(x)} for x in ps]
-    carry = nm = False
+    carry, nm = False, []
     for i, x in enumerate(p):
         c = carry and x["k"] != "and" \
             and (x["k"] != "reason" or inside(p[i - 1]["t"], x["t"], "".join(y["t"] for y in p[:i]) + "\u0002" + "".join(y["t"] for y in p[i:]))) \
             and (x["k"] != "comma" or next((y["k"] for y in p[i + 1:] if y["k"] != "comma"), None) == "or")
-        nm = nm or (not c and test(x["t"], D["benefitrisk"], "i") and not denies(x["t"]))
+        if not c and test(x["t"], D["benefitrisk"], "i") and not denies(x["t"]):
+            w = _split(x["t"], rx(D["benefitwithout"], "i"))
+            s = w[0]
+            if test(" ".join(w[1:]), T(r"(<<benefitrisk>>)|\brisks?\b"), "i"):  # free only by its guard: the guard's risks
+                g = rx(D["benefitguard"], "i").search(s)
+                s = g[0] if g else ""
+            nm += [riskkey(m[0]) for m in rx(D["benefitrisk"], "i").finditer(s)]
         carry = c or carries(x["t"])
     return nm
 
@@ -232,9 +220,11 @@ def named(ps):
 def benefitwait(x):
     """benefitwait of the issue x."""
     ls = re.split(r"\r?\n", x.get("body") or "")
-    b = "\n".join(y for y in ls if not re.match("^(Visible change|Benefit) approved:", y))
+    b = gsub("\n".join(y for y in ls if not re.match("^(Visible change|Benefit) approved:", y)), "[\u0000-\u0003]", " ")
     if not test(b, r"no live cases? (is |are |was |were )?known|\b(not|never) (been )?measured", "i"):
         return False
-    if any(named(p) for p in parts(b, False)) and any(named(p) for p in parts(b, True)):
+    b = marked(b)
+    joined = {k for p in parts(b, False) for k in named(p)}
+    if any(k in joined for p in parts(b, True) for k in named(p)):
         return False
     return not (x.get("benefitYes") is True and any(y.startswith("Benefit approved:") for y in ls))

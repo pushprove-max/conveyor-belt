@@ -35,9 +35,10 @@ NO_BENEFIT='Not run: each issue you file needs a line "Benefit: <the live case i
 # is in the item in the same way, and in the outer item when it is indented less than a nested one. A thematic break
 # (`***`) ends the list. A tab indents to the next multiple of four columns, after a list marker too. An ordered marker that
 # does not start at 1 is no list marker on a line that goes on a paragraph (outside a list), as such a list cannot
-# interrupt the paragraph.
-unfenced() {
-  awk -v inline="$1" -v bq="$2" -v q="'" -v dq='"' '
+# interrupt the paragraph. With <mark> 1 (the benefit hold, BENEFIT in lib/pick.sh, and its port) each line is kept: a line
+# in a block gets \001 before it and its opening fence \002, and its closing fence stays as it is.
+unfenced() { # <inline> <quote> <text> [<mark>]
+  awk -v inline="$1" -v bq="$2" -v q="'" -v dq='"' -v mark="${4:-0}" '
     # strip: x without up to 3 leading spaces. No run of `?` ends a regex here: mawk 1.3.4 20240123 matches it shortest.
     function strip(x,   i) { for (i = 0; i < 3 && substr(x, 1, 1) == " "; i++) x = substr(x, 2); return x }
     function isq(c) { return bq == "" ? (c == q || c == dq) : c == bq }
@@ -122,17 +123,17 @@ unfenced() {
           open = ch; n = k; oq = fq; P = 0; if (W) { if (!L || I1 < LI) LI = W1; L = 1 }
           # A block after a quote can end on its own line (a title of ~~~ and a word), at its closing quote: read on from
           # that quote. The rest of the opening line is its info string, never a closing fence (`~~~ ~~~` stays open).
-          if (oq == "" || !(j = qend(substr(c, k + 1), oq))) next
+          if (oq == "" || !(j = qend(substr(c, k + 1), oq))) { if (mark == 1) print "\002" line; next }
           open = ""; line = substr(substr(c, k + 1), j); continue }
         # A closing fence is up to three columns past the item indent, tabs counted to their column.
         c = line; if (col(line) - W < 4) sub(/^[ \t]*/, "", c); k = 0
         while (substr(c, k + 1, 1) == open) k++
         r = substr(c, k + 1); sub(/^[ \t]*/, "", r)
-        if (k >= n && r == "") { open = ""; next }
+        if (k >= n && r == "") { open = ""; if (mark == 1) print line; next }
         if (k >= n && inline == 1 && isq(substr(r, 1, 1))) { open = ""; print r; next }
         # The quote that the block follows ends its text, so the block ends there too: a title whose written \n became a
         # line break ends at its closing quote, not at its line. The rest of the line is read again from that quote.
-        if (oq == "" || !(j = qend(line, oq))) next
+        if (oq == "" || !(j = qend(line, oq))) { if (mark == 1) print "\001" line; next }
         open = ""; line = substr(line, j) } }' <<<"$3"
 }
 # breaks (how each escape written in a body quote is read): filing-escape.sh.

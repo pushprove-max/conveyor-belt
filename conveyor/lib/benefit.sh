@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# The owner's yes on an issue's benefit (BENEFIT, lib/pick.sh), sourced by lib/issues.sh for openissues().
+# The owner's yes on an issue's benefit (BENEFIT, lib/pick.sh), sourced by lib/issues.sh for openissues(), and the
+# fences the benefit hold reads (benefitmarked(), below), sourced by lib/pick.sh for upread().
 # The open issues given, each whose text has a line starting `Benefit approved:` with benefitYes: true when such a
 # line was put in the text by the account gh is signed in as (GitHub's viewer: the account the Foreman adds the line
 # with) or by the repository's owner (a user; an organization never edits). A collaborator can write or edit any
@@ -149,4 +150,20 @@ benefityes() { # <open issues json>
       and (reduce $v[] as $x ({a: {}, l: {}, t: "", g: []}; step($x; $who)) | .g != []);
     [$r.data.viewer.login, $r.data.repository.owner.login | strings] as $who | [$r.data.repository // {} | .[] | objects | select(.number != null)] as $got
     | map(.number as $n | (first($got[] | select(.number == $n)) // null) as $i | if $i == null then . else .benefitYes = ($i | yes($who)) end)' <<<"$1"
+}
+# The code fences in the text the benefit hold reads (benefitwait, BENEFIT in lib/pick.sh, which upread() gives the
+# issues this way): each issue whose text says no live case is known or the gain was not measured (benefitlive) gets
+# benefitmarked, that text (benefittext) as unfenced() marks it (foreman/filing-cause.sh, the one reader of code
+# fences: \001 before each line in a block, \002 before its opening fence). benefitwait holds such an issue that has no
+# benefitmarked. Only those issues run awk, one each; a jq or awk that fails fails the call.
+. "${BASH_SOURCE[0]%/*}/../foreman/filing-cause.sh" || return 1
+benefitmarked() { # <open issues json>
+  local ts t m=()
+  ts=$(jq -c "$BENEFIT"' .[] | benefittext | if benefitlive then . else null end' <<<"$1") || return 1
+  [[ $ts == *'"'* ]] || { printf '%s\n' "$1"; return 0; } # no issue with that text: the list as it is
+  while IFS= read -r t; do
+    [ "$t" = null ] || { t=$(jq -r . <<<"$t") && t=$(unfenced 0 "" "$t" 1) && t=$(printf '%s' "$t" | jq -Rs .); } || return 1
+    m+=("$t")
+  done <<<"$ts"
+  jq -c --slurpfile m <(printf '%s\n' "${m[@]}") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {benefitmarked: .[1]} end)' <<<"$1"
 }

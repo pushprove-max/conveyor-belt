@@ -350,6 +350,11 @@ o=$(unfenced 0 "" $'- Example:\n    ~~~\n  x\n    ~~~\nb') || fail "unfenced fai
 # A paragraph after a blank line, indented less than the item, ends it: a fence 4 columns in after that is no fence.
 o=$(unfenced 0 "" $'- a\n\nb\n    ~~~\nx') || fail "unfenced failed"
 [ "$o" = $'- a\n\nb\n    ~~~\nx' ] || fail "a list item went on past a paragraph that ended it; got: $o"
+# With <mark> 1 (the benefit hold reads fences only this way) every line is kept: a line in a block gets \001, its
+# opening fence \002 and its closing fence nothing, for a block in a list item and one left open at the end too.
+# Bug: without the mode, the benefit hold kept its own fence reader apart from this one.
+o=$(unfenced 0 "" $'a\n- ~~~\n  x\n\n  ~~~\nb\n```\ny' 1) || fail "unfenced failed"
+[ "$o" = $'a\n\002- ~~~\n\001  x\n\001\n  ~~~\nb\n\002```\n\001y' ] || fail "unfenced 0 \"\" <text> 1 did not mark each fenced line; got: $(printf '%s' "$o" | od -c)"
 }
 
 # D2: a `bug` label makes it a fix issue, whatever its body. `testissue` files with the pack's type label (`bug` here),

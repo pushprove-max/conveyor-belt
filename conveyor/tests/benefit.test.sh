@@ -593,7 +593,7 @@ t_benefitescaped() {
     $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log "C:\\\\" because retrying can cause data loss.')
   local -a want=(true true true false)
   setup '[]'
-  fx_in 'jq -cn --args "$BENEFIT \$ARGS.positional[] | {body: .} | benefitwait" "${body[@]}"'
+  fx_in 'benefitmarked "$(jq -cn "\$ARGS.positional | map({body: .})" --args "${body[@]}")" | jq -c "$BENEFIT .[] | benefitwait"'
   local -a got; mapfile -t got < "$T/$CASE/run.out"
   local i
   for i in "${!body[@]}"; do

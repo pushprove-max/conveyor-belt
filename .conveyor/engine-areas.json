@@ -1325,6 +1325,7 @@
 {"area": "pick", "test": "deps.test.sh"}
 {"area": "pick", "test": "benefit.test.sh"}
 {"area": "pick", "test": "benefitjoin.test.sh"}
+{"area": "pick", "test": "benefitheal.test.sh"}
 {"area": "pick", "test": "startrule.test.sh"}
 {"area": "pick", "test": "startrulerev.test.sh"}
 {"area": "pick", "test": "machine.test.sh"}

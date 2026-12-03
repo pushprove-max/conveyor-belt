@@ -157,13 +157,16 @@ or `never` right before such a word, with no verb just before it, denies the rea
 option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
 denial: `This change does not touch the cache even while security checks run.` names no risk. It does not when the
 `while` part names the risk as a harm: something causes, leads to or results in the risk, or the risk occurs,
-happens, recurs, arises, persists, exists or is possible or likely. So `The old worker does not lock the cache even
-while data loss during concurrent writes is possible.` names one, and `This change does not touch the cache even
-while security is being checked.` does not. A `because` part that a
+happens, recurs, arises, persists, exists or is possible or likely. After the harm, only adverbs and a phrase such
+as `during restarts` can come. So `The old worker does not lock the cache even
+while data loss during concurrent writes is possible.` names one. `This change does not touch the cache even
+while security is being checked.`, `... even while security is likely to be checked.` and `... even while load tests
+can cause data loss warnings.` do not. A `because` part that a
 `but because` follows is the reason that the sentence denies, with or without commas: `This job does not run because a
 security check passes, but because the timer expires, as designed.` names no risk. The `but because` starts a new claim
 only when a clause with its own subject follows its reason: a comma and `it`, `they`, `we`, `he`, `she`, `I` or `you`,
-or such a word right after a short reason such as `it must`. So `This fix does not retry failed writes because
+or such a word right after a short reason with `can`, `must`, `will` or another such verb, as in `it must`. A
+form of `be` is not such a verb: in `but because it was you who set the timer`, the reason stays denied. So `This fix does not retry failed writes because
 retrying can cause data loss but because the timer is shared, it leaves the schedule alone.` and `This fix does not
 retry failed writes because retrying can cause data loss, but because it must it still logs failures.` name a risk. A
 clause in any other form, such as `but because the timer is shared, the job waits`, keeps the first reason denied: add
@@ -183,7 +186,10 @@ part of a list that ends in `or`: `This change does not affect security, introdu
 build.` names no risk. A word after the risk that denies something else does not cancel it either. So `The old write
 order can cause data loss without a crash.`, `The old code runs without a lock and can cause data loss.` and `If the
 write is not synced, this change prevents data loss.` name a risk. So does `This fix prevents data loss and compliance
-risks caused by write errors without adding a new security risk.` An issue that does not use those words is not held.
+risks caused by write errors without adding a new security risk.` The risk after `without` in that sentence is not a
+risk that the issue guards against. In such a sentence, only the risks that the guard names count: in `The security
+review says this fix prevents data loss without adding a new compliance risk.`, `security` does not count. A guard after `whether`, `how` or `why` is a question: `How this fix prevents data
+loss without a new security risk is unclear.` names no risk. An issue that does not use those words is not held.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
 (its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex

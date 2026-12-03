@@ -71,7 +71,7 @@ t_benefitjoin() {
     if [ "${want[i]}" = true ]; then body+=("$held${want[i + 1]}"); else body+=("$free${want[i + 1]}"); fi
   done
   setup '[]'
-  fx_in 'jq -cn --args "$BENEFIT \$ARGS.positional[] | {body: .} | benefitwait" "${body[@]}"'
+  fx_in 'benefitmarked "$(jq -cn "\$ARGS.positional | map({body: .})" --args "${body[@]}")" | jq -c "$BENEFIT .[] | benefitwait"'
   local -a got; mapfile -t got < "$T/$CASE/run.out"
   local bad=''
   for i in "${!body[@]}"; do
