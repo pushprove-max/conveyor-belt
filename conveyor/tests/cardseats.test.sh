@@ -184,6 +184,24 @@ t_cardpick() {
   [[ $out == *"the judge's choice for the reviewer is refused: m is not one of the models"* ]] || fail "a refused pick did not say why: $out"
 }
 
+# Bug: Pick for me offered the judge every effort agy's CLI takes for an Antigravity model, max for Neon too, which
+# agy refuses; and a max the judge chose for Neon was taken. Neon's efforts are those the host's report lists it with.
+t_cardpickagy() {
+  seatsetup "[$(issue 7 2026-01-01)]"
+  tune '.models.allowed.antigravity = ["gemini-4-neon-high"]'
+  # stub: agy is not installed where the tests run, and hostclis() counts a CLI only when it is on PATH; its list is
+  # the saved report below, read as fresh, so the stub is never asked for it
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/agy" && chmod +x "$STUB/agy"
+  jq -cn '{at: (now | floor), clis: {antigravity: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]}, px: false}' > "$ST/clis.json"
+  printf '%s\n' '{"builder": {"model": "gemini-4-neon-high", "effort": "max", "why": "w"},' \
+    '"reviewer": {"model": "x", "effort": "low", "why": "s"}, "judge": {"model": "j", "effort": "medium", "why": "c"}}' > "$STUB/pick"
+  out=$(loop control card 7 pick 2>&1) && fail "Pick for me took max for Neon: $out"
+  [[ $out == *"the judge's choice for the builder is refused: gemini-4-neon-high takes no effort max (it takes low, medium, high, xhigh)"* ]] \
+    || fail "control card 7 pick, the judge choosing max for gemini-4-neon-high, did not say Neon takes no max: $out"
+  grep -q -- '^- gemini-4-neon-high (antigravity; efforts: low, medium, high, xhigh; \$' "$STUB/pick-asked" \
+    || fail "the judge was offered other efforts than Neon's own: $(grep -- '^- gemini' "$STUB/pick-asked")"
+}
+
 # Issue 800. Bug: a Claude judge that exits 0 with an empty result (Claude's JSON output says success) read as an
 # answer, so Pick for me failed with "the judge's answer held no JSON object of the three seats:" and an empty text,
 # never saying the judge sent back nothing. The same JSON output with the three seats in its result is the pick.
@@ -337,19 +355,27 @@ t_pickjudgealias() {
 # model (gemini-4-neon), so the judge's prompt showed the slug as `no price`, and the clamp, finding no price for it,
 # moved a builder off the list (claude-sonnet-5-5, $18 a million) to the only priced one (Opus 5.5, $30), not to the
 # antigravity model nearest in price (gemini-4-neon-high, $18). A slug with no row (gemini-3.7-flash-low) stays unpriced.
+# Bug too: the judge was offered max for Neon, which agy refuses, and a max it chose for Neon was kept; Neon's efforts
+# are those the host's report lists it with, and a model it lists none for (gemini-3.7-flash-low) keeps agy's EFFORTS.
 t_pickjudgeagy() {
   seatsetup "[$(issue 7 2026-01-01)]"
   tune '.models.allowed.claude += ["claude-opus-5-5", "claude-sonnet-5-5"] | .models.allowed.antigravity = ["gemini-4-neon-high", "gemini-3.7-flash-low"]
     | .pick = {builder: {"claude-opus-5-5": {}, "gemini-4-neon-high": {}, "gemini-3.7-flash-low": {}}}
     | .prices = {"claude-opus-5-5": {input: 5, output: 25, cacheRead: 0}, "claude-sonnet-5-5": {input: 3, output: 15, cacheRead: 0}, "gemini-4-neon": {input: 3, output: 15, cacheRead: 0}}'
+  # stub: agy is not installed where the tests run, and hostclis() counts a CLI only when it is on PATH; its list is
+  # the saved report below, read as fresh, so the stub is never asked for it
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/agy" && chmod +x "$STUB/agy"
+  jq -cn '{at: (now | floor), clis: {antigravity: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]}, px: false}' > "$ST/clis.json"
   loop control rules pick=on >/dev/null || fail "control rules pick=on was refused"
-  pjask 'claude-sonnet-5-5 medium' 'x2 high' 'j2 max'
+  pjask 'claude-sonnet-5-5 medium' 'gemini-4-neon-high max' 'j2 max'
   fx_in "N=7; $PJ"
   [ "$(sed -n 2p "$T/$CASE/run.out")" = 'gemini-4-neon-high medium' ] \
     || fail "the judge's builder claude-sonnet-5-5 (\$18) was not clamped to gemini-4-neon-high, priced as gemini-4-neon (\$18): $(cat "$T/$CASE/run.out")"
-  grep -qx -- '- gemini-4-neon-high (antigravity; efforts: low, medium, high, xhigh, max; $3 input, $15 output per million tokens)' "$STUB/pick-asked" \
+  [ "$(sed -n 1p "$T/$CASE/run.out" | jq -c '.reviewer | [.model, .effort]')" = '["gemini-4-neon-high","xhigh"]' ] \
+    || fail "the judge's reviewer gemini-4-neon-high at max was not clamped to xhigh, Neon's highest: $(sed -n 1p "$T/$CASE/run.out")"
+  grep -qx -- '- gemini-4-neon-high (antigravity; efforts: low, medium, high, xhigh; $3 input, $15 output per million tokens)' "$STUB/pick-asked" \
     && grep -qx -- '- gemini-3.7-flash-low (antigravity; efforts: low, medium, high, xhigh, max; no price)' "$STUB/pick-asked" \
-    || fail "the judge's prompt did not price gemini-4-neon-high as gemini-4-neon, or priced gemini-3.7-flash-low: $(grep -- '^- ' "$STUB/pick-asked")"
+    || fail "the judge's prompt did not price gemini-4-neon-high as gemini-4-neon, or priced gemini-3.7-flash-low, or offered max for Neon: $(grep -- '^- ' "$STUB/pick-asked")"
 }
 
 # Bugs: a seat the owner set for the issue (`control card`) was moved to the judge's; a trial card left its challenger

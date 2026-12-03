@@ -12,6 +12,10 @@ const test = cases(import.meta.url);
 // agy's slugs name the effort at their end, as `agy models` lists them; its --effort takes these (EFFORTS, lib/paths.sh).
 const AGY = ['gemini-4-neon-high', 'gemini-3.1-pro-low'];
 const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// Neon's own efforts, as modelsettings() gives them in modelEfforts when `agy models` lists gemini-4-neon-low to
+// gemini-4-neon-xhigh (modeleffs(), lib/paths.sh): agy refuses max for Neon. gemini-3.1-pro-low has no own list, so
+// it takes agy's EFFORTS.
+const NEON = ['low', 'medium', 'high', 'xhigh'];
 const ROLES = [['builder', 'model'], ['reviewer', 'reviewer'], ['judge', 'judge']];  // each row and the action its Save sends
 
 // The snapshot with agy on the host for every seat (clis.antigravity) and its models allowed (allowed.antigravity),
@@ -22,6 +26,8 @@ function snap() {
     const s = r.modelSettings[k];
     s.clis = { ...s.clis, antigravity: { models: AGY.slice(), efforts: AGY_EFFORTS.slice() } };
     s.allowed = { ...s.allowed, antigravity: AGY.slice() };
+    // modelsettings() names Neon by each slug and by its name with no effort at its end, which Other… takes.
+    s.modelEfforts = { [AGY[0]]: NEON.slice(), 'gemini-4-neon': NEON.slice() };
   });
   r.control = { ...r.control, rules: { ...r.control.rules, pick: 'on' } };
   r.packPick = { lists: {}, efforts: { ...(r.packPick && r.packPick.efforts), antigravity: AGY_EFFORTS.slice() } };
@@ -41,7 +47,12 @@ test('Rules: each role\'s model row offers antigravity and its models, and Save 
     set(w, act(row(w, k), `${k}-cli`), 'antigravity');
     assert.deepEqual(values(act(row(w, k), `${k}-model`)), ['', ...AGY, '*other'], `the ${k}'s model menu holds agy's models, then Other…`);
     assert.deepEqual(values(act(row(w, k), `${k}-effort`)), ['', ...AGY_EFFORTS], `the ${k}'s effort menu holds the efforts agy takes`);
+    // Bug this guards: the effort menu offered max for Neon, and a max picked on another model was kept for Neon and
+    // sent with its Save, though agy refuses it.
+    set(w, act(row(w, k), `${k}-model`), AGY[1]);
+    set(w, act(row(w, k), `${k}-effort`), 'max');
     set(w, act(row(w, k), `${k}-model`), AGY[0]);
+    assert.deepEqual(values(act(row(w, k), `${k}-effort`)), ['', ...NEON], `the ${k}'s effort menu holds Neon's own efforts, with no max`);
     w.reply = record({});
     act(row(w, k), `${k}-save`).click();
     await settle();
@@ -49,8 +60,28 @@ test('Rules: each role\'s model row offers antigravity and its models, and Save 
   }
 });
 
+// Bug this guards: with Neon's name typed under Other…, the effort menu still offered max, drawn before the name was
+// typed, and Save sent the max picked before, which agy refuses for Neon.
+test('Rules: a model typed under Other… gets its own efforts, and an effort it does not take is not sent', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap());
+  set(w, act(row(w, 'builder'), 'builder-cli'), 'antigravity');
+  set(w, act(row(w, 'builder'), 'builder-model'), AGY[1]);
+  set(w, act(row(w, 'builder'), 'builder-effort'), 'max');
+  set(w, act(row(w, 'builder'), 'builder-model'), '*other');
+  const field = act(row(w, 'builder'), 'builder-model-other');
+  field.value = 'gemini-4-neon';
+  field.dispatchEvent(new w.Event('input'));
+  const effort = act(row(w, 'builder'), 'builder-effort');
+  assert.deepEqual([values(effort), effort.value], [['', ...NEON], ''], 'typed gemini-4-neon: Neon\'s own efforts, and the max picked before goes back to the default');
+  w.reply = record({});
+  act(row(w, 'builder'), 'builder-save').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['antigravity', 'gemini-4-neon']], 'Save of typed gemini-4-neon sends no max');
+});
+
 // Bug this guards: a Pick settings seat did not offer agy's models, or offered them with another program's efforts,
-// so the pick could never give a seat an antigravity model.
+// so the pick could never give a seat an antigravity model; and it offered max for Neon, which agy refuses.
 test('Rules: each Pick settings seat offers agy\'s models with agy\'s efforts, and Save sends the list', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, snap());
@@ -58,15 +89,35 @@ test('Rules: each Pick settings seat offers agy\'s models with agy\'s efforts, a
   for (const [k] of ROLES) {
     const add = act(seat(k), `pick-add-${k}`);
     assert.ok(AGY.every((m) => values(add).includes(m)), `the ${k}'s Add a model menu holds agy's models: ${values(add).join(', ')}`);
-    set(w, add, AGY[1]);
-    assert.deepEqual(values(act(seat(k), `pick-min-${k}-${AGY[1]}`)), ['', ...AGY_EFFORTS], `the ${k}'s menus hold the efforts agy takes`);
-    set(w, act(seat(k), `pick-min-${k}-${AGY[1]}`), 'low');
-    set(w, act(seat(k), `pick-max-${k}-${AGY[1]}`), 'high');
+    set(w, add, AGY[0]);
+    for (const end of ['min', 'max']) {
+      assert.deepEqual(values(act(seat(k), `pick-${end}-${k}-${AGY[0]}`)), ['', ...NEON], `the ${k}'s ${end} menu holds Neon's own efforts, with no max`);
+    }
+    set(w, act(seat(k), `pick-min-${k}-${AGY[0]}`), 'low');
+    set(w, act(seat(k), `pick-max-${k}-${AGY[0]}`), 'high');
+    // A model with no own list in modelEfforts takes agy's EFFORTS, max too: a menu left empty would fail here.
+    set(w, act(seat(k), `pick-add-${k}`), AGY[1]);
+    for (const end of ['min', 'max']) {
+      assert.deepEqual(values(act(seat(k), `pick-${end}-${k}-${AGY[1]}`)), ['', ...AGY_EFFORTS], `the ${k}'s ${end} menu of ${AGY[1]} holds agy's efforts`);
+    }
   }
   act(ruled(w), 'pick-save').click();
   await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args || p.body), ROLES.map(([k]) => [k, `${AGY[1]}=low-high`]),
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args || p.body), ROLES.map(([k]) => [k, `${AGY[0]}=low-high`, AGY[1]]),
     'Save sends each seat\'s list as `conveyor.sh pick models` takes it');
+});
+
+// Bug this guards: a Neon bound of max saved before Neon's own efforts were read showed as Any, yet Save of the seat
+// still sent it, and the refusal named an effort the menu did not show.
+test('Rules: a saved Pick settings bound the model does not take shows as itself, not as Any', () => {
+  const w = boot({ tab: 'rules' }), d = snap();
+  d.panels.rules.data.packPick.lists = { builder: { [AGY[0]]: { min: 'max', max: 'max' } } };
+  deliver(w, d);
+  const seat = ruled(w).querySelector('[data-rule="pick"] [data-seat="builder"]');
+  for (const end of ['min', 'max']) {
+    const sel = act(seat, `pick-${end}-builder-${AGY[0]}`);
+    assert.deepEqual([sel.value, sel.selectedOptions[0].textContent], ['max', 'max (not taken)'], `the saved ${end} max of Neon`);
+  }
 });
 
 // Bug this guards: agy's models had no built-in price, and the Board listed each one it offers as a model with no

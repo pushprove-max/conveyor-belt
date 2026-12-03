@@ -50,6 +50,10 @@ t_agybuild() {
   agysetup "[$(issue 7 2026-01-01 | jq -c '.body = "body of 7\n\n## Done when\n- a.txt has a second line"')]"; echo "$GO" > "$STUB/review.1"; tune '.tunables.buildTimeout = 900'
   out=$(loop control model antigravity gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
     || fail "control model antigravity gem-1 turbo: the builder was given an effort agy does not take: $out"
+  # Bug: a model typed by its name with no effort at its end (the Board's Other…) took every effort agy takes, though
+  # agy lists gem-2 at high alone and refuses another.
+  out=$(loop control model antigravity gem-2 low 2>&1); [ $? = 2 ] && grep -qF 'gem-2 takes no effort low (it takes high)' <<<"$out" \
+    || fail "control model antigravity gem-2 low: the builder was given an effort agy lists no gem-2 slug for: $out"
   loop control model antigravity gem-1 high >/dev/null 2>&1 || fail "control model antigravity gem-1 high failed with agy on PATH: $(loop control model antigravity gem-1 high 2>&1)"
   [ "$(jq -c .model "$ST/control.json")" = '{"cli":"antigravity","model":"gem-1","effort":"high"}' ] \
     || fail "control model antigravity gem-1 high did not set the builder seat: $(jq -c .model "$ST/control.json")"

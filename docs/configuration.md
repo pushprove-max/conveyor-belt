@@ -928,7 +928,7 @@ Conveyor then fits each choice to the pack:
   list names it, else to the first model of the list.
 - For a seat with no pick list, a model that `models.allowed` does not list for the seat changes to the project's
   model for the seat. When the pack does not allow that model either, it changes to the first model that the pack
-  allows. The judge can give the seat any effort that the model's CLI takes.
+  allows. The judge can give the seat any effort that the model takes (see the list below).
 - An effort outside the range of the model changes to the nearest end of the range.
 
 The pick list changes only the judge's choice. `models.allowed` stays the list for the settings that you set by hand,
@@ -937,7 +937,9 @@ the model menus and Pick for me.
 Set a pick list in `.conveyor/project.json` as `pick.<builder|reviewer|judge>`: an object with a key for each model,
 and `{"min": "<effort>", "max": "<effort>"}` as its value. Each model must be one that `models.allowed` lists for the
 seat. Each effort must be one that the model's CLI takes: Claude takes `low`, `medium`, `high`, `xhigh` and `max`, and
-Codex takes `minimal`, `low`, `medium`, `high` and `xhigh`. You can leave out `min` or `max`: then the range has no
+Codex takes `minimal`, `low`, `medium`, `high` and `xhigh`. An Antigravity model takes the efforts that `agy models`
+lists for it: `agy models` lists `gemini-4-neon-low` to `gemini-4-neon-xhigh`, so `gemini-4-neon-high` takes no
+`max`. A model that `agy models` lists no efforts for takes each effort that `agy` takes. You can leave out `min` or `max`: then the range has no
 limit on that side. For example, `"builder": {"claude-opus-5-5": {"min": "medium", "max": "high"}}` changes a choice
 of Sonnet 5.5 at `low` to Opus 5.5 at `medium`.
 
@@ -947,7 +949,7 @@ judge can give the seat. For each selected model, choose the lowest and the high
 Then click **Save** for the seat. When you clear all the checkboxes of a seat and click **Save**, Conveyor removes its
 list. `conveyor.sh pick models <builder|reviewer|judge> <model>[=<min>-<max>]...` and `conveyor.sh pick models
 <seat> clear` do the same, for example `pick models builder claude-opus-5-5=medium-high claude-sonnet-5-5=-low`.
-Conveyor refuses a model that the seat does not allow, an effort that the model's CLI does not take, and a lowest
+Conveyor refuses a model that the seat does not allow, an effort that the model does not take, and a lowest
 effort that comes after the highest effort. Then the pack does not change.
 
 The `pick` field of the card has `asked`: the three seats as Conveyor fitted them, and the judge's model. Each seat
@@ -1982,7 +1984,8 @@ To use Antigravity for a seat:
 1. Install the Antigravity CLI (`agy`) on the machine that runs the loop, and sign in ([Setup](setup.md)).
 2. Set the seat: `conveyor.sh control model antigravity <model> [effort]` for the builder,
    `conveyor.sh control reviewer antigravity <model> [effort]`, `conveyor.sh control judge antigravity <model> [effort]`
-   or `conveyor.sh control tests antigravity <model> [effort]`. `agy models` lists the models.
+   or `conveyor.sh control tests antigravity <model> [effort]`. `agy models` lists the models. The effort must be one
+   that `agy models` lists for the model. If it lists no efforts for the model, the effort can be any that `agy` takes.
 
 With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
 can read, list and search the files of the folder it runs in ([Commands](commands.md)). It can also run one search

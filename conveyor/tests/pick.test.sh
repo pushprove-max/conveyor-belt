@@ -355,3 +355,24 @@ t_pickmodels() {
   loop pick models judge clear > /dev/null && [ "$(jq -c 'has("pick")' "$p")" = false ] \
     || fail "the last list cleared left pick in the pack: $(jq -c .pick "$p")"
 }
+
+# Bug: `pick models` took any effort agy's CLI takes for an Antigravity model, so gemini-4-neon-high=max-max was saved,
+# though agy refuses max for Neon. Its efforts are those the host's report lists it with (`agy models`: gemini-4-neon-low
+# to -xhigh); a model it lists no effort for (gemini-9-x) keeps agy's EFFORTS, max too.
+t_pickmodelsagy() {
+  setup '[]'
+  local out before p=$R/.conveyor/project.json
+  tune '.models.allowed.antigravity = ["gemini-4-neon-high", "gemini-9-x"]'
+  # stub: agy is not installed where the tests run, and hostclis() counts a CLI only when it is on PATH; its list is
+  # the saved report below, read as fresh, so the stub is never asked for it
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/agy" && chmod +x "$STUB/agy"
+  jq -cn '{at: (now | floor), clis: {antigravity: ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh"]}, px: false}' > "$ST/clis.json"
+  before=$(cat "$p")
+  out=$(loop pick models builder gemini-4-neon-high=max-max 2>&1) && fail "max for Neon was taken: $(jq -c .pick "$p")"
+  [[ $out == *"gemini-4-neon-high takes no effort max (it takes low, medium, high, xhigh)"*"nothing changed"* ]] \
+    || fail "pick models builder gemini-4-neon-high=max-max did not say Neon takes no max: $out"
+  [ "$(cat "$p")" = "$before" ] || fail "the refused list changed the pack: $(jq -c .pick "$p")"
+  loop pick models builder gemini-4-neon-high=low-xhigh gemini-9-x=-max > /dev/null \
+    && [ "$(jq -c .pick "$p")" = '{"builder":{"gemini-4-neon-high":{"min":"low","max":"xhigh"},"gemini-9-x":{"max":"max"}}}' ] \
+    || fail "Neon's own efforts, or max for a model agy lists no effort for, were not saved: $(jq -c .pick "$p")"
+}

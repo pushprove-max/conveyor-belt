@@ -471,7 +471,8 @@ case. A word that is not a level is refused, and the setting does not change.
 `conveyor.sh control judge light <model> [effort]` sets a light judge: a second model that judges a review in place of
 the judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
 other review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review, and the
-effort one that its CLI takes; else the command refuses it and the setting does not change. With no effort, it runs at
+effort one that the model takes (an Antigravity model takes the efforts that `agy models` lists for it); else the
+command refuses it and the setting does not change. With no effort, it runs at
 medium. `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review.
 When the pack stops listing the model, the judge judges every review again.
 

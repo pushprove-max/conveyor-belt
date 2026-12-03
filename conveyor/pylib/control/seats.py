@@ -149,10 +149,12 @@ def seat(c, a, args, o):
     if g not in clis:
         name = "antigravity (agy)" if g == "antigravity" else g
         raise Refused(f"conveyor: {name} is not installed on this host (not on PATH); nothing changed", 2)
-    takes = [] if a == "model" and g == "opencode" else efforts.get(g) or []
+    # The model's own efforts (modeleffs(): an Antigravity model's are those the host's report lists it with).
+    takes = [] if a == "model" and g == "opencode" else (modeleffs(args[1], g, efforts, clis) if g in efforts else None) or []
     if len(args) == 3 and args[2] not in takes:
         said = ", ".join(takes) if takes else "none: name the model alone"
-        raise Refused(f"conveyor: {g} takes no effort {args[2]} (it takes {said}); nothing changed", 2)
+        who = g if takes in ([], efforts.get(g)) else args[1]
+        raise Refused(f"conveyor: {who} takes no effort {args[2]} (it takes {said}); nothing changed", 2)
     c[a] = {"cli": g, "model": args[1], "effort": args[2] if len(args) == 3 else None}
 
 
@@ -366,6 +368,32 @@ def offer(s, e, h):
     return {k: {"models": v, "efforts": [] if s == "builder" and k == "opencode" else dot(e, k)} for k, v in h.items()}
 
 
+def agylisted(h):
+    """The host's report h's antigravity list (jq's (h | objects | .antigravity) // [] | arrays); [] with none."""
+    x = h.get("antigravity") if isinstance(h, dict) else None
+    return x if isinstance(x, list) else []
+
+
+def modeleffs(m, g, e, h):
+    """OKMODELS' modeleffs(g; e; h) (lib/paths.sh) of the model m of the CLI g: an Antigravity model's efforts are those
+    the host's report h lists a slug for (its name with no effort at its end, then -<effort>); none listed, and a model
+    of another CLI, its CLI's EFFORTS (e)."""
+    if g != "antigravity":
+        return dot(e, g)
+    every = e["antigravity"]
+    s, listed = re.sub("-(" + "|".join(every) + ")$", "", m), agylisted(h)
+    return [f for f in every if f"{s}-{f}" in listed] or every
+
+
+def byagy(ok, e, h):
+    """SETTINGS' byagy(ok): {<model>: its efforts (modeleffs)} for each Antigravity model of ok and of the report h,
+    each of the report's by its slug and by its name with no effort at its end."""
+    out, cut = {}, "-(" + "|".join(e["antigravity"]) + ")$"
+    for m in ok["antigravity"] + [y for x in agylisted(h) if isinstance(x, str) for y in (x, re.sub(cut, "", x))]:
+        out[m] = modeleffs(m, "antigravity", e, h)
+    return out
+
+
 def bycli(ok):
     """SETTINGS' bycli: okmodels()'s answer with each OpenCode model's opencode: mark left out."""
     return {k: [re.sub("^opencode:", "", m, count=1) for m in v] for k, v in ok.items()}
@@ -381,7 +409,7 @@ def one(a, c, e, h, s, now):
             "modelFrom": "control" if put else "seed", "effortFrom": "control" if put and dot(o, "effort") is not None else "seed",
             "choices": flat(ok), "allowed": bycli(ok),
             "efforts": [] if s == "builder" and g == "opencode" else dot(e, alt(g, {"builder": "claude", "reviewer": "codex"}[s])),
-            "agent": alt(g, None), "clis": offer(s, e, h), "missing": missing(now, h)}
+            "agent": alt(g, None), "modelEfforts": byagy(ok, e, h), "clis": offer(s, e, h), "missing": missing(now, h)}
 
 
 def judging(a, c, e, h, r):
@@ -394,7 +422,8 @@ def judging(a, c, e, h, r):
     return {**(j or {"model": None, "effort": None, "agent": None}),
             "modelFrom": "control" if put else "seed", "effortFrom": "control" if put and dot(o, "effort") is not None else "seed",
             "choices": flat(al), "allowed": bycli(al), "efforts": [] if j is None else dot(e, j["agent"]),
-            "default": first([m for k, v in al.items() if k != r["agent"] for m in v]), "clis": offer("judge", e, h),
+            "default": first([m for k, v in al.items() if k != r["agent"] for m in v]), "modelEfforts": byagy(al, e, h),
+            "clis": offer("judge", e, h),
             "missing": missing(j, h)}
 
 

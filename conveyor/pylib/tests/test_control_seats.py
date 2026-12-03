@@ -104,6 +104,13 @@ class Seat(Base):
         self.refused("model", "claude", "-x", keys=SEATKEYS)
         self.refused("model", "claude", "m", keys=SEATKEYS[:2], said="needs clis=")
 
+    def test_an_antigravity_seat_takes_the_efforts_agy_lists_its_model_with(self):
+        """Bug caught: an Antigravity seat took every effort agy takes, though agy lists gem-2 at high alone and
+        refuses another (max for Neon); a model it lists no effort for (gem-1) keeps agy's."""
+        keys = [SEATKEYS[0], "efforts=" + json.dumps({**EFFORTS, "antigravity": ["low", "high"]}), 'clis={"antigravity": ["gem-1", "gem-2-high"]}']
+        self.refused("model", "antigravity", "gem-2", "low", keys=keys, said="gem-2 takes no effort low (it takes high)")
+        self.assertEqual(self.rec("judge", "antigravity", "gem-1", "low", keys=keys)["judge"], {"cli": "antigravity", "model": "gem-1", "effort": "low"})
+
     def test_the_judge_on_always_and_rare(self):
         """Bug caught: judge always kept a kind twice or out of order, judge rare kept a level twice or unsorted, or
         none did not clear it."""
@@ -255,6 +262,23 @@ class SeatsInForce(unittest.TestCase):
                          ("control", [], "opencode is not installed on this host (not on PATH)"))
         self.assertEqual((s["reviewer"]["modelFrom"], s["reviewer"]["agent"], s["judge"]["default"]), ("seed", "codex", "claude-r"))
         self.assertEqual(control.settings({"a": "{}", "c": "{", "e": "{}", "h": "{}"}), "null\n")
+
+    def test_an_antigravity_model_takes_the_efforts_agy_lists_it_with(self):
+        """Bug caught: the Board offered every effort agy's CLI takes for each Antigravity model (max for Neon, which
+        agy refuses): modelEfforts names a model's own efforts, those `agy models` lists a slug for (gemini-4-neon-low
+        and -xhigh for gemini-4-neon-high), and agy's EFFORTS for one with none listed, or with no report or list."""
+        e = {**EFFORTS, "antigravity": ["low", "high", "xhigh", "max"]}
+        a = {**MODELS, "antigravity": ["gemini-4-neon-high", "gemini-9-x"]}
+        rep = {"antigravity": ["gemini-4-neon-low", "gemini-4-neon-xhigh", "gemini-4-carbon-low"]}
+        s = json.loads(seats.settings(json.dumps(a), "null", json.dumps(e), json.dumps(rep)))
+        # Each listed slug's name with no effort at its end too, which the Board's Other… takes (gemini-4-neon).
+        want = {"gemini-4-neon-high": ["low", "xhigh"], "gemini-9-x": e["antigravity"], "gemini-4-neon-low": ["low", "xhigh"],
+                "gemini-4-neon-xhigh": ["low", "xhigh"], "gemini-4-carbon-low": ["low"], "gemini-4-neon": ["low", "xhigh"],
+                "gemini-4-carbon": ["low"]}
+        self.assertEqual([s[k]["modelEfforts"] for k in seats.SEATS], [want] * 3)
+        for h in ("{}", '{"antigravity": null}', '{"antigravity": "gemini-9-x-low"}'):
+            s = json.loads(seats.settings(json.dumps(a), "null", json.dumps(e), h))
+            self.assertEqual(s["builder"]["modelEfforts"], {m: e["antigravity"] for m in a["antigravity"]}, h)
 
 
 class Routes(Base):
@@ -426,7 +450,8 @@ class Parity(Base):
         the parity is with the engine's own shell functions, which only a bash runs."""
         self.put({"model": {"cli": "codex", "model": "gpt-x", "effort": "low"}, "cards": {"12": {"builder": {"model": "claude-b"}}},
                   "fix": {"model": "claude-a"}, "start": "held", "startHeld": [{"from": 3, "to": None}]})
-        self.put('{"claude":null,"codex":["gpt-x"],"opencode":null}', os.path.join(self.dir, "clis"))
+        # agy lists gem-1 at two efforts: modelsettings()'s modelEfforts gives gem-1 those alone, on both sides.
+        self.put('{"claude":null,"codex":["gpt-x"],"opencode":null,"antigravity":["gem-1-low","gem-1-high"]}', os.path.join(self.dir, "clis"))
         self.put(ALLOWED, os.path.join(self.dir, "allowed"))
         self.put({"baseUrl": "https://p.example.com", "keyEnv": "PK", "roles": {"builder": "fallback"}}, os.path.join(self.dir, "proxy"))
         self.put({"accounts": [{"name": "work", "configDir": ""}, {"name": "work", "configDir": "~/w"}],

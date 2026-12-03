@@ -911,7 +911,10 @@ one control, and the value in force is the selected part.
 2. **Models & AI**
    - **Card seats**: **Builder**, **Reviewer** and **Judge**, each a CLI installed on the loop's machine, then a
      model, then an effort ([Models](configuration.md#models)). The CLIs are claude, codex, opencode and antigravity
-     (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models. The
+     (`agy`). For antigravity, the model menu lists the models that `agy models` shows, such as the Gemini models, and
+     the effort menu lists only the efforts that `agy models` shows for the model you pick or type under **Other…**.
+     If `agy models` shows no efforts for that model, the menu lists each effort that `agy` takes. If the model you
+     pick or type does not take the effort you chose, the effort goes back to the default. The
      Judge is also On or Off. **May decline as a rare case** has one switch for each level, P0 to P3. Turn a level on
      to let the Judge decline a finding at that level as a rare case. **Findings the Judge always accepts** lists the
      finding kinds the Judge accepts every time. A seat is saved only when you press its **Save**. While a seat has a
@@ -1167,7 +1170,10 @@ the three seats side by side under the setting (one under another on a narrow sc
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click
 **Remove** to take a model off the list. The **Add a model** menu under the table lists the other models that the seat
-allows, antigravity models too. The effort menus of a model show the efforts of its CLI. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
+allows, antigravity models too. The effort menus of a model show the efforts of its CLI. For an antigravity model,
+they show only the efforts that `agy models` lists for that model, or each effort that `agy` takes if it lists none.
+A saved effort that the model does not take shows with "(not taken)" after it. **Save** sends it, and the seat is
+refused until you choose another effort. One **Save** and one **Cancel** serve the three seats, and both are off until a seat changes, with "Unsaved
 changes" beside them. **Save** sends each seat that changed, and no other. **Cancel** puts back the saved lists. If you
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list
