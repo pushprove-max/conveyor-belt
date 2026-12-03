@@ -63,15 +63,16 @@ ownerblock() { # <issue | card id>
     | select(. != null and (.reason | strings | (index(": ") // -2) as $i | .[$i + 2:] | startswith($a) or startswith($n))) | {card, time}' <<<"$l"
 }
 # The times of the owner's edits of <issue>'s body and of the owner's comments on it, a JSON array, as GitHub gives
-# them; fails when GitHub cannot be read. The owner is the repository's owner or a login of the pack's owners
-# (PACKOWNERS), and a comment of the OWNER association. The engine's own block comment ("**Blocked: ", blockcomment(),
+# them; fails when GitHub cannot be read. The owner is the account gh is signed in as (GitHub's viewer, the one the
+# Foreman answers with: in an organization's repository the owner login is the organization's), the repository's owner
+# or a login of the pack's owners (PACKOWNERS), and a comment of the OWNER association. The engine's own block comment ("**Blocked: ", blockcomment(),
 # lib/push.sh), which the same account can post, is no decision. Read before the lock: a GitHub call can take as long
 # as the network does.
 ownersaid() { # <issue>
   local h c
   names && h=$(relhist "$1") && c=$(timeout 60 gh issue view "$1" --json comments) || return 1
   jq -cen --argjson h "$h" --argjson c "$c" --argjson ow "${PACKOWNERS:-[]}" --arg k "i$1" '
-    ([$h.data.repository.owner.login? | strings] + [$ow[]? | strings]) as $who
+    ([$h.data.viewer.login?, $h.data.repository.owner.login? | strings] + [$ow[]? | strings]) as $who
     | [($h.data.repository[$k].userContentEdits.nodes? // [])[] | select(.editor.login? | IN($who[])) | .editedAt | strings]
       + [($c.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
         | select(.body | strings | startswith("**Blocked: ") | not) | .createdAt | strings]'

@@ -1849,6 +1849,7 @@
 {"area": "cmd-retry", "test": "rerunkept.test.sh"}
 {"area": "cmd-retry", "test": "review.test.sh"}
 {"area": "cmd-retry", "test": "reviewback.test.sh"}
+{"area": "cmd-retry", "test": "retryowner.test.sh"}
 {"area": "cmd-retry", "test": "rules.test.sh"}
 {"area": "cmd-retry", "test": "testruns.test.sh"}
 {"area": "cmd-retry", "test": "samefile.test.sh"}
