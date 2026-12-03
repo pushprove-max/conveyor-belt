@@ -466,7 +466,7 @@ if [ -n "$LEFT" ]; then
   OWN=$(jq -cRs '[split("\n")[] | fromjson? | objects
     | select(.source == "ask" and (.void | not) and (.answer | type == "string" and . != "") and (.question | type == "string"))
     | {utc, answer: .question}]' "$FD/rulings.jsonl" 2>/dev/null) || OWN='[]'
-  declare -A ACTS=() SLUG=()
+  declare -A ACTS=() SLUG=() HOSTWAIT=()
   # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
   WT=$(p_mtimes "$FD/last-wake.txt" | jq -Rr 'split(" ")[0] | tonumber | todate' 2>/dev/null) || WT=''
   KEEP=''
@@ -503,12 +503,19 @@ if [ -n "$LEFT" ]; then
       # clears the card. A line without that label is not the engine's and clears nothing. The listed question must be
       # the one the card asks now (health's, cut to 200 characters; the ledger's may be cut shorter, ending "…"),
       # compared on the length both have: a line left from an older asking of the card clears nothing. Read once (the
-      # mode by lib/standing.sh automode); empty when auto is not on in full or the log does not read.
-      if [ -z "${AUTOWAIT+x}" ]; then
-        AUTOWAIT='' t=$(bash "$ENGINE" state-dir 2> /dev/null) && t=$(automode "$t/auto/mode.json" | jq -re 'select(.scope == "full") | .log') \
-          && AUTOWAIT=$(awk '/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/' "$t" 2> /dev/null)
+      # mode by lib/standing.sh automode, the lines by lib.sh AUTOWAITAWK); empty when auto is not on in full or the log
+      # does not read. With an ssh build host, the record's card decisions are in the host's ledger and the engine there
+      # runs auto decide into the host's own log (commands/auto.sh tohosts), so that log's lines count too (lib.sh
+      # hostautowait, read once a record).
+      if [ -z "${AUTOFULL+x}" ]; then
+        AUTOFULL='' AUTOWAIT='' t=$(bash "$ENGINE" state-dir 2> /dev/null) && t=$(automode "$t/auto/mode.json" | jq -re 'select(.scope == "full") | .log') \
+          && AUTOFULL=1 && AUTOWAIT=$(awk "$AUTOWAITAWK" "$t" 2> /dev/null)
       fi
-      [ -z "$AUTOWAIT" ] || [ -z "$c" ] || [[ $hw != "asks: "* ]] || ! jq -en --arg w "$AUTOWAIT" --arg p "- ask-$c: Card $c (#" --arg q "${hw#asks: }" '
+      if [ -n "$AUTOFULL" ] && [ -n "$c" ] && [ -z "${HOSTWAIT[$r]+x}" ]; then
+        HOSTWAIT[$r]=''; [ -z "$(host_ssh)" ] || { m=$(recmain "$r") && HOSTWAIT[$r]=$(hostautowait "$m" 2> /dev/null); } || :
+      fi
+      w=$AUTOWAIT${HOSTWAIT[$r]:+$'\n'${HOSTWAIT[$r]}}
+      [ -z "$AUTOFULL" ] || [ -z "$w" ] || [ -z "$c" ] || [[ $hw != "asks: "* ]] || ! jq -en --arg w "$w" --arg p "- ask-$c: Card $c (#" --arg q "${hw#asks: }" '
         def norm: gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
         ($q | norm) as $q | any($w | split("\n")[] | select(startswith($p)) | .[($p | length):] | select(test("^[^)]*\\) asks: "))
           | sub("^[^)]*\\) asks: "; "") | sub(" \\([^()]*\\)$"; "") | sub("…$"; "") | norm;

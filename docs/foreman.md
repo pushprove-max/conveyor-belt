@@ -493,7 +493,7 @@ status shows the last snapshot. A card that has waited two minutes or more for y
 session asked is named too, as `not yet reported: asks #N (card <id>)`, on any turn. The Foreman cannot end the turn
 until it asks you about that card, you answer a question that names the card, or the card leaves its decision step.
 With auto on in full, a card whose question `auto decide` lists under `## Waiting for the owner` in the auto log
-also lets the turn end: the question waits for you.
+also lets the turn end: the question waits for you. The auto log on the build host that has the card counts too.
 An act logged with `auto act`, or an answer you void, does not count for such a card. The act or the question
 names the card by its id. A card that the wake names by its issue can also be named by its project and issue
 together, as `alpha #7`, or by the project's GitHub repository and the issue, as `example/alpha#7` or the issue's

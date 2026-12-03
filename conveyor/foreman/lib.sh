@@ -422,6 +422,19 @@ hostacts() {
     '. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && { [ ! -e "$l" ] || cat -- "$l"; }'
   ASK_LIMIT=10 askrun "$cmd" | jq -cR "fromjson? | objects | $ACTROW | {utc, answer}"
 }
+# AUTOWAITAWK (awk, for hostautowait and stop.sh): the "- ask-" lines an auto log (commands/auto.sh) lists under its
+# "## Waiting for the owner" heading alone, the questions auto decide left for the owner.
+AUTOWAITAWK='/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/'
+# hostautowait <main>: AUTOWAITAWK's lines of the auto log on the record's host, where ask runs, as the auto mode of the
+# record's state folder there names it (lib/standing.sh automode, of the engine the record pins there): `auto on` sets
+# the mode there (commands/auto.sh tohosts) and the engine there runs auto decide into that log (lib/needsask.sh
+# needsauto). Nothing while auto is off there, or when the engine there has no state-dir or automode.
+hostautowait() {
+  local cmd
+  printf -v cmd '%s && s=$(CONVEYOR_MAIN=%q bash "$e" state-dir) && . "${e%%/conveyor.sh}/lib/standing.sh" && l=$(automode "$s/auto/mode.json" | jq -re .log) && awk %q "$l"' \
+    "$(engine_at "$1")" "$1" "$AUTOWAITAWK"
+  ASK_LIMIT=10 askrun "$cmd"
+}
 # renewnotes <records> (the Conveyor watcher, at each poll; <records> as mine prints them): the Foreman's notes on blocked
 # cards (note.sh) stay shown while they are renewed (commands/foreman-note.sh: the snapshot shows them for NOTELEASE
 # seconds after). Each record the session wrote one in (note.sh's NOTED) gets them renewed, by ask, while that session

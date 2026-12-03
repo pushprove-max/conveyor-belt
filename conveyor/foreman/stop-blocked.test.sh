@@ -503,10 +503,11 @@ out=$(stop "$(say Idle)")
 # Auto on in full and a card whose question is reserved: the picker is refused and the owner is away, so `auto decide`
 # lists it under "## Waiting for the owner" in the auto log, and that line alone lets the stop pass. Each line has the
 # form auto decide writes for a card's question (the ledger's "Card <id> (#<n>) asks: <question>", lib/needsask.sh
-# askcards). a7's question is listed; a9's lines are stale (an older question of a9) or not the engine's (no label),
-# so a9 is still refused; with auto narrow, a7's line counts for nothing (the picker is open). Bugs caught (#2675): the
-# stop was refused until the card left its decision step, so the Foreman decided a reserved question to end the turn;
-# and the ledger's label before the question made the listed question differ from health's.
+# askcards). a7's question is listed; a9's lines are stale (an older question of a9), not the engine's (no label) or
+# not under "## Waiting for the owner" (under "## Decisions"), so a9 is still refused; with auto narrow, a7's line
+# counts for nothing (the picker is open). Bugs caught (#2675): the stop was refused until the card left its decision
+# step, so the Foreman decided a reserved question to end the turn; the ledger's label before the question made the
+# listed question differ from health's; and a line under another heading than "## Waiting for the owner" cleared it.
 t_asksauto() {
 local WAKE='Conveyor: alpha: asks: #7' st log out
 fixture asksauto '{}'
@@ -514,14 +515,15 @@ jq -cn --arg s "$SINCE" '{blocked: [], asks: [{card: "a7", issue: 7, question: "
   {card: "a9", issue: 9, question: "Which two?", since: $s}]}' > "$T/health-alpha" || exit 1
 st=$(CONVEYOR_MAIN=$T/alpha bash "$ENG" state-dir) && [ -n "$st" ] && mkdir -p "$st/auto" || fail "no state folder for $T/alpha: $st"
 log=$st/auto/2026-01-01-0000.md
-printf '%s\n' '# Decisions made for the owner' '' '## Summary' '' '## Decisions' '' '## Waiting for the owner' \
+printf '%s\n' '# Decisions made for the owner' '' '## Summary' '' '## Decisions' '' '- ask-a9: Card a9 (#9) asks: Which two? (reserved: delete)' \
+  '' '## Waiting for the owner' \
   '- ask-a7: Card a7 (#7) asks: Delete the old backups? (reserved: delete)' '- ask-a9: Card a9 (#9) asks: Which one? (reserved: delete)' \
   '- ask-a9: Which two? (reserved: delete)' > "$log" || exit 1
 jq -cn --arg l "$log" '{scope: "full", since: "2026-01-01 00:00", log: $l}' > "$st/auto/mode.json" || exit 1
 CONVEYOR_NOW=$(date +%s); export CONVEYOR_NOW
 out=$(stop "$(say Idle)")
 { refused "$out" && grep -qF 'alpha: not yet reported: asks #9 (card a9)' <<<"$out" && ! grep -qF '(card a7)' <<<"$out"; } \
-  || fail "auto full, log $log listing [ask-a7: Card a7 (#7) asks: Delete the old backups?], [ask-a9: Card a9 (#9) asks: Which one?] and [ask-a9: Which two?], health asks a7 [Delete the old backups?] and a9 [Which two?], reply Idle: the stop was not refused naming a9 alone: $out"
+  || fail "auto full, log $log listing [ask-a9: Card a9 (#9) asks: Which two?] under ## Decisions, and [ask-a7: Card a7 (#7) asks: Delete the old backups?], [ask-a9: Card a9 (#9) asks: Which one?] and [ask-a9: Which two?] under ## Waiting for the owner, health asks a7 [Delete the old backups?] and a9 [Which two?], reply Idle: the stop was not refused naming a9 alone: $out"
 printf '%s\n' '- ask-a9: Card a9 (#9) asks: Which two? (reserved: delete)' >> "$log" || exit 1
 out=$(stop "$(say Idle)")
 [ -z "$out" ] || fail "auto full, log $log listing a7 and a9 with their questions now, reply Idle: the stop was refused: $out"
@@ -531,7 +533,35 @@ out=$(stop "$(say Idle)")
   || fail "auto narrow, log $log listing a7 and a9, reply Idle: the stop was not refused naming a7 and a9: $out"
 }
 
-cases=(idle act fake ask first fork same solo paste unrep unrepdown unrep70 other down prev moved recmain pushline picked filedwords asks asksauto)
+# Auto on in full on this machine, and alpha's card record on the build host (its main, $T/away/alpha, found there
+# alone), where `auto on` set the same mode (commands/auto.sh tohosts) and the engine's needsauto ran auto decide into
+# the host's own log: a7's question is listed there and not in this machine's log, and that lets the stop pass. With
+# the host's auto off, its log counts for nothing. Bug caught (#2675 review): the stop hook read only this machine's
+# auto log, so a card on an SSH build host stayed refused and the Foreman had to decide its reserved question.
+t_askshost() {
+local WAKE='Conveyor: alpha: asks: #7' st hst out
+fixture askshost '{}'
+mkdir -p "$T/there" && cp -a "$T/alpha" "$T/there/alpha" \
+  && jq --arg m "$T/away/alpha" '.records[0].main = $m' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json" || exit 1
+# The host pins an engine with state-dir and automode, as one that runs needsauto has; the fixture's older one has none.
+ln -sfn "$SRC/../.." "$T/remote/conveyor/versions/$PIN" || exit 1
+jq -cn --arg s "$SINCE" '{blocked: [], asks: [{card: "a7", issue: 7, question: "Delete the old backups?", since: $s}]}' > "$T/health-alpha" || exit 1
+st=$(CONVEYOR_MAIN=$T/alpha bash "$ENG" state-dir) && hst=$(CONVEYOR_MAIN=$T/there/alpha bash "$ENG" state-dir) && [ -n "$st" ] && [ "$st" != "$hst" ] \
+  && mkdir -p "$st/auto" "$hst/auto" || fail "no state folders apart for $T/alpha [$st] and the host's $T/there/alpha [$hst]"
+printf '%s\n' '# Decisions made for the owner' '' '## Waiting for the owner' > "$st/auto/a.md" \
+  && printf '%s\n' '# Decisions made for the owner' '' '## Waiting for the owner' '- ask-a7: Card a7 (#7) asks: Delete the old backups? (reserved: delete)' > "$hst/auto/a.md" \
+  && jq -cn --arg l "$st/auto/a.md" '{scope: "full", since: "2026-01-01 00:00", log: $l}' > "$st/auto/mode.json" \
+  && jq -cn --arg l "$hst/auto/a.md" '{scope: "full", since: "2026-01-01 00:00", log: $l}' > "$hst/auto/mode.json" || exit 1
+CONVEYOR_NOW=$(date +%s); export CONVEYOR_NOW
+out=$(stop "$(say Idle)")
+[ -z "$out" ] || fail "auto full here and on the host, a7 [Delete the old backups?] listed under ## Waiting for the owner in the host's log $hst/auto/a.md alone, reply Idle: the stop was refused: $out"
+echo '{}' > "$hst/auto/mode.json" || exit 1
+out=$(stop "$(say Idle)")
+{ refused "$out" && grep -qF 'alpha: not yet reported: asks #7 (card a7)' <<<"$out"; } \
+  || fail "auto full here, off on the host, a7 listed in the host's log $hst/auto/a.md alone, reply Idle: the stop was not refused naming a7: $out"
+}
+
+cases=(idle act fake ask first fork same solo paste unrep unrepdown unrep70 other down prev moved recmain pushline picked filedwords asks asksauto askshost)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
