@@ -35,13 +35,15 @@ blockedpush() {
 # runs as run() runs it, with cardrun() stubbed to say what it was given, as the card's run is not under test: the card
 # it starts is the block's fix card, of issue 0, titled after the check, in the slot beyond the cap; not #5. A turn
 # that stopped asking redfix() at the cap starts nothing. Its brief names the check, the landing and the hook's output.
+# took and bhold are run()'s, as in t_redtestsretried (redcap.test.sh): with the runner's own `took` (a number) or no
+# bhold, turnask() stopped under set -u (`${#took[@]}` in bash 5.3; bhold unbound), and the turn started nothing.
 t_pushblockpick() {
   local l1 out c
   blockedpush
   jq -cs . <(issue 5 2026-01-05 P1) > "$STUB/issues.json"
   jq -cn '{card: "c20260101T000000-x-7", issue: 7, step: "picked", time: "2026-11-18T10:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
-  fx_in 'cd "$R" && declare -A shuts=() mine=([1]="c20260101T000000-x-7 7") ranon=()
-    cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl) left=-1 started=0 pct= serve= pusher= picked=
+  fx_in 'cd "$R" && declare -A shuts=() mine=([1]="c20260101T000000-x-7 7") ranon=() took=()
+    cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= ctl=$(ctl) left=-1 started=0 pct= serve= pusher= picked=
     cardrun() { echo "started $1 $2"; }
     turnask >/dev/null 2>&1; echo "red $red"; turnpick || :; wait'
   out=$(cat "$T/$CASE/run.out"); c=$(tail -n 1 <<<"$out"); c=${c#started }; c=${c%% *}
@@ -136,9 +138,11 @@ t_pushblockneeds() {
 # reads was named by the record with no line in the copy, and health's pushError.fix read it as gone: the Foreman's
 # push-blocked wake told the owner to act on a card between its brief and its build step. The pick is stopped between
 # its two writes, the real snapshot is started, and the pick goes on only once the snapshot is at the record's lock
-# (or has ended). The two stops are stubs of append and flock in their own processes: no other way holds each call at
-# its point in the real pick and the real snapshot. Then the card's lines through its brief and the start of its
-# build, a real snapshot and the real watcher (watchpoll): the wake names the card in its build step, asking nothing.
+# (or has ended). The pick's stop is a stub of append in its own process: no other way holds the call at its point in
+# the real pick. The snapshot's point is seen from outside: it holds the records' checked lock, which pylib.snapshot
+# takes just before its wait on the record's lock (records.copy()); a stub of the shell's flock, as this case had, is
+# never called by it, so the case waited out the lock's limit (LOCKLIMIT) and was stopped. Then the card's lines
+# through its brief and the start of its build, a real snapshot and the real watcher (watchpoll): the wake names the card in its build step, asking nothing.
 t_pushblockinflight() {
   local l1 c lk pp sp f=$T/$CASE wake=''
   blockedpush
@@ -150,9 +154,9 @@ t_pushblockinflight() {
     locked redpick; echo "exit $?"' & pp=$!
   wait_until "[ -e '$f/atpick' ] || ! kill -0 $pp 2>/dev/null" || fail "the pick neither reached its picked line nor ended"
   [ -e "$f/atpick" ] || fail "the pick ended before its picked line: $(cat "$f/run.out")"
-  ( eval "flock() { [ \"\$1 \${2-}\" != '-s -w' ] || : > '$f/atlock'; command flock \"\$@\"; }"; export -f flock
-    loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
-  wait_until "[ -e '$f/atlock' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached the main-red record's lock nor ended"
+  loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" & sp=$!
+  # The records' checked lock is held (the snapshot's, taken just before it waits on the record's lock), or it ended.
+  wait_until "! flock -n -x '$ST/cards.jsonl.checked.lock' true || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached the main-red record's lock nor ended"
   echo > "$f/go"; wait "$pp"
   [ "$(tail -n 1 "$f/run.out")" = 'exit 0' ] && c=$(head -n 1 "$f/run.out") && c=${c%% *} && [ -n "$c" ] || fail "the pick failed: $(cat "$f/run.out")"
   wait "$sp" || fail "the snapshot failed: $(cat "$f/snap.err")"
