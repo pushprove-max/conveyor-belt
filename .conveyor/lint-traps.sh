@@ -102,7 +102,7 @@ for f in "$@"; do
     BEGIN { cmd = "(^|[;&|({`!]|(^|[ \t;&|({`!])(then|do|else|exec|command|xargs|env|-exec)[ \t])[ \t]*(/[^ \t;|&()]*/)?" }
     NR == 1 { shf = $0 ~ /^#![ \t]*\/bin\/sh([ \t]|$)/ }
     {
-      line = $0; skip = prev ~ /#[ \t]*lint-traps:[ \t]*[^ \t]/ || line ~ /#[ \t]*lint-traps:[ \t]*[^ \t]/; prev = line
+      line = $0; skip = prev ~ /#[[:space:]]*lint-traps:[[:space:]]*[^[:space:]]/ || line ~ /#[[:space:]]*lint-traps:[[:space:]]*[^[:space:]]/; prev = line
       # A line inside an `sh -c` string that an earlier line opened: its text up to the closing quote is sh code.
       bs = 0
       if (shq != "") {

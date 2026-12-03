@@ -688,8 +688,10 @@ bash "$SRC/foreman.sh" claim s3 > /dev/null || fail "the claim back to s3 failed
 exec 8>>"$FD/claim.lock"; flock 8
 sess s5 fork "$T/fork2.jsonl" | LOCKAT=$FD/claim.lock LOCKED=$T/rp.at PYTHONPATH=$SRC/.. pylockat start > /dev/null & rp=$!
 wait_until '[ -e "$T/rp.at" ] || ! kill -0 "$rp" 2>/dev/null' # it waits at the claim lock (pylockat), or has ended
+# Bug: a start that ended at the busy lock (with no wait, or an error) passed, as the case cleared the mark itself.
+[ -e "$T/rp.at" ] || { flock -u 8; exec 8>&-; wait "$rp"; fail "the fork's start ended ($?) without a wait at the held claim lock"; }
 : > "$FD/session"; flock -u 8; exec 8>&-
-wait "$rp"
+wait "$rp" || fail "the fork's start that waited at the claim lock failed ($?)"
 [ ! -s "$FD/session" ] || fail "a resume that waited on the lock undid off: $(cat "$FD/session")"
 bash "$SRC/foreman.sh" claim s3 > /dev/null || fail "the claim back to s3 after the resume failed"
 # off clears the mark, and the launcher's environment does not bring it back.

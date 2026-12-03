@@ -25,7 +25,7 @@ import re
 import sys
 import tokenize
 
-OPTOUT = re.compile(r"#[ \t]*lint-traps:[ \t]*[^ \t]")
+OPTOUT = re.compile(r"#\s*lint-traps:\s*\S")
 FULL = "F_FULLFSYNC"
 # (path, function): the os.fsync that F_FULLFSYNC's fallback needs.
 EXEMPT = ("conveyor/pylib/tables.py", "flushed")

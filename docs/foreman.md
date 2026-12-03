@@ -534,14 +534,15 @@ The line says what the Foreman saw: the command or step, what it did and what th
 Foreman checked in the code or the logs goes in what it did, with where it checked. A cause that it did not check goes
 in the last part of the line before the card, as `cause not checked: <text>`. The line is never refused for that part.
 A clause that holds `[likely]` outside the part is noted inside it. When the command or step itself holds `[likely]`,
-all of the line before the card goes into the part. The report that you file from the Board shows the
+it stays first in the line and also starts the part. The other parts stay where they are. The report that you file from the Board shows the
 part on its own line, as `Cause (not checked): <text>`.
 
 Each such problem also goes into `plugin-bugs.md` in the Foreman's folder, one line each: the time, the card, what the
 Foreman saw and the evidence path. A line with `filed as #<n>` does not go into the file. It removes the line of
 the same card and the same command or step (the text before the first comma), and an older line of that problem that
 already has an issue number. It also removes an older line that has the command after `cause not checked:` and
-only other parts of the filed line before it, such as `it should pass, cause not checked: setup fails`. A part of
+starts with another part of the filed line, such as `exits with status 1, it should pass, cause not checked: setup
+fails` for a filed line that says `setup fails, exits with status 1, it should finish`. A part of
 the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. Upper and lower case in a command are
 different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
 the path of that file.

@@ -225,6 +225,15 @@ class LintPyTraps(unittest.TestCase):
         bare = check.replace("    return", "    # lint-traps:\n    return")
         self.assertEqual(self.found("b.py", bare), [(6, "realpath-contain")])
         self.assertEqual(self.found("tests/c.py", check), [])
+        # Bug: a marker followed only by a form feed (or a vertical tab), which is no why, hid either rule's finding.
+        for i, blank in enumerate(("\f", " \v")):
+            mark = f"    # lint-traps:{blank}\n"
+            self.assertEqual(self.found(f"ff{i}.py", check.replace("    return", mark + "    return")),
+                             [(6, "realpath-contain")], f"marker {mark!r}")
+            self.assertEqual(self.found(f"fs{i}.py", RAW.replace("    os.fsync", mark + "    os.fsync")),
+                             [(6, "raw-fsync")], f"marker {mark!r}")
+        # A why after a form feed is still a why.
+        self.assertEqual(self.found("fw.py", why.replace("lint-traps: ", "lint-traps:\f")), [])
 
     def test_opt_out_marker_inside_a_string_hides_no_finding(self):
         # Bug: the opt-out was searched in raw lines, so a string that holds `# lint-traps: x` on the line above (or a

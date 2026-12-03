@@ -129,6 +129,7 @@ t_retrynocard() {
 # again at once; its card stays blocked, so it stays in Needs you; its kept work is dropped, so once released it builds
 # from nothing; a refused unblock (no blocked card) leaves a hold behind, or takes off a hold the owner had set.
 t_unblockhold() {
+  local out
   setup "$(jq -cs . <(issue 7 2026-01-01) <(issue 8 2026-01-02))"; S=$ST; mkdir -p "$S/kept/c0-7"
   echo two >> "$R/a.txt"; git -C "$R" diff > "$S/kept/c0-7/c0-7.patch"; git -C "$R" reset -q --hard
   landed 7 | jq -c '.step = "blocked" | .result = "blocked" | .kept = "kept/c0-7" | .reason = "build: it failed"' >> "$S/cards.jsonl"
@@ -145,8 +146,11 @@ t_unblockhold() {
   ! grep -q '"issue":7,' "$S/cards.jsonl" && grep -q '"step":"blocked"' "$S/retried.jsonl" || fail "the blocked card did not leave the card records for the retried file"
   [ -s "$S/kept/c0-7/c0-7.patch" ] || fail "the kept patch went: $(ls -R "$S/kept")"
   # Refused (no blocked card): no hold is left, and a hold set before stays.
-  loop unblock 9 --hold >/dev/null 2>&1 && fail "unblock of #9, which has no card, exited 0"
-  loop control hold 8 >/dev/null; loop unblock 8 --hold >/dev/null 2>&1
+  out=$(loop unblock 9 --hold 2>&1) && fail "unblock of #9, which has no card, exited 0"
+  # Bug: the refusal said #9 is held in the control record, a hold unblock had already taken off again.
+  [[ $out == *"has no card"* && $out != *"is held in the control record"* ]] || fail "unblock 9 --hold, refused, did not say only that #9 has no card: $out"
+  loop control hold 8 >/dev/null; out=$(loop unblock 8 --hold 2>&1)
+  [[ $out == *"#8 is held in the control record"* ]] || fail "unblock 8 --hold, #8 held before and refused, did not say #8 stays held: $out"
   [ "$(jq -c .held "$S/control.json")" = '[7,8,10]' ] || fail "a refused unblock changed the holds: $(jq -c .held "$S/control.json")"
   # #1676: the hold a refused `unblock 9 --hold` takes back is a dropped hold, logged as unblock's, not the owner's.
   [ "$(jq -sc 'map({issue, by})' "$S/holds-dropped.jsonl" 2>&1)" = '[{"issue":9,"by":"unblock: its retry was refused"}]' ] \
