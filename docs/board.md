@@ -463,6 +463,8 @@ is.
   the build machine refuses the answer, the buttons come back and the line under them says why. It refuses when the
   card has an answer already, or when the card does not wait on that question now: it asks another one, or it is shut
   or blocked.
+- **An open decision.** An open decision in a project's ledger shows its question, one button for each option, a
+  field and **Answer**. The button of the option that the decision proposes as its default has a **Default** chip.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click

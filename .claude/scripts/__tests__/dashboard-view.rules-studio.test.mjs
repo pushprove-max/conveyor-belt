@@ -3,7 +3,7 @@
 // with a live count, a search of every rule and the preset in force; ?view= and ?rule= pick the view, #grid's
 // data-rules-view names it, and the project choice (All projects) hides the bar. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, panel, clone, css, cssRule, cssBlock, cssVars, cases, iso, T0, pickProject, contrast, STORE } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, panel, clone, cssRule, cssBlock, cssVars, cssAt, cases, iso, T0, pickProject, contrast, STORE } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const grid = (w) => w.document.getElementById('grid');
@@ -413,8 +413,11 @@ test('Rules Undo bar: shows with an Undo in each view, and asks again before it 
     [cssRule('#grid:has(+ .rules-undo-bar:not([hidden]))')['padding-bottom'], 'auto'], 'the bar is at most as tall as the room under the panels');
   // The two share one variable; with it not set, both rules are invalid and neither holds (jsdom draws no layout, so
   // the stylesheet text is what this can check).
+  // Bug: the variable set only in an @media block (min-width: 600px) left both rules with no value on a phone. It is read
+  // from the plain :root rules that a window of that width uses (cssAt), never from any block of the stylesheet.
   const room = /^var\(--([a-z0-9-]+)\)$/.exec(cssRule('.rules-undo-bar')['max-height']);
-  assert.match(String(room && cssVars(css)[room[1]]), /^\d+(\.\d+)?rem$/, 'the room under the panels is a set height');
+  const rootVars = (width) => cssVars(cssAt(width).split('}').filter((b) => /^\s*:root\s*\{/.test(b)).join('}'));
+  for (const width of [320, 1280]) assert.match(String(room && rootVars(width)[room[1]]), /^\d+(\.\d+)?rem$/, `${width}px: the room under the panels is a set height`);
   const p2 = () => act(rulesP(w), 'rule-P2');
   p2().click();
   assert.deepEqual(await sent(w, () => p2().click()), [{ action: 'rules', args: ['P2=off'], repo: 'sample' }]);

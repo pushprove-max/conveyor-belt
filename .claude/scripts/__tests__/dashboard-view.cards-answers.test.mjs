@@ -11,7 +11,7 @@ test('an open decision is answered from the page, and what the owner typed survi
   const w = boot();
   deliver(w, full());
   const row = () => panel(w, 'needs').querySelector('li[data-key="decision:bookshop:q-ship@2026-11-09T10:00:00Z"]');
-  assert.deepEqual(Array.from(row().querySelectorAll('.answer button')).map((b) => b.textContent), ['Yes (default)', 'No', 'Answer']);
+  assert.deepEqual(Array.from(row().querySelectorAll('.answer button')).map((b) => b.textContent), ['YesDefault', 'No', 'Answer']);
   const field = row().querySelector('input');
   assert.equal(field.getAttribute('aria-label'), 'Answer to q-ship');
   row().querySelector('.btn-primary').click();
@@ -124,6 +124,25 @@ test('Needs you: options that differ only in their spaces are drawn with their s
   const opts = Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-space@2026-11-09T10:00:00Z"] .answer .btn-option'));
   assert.deepEqual(opts.map((b) => b.textContent), ['Use a b', 'Use a  b'], 'each option is a button of its own, its text whole');
   assert.equal(cssRule('.btn-option')['white-space'], 'pre-wrap', 'an option button draws its spaces as they are');
+});
+
+// Bugs it catches: the proposed default "Use a b" drew as the text "Use a b (default)", the same as an option of that
+// text, so two buttons that send different answers read the same; and an option drew its backticks as plain text, not
+// as a code span through the Board's shared text part.
+test('Needs you: the proposed default is marked by a chip, not by text an option can have, and an option draws code spans', async () => {
+  const w = boot();
+  const d = full();
+  d.panels.needs.data.decisions = [{ repo: 'bookshop', id: 'q-mark', askedAt: '2026-11-09T10:00:00Z', question: 'Which?', options: ['Use a b', 'Use a b (default)', 'Use `CSV`'], proposedDefault: 'Use a b', source: 'main' }];
+  deliver(w, d);
+  const opts = () => Array.from(panel(w, 'needs').querySelectorAll('li[data-key="decision:bookshop:q-mark@2026-11-09T10:00:00Z"] .answer .btn-option'));
+  const said = (b) => { const c = b.cloneNode(true); c.querySelectorAll('.chip').forEach((x) => x.remove()); return c.textContent; };
+  assert.deepEqual(opts().map(said), ['Use a b', 'Use a b (default)', 'Use CSV'], 'each option shows its own text, no mark added to it');
+  assert.deepEqual(opts().map((b) => (b.querySelector('.chip') ? b.querySelector('.chip').textContent : null)), ['Default', null, null], 'only the proposed default has the chip');
+  assert.deepEqual(opts().map((b) => b.getAttribute('aria-label')), ['Option 1: Use a b, the proposed default', 'Option 2: Use a b (default)', 'Option 3: Use `CSV`']);
+  assert.equal(opts()[2].querySelector('code').textContent, 'CSV', 'text in backticks is a code span');
+  opts()[1].click();
+  await settle();
+  assert.equal(w.posts[0].body.answer, 'Use a b (default)', 'the second button sends its own answer');
 });
 
 // An answer goes to its own project's ledger: the page names the record, and two projects' decisions with the same id
