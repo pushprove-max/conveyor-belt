@@ -203,7 +203,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "landed": [{"card": "c'"$TODAY"'T080000-7", "issue": 7, "title": "Landed one", "step": "landed", "time": "'"$TODAY_ISO"'T08:30:00Z", "usd": 2.5, "reviews": 2, "followups": [31], "sha": "abc", "pushed": true, "start": "'"$TODAY_ISO"'T07:00:00Z", "totalSec": 2400}],
   "pushedCards": [{"card": "c0-6", "issue": 6, "time": "'"$(date -u -d yesterday +%F)"'T23:00:00Z", "day": "'"$(date +%F)"'"},
     {"card": "c0-5", "issue": 5, "time": "'"$TODAY_ISO"'T00:30:00Z", "day": "'"$(date -d yesterday +%F)"'"}],
-  "cost": {"today": 3.75, "week": 10, "perLanded": 2.5, "landedAfter": {"1": 0, "2": 1, "3": 0, "more": 0}, "firstGo": 0.4, "firstGoOf": 10, "unpricedSteps": 0,
+  "cost": {"today": 3.75, "week": 10, "perLanded": 2.5, "landedAfter": {"1": 0, "2": 1, "3": 0, "more": 0}, "firstGo": 0.125, "firstGoCount": 125, "firstGoOf": 1004, "unpricedSteps": 0,
     "cards": [{"card": "c3-801", "issue": 801, "title": "Rebuild the dashboard", "state": "on the belt", "today": 1.25, "week": 1.25},
       {"card": "c0-6", "issue": 6, "title": "Landed days ago", "state": "landed", "today": 0, "week": 6.25},
       {"card": "c2-13", "issue": 13, "title": "Broken", "state": "blocked", "today": 2.5, "week": null}],
@@ -652,9 +652,9 @@ q '.panels.metrics.data.compare | (.projects | map(.usdLeftOut)) == [3, 1] and .
 q '.panels.machine.data.projects | map(.todayLeftOut) == [2, 0]' "a project section's cost today names the steps it leaves out"
 # Bug: Cost filtered to one project had nothing but the sums of every project to show: each project's own figures
 # come beside them.
-q '.panels.cost.data.cards.byRepo == {sample: {todayUsd: 3.75, weekUsd: 10, perLandedUsd: 2.5, landedAfter: {"1": 0, "2": 1, "3": 0, more: 0}, firstGo: 0.4, firstGoOf: 10, unpricedSteps: 0, todayLeftOut: 2, weekLeftOut: 3, perLandedLeftOut: 0,
+q '.panels.cost.data.cards.byRepo == {sample: {todayUsd: 3.75, weekUsd: 10, perLandedUsd: 2.5, landedAfter: {"1": 0, "2": 1, "3": 0, more: 0}, firstGo: 0.125, firstGoCount: 125, firstGoOf: 1004, unpricedSteps: 0, todayLeftOut: 2, weekLeftOut: 3, perLandedLeftOut: 0,
     todayEstimate: 0, weekEstimate: 0, perLandedEstimate: 0},
-  widgetshop: {todayUsd: 0.5, weekUsd: 4, perLandedUsd: 0.5, landedAfter: {"1": 3, "2": 0, "3": 0, more: 0}, firstGo: 0.14, firstGoOf: 559, unpricedSteps: 1, todayLeftOut: 0, weekLeftOut: 1, perLandedLeftOut: 0,
+  widgetshop: {todayUsd: 0.5, weekUsd: 4, perLandedUsd: 0.5, landedAfter: {"1": 3, "2": 0, "3": 0, more: 0}, firstGo: 0.14, firstGoCount: 78, firstGoOf: 559, unpricedSteps: 1, todayLeftOut: 0, weekLeftOut: 1, perLandedLeftOut: 0,
     todayEstimate: 0, weekEstimate: 0, perLandedEstimate: 0}}' \
   "cost carries each project's own figures beside the sums, for the page filtered to one project"
 # Bug: a project's section counted only its blocked and waiting cards as Needs you: an issue waiting for the owner's
@@ -974,9 +974,11 @@ answer "$(jq -c '.checkRun = {error: "check run: progress unreadable: jq: parse 
 run
 q '.panels.board.data | .checkRuns == [{error: "check run: progress unreadable: jq: parse error", repo: "sample"}] and .repo == "sample" and (.review | length) == 1' "an unreadable check run is said, and the rest of the Board is still there"
 q '.panels.cost.data.cards | .todayUsd == 4.25 and .weekUsd == 14 and .perLandedUsd == 1 and .landedAfter == {"1": 3, "2": 1, "3": 0, more: 0} and .unpricedSteps == 1' "cost sums both records; the average per landed card weighs each record by the cards it landed"
-# Bug: a mean of the two shares (0.4 and 0.14) says 0.27; the first-review GO share weighs each record by its reviewed landings (10 and 559).
-# Bug: the rounded share 0.14 of 559 stands for 78 GOs, not 78.26: 82 of 569 is 0.144, where the sum of the shares' products says 0.145.
-q '.panels.cost.data.cards | [.firstGo, .firstGoOf] == [0.144, 569]' "cost's firstGo weighs each record by its reviewed landings, each a whole count"
+# Bug: a mean of the two shares (0.125 and 0.14) says 0.133; the first-review GO share weighs each record by its reviewed landings (1004 and 559).
+# Bug (the proof of the follow-up finding): sample's share 0.125 of 1004 stands for 125.5 GOs, so a count rebuilt from it
+# said 126 (13%, where 125 of 1004 is 12%); its snapshot's whole count, 125, is read. widgetshop's snapshot is from
+# before the count: its rounded share 0.14 of 559 stands for 78 GOs, not 78.26. 203 of 1563 is 0.13 (the rebuilt 204, 0.131).
+q '.panels.cost.data.cards | [.firstGo, .firstGoCount, .firstGoOf] == [0.13, 203, 1563]' "cost's firstGo and firstGoCount add each record's whole GOs over its reviewed landings"
 q '.panels.cost.data.cards.perCard | map([.repo, .issue, .state, .todayUsd, .weekUsd]) == [["sample", 801, "on the belt", 1.25, 1.25], ["sample", 6, "landed", 0, 6.25], ["sample", 13, "blocked", 2.5, null], ["widgetshop", 4, "retried", 0.5, 0.5]]' "per card, the 7 days: a card landed on an earlier day and a blocked one are rows too, and an unpriced sum stays null"
 q '.panels.cost.data.cards.perCard | (.[1] | .url == "'"$PU"'/6" and .title == "Landed days ago") and (.[3].url == "'"$CU"'/4") and (.[0] | keys) == ["card", "issue", "repo", "runs", "state", "title", "todayEstimate", "todayUsd", "url", "weekEstimate", "weekUsd"]' "a per-card cost row names its repo and links to that repo's issue"
 # Bug: the rule Pick settings' rows of each record did not reach the Cost panel, or lost which project they are of.

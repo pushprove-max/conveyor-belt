@@ -299,6 +299,9 @@ class Record(unittest.TestCase):
         self.assertEqual({k: v["col"] for k, v in r["cols"].items()}, {"4": "belt", "5": "held", "11": "held"})
         self.assertEqual(r["open"]["count"], 3)
         self.assertEqual(r["metrics"]["today"]["landed"], 1)
+        # No landing of the 7 days had a review: no share, and the whole GO count (the Board's percent is of it, as the
+        # share to 3 places is not exact) is 0, as lib/snapshot.sh gives it.
+        self.assertEqual([r["cost"][k] for k in ("firstGo", "firstGoCount", "firstGoOf")], [None, 0, 0])
         empty = snapmain.out(inputs([], []))
         self.assertEqual([empty["belt"], empty["landed"], empty["landedCount"]], [[], [], 0])
 

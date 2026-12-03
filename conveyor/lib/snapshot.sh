@@ -303,8 +303,8 @@
 #   to the retried file among them (the money was spent; such a card is in no other part of the record); over the
 #   cards that landed in those 7 days, perLanded (their average usd, each the dollars of every run of its issue) and
 #   landedAfter (how many landed after 1, 2, 3 and more reviews of their own run), firstGo (the share of them whose
-#   first review of their own run was GO, as firstReview below; null when none had a review) and firstGoOf (how many
-#   had one). today, week and perLanded are the dollars of the steps that are priced: todayLeftOut,
+#   first review of their own run was GO, as firstReview below; null when none had a review), firstGoCount (how many
+#   of them, whole) and firstGoOf (how many had one). today, week and perLanded are the dollars of the steps that are priced: todayLeftOut,
 #   weekLeftOut and perLandedLeftOut count the steps each leaves out for having no price, todayEstimate,
 #   weekEstimate and perLandedEstimate the steps of each priced as an estimate, unpricedSteps is
 #   the 7 days' count and unpriced lists those steps ({card, issue, step, time, why}); all three figures are null
@@ -1853,8 +1853,11 @@ snapshot() (
          landedAfter: ($week | {"1": (map(select(.reviews == 1)) | length), "2": (map(select(.reviews == 2)) | length),
            "3": (map(select(.reviews == 3)) | length), more: (map(select(.reviews > 3)) | length)}),
          # firstGo: the share of them whose first review (metrics.firstReview, the verdict as written) was GO, over
-         # firstGoOf, the ones with a review; null when none had one.
-         firstGo: ([$week[].metrics.firstReview | strings] | share(. == "GO")), firstGoOf: ([$week[].metrics.firstReview | strings] | length),
+         # firstGoOf, the ones with a review; null when none had one. firstGoCount: how many were GO, whole, as the share
+         # to 3 places is not exact (125 of 1004 is 0.125).
+         firstGo: ([$week[].metrics.firstReview | strings] | share(. == "GO")),
+         firstGoCount: ([$week[].metrics.firstReview | strings | select(. == "GO")] | length),
+         firstGoOf: ([$week[].metrics.firstReview | strings] | length),
          unpricedSteps: ($steps | leftout),
          unpriced: [$all[0][] | . as $k | .steps[] | select((.time | day) >= $since and .usd == null)
            | {card: $k.card, issue: $k.issue, step, time, why: (.unpriced // "the price table could not be run")}],
