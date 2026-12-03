@@ -7,31 +7,26 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The fixture (snapkept_setup, snapkept_line, snapkept_new, snapkept_quiet), the python3 and jq shims, the writers'
-# pipes (snapkept_pipe, snapkept_ended) and the held stub (snapkept_hold) are in helpers/snapkept.sh.
+# The fixture (snapkept_setup, snapkept_line, snapkept_new, snapkept_quiet), the build's pause hook (snapkept_hook),
+# the writers' pipes (snapkept_pipe, snapkept_ended), the held stub (snapkept_hold) and the waits on the kept snapshot
+# (snapkept_building, snapkept_built, snapkept_ino) are in helpers/snapkept.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapkept.sh"
-
-# Once the writers given the pipe <name> ended: no build is under way and the kept snapshot shows c9. A build is under
-# way from the time it dates snapshot.json.at (snapkeep) to the rename that dates the kept snapshot the same. Bug
-# (#1242): this wait took the kept lock to see that no writer held it, and a writer that found the lock taken by the
-# wait ended unbuilt (it takes any holder for a writer that builds next), so no snapshot with c9 came under load. No
-# look takes the lock.
-snapkept_building() { [ "$ST/snapshot.json.at" -nt "$ST/snapshot.json" ]; }
-snapkept_built() { # <name>
-  snapkept_ended "$1"
-  ! snapkept_building && jq -e '.belt | map(.card) | index("c9")' "$ST/snapshot.json" > /dev/null 2>&1 \
-    || fail "once the writers ended, no snapshot with c9 was in place: $(jq -c '[.belt[].card]' "$ST/snapshot.json" 2>&1)"
-}
-snapkept_ino() { ls -i "$ST/snapshot.json" | awk '{print $1}'; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
 
 # Bug: every reader (the Board, /units, each watcher) built its own snapshot, a minute of jq on a long history, and
 # gave up waiting before it ended. With a kept snapshot whose inputs did not change, the reader prints it, with its
-# age first, and no jq it runs reads a line of the records (the jq shim counts them).
-t_snapkeptread() {
-  local log=$T/$CASE/old.lines out at
-  snapkept_setup; snapkept_quiet 20; snapkept_jq "$log"
-  out=$(PATH=$T/$CASE/bin:$PATH loop snapshot < /dev/null) || fail "the reader exited non-zero"
-  [ ! -s "$log" ] || fail "the reader ran jq on the records: $(head -n 5 "$log")"
+# age first, and neither it nor the writer it starts builds one (the hook notes each build at its pause point copied).
+# This case and the others that hold or count builds with the hook run with both builds (snapboth and snaploop,
+# helpers/snapboth.sh).
+t_snapkeptread() { snapboth snapkeptreadcase; }
+snapkeptreadcase() {
+  local log=$T/$CASE/builds out at
+  snapkept_setup; snapkept_quiet 20; snapkept_hook "echo build >> '$log'"; snapkept_pipe writers
+  # The project's .conveyor folder is an input too (snapinputs): dated as the rest, so no writer is due.
+  touch -t 200001010000 "$R/.conveyor" || fail "the project's .conveyor folder could not be dated"
+  out=$(CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot < /dev/null 7> "$T/$CASE/writers.pipe") || fail "the reader exited non-zero"
+  snapkept_ended writers
+  [ ! -s "$log" ] || fail "the reader or its writer built a snapshot $(wc -l < "$log") times while the kept one was current"
   printf -v at '%(%s)T' -1
   jq -e --argjson now "$at" '.snapshotAge >= 20 and .snapshotAge <= 25 and (.snapshotAt | fromdate) >= $now - .snapshotAge - 1' <<<"$out" > /dev/null \
     || fail "the reader did not say the kept snapshot's age (20 s): $(jq -c '{snapshotAt, snapshotAge}' <<<"$out" 2>&1)"
@@ -40,16 +35,17 @@ t_snapkeptread() {
 }
 
 # Bug: readers that found the snapshot out of date each built one, so 12 to 35 builds ran at once. Two readers at once
-# after a new record line start one build between them (the python3 shim counts the builds: each runs cardruns.py
+# after a new record line start one build between them (the hook counts the builds: each runs its pause point copied
 # once), and the kept snapshot then shows the new card. Bug: each of their writers asked GitHub for that one build
 # before either took the lock: the issue list is asked once between them too (the gh stub counts the asks).
-t_snapkeptonce() {
+t_snapkeptonce() { snapboth snapkeptoncecase; }
+snapkeptoncecase() {
   local log=$T/$CASE/builds w
   snapkept_setup; snapkept_quiet 1; snapkept_new; snapkept_pipe wa; snapkept_pipe wb
   # The stub GitHub holds the first ask until the other reader's writer ended, so the two writers overlap; a later ask
   # is counted and goes on.
-  snapkept_py "echo build >> '$log'"; echo "echo ask >> '$T/$CASE/asks'; $(snapkept_hold ask)" > "$STUB/list-cmd"
-  PATH=$T/$CASE/bin:$PATH loop snapshot > "$T/$CASE/a" 7> "$T/$CASE/wa.pipe" & PATH=$T/$CASE/bin:$PATH loop snapshot > "$T/$CASE/b" 7> "$T/$CASE/wb.pipe"; wait
+  snapkept_hook "echo build >> '$log'"; echo "echo ask >> '$T/$CASE/asks'; $(snapkept_hold ask)" > "$STUB/list-cmd"
+  CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot > "$T/$CASE/a" 7> "$T/$CASE/wa.pipe" & CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot > "$T/$CASE/b" 7> "$T/$CASE/wb.pipe"; wait
   jq -e .belt "$T/$CASE/a" > /dev/null && jq -e .belt "$T/$CASE/b" > /dev/null || fail "a reader printed no snapshot"
   ev_wait ask_held || fail "no writer of the two readers asked GitHub for the issues"
   # Bug: the held ask was let go at once, and a second writer that ran only after the first one built found the
@@ -63,20 +59,20 @@ t_snapkeptonce() {
   [ "$(wc -l < "$T/$CASE/asks")" = 1 ] || fail "two readers at once asked GitHub for the issues $(wc -l < "$T/$CASE/asks") times, not once"
 }
 
-# A --fresh call (out0) whose build is held (the python3 shim) until the case signals build_go, after it read the
-# records, and then a new card (c9) in the records: a call that asks now needs a build that begins after its ask to
-# show it. Only the first build is held. The builds are noted in builds, one line each.
+# A --fresh call (out0) whose build is held (the hook, at its pause point copied) until the case signals build_go,
+# after it read the records, and then a new card (c9) in the records: a call that asks now needs a build that begins
+# after its ask to show it. Only the first build is held. The builds are noted in builds, one line each.
 snapkept_held() {
   local g=$T/$CASE/github
   snapkept_setup; mkdir -p "$g" && loop github "$g" || fail "the stream's GitHub folder could not be filled"
-  snapkept_py "echo build >> '$T/$CASE/builds'; $(snapkept_hold build)"
+  snapkept_hook "echo build >> '$T/$CASE/builds'; $(snapkept_hold build)"
   # The real command: the bug is between calls of it while one holds the lock; a function call cannot hold a build
   # open in a second process.
-  CONVEYOR_GITHUB=$g PATH=$T/$CASE/bin:$PATH loop snapshot --fresh > "$T/$CASE/out0" &
+  CONVEYOR_GITHUB=$g CONVEYOR_SNAP_HOOK=$T/$CASE/hook loop snapshot --fresh > "$T/$CASE/out0" &
   ev_wait build_held || fail "the held call's build did not begin"
   snapkept_new
 }
-snapkept_fresh() { CONVEYOR_GITHUB=$T/$CASE/github PATH=$T/$CASE/bin:$PATH loop snapshot --fresh > "$T/$CASE/out$1"; }
+snapkept_fresh() { CONVEYOR_GITHUB=$T/$CASE/github CONVEYOR_SNAP_HOOK=$T/$CASE/hook loop snapshot --fresh > "$T/$CASE/out$1"; }
 # c9 on the belt of the build the call printed: a card the reader adds from the records (fromRecords: c9's line came
 # after that build counted the records) is left out, as it shows c9 whichever build was printed.
 snapkept_c9() { jq -e '.belt | map(select(.fromRecords != true) | .card) | index("c9")' "$T/$CASE/out$1" > /dev/null; }
@@ -139,16 +135,17 @@ t_snapkeptguard() {
 }
 
 # Bug: a writer that wrote the new snapshot over the kept one left a reader half a file while it built. Here the build
-# is held (cardruns.py waits for build_go): while it runs, the kept file is the old one, whole, and the new one is
-# renamed into its place (a new inode), not written into it. And the reader that started the writer ends at once, its
+# is held (the hook waits for build_go at its pause point copied): while it runs, the kept file is the old one, whole,
+# and the new one is renamed into its place (a new inode), not written into it. And the reader that started the writer ends at once, its
 # output read to its end (as watch.py reads it): a writer that kept one of its descriptors open (the engine's stderr
 # copy, LOGFD) held that read until the build ended.
-t_snapkeptrename() {
+t_snapkeptrename() { snapboth snapkeptrenamecase; }
+snapkeptrenamecase() {
   local ino t0 out
   snapkept_setup; snapkept_quiet 1; snapkept_new; snapkept_pipe writers
-  ino=$(snapkept_ino); snapkept_py "$(snapkept_hold build)"
+  ino=$(snapkept_ino); snapkept_hook "$(snapkept_hold build)"
   t0=${EPOCHREALTIME/[.,]/}
-  out=$(PATH=$T/$CASE/bin:$PATH loop snapshot 2>&1 7> "$T/$CASE/writers.pipe") && jq -e .belt <<<"$out" > /dev/null || fail "the reader printed no snapshot: ${out:0:300}"
+  out=$(CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot 2>&1 7> "$T/$CASE/writers.pipe") && jq -e .belt <<<"$out" > /dev/null || fail "the reader printed no snapshot: ${out:0:300}"
   t0=$(( (${EPOCHREALTIME/[.,]/} - t0) / 1000 ))
   lim=$(loadlimit 2000 3000) # under 3 s: the build is held until the case lets it go
   [ "$t0" -lt "$lim" ] || fail "the reader's output ended ${t0} ms after it began: it waited for the writer's build (limit $lim ms: 2000 ms times the load factor $CASE_LOAD)"
@@ -159,22 +156,32 @@ t_snapkeptrename() {
     || fail "the old snapshot did not say the records changed after it: $(jq -c '{recordsNewer, belt: [.belt[] | [.card, .fromRecords]]}' <<<"$out")"
   ev_wait build_held && snapkept_building || fail "no writer was building after the reader"
   jq -e '.belt | map(.card) | index("c9") | not' "$ST/snapshot.json" > /dev/null || fail "while the writer built, the kept file was not the old snapshot whole"
-  loop snapshot 7> "$T/$CASE/writers.pipe" | jq -e .belt > /dev/null || fail "while the writer built, a reader did not print a whole snapshot"
+  snaploop snapshot 7> "$T/$CASE/writers.pipe" | jq -e .belt > /dev/null || fail "while the writer built, a reader did not print a whole snapshot"
   ev_signal build_go; snapkept_built writers
   [ "$(snapkept_ino)" != "$ino" ] || fail "the writer wrote into the kept file, not a new one renamed into its place"
-  out=$(loop snapshot) && jq -e '.recordsNewer == false and (.belt | map(.card) | index("c9"))' <<<"$out" > /dev/null \
+  out=$(snaploop snapshot) && jq -e '.recordsNewer == false and (.belt | map(.card) | index("c9"))' <<<"$out" > /dev/null \
     || fail "the new snapshot, with c9 on its belt, still said the records changed after it: $(jq -c '{recordsNewer, belt: [.belt[].card]}' <<<"$out")"
 }
 
 # Bug: the rebuild ran jq on every line of the card records (the pick order, the Declined part: 54 s of a minute's
-# build). After one new record line, no jq run of a rebuild reads a line of the records from before it (the jq shim
-# counts them), and the rebuild shows the new card.
-t_snapkeptlines() {
-  local log=$T/$CASE/old.lines out
-  snapkept_setup; snapkept_new; snapkept_jq "$log"
-  out=$(PATH=$T/$CASE/bin:$PATH loop snapshot --fresh < /dev/null) || fail "the rebuild exited non-zero"
+# build). After one new record line, the rebuild makes only the new card's row from the records, and takes each other
+# card's row from the rows kept beside them (cards.jsonl.rows, snaprows()). The build's pause hook at rows
+# (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh), just before the rows are made, gives c2's kept row a title no record
+# line has: the rebuild shows that title, and the new card. Run with both builds (snapboth, helpers/snapboth.sh).
+t_snapkeptlines() { snapboth snapkeptlinescase; }
+snapkeptlinescase() {
+  local out hook=$T/$CASE/hook
+  snapkept_setup; snapkept_new
+  # shellcheck disable=SC2016 # the hook's own variables
+  printf '#!/bin/sh\n[ "$1" = rows ] || exit 0\nawk %q %q > %q && mv -f %q %q\n' \
+    'BEGIN { FS = OFS = "\t" } $1 == "\"c2\"" { sub(/"title":"two"/, "\"title\":\"kept two\"", $2) } { print }' \
+    "$ST/cards.jsonl.rows" "$T/$CASE/rows.new" "$T/$CASE/rows.new" "$ST/cards.jsonl.rows" > "$hook" && chmod +x "$hook" \
+    || fail "the hook could not be written"
+  grep -q '^"c2"	.*"title":"two"' "$ST/cards.jsonl.rows" || fail "the kept rows have no row of c2 titled two: $(cut -c1-200 "$ST/cards.jsonl.rows")"
+  out=$(CONVEYOR_SNAP_HOOK=$hook snapfresh < /dev/null) || fail "the rebuild exited non-zero"
   jq -e '.belt | map(.card) | index("c9")' <<<"$out" > /dev/null || fail "the rebuild does not show the new card: $(jq -c '[.belt[].card]' <<<"$out")"
-  [ ! -s "$log" ] || fail "jq read $(awk '{n += $1} END {print n}' "$log") lines of the records from before the new one: $(head -n 8 "$log")"
+  [ "$(jq -r '.belt[] | select(.card == "c2") | .title' <<<"$out")" = "kept two" ] \
+    || fail "the rebuild made c2's row again from the records before the new line, not from the kept rows: $(jq -c '[.belt[] | {card, title}]' <<<"$out")"
 }
 
 # Bug: a writer with no `watch` feed (a Foreman watcher's plain `snapshot`) asked GitHub while it held the lock, so
@@ -532,22 +539,13 @@ t_snapkeptretried() {
 
 # Bug: a paused belt's snapshot was built again every 30 s on the clock alone, up to 10 s of a core each on a long
 # history, with no input changed and GitHub answering the same. A reader of a 40 s old kept snapshot then starts a
-# writer that dates it again and builds nothing (the python3 shim counts the builds). With a card running (loop.json's
+# writer that dates it again and builds nothing (the hook counts the builds). With a card running (loop.json's
 # cards), its times move with the clock: the same reader's writer builds.
-# loop.json as <json>, and it and the pack's folder (an input by its own time, snapinputs) dated in 2000 as the rest
-# (snapkept_quiet): the kept snapshot <s> (40) s old, due on the clock alone. Sets the caller's <at>, the second it was aged.
-snapkeptidleold() { at=$EPOCHSECONDS; jq -cn "$1" > "$ST/loop.json" && snapkept_quiet "${2:-40}" && touch -t 200001010000 "$ST/loop.json" "$R/.conveyor" || fail "the fixture's times could not be set"; }
-# A reader, and once the writer it started ended (a build it began has ended too), whether a reader prints a kept
-# snapshot dated at or after <at>: the writer dated it again or built it anew. Bug: this wait asked for an age under
-# 10 s, and the age counts from when a build began. A build that took over 10 s (under a release run's load) was too
-# old when it was put in place, and none was due again for 30 s (SNAPOLD), so each one after it came too old as well.
-snapkeptidlewait() {
-  snapkept_pipe writers; PATH=$T/$CASE/bin:$PATH loop snapshot < /dev/null > /dev/null 7> "$T/$CASE/writers.pipe" || fail "the reader exited non-zero"
-  snapkept_ended writers; PATH=$T/$CASE/bin:$PATH loop snapshot < /dev/null | jq -e --argjson at "$at" '(.snapshotAt | fromdate) >= $at' > /dev/null
-}
-t_snapkeptidle() {
+# The fixture's times and the reader's wait are snapkeptidleold and snapkeptidlewait (helpers/snapkept.sh).
+t_snapkeptidle() { snapboth snapkeptidlecase; }
+snapkeptidlecase() {
   local log=$T/$CASE/builds at
-  snapkept_setup; snapkept_py "echo build >> '$log'"
+  snapkept_setup; snapkept_hook "echo build >> '$log'"
   snapkeptidleold '{state: "paused", cards: []}'
   snapkeptidlewait || fail "the reader's writer left the kept snapshot 40 s old"
   [ ! -s "$log" ] || fail "an idle belt's snapshot, due on the clock alone, was built again $(wc -l < "$log") times"
@@ -557,9 +555,10 @@ t_snapkeptidle() {
 }
 # Bug: an idle belt's snapshot built at 03:59 was kept and dated again after 04:00, and the Board's Test-speed survey
 # still gave that day as the next due date. A kept snapshot dated in an earlier hour (3700 s old) is built again.
-t_snapkepthour() {
+t_snapkepthour() { snapboth snapkepthourcase; }
+snapkepthourcase() {
   local log=$T/$CASE/builds at
-  snapkept_setup; snapkept_py "echo build >> '$log'"
+  snapkept_setup; snapkept_hook "echo build >> '$log'"
   snapkeptidleold '{state: "paused", cards: []}' 3700
   snapkeptidlewait && [ -s "$log" ] || fail "an idle belt's snapshot dated in an earlier hour was kept, not built again"
 }
@@ -568,7 +567,7 @@ t_snapkepthour() {
 # snapinputs() watched none of them. Each, written after the kept snapshot's build began, gets a build.
 t_snapkeptidleinputs() {
   local log=$T/$CASE/builds at f
-  snapkept_setup; snapkept_py "echo build >> '$log'"
+  snapkept_setup; snapkept_hook "echo build >> '$log'"
   for f in "$XDG_CONFIG_HOME/conveyor/host.json" "$ST/suiteruns.jsonl" "$ST/testactions/0123456789ab.txt"; do
     snapkeptidleold '{state: "paused", cards: []}'; : > "$log"
     mkdir -p "${f%/*}" && touch -t 200001010000 "$ST/testactions" && printf '{"testTmpfs": false}\n' > "$f" || fail "$f could not be written"

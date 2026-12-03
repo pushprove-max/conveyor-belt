@@ -3,9 +3,8 @@
 # fixture of every case and the stubs and waits their cases share.
 # shellcheck disable=SC2154 # these helpers read names that the case calling them sets
 
-# A line of the records: <card> <issue> <step> <result> <minute of 2026-11-17T10> [extra json]. Its repo is
-# snapkept_old, which no summary keeps, so a program that reads the line itself can be told from one that reads a
-# summary. Every case file is sourced into one shell (conveyor.test.sh), so the helpers carry the file's name.
+# A line of the records: <card> <issue> <step> <result> <minute of 2026-11-17T10> [extra json], of the repo
+# snapkept_old. Every case file is sourced into one shell (conveyor.test.sh), so the helpers carry the file's name.
 snapkept_line() {
   jq -cn --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg t "2026-11-17T10:$5:00Z" --argjson x "${6:-{\}}" \
     '{card: $c, issue: $i, step: $s, time: $t, tokens: {claude: 1, codex: 0}, result: $r, sha: "", reason: "", repo: "snapkept_old"} * $x'
@@ -13,7 +12,7 @@ snapkept_line() {
 # Two issues with cards (one landed with a follow-up, one at its review with a finding the judge declined), a
 # retried card and a main-red card, then one snapshot built and kept: the fixture of every case.
 snapkept_setup() {
-  setup "[$(issue 1 2026-11-01),$(issue 2 2026-11-02),$(issue 3 2026-11-03)]"; mkdir -p "$ST" "$T/$CASE/bin" "$T/$CASE/tmp"
+  setup "[$(issue 1 2026-11-01),$(issue 2 2026-11-02),$(issue 3 2026-11-03)]"; mkdir -p "$ST"
   {
     snapkept_line c1 1 picked ok 00 '{"title": "one"}'
     snapkept_line c1 1 landed ok 01 '{"sha": "abc", "product": false, "followups": [3]}'
@@ -39,26 +38,13 @@ snapkept_quiet() { # <s>
 }
 # A new record line, of a card no earlier line names.
 snapkept_new() { snapkept_line c9 3 picked ok 06 '{"title": "three", "repo": "new"}' >> "$ST/cards.jsonl"; }
-# A python3 on PATH that runs <shell> before the real one when it runs pylib.cardruns (once a build).
-snapkept_py() { # <shell>
-  printf '#!/usr/bin/env bash\n[[ $* != *pylib.cardruns* ]] || { %s; }\nexec %q "$@"\n' "$1" "$(command -v python3)" > "$T/$CASE/bin/python3" && chmod +x "$T/$CASE/bin/python3"
-}
-# A jq on PATH that counts the record lines from before the new one (snapkept_old) in each file and pipe it is given
-# and in its stdin when that is a pipe or a file (each read once into a copy it reads instead), and notes each run
-# that read one in <log>: how many, and its first arguments.
-snapkept_jq() { # <log>
-  cat > "$T/$CASE/bin/jq" <<EOF || fail "the shim could not be written"
-#!/usr/bin/env bash
-n=0 args=()
-for a in "\$@"; do
-  if [ -p "\$a" ] || { [ -f "\$a" ] && [[ \$a != *.jq ]]; }; then c=\$(mktemp '$T/$CASE/tmp/a.XXXXXX'); cat -- "\$a" > "\$c"; n=\$((n + \$(grep -c snapkept_old "\$c"))); a=\$c; fi
-  args+=("\$a")
-done
-if [ -p /dev/stdin ] || [ -f /dev/stdin ]; then s=\$(mktemp '$T/$CASE/tmp/s.XXXXXX'); cat > "\$s"; n=\$((n + \$(grep -c snapkept_old "\$s"))); exec < "\$s"; fi
-[ "\$n" = 0 ] || echo "\$n \${args[*]:0:3}" | cut -c1-200 >> '$1'
-exec $(type -P jq) "\${args[@]}"
-EOF
-  chmod +x "$T/$CASE/bin/jq"
+# The build's pause hook $T/$CASE/hook: a call run with CONVEYOR_SNAP_HOOK=$T/$CASE/hook, and each writer it starts,
+# runs <shell> at the pause point copied of each build (snaphook(), lib/views.sh), just after the build read its copy
+# of the card records; the other points go on at once. Each build runs it once, whichever build (snapshot(),
+# lib/snapshot.sh, or pylib.snapshot, which is given the hook as its fact snaphook) the call makes.
+snapkept_hook() { # <shell>
+  # shellcheck disable=SC2016 # the hook's own argument
+  printf '#!/usr/bin/env bash\n[ "$1" != copied ] || { %s; }\n' "$1" > "$T/$CASE/hook" && chmod +x "$T/$CASE/hook" || fail "the hook could not be written"
 }
 # The writers a reader starts in the background, waited for with no poll: a reader run with `7> $T/$CASE/<name>.pipe`
 # hands that write end to its writer (which keeps each descriptor of the reader but LOGFD and 8), and snapkept_ended
@@ -80,4 +66,28 @@ snapkept_ended() { # <name>
 snapkept_hold() { # <event>
   local evp h g; ev_pipe "$1_held" && h=$evp && ev_pipe "$1_go" && g=$evp || fail "the pipes of $1 could not be made"
   printf "! mkdir '%s' 2> /dev/null || { exec 3<> '%s' 4<> '%s'; echo held >&3; read -r -t 60 -u 4 _; }" "$T/$CASE/$1.first" "$h" "$g"
+}
+# Once the writers given the pipe <name> ended: no build is under way and the kept snapshot shows c9. A build is under
+# way from the time it dates snapshot.json.at (snapkeep) to the rename that dates the kept snapshot the same. Bug
+# (#1242): this wait took the kept lock to see that no writer held it, and a writer that found the lock taken by the
+# wait ended unbuilt (it takes any holder for a writer that builds next), so no snapshot with c9 came under load. No
+# look takes the lock.
+snapkept_building() { [ "$ST/snapshot.json.at" -nt "$ST/snapshot.json" ]; }
+snapkept_built() { # <name>
+  snapkept_ended "$1"
+  ! snapkept_building && jq -e '.belt | map(.card) | index("c9")' "$ST/snapshot.json" > /dev/null 2>&1 \
+    || fail "once the writers ended, no snapshot with c9 was in place: $(jq -c '[.belt[].card]' "$ST/snapshot.json" 2>&1)"
+}
+snapkept_ino() { ls -i "$ST/snapshot.json" | awk '{print $1}'; }
+# loop.json as <json>, and it and the pack's folder (an input by its own time, snapinputs) dated in 2000 as the rest
+# (snapkept_quiet): the kept snapshot <s> (40) s old, due on the clock alone. Sets the caller's <at>, the second it was aged.
+snapkeptidleold() { at=$EPOCHSECONDS; jq -cn "$1" > "$ST/loop.json" && snapkept_quiet "${2:-40}" && touch -t 200001010000 "$ST/loop.json" "$R/.conveyor" || fail "the fixture's times could not be set"; }
+# A reader by the case's build (snaploop, helpers/snapboth.sh), and once the writer it started ended (a build it began
+# has ended too), whether a reader prints a kept snapshot dated at or after <at>: the writer dated it again or built it
+# anew. Bug: this wait asked for an age under 10 s, and the age counts from when a build began. A build that took over
+# 10 s (under a release run's load) was too old when it was put in place, and none was due again for 30 s (SNAPOLD), so
+# each one after it came too old as well.
+snapkeptidlewait() {
+  snapkept_pipe writers; CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot < /dev/null > /dev/null 7> "$T/$CASE/writers.pipe" || fail "the reader exited non-zero"
+  snapkept_ended writers; CONVEYOR_SNAP_HOOK=$T/$CASE/hook snaploop snapshot < /dev/null | jq -e --argjson at "$at" '(.snapshotAt | fromdate) >= $at' > /dev/null
 }
