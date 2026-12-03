@@ -149,7 +149,11 @@ p_devino() { [ -z "$AT" ] || [ "${1##*/}" != "${AT##*/}" ] || $INO; real_p_devin
 # out_link names its folder itself: it also runs inside filing_read, whose own local d (the command's cwd) hides this one.
 out_link() { local d=$TMPDIR/d; mv "$d" "$d.in" && ln -s "$T/out/d" "$d"; }
 in_dir() { rm "$d" && mv "$d.in" "$d"; }
-grow() { head -c 262144 /dev/zero | tr '\0' y >> "$TMPDIR/grow.md"; }
+grow() { head -c 1048576 /dev/zero | tr '\0' y >> "$TMPDIR/grow.md"; }
+# p_stat of the open file (`-`) first counts the bytes left unread on it into LEFT, when LEFT is set.
+eval "real_$(declare -f p_stat)"
+LEFT=''
+p_stat() { [ "$1" != - ] || [ -z "$LEFT" ] || wc -c > "$LEFT"; real_p_stat "$@"; }
 # Bug caught (review F2): the path was resolved in the temp folder, then the folder became a link out of it. The file
 # opened (GOOD, in the temp folder) was checked and passed, so the hook approved the command, and gh, which opens the
 # path again, sent the file outside (OUTSIDE here). The path no longer names the file opened when the read ends, so the
@@ -186,10 +190,14 @@ for MODE in 777 775; do
   mv "$T/out/e/body.md" "$T/out/d/body.md" && rm -r "$T/out/e" && ln -s "$T/out/d" "$d" || fail "the link out was not made again"
 done
 # Bug caught: the size was counted by its own open before the read, so a file that grew after it was read whole.
-AT=$TMPDIR/grow.md BEFORE='' AFTER=grow INO=''
+# Bug caught too: a read with no bound (cat in place of head -c) reads the whole grown file, then refuses it by its
+# size, so BODY_WHY and BODY alone pass; the bytes left unread on the file open show that the read stopped early.
+AT=$TMPDIR/grow.md BEFORE='' AFTER=grow INO='' LEFT=$TMPDIR/left.n
 ! body_read "$TMPDIR/grow.md" "$M" && [[ $BODY_WHY == *'over the limit of 262144 bytes'* && -z $BODY ]] \
   || fail "a file that grew past the limit after the open was read; size read: ${#BODY}; why: $BODY_WHY"
-AT=''; unset -f cd
+[ "$(($(cat "$TMPDIR/left.n" 2>/dev/null) + 0))" -gt 0 ] \
+  || fail "the read of a file that grew to 1048578 bytes did not stop at the limit; bytes left unread: $(cat "$TMPDIR/left.n" 2>/dev/null)"
+AT='' LEFT=''; unset -f cd; rm -f "$TMPDIR/left.n"
 # The limit and an empty file: a file of exactly 262144 bytes is read whole, an empty one is read as empty.
 body_read "$TMPDIR/max.md" "$M" && [ "${#BODY}" = 262144 ] || fail "a file at the limit was not read whole; size read: ${#BODY}; why: $BODY_WHY"
 body_read "$TMPDIR/empty.md" "$M" && [ -z "$BODY" ] || fail "an empty file was not read as empty; why: $BODY_WHY"
