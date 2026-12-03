@@ -1309,8 +1309,9 @@ diff. For Python, the suite runs once, and the update reads the coverage of only
 is for each package, so the update runs again all the test files of each package that holds one of these files, or
 that holds a test file that the diff deletes. A test file that
 runs again gets its new rows. All other rows stay as they are. A file that the diff deletes or renames from leaves
-the map. The update sets `commit` to the head of main when the update started, and `made` to now. A change that
-lands on main while the update runs goes into the next update. The update keeps `built` and `seconds`, and it adds
+the map. The update sets `commit` to the head of main when the update started, and `made` to now. When a change
+lands on main while the test files run, the update fails and keeps the map as it was: the test files could have read
+the change. The next update runs them again. The update keeps `built` and `seconds`, and it adds
 `updated`: `at` (when), `seconds` (how long the update took) and `ran` (how many test files ran again). A Node test
 file that imports `claude-code/testing` does not run, so `ran` does not count it. When no test
 file must run again, the update writes the map at once with `ran` 0, and takes no test slot. Otherwise the update

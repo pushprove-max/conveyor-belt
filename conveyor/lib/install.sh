@@ -743,8 +743,9 @@ servedhere() { local m; while IFS=$'\t' read -r _ m _; do [ "$m" -ef "$MAIN" ] &
 # a release run of any project it serves is under way (relanywhere()): the restart would end the run's suite under
 # the service; it says what to run once the run ends, and fails, so setup writes no pack field the old loop would refuse.
 servicerenew() {
-  local c p r
+  local c p r e=$HERE/conveyor.sh
   servedhere && c=$(machinecommit) && enginepin p 2>/dev/null && [ -n "$p" ] && olderthan "$c" "$p" || return 0
+  [ -z "$OWN" ] || [ ! -f "$VERSIONS/$p/conveyor/conveyor.sh" ] || ! olderthan "$OWN" "$p" || e=$VERSIONS/$p/conveyor/conveyor.sh # run from an install older than the project's commit (`take wait` from the install it upgrades), install-service runs from that commit's install: it runs on the copy it is called from (conveyor.sh), and an older one may restart with no hold of the release locks (servicego()), so a release run started after the look above ended
   if [ -n "${CONVEYOR_MACHINE_ID:-}" ]; then
     echo "conveyor: the machine's Conveyor runs Conveyor commit $c, older than this project's $p: run conveyor.sh install-service in $MAIN to start it on $p" >&2
     return 0
@@ -754,7 +755,7 @@ servicerenew() {
     return 1
   fi
   echo "conveyor: the machine's Conveyor runs Conveyor commit $c, older than this project's $p: starting it again on $p"
-  (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$HERE/conveyor.sh" install-service </dev/null)
+  (cd "$MAIN" && CONVEYOR_MAIN=$MAIN "$BASH" "$e" install-service </dev/null)
 }
 # What the machine's Conveyor makes of this project's pack, when it serves the project on another commit than this
 # one: that commit's own check of the pack (its install's pack.sh). When it refuses the pack, "<its commit> TAB <the

@@ -121,6 +121,27 @@ t_servicelistbad() {
     && grep -qF "the Board runs Conveyor commit $A, older than this project's $B, but a restart could end a release run of a project of $XDG_CONFIG_HOME/conveyor/host.json, whose records do not read" <<<"$out" \
     || fail "servicerenew or boardrenew, with a host record's engine \"checkuot\", restarted the service or the Board, or did not say why: $out $(cat "$STUB/svc" 2>&1)"
 }
+# Bug: `take wait` run from the install it upgrades ($A) took the project's new commit ($B), then servicerenew() ran
+# install-service from that old install ($A's conveyor.sh: install-service is not handed on to the project's commit),
+# whose restart may not hold the release locks (servicego()), so a release run that started after its look was ended
+# by the restart. It must run $B's install-service. Odd data: no install of $B, or a run from no install (a checkout),
+# or from an install as new as $B, runs this copy's. The service manager is not under test: the call is noted alone.
+t_servicerenewnew() {
+  service_start
+  bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "install of $B failed"
+  tune --arg c "$B" '.plugin.commit = $c'
+  printf '#!/bin/sh\necho "$1 $2" >> "$STUB/renew"\n' > "$STUB/renewbash" && chmod +x "$STUB/renewbash" || fail "the bash stub was not written"
+  # A run of these cases under a machine's Conveyor carries its mark, which tells servicerenew it runs inside it.
+  fx_in "unset CONVEYOR_MACHINE_ID; servedhere() { :; }; machinecommit() { echo $A; }; relanywhere() { return 1; }
+    OWN=$A BASH=\$STUB/renewbash servicerenew >/dev/null; OWN='' BASH=\$STUB/renewbash servicerenew >/dev/null
+    OWN=$B BASH=\$STUB/renewbash servicerenew >/dev/null; mv \"\$VERSIONS/$B\" \"\$VERSIONS/$B.away\" || exit 9
+    OWN=$A BASH=\$STUB/renewbash servicerenew >/dev/null; mv \"\$VERSIONS/$B.away\" \"\$VERSIONS/$B\" || exit 9
+    echo \"here \$HERE\""
+  [ "$RC" = 0 ] || fail "servicerenew in its four runs exited $RC: $(cat "$T/$CASE/run.out")"
+  local h; h=$(sed -n 's/^here //p' "$T/$CASE/run.out")
+  [ "$(cat "$STUB/renew")" = "$V/$B/conveyor/conveyor.sh install-service"$'\n'"$h/conveyor.sh install-service"$'\n'"$h/conveyor.sh install-service"$'\n'"$h/conveyor.sh install-service" ] \
+    || fail "servicerenew, the machine on $A and the project on $B, did not run install-service from $B's install when run from $A's, or from this copy when run from a checkout, from $B's own install, or with no install of $B (each run: the conveyor.sh it ran): $(cat "$STUB/renew" 2>&1); $(cat "$T/$CASE/run.out")"
+}
 # The same on macOS: the agent is booted out and bootstrapped under the lock.
 t_servicerelrunmac() {
   service_start; fakeloops; macpath

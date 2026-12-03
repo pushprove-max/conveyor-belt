@@ -201,12 +201,15 @@ t_switchmoved() {
 # loads ($B), past the 20 newest here, after cardload() got their paths and before codediff() read them, so the card
 # ended before its first step. Here the sweep runs, in its own process, just after cardload() gets $B's copy: c-5 must
 # load on $B, and the next sweep, with no card reading, remove both copies.
+# Bug it catches too: cardload() took no shared lock (codeuse()), and the case still passed, as the sweep kept the
+# cache whole for c-5's fresh .code.pid (a card that may load with no lock). Here that .code.pid is made old before the
+# sweep, so only the lock keeps the copies.
 t_cardsweep() {
   local out c i
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; c=$ST/codecache
   for i in $(seq 1 20); do mkdir -p "$c/new$i" && touch -t 203001010000 "$c/new$i" || fail "newer cache folder $i was not made"; done
   out=$(serveeng "$D/conveyor" 'RAN=$A; eval "$(declare -f codecache | sed "1s/^codecache /realcache /")"
-    codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || ( codesweep ); }
+    codecache() { realcache "$@" || return 1; [ "$1" != "$B" ] || { touch -h -t 202001010000 "$CARDS/c-5.code.pid" && ( codesweep ); }; }
     ( cardload "$B" c-5 && echo "on $RAN" ); codesweep; ls "$ST/codecache" | grep -vc "^new" | sed "s/^/after /"' 2>&1)
   grep -qxF "on $B" <<<"$out" || fail "c-5 did not load on $B when a loop start swept the cache during its load: $out"
   grep -qxF "after 0" <<<"$out" || fail "the sweep after c-5's load did not remove the copies of $A and $B, past the 20 newest: $out"

@@ -305,6 +305,11 @@ mapbuild() { # <dir> [update]
   # An update runs only the test files mapredo() gives, and with none runs nothing: its pairs, skipped and unrun are empty.
   if [ "${2:-}" = update ]; then up=("$tmp/run" "$tmp/gone" "$tmp/unrun"); : > "$tmp/pairs"; : > "$tmp/skipped"; : > "$tmp/unrun"; mapredo "$1" "$tmp" "$sha" 2> "$tmp/err" || rc=1; fi
   [ $rc != 0 ] || { [ ${#up[@]} != 0 ] && [ ! -s "$tmp/run" ]; } || mapcollect "$1" "$lang" "$tmp" "${up[@]:0:1}" > "$tmp/pairs" 2> "$tmp/err" || rc=1
+  # An update's run read <dir>'s files as they were while it ran: a commit landed since its start (a test file that
+  # imports another source) gave it coverage of no commit it writes. Its files are run again from the map's commit at
+  # the next update, as the map there is kept; with no run, nothing was read.
+  [ $rc != 0 ] || [ ${#up[@]} = 0 ] || [ ! -s "$tmp/run" ] || [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" = "$sha" ] \
+    || { echo "main moved on from $sha while its test files ran, so the coverage read may be of a later commit" > "$tmp/err"; rc=1; }
   [ $rc != 0 ] || [ ${#up[@]} != 0 ] || [ -s "$tmp/pairs" ] || { echo 'it mapped no test file' > "$tmp/err"; rc=1; }
   sec=$((SECONDS - at))
   if [ $rc = 0 ] && mapwrite "$1" "$tmp/pairs" "$tmp/skipped" "$lang" "$sec" "$sha" "${up[@]}" 2> "$tmp/save.err"; then

@@ -245,8 +245,11 @@ branchkepttip() { # <card> <its lines> <tip now>
 # <issue>, branchissue()'s json, the owner's `Visible change approved:` and `Visible change declined:` lines on it kept after it, as cardyes()
 # (lib/testcardact.sh) adds them. A line of the old body that the new body holds already (a yes in a commit message,
 # from git again) is kept once, not added a second time: visplan() (lib/card.sh) counts each approval line. The owner's
-# decisions (the old body from its DECIDEHEAD line on, carddecide(), lib/testcardact.sh) end the new body, those lines
-# left out: bug, a decision kept on the card was lost when `retry` gave it back. An entry of another name (a split part landed by hand: its body is the part's own)
+# decisions (the old body from the section carddecide() wrote, DECIDESEC, or its first DECIDEAT line, whichever comes first: lib/testcardact.sh) end the new body, those lines
+# left out: bug, a decision kept on the card was lost when `retry` gave it back. Bug too: a DECIDEHEAD line of the
+# branch's commit message counted as that section, so `retry --fresh` kept the old message's lines after it (a
+# `Depends on:` the branch had since removed); and a decision an older engine left before that section (a second
+# decide adds the section after it) was lost. An entry of another name (a split part landed by hand: its body is the part's own)
 # stays as it is. From branchback(), which has just made the card's patch from the tip of <issue>. Takes TACARDS.lock itself, but
 # with TACARDSHELD set: testpick() holds it while it gives a card back (retry()), and a second lock of the same file
 # would wait on that one for ever.
@@ -255,14 +258,20 @@ branchkepttip() { # <card> <its lines> <tip now>
 # (DECIDEJQ, lib/testcardact.sh), which `retry` reads (ownerdecided(), commands/retry.sh).
 # shellcheck disable=SC2034 # DECIDEAT is read in lib/testcardact.sh and commands/retry.sh
 DECIDEHEAD='## Owner decisions' DECIDEAT="### The owner's decision of "
+# The jq def decidesec($h): of a body's lines (its input), the index of the section of the owner's decisions that
+# carddecide() wrote (DECIDEJQ, lib/testcardact.sh): a <h> line (DECIDEHEAD), a blank line, then the scope line of the
+# card's kind (DECIDENOTE, DECIDEPART, DECIDENOTES or DECIDECARD); null when it has none. A DECIDEHEAD line of the
+# card's own text (a land-branch card's commit message) is not that section.
+DECIDESEC='def decidesec($h): . as $o | first(range(0; length) | select($o[.] == $h and $o[. + 1] == ""
+  and ($o[. + 2] // "" | test("^Scope: .* Each decision below is the owner'"'"'s, recorded after it at the time its heading names; ")))) // null;'
 branchrebody() { # <card> <branch> <issue> [non-empty: the patch was made again from <issue>'s tip: its labels too]
   local lock='' rec
   if [ -z "${TACARDSHELD:-}" ]; then
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; the entry of card $1 is unchanged" >&2; return 1; }
   fi
   # The record and the body go to jq on its input: Linux refuses an argument over 128 KiB.
-  rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" --arg h "$DECIDEHEAD" --arg nl "${4:-}" 'input as $r | input as $n | $n.body as $b | {cards: $r | map(if .card == $c and .label == $l
-      then (.body // "" | split("\n")) as $o | ($o | index([$h])) as $d
+  rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg nl "${4:-}" "$DECIDESEC"'input as $r | input as $n | $n.body as $b | {cards: $r | map(if .card == $c and .label == $l
+      then (.body // "" | split("\n")) as $o | ([($o | decidesec($h)), ($o | map(startswith($ap)) | index(true))] | map(numbers) | min) as $d
         | .body = ([$o[] | select(test("^Visible change (approved|declined): "))] | reduce .[] as $y ({b: $b, g: [$b | split("\n")[] | sub("\r\\z"; "")]};
         ([.g | indices([$y | sub("\r\\z"; "")])[]] | first) as $i | if $i == null then .b |= sub("\n+\\z"; "") + "\n\n" + $y + "\n" else .g |= del(.[$i]) end) | .b
         | if $d == null then . else sub("\n+\\z"; "") + "\n\n" + ($o[$d:] | map(select(test("^Visible change (approved|declined): ") | not)) | join("\n") | sub("\n+\\z"; "")) + "\n" end)

@@ -203,6 +203,10 @@ t_testmapupdatefiles() {
 # marked covered unseen, and the next update never ran the test file it changed. The map takes the commit the run
 # started on. The other writer is the landing on main: here test/a.test.js's run commits on main a change that makes
 # test/b.test.js read src/a.js, at the weak point (after the diff is read, before the map is written).
+# Bug it catches too: the update then wrote its run's coverage under the commit it started on, though its test files
+# ran in the live checkout, after the landing: a landing that changed a test file's imports, and was reverted after,
+# left that coverage in the map with an empty diff, so the test file never ran again. Now the update fails, saying
+# main moved, and keeps the map; the next one runs both test files from the map's commit.
 t_testmapupdatemoved() {
   local h
   tmumap
@@ -211,12 +215,15 @@ t_testmapupdatemoved() {
       '[ "$1" != test/a.test.js ] || [ -e "$STUB/landed" ] || { touch "$STUB/landed" && cp "$STUB/b.new" test/b.test.js && git add -A && git commit -qm landed; } > /dev/null 2>&1' \
       'exec node --test "$@"' > "$STUB/file.sh" || fail "the file command"
   tmucommit "echo \"module.exports = () => 'a2';\" > src/a.js"; h=$(git -C "$R" rev-parse HEAD)
-  mapeng 'mapbuild "$R" update' || fail "the update failed: $(cat "$T/$CASE/eng.out")"
+  mapeng 'mapbuild "$R" update; echo "rc=$?"'
   [ "$(git -C "$R" rev-parse HEAD)" != "$h" ] || fail "the change did not land on main while the update ran"
-  jq -e --arg h "$h" '.commit == $h' "$R/.conveyor/test-map.json" > /dev/null || fail "the update did not write the commit its run started on ($h): $(cat "$R/.conveyor/test-map.json")"
+  grep -qx 'rc=1' "$T/$CASE/eng.out" && grep -qF "main moved on from $h while its test files ran" "$T/$CASE/eng.out" \
+    || fail "an update (mapbuild \$R update) during whose run a commit landed on main did not fail, saying main moved: $(cat "$T/$CASE/eng.out")"
+  cmp -s "$STUB/map.was" "$R/.conveyor/test-map.json" || fail "an update during whose run a commit landed changed the map: $(cat "$R/.conveyor/test-map.json")"
   : > "$STUB/ran"; mapeng 'mapbuild "$R" update' || fail "the second update failed: $(cat "$T/$CASE/eng.out")"
-  [ "$(cat "$STUB/ran")" = test/b.test.js ] || fail "the second update did not run the test file the landed change made: $(cat "$STUB/ran")"
-  mapis '.sources["src/a.js"] == ["test/a.test.js", "test/b.test.js"]' "the landed change's pair (test/b.test.js reads src/a.js) is missing"
+  [ "$(sort "$STUB/ran" | tr '\n' ' ')" = 'test/a.test.js test/b.test.js ' ] || fail "the second update did not run the test file src/a.js changed and the one the landed change made: $(cat "$STUB/ran")"
+  mapis "$(printf '.commit == "%s" and .sources["src/a.js"] == ["test/a.test.js", "test/b.test.js"]' "$(git -C "$R" rev-parse HEAD)")" \
+    "the second update did not write the head of main with the landed change's pair (test/b.test.js reads src/a.js)"
 }
 
 # Bug it catches: an update whose run failed wrote a map without the failed file's pairs, or removed the map. The map

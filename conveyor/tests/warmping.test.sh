@@ -20,7 +20,7 @@
 # signals the case's event pinged when that pipe is made (ev_pipe, tests/lib.sh), and it answers as that session, in a
 # stream: one answer of context 60043 (60000 of it a cache read) and its result; with $STUB/claude-ping-miss, the same
 # answer with no cache read (all 60040 a cache write: the cache had gone cold); with $STUB/claude-ping-lost, the error
-# of a session the CLI does not find (no turns).
+# of a session the CLI does not find (no turns); with $STUB/claude-ping-events, the events that file holds.
 pingstub() {
   mv "$STUB/claude" "$STUB/claude.shared" || return 1
   # stub: the shared claude answers a call with no tools as no session (no session id, no usage); a ping resumes one
@@ -31,6 +31,7 @@ cat > /dev/null; echo "$*" >> "$STUB/pings"; echo "${ANTHROPIC_BASE_URL:-subscri
 id='' p=''; for a in "$@"; do [ "$p" != --resume ] || id=$a; [ "$p" != --settings ] || printf '%s\n' "$a" >> "$STUB/pingsettings"
   [ "$p" != --disallowedTools ] || printf '%s\n' "$a" >> "$STUB/pingtools"; [ "$p" != --mcp-config ] || printf '%s\n' "$a" >> "$STUB/pingmcp"; p=$a; done
 [ ! -f "$STUB/claude-ping-lost" ] || { jq -cn --arg id "$id" '{type: "result", is_error: true, subtype: "error_during_execution", num_turns: 0, session_id: $id}'; exit 1; }
+[ ! -f "$STUB/claude-ping-events" ] || exec cat "$STUB/claude-ping-events"
 rd=60000 wr=40; [ ! -f "$STUB/claude-ping-miss" ] || { rd=0; wr=60040; }
 jq -cn --arg id "$id" --argjson rd "$rd" --argjson wr "$wr" '{input_tokens: 3, cache_read_input_tokens: $rd, cache_creation_input_tokens: $wr, output_tokens: 1} as $u
   | {type: "system", subtype: "init", session_id: $id}, {type: "assistant", session_id: $id, message: {id: "msg-ping", model: "m", usage: $u}},
@@ -53,7 +54,7 @@ EOF
 t_warmpingresume() {
   WARMREC=1 warmfix 60000 "$(declare -f ev_pipe ev_wait pingstub); declare -gA EV_FD=()"'
     pingstub || exit 8
-    jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}, permissions: {allow: [\"Bash\", \"Edit\"], defaultMode: \"bypassPermissions\", additionalDirectories: [\"/\"], deny: [\"Read(**/package-lock.json)\"], ask: [\"WebFetch\"]}}" > "$w.settings" || exit 8
+    jq -n "{hooks: {Stop: [{hooks: [{type: \"command\", command: \"lint-again\"}]}]}, permissions: {allow: [\"Bash\", \"Edit\"], defaultMode: \"bypassPermissions\", additionalDirectories: [\"/\"], deny: [\"Read(**/package-lock.json)\", \"Read(**/.env)\"], ask: [\"WebFetch\", \"WebSearch\"]}}" > "$w.settings" || exit 8
     FIXWARMPING=240; cl ".end -= 250"; jq .end "$w.claudelast" > "$T/$CASE/end0"; ev_pipe pinged || exit 8
     echo warm > "$w/a.txt" && git -C "$w" add -A || exit 8
     ( c=c7 n=7 wt=$w br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" pass=1 go=end
@@ -71,8 +72,9 @@ t_warmpingresume() {
     || fail "the ping on a card whose settings hold a Stop hook did not turn all hooks off (disableAllHooks): $(cat "$STUB/pingsettings" 2>&1)"
   # With the card's guards off, a ping whose settings still allow Bash and Edit could run them unguarded (git checkout of a
   # tracked file); one that dropped the card's deny or ask rules could read a file the card denies (package-lock.json).
-  jq -e '.permissions == {deny: ["Read(**/package-lock.json)"], ask: ["WebFetch"]}' "$STUB/pingsettings" > /dev/null && [[ " $(cat "$STUB/pings") " == *" --permission-mode default "* ]] \
-    || fail "the ping on a card whose settings allow Bash and Edit in bypassPermissions (with additionalDirectories), deny Read(**/package-lock.json) and ask WebFetch did not keep only the deny and ask rules, or did not run in --permission-mode default: settings $(cat "$STUB/pingsettings" 2>&1), pings $(cat "$STUB/pings" 2>&1)"
+  # Two rules in each list: a ping that kept only the first of each passed with one.
+  jq -e '.permissions == {deny: ["Read(**/package-lock.json)", "Read(**/.env)"], ask: ["WebFetch", "WebSearch"]}' "$STUB/pingsettings" > /dev/null && [[ " $(cat "$STUB/pings") " == *" --permission-mode default "* ]] \
+    || fail "the ping on a card whose settings allow Bash and Edit in bypassPermissions (with additionalDirectories), deny Read(**/package-lock.json) and Read(**/.env) and ask WebFetch and WebSearch did not keep only all the deny and ask rules, or did not run in --permission-mode default: settings $(cat "$STUB/pingsettings" 2>&1), pings $(cat "$STUB/pings" 2>&1)"
   # A build with no Serena: a ping that added an MCP server would have other tools than the session, and miss its cache.
   [ ! -e "$STUB/pingmcp" ] && [[ " $(cat "$STUB/pings") " != *" --mcp-config "* ]] \
     || fail "the ping after a build with no Serena (record mcp null) passed --mcp-config: $(cat "$STUB/pings" 2>&1)"
@@ -198,6 +200,41 @@ EOF
   [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | test("cache"))' "$T/$CASE/warmrec" > /dev/null \
     || fail "a ping that read no cache (cache read 0, write 60040) was not recorded as one warm line, result failed, with a reason that names the cache: $(cat "$T/$CASE/warmrec")"
   recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: warmping() took the cache read from the result's usage, not the last answer's: here each result's
+# usage says the opposite of the answers (the stub's own fixtures copy one into the other, so they cannot tell). Odd
+# data: an answer with no usage, or an empty one, is no cache read; of two answers, the last one decides (a stale first
+# answer that read the cache does not). Each try must keep <worktree>.claudelast as it was unless the ping is ok.
+t_warmpingusage() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    u() { jq -cn --argjson rd "$1" '{input_tokens: 3, cache_read_input_tokens: $rd, cache_creation_input_tokens: (60040 - $rd), output_tokens: 1}'; }
+    try() { # <label> <the result's usage> <each answer's message usage, - for none>...
+      local l=$1 r=$2 a; shift 2
+      { jq -cn '{type: "system", subtype: "init", session_id: "b1-2"}'
+        for a in "$@"; do jq -cn --arg a "$a" '{type: "assistant", session_id: "b1-2", message: ({id: "msg-ping", model: "m"} + if $a == "-" then {} else {usage: ($a | fromjson)} end)}'; done
+        jq -cn --argjson u "$r" '{type: "result", is_error: false, subtype: "success", result: "OK", num_turns: 1, session_id: "b1-2", usage: $u}'; } > "$STUB/claude-ping-events"
+      jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
+      cp "$w.claudelast" "$T/$CASE/before"; rm -f "$w.warm" "$w.warm.out"
+      if warmping "$w"; then a=ok; else a=failed; fi
+      cmp -s "$T/$CASE/before" "$w.claudelast" && echo "$l: $a, kept" || echo "$l: $a, $(jq -c .ctx "$w.claudelast")"
+    }
+    try "answer hit, result miss" "$(u 0)" "$(u 60000)"
+    try "answer miss, result hit" "$(u 60000)" "$(u 0)"
+    try "answer with no usage" "$(u 60000)" -
+    try "answer with empty usage" "$(u 60000)" '{}'
+    try "stale hit, last miss" "$(u 60000)" "$(u 60000)" "$(u 0)"
+    try "stale miss, last hit" "$(u 0)" "$(u 0)" "$(u 60000)"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "the warmping() tries exited $RC: $(cat "$T/$CASE/run.out")"
+  local want
+  want=$(printf '%s\n' "answer hit, result miss: ok, 60043" "answer miss, result hit: failed, kept" "answer with no usage: failed, kept" \
+    "answer with empty usage: failed, kept" "stale hit, last miss: failed, kept" "stale miss, last hit: ok, 60043")
+  [ "$(grep -E '^[a-z].*: (ok|failed), ' "$T/$CASE/run.out")" = "$want" ] \
+    || fail "warmping <worktree> did not take the cache read of the last answer alone (each try: its result, the record kept or its new ctx): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the ping resumed the session with other tools than the build had (--tools "", no --disallowedTools,

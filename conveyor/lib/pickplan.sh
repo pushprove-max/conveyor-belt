@@ -104,3 +104,11 @@ tcback() { # <keep: tcfirst()'s, a json list or null>
   [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && endedrecs) && have=$(partfree "$rec" "$have") && partshut "$rec" "$have" > /dev/null; }
   exec {lock}>&-
 }
+# In pickrun() (lib/pick.sh), for PICKEMPTY: true when no issue is ready (<the queue's lines>, its u) and, but in a pick
+# of retried, no card with no GitHub issue is either, whatever lane would take it (testpick() looking only, TCPROBE):
+# Tests page cards that no free lane takes are no empty queue. False when that look fails.
+pickempty() { # <the queue's lines> <the open issues json> [retried or ""]
+  local k
+  [ -z "${1//[[:space:]]/}" ] || return 1
+  [ -n "${3:-}" ] || [ ! -s "${TACARDS:-}" ] || { k=$(TCPROBE=1 testpick "$2") && [ -z "$k" ]; }
+}

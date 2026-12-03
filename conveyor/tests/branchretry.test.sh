@@ -32,7 +32,7 @@ brsetup() {
     printf 'a\nb\nc\n' > "$R/s.txt" && git -C "$R" add s.txt && git -C "$R" commit -qm 'test: s.txt' && lane "$b" s.txt "$(printf 'a\nb\nC')" \
       && printf 'A\nb\nc\n' > "$R/s.txt" && git -C "$R" commit -qam 'test: main changes line 1' || fail "the drifted branch $b could not be made"
   else
-    lane "$b" s.txt tip || fail "branch $b could not be made"
+    lane "$b" s.txt tip "${BRMSG:-}" || fail "branch $b could not be made" # BRMSG: the commit's message, lane()'s own when unset
   fi
   if [ "${1:-}" = keep ]; then
     lane kw s.txt kept && git -C "$R" diff --binary main kw > "$T/$CASE/kept.patch" || fail "the kept patch could not be made"
@@ -459,6 +459,56 @@ t_branchdecide() {
   [[ $b == *"change of branch lb"*"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"$'\n\n'"> Keep the kept patch." ]] \
     && [ "$(grep -c '^## Owner decisions$' <<<"$b")" = 1 ] \
     || fail "after decide $BRC, retry $BRC and retry $BRC --fresh, the entry's body lacks the branch's text or the decision, or holds the decisions twice: $b"
+}
+
+# BRDEPMSG: a commit message whose own text has the owner's decisions heading, then a `Depends on: #9`.
+BRDEPMSG=$'fix(tooling): lb change\n\n## Owner decisions\nDepends on: #9'
+# Bug it catches: a `## Owner decisions` line of the branch's commit message counted as the section decide writes. The
+# first decide then added no heading nor scope line (DECIDEJQ), and once the branch was amended to drop its
+# `Depends on: #9`, `retry --fresh` kept the old message from that line on (branchrebody()), so the next card still
+# waited for #9. Now decide writes its own section, and `retry --fresh` keeps it alone.
+t_branchdecidedep() {
+  local out b
+  BRMSG=$BRDEPMSG brsetup keep
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) || fail "decide $BRC failed: $out"
+  [[ $(brbody "$BRC") == *"Depends on: #9"*"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"> Keep the kept patch." ]] \
+    || fail "decide $BRC, whose commit message has '## Owner decisions' then Depends on: #9, wrote no section of its own after that text: $(brbody "$BRC")"
+  git -C "$T/$CASE/lane-lb" commit -q --amend -m 'fix(tooling): lb change' || fail "branch lb could not be amended"
+  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh failed: $out"
+  b=$(brbody "$BRC")
+  ! grep -qF 'Depends on' <<<"$b" && [ "$(grep -c '^## Owner decisions$' <<<"$b")" = 1 ] \
+    && [[ $b == *"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"$'\n\n'"> Keep the kept patch." ]] \
+    || fail "retry $BRC --fresh after decide $BRC and an amend of lb that drops '## Owner decisions' and Depends on: #9 kept that dependency, or lost the decision: $b"
+}
+# Bug it catches (stale data): an entry an older engine's decide left with no section of its own (the decision under
+# the commit message's `## Owner decisions` line, no scope line) still gave `retry --fresh` the old message's
+# `Depends on: #9`; the decision is kept from its own heading (DECIDEAT) on, once.
+t_branchdecidedepold() {
+  local out b
+  BRMSG=$BRDEPMSG brsetup keep
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) || fail "decide $BRC failed: $out"
+  jq --arg c "$BRC" '.cards |= map(if .card == $c then .body = "fix(tooling): lb change\n\n## Owner decisions\nDepends on: #9\n\n### The owner'"'"'s decision of 2025-11-30T02:43:00Z\n\n> Keep the kept patch.\n" else . end)' \
+    "$ST/testactions/cards.json" > "$T/$CASE/cards.json" && mv "$T/$CASE/cards.json" "$ST/testactions/cards.json" || fail "the older entry could not be written"
+  git -C "$T/$CASE/lane-lb" commit -q --amend -m 'fix(tooling): lb change' || fail "branch lb could not be amended"
+  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh failed: $out"
+  b=$(brbody "$BRC")
+  ! grep -qF 'Depends on' <<<"$b" && [ "$(grep -c "^### The owner's decision of 2025-11-30T02:43:00Z$" <<<"$b")" = 1 ] && [[ $b == *"> Keep the kept patch." ]] \
+    || fail "retry $BRC --fresh of an older entry (its decision under the commit message's '## Owner decisions' and Depends on: #9) kept that dependency, or lost the decision: $b"
+}
+# Bug it catches (stale data, two items): a second decide on an entry an older engine left puts a section of its own
+# after the first decision, and `retry --fresh` kept only that section, losing the first decision.
+t_branchdecidedepold2() {
+  local out b
+  BRMSG=$BRDEPMSG brsetup keep
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) || fail "decide $BRC failed: $out"
+  jq --arg c "$BRC" '.cards |= map(if .card == $c then .body = "fix(tooling): lb change\n\n## Owner decisions\nDepends on: #9\n\n### The owner'"'"'s decision of 2025-11-30T02:43:00Z\n\n> Keep the kept patch.\n" else . end)' \
+    "$ST/testactions/cards.json" > "$T/$CASE/cards.json" && mv "$T/$CASE/cards.json" "$ST/testactions/cards.json" || fail "the older entry could not be written"
+  out=$(CONVEYOR_NOW=1764470640 loop decide "$BRC" 'Use the current branch tip.' 2>&1) || fail "second decide $BRC failed: $out"
+  git -C "$T/$CASE/lane-lb" commit -q --amend -m 'fix(tooling): lb change' || fail "branch lb could not be amended"
+  out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC --fresh failed: $out"
+  b=$(brbody "$BRC")
+  ! grep -qF 'Depends on' <<<"$b" && [ "$(grep -c '^> Keep the kept patch.$' <<<"$b")" = 1 ] && [[ $b == *"> Keep the kept patch."*"> Use the current branch tip." ]] \
+    || fail "retry $BRC --fresh of an older entry with a second decision (decide 'Use the current branch tip.' after 'Keep the kept patch.') kept Depends on: #9, or lost or doubled a decision: $b"
 }
 
 # Review F1 of #2586's follow-up. Bug it catches: decide on a blocked land-branch card picked before picked lines named

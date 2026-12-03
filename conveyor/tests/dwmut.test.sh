@@ -57,7 +57,8 @@ t_dwmutitem() {
 t_dwmutoff() {
   local out
   out=$(dmrun off "$DMBODY" "$DMREPLY")
-  grep -qxF "$DMWHY" <<<"$out" && grep -qxF -- '- tests catch at least 70% of mutants' <<<"$out" \
+  # The line under the heading: the issue's own Done-when section holds the same item, so a heading with no item passed.
+  [ "$(grep -xF -A1 "$DMWHY" <<<"$out" | sed -n 2p)" = '- tests catch at least 70% of mutants' ] \
     || fail "the brief does not list the 70% item under Withdrawn: $out"
   ! grep -qx -- '- the parser handles empty input' <<<"$(sed -n "/^$DMWHY\$/,\$p" <<<"$out")" \
     || fail "the brief withdrew the parser item too: $out"
@@ -92,15 +93,21 @@ t_dwmutkept() {
 
 # Bug it catches: `conveyor.sh precheck` did not load the rule (mutwhen()) and asked a session for the withdrawn D2
 # that the engine counts as met. A CLI smoke: what is under test is the command's own loading of the engine files.
+# Bug it catches too: a precheck that skipped the Done-when form (dwform()) passed the case: it must pass the reply that
+# answers D1 and still refuse one that answers no item, for its D1 alone.
 t_dwmutprecheck() {
-  local out
+  local out rc=0
   setup "[$(issue 7 2026-01-01 | jq -c --arg b "$DMBODY" '.body = $b')]"
   loop control rules mutwhen=off > /dev/null || fail "control rules mutwhen=off was refused"
   fx_wt 'echo two >> a.txt' b.txt one
   printf '%s\n' "$DMREPLY" > "$T/$CASE/reply"
-  out=$(cd "$FXWT" && CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" precheck 7 "$T/$CASE/reply" 2>&1)
-  ! grep -q 'D2' <<<"$out" && ! grep -q 'conveyor precheck:' <<<"$out" \
-    || fail "precheck 7 on a reply that answers D1 alone, D2 withdrawn, asked for D2 or did not run: $out"
+  out=$(cd "$FXWT" && CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" precheck 7 "$T/$CASE/reply" 2>&1) || rc=$?
+  [ "$rc" = 0 ] && grep -qxF 'precheck: passed' <<<"$out" && ! grep -q 'D2' <<<"$out" && ! grep -q 'conveyor precheck:' <<<"$out" \
+    || fail "precheck 7 on a reply that answers D1 alone, D2 withdrawn, asked for D2 or did not pass (exit $rc): $out"
+  printf 'Done.\n' > "$T/$CASE/reply"; rc=0
+  out=$(cd "$FXWT" && CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" precheck 7 "$T/$CASE/reply" 2>&1) || rc=$?
+  [ "$rc" = 1 ] && grep -qF 'D1: no `D1 met:`' <<<"$out" && ! grep -q 'D2' <<<"$out" \
+    || fail "precheck 7 on a reply that answers no item, D2 withdrawn, did not fail for D1 alone (exit $rc): $out"
 }
 
 DMGONE='every Done-when item asks for a mutation result, and the rule Mutation checks is off'
