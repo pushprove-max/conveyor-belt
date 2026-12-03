@@ -366,12 +366,11 @@ shutends() { # <card id> <step>
   elif [ "$2" = land ] && [ "$w" != cap ]; then echo "conveyor: card $1 is in its land step; it is left to land" >&2; return 1
   elif [ "$q" = file ]; then echo "conveyor: card $1 has begun filing its follow-ups or the slices of its issue; it is left to finish" >&2; return 1; fi; echo "$n"
 }
-# run()'s cards in progress (running), set in run()'s own variables: its jobs less the push (pusher) and the other
-# jobs beside the cards (the heal passes, HEALSREJUDGER and HEALSFIXER, among them), and the cards it took over (took). A push so leaves its builder slot free. runcards: the card
-# ids of those it counts, one a line, from the same read of the jobs: one whose job ended, not yet reaped, is in neither.
+# run()'s cards in progress (running), set in run()'s own variables: the cards it holds (mine) whose job still runs, and the cards it took over (took).
+# Any other job (the push, the heal passes, the timer, a job no name holds) is no card: a push leaves its builder slot free, and a `run` with no card
+# left may end (runends()). runcards: the card ids it counts, one a line, from the same read of the jobs: one whose job ended, not yet reaped, is not counted.
 cardsrun() {
-  local p; p_jobs; runcards=''; for p in "${!mine[@]}"; do { [[ -v took[$p] ]] || grep -qxF -- "$p" <<<"$P_JOBS"; } && runcards+=${mine[$p]%% *}$'\n'; done
-  running=$(($(printf '%s' "$P_JOBS" | grep -cvx -e "${pusher:-0}" -e "${tester:-0}" -e "${taker:-0}" -e "${muter:-0}" -e "${sorter:-0}" -e "${prober:-0}" -e "${merger:-0}" -e "${fixer:-0}" -e "${asker:-0}" -e "${HEALSREJUDGER:-0}" -e "${HEALSFIXER:-0}") + ${#took[@]}))
+  local p; p_jobs; runcards=''; running=0; for p in "${!mine[@]}"; do { [[ -v took[$p] ]] || grep -qxF -- "$p" <<<"$P_JOBS"; } && { runcards+=${mine[$p]%% *}$'\n'; running=$((running + 1)); }; done
 }
 # The wait that ends a turn, in run()'s own variables: until the turn's timer, one of the loop's cards (mine), the
 # push (pusher), the machine hold's look (prober, which runends() waits for) or the sort the pick waits for (sorter,
@@ -676,7 +675,7 @@ turnask() {
   [ "$asking" != 1 ] || [ -z "$issues" ] || umbrellas "$issues"
   # The sample of the minute, and while a card is in progress a weekly limit reading (reading() asks at
   # most every LIMIT_TTL seconds). Both are taken out of the loop's job list (they may take seconds: the sample asks
-  # GitHub for the queue, and a job of the loop's would count as a card).
+  # GitHub for the queue, and no turn waits for them).
   if [ $((SECONDS - sampled)) -ge "$SAMPLE" ]; then
     sampled=$SECONDS; ( sample "$building" "$cap" "$now" "$mhold" >/dev/null 2>&1 8>&- & )
     [ "$running" = 0 ] || ( reading >/dev/null 2>&1 8>&- & )

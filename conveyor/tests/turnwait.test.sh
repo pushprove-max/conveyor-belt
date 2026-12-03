@@ -90,6 +90,28 @@ t_runghostjob() {
   unset -f jobs
 }
 
+# Bug (harmbatchloop timed out after all four cards finished): cardsrun() counted as a card every live job of the loop
+# that no side-job name (pusher, prober and the rest) held, so a job that is no card kept running at 1 with mine empty,
+# and runends() never let the second `run` end: it waited one POLL after another. Here a live job no name holds runs
+# beside one card; only the card counts, and once it has ended the run may end.
+t_runstrayjob() {
+  eval "$(sed -n '/^cardsrun() {/,/^}/p; /^runends() {/,/^}/p' "$SRC/lib/run.sh")"
+  declare -f cardsrun runends >/dev/null || fail "no cardsrun() or runends() in lib/run.sh"
+  # shellcheck disable=SC2034 # took, serve, pusher, waits and prober are read by the cardsrun() and runends() under test
+  local -A mine=() took=()
+  # shellcheck disable=SC2034
+  local running runcards stray card serve='' pusher='' waits='' prober='' got
+  sleep 30 & stray=$! # sleep: a live job of the loop that is no card and that no side-job name holds
+  sleep 30 & card=$!; mine[$card]='c1-1 1' # sleep: a card that still builds
+  cardsrun; got="$running ${runcards//$'\n'/ }"
+  kill "$card" 2>/dev/null; wait "$card" 2>/dev/null; unset 'mine[$card]'
+  cardsrun; got+="| $running"
+  runends; got+=" ends $?"
+  kill "$stray" 2>/dev/null; wait "$stray" 2>/dev/null
+  [ "$got" = '1 c1-1 | 0 ends 0' ] \
+    || fail "with a live job that is no card beside card c1-1, then with the card gone, cardsrun() and runends() gave '$got', not '1 c1-1 | 0 ends 0': the job was counted as a card"
+}
+
 # Bug (1.12.0 release, serve): a `run` counted its cards running (cardsrun()) after its turn's turnended() had looked at
 # them, so a card whose job ended between the two was in no count and was not ended: the run ended with the card still
 # in mine, its <card>.exit left in the cards folder, and any process of it left holding the run lock. Here run() picks
