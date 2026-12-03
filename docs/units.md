@@ -282,7 +282,7 @@ A word wider than the pane breaks between whole characters.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some. The count
   holds only the problems that are not filed yet. When the Foreman says that a problem was filed (`filed as #<n>`),
-  the problem leaves the count.
+  the problem leaves the count. A line in the file that already has `filed as #<n>` is not counted.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit.

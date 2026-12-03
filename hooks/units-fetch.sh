@@ -215,8 +215,9 @@ else
 fi
 foreman_line
 # The plugin problems the Foreman noted (conveyor/foreman/stop.sh, one "- " line each in plugin-bugs.md), printed only
-# when there is one: pluginbugs <how many> <the file>.
-n=0; [ -z "$fd" ] || n=$(grep -c '^- ' "$fd/plugin-bugs.md" 2>/dev/null) || n=0
+# when there is one: pluginbugs <how many> <the file>. A note that already names its issue ("filed as #<n>") is not
+# counted, as the Foreman's start-up text does not list it to file (foreman.sh context_notes, the same test).
+n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vciE '[ ,;]filed as #[1-9][0-9]*[[:space:]]*\.? · evidence: ') || n=0
 [ "$n" -eq 0 ] || printf 'pluginbugs\t%s\t%s\n' "$n" "$fd/plugin-bugs.md"
 # The test map of this checkout's project (`conveyor.sh testmap`, lib/testmap.sh mapstate()): testmap <its state, one
 # JSON object>, printed only in a checkout with Conveyor's project settings, and read where Conveyor runs for it. Here,

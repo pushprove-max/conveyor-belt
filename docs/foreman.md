@@ -531,7 +531,9 @@ part on its own line, as `Cause (not checked): <text>`.
 Each such problem also goes into `plugin-bugs.md` in the Foreman's folder, one line each: the time, the card, what the
 Foreman saw and the evidence path. A line with `filed as #<n>` does not go into the file. It removes the line of
 the same card and the same command or step (the text before the first comma), and an older line of that problem that
-already has an issue number. A line for another card or another command stays. Upper and lower case in a command are
+already has an issue number. It also removes an older line that has the command after `cause not checked:` and
+only other parts of the filed line before it, such as `it should pass, cause not checked: setup fails`. A part of
+the filed line's own `cause not checked:` part does not count. A line for another card or another command stays. Upper and lower case in a command are
 different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
 the path of that file.
 

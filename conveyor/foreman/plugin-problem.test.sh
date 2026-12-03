@@ -457,6 +457,28 @@ t_filedcase() {
     || fail "the reply 'git -c fails, ..., filed as #12' removed the note of 'git -C' or kept its own: $(cat "$FD/plugin-bugs.md")"
 }
 
+# Bug (#2693 review F2): the hook before that card saved 'setup fails [likely], it should pass' with its command moved
+# behind the next clause ('it should pass, cause not checked: setup fails'), so filing 'setup fails' left that note in
+# /units. The note of another problem whose unchecked cause is 'setup fails' stays.
+t_filedmoved() {
+  fixture filedmoved https://github.com/example/alpha
+  local pre='Plugin problem (for the conveyor-belt repo):'
+  local keep='- 2026-11-20T09:10:00Z · card - · git push fails, cause not checked: setup fails · evidence: -'
+  printf '# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n%s\n%s\n%s\n' \
+    '- 2026-11-20T09:00:00Z · card - · it should pass, cause not checked: setup fails · evidence: -' "$keep" \
+    '- 2026-11-20T09:20:00Z · card - · setup fails, it should pass, cause not checked: npm ci runs twice, card -, evidence - · evidence: -' > "$FD/plugin-bugs.md"
+  local before; before=$(cat "$FD/plugin-bugs.md")
+  # Bug (review E1 of this fix): the filed line's own cause part counted as its clauses, so filing 'npm ci runs twice'
+  # with 'setup fails' in its unchecked cause erased the unfiled 'setup fails' note that names it only as its cause.
+  out=$(turn u0 "$pre npm ci runs twice, install repeats during setup, it should run once, cause not checked: the first run exits early, setup fails, card -, evidence -, filed as #451")
+  [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  [ "$(cat "$FD/plugin-bugs.md")" = "$before" ] \
+    || fail "the reply 'npm ci runs twice, ..., cause not checked: the first run exits early, setup fails, ..., filed as #451' removed a note of another problem: $(cat "$FD/plugin-bugs.md")"
+  out=$(turn u1 "$pre setup fails, it should pass, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$keep" ] \
+    || fail "the reply 'setup fails, it should pass, card -, evidence -, filed as #12' did not remove the older note 'it should pass, cause not checked: setup fails' alone: $(cat "$FD/plugin-bugs.md")"
+}
+
 # Bug (#2693 review F4, F5): a note that already held "filed as #<n>" (the hook saved filed lines before #2693) was
 # never removed, even when the Foreman filed it again, so /units counted it for ever. Filing it again removes it; the
 # unfiled note of another problem stays and is the one counted.

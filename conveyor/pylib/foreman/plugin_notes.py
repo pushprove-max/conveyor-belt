@@ -139,13 +139,28 @@ def command_of(text):
     return s[:1].translate(ASCIILOWER) + s[1:]
 
 
+def moved_command(text, what):
+    """True when the note TEXT is the filed line WHAT as the hook before #2693 saved it with a [likely] first clause: that
+    clause moved behind the clauses after it ("it should pass, cause not checked: setup fails" for "setup fails
+    [likely], it should pass"). Its cause part starts with the filed command, and each clause before that part is one of
+    the filed line's other clauses outside its own cause part: a note of another problem whose unchecked cause only
+    names that command ("git push fails, cause not checked: setup fails") stays, and so does one whose clauses the
+    filed line names only in its unchecked cause."""
+    def cause_at(cs):
+        return next((i for i, c in enumerate(cs) if c.lower().startswith("cause not checked:")), len(cs))
+    note, line = (x.replace("; ", ", ").split(", ") for x in (text, what))
+    k, own = cause_at(note), {c.strip() for c in line[1:cause_at(line)]}
+    return 0 < k < len(note) and command_of(note[k]) == command_of(what) and all(c.strip() in own for c in note[:k])
+
+
 def unnote(notes, card, what):
     """The notes' text without each note that has the card (- for none) and the command or step (command_of) of a
     filed line, WHAT (its text without [likely] and the "filed as" end): that line says the problem is filed. A note
     that already names its issue ("filed as #<n>", saved by the hook before filed lines were left out) goes too, so
     /units does not count it. A note for another card, or another command on the same card, may be a different problem
     and stays; so does the header. None when no note is removed. A note starts with its line's command (plug_cause),
-    so the rest of the filed line's words may differ."""
+    so the rest of the filed line's words may differ; an older note that has it behind its first clause goes too
+    (moved_command)."""
     lines, kept, w = notes.split("\n"), [], command_of(what)
     for x in lines:
         i = x.find(" · card ")
@@ -154,7 +169,7 @@ def unnote(notes, card, what):
             j = r.find(" · ")
             t = r[j + len(" · "):] if j >= 0 else ""
             e = t.rfind(" · evidence: ")
-            if j >= 0 and e >= 0 and r[:j] == card and command_of(t[:e]) == w:
+            if j >= 0 and e >= 0 and r[:j] == card and (command_of(t[:e]) == w or moved_command(t[:e], what)):
                 continue
         kept.append(x)
     return None if len(kept) == len(lines) else "\n".join(kept)
