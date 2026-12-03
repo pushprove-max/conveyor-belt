@@ -1098,7 +1098,8 @@ note that its change could not be kept is counted. A block of a session that mad
 change and said why in its last reply is not counted: the reply gives the cause of that card. At most 3 such issues are open at a
 time (`conveyor/README.md`, Repeat issues). In a project that is not the plugin's own repository, Conveyor files no
 issue in the project's repository. It writes a plugin-problem note in place of the issue. The Board's Plugin problems
-pane shows the note, and you can file it in the plugin's repository or dismiss it.
+pane shows the note, and you can file it in the plugin's repository or dismiss it. A Board that reads a separate build
+machine shows the build machine's notes too.
 
 The full test suite of this repository, `.conveyor/test-full.sh`, runs each area file under `conveyor/tests/`. It
 does not run the whole engine test, so each engine case runs once ([releases.md](releases.md)).

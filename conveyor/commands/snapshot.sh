@@ -113,7 +113,7 @@ snapask() { # <since> [nowait]
 # (watch.py SNAPSHOT_LIMIT) left its marker, and nothing else removes it. kill -0 is a builtin, so a build with no
 # such marker runs no program more. It also fails for a pid it may not signal (another user's): that call, with its
 # marker gone, builds its own after this one.
-# KEPT.notes names the Foreman's plugin-bugs.md the build read its priceNotes from (SNAPNOTES, snapshot()), written in
+# KEPT.notes names the Foreman's plugin-bugs.md the build read its priceNotes and repeatNotes from (SNAPNOTES, snapshot()), written in
 # place as the build reads it (no program more): snapprint leaves those notes out once that file is newer than KEPT.
 # KEPTREAD holds how many lines each card had in the copy of the card records the kept snapshot's build took
 # (`<count>\t<card>`, one card a line: snapcopy keeps them with its copy, so a build never reads the whole records to
@@ -374,7 +374,7 @@ snapprint() {
   # pushed) leaves it when the records now hold it neither blocked nor waiting (recordsNow): retry took its lines out.
   # One the records still hold stays: a land-branch card can start beside a blocked card of its issue (pickbranch(),
   # lib/lane.sh). #1633: a retried issue building read "card blocked: retry" in the Foreman's status and stayed in
-  # Needs you until the next build. The kept priceNotes are left out
+  # Needs you until the next build. The kept priceNotes and repeatNotes are left out
   # ([]) when the plugin-bugs.md they were read from (KEPT.notes) changed after the build began: stop.sh can have
   # marked one filed, or the Board's File or Dismiss taken it out, and a Board on another machine would add it to its own notes again. The next build gives
   # them as the file holds them then. With no KEPT.notes (a kept snapshot an older engine built, or one whose file
@@ -388,8 +388,8 @@ snapprint() {
       | ([.open | objects | .issues | arrays | .[] | objects | select(.issue | numbers) | {key: (.issue | tostring), value: ({by, from} | with_entries(select(.value != null)))}] | from_entries) as $kbi
       | ([.queue | objects | .cards | arrays | .[] | objects | select(.from | strings) | {from} as $f | (.pins // [.card])[] | strings | {key: ., value: $f}] | from_entries) as $kbe
       | def bykept: $kbc[.card | strings] // (if (.issue // 0) == 0 then [(.entry, .card) | strings | $kbe[.] // empty] | first // {} else $kbi[.issue | tostring] // {} end); .'
-  if { read -r pf < "$KEPT.notes"; } 2>/dev/null; then [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ] || jf='.priceNotes = []'
-  else jf='.priceNotes = []'; fi
+  if { read -r pf < "$KEPT.notes"; } 2>/dev/null; then [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ] || jf='.priceNotes = [] | .repeatNotes = []'
+  else jf='.priceNotes = [] | .repeatNotes = []'; fi
   # health.loop as loop.json (SAYS) says now, as recordsNow is: true while the process it names runs and started when
   # it says (p_alive), else false. A loop that starts writes loop.json, and one that ends changes no file, so the kept
   # snapshot can say either wrong until the next build, and the stream built one with --fresh for each (watch.py).

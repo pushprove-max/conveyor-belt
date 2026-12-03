@@ -61,7 +61,7 @@ def out(i):
     tsk = g(g(ctl, "rules"), "testskip")
     built = i["built"]
     r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s, pg), "mainTest": i["mt"],
-         "priceNotes": i["pn"].get("notes"), "priceFiled": i["pn"].get("filed"), "fullTest": i["ft"], "suites": i["su"], "release": release.withwarnings(i["rl"], i["su"]),
+         "priceNotes": i["pn"].get("notes"), "priceFiled": i["pn"].get("filed"), "repeatNotes": i["pn"].get("repeats", []), "fullTest": i["ft"], "suites": i["su"], "release": release.withwarnings(i["rl"], i["su"]),
          "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": queue(s), "open": openpart(s), "control": ctl, "modelSettings": i["settings"],
          "accounts": i["accts"], "limits": i["ga"],
          "inFlight": cards.inflight(s.c),

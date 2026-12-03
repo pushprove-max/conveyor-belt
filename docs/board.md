@@ -599,7 +599,9 @@ is.
   host over SSH copies the host's notes about a model with no built-in price. It removes such a copy, unless it was
   filed on this Board, by itself when it
   refreshes after the host filed or dismissed that note, or, for a host that does not say so, when the host no longer
-  gives the note. You do not click **Dismiss** for it. When no note is left and no link to a filed issue shows, the
+  gives the note. You do not click **Dismiss** for it. Such a Board also copies the host's repeated-block notes, one
+  note for each repeated cause, so you can file or dismiss them here. A note you dismiss here does not come back from
+  the host. When no note is left and no link to a filed issue shows, the
   pane goes away.
 - To file a note, click **File on GitHub** in its row. A preview opens below the note. The title is the first clause
   of the note. A note made only of an unchecked cause takes its title from the first clause of the cause. The body holds

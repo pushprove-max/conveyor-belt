@@ -847,6 +847,21 @@ run
 [ "$(grep -c '^- ' "$SN")" = 1 ] && grep -q 'new-5: x filed as #12' "$SN" \
   || fail "with priceFiled naming both models, the unfiled note added here is not taken out, or the one filed here is: $(cat "$SN")"
 q '.panels.health.data.pluginBugs | map([.repo, (.notes | length)]) == [["sample", 1]]' "Plugin problems still shows a note filed on the host"
+# Bug (repeatnote(), conveyor/lib/repeats.sh): the host's repeated-block notes stayed in its own plugin-bugs.md, and the
+# Board here added only its notes for models with no built-in price, so Plugin problems could not show, file or
+# dismiss them. Each of two signatures is added once (a snapshot that gives one twice adds it once); a line of two
+# lines and a filed line are not added; one dismissed here does not come back from the host's snapshot.
+RN1='- 2026-12-02T09:00:00Z · card c20261202T090000-sample-3 · Repeated block: build: the process was gone (pid N) (3 cards in 30 days): build: the process was gone (pid 4242) · evidence: repeats.json in the state folder'
+RN2='- 2026-12-02T09:00:00Z · card c20261202T090000-sample-4 · Repeated block: review N: cause (3 cards in 30 days): review 1: cause · evidence: repeats.json in the state folder'
+RS=$(jq -cn --arg a "$RN1" --arg b "$RN2" '{repeatNotes: [$a, $b, $a, "\($b)\n- x", ($b | sub("cause ·"; "c filed as #4 ·") | sub("review N: cause"; "review N: c"))]}')
+answer "$(snap "$RS")" "$P_URL" 1794000000 "$(snap)" "$C_URL" 0
+run
+[ "$(grep ' · Repeated block: ' "$SN")" = "$RN1"$'\n'"$RN2" ] || fail "the host's repeated-block notes ($RS) were not added here once each: $(cat "$SN")"
+q '.panels.health.data.pluginBugs[0].notes | map(.line | select(contains(" · Repeated block: "))) | length == 2' "Plugin problems does not show the host's two repeated-block notes"
+grep -vxF -- "$RN1" "$SN" > "$SN.new" && mv "$SN.new" "$SN"
+run
+[ "$(grep -c ' · Repeated block: ' "$SN")" = 1 ] && grep -qxF -- "$RN2" "$SN" || fail "a repeated-block note dismissed here came back from the host's snapshot ($RS): $(cat "$SN")"
+[ "$(sort "${SN%/*}/repeat-notes.txt" 2>&1)" = $'build: the process was gone (pid N)\nreview N: cause' ] || fail "repeat-notes.txt does not list each added signature once: $(cat "${SN%/*}/repeat-notes.txt" 2>&1)"
 # Bug (R10): with the Board's checkout and the build machine's at the same path, the record's main exists here too, and
 # the host's note was never added: the import ran only for a main not on this machine. ssh names the host.
 mkdir -p "$T/same/conveyor/state/foreman"

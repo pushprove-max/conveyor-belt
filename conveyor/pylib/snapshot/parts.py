@@ -249,6 +249,7 @@ def testrulesburst(f):
 
 
 NOPRICE = re.compile(r" · No built-in price for (?P<m>[^ :]+): ")
+REPEATNOTE = re.compile(r" · Repeated block: (?P<s>.+?) \([0-9]+ cards in [0-9]+ days\): ")  # repeatnote(), lib/repeats.sh
 FILED = re.compile(r"filed as #[1-9][0-9]*[ \t\r\n\f\v]*\.? · evidence: ", re.IGNORECASE)
 
 
@@ -287,8 +288,9 @@ def foremandir(f):
 
 
 def notes(f, pnm):
-    """(pn, the notes file): the plugin problem notes for the models with no price, and the models filed."""
-    pn, d = {"notes": [], "filed": []}, foremandir(f)
+    """(pn, the notes file): the plugin problem notes for the models with no price, the models filed, and the open
+    repeated-block notes (repeats) whose signature no filed line names."""
+    pn, d = {"notes": [], "filed": [], "repeats": []}, foremandir(f)
     if not d:
         return pn, ""
     bugs, noted = readtext(os.path.join(d, "plugin-bugs.md")), readtext(os.path.join(d, "noprice-noted"))
@@ -303,7 +305,13 @@ def notes(f, pnm):
     op = [mod(x) for x in ls if not FILED.search(x) and mod(x)]
     ns = [x for x in ls if not FILED.search(x) and mod(x) is not None and mod(x) in pnm and mod(x) not in fl]
     kk = [x for x in (noted or "").rstrip("\n").split("\n") if re.fullmatch(r"(claude|gpt)-[A-Za-z0-9._\[\]-]+", x) and x not in op]
-    return {"notes": ns, "filed": sorted(set(fl + kk))}, os.path.join(d, "plugin-bugs.md")
+
+    def sig(x):
+        m = REPEATNOTE.search(x)
+        return m["s"] if m else None
+    rf = [sig(x) for x in ls if FILED.search(x) and sig(x)]
+    rs = [x for x in ls if not FILED.search(x) and sig(x) is not None and sig(x) not in rf]
+    return {"notes": ns, "filed": sorted(set(fl + kk)), "repeats": rs}, os.path.join(d, "plugin-bugs.md")
 
 
 def fulltest(f):

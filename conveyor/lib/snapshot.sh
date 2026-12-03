@@ -37,7 +37,9 @@
 #   not price, as the Foreman's plugin-bugs.md holds it now, less one filed since ([] for none): a Board on another
 #   machine than the belt adds it to the Foreman's folder there (.claude/scripts/dashboard.sh foremen()). priceFiled
 #   is each model a filed note of that form there names, or whose note the Board there filed or dismissed, whatever
-#   project of the group noted it ([] for none): that Board takes out its unfiled copy of the note.
+#   project of the group noted it ([] for none): that Board takes out its unfiled copy of the note. repeatNotes is
+#   each repeated-block note (repeatnote(), lib/repeats.sh) there, less a filed line and a note whose signature a filed
+#   line names ([] for none): that Board adds it once too, so it can show, file or dismiss it.
 #   mainTest, beside it, is the failure of the whole test on main that stands (maintest(): issue, cases, from, to,
 #   since, exit), null when its last run passed or none ran, when the pack names no test.main, or when its issue is
 #   known closed. fullTest is the full test suite of the Board (fulltest()): command (the pack names test.full), why
@@ -1365,9 +1367,11 @@ snapshot() (
     pn=$({ grep '^- ' "$pnf/plugin-bugs.md" 2>/dev/null || true; } | jq -Rcs --argjson m "$pnm" --arg k "$(cat "$pnf/noprice-noted" 2>/dev/null)" \
       'def mod: capture(" · No built-in price for (?<m>[^ :]+): ").m // null;
       def filed: test("filed as #[1-9][0-9]*[[:space:]]*\\.? · evidence: "; "i");
+      def sig: capture(" · Repeated block: (?<s>.+?) \\([0-9]+ cards in [0-9]+ days\\): ").s // null;
       [splits("\n") | select(startswith("- "))] as $l | [$l[] | select(filed) | mod | strings] as $f
-      | [$l[] | select(filed | not) | mod | strings] as $o
+      | [$l[] | select(filed | not) | mod | strings] as $o | [$l[] | select(filed) | sig | strings] as $rf
       | {notes: [$l[] | select(filed | not) | select(mod as $x | $x != null and ($m | index([$x]) != null) and ($f | index([$x]) == null))],
+         repeats: [$l[] | select(filed | not) | select(sig as $x | $x != null and ($rf | index([$x]) == null))],
          filed: ($f + [$k | splits("\n") | select(test("^(claude|gpt)-[A-Za-z0-9._\\[\\]-]+$")) | select(. as $x | $o | index([$x]) == null)] | unique)}') \
       || pn='{"notes":[],"filed":[]}'
   fi
@@ -1806,6 +1810,7 @@ snapshot() (
        mainTest: $mt[0],
        priceNotes: $pn.notes,
        priceFiled: $pn.filed,
+       repeatNotes: ($pn.repeats // []),
        fullTest: $ft,
        suites: $su,
        release: (if $rl == null then null else $rl + {patternWarnings: ([$su[] | objects | select(.kind == "release") | .patternWarnings | objects][0])} end),
