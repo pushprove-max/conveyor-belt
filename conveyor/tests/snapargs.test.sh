@@ -99,3 +99,49 @@ t_jqargs() {
   out=$(python3 "$SRC/tools/jqargs.py" "$bad" 2>&1); rc=$?
   [ "$rc" = 2 ] && [ "$out" = "$bad:2: cannot read this shell: a ' is not closed" ] || fail "jqargs.py on $bad (an open quote on line 2) gave exit $rc: $out"
 }
+
+# Bug it catches (follow-up of #2609): a program given to a shell helper that passes it on to jq was never measured.
+# mapput() (lib/testmap.sh) runs `jq -c "$@"`, and jqargs.py read the mapput call and the jq call apart, so a 70 KiB def
+# in the mapstart() filter passed. A padded copy of lib/testmap.sh must be flagged at mapstart(), line 29. Fixture fx.sh
+# holds the other shapes it must flag at the call (3: through "$@"; 5: through $1, measured as the caller's 70014-byte
+# program; 7: a helper of a helper; 15: "${@:2}"; 17: "${2:-.}") and must not (9: $1 only an --arg value; 11: "$@"
+# after the program, data for --args; 12: a small program; 13: no argument for $1).
+# Bug it catches too: a helper that adds text to its caller's filter, so that neither part alone is over the limit,
+# passed. packset() (lib/testfiles.sh) wraps its last argument (${!#}) in more filter text, so a 65,535-byte filter on
+# line 40 of commands/pick.sh went to jq over the limit; prstate() (lib/push.sh, `local f=$2`) and moveout()
+# (lib/issues.sh, `t=$1`) hold the filter in a name and add text round it (fx.sh 19, 20, a 65,530-byte filter). The same
+# filter given through "$@" with no text added (21) must not be flagged.
+t_jqargshelper() {
+  local fx=$T/$CASE/fx.sh tm=$T/$CASE/testmap.sh pk=$T/$CASE/pick.sh pad out rc
+  mkdir -p "$T/$CASE"; pad=$(printf '%*s' 70000 '' | tr ' ' x)
+  sed "/^mapstart() {/s/'{pid:/'def padmap: \"$pad\"; {pid:/" "$SRC/lib/testmap.sh" > "$tm" \
+    && [ "$(grep -n padmap "$tm" | cut -d: -f1)" = 29 ] || fail "the mapstart() filter on line 29 of lib/testmap.sh was not padded"
+  sed "40s/'\.pick\[\$s\] = \$l'/'def padpick: \"${pad:0:65504}\"; .pick[\$s] = \$l'/" "$SRC/commands/pick.sh" > "$pk" \
+    && [ "$(sed -n "40s/.*\('def padpick[^']*'\).*/\1/p" "$pk" | tr -d "'" | wc -c)" = 65536 ] \
+    || fail "the packset filter on line 40 of commands/pick.sh was not padded to 65,535 bytes"
+  printf '%s\n' "FXBIG='def fxbig: \"$pad\";'" \
+    'fx_put() { jq -c "$@" > /dev/null; }' \
+    'fx_start() { fx_put -n --argjson p 1 "$FXBIG"'"' 1'; }" \
+    'fx_prog() { jq -n "$1"; }' \
+    'fx_one() { fx_prog "$FXBIG"; }' \
+    'fx_two() { fx_put "$@"; }' \
+    'fx_deep() { fx_two -n "$FXBIG"; }' \
+    'fx_val() { jq -n --arg v "$1" .; }' \
+    'fx_valc() { fx_val "$FXBIG"; }' \
+    'fx_data() { jq -n "\$ARGS" --args "$@"; }' \
+    'fx_datac() { fx_data "$FXBIG"; }' \
+    "fx_small() { fx_put -n '.'; }" \
+    'fx_none() { fx_prog; }' \
+    'fx_skip() { jq "${@:2}"; }' \
+    'fx_skipc() { fx_skip x -n "$FXBIG"; }' \
+    'fx_def() { jq -n "${2:-.}"; }' \
+    'fx_defc() { fx_def a "$FXBIG"; }' \
+    "FXNEAR='def fxnear: \"${pad:0:65516}\";'" \
+    'fx_pr() { prstate 1 "$FXNEAR"; }' \
+    'fx_mv() { moveout "$FXNEAR" --arg c 1; }' \
+    'fx_near() { fx_put -n "$FXNEAR"; }' > "$fx" || fail "the fixture was not made"
+  out=$(python3 "$SRC/tools/jqargs.py" "$tm" "$pk" "$SRC/lib/testfiles.sh" "$SRC/lib/push.sh" "$SRC/lib/issues.sh" "$fx" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(cut -d: -f1,2 <<<"$out")" = "$(printf '%s\n' "$tm:29" "$pk:40" "$fx:3" "$fx:5" "$fx:7" "$fx:15" "$fx:17" "$fx:19" "$fx:20")" ] \
+    || fail "jqargs.py on $tm (mapstart() padded), $pk (packset filter padded), lib/testfiles.sh, lib/push.sh, lib/issues.sh and $fx gave exit $rc and flagged other lines than testmap.sh 29, pick.sh 40 and fx.sh 3, 5, 7, 15, 17, 19 and 20 (a program a helper passes to jq, or adds text to): ${out:0:900}"
+  [[ $out == *"$fx:5: the jq program here is 70014 bytes as one argument, over 65536"* ]] || fail "jqargs.py did not measure fx.sh line 5 as the program fx_one() gives fx_prog(): ${out:0:900}"
+}
