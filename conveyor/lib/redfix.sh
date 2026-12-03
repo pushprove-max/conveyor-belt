@@ -149,40 +149,46 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
 }
 # The push check of a push block's fix card that left no change (rednochange()): main's pre-push hook (`git rev-parse
 # --git-path hooks/pre-push` in main) runs in <worktree>, at main as it is now, as git runs it for the push of main
-# (pushone(), lib/push.sh): its stdin line gives main's commit as the local one and the remote's copy of the branch
-# Land as pushes to (pushto(): LANDING with Land as pr) as the remote's, and its second argument is the URL the push
-# goes to (the remote's push URL as git reads it under push.env, from the worktree, as theirs() reads it). It gets the
-# pack's push.env and the load factor, under pushTimeout times that factor, on a test slot, as pushgaterun()
-# (lib/contract.sh) runs it for a card's change; while it waits and runs, <worktree>.live says so (pushgatelive()), so
-# the loop does not take the card for one with no process of its step (stuckcard(), lib/run.sh) and stop it before
-# its time limit. Sets REDSHA (the commit
+# (pushone(), lib/push.sh): git runs it, in a dry run of that push (`git push --dry-run <remote>
+# <commit>:refs/heads/<branch>`, to the branch Land as pushes to: pushto()), so it gets what the push gives it: one run
+# for each URL the push goes to (each push URL of the remote under push.env), each with that URL as its second
+# argument and that URL's own commit of the branch as the remote's, and main's commit as the local ref. The dry run
+# gets the pack's push.env and the load factor, under one pushTimeout times that factor for every URL together, as
+# the push does, on a test slot, as pushgaterun() (lib/contract.sh) runs the hook for a card's change; while it waits
+# and runs, <worktree>.live says so (pushgatelive()), so the loop does not take the card for one with no process of
+# its step (stuckcard(), lib/run.sh) and stop it before its time limit. Git's trace2 events of the dry run
+# (<worktree>.trace, read by hookfailed(), lib/push.sh) tell a hook that failed from a dry run that failed with no hook
+# failing (a remote that refuses the push or cannot be reached). Sets REDSHA (the commit
 # it ran on), and unsets REDRAN and REDPASS (no case ran: redclosed()). Sets REDPUSHWHY to the result. 0: it passed:
-# "The push check <check> passed on main at <commit>.". 1: it failed, ran past its time limit, or cannot run on this
-# machine (no pre-push hook that can run, the rule Land as, push.env or the test slots cannot be had): why; a failure names each failing
-# test the hook's output names (each "FAILED <name>" that is not a count, and each test file hookfiles() reads), then
-# the excerpt of its output (hookexcerpt(), lib/pushrun.sh) on the lines after it.
+# "The push check <check> passed on main at <commit>.". 1: it failed, ran past its time limit, the dry run failed with
+# no hook failing, or it cannot run on this machine (no pre-push hook that can run, the rule Land as, push.env or the
+# test slots cannot be had): why; a failure names each failing test the hook's output names (each "FAILED <name>"
+# that is not a count, and each test file hookfiles() reads), then the excerpt of its output (hookexcerpt(),
+# lib/pushrun.sh) on the lines after it, as does a dry run that failed.
 redpushrun() { # <worktree> <check>
-  local p sha r to u e=() pf lim out rc k cant="The push check $2 cannot run on this machine, so the engine cannot show it passes on main:"
+  local p sha to e=() pf lim out rc k cant="The push check $2 cannot run on this machine, so the engine cannot show it passes on main:"
   REDSHA='' REDPUSHWHY=''; unset REDRAN REDPASS
   p=$(cd "$MAIN" && git rev-parse --git-path hooks/pre-push 2>/dev/null) && [ -n "$p" ] && { [[ $p == /* ]] || p=$MAIN/$p; } && [ -x "$p" ] \
     || { REDPUSHWHY="$cant main has no pre-push hook that can run."; return 1; }
   sha=$(git -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || { REDPUSHWHY="$cant the commit of main in the card's worktree cannot be read."; return 1; }
   to=$(pushto) || { REDPUSHWHY="$cant the rule Land as cannot be read."; return 1; }
-  r=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$to^{commit}" 2>/dev/null) || r=${sha//?/0}
   pushenv e || { REDPUSHWHY="$cant the pack's push.env cannot be read."; return 1; }
-  u=$(cd "$1" && env "${e[@]}" git remote get-url --push "$REMOTE" 2>/dev/null) && [ -n "$u" ] || u=$REMOTE
   slot_pool 2>/dev/null || { REDPUSHWHY="$cant the test slots folder cannot be made."; return 1; }
   if [ -z "$SLOT_HOME" ]; then until slot_try || slot_wait; do pushgatelive "$1" "$(slot_waiting)"; done; fi
   pushgatelive "$1" "running main's pre-push hook on main at ${sha:0:12}"
   pf=$(loadfactor); lim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || lim=$PUSH_TIMEOUT
-  out=$(exec 2>&1 8>&-; cd "$1" && { [ -n "$SLOT_HOME" ] || slot_mine; } \
-    && exec env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" timeout --kill-after=30 "$lim" "$p" "$REMOTE" "$u" <<<"refs/heads/$BRANCH $sha refs/heads/$to $r"); rc=$?
+  rm -f "$1.trace"
+  out=$(exec 2>&1 8>&- </dev/null; cd "$1" && { [ -n "$SLOT_HOME" ] || slot_mine; } \
+    && exec env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" GIT_TRACE2_EVENT="$1.trace" timeout --kill-after=30 "$lim" git push --dry-run "$REMOTE" "$sha:refs/heads/$to"); rc=$?
   [ -n "$SLOT_HOME" ] || slot_free
   rm -f "$1.live"
+  [ $rc = 0 ] || [ $rc = 124 ] || [ $rc = 137 ] || hookfailed "$1.trace" || rc=dry
+  rm -f "$1.trace"
   REDSHA=$sha
   [ $rc != 0 ] || { REDPUSHWHY="The push check $2 passed on main at ${sha:0:12}."; return 0; }
   out=$(tr -d '\000' <<<"$out")
-  if [ $rc = 124 ] || [ $rc = 137 ]; then REDPUSHWHY="The push check $2 ran past its time limit of ${lim}s on main at ${sha:0:12}, so it did not show it passes."
+  if [ $rc = dry ]; then REDPUSHWHY="The push check $2 did not show it passes on main at ${sha:0:12}: the dry run of the push failed with no pre-push hook failing (the remote refused it or could not be reached)."
+  elif [ $rc = 124 ] || [ $rc = 137 ]; then REDPUSHWHY="The push check $2 ran past its time limit of ${lim}s on main at ${sha:0:12}, so it did not show it passes."
   else
     k=$({ jq -Rr '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")[0] | select(test("=") | not)] | .[]' <<<"$out"; hookfiles "$sha" "$out"; } | awk 'NF && !s[$0]++ { printf "%s`%s`", (n++ ? ", " : ""), $0 }')
     REDPUSHWHY="The push check $2 still fails on main at ${sha:0:12} (exit $rc)$([ -n "$k" ] && echo ", failing $k" || echo "; its output names no failing test")."

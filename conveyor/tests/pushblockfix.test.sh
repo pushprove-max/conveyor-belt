@@ -9,7 +9,7 @@
 # check fails (card.sh cardbuild(), bugproof.sh bugproof(), followups.sh nochange()).
 # The fixtures are pushflaky.test.sh's (pfix, pnow), pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH),
 # mainredproof.test.sh's (redsetup, redbuild, redcheck), mainredreplaced.test.sh's (replfix) and mainred.test.sh's (eng), each in its helpers/ file,
-# which this file sources.
+# which this file sources, as it sources wait.test.sh's wait_fn (helpers/wait.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -20,6 +20,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
 # pfix's landing c1 (issue 1) pushed through main's pre-push hook, which fails the check typecheck-web (no test file):
 # the real push (pnow) holds it as a failed check. Sets base and l1.
@@ -339,53 +340,114 @@ t_pushrednochange() {
     || fail "nochange on fix card cfix (no change; cases pass on main, push block typecheck-web, no pre-push hook) closed it, or did not block it saying the check cannot run: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
 # Issue 2724. A push block's entry alone (pushred() on main's commit, no case), its fix card cfix's session making no
-# change and ending with an ALREADY-DONE line. Land as is pr, origin's copy of LANDING is a commit of its own (land),
-# and push.env alone sets the push URL. The card's worktree is made, then main moves a commit on. Main's pre-push hook,
-# a stand-in, notes its stdin in $STUB/hookin, and in $STUB/hookat its folder, that folder's commit, its arguments and
-# whether the card's live record is there; it names 4 tests, of which 2 fail and it exits 1 with <fails> given
-# ($STUB/hook-fails), else none fail and it exits 0. Then nochange() on cfix, as the build ends it. Sets out, its
-# output, sha, main's commit, and land.
-pushnochange() { # [fails]
+# change and ending with an ALREADY-DONE line. Land as is pr, and push.env alone sets the remote's two push URLs,
+# ../../pushed.git then ../../second.git (from the card's worktree): the first holds LANDING at main's commit before it
+# moves (land), the second has no LANDING, and origin's copy of LANDING here is a commit of its own (track). The card's
+# worktree is made, then main moves a commit on. Main's pre-push hook, a stand-in, adds a line of its stdin to
+# $STUB/hookin, and to $STUB/hookat its folder, that folder's commit, its arguments and whether the card's live record
+# is there, at each run; then, with $STUB/hook-sleep, it sleeps that many seconds times the load factor it is given; it
+# names 4 tests, of which 2 fail and it exits 1 when its second argument is <the URL that fails> ($STUB/hook-fails),
+# else none fail and it exits 0. Sets sha, main's commit, land and track (pushnochangeset). Then nochange() on cfix,
+# as the build ends it, its output in out (pushnochange).
+pushnochangeset() { # [the URL that fails]
+  local nap='[ ! -e "$STUB/hook-sleep" ] || sleep "$(awk -v s="$(cat "$STUB/hook-sleep")" -v f="${CONVEYOR_LOAD_FACTOR:-1}" "BEGIN { print s * f }")"' # sleep: the check's own time, which a time limit cuts
   setup '[]'
-  [ -z "${1:-}" ] || : > "$STUB/hook-fails"
-  tune '.push.landAs = "pr" | .push.env = {GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.origin.pushurl", GIT_CONFIG_VALUE_0: "../../pushed.git"}'
-  printf '%s\n' '#!/usr/bin/env bash' 'cat > "$STUB/hookin"; f=PASSED; [ ! -e "$STUB/hook-fails" ] || f=FAILED' \
-    'printf "%s\n" "$(pwd -P)" "$(git rev-parse HEAD)" "$1 $2" "$([ -e "$PWD.live" ] && echo live || echo none)" > "$STUB/hookat"' \
+  [ -z "${1:-}" ] || echo "$1" > "$STUB/hook-fails"
+  tune '.push.landAs = "pr" | .push.env = {GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "remote.origin.pushurl", GIT_CONFIG_VALUE_0: "../../pushed.git", GIT_CONFIG_KEY_1: "remote.origin.pushurl", GIT_CONFIG_VALUE_1: "../../second.git"}'
+  git init -q --bare "$T/$CASE/pushed.git" && git init -q --bare "$T/$CASE/second.git" && land=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$R" push -q --no-verify "$T/$CASE/pushed.git" "$land:refs/heads/conveyor/landing" || fail "the push URLs' repositories could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' 'cat >> "$STUB/hookin"; f=PASSED; [ "$2" != "$(cat "$STUB/hook-fails" 2>/dev/null)" ] || f=FAILED' \
+    'printf "%s\n" "$(pwd -P)" "$(git rev-parse HEAD)" "$1 $2" "$([ -e "$PWD.live" ] && echo live || echo none)" >> "$STUB/hookat"' \
+    "$nap" \
     'printf "%s\n" "PASSED tests/a_test.py::test_one" "$f tests/b_test.py::test_two" "PASSED tests/c_test.py::test_three" "$f tests/d_test.py::test_four"' \
     '[ "$f" = PASSED ]' > "$R/.git/hooks/pre-push" && chmod +x "$R/.git/hooks/pre-push" \
-    && land=$(git -C "$R" commit-tree 'HEAD^{tree}' -m landing) && git -C "$R" update-ref refs/remotes/origin/conveyor/landing "$land" \
+    && track=$(git -C "$R" commit-tree 'HEAD^{tree}' -m landing) && git -C "$R" update-ref refs/remotes/origin/conveyor/landing "$track" \
     && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD && echo '{"type":"result","result":"ALREADY-DONE: main fixes it"}' > "$T/$CASE/cards/cfix.out" \
     && git -C "$R" commit -q --allow-empty -m 'main moves' && sha=$(git -C "$R" rev-parse HEAD) \
     && eng "pushred $sha typecheck-web c1 1" && jq -c '.reds[0].card = "cfix"' "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
     || fail "the push block's entry, its hook or the fix card's worktree could not be made"
+}
+pushnochange() { # [the URL that fails]
+  pushnochangeset "$@"
   out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
 }
 # Done when 1. Bug it catches: the fix card went to the ALREADY-DONE review, which read only the session's claim, and
 # closed while main still failed the push check, leaving the push blocked with no fix card. It is blocked naming the 2
 # failing tests of the check's run on main, with no review, and the entry keeps the block and the card.
 # The hook is run as git runs it for the push: in the card's worktree moved to main as it is now, not at the commit the
-# card started on nor in main's checkout; given origin's LANDING (Land as pr), not origin's main, as the remote's
-# commit, and push.env's push URL, not the fetch URL; with the card's live record there while it runs, so the loop
-# does not stop the card as one with no process, and gone after.
+# card started on nor in main's checkout; given main's commit as the local ref (review of #2724, F2: pushone() pushes
+# `<commit>:refs/heads/<branch>`, so git gives the commit there, not refs/heads/main); once for each of push.env's
+# push URLs, not the fetch URL (F1: git runs the hook for each, and the rerun ran it for the first alone, which passes
+# here, so the card closed while the second failed); each run given that URL's own LANDING (Land as pr), not origin's
+# main nor origin's copy of LANDING here (track), as the remote's commit: land for the first, none (zeros) for the
+# second (review E1: the rerun gave every URL the same commit); with the card's live record there while it runs, so
+# the loop does not stop the card as one with no process, and gone after.
 t_pushrednochangefails() {
-  local out sha land
-  pushnochange fails
-  [ "$(cat "$STUB/hookin" 2>&1)" = "refs/heads/main $sha refs/heads/conveyor/landing $land" ] \
-    && [ "$(cat "$STUB/hookat" 2>&1)" = "$(cd "$T/$CASE/cards" && pwd -P)/cfix"$'\n'"$sha"$'\n'"origin ../../pushed.git"$'\n'live ] \
+  local out sha land track wt
+  pushnochange ../../second.git; wt=$(cd "$T/$CASE/cards" && pwd -P)/cfix
+  [ "$(cat "$STUB/hookin" 2>&1)" = "$sha $sha refs/heads/conveyor/landing $land"$'\n'"$sha $sha refs/heads/conveyor/landing ${sha//?/0}" ] \
+    && [ "$(cat "$STUB/hookat" 2>&1)" = "$wt"$'\n'"$sha"$'\n'"origin ../../pushed.git"$'\n'live$'\n'"$wt"$'\n'"$sha"$'\n'"origin ../../second.git"$'\n'live ] \
     && [ ! -e "$T/$CASE/cards/cfix.live" ] \
     && [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | head -n 1) == *"The push check typecheck-web still fails on main at ${sha:0:12} (exit 1), failing \`tests/b_test.py::test_two\`, \`tests/d_test.py::test_four\`."* ]] \
     && [ -z "$(st 'select(.card == "cfix" and (.step | IN("closed", "review")))')" ] \
     && [ "$(jq -r '.reds[0] | "\(.card) \(.push.check)"' "$ST/mainred.json")" = "cfix typecheck-web" ] \
-    || fail "nochange on cfix (no change, ALREADY-DONE; the hook fails 2 of 4 tests on main at $sha, given $(cat "$STUB/hookin" 2>&1), run as $(cat "$STUB/hookat" 2>&1), live record left: $(ls "$T/$CASE/cards/cfix.live" 2>&1)) did not run the hook as git does, did not block it naming the 2 tests, went to review, or the entry lost the block: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,) $(cat "$ST/mainred.json")"
+    || fail "nochange on cfix (no change, ALREADY-DONE; the hook fails 2 of 4 tests on main at $sha for the second push URL, given $(cat "$STUB/hookin" 2>&1), run as $(cat "$STUB/hookat" 2>&1), live record left: $(ls "$T/$CASE/cards/cfix.live" 2>&1)) did not run the hook as git does, did not block it naming the 2 tests, went to review, or the entry lost the block: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,) $(cat "$ST/mainred.json")"
 }
 # Done when 2. Bug it catches: a fix card whose push check passes on main went to the ALREADY-DONE review or was
 # blocked, as no case shows main red. It closes as not needed, its closed line naming the check and main's commit.
 t_pushrednochangepasses() {
-  local out sha land
+  local out sha land track
   pushnochange
   [ "$(st 'select(.card == "cfix" and .step == "closed") | .reason')" = "Not needed: the session made no change, and the push check typecheck-web passed on main at ${sha:0:12}." ] \
     && [ -z "$(st 'select(.card == "cfix" and (.step | IN("blocked", "review")))')" ] \
     || fail "nochange on cfix (no change, ALREADY-DONE; the hook passes on main at $sha) did not close it as not needed: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}
+# Review of #2724, E2. Bug it catches: the rerun gave the hook's run for each push URL a pushTimeout of its own, where
+# the push gives one to all its runs together (pushone()). With pushTimeout 2, each run takes 1.2 s (times the load
+# factor, as the limit is): each is under the limit, the two together are past it, so the card is blocked as past its
+# time limit, after the run for the second URL began. The sleep is the check's own time: a limit is real time.
+t_pushrednochangelimit() {
+  local out sha land track
+  pushnochangeset; echo 1.2 > "$STUB/hook-sleep"; tune '.tunables.pushTimeout = 2'
+  out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
+  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | head -n 1) == *"The push check typecheck-web ran past its time limit of "*"s on main at ${sha:0:12}"* ]] \
+    && [ "$(grep -c '^origin ' "$STUB/hookat" 2>&1)" = 2 ] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
+    || fail "nochange on cfix (pushTimeout 2; the hook takes 1.2 s for each of 2 push URLs) was not blocked as past its time limit after both runs began: $out: $(cat "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}
+# Bug it catches: a dry run of the push that failed with no hook failing (the second push URL holds a LANDING commit
+# main lacks, so it refuses the push and git gives the hook no line for it) was read as the check failing, with no
+# failing test, or as it passing. The card is blocked saying the dry run failed with no hook failing, and is not closed.
+t_pushrednochangerefused() {
+  local out sha land track o
+  pushnochangeset
+  o=$(git -C "$R" commit-tree 'HEAD^{tree}' -m other) && git -C "$R" push -q --no-verify "$T/$CASE/second.git" "$o:refs/heads/conveyor/landing" \
+    || fail "the second push URL's LANDING could not be made"
+  out=$(eng 'nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' 2>&1)
+  [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason' | head -n 1) == *"The push check typecheck-web did not show it passes on main at ${sha:0:12}: the dry run of the push failed with no pre-push hook failing"* ]] \
+    && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] \
+    || fail "nochange on cfix (the hook passes; the second push URL refuses the push) was not blocked saying the dry run failed with no hook failing: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}
+# Review of #2724, F3. Bug it catches: the push check's wait for a test slot left the card's live record unwritten, so
+# the loop took a card that waits long for one as a card with no process of its step and stopped it (stuckcard()).
+# With a pool of one slot, held by another test run, nochange() on cfix waits, its live record saying so, and the hook
+# has not run; once the slot is given back, the hook runs and the card closes. The slot is held by a real process and
+# the wait is the engine's own (slot_wait()): a direct call cannot show the record is written while that wait goes on.
+t_pushrednochangeslot() {
+  local sha land track p=$T/$CASE/slots fr=$T/$CASE/free hp gp
+  pushnochangeset
+  mkdir -p "$p" && : >> "$p/1" || fail "the test slot"
+  flock "$p/1" bash -c "$(wait_fn)"'; wait_poll [ -e "$0" ]' "$fr" & hp=$! # the other test run's poll for the case to give its slot back
+  # The path is put in here: wait_run() has a local p of its own, so "$p" in the condition would read that one.
+  wait_until "! flock -n $(printf %q "$p/1") true" || { : > "$fr"; wait "$hp"; fail "the one test slot was not held"; }
+  # shellcheck disable=SC2016 # expanded in eng's shell
+  eng 'unset CONVEYOR_TEST_SLOT; export CONVEYOR_TEST_POOL=1:'"$p"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' > "$T/$CASE/run.out" 2>&1 & gp=$!
+  wait_until '[ "$(jq -r .action "$T/$CASE/cards/cfix.live" 2>/dev/null)" = "waiting for a test slot (1 of 1 in use)" ]' 'cat "$T/$CASE/cards/cfix.live"' \
+    || { : > "$fr"; wait "$hp" "$gp"; fail "nochange on cfix did not wait for the one test slot, held by another run, with its live record saying so: $(cat "$T/$CASE/cards/cfix.live" "$T/$CASE/run.out" 2>&1)"; }
+  [ ! -e "$STUB/hookin" ] || { : > "$fr"; wait "$hp" "$gp"; fail "main's hook ran while the one test slot was held by another run: $(cat "$STUB/hookin")"; }
+  : > "$fr"; wait "$hp" "$gp"
+  [ "$(st 'select(.card == "cfix" and .step == "closed") | .reason')" = "Not needed: the session made no change, and the push check typecheck-web passed on main at ${sha:0:12}." ] \
+    && [ "$(grep -c '^live$' "$STUB/hookat" 2>&1)" = 2 ] && [ ! -e "$T/$CASE/cards/cfix.live" ] \
+    || fail "nochange on cfix did not run the hook with its live record there once the test slot was given back, did not close it, or left the record: $(cat "$T/$CASE/run.out" "$STUB/hookat" 2>&1) $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
 }
 # Bug it catches: bugproof() proved the fix card's change by its cases (redproof()), which pass on main without it, so
 # exit 3 closed the card as already done while the push check still failed. It is checked as any bug card.
