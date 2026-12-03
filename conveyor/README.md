@@ -82,7 +82,9 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   gate's lint fix left: while no other session changes it, it has no review gate, because the landing gate checks it. Off, no lint command runs in a card and the brief has no `# Lint` section.
 - `failfast`: the rule Stop a card's tests at the first failure, on by default. On, a card's test step ends at its
   first failed case: no other test file or case starts, the files that still run stop, and the step names the files
-  that did not run. Each file's command gets `CONVEYOR_TEST_FAILFAST=1`. The run again after such a stop runs the failed
+  that did not run. Each file's command gets `CONVEYOR_TEST_FAILFAST=1`. Each worker of `test.poolCommand` gets a
+  path in `CONVEYOR_TEST_RED`. When a worker makes that file as soon as a test of its file fails, the other workers
+  stop then, and its own file runs to its end. The run again after such a stop runs the failed
   file, so the cases after the failed one run too; its cases that passed run again too, unless the test command
   leaves out the cases that its `CONVEYOR_TEST_RERUN` list names as passed. Off, the step runs every case that it
   selects. A release's suite runs every case with either setting. A main-red fix card's test step does not stop at

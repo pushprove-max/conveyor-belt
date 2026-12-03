@@ -252,6 +252,10 @@ The loop:
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
   (`conveyor/README.md`, Why the machine is busy).
+- `perf --json` prints the machine's load now, its readings and the processes that use it most, as one JSON object.
+  `perf --sample` adds one line of the same readings to `perf.jsonl` in the state folder: run it once a minute to keep
+  a history. `perf --range <5m|1h|24h|7d> --json` adds the readings of that range to the object (`conveyor/README.md`,
+  Why the machine is busy).
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
