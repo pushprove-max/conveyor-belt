@@ -19,7 +19,9 @@ t_machinefds() {
   local H=$XDG_CONFIG_HOME/conveyor/host.json out=$T/$CASE/machine.out lp fds c n
   coderepo; git -C "$D" reset -q --hard "$A" || fail "the checkout was not put back on $A"
   mkdir -p "${H%/*}"; jq -n --arg r "$R" '{records: [{repo: "solo", main: $r}]}' > "$H"
-  ( cd "$R" && CONVEYOR_MAIN=$R exec bash "$D/conveyor/conveyor.sh" machine > "$out" 2>&1 ) & mp=$!
+  # CONVEYOR_RESTARTGAP=0: a loop from its checkout restarts on a move at once, not after its default 600 s (lib/paths.sh),
+  # which no wait below can outlast.
+  ( cd "$R" && CONVEYOR_MAIN=$R CONVEYOR_RESTARTGAP=0 exec bash "$D/conveyor/conveyor.sh" machine > "$out" 2>&1 ) & mp=$!
   trap 'kill -TERM $mp 2>/dev/null; wait $mp 2>/dev/null' EXIT
   # The fds of <pid> open on the machine's output, fewest of 5 looks (a builtin's redirection holds one more for a moment).
   copies() { local f n m=''; for _ in 1 2 3 4 5; do n=0; for f in /proc/$1/fd/*; do [ ! "$f" -ef "$out" ] || n=$((n + 1)); done; [ -n "$m" ] && [ "$m" -le $n ] || m=$n; sleep 0.1; done; echo "$m"; } # sleep: samples the fd count over half a second, as a re-exec settles; nothing to wait for
