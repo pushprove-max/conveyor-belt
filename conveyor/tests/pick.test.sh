@@ -311,6 +311,9 @@ t_pickjson() {
   [ "${out#* }" = '6 false' ] && [ "$(st 'select(.step == "picked") | .issue')" = 6 ] || fail "the other ready issue was not picked by the same pick: out=$out $(st .)"
   grep -qF 'conveyor: the pick step could not read the title and created time of #5x as JSON; #5x is skipped, and the next ready issue is picked' <<<"$err" \
     || fail "the issue skipped is not named with the step in the log: $err"
+  # Catches a commit that skips #5x with the line above but still checks it against its plan (planissue()), so #5x
+  # counts as one of the 3 plan failures: planfail() names each failure in the log.
+  ! grep -F '#5x' <<<"$err" | grep -qF "since the pick's plan" || fail "#5x was counted as one of the plan's failures: $err"
 }
 
 # Bug: the snapshot's pick order ran jq on every line of the card records (32 s of a minute's build, #398). Given the
