@@ -341,7 +341,7 @@ branchdrop() { # <entry id>
 # `lane fast create` makes it; `lane fast review` is a preview of its change by the card reviewer, with the
 # repeat-class stop; `lane fast land` lands it as one card (land-branch); `lane fast reset [--drop <sha>]` sets it to
 # main's head once that card has landed; `lane fast tell <message>` sends a message to the project's Foreman
-# (foreman/tell.sh), as the start of a session in the lane says (foreman/foreman.sh fastlane). The lane is the
+# (foreman/tell.sh), as the start of a session in the lane says (pylib/foreman/start.py fastlane). The lane is the
 # owner's alone: land and reset refuse in a Foreman session and inside a card. It never pushes: the lane's own config (a worktree's own, read after every other config file)
 # allows no transport (protocol.allow and each protocol.<name>.allow set to never), so no hook skipped by --no-verify,
 # URL rewrite, remote or push URL, made before or after create, gets a push out. A command's GIT_ALLOW_PROTOCOL

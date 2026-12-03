@@ -105,10 +105,39 @@ grep -qF 'alpha: #40 landed' "$FD"/pending/*.wake || fail "the awaited issue's l
 # for it. The case's end kills each process kept at a fifo ($T/*.held, $T/gate*/pid<n>): a failed check blocks none.
 hold() { mkfifo "$T/$1"; trap 'kill $(cat "$T"/*.held "$T"/gate*/pid* 2>/dev/null) 2>/dev/null' EXIT; (. "$SRC/lib.sh" && locked bash -c 'echo $$ > "$1.held"; read -r _ < "$1"' _ "$T/$1") & }
 held() { wait_until "[ -s '$T/$1.held' ]" || fail "the holder $1 did not take claim.lock"; }
-# claimer <session> <gate folder>: foreman.sh claim <session> in the background (its pid in cp), each of its waits at
-# claim.lock held back at the gate folder (GATE, below); it returns once the claim's first wait is called.
+# PYCLAIM <session>: the claim foreman.sh runs (pylib/foreman/main.py claim <session>), in a process of its own, with
+# each of its waits at claim.lock (common._flock_wait on that file) first doing what the environment names, as the
+# flock() below does for a bash wait: with WAITS, a line added to that file; with GATE, held back at the gate folder.
+# Not through foreman.sh: the wait is a call inside the claim's own Python process, which no stub on PATH reaches.
+PYCLAIM='import os, sys
+from pylib.foreman import common, main
+real = common._flock_wait
+def put(p, t):
+    with open(p, "a") as f:
+        f.write(t)
+def wait(fd, sec):
+    if os.fstat(fd).st_ino != os.stat(common.FD + "/claim.lock").st_ino:
+        return real(fd, sec)
+    if os.environ.get("WAITS"):
+        put(os.environ["WAITS"], str(sec) + "\n")
+    g = os.environ.get("GATE")
+    if not g:
+        return real(fd, sec)
+    n = len([x for x in os.listdir(g) if x.startswith("call")]) + 1
+    put(f"{g}/pid{n}", str(os.getpid()))
+    os.mkfifo(f"{g}/go{n}")
+    put(f"{g}/call{n}", "")
+    with open(f"{g}/go{n}") as f:
+        f.readline()
+    ok = real(fd, sec)
+    put(f"{g}/rc{n}", "0" if ok else "1")
+    return ok
+common._flock_wait = wait
+sys.exit(main.main(sys.argv[1:]))'
+# claimer <session> <gate folder>: the claim (PYCLAIM) in the background (its pid in cp), each of its waits at
+# claim.lock held back at the gate folder (GATE); it returns once the claim's first wait is called.
 claimer() {
-  mkdir -p "$2"; (export -f flock; export GATE=$2 CONVEYOR_FOREMAN_LOCK_WAIT=1; exec bash "$SRC/foreman.sh" claim "$1") > "$T/$1" 2>&1 & cp=$!
+  mkdir -p "$2"; (export GATE=$2 CONVEYOR_FOREMAN_LOCK_WAIT=1 PYTHONPATH=$SRC/..; exec python3 -S -c "$PYCLAIM" claim "$1") > "$T/$1" 2>&1 & cp=$!
   wait_until "[ -e '$2/call1' ] || ! kill -0 $cp 2>/dev/null"; [ -e "$2/call1" ] || fail "the claim (foreman.sh claim $1) did not wait at claim.lock: $(cat "$T/$1")"
 }
 # waitsagain <session> <gate folder> <who took claim.lock>: lets the claim's first wait run, then checks that the wait
@@ -122,19 +151,15 @@ waitsagain() {
 t_lock_turns() {
 CASE=lock-turns
 ada
-# With GATE set, each wait at claim.lock (flock -w <s> 9) waits first for a line on the fifo $GATE/go<n> (its nth
-# wait), after writing $GATE/call<n>, then runs the real flock for its whole time and writes its status to
-# $GATE/rc<n>: the test, not the clock, picks who holds the lock while each wait runs. With GAP set, a take of
-# claim.lock, once it has it but before it writes its turn, writes its pid to $GAP.held and waits for a line on the
-# fifo $GAP. With HOLD set, flock -n 7 (the start hook's next step once it holds claim.lock) writes its pid to
-# $HOLD.held and waits for a line on the fifo $HOLD: the line "exit" ends the hook there, any other goes on.
+# The claims' waits at claim.lock are held back at their gate folders (GATE, PYCLAIM): each waits first for a line on
+# the fifo $GATE/go<n> (its nth wait), after writing $GATE/call<n>, then runs the real wait for its whole time and
+# writes its status to $GATE/rc<n>: the test, not the clock, picks who holds the lock while each wait runs. With GAP
+# set, a bash take of claim.lock, once it has it but before it writes its turn, writes its pid to $GAP.held and waits
+# for a line on the fifo $GAP. With HOLD set, flock -n 7 (the start hook's next step once it holds claim.lock) writes
+# its pid to $HOLD.held and waits for a line on the fifo $HOLD: the line "exit" ends the hook there, any other goes on.
 flock() {
-  local n rc l
-  if [ -n "${GATE:-}" ] && [ "${1:-}" = -w ] && [ "${3:-}" = 9 ]; then
-    n=$(($(cat "$GATE/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$GATE/n"; echo "$BASHPID" > "$GATE/pid$n"
-    mkfifo "$GATE/go$n" && : > "$GATE/call$n" && read -r _ < "$GATE/go$n"
-    command flock "$@"; rc=$?; echo "$rc" > "$GATE/rc$n"; return "$rc"
-  elif [ -n "${GAP:-}" ] && [ "${1:-}" = -w ] && [ "${3:-}" = 9 ]; then command flock "$@" || return; echo "$BASHPID" > "$GAP.held"; read -r _ < "$GAP"; return 0
+  local l
+  if [ -n "${GAP:-}" ] && [ "${1:-}" = -w ] && [ "${3:-}" = 9 ]; then command flock "$@" || return; echo "$BASHPID" > "$GAP.held"; read -r _ < "$GAP"; return 0
   elif [ -n "${HOLD:-}" ] && [ "$*" = '-n 7' ]; then echo "$BASHPID" > "$HOLD.held"; read -r l < "$HOLD"; [ "$l" != exit ] || exit 0; fi
   command flock "$@"
 }
@@ -170,10 +195,9 @@ echo > "$T/gate3/go2"; wait "$cp" || fail "a claim that waited again for claim.l
 t_lock_stuck() {
 CASE=lock-stuck
 ada; hold a; held a
-# Each wait at claim.lock (flock -w <s> 9) adds a line to $WAITS: the claim must give up after its first whole wait
-# behind one holder, not after more (a claim that waited twice before it gave up passed the case without this).
-flock() { [ "${1:-}" != -w ] || [ "${3:-}" != 9 ] || echo "$2" >> "$WAITS"; command flock "$@"; }
-out=$(export -f flock; export WAITS=$T/waits CONVEYOR_FOREMAN_LOCK_WAIT=1; bash "$SRC/foreman.sh" claim c1 2>&1) && fail "a claim (foreman.sh claim c1) behind a holder that kept claim.lock for the whole wait succeeded: $out"
+# Each wait at claim.lock adds a line to $WAITS (PYCLAIM): the claim must give up after its first whole wait behind one
+# holder, not after more (a claim that waited twice before it gave up passed the case without this).
+out=$(export WAITS=$T/waits CONVEYOR_FOREMAN_LOCK_WAIT=1 PYTHONPATH=$SRC/..; python3 -S -c "$PYCLAIM" claim c1 2>&1) && fail "a claim (foreman.sh claim c1) behind a holder that kept claim.lock for the whole wait succeeded: $out"
 grep -qxF "foreman: this session could not be made the Foreman ($FD/session)" <<<"$out" \
   || fail "a claim (foreman.sh claim c1) that could not get claim.lock did not say so: $out"
 [ "$(wc -l < "$T/waits")" = 1 ] || fail "a claim (foreman.sh claim c1) behind a holder that kept claim.lock did not give up after its first whole wait: $(wc -l < "$T/waits") waits"

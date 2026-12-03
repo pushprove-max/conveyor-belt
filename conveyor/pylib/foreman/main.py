@@ -1,0 +1,421 @@
+# SPDX-License-Identifier: Apache-2.0
+"""foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
+| note <card> [--ask] <what you do> | off | start | rules | state | words | live | filing | filed | procedures
+Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
+wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
+in a project's main checkout that watches that project's Conveyor (or its group's: common.mine) and brings the owner
+what needs them: it files issues, clears blocked cards the same turn and takes to the owner only what its still-ask
+list and rules name; it builds nothing itself. Its hooks are the plugin's own (hooks/hooks.json, run in every session
+through the shim): start and waiter.sh --start (asyncRewake, run as CONVEYOR_WAITER_START=1) at SessionStart; stop.sh
+state, stop.sh reply and waiter.sh (asyncRewake) at Stop; waiter.sh --check after each prompt and each tool call, which
+starts the waiter again when none runs; filing before a Bash call and filed after it, failed or not (each through
+filing-hook.sh, which ends at once, with no shim, for a command that files no issue). Each stands down in any session
+but the Foreman's (common.foreman).
+setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main checkout): checks the host file's
+  records, makes this project's Foreman's folder ($FD: `foreman` in its state folder, a group's in its first
+  project's) with an empty state.md when it has none, and writes $FD/settings.json, the launcher's settings: its
+  environment (CONVEYOR_FOREMAN=1, the folder, the 1-hour prompt cache; the launcher sets the main checkout it runs
+  in, as a group's Foreman may run in any of its projects). Written whole each run, so a second run leaves the same
+  file. Into the checkout it writes env.CLAUDE_CODE_PROMPT_CACHE_TTL=1h in .claude/settings.local.json (other keys
+  kept; a file that is not a JSON object left as it is), so a claimed Foreman's session restarted there gets the
+  1-hour cache; the claim says when its session runs with another. Another project's Foreman is set up by the same
+  command there. Both files get env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from foreman.compactAt, or neither has it when it
+  is not set.
+launch [--new] (`conveyor.sh foreman`): runs `claude` in the main checkout with those settings and
+  CONVEYOR_FOREMAN=1, resuming the marked session (`--resume <id>`) while its transcript exists; --new starts fresh.
+claim <session id> (/conveyor-belt:foreman, with the session's own id): makes that session the Foreman, one per
+  project or group (common_claim.claim), says so in one line, then gives the session what start gives it. off
+  (/conveyor-belt:foreman off): ends the role.
+words (UserPromptSubmit): the owner asks for the role in words, a prompt that is only "start your role" or "you are
+  the Foreman" (any case, a closing . or !): in a session in a project's main checkout (one with a pack,
+  .conveyor/project.json; never a worktree, as a card's), it claims the role as claim does, and tells the session to
+  reply with the claim's first line (and its line on a prompt cache time other than 1h). Any other prompt, or the
+  words anywhere else, claims nothing; but the first other prompt of a Foreman session that start did not name (one
+  that took the role by claim, a Bash command) names it "<project> - foreman" (sessionTitle, see start.title), once.
+start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its first start, fresh or resumed, first
+  marks it the Foreman. A resumed session given a new id whose transcript is the Foreman session's takes the mark
+  over, unless it is a session that lost the role; so does the new session a /clear starts in the Foreman's own
+  Claude Code process (start.cleared_). Then, for the Foreman session only, the Foreman's rules (with auto's rules and
+  the standing kinds of routine yes each record's pack turns on, asked of the record: `conveyor.sh auto standing`),
+  then its saved state: the DONE items of state.md archived (archive.py), a warning line when the project runs an old
+  engine here (`conveyor.sh take stale`), a live summary built fresh (never saved), then state.md, cut to its cap. The
+  output is JSON: that text as additionalContext, and sessionTitle "<project> - foreman", the Foreman session's name
+  (the first project mine names). A fast lane session gets how to send the Foreman a message, and where its code is
+  except after a compaction (start.fastlane).
+start --rules-apart: the start without rules.md (see rules); the plugin's hook passes it. An engine from before the
+  rules hook ignores it and puts rules.md before the rest when the whole fits, or a Read line in its place when it
+  does not; a start without it here puts rules.md after the rest, cut to what the limit leaves.
+start --state-apart: the start without state.md (see state); the plugin's hook passes it. A start without it (a plugin
+  from before the state hook) keeps state.md in the start, as above.
+state (SessionStart, a hook of its own): in the Foreman session only, once start has ended (so after its archive),
+  $FD/state.md under STATE_LIMIT, cut at a whole line with a Read line when it is longer, with the over-cap warning
+  and a line "# Note: <k> open item(s) are older than 7 days: <their dates>" (context.state_old); any other session
+  gets nothing.
+rules (SessionStart, a hook of its own): in the Foreman session only, this project's $FD/rules.md, under RULES_LIMIT,
+  cut at a whole line with a Read line when it is longer; any other session gets nothing. claim prints it in a session
+  already running. A session that was the Foreman and no longer is gets one line saying so, once, shown to the owner
+  (systemMessage). Any other new session (source startup) in a project's main checkout (start.inmain; never a
+  worktree, as a card's, a lane's or a reviewer's, nor a session with CONVEYOR_CARD or CONVEYOR_LANE set) takes the
+  role by itself (start.auto): when no session is marked, or the marked one is gone (start.running), it claims it and
+  says so in one line; when a live session holds it, it claims nothing and is told to ask the owner by the picker, as
+  its first act, whether to take it over ("Take over" runs the claim; "Leave it" leaves it a normal session, not
+  asked again in it).
+live: the live summary (live.py), at most 1500 bytes of whole lines, apart from unavailable lines, which always print.
+filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): an issue the Foreman files (a command
+  holding `issue create` or `issue new`: gh's, or the engine's gh-write) starts held, so nothing it files is built
+  before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. The Foreman's
+  filing command is read by an allowlist (filing-cause.sh, pylib/foreman/filing_cause.py filing_read): one plain `gh
+  issue create ... --body-file <path>` or `foreman.sh ask <project> testissue ...`; any other (a pipe, a command list,
+  a here-document, a substitution, a redirection, an inline `--body`) is refused first, naming what was refused. A fix
+  issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused next
+  (issue_no_cause); an issue with a `## What to build` section and no `## Design` section is refused next
+  (issue_no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never,
+  only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section
+  (issue_no_exceptions), and after that an issue with no line `Benefit: <text>` or `Guards: <text>`
+  (issue_no_benefit), and last an issue with no `## Done when` section that holds a `- <text>` bullet
+  (issue_no_donewhen).
+  filing, before the command runs, marks the record the command files in and no other project's (filing-target.sh
+  targets, pylib/foreman/filing_target.py: the record of its -R or --repo repository, else of the checkout the hook
+  input's cwd is in; a command whose project cannot be read is refused, however many records the host file has)
+  (conveyor.sh control filing on: its loop holds a follow-up too) and sets each whose new issues start in the queue to
+  start them held (conveyor.sh control start held), so an issue is held from its first sight, however long the command
+  runs on; when a record cannot be set, or the command is to run in the background, the command is refused, naming
+  each record, its main and why (filing_bad). filed holds every issue the command's output links
+  (github.com/<owner>/<name>/issues/<n>, but not one in an example line of gh's help text, which starts with "$ ") in
+  the record whose main checkout's GitHub repository is <owner>/<name> (read on the host file's ssh host for a main
+  not on this machine), else the record named <name> whose main's repository cannot be read, letter case aside
+  (common.record_of, which filing-target.sh uses too), unless it was released or held already, or is an older issue
+  opened in the queue (conveyor.sh control adopt; control hold in a record whose engine has no adopt), so a release
+  given before filed runs stays, and tells the Foreman which it holds, which were released and which were older; then
+  it sets back to the queue each record a filing set to held, and takes each mark off (common_filing.unmark), once no
+  other filing, of any Foreman, is in flight (SF, below), which holds every open issue opened while it was held, a
+  follow-up too (conveyor.sh control start queue filed), so an issue the output does not link (`gh issue create ... |
+  grep -oE '[0-9]+$'`) is held too, and one released already stays released; of the records it could not set back,
+  the Foreman is asked to set by hand only this filing's (filing-target.sh left). An output that links fewer issues
+  than the command has `issue create` calls is told to the Foreman, who holds the issue it filed at once; in a record
+  that started new issues held before the filing began, filed then holds every open issue opened since (conveyor.sh
+  control adopt since). The research lane (lanes/research.sh) runs these two as well, with CONVEYOR_LANE=research and
+  its own folder as $FD, so an issue it files starts held too.
+note <card> [--ask] <what you do> (the Foreman, by Bash, when it takes a blocked card): note.sh, which says what it
+  keeps and what shows it. `ask <repo> note ...` names it in one line (conveyor.sh has no note command).
+ask <repo> <command> [<argument>...]: one engine command of that record of this Foreman's (common.mine), run where the
+  record is (common_filing.ask: over ssh when the host file names a host); the standing kinds' rules name it
+  (context.context_mid)."""
+import glob
+import io
+import json
+import os
+import re
+import string
+import sys
+
+from ..snapshot.jqv import gsub
+from . import common, common_filing, context, filing, live, run, start
+from .common_wake import status_tail
+
+USAGE = ("usage: foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
+         "[<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | state | words | live | "
+         "filing | filed | procedures")
+HOOKS = ("start", "rules", "state", "words", "filing", "filed")
+
+
+def _err(text):
+    print(text, file=sys.stderr)
+
+
+def _pretty(v):
+    """The value as jq writes it with no -c: two spaces an indent."""
+    return json.dumps(v, indent=2, ensure_ascii=False) + "\n"
+
+
+def setup(_args):
+    """foreman.sh setup: the Foreman's folder, its state file and the launcher's settings (the module's text)."""
+    m = common.mine()
+    if not m:
+        return 1
+    n, main, fd = " ".join(r for r, _ in m), run.MAIN, common.FD
+    if not _pinned(main):
+        _err(f"foreman: the pack of {main} pins no Conveyor commit and follows no main; run /conveyor-belt:setup first")
+        return 1
+    # foreman.compactAt, read before any file is written: a bad value changes none.
+    pct = _compact()
+    if pct is None:
+        return 1
+    if not _settings(fd, pct) or _local(main, pct) != 0:
+        return 1
+    run.out(f"foreman: wrote the launcher's settings {fd}/settings.json, for {common.NAME}, watching {len(m)} record(s) "
+            f"of {common.HOSTF}, this project's own or its group's ({n}), and no other; start it with /conveyor-belt:foreman "
+            "in a Claude Code session in this checkout (or conveyor foreman); another project gets its own Foreman by "
+            "this setup there\n")
+    return 0
+
+
+def _pinned(main):
+    """Whether the pack of main pins a Conveyor commit or follows main."""
+    try:
+        with open(main + "/.conveyor/project.json", encoding="utf-8") as f:
+            plug = json.loads(f.read()).get("plugin")
+        pin = plug.get("commit")
+        pin = pin if pin is not None and pin is not False else plug.get("follow")  # jq's //
+    except (OSError, ValueError, AttributeError):
+        pin = None
+    return isinstance(pin, str) and re.fullmatch(r"[0-9a-f]{40}|main", pin) is not None
+
+
+def _compact():
+    """foreman.compactAt of the host file as text, "" with none; None, said, when it is not a whole number from 1 to
+    100."""
+    try:
+        fm = common._hostjson().get("foreman")
+    except (OSError, ValueError, AttributeError):
+        fm = None
+    if not isinstance(fm, dict) or fm.get("compactAt") is None:
+        return ""
+    v = fm["compactAt"]
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v == int(v) and 1 <= v <= 100:
+        return str(int(v)) if isinstance(v, int) else json.dumps(v)
+    _err(f"foreman: foreman.compactAt in {common.HOSTF} is {json.dumps(v, ensure_ascii=False, separators=(',', ':'))}, "
+         "not a whole number from 1 to 100")
+    return None
+
+
+def _settings(fd, pct):
+    """The Foreman's folder, its state file (once) and the launcher's settings.json: whether they were written."""
+    try:
+        os.makedirs(fd, exist_ok=True)
+        if not os.path.exists(fd + "/state.md"):
+            with open(fd + "/state.md", "w", encoding="utf-8") as f:
+                f.write(f"# {common.NAME}: saved state\n")
+            run.out(f"foreman: wrote the state file {fd}/state.md\n")
+        env = {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_DIR": fd, "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}
+        if pct:
+            env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct
+        with open(fd + "/settings.json.new", "w", encoding="utf-8") as f:
+            f.write(_pretty({"env": env}))
+        os.replace(fd + "/settings.json.new", fd + "/settings.json")
+    except OSError:
+        return False
+    return True
+
+
+def _local(main, pct):
+    """A Foreman claimed in an ordinary session gets the 1-hour cache from the main checkout's local settings, every
+    other key kept; a file that is not a JSON object is not ours to rewrite. 1 when it could not be written."""
+    sl = main + "/.claude/settings.local.json"
+    try:
+        cur = json.loads(run.cat(sl)) if os.path.exists(sl) else {}
+    except ValueError:
+        cur = None
+    if isinstance(cur, dict):
+        e = cur.get("env")
+        e = e if isinstance(e, dict) else {}
+        e["CLAUDE_CODE_PROMPT_CACHE_TTL"] = "1h"
+        if pct:
+            e["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct
+        else:
+            e.pop("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", None)
+        cur["env"] = e
+        try:
+            os.makedirs(main + "/.claude", exist_ok=True)
+            with open(sl + ".new", "w", encoding="utf-8") as f:
+                f.write(_pretty(cur))
+            os.replace(sl + ".new", sl)
+        except OSError:
+            try:
+                os.unlink(sl + ".new")
+            except OSError:
+                pass
+            _err(f"foreman: the 1-hour prompt cache could not be set in {sl}")
+            return 1
+        run.out(f"foreman: set the 1-hour prompt cache (env.CLAUDE_CODE_PROMPT_CACHE_TTL) in {sl}\n")
+    else:
+        _err(f"foreman: {sl} is not a JSON object, so it is left as it is; a Foreman claimed in a session here keeps that "
+             "session's prompt cache time")
+    return 0
+
+
+def launch(args):
+    """foreman.sh launch [--new] [<claude argument>...]: claude in the main checkout, resuming the marked session while
+    its transcript (Claude Code's, under the main checkout's project folder) is still there; else, or with --new, a
+    fresh session, which its start marks. Claude Code names the folder for the path, every other character a dash, cut
+    past 200 characters to those and a dash and a hash."""
+    new = bool(args) and args[0] == "--new"
+    args = args[1:] if new else args
+    fd, main = common.FD, run.MAIN
+    if not os.path.isfile(fd + "/settings.json"):
+        _err("foreman: Foreman mode is not set up here; run /conveyor-belt:setup --foreman")
+        return 1
+    try:
+        os.chdir(main)
+        os.makedirs(fd, exist_ok=True)
+        # The launch file names this launch: the session's first start marks it, however it was opened (start).
+        with open(fd + "/launch", "w", encoding="utf-8") as f:
+            f.write(f"{os.getpid()}\n")
+    except OSError:
+        return 1
+    os.environ.update(CONVEYOR_FOREMAN="1", CONVEYOR_FOREMAN_DIR=fd, CONVEYOR_MAIN=main, CLAUDE_CODE_PROMPT_CACHE_TTL="1h",
+                      CONVEYOR_FOREMAN_LAUNCH=str(os.getpid()))
+    try:
+        pct = json.loads(run.cat(fd + "/settings.json"))["env"].get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pct = None
+    if pct:  # setup's, from foreman.compactAt
+        os.environ["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct if isinstance(pct, str) else json.dumps(pct)
+    sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
+    enc = enc if len(enc) <= 200 else enc[:200] + "-*"
+    argv = ["claude", "--settings", fd + "/settings.json"]
+    if not new and sid:
+        pat = f"{glob.escape(run.cc())}/projects/{enc}/{glob.escape(sid)}.jsonl"
+        if any(os.path.isfile(f) for f in glob.glob(pat)):
+            argv += ["--resume", sid]
+    sys.stdout.flush()
+    try:
+        os.execvp("claude", argv + args)
+    except OSError as e:
+        _err(f"foreman.sh: claude: {e.strerror}")
+        return 127
+
+
+def ask_cmd(args):
+    """foreman.sh ask <repo> <command> [<argument>...]: the command, by common_filing.ask, of this Foreman's record."""
+    repo, rest = args[0], args[1:]
+    main = next((m for r, m in common.mine() or [] if r == repo), "")
+    if not main:
+        _err(f"foreman: ask: {repo} is not a record of this Foreman")
+        return 1
+    # `foreman status` over ssh ends with the watcher and waiter of the host's Foreman folder, where no Foreman runs:
+    # those two lines are replaced with this Foreman's own.
+    if rest[:2] == ["foreman", "status"]:
+        rc, out = common_filing.ask(repo, main, *rest, capture=True)
+        if rc != 0:
+            if run.sub(out):
+                run.out(run.sub(out) + "\n")
+            return rc
+        run.out("".join(x + "\n" for x in run.sub(out).split("\n") if not re.match(r"(watcher|waiter): ", x)))
+        status_tail()
+        return 0
+    # `mockup <issue> <file>`: the file is on this machine, so it goes on stdin (ASK_IN) and the command reads `-`.
+    if rest[0] == "mockup" and len(rest) == 3 and rest[2] != "-":
+        if not (os.path.isfile(rest[2]) and os.access(rest[2], os.R_OK)):
+            _err(f"foreman: ask: mockup: {rest[2]} is not a file that can be read: nothing stored")
+            return 1
+        return common_filing.ask(repo, main, "mockup", rest[1], "-", envs={"ASK_IN": rest[2]})[0]
+    return common_filing.ask(repo, main, *rest)[0]
+
+
+def procedures(_args):
+    """procedures.md, which the start names by this command (the launcher's path), not by the file's (a version
+    folder)."""
+    try:
+        with open(common.FHERE + "/procedures.md", "rb") as f:
+            sys.stdout.flush()
+            sys.stdout.buffer.write(f.read())
+            sys.stdout.flush()
+    except OSError as e:
+        _err(f"cat: {common.FHERE}/procedures.md: {e.strerror}")
+        return 1
+    return 0
+
+
+def _words(raw):
+    """words: every prompt of every session comes here, so a session with no valid id ends before anything more is
+    read, and so does an ordinary prompt from a folder with no .conveyor/project.json in its checkout (a worktree of a
+    Conveyor project passes this, and start.words stops it, as it stops any session outside the main checkout); the
+    rest runs in the session's own folder (the hook input's cwd), whose main checkout is the one claimed. False when
+    the run ends here."""
+    low = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+    said = []
+    for v in run.VALS:
+        if v is not None and not isinstance(v, dict):
+            continue
+        p = v.get("prompt") if isinstance(v, dict) else None
+        p = p if p is not None and p is not False else ""
+        if isinstance(p, str):
+            said.append(gsub(gsub(p.translate(low), r"^\s+|[\s.!]+$", ""), r"\s+", " "))
+    run.WORDS = "\n".join(said) not in ("start your role", "you are the foreman")
+    if not re.fullmatch(r"[A-Za-z0-9-]+", run.SID):
+        return False
+    wd = run.field("cwd")
+    if wd:
+        try:
+            os.chdir(wd)
+        except OSError:
+            return False
+    top = common._out(["git", "rev-parse", "--show-toplevel"]) or ""
+    return not run.WORDS or os.path.isfile(top + "/.conveyor/project.json")
+
+
+def _usage(argv):
+    """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
+    place. None when the command goes on."""
+    cmd = argv[0] if argv else ""
+    if cmd == "claim" and (len(argv) != 2 or not re.fullmatch(r"[A-Za-z0-9-]+", argv[1])):
+        _err("usage: foreman.sh claim <session id>")
+        return 2
+    if cmd == "ask" and (len(argv) < 3 or not re.fullmatch(r"[A-Za-z0-9._-]+", argv[1])):
+        _err("usage: foreman.sh ask <repo> <command> [<argument>...]")
+        return 2
+    if cmd == "ask" and argv[2] == "note":
+        _err("foreman: ask: conveyor.sh has no note command; run foreman.sh note <card> [--ask] <what you do about it>")
+        return 2
+    if cmd == "note":
+        sys.stdout.flush()
+        os.execvp("bash", ["bash", os.path.join(common.FHERE, "note.sh"), *argv[1:]])
+    if cmd not in ("claim", "ask", "setup", "launch", "start", "rules", "state", "words", "live", "filing", "filed", "off",
+                   "procedures"):
+        _err(USAGE)
+        return 2
+    return None
+
+
+def _passes(cmd):
+    """filing and filed are the Foreman's, and the research lane's (CONVEYOR_LANE=research): whether this run passes
+    as another session's, but for filed of a call with a filing in flight ($SF/in), which ends it though the role has
+    moved on."""
+    if cmd not in ("filing", "filed") or os.environ.get("CONVEYOR_LANE") == "research" or common.foreman(run.SID):
+        return False
+    k = f"{run.SID}\t{common.FD}\t{common_filing.TID}"
+    rows = common._read(common_filing.SF + "/in").split("\n")
+    return not (cmd == "filed" and run.SID and any("\t".join(x.split("\t")[:3]) == k for x in rows))
+
+
+def main(argv):
+    for s in (sys.stdout, sys.stderr):
+        if isinstance(s, io.TextIOWrapper):
+            s.reconfigure(encoding="utf-8", errors="surrogateescape")
+    bad = _usage(argv)
+    if bad is not None:
+        return bad
+    cmd = argv[0]
+    # A hook's input, and the session it names.
+    if cmd in HOOKS:
+        run.read_input(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
+    if cmd == "words" and not _words(run.IN):
+        return 0
+    if cmd == "setup":
+        os.environ.pop("CONVEYOR_FOREMAN_DIR", None)  # the state folder decides the folder setup writes, never a session's
+    common.init()
+    # The Bash call a filing or filed hook is for: a filing in flight is that call's, and only that call's filed ends it.
+    common_filing.TID = run.field("tool_use_id") if cmd in ("filing", "filed") else ""
+    common_filing.SF = os.path.dirname(common.HOSTF) + "/filing"
+    run.MAIN = common.CONVEYOR_MAIN
+    if _passes(cmd):
+        return 0
+    if cmd == "start":
+        run.RULES_APART = "--rules-apart" in argv[1:]
+        run.STATE_APART = "--state-apart" in argv[1:]
+    with_args = {"claim": lambda a: start.claim_cmd(a[0]), "ask": ask_cmd, "live": _live, "setup": setup,
+                 "launch": launch, "procedures": procedures}
+    if cmd in with_args:
+        return with_args[cmd](argv[1:])
+    return {"start": start.start, "off": start.off, "words": start.words, "rules": context.rules, "state": context.state,
+            "filing": filing.filing, "filed": filing.filed}[cmd]()
+
+
+def _live(_args):
+    run.out("".join(x + "\n" for x in live.live()))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

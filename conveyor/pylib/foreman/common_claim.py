@@ -1,0 +1,290 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The functions of conveyor/foreman/lib.sh (and marks.sh) that the claim of the Foreman's role uses, by the same names,
+each doing what its bash twin does (lib.sh and marks.sh say why): the launcher file (launcher), the wait for the
+session's start (await_start), the list of former Foremen (forget, told), the claim itself (claim, claim_, claude_rec)
+and the session marks the shim reads (markfile, markindex, markdrop). The globals are common.py's (common.init)."""
+import fcntl
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from ..snapshot.jqv import enc
+from ..snapshot.timesplan import bashq
+from . import common
+
+T0 = time.time()  # when this run began: await_start reads a start written in the 5 s before it, or since
+
+
+def launcher_path():
+    """LAUNCHER: the one command the start text gives for foreman.sh, the same path in every version of the engine."""
+    return os.path.join(common._env("XDG_DATA_HOME", common._home() + "/.local/share"), "conveyor", "foreman.sh")
+
+
+def fq():
+    """The launcher's path as the start text gives it, quoted as printf %q quotes it."""
+    return bashq(launcher_path())
+
+
+# The launcher's text (lib.sh launcher): it runs foreman.sh of the engine the project runs, found as shim.sh finds it.
+LAUNCHER_TEXT = r'''#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Conveyor's Foreman command (written by the Foreman's start): runs foreman.sh of the engine this project runs.
+set -uo pipefail
+main=${CONVEYOR_MAIN:-}
+[ -n "$main" ] || { main=$(git -C "${CLAUDE_PROJECT_DIR:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=${main%/.git}; } || main=
+pack=$main/.conveyor/project.json
+[ -n "$main" ] && [ -f "$pack" ] || { echo "foreman.sh: run it in a Conveyor project's checkout, or set CONVEYOR_MAIN" >&2; exit 1; }
+if jq -e '.plugin == null' "$pack" > /dev/null 2>&1; then e=$main/conveyor/foreman/foreman.sh
+else
+  if jq -e .plugin.follow "$pack" > /dev/null 2>&1; then c=$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' "$main/.git/conveyor-engine.json" 2>/dev/null)
+  else c=$(jq -er '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' "$pack" 2>/dev/null); fi
+  [ -n "${c:-}" ] || { echo "foreman.sh: $main has no Conveyor engine commit; run /conveyor-belt:setup" >&2; exit 1; }
+  e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$c/conveyor/foreman/foreman.sh
+fi
+[ -f "$e" ] || { echo "foreman.sh: the project's engine $e is not installed; run /conveyor-belt:setup" >&2; exit 1; }
+CONVEYOR_MAIN=$main exec bash "$e" "$@"
+'''
+
+
+def launcher():
+    """Makes LAUNCHER when it is missing or differs from this engine's text: made beside its place and moved in, so a
+    run of it never reads half of it. "" when it is in place; else the failure's text, as the start says it."""
+    path = launcher_path()
+    bad = (f"foreman: {path} cannot be made new: the start's foreman.sh command may not run, or runs the launcher "
+           "already there")
+    d, base = os.path.split(path)
+    try:
+        os.makedirs(d, exist_ok=True)
+        fd, t = tempfile.mkstemp(prefix=base + ".", dir=d)
+    except OSError:
+        return bad
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(LAUNCHER_TEXT.encode())
+        try:
+            with open(path, "rb") as f:
+                same = f.read() == LAUNCHER_TEXT.encode()
+        except OSError:
+            same = False
+        if same:
+            os.unlink(t)
+        else:
+            os.chmod(t, 0o755)
+            os.replace(t, path)
+    except OSError:
+        try:
+            os.unlink(t)
+        except OSError:
+            pass
+        return bad
+    return ""
+
+
+def await_start(sid):
+    """Waits, at most 10 s, until the session's start hook (foreman.sh start), which runs beside the caller, has
+    written the session to $FD/started, read only when written in the 5 s before this run began or since."""
+    f = common.FD + "/started"
+    for _ in range(50):
+        try:
+            fresh = os.stat(f).st_mtime > int(time.time()) - (int(time.time() - T0) + 5)
+        except OSError:
+            fresh = False
+        if fresh and common._read(f) == sid:
+            return
+        time.sleep(0.2)  # sleep: the poll of the file the session's start hook writes
+
+
+def _rewrite(path, lines):
+    """Writes lines (each with its newline) to path.new and moves it in; False when it could not."""
+    try:
+        with open(path + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.writelines(x + "\n" for x in lines)
+        os.replace(path + ".new", path)
+    except OSError:
+        return False
+    return True
+
+
+def _lines(path):
+    """The lines of the file, as awk reads them; [] when it does not read."""
+    t = common._read(path, whole=True)
+    return t.removesuffix("\n").split("\n") if t else []
+
+
+def forget(sid):
+    """Takes the session off former, the sessions that held the role and lost it."""
+    f = common.FD + "/former"
+    try:
+        open(f, "a").close()
+    except OSError:
+        return False
+    return _rewrite(f, [x for x in _lines(f) if (x.split() or [""])[0] != sid])
+
+
+def told(sid):
+    """Marks the session told, on former, that it lost the role; 0 once written."""
+    f = common.FD + "/former"
+    return 0 if _rewrite(f, [sid + " told" if x == sid else x for x in _lines(f)]) else 1
+
+
+def markfile(sid):
+    """The session's file in MARKS (XDG_STATE_HOME's conveyor/foreman-marks), which the shim reads; None for an id
+    that cannot name one."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid or ""):
+        return None
+    return os.path.join(common._env("XDG_STATE_HOME", common._home() + "/.local/state"), "conveyor", "foreman-marks", sid)
+
+
+def markindex(sid):
+    """Writes the session's file in MARKS, with FD; False when it cannot."""
+    f = markfile(sid)
+    if f is None:
+        return True
+    t = f"{f}.{os.getpid()}"
+    try:
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(t, "w", encoding="utf-8", errors="surrogateescape") as o:
+            o.write(common.FD + "\n")
+        os.replace(t, f)
+    except OSError:
+        try:
+            os.unlink(t)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def markdrop(old, new):
+    """Takes away the old session's file once the mark has moved from it to new (empty: turned off), unless that file
+    names another folder, where the old session was marked since."""
+    f = markfile(old) if old and old != new else None
+    if f is not None and common._read(f) == common.FD:
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+
+
+def claude_rec():
+    """Records the Claude process of the marked session in $FD/claude.pid (empty when none is found)."""
+    try:
+        with open(common.FD + "/claude.pid.new", "w", encoding="utf-8") as f:
+            f.write(common.cc_pid() or "")
+        os.replace(common.FD + "/claude.pid.new", common.FD + "/claude.pid")
+    except OSError:
+        return False
+    return True
+
+
+def claim(sid):
+    """Marks that session the Foreman under claim.lock; an empty id turns the role off. 0 once done."""
+    return common.locked(claim_, sid or "")
+
+
+def _lockfile(path, wait):
+    """flock on path (made when missing): held within wait seconds (0: at once). The fd once held, else None."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o666)
+    except OSError:
+        return None
+    try:
+        if wait == 0:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        elif not common._flock_wait(fd, wait):
+            os.close(fd)
+            return None
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _free(path, wait):
+    """`flock [-n | -w <wait>] <path> true`: whether the lock was had (and let go at once)."""
+    fd = _lockfile(path, wait)
+    if fd is None:
+        return False
+    os.close(fd)
+    return True
+
+
+def _remark(sid):
+    """The mark moves to sid (none for ""), and the session that held it goes on former: whether it did."""
+    old = common.marked()
+    if old and old != sid:
+        if not forget(old):
+            return False
+        try:
+            with open(common.FD + "/former", "a", encoding="utf-8", errors="surrogateescape") as f:
+                f.write(old + "\n")
+        except OSError:
+            return False
+    if not forget(sid) or (sid and not markindex(sid)):
+        return False
+    try:
+        with open(common.MARK + ".new", "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(f"{sid} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n" if sid else "")
+        os.replace(common.MARK + ".new", common.MARK)
+    except OSError:
+        return False
+    markdrop(old, sid)
+    return True
+
+
+def claim_(sid):
+    """lib.sh claim_ (under claim.lock): the mark moves to sid; the session that held it goes on former, and its
+    waiter is stopped now, so its watchers exit before the new Foreman's waiter starts. 0 once done."""
+    if common.mine() is None or not _remark(sid):
+        return 1
+    # The Claude process of the session just marked, so a /clear in it keeps the role (start.py cleared_).
+    if not claude_rec():
+        return 1
+    return _waiter_stop(sid)
+
+
+def _waiter_stop(sid):
+    """claim_'s stop of the waiter that runs, unless it is the session's own (for its Stop hook): 0, or 1 when it
+    did not stop."""
+    # A waiter writes waiter.pid, then checks the mark (waiter.sh): one that wrote it after this read sees the new mark.
+    # The session is the fourth field, or the third in a waiter.pid of an older engine's waiter (no session's process).
+    try:
+        with open(common.FD + "/waiter.pid", encoding="utf-8", errors="surrogateescape") as f:
+            w = f.readline().split(None, 3) + ["", "", "", ""]
+    except OSError:
+        return 0
+    pid, w3, wsid = w[0], w[2], w[3].strip()
+    return _waiter_end(sid, pid, wsid or ("" if re.fullmatch(r"[0-9]+", w3) else w3))
+
+
+def _waiter_end(sid, pid, wsid):
+    """_waiter_stop's end of the waiter of pid, which waits for session wsid."""
+    # The session's own waiter is left running, but for its Stop hook's (no --held), replaced by one that listens
+    # until the next stop (lib.sh claim_ says why).
+    if wsid == sid:
+        args = common._out(["ps", "-o", "args=", "-p", pid]) if re.fullmatch(r"[0-9]+", pid) else None
+        if args is None or not re.search(r"/conveyor/foreman/waiter\.sh *$", args, re.MULTILINE):
+            return 0
+    lock = common.FD + "/waiter.lock"
+    if _free(lock, 0):
+        return 0  # no waiter alive
+    if re.fullmatch(r"[0-9]+", pid):
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+        except OSError:
+            pass
+    if not _free(lock, 10):
+        print(f"foreman: the previous Foreman's waiter (pid {pid}) did not stop", file=sys.stderr)
+        return 1
+    if wsid == sid:
+        try:
+            subprocess.run(["bash", os.path.join(common.FHERE, "waiter.sh"), "--check"],
+                           input=enc({"session_id": sid}).encode() + b"\n",
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        except OSError:
+            pass
+    return 0

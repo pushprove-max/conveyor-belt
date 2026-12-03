@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
-# A Foreman's "Plugin problem" line (stop.sh reply) and its start-up text (foreman.sh context), in the plugin's own
+# A Foreman's "Plugin problem" line (stop.sh reply) and its start-up text (context.py), in the plugin's own
 # repository and in any other project.
 # Bug (#450): in the plugin's own repository a plugin problem was only noted in plugin-bugs.md; the Foreman never
 # filed it, never saw the note again, and an entry stayed unfiled for hours until the owner asked.

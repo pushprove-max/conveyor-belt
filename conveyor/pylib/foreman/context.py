@@ -1,0 +1,380 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The start's text (context), under CTX_LIMIT bytes (Claude Code keeps a hook's output over 10,000 characters out of
+the context and gives a short preview), and the hooks that send the saved state and the rules apart (state, rules).
+
+context's parts: the fixed text with its warnings (context_head), the rest (auto's rules, the standing kinds, the
+live summary: context_mid and live.py) and the saved state. The live summary and the unfiled plugin problems
+(context_notes) share the room the others leave; when auto's rules and the standing kinds leave them none, or
+(without --rules-apart) when that lets more state and rules fit, those go to $FD/start-rest.md, and a line to Read it
+stands for them. This project's rules.md is not part of it when the start is called with --rules-apart (the plugin's
+hooks.json does): the SessionStart hook `rules` sends it in an output of its own. So does the hook `state` with
+state.md when the start is called with --state-apart (as the plugin's hooks.json does): then neither the state nor its
+Read line is here. A call without it (a claim in a running session, which no SessionStart follows, or a plugin from
+before the rules hook) gets rules.md after the rest, cut to what the limit leaves, and its state and rules come before
+the rest. When the whole is over the limit, state.md is swapped for a line that tells the Foreman to Read the file;
+when the fixed text and the rest alone leave no room for the owner rules, a line that tells the Foreman to Read
+owner-rules.md stands for them, and names rules.md in the same line when the project has one. That line comes first:
+the fixed text has no cap, and an output over the limit is shown as a short preview of its start, which keeps it."""
+import datetime
+import os
+import re
+import subprocess
+import time
+import zoneinfo
+
+from ..snapshot.timesplan import bashq
+from . import common, run
+from .common_claim import await_start, fq, launcher
+from .common_filing import ask
+from .live import live
+
+FIT = "did not fit in this start (Claude Code cuts a start over 10,000 characters)"
+
+
+def _sh(argv, merge=False):
+    """(exit, stdout) of argv, run with no stdin; its stderr dropped, or with stdout with merge."""
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT if merge else subprocess.DEVNULL, check=False)
+    except OSError:
+        return 127, ""
+    return r.returncode, r.stdout.decode("utf-8", "surrogateescape")
+
+
+def names():
+    """The Foreman's projects (common.mine), as the start names them: "alpha, beta", or "" when it cannot read them."""
+    return ", ".join(r for r, _ in common.mine(quiet=True) or [])
+
+
+# --- the saved state (state.md) ---------------------------------------------------------------------------------
+
+def state_file():
+    return common.FD + "/state.md"
+
+
+def context_state_warn():
+    """The warning for a saved state over its cap; "" for one that fits. A start that swaps the state for a Read line
+    keeps it."""
+    n = run.size(state_file())
+    return f"# WARNING: {state_file()} is {n} bytes, over its {run.CAP}-byte cap: trim it.\n" if n > run.CAP else ""
+
+
+def context_state():
+    """The saved state as the start gives it: its head line, then the file whole, or with the over-cap warning, its
+    whole lines up to the cap and a line naming the file."""
+    s = state_file()
+    if not run.size(s):
+        return ""
+    out = f"\n# {s} (your saved state)\n"
+    w = run.sub(context_state_warn())
+    if not w:
+        return out + run.cat(s)
+    return out + w + "\n" + run.head(s, run.CAP - 200) + f"[cut to fit {run.CAP} of {run.size(s)} bytes; Read the rest from {s}]\n"
+
+
+def state_old(path):
+    """One line naming the open items of the state file older than 7 days, by the date at the start of the item's line
+    ("- YYYY-MM-DD ..."), each date once, in the file's order; "" when none is. A line with no such date at its start
+    (an indented line, a heading, "- DONE ...") is never counted, nor is an item ending " - DONE", which the archive
+    takes. The dates are ET, as the items' times are, and an item 7 days old is not older than 7 days."""
+    try:
+        cut = datetime.datetime.fromtimestamp(int(time.time()) - 7 * 86400, zoneinfo.ZoneInfo("America/New_York"))
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return ""
+    cut = cut.strftime("%Y-%m-%d").encode()
+    try:
+        with open(path, "rb") as f:
+            rows = run.records_of(f.read())
+    except OSError:
+        rows = []
+    k, ds = 0, []
+    for x in rows:
+        if re.fullmatch(rb"- .* - DONE[ \t]*", x, re.DOTALL):
+            continue
+        if re.match(rb"- [0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])([ \t:,]|\Z)", x) and x[2:12] < cut:
+            k += 1
+            if x[2:12] not in ds:
+                ds.append(x[2:12])
+    return f"# Note: {k} open item(s) are older than 7 days: {b', '.join(ds).decode()}\n" if k else ""
+
+
+def state():
+    """The state hook (SessionStart, beside start): the Foreman session's saved state as an output of its own, in at
+    most STATE_LIMIT bytes: its head line, the over-cap warning, the old-item note, then the file whole, or cut at a
+    whole line with a line that names the file and says to Read the rest. It waits until start has ended
+    (await_start), so it reads the file after the start's archive. Nothing for a missing or empty file, and nothing
+    for a session that is not the Foreman."""
+    s = state_file()
+    if run.SID:
+        await_start(run.SID)
+    if not common.foreman(run.SID) or not run.size(s):
+        return 0
+    h = f"# {s} (your saved state)"
+    for w in (run.sub(context_state_warn()), run.sub(state_old(s))):
+        if w:
+            h += "\n" + w
+    n = run.size(s)
+    run.out(h + "\n")
+    if run.nb(h + "\n") + n <= run.STATE_LIMIT:
+        run.out(run.cat(s))
+        return 0
+    run.out(run.head(s, run.STATE_LIMIT - run.nb(h + "\n") - 300))
+    run.out(f"[cut to fit {run.STATE_LIMIT} bytes, {n} in the file; Read the rest from {s}]\n")
+    return 0
+
+
+# --- the rules ----------------------------------------------------------------------------------------------------
+
+def rules():
+    """The rules hook (SessionStart, beside start): the Foreman session's rules.md, as an output of its own, so it
+    never shares the start's limit. It waits until start has ended, as the waiter does (await_start), so a session
+    that start made the Foreman is seen as one. A session that is not the Foreman gets nothing."""
+    if run.SID:
+        await_start(run.SID)
+    if common.foreman(run.SID):
+        run.out(rules_text(run.RULES_LIMIT))
+    return 0
+
+
+def rules_text(limit):
+    """rules.md in at most limit bytes: whole, or cut at a whole line with a line that names the file and says to Read
+    the rest. Nothing for a missing or empty file. The plugin's own rules on working with the owner (owner-rules.md,
+    beside foreman.sh) come first, whole, and the limit left for rules.md is what they leave."""
+    r, o, out = common.FD + "/rules.md", common.FHERE + "/owner-rules.md", ""
+    if run.size(o):
+        out = "\n" + run.cat(o)
+        limit -= run.size(o) + 1
+    if not run.size(r):
+        return out
+    head, n = f"# {r} (this project's Foreman rules)", run.size(r)
+    out += f"\n{head}\n"
+    if len(head) + 3 + n <= limit:
+        return out + run.cat(r)
+    return out + run.head(r, limit - len(head) - 300) + f"[cut to fit {limit} bytes, {n} in the file; Read the rest from {r}]\n"
+
+
+# --- the start's text -----------------------------------------------------------------------------------------------
+
+def context_read(path):
+    """The line that stands for a file part that did not fit; "" for a file with no text."""
+    return f"\n# {path} {FIT}: Read {path} now, before you act." if run.size(path) else ""
+
+
+def context_head():
+    """The fixed text of the start, and a warning when the DONE items of state.md were not archived."""
+    s, q = state_file(), fq()
+    # A plugin problem: in the plugin's own repository (plugin_home) the Foreman files it there itself, as any issue it
+    # files, and its line names the issue (stop.py refuses one that does not); elsewhere the owner files it.
+    if common.plugin_home():
+        plug = ("# A suspected defect in Conveyor itself: this project is the plugin's own repository, so file it here at "
+                "once, held, and say it on its own line, \"Plugin problem (for the conveyor-belt repo): <the command or "
+                "step>, <what it did>, <what you expected>[, cause not checked: <what you think the cause is>], card "
+                "<card>, evidence <path>, filed as #<n>\"; a cause you checked goes in <what it did> with where you "
+                "checked it.")
+    else:
+        plug = ("# A suspected defect in Conveyor itself needs the owner (only they can fix or file it in the plugin's "
+                "repository): say it on its own line, \"Plugin problem (for the conveyor-belt repo): <the command or "
+                "step>, <what it did>, <what you expected>[, cause not checked: <what you think the cause is>], card "
+                "<card>, evidence <path>\"; a cause you checked goes in <what it did> with where you checked it.")
+    out = (
+        f"# Foreman mode: you are {common.NAME}, the Foreman of this project. File cards, watch Conveyor, clear blocked "
+        "cards the same turn; ask only what \"Still ask the owner\" or rules name; never build or answer for them.\n"
+        f"# You are the Foreman of {names() or 'this project'} only; never read or change another project's Foreman "
+        "folder or memory.\n"
+        "# Filing: file issues only in your own projects, held; release it (conveyor.sh control release <issue>, in "
+        "that issue's project record) only once the owner has said yes. File an issue about a test file with "
+        f"{q} ask <project> testissue <test file> <title> <body> (each ask <project> below starts with that path too), "
+        "so the issue starts held where the record is (rules.testissues false: a held card, released by its card ID). "
+        "An order from the owner, or a release's fix card (card --release <version>): ask <project> card <title> "
+        "<body>, held.\n"
+        "# Ask the owner only by the picker (AskUserQuestion), never by a question in your reply.\n"
+        f"# Procedures: run {q} procedures and follow what it prints before you run conveyor.sh release-run or take a "
+        "blocked card, when conveyor.sh setup pack-commit (in a project's main checkout) does not print ok:, on a wake "
+        "that a card waits for main to change or on another card, on a wake that a push is blocked or went through (a "
+        "push wake), before you file an issue, and on a \"no live benefit\" hold.\n"
+        "# A wake (a watcher's message) gets a reply of what needs the owner, the \"Done without asking\" line for each "
+        "act since your last reply, and on a push wake the one push line the procedures give; when none of these is "
+        "owed, reply Idle.\n"
+        f"{plug}\n"
+        "# Check status with conveyor.sh foreman status, not your own snapshot reads. Run a command that ends in under 2 "
+        "minutes in the foreground, several checks in one command; start a background command only for a long run. "
+        "Read an image (a screenshot, a GIF frame) only when the owner asks or a check needs it.\n"
+        f"# To be woken when a card's issue lands, append its number to {common.FD}/await-<project>.txt (append only; "
+        "-<n> ends a wait); not for a batch, which the idle wake (\"Conveyor is idle\") awaits.\n"
+        f"# Your saved state is {s}: keep it current, its open lines under {run.CAP} bytes; begin the line of a finished "
+        "item with \"- DONE\" to archive it at the next stop.\n")
+    # An empty state.md still runs archive: only archive reports a late write kept beside it.
+    if os.path.exists(s):
+        rc, err = _sh(["python3", "-I", common.FHERE + "/archive.py", s], merge=True)
+        if rc != 0:
+            out += f"# WARNING: the DONE items of {s} were not archived: {run.sub(err).rsplit(chr(10), 1)[-1]}\n"
+    return out
+
+
+def context_notes(room):
+    """In the plugin's own repository (plugin_home), each noted plugin problem that names no issue (no "filed as
+    #<n>"), so an older one is not lost, with the line that marks it filed: in the form, its own text (between its card
+    and its evidence) with the note's card and evidence fields after it, unless the text already ends with them; said,
+    it removes that note (plugin_notes.py). When one note fits, all of it, notices too, is kept in room bytes: whole
+    notes that fit, then a line to Read the file for the rest (bug: 30 notes made the words hook's output 22,000
+    characters). With no room for one note, only one short line to Read the file, which is not kept in room and is
+    printed even when room is 0 (bug: the notices alone went over)."""
+    if not common.plugin_home():
+        return ""
+    f = common.FD + "/plugin-bugs.md"
+    notes = [x for x in run.sub(run.cat(f)).split("\n") if x.startswith("- ")
+             and not re.search(r"[ ,;]filed as #[1-9][0-9]*\s*\.? · evidence: ", x, re.IGNORECASE)]
+    if not notes:
+        return ""
+    n = len(notes)
+    warn = (f"# WARNING: plugin problems noted in {f} with no issue number yet: for each one, first search this "
+            "repository's issues, open and closed, for one that already reports it (the owner may have filed it); file "
+            "it now only when none does. Then say the line under it with that issue's number, word for word, so the "
+            "entry is marked filed.")
+
+    def more(k):
+        return (f"# {k} more such notes {FIT}: Read {f} now. For each note in it with no \"filed as #<n>\", the line to "
+                "say is \"Plugin problem (for the conveyor-belt repo): <its text>, card <its card>, evidence <its "
+                "evidence>, filed as #<n>\", with the note's text, card and evidence word for word (no card and evidence "
+                "a second time when its text already ends with them).\n")
+
+    every = run.sub(more(n))  # with all notes' count: the real line is never longer
+    out, shown = "", 0
+    for x in notes:
+        t = x
+        m = re.fullmatch(r"- [^ ]* · card ([^ ]*) · (.*) · evidence: (.*)", x)
+        if m:
+            t, tail = m.group(2), f", card {m.group(1)}, evidence {m.group(3)}"
+            if not t.endswith(tail):
+                t += tail
+        row = f"{x}\n  Plugin problem (for the conveyor-belt repo): {t}, filed as #<n>"
+        # The last note needs no "more" line after it; any other leaves room for one.
+        if run.nb(f"{warn}\n{out}{row}\n{'' if shown + 1 == n else every}") > room:
+            break
+        out += row + "\n"
+        shown += 1
+    if not shown:
+        return (f"# WARNING: {n} plugin problems noted in {f} have no issue number yet, and did not fit in this start: "
+                "Read it now, and for each one search this repository's issues for one that reports it, file it only "
+                "when none does, then say its line in the form above with that issue's number.\n")
+    return f"{warn}\n{out}" + ("" if shown == n else more(n - shown))
+
+
+def context_mid():
+    """The rest of the start: auto's rules, the standing kinds of each record, the old-engine warning, and the blank
+    line the live summary comes after."""
+    out = ""
+    # Auto's rules while it is on (`conveyor.sh auto rules`): the mode is this machine's, set by /conveyor-belt:auto here.
+    rc, t = _sh(["bash", common.ENGINE, "auto", "rules"])
+    if rc == 0:
+        out += "\n" + run.sub(t) + "\n" if run.sub(t) else ""
+    else:
+        out += "# WARNING: auto's rules could not be read (conveyor.sh auto rules failed).\n"
+    # The standing kinds of routine yes each record's pack turns on, with their limits (`conveyor.sh auto standing`,
+    # lib/standing.sh), asked of the record as the live summary asks it (over ssh when the host file names a host), so
+    # a kind the Board turns on or off in the host's pack counts here; one warning line for a record whose kinds cannot
+    # be read, so none of its kinds is taken. The rules' commands run by `foreman.sh ask <repo>` (main.ask_cmd), from
+    # this machine, so they reach the record on its host, not the host's engine path here.
+    for repo, main in common.mine(quiet=True) or []:
+        how = f"CONVEYOR_MAIN={bashq(common.CONVEYOR_MAIN)} {fq()} ask {repo}"
+        rc, t = ask(repo, main, "auto", "standing", how, limit=10, capture=True, err=None, envs={"ASK_LIMIT": "10"})
+        if rc == 0:
+            out += f"\n# {repo}\n{run.sub(t)}\n" if run.sub(t) else ""
+        else:
+            out += (f"# WARNING: the standing kinds of routine yes of {repo} could not be read (conveyor.sh auto "
+                    "standing failed), so take none without asking.\n")
+    # The project runs an old engine here, and why (`conveyor.sh take stale`, from this install: no remote is read).
+    rc, t = _sh(["bash", common.ENGINE, "take", "stale"])
+    if rc == 0 and run.sub(t):
+        out += f"# WARNING: {run.sub(t)}\n"
+    # The live summary follows, after this blank line: context() makes it, with the room this text leaves.
+    return out + "\n"
+
+
+def _tiers(st, stl, rdl, own):
+    """context's tiers: what the state and rules need beyond the lines that may stand for them, best first; none with
+    --rules-apart."""
+    if run.RULES_APART:
+        return []
+    i = (run.nb(st + "\n") if st else 0) - run.nb(f"{stl}\n{rdl}\n\n")
+    tiers = [i + run.nb(rules_text(run.CTX_LIMIT)), i + own]
+    if own:
+        tiers.append(own - len(rdl) - 2)
+    return tiers
+
+
+def _rest(mid):
+    """Writes mid, auto's rules and the standing kinds, to start-rest.md: whether it did."""
+    t = f"{common.FD}/start-rest.md.{os.getpid()}"
+    try:
+        with open(t, "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write(mid)
+        os.replace(t, common.FD + "/start-rest.md")
+    except OSError:
+        return False
+    return True
+
+
+def context():
+    """The start's text, as foreman.sh start gives it (the module's text says how its parts share CTX_LIMIT)."""
+    lw = launcher()  # a launcher not made: the start says so first
+    lw = "# WARNING: " + lw if lw else ""
+    nb, fd = run.nb, common.FD
+    own_rules = common.FHERE + "/owner-rules.md"
+    # Without --rules-apart the owner rules come in this output too, so the saved state yields room for them.
+    own = run.size(own_rules) + 1 if not run.RULES_APART and run.size(own_rules) else 0
+    # mid keeps the blank line context_mid ends with, which comes before the live summary.
+    head, mid = lw + ("\n" if lw else "") + run.sub(context_head()), context_mid()
+    # The lines that may stand for the state and owner rules below, which the room keeps space for; after head's
+    # archive. With --state-apart the state hook (state) sends state.md and its warning, so neither is here.
+    stl = "" if run.STATE_APART else run.sub(context_state_warn() + context_read(state_file()))
+    rdl = ""
+    if own:
+        both = run.size(fd + "/rules.md") > 0
+        rdl = (f"# {own_rules}{' and ' + fd + '/rules.md' if both else ''} {FIT}: Read {'both' if both else 'it'} now, "
+               "before you act.")
+    # Without --rules-apart, what the state and rules need beyond those lines, best first (tiers): state, owner rules
+    # and rules.md; state and owner rules; owner rules. The live summary gets what the rest, those lines and the best
+    # tier that fits (res; tier(<bytes>) gives its place) leave, up to LIVE_CAP, less the shortest notes list
+    # (context_notes(0)) and live()'s cut line (lcut), printed at any cap. If under 0, or if a better tier then fits,
+    # auto's rules and the standing kinds go to start-rest.md, named by a Read line. Bug: a start over the limit, or the
+    # state or rules.md swapped or cut.
+    st = "" if run.STATE_APART else run.sub(context_state())
+    tiers = _tiers(st, stl, rdl, own)
+
+    def tier(x):
+        return next((k for k, t in enumerate(tiers) if t <= x), len(tiers))
+
+    lcut = len(f"[live summary cut at {run.LIVE_CAP} bytes]") + 1
+
+    def room_of(m):
+        room = run.CTX_LIMIT - nb(f"{head}\n{m}{stl}\n{rdl}\n\n")
+        return room, room - nb(context_notes(0)) - 1 - lcut
+
+    mrd = (f"\n# {fd}/start-rest.md (auto's rules and the standing kinds of routine yes) {FIT}: Read it now, before "
+           "you act.\n\n")
+    room, cap = room_of(mid)
+    if (cap < 0 or tier(cap + nb(mid) - nb(mrd)) < tier(cap)) and _rest(mid):
+        mid = mrd
+        room, cap = room_of(mid)
+    res = (tiers + [0])[tier(cap)]
+    cap = max(min(cap - res + lcut, run.LIVE_CAP), 0)
+    lv = run.sub("".join(x + "\n" for x in live(cap)))
+    mid += lv
+    notes = run.sub(context_notes(room - res - nb(lv + "\n") - 1))
+    if notes:
+        head += "\n" + notes
+    if nb(f"{head}\n{mid}\n{st}\n") > run.CTX_LIMIT - own:
+        st = stl
+    left = run.CTX_LIMIT - nb(f"{head}\n{mid}\n{st}\n")
+    out, rd = "", ""
+    # The fixed text and the rest alone may leave no room for the owner rules: a Read line stands for them, and for
+    # this project's rules.md too when it has text (rules_text, which would name it, is not reached), never a start
+    # over the limit.
+    if own > 0 and left < own:
+        rd = rdl
+        out += rd + "\n\n"
+    out += f"{head}\n{mid}\n" + (st + "\n" if st else "")
+    if run.RULES_APART or rd:
+        return out
+    return out + rules_text(left)

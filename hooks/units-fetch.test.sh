@@ -190,7 +190,7 @@ same 'a set-up Foreman whose role no session holds still prints its line' \
 printf '# Plugin problems\n\n- 2026-11-16T10:00:00Z · card #7 · a · evidence: -\n- 2026-11-16T11:00:00Z · card - · b · evidence: -\n' > "$FD/plugin-bugs.md"
 same 'the plugin problems noted: how many, and the file' "$(printf 'pluginbugs\t2\t%s' "$FD/plugin-bugs.md")" "$(fetch "$M/bakery" feed | grep '^pluginbugs')"
 # Bug (#2693 review F1): a note that already names its issue ("filed as #<n>", with or without a space after the comma)
-# is not listed for the Foreman to file (foreman.sh context_notes), but /units counted it until it was filed again.
+# is not listed for the Foreman to file (context.py context_notes), but /units counted it until it was filed again.
 printf '# Plugin problems\n\n- 2026-11-20T09:20:00Z · card - · running cards keep the old engine code,filed as #449 · evidence: -\n- 2026-11-12T09:05:00Z · card - · No built-in price for claude-new-8: it is not priced · evidence: -\n- 2026-11-12T09:10:00Z · card - · No built-in price for claude-new-7: it is not priced, filed as #21 · evidence: -\n' > "$FD/plugin-bugs.md"
 same 'only the plugin problems with no issue are counted' "$(printf 'pluginbugs\t1\t%s' "$FD/plugin-bugs.md")" "$(fetch "$M/bakery" feed | grep '^pluginbugs')"
 # Issue 176: while the test map is made, the progress the engine writes beside it (conveyor/lib/testmap.sh) is read;

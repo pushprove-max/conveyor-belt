@@ -4,6 +4,8 @@
 # Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card`, `testissue`, `suite-plan file` or `parts <parent> --new`: ask()
 # and askfiling(), foreman/lib.sh) on the real engine's cardnew() and testissue() (lib/testaction.sh) and newparts()
 # (commands/parts.sh), and any other ask stopped at its limit (t_askstopped). Its fixture is
+# and askfiling(), pylib/foreman/common_filing.py) on the real engine's cardnew() and testissue() (lib/testaction.sh) and newparts()
+# (commands/parts.sh). Its fixture is
 # testaction.test.sh's tasetup.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -15,19 +17,43 @@
 # Bugs these catch (#1637): the filing ask filed the issue, then was stopped at the ask limit (or lost its ssh
 # connection) before it gave the link back: it ended 124 with no link, and the Foreman filed the issue again. Each runs
 # the real ask on the real engine.
-# taask <ask limit> <GHWAIT, - for foreman/lib.sh's own> <lock|-> <ask arguments>: with lock, another process (as a pick
+# PYASK: the ask foreman.sh runs (pylib/foreman/main.py ask), with common_filing.GHWAIT (the Python's own wait for
+# gh_write()) set to TA_GHWAIT when that is set, and the limit of each command it runs where the record is added to the
+# file TA_LIMITS names, as `ask <seconds>`. Not through foreman.sh: GHWAIT and the limit are inside the command's own
+# process, which no environment or stub on PATH reaches (test_wrappers.py checks that foreman.sh runs main.py as is).
+PYASK='import os, sys
+from pylib.foreman import common, common_filing, main
+if os.environ.get("TA_GHWAIT"):
+    common_filing.GHWAIT = int(os.environ["TA_GHWAIT"])
+real = common.askrun
+def askrun(cmd, limit=45, *a, **k):
+    with open(os.environ["TA_LIMITS"], "a") as f:
+        f.write(f"ask {limit}\n")
+    return real(cmd, limit, *a, **k)
+common.askrun = askrun
+sys.exit(main.main(sys.argv[1:]))'
+# taask <ask limit> <GHWAIT, - for common_filing.py's own> <lock|-> <ask arguments>: `foreman.sh ask alpha <ask
+# arguments>` (PYASK), alpha a record of the host file with its main checkout $R. With lock, another process (as a pick
 # or a snapshot would) holds the record's lock from before the ask until it ends, so the hold after the filing always
-# takes longer than the limit. Sets out and rc; the ask's stderr is in $STUB/ask.err.
-taask() {
-  local lim=$1 wait=$2 lock=$3; shift 3
+# takes longer than the limit. Sets out and rc; the ask's stderr is in $STUB/ask.err, its limits in $STUB/limits.
+# taengine: the checkout $R's engine, conveyor/conveyor.sh, which an ask runs where the record is.
+taengine() {
   mkdir -p "$R/conveyor" && printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$SRC/conveyor.sh" > "$R/conveyor/conveyor.sh" \
     || fail "the checkout's engine could not be made"
+}
+taask() {
+  local lim=$1 wait=$2 lock=$3 h=$XDG_CONFIG_HOME/conveyor/host.json; shift 3
+  taengine
+  mkdir -p "${h%/*}" && { cat "$h" 2>/dev/null || echo '{}'; } \
+    | jq --arg r "$R" '.records = [(.records // [])[] | select(.repo != "alpha")] + [{repo: "alpha", main: $r}]' > "$h.new" \
+    && mv "$h.new" "$h" || fail "the host file's record alpha could not be written"
   if [ "$lock" = lock ]; then
     fx_in 'locked bash -c "$(wait_fn); touch \"\$STUB/locked\"; wait_poll [ -e \"\$STUB/free\" ]" &'
     wait_until '[ -e "$STUB/locked" ]' || { touch "$STUB/free"; fail "the record's lock was not taken: $(cat "$T/$CASE/run.out")"; }
   fi
-  out=$( ( export CONVEYOR_CARDS=$T/$CASE/cards; unset CONVEYOR_FOREMAN_ASK; . "$SRC/foreman/lib.sh" \
-    && { [ "$wait" = - ] || export GHWAIT=$wait; } && ASK_LIMIT=$lim ask alpha "$R" "$@" ) 2> "$STUB/ask.err"); rc=$?
+  out=$( ( cd "$R" && export CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_MAIN=$R PYTHONPATH=$SRC TA_LIMITS=$STUB/limits \
+    && unset CONVEYOR_FOREMAN_ASK && { [ "$wait" = - ] || export TA_GHWAIT=$wait; } \
+    && ASK_LIMIT=$lim exec python3 -S -c "$PYASK" ask alpha "$@" ) 2> "$STUB/ask.err"); rc=$?
   touch "$STUB/free"
 }
 # tafiled <ask arguments>: the ask that filed the issue ended 0 with its link, and filed it once.
@@ -63,16 +89,15 @@ t_taissueaskslow() {
     || fail "ask alpha testissue tests/x.test.sh does not say the issue was filed: $(cat "$STUB/ask.err")"
 }
 # GitHub answers gh's create after the ask limit (2 s; gh takes 4 s): the filing ask waits GHWAIT more for gh's answer
-# (gh_write() stops gh at its own limit), so the link comes and the hold is in. GHWAIT is foreman/lib.sh's own, so a
+# (gh_write() stops gh at its own limit), so the link comes and the hold is in. GHWAIT is common_filing.py's own, so a
 # default that is lost or too short fails here too. Bug this also catches: a GHWAIT of 10 passed the 4-second gh, yet
-# in use it stops the ask while gh still has 50 of its seconds to wait on GitHub. A `timeout` first on PATH writes down
-# the ask's limit and the limit gh_write() gives gh's create, then runs the real one, so the case checks the ask leaves
-# gh its whole limit past the ask limit (2 s) with no wait of gh's own length.
+# in use it stops the ask while gh still has 50 of its seconds to wait on GitHub. The ask's limit is written down by
+# PYASK; a `timeout` first on PATH writes down the limit gh_write() gives gh's create, then runs the real one, so the
+# case checks the ask leaves gh its whole limit past the ask limit (2 s) with no wait of gh's own length.
 t_cardaskgh() {
   local a=(card "Add a Rules row" "$(printf "Make it so.\nBenefit: the owner asked for the row.\n## Cause\nNo row exists.\n## Done when\n- The row shows.")") real ask gh
   tasetup; real=$(command -v timeout)
-  printf '%s\n' '#!/usr/bin/env bash' '[ "$1 $2 $4" != "-k 2 bash" ] || echo "ask $3" >> "$STUB/limits"' \
-    '[ "$2 $3 $4" != "gh issue create" ] || echo "gh $1" >> "$STUB/limits"' "exec '$real' \"\$@\"" > "$STUB/timeout" \
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$2 $3 $4" != "gh issue create" ] || echo "gh $1" >> "$STUB/limits"' "exec '$real' \"\$@\"" > "$STUB/timeout" \
     && chmod +x "$STUB/timeout" || fail "the timeout stub could not be written"
   echo 'sleep 4' > "$STUB/create-cmd" # sleep: a slow GitHub answer is gh's time itself, past the ask limit, which no condition stands for
   taask 2 - - "${a[@]}"; tafiled "${a[@]}"
@@ -159,6 +184,34 @@ t_askspfile() {
   [ "$rc" = 0 ] && [ "$(loop control | jq -c .held)" = '[100101]' ] && grep -qF 'filed for a Foreman session' "$STUB/ask.err" \
     || fail "ask alpha suite-plan file 0000000000c1 over ssh did not hold the issue it filed for a Foreman session (exit $rc): $out $(cat "$STUB/ask.err") $(loop control | jq -c .held)"
 }
+# Bug this catches: foreman.sh, now Python (pylib/foreman/main.py), ran `ask <project> <command>` on this machine, or
+# called ssh other than lib.sh's ask() does, for a project whose host file names an ssh target. The ssh stand-in writes
+# down its arguments and runs the command here; foreman.sh must call it exactly as lib.sh's ask() does, and give back
+# the engine's answer.
+t_askssh() {
+  local s=$T/$CASE/stub out2
+  # stub: ssh, which writes down how it was called and runs the remote command here, as the host would.
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$s" && echo '{"ssh": "box.example.com"}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nbash -c "${!#}"\n' "$T/$CASE/ssh.args" > "$s/ssh" && chmod +x "$s/ssh" \
+    || fail "the host file or the ssh stand-in could not be written"
+  tasetup
+  jq -n --arg r "$R" '{ssh: "box.example.com", records: [{repo: "alpha", main: $r}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file's record could not be written"
+  taengine
+  out2=$( (cd "$R" && export CONVEYOR_CARDS=$T/$CASE/cards && unset CONVEYOR_FOREMAN_ASK && . "$SRC/foreman/lib.sh" \
+    && ASK_LIMIT=20 ask alpha "$R" control) 2> "$STUB/ask.err"); rc=$?
+  [ "$rc" = 0 ] && [ "$(wc -l < "$T/$CASE/ssh.args")" = 1 ] || fail "lib.sh's ask alpha control did not run once over ssh (exit $rc): $out2 $(cat "$STUB/ask.err")"
+  out=$(cd "$R" && unset CONVEYOR_FOREMAN_ASK && CONVEYOR_MAIN=$R bash "$SRC/foreman/foreman.sh" ask alpha control 2> "$STUB/ask.err"); rc=$?
+  [ "$rc" = 0 ] && jq -e .start <<<"$out" > /dev/null \
+    || fail "foreman.sh ask alpha control over ssh did not end 0 with the engine's control answer (exit $rc): $out $(cat "$STUB/ask.err")"
+  # The engine_at() text quotes its jq programs another way in Python (shlex), the same to the shell: the line is
+  # checked at its start and end, which name the host, the record's main checkout and the command.
+  [ "$(wc -l < "$T/$CASE/ssh.args")" = 2 ] \
+    && [ "$(grep -c "^-o BatchMode=yes -o ConnectTimeout=5 box.example.com cd $R && .* CONVEYOR_MAIN=$R bash \"\$e\" control\$" "$T/$CASE/ssh.args")" = 2 ] \
+    || fail "foreman.sh ask alpha control did not call ssh to box.example.com as lib.sh's ask() does: $(cat "$T/$CASE/ssh.args")"
+  [ "$(jq -c .start <<<"$out")" = "$(jq -c .start <<<"$out2")" ] \
+    || fail "foreman.sh ask alpha control over ssh gave another answer than lib.sh's ask(): $out / $out2"
+}
 # Bug this catches (an ssh record): the connection lost before a link came ended the ask 255 with no word that GitHub
 # may have made the issue.
 t_cardasksshbefore() {
@@ -212,7 +265,7 @@ t_askparts() {
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 2 has no "## Cause" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \
     || fail "ask alpha ${a[*]:0:3}, part two with its Cause heading only after a quote in prose, did not end 2 with nothing filed (exit $rc): $out $(cat "$STUB/ask.err") $(cat "$STUB/filed" 2>&1)"
-  # Part three has no Done-when bullet: the ask (issueform, foreman/lib.sh) refuses it before it runs the split.
+  # Part three has no Done-when bullet: the ask (issueform, pylib/foreman/filing_donewhen.py) refuses it before it runs the split.
   a=(parts 7 --new 'Part one' "$b" 'Part two' "$b" 'Part three' "${b%%$'\n## Done when'*}")
   taask 10 0 - "${a[@]}"
   [ "$rc" = 2 ] && grep -qF 'part 3: Not run: each issue you file needs one "## Done when" section' "$STUB/ask.err" && [ ! -s "$STUB/filed" ] \

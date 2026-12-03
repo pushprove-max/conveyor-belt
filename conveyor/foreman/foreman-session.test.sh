@@ -132,15 +132,15 @@ t_state_stop_done_end() {
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "4000 open bytes and 5000 bytes of items ending ' - DONE' blocked the stop; the input was {\"stop_hook_active\": false}: $out"
   [ "$(cat "$FD/state.md")" = "$open" ] || fail "the stop, input {\"stop_hook_active\": false}, left items ending ' - DONE' in state.md: $(grep -c ' - DONE' "$FD/state.md") left"
 }
-# Bug: the stop kept its own copy of the cap, so a change of CAP in foreman.sh left the stop on the old one. The stop runs
-# from a copy of the plugin with a changed CAP; the copy holds pylib, as archive.py syncs through pylib/tables.py.
+# Bug: the stop kept its own copy of the cap, so a change of CAP (pylib/foreman/run.py, which the start reads too) left
+# the stop on the old one. The stop runs from a copy of the plugin with a changed CAP; the copy holds pylib.
 t_state_stop_cap() {
   local out
   ready
   mkdir -p "$T/copy/conveyor" && cp -R "$SRC" "$T/copy/conveyor/foreman" && cp -R "$SRC/../lib" "$T/copy/conveyor/lib" \
     && cp -R "$SRC/../pylib" "$T/copy/conveyor/pylib"
-  sed -i.bak 's/^CAP=8000 /CAP=10000 /' "$T/copy/conveyor/foreman/foreman.sh"
-  grep -q '^CAP=10000 ' "$T/copy/conveyor/foreman/foreman.sh" || fail "the copy of foreman.sh has no CAP=10000"
+  sed -i.bak 's/^CAP = 8000$/CAP = 10000/' "$T/copy/conveyor/pylib/foreman/run.py"
+  grep -qx 'CAP = 10000' "$T/copy/conveyor/pylib/foreman/run.py" || fail "the copy of pylib/foreman/run.py has no CAP = 10000"
   lines 9000 '- open' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   jq -e '.decision == "block" and (.reason | test("8000-byte cap"))' <<<"$out" >/dev/null || fail "9000 open bytes under CAP=8000 did not block the input {\"stop_hook_active\": false}: $out"
@@ -411,6 +411,8 @@ ready
 # in its own record, and the records start new issues in the queue again. The filing hook reads one plain command, so
 # each record's issue is filed by a command of its own.
 : > "$T/calls"
+# Mode 755 as the umask may give 775, a folder its group can write to, which body_read refuses.
+chmod 755 "$T" || fail "the case folder $T could not be set to mode 755"
 fileask; printf 'Benefit: example\n## Done when\n- It shows.\n' > "$T/body.md" || fail "the body file was not written"
 b=$T/body.md # b: a body file the filing checks let through
 # Each Bash call's filing is its own (tool_use_id): beta's call is fb, alpha's has none, as the filed hooks below.
@@ -454,8 +456,8 @@ printf 'alpha\n' > "$FH"; : > "$T/calls"; mkdir -p "$T/state/lanes/research-file
 flock "$T/state/lanes/research-filer/filing.lock" sh -c "read x < '$T/turn'" & turn=$!
 until flock -n "$T/state/lanes/research-filer/filing.lock" true; [ $? = 1 ]; do sleep 0.1; done
 jq -cn --arg c "$cmd" '{hook_event_name: "PostToolUse", tool_input: {command: $c}, tool_response: {stdout: "", stderr: ""}}' \
-  | bash "$SRC/foreman.sh" filed > "$T/filed" 2>&1 & filed=$!
-wait_until 'under "$filed" flock || ! kill -0 "$filed" 2>/dev/null' # it waits at the turn's lock, or has ended
+  | LOCKAT=$T/state/lanes/research-filer/filing.lock LOCKED=$T/filed.at PYTHONPATH=$SRC/.. pylockat filed > "$T/filed" 2>&1 & filed=$!
+wait_until '[ -e "$T/filed.at" ] || ! kill -0 "$filed" 2>/dev/null' # it waits at the turn's lock (pylockat), or has ended
 ! grep -q 'start queue' "$T/calls" || { echo go > "$T/turn"; fail "the Foreman started new issues in the queue again while the lane's filer held its turn: $(cat "$T/calls")"; }
 echo go > "$T/turn"; wait "$turn"; wait "$filed"
 [ "$(cat "$T/calls")" = 'alpha control start queue filed' ] && [ ! -s "$FH" ] \
@@ -600,7 +602,7 @@ jq '.foreman.name = "Ada"' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv 
 unset CONVEYOR_FOREMAN
 rm -f "$FD"/pending/*.wake
 }
-# Over the 8,000-byte cap (CAP in foreman.sh), so a stop that runs the Foreman's hook is blocked.
+# Over the 8,000-byte cap (CAP in pylib/foreman/run.py), so a stop that runs the Foreman's hook is blocked.
 big() { head -c 9000 /dev/zero | tr '\0' x > "$FD/state.md"; }
 t_session() {
 CASE=session
@@ -684,8 +686,8 @@ out=$(sess s3 resume "$T/fork.jsonl" | bash "$SRC/foreman.sh" start)
 bash "$SRC/foreman.sh" claim s3 > /dev/null || fail "the claim back to s3 failed"
 # A resume that waits on the claim lock while off runs reads the mark only once it holds the lock: it never undoes off.
 exec 8>>"$FD/claim.lock"; flock 8
-sess s5 fork "$T/fork2.jsonl" | bash "$SRC/foreman.sh" start > /dev/null & rp=$!
-wait_until 'under "$rp" flock || ! kill -0 "$rp" 2>/dev/null' # it waits at the claim lock, or has ended
+sess s5 fork "$T/fork2.jsonl" | LOCKAT=$FD/claim.lock LOCKED=$T/rp.at PYTHONPATH=$SRC/.. pylockat start > /dev/null & rp=$!
+wait_until '[ -e "$T/rp.at" ] || ! kill -0 "$rp" 2>/dev/null' # it waits at the claim lock (pylockat), or has ended
 : > "$FD/session"; flock -u 8; exec 8>&-
 wait "$rp"
 [ ! -s "$FD/session" ] || fail "a resume that waited on the lock undid off: $(cat "$FD/session")"

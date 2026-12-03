@@ -446,10 +446,11 @@ def hook_command(raw):
     return (hi, cmd) if isinstance(cmd, str) else None
 
 
-def files(raw):
-    """Whether the hook input files an issue, by files.jq (foreman.sh files, the plugin's filing-hook.sh)."""
+def files(raw, strict=False):
+    """Whether the hook input files an issue, by files.jq (foreman.sh filing and filed, the plugin's filing-hook.sh);
+    with strict, by its strict read, which keeps only what shows a filing (filed, for an output that links none)."""
     try:
-        r = subprocess.run(["jq", "-e", "-f", os.path.join(common.FHERE, "files.jq")],
+        r = subprocess.run(["jq", "-e", *(["--arg", "strict", "1"] if strict else []), "-f", os.path.join(common.FHERE, "files.jq")],
                            input=(raw + "\n").encode("utf-8", "surrogateescape"), stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, check=False)
     except OSError:

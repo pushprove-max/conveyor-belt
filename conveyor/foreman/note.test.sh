@@ -31,7 +31,7 @@ export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO|\$CONVEYOR_MAIN|\$CONVEYOR_C
   case \$CONVEYOR_CMD in 'foreman note '*' renew') ;; 'foreman note '*) [ ! -e $T/refuse ] || { echo 'conveyor: the card is not blocked now' >&2; exit 3; }
       [ ! -e \"$T/none-\$CONVEYOR_REPO\" ] || { echo 'conveyor: this record has no card' >&2; exit 4; } ;; *) exit 3 ;; esac"
 # The Foreman's session is sess-1, and this test's shell stands for its Claude process: Claude Code's sessions/<pid>.json
-# names the session (lib.sh cc_pid finds the nearest ancestor with one), and claude.pid records it (foreman.sh claim_).
+# names the session (lib.sh cc_pid finds the nearest ancestor with one), and claude.pid records it (common_claim.py claim_).
 echo 'sess-1 2026-11-25T11:00:00Z' > "$FD/session"; printf '%s' $$ > "$FD/claude.pid"
 session() { jq -cn --argjson p $$ --arg s "$1" '{pid: $p, sessionId: $s}' > "$CLAUDE_CONFIG_DIR/sessions/$$.json"; } # <session id>
 note() { CONVEYOR_MAIN=$M bash "$SRC/foreman.sh" note "$@"; }

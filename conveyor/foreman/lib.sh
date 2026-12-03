@@ -300,7 +300,7 @@ claim_() {
   forget "${1:-}" && { [ -z "$1" ] || markindex "$1"; } || return 1 # markindex, markdrop: marks.sh
   if [ -n "$1" ]; then printf '%s %s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$MARK.new"; else : > "$MARK.new"; fi
   mv "$MARK.new" "$MARK" && markdrop "$old" "$1" || return 1
-  # The Claude process of the session just marked, so a /clear in it keeps the role (foreman.sh cleared_).
+  # The Claude process of the session just marked, so a /clear in it keeps the role (pylib/foreman/start.py cleared_).
   claude_rec || return 1
   # A waiter writes waiter.pid, then checks the mark (waiter.sh): one that wrote it after this read sees the new mark.
   # The session is the fourth field, or the third in a waiter.pid of an older engine's waiter (no session's process).
@@ -444,9 +444,9 @@ hostautowait() {
 # renewnotes <records> (the Conveyor watcher, at each poll; <records> as mine prints them): the Foreman's notes on blocked
 # cards (note.sh) stay shown while they are renewed (commands/foreman-note.sh: the snapshot shows them for NOTELEASE
 # seconds after). Each record the session wrote one in (note.sh's NOTED) gets them renewed, by ask, while that session
-# holds the role and the Claude process recorded for it (claude.pid: foreman.sh claim_ and adopt_) runs and holds that
-# session (its sessions/<pid>.json). A /resume of another session in that process, a claim by another session, an off
-# or the end of the process stops the renewal, so the notes end.
+# holds the role and the Claude process recorded for it (claude.pid: pylib/foreman/common_claim.py claim_ and start.py
+# adopt_) runs and holds that session (its sessions/<pid>.json). A /resume of another session in that process, a claim
+# by another session, an off or the end of the process stops the renewal, so the notes end.
 renewnotes() {
   local s='' m p='' repo main
   { IFS= read -r s < "$FD/noted"; } 2>/dev/null && [ -n "$s" ] && m=$(marked) && [ "$s" = "$m" ] || return 0

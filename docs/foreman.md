@@ -458,6 +458,9 @@ unless `XDG_DATA_HOME` says otherwise). Its path does not change when the engine
 or not up to date. When the start cannot write it, the start's text begins with a `# WARNING:` line that says so: the
 start's `foreman.sh` command then may not run, or may run the command that is already there.
 
+`foreman.sh` is Python: it runs `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit
+status.
+
 A card that moves from one step to the next, as from build to review, gives no wake.
 
 ### A blocked card that the Foreman takes
