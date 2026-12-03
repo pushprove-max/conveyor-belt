@@ -294,7 +294,8 @@ poolrun() {
   fi
   for t in "${pooled[@]}"; do
     grep -qxF -e "-- ok $t" -e "-- FAIL $t" "$tmp/pool/log/files" 2>/dev/null || printf '== %s\n-- FAIL %s\n' "$t" "$t"
-    if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null && { [ "$st" = 0 ] || grep -q '^-- FAIL ' "$tmp/pool/log/files"; }; then
+    # A file's ok counts when the pool passed, or when its failed exit has a file's own failure (FAIL, or timeout: 124).
+    if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null && { [ "$st" = 0 ] || grep -qE '^-- (FAIL|timeout) ' "$tmp/pool/log/files"; }; then
       r=ok; runlog "== $t" "-- ok $t"
     else r=failed; rc=1; runlog "== $t" "-- FAIL $t"; fi
     [ ! -d "$LOG" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
