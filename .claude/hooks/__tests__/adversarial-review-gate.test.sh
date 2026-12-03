@@ -11,8 +11,8 @@
 # What stays here is the one deploy boundary with no git hook behind it:
 # deploy.sh.
 set -u
-# This file's own sed -i, and the hook's sha256sum and xargs -d, are GNU calls: on macOS they run Homebrew's, as
-# Conveyor's do (portable.sh).
+# This file's own sed -i, and the hook's xargs -d, are GNU calls: on macOS they run Homebrew's, as Conveyor's do
+# (portable.sh). The hook hashes with p_sha256, which needs no GNU sha256sum (the range case checks it with none).
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
 
 # Pin the base the hook diffs against: a dangling commit whose tree is HEAD's
@@ -187,6 +187,18 @@ check "--hash-range of a ref against itself is EMPTY" "EMPTY" \
   "$(hook --hash-range HEAD HEAD)"
 check "--hash-range on an unresolvable base is NO_BASE" "NO_BASE" \
   "$(hook --hash-range no/such/ref HEAD)"
+# Bug: the gate hashed the outgoing diff with GNU sha256sum, which macOS has not, so there no hash matched a review.
+# A macOS run cannot catch a raw call again, as p_tools above puts Homebrew's sha256sum on PATH. Here uname says
+# Darwin, sha256sum fails and shasum takes only `-a 256`, as macOS's: the hash must be the one this host gives.
+MAC=$(mktemp -d)
+printf '#!/bin/sh\necho Darwin\n' > "$MAC/uname"; printf '#!/bin/sh\nexit 127\n' > "$MAC/sha256sum"
+printf '#!/bin/sh\n[ "$1 $2 $#" = "-a 256 2" ] || exit 2\nexec "%s"\n' "$(command -v sha256sum)" > "$MAC/shasum"
+chmod +x "$MAC/uname" "$MAC/sha256sum" "$MAC/shasum"
+WANT=$(hook --hash-range "$REVIEW_GATE_BASE_REF" HEAD)
+check "--hash-range of the pinned base prints a sha256" 0 "$([[ $WANT =~ ^[0-9a-f]{64}$ ]] && echo 0 || echo 1)"
+check "--hash-range hashes the same with no sha256sum, as on macOS" "$WANT" \
+  "$(PATH=$MAC:$PATH hook --hash-range "$REVIEW_GATE_BASE_REF" HEAD 2>&1)"
+rm -rf "$MAC"
 # Bug: a failed check printed only the two values, or only its last call, or lost a call to said.sh's 600-character cut
 # when the temporary folder had a long path (macOS). The probe runs four calls in such a folder, then a failing check
 # on its own copy of the notes, and its FAIL line must name the first call and the last, with the folder of each.
