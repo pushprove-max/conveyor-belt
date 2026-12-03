@@ -416,7 +416,7 @@ t_batchcoverage() {
   bmain; bwt 7 'echo seven > 7.txt' 200 true; bwt 8 'echo eight > 8.txt' 100
   echo '{"by":"c7-7","pid":1}' > "$CARDS/c8-8.batch"
   bfx 'tests() { git -C "$1" diff --cached --name-only | jq -Rsc "split(\"\n\") | map(select(. != \"\")) | {uncovered: map({file: ., lines: [1]}), count: length, checked: length}" > "$1.uncovered"
-      echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE=""; git -C "$1" diff --cached --quiet -- 8.txt; } # tests: a stand-in that writes the run'"'"'s coverage
+      echo ran > "$1.test"; TEST_WAIT="" TEST_RUN="" TEST_FREE="" TEST_OWNSKIP=""; git -C "$1" diff --cached --quiet -- 8.txt; } # tests: a stand-in that writes the run'"'"'s coverage
     batch c7-7 "$W" c7-7 c8-8; brc=$?; echo "batch: $brc apart=$apart mates=${mates[*]}"
     echo "lead: $(testrec "$W" "$brc" 0 | jq -c "[.coverage.uncovered[]?.file]")"
     echo "taken: $(testrec "$CARDS/c8-8" 1 0 | jq -c "[.coverage.uncovered[]?.file]")"
