@@ -107,8 +107,9 @@ t_needsdecideanswer() {
 # options the same once the marker is cut; c5 is c3 with its second option twice, of which only the third is numbered,
 # as the second's number would make it the first; c2's two same 500-character options are numbered and cut to 500.
 # Bug: all were numbered, a long one then over 500 characters, and the ledger refused the decision, so the card waited
-# for good. c6, whose every numbering makes two the same, gets no decision whose answer could name either, and the pass
-# says why.
+# for good. c6, whose every other form makes two the same, has all four numbered, each over 500 characters cut to 500
+# (review of #0: the 501-character numbered options were refused and the card waited with no decision), and its
+# answer "2. ..." (option 1's old text, freed by the cut) gives it option 2.
 t_needsdecideold() {
   local dec=$SRC/../.claude/scripts/decision.sh x c1=c20261201T090000-main-5 c2=c20261201T090500-main-6 c3=c20261201T091000-main-7 c4=c20261201T091500-main-8
   local c5=c20261201T092000-main-9 c6=c20261201T092500-main-10
@@ -131,18 +132,19 @@ t_needsdecideold() {
     || fail "$c1, with options of 500 and 498 characters, has not one decision with them whole: $(ndrows "$c1") $(cat "$T/$CASE/run.out")"
   jq -e --arg a "${x:0:496}…" 'length == 1 and (.[0].options == ["1. " + $a, "2. " + $a])' <<<"$(ndrows "$c2")" > /dev/null \
     || fail "$c2, whose two 500-character options are the same, has not one decision with both numbered and cut to 500: $(ndrows "$c2") $(cat "$T/$CASE/run.out")"
-  [ "$(ndrows "$c6")" = '[]' ] && grep -q "decision ask-$c6 could not be put to the owner" "$T/$CASE/run.out" \
-    || fail "$c6, whose every numbering makes two options the same, got a decision whose answer names either, or no word of why: $(ndrows "$c6") $(cat "$T/$CASE/run.out")"
+  jq -e --arg b "${x:2}" --arg y "${x:2:493}…" 'length == 1 and (.[0].options == ["1. 2. " + $y, "2. " + $b, "3. " + $b, "4. 3. " + $y])' <<<"$(ndrows "$c6")" > /dev/null \
+    || fail "$c6, whose every form but all numbered makes two options the same, has not one decision with all four numbered and cut to 500: $(ndrows "$c6") $(cat "$T/$CASE/run.out")"
   jq -e --arg a "2. ${x:2}" --arg b "${x:2}" 'length == 1 and (.[0].options == [$a, $b])' <<<"$(ndrows "$c3")" > /dev/null \
     || fail "$c3, whose 498-character option reads as its second numbered, has not one decision with both whole and apart: $(ndrows "$c3") $(cat "$T/$CASE/run.out")"
   bash "$dec" answer "ask-$c1" "${x}9" --by owner > /dev/null && bash "$dec" answer "ask-$c3" "${x:2}" --by owner > /dev/null \
     && bash "$dec" answer "ask-$c4" '4. keep' --by owner > /dev/null && bash "$dec" answer "ask-$c5" "3. ${x:2}" --by owner > /dev/null \
-    && bash "$dec" answer "ask-$c2" "2. ${x:0:496}…" --by owner > /dev/null || fail "the answers to ask-$c1, ask-$c2, ask-$c3, ask-$c4 and ask-$c5 were not recorded"
+    && bash "$dec" answer "ask-$c2" "2. ${x:0:496}…" --by owner > /dev/null && bash "$dec" answer "ask-$c6" "2. ${x:2}" --by owner > /dev/null \
+    || fail "the answers to ask-$c1, ask-$c2, ask-$c3, ask-$c4, ask-$c5 and ask-$c6 were not recorded"
   nask
   [ "$(cat "$T/$CASE/cards/$c4.decided" "$T/$CASE/cards/$c5.decided" "$T/$CASE/cards/$c2.decided" 2>&1 | tr '\n' ' ')" = '4 3 2 ' ] \
     || fail "the ledger's answers \"4. keep\", c5's \"3. ...\" and c2's \"2. ...\" did not give $c4 option 4, $c5 option 3 and $c2 option 2: $(cat "$T/$CASE/cards/$c4.decided" "$T/$CASE/cards/$c5.decided" "$T/$CASE/cards/$c2.decided" 2>&1)"
-  [ "$(cat "$T/$CASE/cards/$c1.decided" 2>&1)" = 2 ] && [ "$(cat "$T/$CASE/cards/$c3.decided" 2>&1)" = 2 ] \
-    || fail "the ledger's answers of $c1's 498-character option and $c3's second option did not give each its option 2: $(cat "$T/$CASE/cards/$c1.decided" "$T/$CASE/cards/$c3.decided" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/cards/$c1.decided" 2>&1)" = 2 ] && [ "$(cat "$T/$CASE/cards/$c3.decided" 2>&1)" = 2 ] && [ "$(cat "$T/$CASE/cards/$c6.decided" 2>&1)" = 2 ] \
+    || fail "the ledger's answers of $c1's 498-character option and $c3's and $c6's second option did not give each its option 2: $(cat "$T/$CASE/cards/$c1.decided" "$T/$CASE/cards/$c3.decided" "$T/$CASE/cards/$c6.decided" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: with auto on and no Foreman, a card that asked the owner a decision waited for good, or auto picked an
