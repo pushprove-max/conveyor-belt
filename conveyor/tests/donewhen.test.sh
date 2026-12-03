@@ -287,8 +287,10 @@ t_asksdw() {
 # Bug (#2017 review): a card with no GitHub issue (a split part, a Tests page card) blocked because its session waits
 # for the owner was given back by the next pick (testpick(), its one retry), so a new build chose in the owner's place.
 # Its two owner reasons stay blocked; a block whose reason only quotes that text after another reason is still retried.
+# It blocks 3 cards in a row, so blockrun (lib/blockrun.sh, 3 by default) is off: else the last pick prints `wait`.
 t_dwnoissue() {
   setup '[]'; mkdir -p "$ST/testactions"; local why c
+  jq -c '.rules.blockrun = 0' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control record"
   for why in "build: the session changed nothing and waits for the owner's decision: a.txt or b.txt" \
     'fix: the session changed nothing and asks the owner: a.txt or b.txt?' 'build: it failed: the session changed nothing and asks the owner: x?'; do
     jq -cn '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", card: null}]}' > "$ST/testactions/cards.json"
