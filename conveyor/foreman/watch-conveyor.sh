@@ -419,7 +419,7 @@ if [ "${1:-}" = --status ]; then
         elif $now - . < 60 then "under a minute ago" else "\($now - . | took) ago" end' <<<"$rec" 2>/dev/null) && [ -n "$age" ] || age='at an unknown time'
       echo "$repo: the last snapshot, made $age (a new one failed: $why):"
     else keepsnap "$repo" "$rec"; awk -v r="$repo" 'NF { print r ": " $0 }' "$errf"; fi # and its notes: one said once (a set-aside record that stays: qsay(), lib/views.sh) dropped here is said by no later read
-    rec=$(recheck "$repo" "$main" "$rec")
+    : > "$errf"; rec=$(recheck "$repo" "$main" "$rec" "$errf"); heard "$errf" | awk -v r="$repo" '{ print r ": " $0 }' # the notes its health read said (lib.sh)
     # The engine the snapshot names stopped (health engineStopped), read again now as ps shows it on the machine the
     # snapshot came from (#1107): a snapshot made before a SIGCONT, minutes old, still names it stopped. One that runs
     # or has ended is no longer a stopped engine, and a card it held is no longer held by it (one whose own process is
@@ -466,7 +466,7 @@ record() { # <repo> <main> <now> <await>
   readsnap() { # <ask limit, seconds>: rec, the history file and cur, the problems; nonzero when the record does not read (the ask's exit when it failed)
     local kept='[]'; ! setasidekeep "$notesf" "$repo" "$(heard "$errf")" || : > "$errf" # emptied only once its set-aside notes not woken yet are kept (lib.sh): each is said once
     rec=$(ASK_LIMIT=$1 ask "$repo" "$main" snapshot 2>>"$errf") || return
-    ! jq -e objects <<<"$rec" >/dev/null 2>&1 || { keepsnap "$repo" "$rec"; rec=$(recheck "$repo" "$main" "$rec"); }
+    ! jq -e objects <<<"$rec" >/dev/null 2>&1 || { keepsnap "$repo" "$rec"; rec=$(recheck "$repo" "$main" "$rec" "$errf"); } # the notes its health read said too
     # So is it when an awaited issue pushed has no commit in the snapshot's landings (today's only), pushedCards or
     # metrics.cards (their newest only): its wake names the commit the history holds.
     if jq -e --argjson await "$await" --argjson owed "$owed" "${PUSHED}"'pushed(null) as $p | [.landed, .pushedCards, .metrics.cards | arrays | .[] | objects | select((.sha | strings | . != "") and (.state | IN(null, "landed"))) | .issue] as $l

@@ -162,7 +162,8 @@ see only that project. It shows:
 - when a new snapshot fails, the last saved one with its age and why the new read failed, as
   `<project>: the last snapshot, made <age> (a new one failed: <why>):`, and when no snapshot can be read or found,
   `<project>: no snapshot (<why>)`
-- each note the snapshot gave as it was read, as `<project>: <note>`: a record set aside that stays set aside is said
+- each note the snapshot gave as it was read, and each note the health read that checks its stuck or blocked cards
+  again gave, as `<project>: <note>`: a record set aside that stays set aside is said
   once only, so this line is the one place it shows
 - each card on the belt, one a line: its issue, step, time in that step and title
 - when the card records changed after the last snapshot was made, "as of <time>, the belt has changed since" after the

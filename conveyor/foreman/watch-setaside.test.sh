@@ -100,6 +100,53 @@ early() {
 }
 check 'a moved note said in a read the waiter stops, and kept past the next stopped read, wakes once at the next full poll' early
 
+# The finding's input: a snapshot with a stuck card, which recheck() (lib.sh) reads health again for, and that health
+# read says the moved note (over SSH its stderr is a channel, so qsay() marks it said). The waiter then stops the
+# watcher (TERM to its process group, as waiter.sh does) while that read still runs, as it does when an earlier
+# project woke it. The next poll's health reads say no note, and that poll wakes on the note once.
+# Bug caught: recheck() sent health's stderr to /dev/null, and then to a temporary file it read only once the read
+# ended, so a stop mid-read lost the note and no later read said it.
+STUCK='.stuck = [{card: "c5", issue: 5, step: "build", since: "2026-11-20T11:00:00Z"}]'
+jq -c "$STUCK" "$T/health" > "$T/health5" && jq -c '{belt: [{card: "x"}], queue: {next: []}, health: .}' "$T/health5" > "$T/snap5" || { echo "FAIL [watch-setaside]: the fixture was not made" >&2; exit 1; }
+# stopped <case> <n> <health read>: one poll of the case's Foreman, <n> seconds after the first, whose alpha health
+# read number <health read> (healthask()) says the note, then hangs until the waiter's stop. ASK and CFG as for poll().
+stopped() {
+  local fd=$T/$1/foreman b=$T/$1/began w rc
+  mkdir -p "$fd" && mkfifo "$b" || return 9
+  exec 4<> "$b" # opened read-write, so the ask's write never waits and the read below can time out
+  XDG_CONFIG_HOME=${CFG:-$XDG_CONFIG_HOME} CONVEYOR_FOREMAN_DIR=$fd CONVEYOR_MAIN=$M CONVEYOR_FOREMAN_NOW=$((NOW + $2)) \
+    CONVEYOR_FOREMAN_ASK=$ASK p_execsid bash "$SRC/watch-conveyor.sh" --once 2>> "$T/$1.err" & w=$!
+  read -r -t 30 -u 4 _; rc=$?
+  kill -TERM -- "-$w" 2>/dev/null; wait "$w" 2>/dev/null; exec 4<&-
+  [ "$rc" = 0 ] || wake="alpha's health read $3 never began"
+  return "$rc"
+}
+healthask() { # <case> <the health read that says the note and hangs>: alpha's health, for the ask
+  printf '%s' "alpha:health) echo >> $T/$1/health.n; if [ \"\$(wc -l < $T/$1/health.n)\" = $2 ]; then cat $T/n2 >&2; echo >> $T/$1/began; exec sleep 60; fi; cat $T/health5 ;;" # sleep: the slow health read the waiter's stop comes in
+}
+rechecked() {
+  local ask
+  ask="case \$CONVEYOR_REPO:\$CONVEYOR_CMD in alpha:snapshot) cat $T/snap5 ;; $(healthask rechecked 1) *) exit 3 ;; esac"
+  ASK=$ask stopped rechecked 0 1 || return 1
+  ASK=$ask poll rechecked 60 && grep -qxF "alpha: $N2" <<<"$wake" && [ "$(grep -c 'a set-aside record' <<<"$wake")" = 1 ]
+}
+check 'a moved note that the health read of a snapshot stuck card says, in a read the waiter stops, wakes once at the next poll' rechecked
+
+# The same for restuck() (lib.sh): alpha's stuck card wakes at its second poll a poll apart (the first holds it),
+# where restuck() checks it again from its kept snapshot after beta's read; only that health read of alpha, its third,
+# says the note, and the waiter stops the watcher in it. Bug caught: restuck() ran recheck() with the note dropped,
+# and then with the note held in a temporary file until the read ended, so the stop lost it.
+restuck2() {
+  local c=$T/restuck2/config B=$T/beta2 ask
+  mkdir -p "$c/conveyor" && git init -q "$B" && mkdir -p "$B/.conveyor" && cp "$M/.conveyor/project.json" "$B/.conveyor/" \
+    && jq -n --arg m "$M" --arg b "$B" '{records: [{repo: "alpha", main: $m}, {repo: "beta", main: $b}], foreman: {groups: [["alpha", "beta"]]}}' > "$c/conveyor/host.json" || return
+  ask="case \$CONVEYOR_REPO:\$CONVEYOR_CMD in alpha:snapshot) cat $T/snap5 ;; beta:snapshot) cat $T/snap ;; $(healthask restuck2 3) *) exit 3 ;; esac"
+  CFG=$c ASK=$ask poll restuck2 0; [ $? = 1 ] && [ -z "$wake" ] || return 1
+  CFG=$c ASK=$ask stopped restuck2 60 3 || return 1
+  CFG=$c ASK=$ask poll restuck2 120 && grep -qxF "alpha: $N2" <<<"$wake" && [ "$(grep -c 'a set-aside record' <<<"$wake")" = 1 ]
+}
+check 'a moved note that the health read of restuck() says, in a read the waiter stops, wakes once at the next poll' restuck2
+
 # setasidekeep() direct: a kept file with a note already woken (its key in the reported keys) and one not, and the
 # read's notes, two of them and one a copy of the kept one. Bug caught: a woken note kept on would never leave the
 # file, and one not woken dropped is lost; a note kept twice would be a second row. Then all woken, and no notes: the file goes.

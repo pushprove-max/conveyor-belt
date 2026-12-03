@@ -24,4 +24,12 @@ export CONVEYOR_FOREMAN_ASK="cat $T/snap; echo '$N' >&2"
 OUT=$(CONVEYOR_MAIN=$M bash "$SRC/watch-conveyor.sh" --status 2>/dev/null) || fail "the status failed: $OUT"
 grep -qxF "alpha: $N" <<<"$OUT" || fail "the status of a snapshot that read with the note '$N' on its stderr does not show it on its output: $OUT"
 grep -q 'a new one failed' <<<"$OUT" && fail "the status of a snapshot that read says it failed: $OUT"
+# A snapshot with a stuck card, which recheck() (lib.sh) reads health again for, and that health read says the note
+# (over ssh its stderr is a channel, so qsay() marks it said). Bug caught: recheck() sent health's stderr to /dev/null,
+# so the status, the one later read that could, did not show the note.
+jq '.health.stuck = [{card: "c5", issue: 5, step: "build", since: "2026-12-01T03:00:00Z"}]' "$T/snap" > "$T/snap5" \
+  && jq '.health' "$T/snap5" > "$T/health5" || fail "the stuck fixture was not made"
+export CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in snapshot) cat $T/snap5 ;; health) echo '$N' >&2; cat $T/health5 ;; *) exit 3 ;; esac"
+OUT=$(CONVEYOR_MAIN=$M bash "$SRC/watch-conveyor.sh" --status 2>/dev/null) || fail "the status failed: $OUT"
+[ "$(grep -cxF "alpha: $N" <<<"$OUT")" = 1 ] || fail "the status of a snapshot with stuck card c5, whose health read gave the note '$N' on its stderr, does not show it once: $OUT"
 echo "ok [status-note]"
