@@ -233,9 +233,9 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
   # keeps it to its end (RELKEPT, push()), so a release run that begins meanwhile waits for the push.
   [ "$how" != anyway ] || relshare || return
   jq -cn --arg s "$sha" --arg h "$how" --arg t "$(clock)" '{since: $t, sha: $s, how: $h}' > "$FULLTEST.running" || return 1; set -m
-  # The run holds the lock (lk), and Push anyway's share of the release hold (hk), to its end. It is given no other descriptor of this process's: the Board's ssh ends with this process, not with the run. It is a process group of its own (set -m, as machineloop() starts a loop), led by the pid its marker keeps: a timeout or the end of the caller's session signals the caller's group, never the run (its test command, under timeout, is a group of its own again).
+  # The run holds the lock (lk), and Push anyway's share of the release hold (hk), to its end. It is given no other descriptor of this process's: the Board's ssh ends with this process, not with the run. It is a process group of its own (set -m, as machineloop() starts a loop), led by the pid its marker keeps: a timeout or the end of the caller's session signals the caller's group, never the run (its test command, under timeout, is a group of its own again). A TERM to the run's process (the marker's pid) stops it: every process under it ends (taend(), lib/testaction.sh), the test command too, which timeout puts in a process group of its own (testonce(), lib/testrun.sh), so a signal to the run's group does not reach it. fullrun() waits on each long step in the background (fullwait(); watch() on the test command), so the trap runs at once, or once a short step under way ends; the stopped run leaves its marker, recorded as a run that ended without a result (fulldead()).
   # shellcheck disable=SC2034 # FULLNOCACHE (full-test --no-cache) is read by fullcached(), lib/fullcache.sh
-  ( set +m; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
+  ( set +m; trap '' HUP; FULLRUNPID=$BASHPID; trap 'trap "" TERM; for p in $(pgrep -P "$FULLRUNPID"); do taend "$p"; done; exit 143' TERM; exec {LOGFD}>&- && exec {LOGFD}>&2
     jq -c --argjson p "$BASHPID" '. + {pid: $p}' "$FULLTEST.running" > "$FULLTEST.running.new" && mv -f "$FULLTEST.running.new" "$FULLTEST.running"
     FULLNOCACHE=$nc; RELKEPT=$hk fullrun "$how" "$sha" "$cmd" "$o" "$by" "$last"; rm -f "$FULLTEST.running" ) > "$FULLTEST.log" 2>&1 < /dev/null 8>&- &
   set +m; exec {lk}>&-; [ -z "$hk" ] || exec {hk}>&-
@@ -309,23 +309,23 @@ fullpush() { # <commit> <card> <issue>
   elif [ $rc = 3 ]; then jq -cn --arg r "$RELNOPUSH" '{ok: false, reason: $r}'
   else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
 }
+fullwait() { local _o=$CARDS/fulltest/step.out _r; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
   local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
-    pushed=$(fullpush "$sha" "$c" "$n")
-    fullline "$(jq -cn --arg s "$sha" --argjson p "$pushed" --arg by "$5" --slurpfile r <(printf '%s' "$6") \
+    fullwait pushed fullpush "$sha" "$c" "$n"; fullline "$(jq -cn --arg s "$sha" --argjson p "$pushed" --arg by "$5" --slurpfile r <(printf '%s' "$6") \
       '$r[0] as $r | {kind: "anyway", push: true, sha: $s, state: $r.state, exit: $r.exit, cases: $r.cases, pushed: $p, by: $by}')"
     return
   fi
-  out=$({ git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt" "$wt".*; git worktree prune
-    git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null) && { out=$(slot_budget "$(ctl | jq '.suiteAtOnce | numbers | floor' 2>/dev/null)" "fulltest-$REPO") && export CONVEYOR_TEST_BUDGET=$out CONVEYOR_TEST_YIELD=$wt.yield; } && out=$(slot_pool 2>&1) || {
+  fullwait out eval '{ git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt" "$wt".*; git worktree prune
+    git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null' && { out=$(slot_budget "$(ctl | jq '.suiteAtOnce | numbers | floor' 2>/dev/null)" "fulltest-$REPO") && export CONVEYOR_TEST_BUDGET=$out CONVEYOR_TEST_YIELD=$wt.yield; } && out=$(slot_pool 2>&1) || {
     git worktree remove --force "$wt" 2>/dev/null
     fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg r "nothing was tested: ${out:0:600}" \
       '{kind: "run", push: $p, sha: $s, state: "error", reason: $r, exit: null, cases: [], pushed: null}')"
     return
   }
-  packget test.cache cm 2>/dev/null || cm=''; if [ -n "${FULLNOCACHE:-}" ] || [ "$cm" = manifest ]; then l=''; rc=1; else l=$(suitereuse "$wt" "$sha"); rc=$?; fi
+  packget test.cache cm 2>/dev/null || cm=''; if [ -n "${FULLNOCACHE:-}" ] || [ "$cm" = manifest ]; then l=''; rc=1; else fullwait l suitereuse "$wt" "$sha"; rc=$?; fi
   if [ $rc = 2 ]; then
     git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt".*
     fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg r "nothing was tested: the worktree of ${sha:0:12} could not be put back on it after the changed-tests selection" \
@@ -347,18 +347,18 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     [ -z "$l" ] || [ "$reused" != null ] || [ $rc != 0 ] || { rc=1; echo "conveyor: full-test: the rerun's results could not be read, so the passes of $(jq -r '.sha[0:12]' <<<"$l") are not reused"; }
   fi
   if [ $rc = 0 ]; then
-    [ "$how" != push ] || pushed=$(fullpush "$sha" "$c" "$n")
+    [ "$how" != push ] || fullwait pushed fullpush "$sha" "$c" "$n"
   else
     state=failed; f=$(testfails "$wt.test" "$rc" test.full) || f='{"files":[]}'
     # A file kept from the reused run passed: each case run alone is told so, as of a file that passed in this run.
     [ -z "$l" ] || f=$(jq -c --slurpfile l <(printf '%s' "$l") --rawfile run "$wt.files" '$l[0] as $l | .passed = ((.passed // []) + ([$l.files | to_entries[] | select(.value == "ok") | .key] - ($run | split("\n"))))' <<<"$f")
     # Each case run alone below runs in this worktree and starts a new log folder: the suite's counts are kept first.
     jq -c --slurpfile p <(suiteprog "$wt") '. + {counts: $p[0]}' "$FULLTEST.running" > "$FULLTEST.running.new" 2>/dev/null && mv -f "$FULLTEST.running.new" "$FULLTEST.running"
-    cases=$(fulljudge "$wt" "$sha" "$3" "$f") || cases='[]'
+    fullwait cases fulljudge "$wt" "$sha" "$3" "$f" || cases='[]'
     # Push landed pushes a red run whose every failed case passed alone each time (flaky, on the flaky-test record):
     # the code passed, only the run did not (#1079 item 1). The run's state is flaky.
     if [ "$how" = push ] && jq -e 'length > 0 and all(.verdict == "flaky")' <<<"$cases" > /dev/null 2>&1; then
-      state=flaky; pushed=$(fullpush "$sha" "$c" "$n")
+      state=flaky; fullwait pushed fullpush "$sha" "$c" "$n"
     fi
   fi
   ys=$(fullyield "$wt.yield"); git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt".*

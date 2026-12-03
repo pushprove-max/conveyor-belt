@@ -14,6 +14,7 @@
 . "$HERE/lib/flaky.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/fulltest.sh" || exit 1
+. "$HERE/lib/testaction.sh" || exit 1 # taend(), which ends a stopped run's processes (fulltest())
 . "$HERE/lib/run.sh" || exit 1
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
