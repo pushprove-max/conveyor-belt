@@ -309,11 +309,20 @@ t_filedleaves() {
   out=$(turn u3 "${LINE/c20261118T045400-alpha-7,/c20261118T045400-alpha-8,}, filed as #12"$'\n'"$pre the lock stays held, card c20261118T045400-alpha-7, evidence -, filed as #13")
   [ -z "$out" ] || fail "filed plugin problems were refused: $out"
   [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$note" ] || fail "a filed line for another card or command removed or added a note: $(cat "$FD/plugin-bugs.md")"
+  # Bug (#2693 review F3): u4 ran with one note left, so a filed line that cleared every note passed. A note of another
+  # command on the same card is beside the matching one now, and it stays.
+  local other="$pre the lock stays held, card c20261118T045400-alpha-7, evidence -"
+  out=$(turn u3b "$other"); [ -z "$out" ] || fail "the unfiled plugin problem '$other' was refused: $out"
+  keep=$(grep '^- .* · the lock stays held, ' "$FD/plugin-bugs.md")
+  [ -n "$keep" ] && [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 2 ] || fail "the reply '$other' was not noted beside the first note: $(cat "$FD/plugin-bugs.md")"
   # Bug (review E1): the file was replaced by a new one, so a 0600 plugin-bugs.md became 0644 under umask 022.
   chmod 600 "$FD/plugin-bugs.md" || fail "the notes file was not made 0600"
   out=$(umask 022; turn u4 "$pre Running cards keep the old engine code , after a restart too, card c20261118T045400-alpha-7, evidence -, filed as #12")
   [ -z "$out" ] || fail "a filed plugin problem was refused: $out"
   [ "$(ls -l "$FD/plugin-bugs.md" | cut -c1-10)" = -rw------- ] || fail "removing a filed note changed the mode of plugin-bugs.md: $(ls -l "$FD/plugin-bugs.md")"
+  [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$keep" ] \
+    || fail "the filed line of 'running cards keep' did not remove its note alone, so the note of '$other' went too or the first stayed: $(cat "$FD/plugin-bugs.md")"
+  out=$(turn u5 "$other, filed as #13"); [ -z "$out" ] || fail "the filed plugin problem '$other, filed as #13' was refused: $out"
   ! grep -q '^- ' "$FD/plugin-bugs.md" && grep -qxF '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$FD/plugin-bugs.md" \
     || fail "the filed line of the same card and command did not remove its note, or the header went: $(cat "$FD/plugin-bugs.md")"
   out=$( (cd "$M" && bash "$fetch") | grep '^pluginbugs')
@@ -411,6 +420,57 @@ t_guessend() {
   # not, left the note in /units.
   out=$(turn u2 "$LINE, filed as #449"); [ -z "$out" ] || fail "the plugin problem '$LINE, filed as #449' was refused: $out"
   ! grep -q '^- ' "$FD/plugin-bugs.md" || fail "the reply '$LINE, filed as #449' did not remove the note of '$LINE [likely]': $(cat "$FD/plugin-bugs.md")"
+  # Bug (#2693 review F2): a [likely] tag on the first clause moved it behind the next clause ("it should pass, cause
+  # not checked: setup fails"), so the note did not start with the command ("setup fails") and the filed line left it.
+  # The whole text before the fields now goes into the cause part in its order, and the note starts with the command.
+  local pre='Plugin problem (for the conveyor-belt repo):'
+  out=$(turn u3 "$pre setup fails [likely], it should pass, card -, evidence -"); [ -z "$out" ] || fail "the tagged plugin problem was refused: $out"
+  grep -q '^- .* · card - · cause not checked: setup fails, it should pass, card -, evidence - · ' "$FD/plugin-bugs.md" \
+    || fail "the reply 'setup fails [likely], it should pass, card -, evidence -' was not noted with its command first in the cause part: $(cat "$FD/plugin-bugs.md")"
+  out=$(turn u4 "$pre setup fails, it should pass, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  ! grep -q '^- ' "$FD/plugin-bugs.md" \
+    || fail "the reply 'setup fails, it should pass, card -, evidence -, filed as #12' did not remove the note of 'setup fails [likely], it should pass, card -, evidence -': $(cat "$FD/plugin-bugs.md")"
+  # Bug (review E2 of the F2 fix): the note matched only a filed line that said its second clause again, so a filed
+  # line for the same command in other words ("exits with status 1, it should finish") left the note in /units.
+  out=$(turn u4b "$pre setup fails [likely], it should pass, card -, evidence -"); [ -z "$out" ] || fail "the tagged plugin problem was refused: $out"
+  out=$(turn u4c "$pre setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  ! grep -q '^- ' "$FD/plugin-bugs.md" \
+    || fail "the reply 'setup fails, exits with status 1, it should finish, card -, evidence -, filed as #12' did not remove the note of 'setup fails [likely], it should pass, card -, evidence -': $(cat "$FD/plugin-bugs.md")"
+  # Bug (review E1 of the F2 fix): any note whose cause part started with the filed command matched, so filing
+  # 'npm ci runs twice' erased the unfiled 'setup fails' note that only names it as its unchecked cause.
+  out=$(turn u5 "$pre setup fails, it should pass, cause not checked: npm ci runs twice, card -, evidence -"); [ -z "$out" ] || fail "the plugin problem with a cause part was refused: $out"
+  out=$(turn u6 "$pre npm ci runs twice, card -, evidence -, filed as #451"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  grep -q '^- .* · setup fails, it should pass, cause not checked: npm ci runs twice, ' "$FD/plugin-bugs.md" \
+    || fail "the reply 'npm ci runs twice, card -, evidence -, filed as #451' removed the note of 'setup fails' whose unchecked cause it names: $(cat "$FD/plugin-bugs.md")"
+}
+
+# Bug (#2693 review F1): a note's command was compared in lower case, so filing 'git -c' removed the note of 'git -C',
+# another Git option on the same card, and that unfiled problem was lost from the file and from /units.
+t_filedcase() {
+  fixture filedcase https://github.com/example/alpha
+  local pre='Plugin problem (for the conveyor-belt repo):'
+  out=$(turn u1 "$pre git -C fails, it should pass, card -, evidence -"$'\n'"$pre git -c fails, it should pass, card -, evidence -")
+  [ -z "$out" ] || fail "the unfiled plugin problems were refused: $out"
+  [ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 2 ] || fail "the 'git -C' and 'git -c' lines were not noted apart: $(cat "$FD/plugin-bugs.md")"
+  out=$(turn u2 "$pre git -c fails, it should pass, card -, evidence -, filed as #12"); [ -z "$out" ] || fail "the filed plugin problem was refused: $out"
+  grep -q '^- .* · git -C fails, ' "$FD/plugin-bugs.md" &&[ "$(grep -c '^- ' "$FD/plugin-bugs.md")" = 1 ] \
+    || fail "the reply 'git -c fails, ..., filed as #12' removed the note of 'git -C' or kept its own: $(cat "$FD/plugin-bugs.md")"
+}
+
+# Bug (#2693 review F4, F5): a note that already held "filed as #<n>" (the hook saved filed lines before #2693) was
+# never removed, even when the Foreman filed it again, so /units counted it for ever. Filing it again removes it; the
+# unfiled note of another problem stays and is the one counted.
+t_filedrow() {
+  fixture filedrow https://github.com/example/alpha
+  local pre='Plugin problem (for the conveyor-belt repo):' fetch=$SRC/../../hooks/units-fetch.sh
+  local keep='- 2026-11-12T09:05:00Z · card - · No built-in price for claude-new-8: it is not priced · evidence: -'
+  printf '%s\n- 2026-11-20T09:20:00Z · card - · running cards keep the old engine code, filed as #449 · evidence: -\n%s\n- 2026-11-12T09:10:00Z · card - · No built-in price for claude-new-7: it is not priced, filed as #21 · evidence: -\n' \
+    '# Plugin problems the Foreman noted (for the conveyor-belt repo)' "$keep" > "$FD/plugin-bugs.md"
+  out=$(turn u1 "$pre running cards keep the old engine code, card -, evidence -, filed as #449"$'\n'"$pre No built-in price for claude-new-7: it is not priced, card -, evidence -, filed as #21")
+  [ -z "$out" ] || fail "the filed plugin problems were refused: $out"
+  [ "$(grep '^- ' "$FD/plugin-bugs.md")" = "$keep" ] \
+    || fail "filing 'running cards keep the old engine code' as #449 and 'No built-in price for claude-new-7' as #21 again did not remove their filed rows alone: $(cat "$FD/plugin-bugs.md")"
+  [ "$( (cd "$M" && bash "$fetch") | grep -c "^pluginbugs"$'\t1\t')" = 1 ] || fail "the /units fetch does not count only the one unfiled note"
 }
 
 # Bug (review of #1357): with empty fields ("card -, evidence -") a [likely] tag at the end took "evidence -" for the

@@ -524,13 +524,15 @@ text that you paste into your own message does not start this check. A problem t
 The line says what the Foreman saw: the command or step, what it did and what the Foreman expected. A cause that the
 Foreman checked in the code or the logs goes in what it did, with where it checked. A cause that it did not check goes
 in the last part of the line before the card, as `cause not checked: <text>`. The line is never refused for that part.
-A clause that holds `[likely]` outside the part is noted inside it. The report that you file from the Board shows the
+A clause that holds `[likely]` outside the part is noted inside it. When the command or step itself holds `[likely]`,
+all of the line before the card goes into the part. The report that you file from the Board shows the
 part on its own line, as `Cause (not checked): <text>`.
 
 Each such problem also goes into `plugin-bugs.md` in the Foreman's folder, one line each: the time, the card, what the
 Foreman saw and the evidence path. A line with `filed as #<n>` does not go into the file. It removes the line of
-the same card and the same command or step (the text before the first comma) that has no issue number. A line for
-another card or another command stays. The Board's Health panel and `/units` then show "N plugin problems noted", with
+the same card and the same command or step (the text before the first comma), and an older line of that problem that
+already has an issue number. A line for another card or another command stays. Upper and lower case in a command are
+different, except for its first letter: `git -C` and `git -c` are two commands. The Board's Health panel and `/units` then show "N plugin problems noted", with
 the path of that file.
 
 The watchers run from the Conveyor version that the project uses. When the project moves to a new version, as when

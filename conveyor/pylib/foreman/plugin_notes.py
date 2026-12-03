@@ -25,7 +25,6 @@ CARDFIELD = re.compile(r"\s*card\s+(-|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*[A-Za-z0
 CARDID = re.compile(r"(?:^|[^/])\b(c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*[A-Za-z0-9])")
 EVIDENCE = re.compile(r"""(?:~|\.{1,2})?/[^\s,;()'"`]+|[A-Za-z0-9._-]+/[^\s,;()'"`]+""")
 NOTE_HEAD = "# Plugin problems the Foreman noted (for the conveyor-belt repo)\n\n"
-FILEDNOTE = re.compile(r"[ ,;]filed as #[1-9][0-9]*\s*\.? · evidence: ")  # a note that names its issue
 ASCIILOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")  # awk's tolower in the C locale
 
 
@@ -45,9 +44,10 @@ def plug_untag(s):
 class _Cause:
     """plug_cause's state as it reads the clauses of a line in turn."""
 
-    def __init__(self):
+    def __init__(self, allcause=False):
         self.head, self.tail, self.cause = [], [], ""
         self.moved = self.incause = self.intail = self.tailtag = False
+        self.allcause = allcause  # the first clause, the command, is tagged: all text before the fields is the cause
 
     def tagged(self, c, p, before):
         """A clause that holds [likely]: the clause to keep in place, or None when it went into the cause."""
@@ -72,6 +72,12 @@ class _Cause:
     def read(self, c):
         p = c.lower().split("[likely]", 1)[0]
         before = plug_join(c[:len(p)])
+        if self.allcause and not self.intail and not TAILRE.fullmatch(before):
+            # In order, so the note still starts with the line's command (command_of) after the cause label.
+            self.moved = True
+            s = c.split(":", 1)[1] if c.lower().startswith("cause not checked:") else c
+            self.cause = plug_join(self.cause, plug_untag(s))
+            return
         if c.lower().startswith("cause not checked:"):
             self.incause, self.cause = True, plug_join(self.cause, c.split(":", 1)[1])
             return
@@ -92,11 +98,17 @@ def plug_cause(text):
     before the card, evidence and filed clauses), and the text without that part (where the card and the evidence path
     are read). A text with neither [likely] nor that part is both, as it is. Clauses end at ", " or "; ". A card,
     evidence or filed clause is only one that has the field's own shape (a card id or "-", one path with a "/" or
-    "-"), so a cause that says ", card lookups use old data" stays in the cause, and an empty field ends it."""
+    "-"), so a cause that says ", card lookups use old data" stays in the cause, and an empty field ends it.
+    When the first clause (the command or step) holds [likely], all the text before the fields goes into the part in
+    its own order, so the body starts with the line's command after the label and a filed line finds it (unnote)."""
     if "[likely]" not in text.lower() and "cause not checked:" not in text.lower():
         return text, text
-    st = _Cause()
-    for c in text.replace("; ", ", ").split(", "):
+    clauses = text.replace("; ", ", ").split(", ")
+    first = clauses[0].lower()
+    tagfirst = "[likely]" in first and not first.startswith("cause not checked:") \
+        and not TAILRE.fullmatch(plug_join(clauses[0][:len(first.split("[likely]", 1)[0])]))
+    st = _Cause(tagfirst)
+    for c in clauses:
         st.read(c)
     base = plug_join(*st.head, *st.tail)
     if not st.moved:
@@ -120,20 +132,24 @@ def card_of(base):
 
 
 def command_of(text):
-    """The command or step a note or line names: its text before the first comma, trimmed, in lower case (C locale),
-    without the "cause not checked:" label plug_cause puts there when the claim was tagged [likely]."""
-    s = text.split(",", 1)[0].strip(" \t\n\r\f\v").translate(ASCIILOWER)
-    return re.sub(r"^cause not checked:\s*", "", s)
+    """The command or step a note or line names: its text before the first comma, trimmed, without the "cause not
+    checked:" label plug_cause puts there when the claim was tagged [likely]. Case counts ("git -C" and "git -c" are
+    two Git options), but for the first letter (C locale), which a sentence may start in upper case."""
+    s = re.sub(r"^cause not checked:\s*", "", text.split(",", 1)[0].strip(" \t\n\r\f\v"), flags=re.IGNORECASE)
+    return s[:1].translate(ASCIILOWER) + s[1:]
 
 
 def unnote(notes, card, what):
-    """The notes' text without each note that names no issue and has the card (- for none) and the command or step
-    (command_of) of a filed line: that line says the problem is filed. A note for another card, or another command on
-    the same card, may be a different problem and stays; so does the header. None when no note is removed."""
-    lines, w, kept = notes.split("\n"), command_of(what), []
+    """The notes' text without each note that has the card (- for none) and the command or step (command_of) of a
+    filed line, WHAT (its text without [likely] and the "filed as" end): that line says the problem is filed. A note
+    that already names its issue ("filed as #<n>", saved by the hook before filed lines were left out) goes too, so
+    /units does not count it. A note for another card, or another command on the same card, may be a different problem
+    and stays; so does the header. None when no note is removed. A note starts with its line's command (plug_cause),
+    so the rest of the filed line's words may differ."""
+    lines, kept, w = notes.split("\n"), [], command_of(what)
     for x in lines:
         i = x.find(" · card ")
-        if x.startswith("- ") and i >= 0 and not FILEDNOTE.search(x.translate(ASCIILOWER)):
+        if x.startswith("- ") and i >= 0:
             r = x[i + len(" · card "):]
             j = r.find(" · ")
             t = r[j + len(" · "):] if j >= 0 else ""
@@ -178,11 +194,12 @@ class Notes:
         self.home = common.plugin_home() if self.home is None else self.home
         return self.home
 
-    def drop(self, what, base):
-        """A filed line: it is not noted, and it removes the notes unnote finds for it. The new file takes the old one's
-        mode before it replaces it, so a 0600 file stays 0600 whatever the umask."""
+    def drop(self, line, base):
+        """A filed line (its text without the "filed as" end): it is not noted, and it removes the notes unnote finds for
+        its command, read before plug_cause moves a tagged first clause. The new file takes the old one's mode before it
+        replaces it, so a 0600 file stays 0600 whatever the umask."""
         old = common._read(self.path, whole=True)
-        new = unnote(old, card_of(base) or "-", what) if old else None
+        new = unnote(old, card_of(base) or "-", plug_untag(line)) if old else None
         if new is None:
             return
         try:
@@ -228,7 +245,7 @@ def note_lines(reply, notes):
         body, base = plug_cause(seen[:len(seen) - len(sfx)])
         if FILED.search(sfx):
             # A filed line needs no filing, so it is not noted (#2693): /units counts only the notes left.
-            notes.drop(body, base)
+            notes.drop(seen[:len(seen) - len(sfx)], base)
             continue
         if not body:
             # A line whose only text is an end that names no issue ("filed as #0 (x)") has no problem to note, but it
