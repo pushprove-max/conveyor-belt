@@ -71,6 +71,9 @@ filed "gh issue create --title 'Café fails' --body-file $f"
 # A relative path is read from the folder the command runs in, the repository here, and a quoted one with a space.
 printf '%s\n' "$GOOD" > "$M/my body.md" || fail "the body was not written"
 filed "gh issue create --title 'Fix it' --body-file 'my body.md'"
+# A body file saved with CRLF line ends, the last line's too. Bug caught: the read of the file took its last LF and
+# left that CR, and the fence reader refused a good body for it.
+filed "gh issue create --title 'Fix it' --body-file $(body crlf.md "${GOOD//$'\n'/$'\r\n'}"$'\r')"
 grep -q 'alpha control filing on' "$T/calls" || fail "a good filing was let through without its record marked; calls: $(cat "$T/calls" 2>&1)"
 }
 
@@ -90,6 +93,13 @@ denied "gh issue create --title t --body-file $(body fence.md "${GOOD/'## Cause'
 denied "gh issue create --title t --body-file $(body nd.md "$feat"$'\n## What to build\nA button.')" 'needs a "## Design" section'
 denied "gh issue create --title t --body-file $(body nb.md "${GOOD/Benefit:/Gain:}")" 'needs a line "Benefit:'
 denied "gh issue create --title t --body-file $(body nw.md "${GOOD%%## Done when*}")" '"## Done when" section'
+# A body the fence reader cannot read is refused whole, naming the line. Bug caught: an HTML comment (GitHub shows
+# nothing of it) held the "## Cause" heading, and the hook read it as the section; a CR (GitHub reads it as a line end)
+# was read as part of its line.
+denied "gh issue create --title t --body-file $(body html.md "${GOOD/'## Cause'/$'<!--\n## Cause'}")" \
+  'cannot read this body (line 3: a line that starts an HTML block or comment (<!--)' 'Change that line'
+denied "gh issue create --title t --body-file $(body cr.md "${GOOD/'no board.'/$'no\rboard.'}")" \
+  'cannot read this body (line 2: a carriage return'
 [ ! -s "$T/calls" ] || fail "a refused filing marked a record: $(cat "$T/calls")"
 filed "gh issue create --title 'see --label bug' --label debug --body-file $(body f1.md "$feat")"
 }
@@ -338,48 +348,8 @@ filing_shape 'gh issue create --title -F --body-file b.md' && [ "$FS_FILE" = b.m
 filing_shape 'gh issue create' 0 || fail "a bare gh issue create was not read for its target: $FS_WHY"
 }
 
-# unfenced <inline> <quote> <text> keeps what is outside the fences and reads on after each block ends.
-t_fence() {
-CASE=fence
-load
-local o
-o=$(unfenced 0 "" $'a\n~~~\nx\n~~~\nb\nc') || fail "unfenced failed"
-[ "$o" = $'a\nb\nc' ] || fail "text after a closing tilde fence was not read on; got: $o"
-o=$(unfenced 1 "" $'a\n```\nx\n```\nb') || fail "unfenced failed"
-[ "$o" = $'a\nb' ] || fail "text after a closing backtick fence was not read on; got: $o"
-o=$(unfenced 1 "'" $'x $\'```md\ny\n```\'\nafter') || fail "unfenced failed"
-[ "$o" = $'\'\nafter' ] || fail "an inline body's closing quote did not end the block, or its opener was not found; got: $o"
-o=$(unfenced 0 "" $'a\n```\nx\n```"\ny\n```\nz') || fail "unfenced failed"
-[ "$o" = $'a\nz' ] || fail "a here-document fence was closed by a quote, or not by the real fence; got: $o"
-o=$(unfenced 1 "'" $'x $\'~~~\n~~~"\nz\n~~~\'\nafter') || fail "unfenced failed"
-[ "$o" = $'\'\nafter' ] || fail "a double quote ended a block of a single-quoted body; got: $o"
-o=$(unfenced 0 "" $'a\n``` `x`\nb') || fail "unfenced failed"
-[ "$o" = $'a\n``` `x`\nb' ] || fail "a backtick opener with a backtick in its info string hid text; got: $o"
-# A fence in a (nested) list item closes at its fence read after the item's indent, and a blank line stays inside it.
-# The line `    z` after the closing fence is still in the item: it is read only if that fence closed the block.
-o=$(unfenced 0 "" $'a\n- * ~~~\n    x\n\n    y\n    ~~~\n    z\nb') || fail "unfenced failed"
-[ "$o" = $'a\n    z\nb' ] || fail "a fence in a nested list item was not hidden, or not closed after the item's indent; got: $o"
-# Bug caught: a tab counted as no indent, so a tab-indented line in the item ended its block early.
-o=$(unfenced 0 "" $'- ~~~\n\tx\n  y\n  ~~~\nb') || fail "unfenced failed"
-[ "$o" = $'b' ] || fail "a tab-indented line ended the block of its list item; got: $o"
-# A fence four columns past the item indent (`  \t` then two spaces) is code in the block, not its closing fence.
-o=$(unfenced 0 "" $'- ~~~\n  \t  ~~~\n  x\n  ~~~\nb') || fail "unfenced failed"
-[ "$o" = $'b' ] || fail "a fence four columns past the item indent closed its block; got: $o"
-# A line indented less than the item ends the item and its block: the text from it on is read.
-o=$(unfenced 0 "" $'- ```\n  x\nb\n- c') || fail "unfenced failed"
-[ "$o" = $'b\n- c' ] || fail "a line indented less than the list item did not end its block; got: $o"
-# Bug caught: a fence on a later line of a list item was not read after the item's indent, so it hid no block.
-o=$(unfenced 0 "" $'- Example:\n    ~~~\n  x\n    ~~~\nb') || fail "unfenced failed"
-[ "$o" = $'- Example:\nb' ] || fail "a fence on the line after a list marker was not read after the item's indent; got: $o"
-# A paragraph after a blank line, indented less than the item, ends it: a fence 4 columns in after that is no fence.
-o=$(unfenced 0 "" $'- a\n\nb\n    ~~~\nx') || fail "unfenced failed"
-[ "$o" = $'- a\n\nb\n    ~~~\nx' ] || fail "a list item went on past a paragraph that ended it; got: $o"
-# With <mark> 1 (the benefit hold reads fences only this way) every line is kept: a line in a block gets \001, its
-# opening fence \002 and its closing fence nothing, for a block in a list item and one left open at the end too.
-# Bug caught: without the mode, the benefit hold kept its own fence reader apart from this one.
-o=$(unfenced 0 "" $'a\n- ~~~\n  x\n\n  ~~~\nb\n```\ny' 1) || fail "unfenced failed"
-[ "$o" = $'a\n\002- ~~~\n\001  x\n\001\n  ~~~\nb\n\002```\n\001y' ] || fail "unfenced 0 \"\" <text> 1 did not mark each fenced line; got: $(printf '%s' "$o" | od -c)"
-}
+# The fence cases of unfenced() are one corpus with the benefit hold's, run in-process against its reader,
+# pylib/fences.py: conveyor/pylib/tests/test_fences.py.
 
 # The engine's selector and the project's both run this file for a change to filing-cause.sh alone.
 # Bug caught (#1293's follow-up): a card that changed filing-cause.sh ran its linked tests, but the list was cut to
@@ -406,7 +376,7 @@ for p in conveyor/conveyor.sh conveyor/commands/{run,state-dir}.sh conveyor/lib/
   conveyor/lib/{testcache,testfiles,testgit,testlines,testlist,testmap,testrules,testrun,testtmpfs,trust,views}.sh \
   conveyor/jq/{agyread,codexread,linkslive,metrics,opencoderead,ranlines,sessionread,tryfold}.jq \
   conveyor/schema/pack.schema.json conveyor/unit/unit.sh package.json \
-  conveyor/foreman/filing-{cause,donewhen,exceptions}.sh \
+  conveyor/foreman/filing-{cause,donewhen,exceptions}.sh conveyor/pylib/fences.py \
   .conveyor/{engine-areas.json,project.json,test-links.json} \
   .conveyor/{lint-shell,no-browser-tests,no-records-split,test-changed,test-full,test-lint}.sh; do
   mkdir -p "$R/${p%/*}" && cp -p "$root/$p" "$R/$p" || fail "$p was not copied from the checkout"
@@ -454,7 +424,7 @@ for how in home global; do
 done
 }
 
-cases=(canon body unread root race testissue compound shapes inline fence linked tplhome)
+cases=(canon body unread root race testissue compound shapes inline linked tplhome)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

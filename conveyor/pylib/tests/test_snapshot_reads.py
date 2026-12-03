@@ -126,9 +126,10 @@ ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": 
     issue(31, body=A, comments=[say("boss", "<!--\n~~~\n-->\n\n~~~\nBenefit approved: example reason\n~~~")]),
     issue(32, body=A + "\n<!--\n~~~\n-->\n\n~~~\nBenefit approved: example reason\n~~~", author="boss"),
     issue(33, body=A, comments=[say("boss", "Runs in <5 s now.\nBenefit approved: 2026-12-02")]),
+    issue(34, body=A, comments=[say("boss", "Runs\rfaster now.\nBenefit approved: 2026-12-02")]),
 ]}}}}
 OPEN = ([{"number": n, "title": f"t{n}", "body": A} for n in range(1, 20)] + [{"number": 20, "title": "t20", "body": "Benefit: Saves 2 s."}]
-        + [{"number": n, "title": f"t{n}", "body": A} for n in range(21, 34)])
+        + [{"number": n, "title": f"t{n}", "body": A} for n in range(21, 35)])
 YES = [1, 2, 8, 9, 10, 15, 22, 26, 29, 30, 33]
 # The owner's example of the approval line in a code fence, of a comment (#24) or added to the text (#25), is no yes;
 # a comment with such an example and an approval line outside the fence is one (#26); after the owner's typo fix of a
@@ -140,6 +141,8 @@ YES = [1, 2, 8, 9, 10, 15, 22, 26, 29, 30, 33]
 # A fence line hidden in an HTML comment before the owner's fenced example, in a comment (#31) or the owner's own text
 # (#32), is no yes: GitHub shows the example in a fence, but unfenced() read the hidden line as the opener and the real
 # opener as a closer, so the example read as outside a fence. Odd data: a `<` before a digit is no HTML (#33 is a yes).
+# A comment the fence reader refuses (pylib/fences.py: a CR, which GitHub reads as a line end and the reader does not)
+# is no yes either, and its refusal names the line (#34); before, the reader read such a text by guess.
 
 
 class Benefit(unittest.TestCase):
@@ -150,8 +153,11 @@ class Benefit(unittest.TestCase):
         if m is None:
             self.fail("no jq of benefityes() in lib/benefit.sh")
         # $fe, the approval lines outside a code fence, as benefitfences() of lib/benefit.sh reads them from the answer.
-        fe = subprocess.run(["bash", "-c", '. "$1" && benefitfences', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
-                            input=json.dumps(ANSWER), capture_output=True, text=True, check=True).stdout
+        r = subprocess.run(["bash", "-c", '. "$1" && benefitfences', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
+                           input=json.dumps(ANSWER), capture_output=True, text=True, check=True)
+        fe = r.stdout
+        # Bug it catches: a text the fence reader refuses (#34) failed the whole read, or was refused with no line named.
+        self.assertIn("line 1: a carriage return", r.stderr)
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f, \
                 tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as g:
             json.dump(ANSWER, f)
@@ -168,7 +174,7 @@ class Benefit(unittest.TestCase):
         # comment, a removed label or an owner's example in a code fence (#24, #25).
         self.assertEqual([i["number"] for i in got if i.get("benefitYes")], YES, enc(got))
         # Only the issues with a claim are asked about: #20 has a Benefit: line with no unmeasured token.
-        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + list(range(21, 34)))
+        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + list(range(21, 35)))
 
     def test_benefityes_asks_400(self):
         # Bug: the approval question went to gh as one argument, about 450 characters an issue with a claim; with 400

@@ -1697,9 +1697,10 @@ The owner is the repository's owner, the GitHub account that Conveyor uses (the 
 in the pack's `owners` list. An approval line starts with `Benefit approved:` and a space, then your reason, and has at
 most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. An approval line in a code fence
 does not count, so you can show the form in a fence and the issue stays held. Conveyor does not read code fences in
-text that has HTML in it (a `<` before a letter, `!`, `/` or `?`, such as `<!--`). So an approval line in such a
-comment or text does not count, and a claim in such an issue holds it, also in a code fence. Use the label for a yes
-there. One of these releases the issue:
+text that has a line that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its
+line), or a carriage return (CR) not in a CRLF line end. So an approval line in such a comment or text
+does not count, and a claim in such an issue holds it, also in a code fence. The loop's log names the line. Use the
+label for a yes there. One of these releases the issue:
 
 - A comment by the owner with an approval line. Conveyor reads the newest 100 comments. A comment that someone edited
   does not count, because each account that can write to the repository can edit any comment. To approve again, add
@@ -2011,7 +2012,9 @@ line at the start of a line with a `- <item>` bullet under it, or has a second s
 says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
 block does not count as the section. But if its `# Done when` or `## Done when` heading is at the start of a line, it
 still counts as a second heading. A fenced code block in the section with a bullet at the indent of the section's own
-bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body.
+bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body. Conveyor also refuses a
+body whose code fences it cannot read, and names the line: a carriage return (CR) not in a CRLF line end, or a line
+that starts an HTML block or comment (such as `<!--`, `<details>`, or a tag alone on its line).
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

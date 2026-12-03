@@ -347,7 +347,10 @@ When the Foreman files an issue with `gh issue create`, it writes the body to a 
 the issue with `gh issue create ... --body-file <path>`. This does not apply to the parts of an approved split: the
 Foreman files those with `ask <project> parts <parent> --new`. Before it files, it can check the file with
 `conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
-file. A section in a fenced code block does not count as that section. But a fenced `## Done when` heading before the
+file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
+body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
+`<!--`, `<details>`, or a tag alone on its line). The command and the filing hook refuse such a
+body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
 section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, and a `## Done when` section with a bullet. It refuses a file outside the temporary folder (`$TMPDIR`) and the

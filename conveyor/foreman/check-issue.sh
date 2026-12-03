@@ -8,7 +8,7 @@
 # section with `--kind fix` or a `## What happens now` section (issue_no_cause's rule), a `## Design` section when the body has a
 # `## What to build` section (issue_no_design), a `Benefit:` or `Guards:` line (issue_no_benefit) and a `## Done when`
 # section with a bullet (issueform, lib/issueform.sh). Each failed check prints the hook's refusal text, which names the
-# section, on stderr; exit 1 when one fails. The file is read by the hook's body_read (filing-cause.sh): a path, or a symlink, that ends outside $TMPDIR
+# section, on stderr; exit 1 when one fails, and when the fence reader refuses the body (its text names the line). The file is read by the hook's body_read (filing-cause.sh): a path, or a symlink, that ends outside $TMPDIR
 # (/tmp when it is not set) and the repository (CONVEYOR_MAIN) is refused, as is a file in a folder below them that is
 # another user's or writable by another user (body_safe), a file that is not a readable regular
 # file or that is over BODY_MAX bytes: exit 2, and 2 for a wrong argument too. Exit 0 when the body passes.
@@ -26,7 +26,12 @@ body_read "$1" "$CONVEYOR_MAIN" || die "$BODY_WHY"
 body=$BODY
 # The hook's readers take the issue from FT_TEXT (the body with its fences out).
 # shellcheck disable=SC2034 # FT_TEXT is read by has_heading, issue_no_design and issue_no_benefit
-FT_TEXT=$(unfenced 0 "" "$body")
+# A body the fence reader refuses (UNFENCED_WHY, which names the line) fails whole, as the hook refuses it: its
+# sections cannot be read.
+if ! FT_TEXT=$(unfenced 0 "" "$body"); then
+  # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+  printf -v why "$UNFENCED_WHY" "$FT_TEXT"; echo "foreman check-issue: $1: ${why#Not run: }" >&2; exit 1
+fi
 bad=0
 # miss <file> <why>: the hook's own refusal text (it names the section), without its "Not run: ".
 miss() { echo "foreman check-issue: $1: ${2#Not run: }" >&2; bad=1; }

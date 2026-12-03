@@ -392,7 +392,8 @@ A card the loop has picked is stopped with `conveyor.sh shut <card id>` as befor
 the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed shapes only:
 
 - A claim is a line that starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`
-  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`foreman/filing-cause.sh`), and a claim in
+  in any case. `benefitmarked()` marks the code fences with `unfenced()` (`foreman/filing-cause.sh`, which runs the
+  one fence reader, `pylib/fences.py`), and a claim in
   a fence does not count. An issue with a claim is held until it gets `benefitYes`.
 - `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its
   newest 100 comments and its newest 100 label changes. The owner is the account gh is signed in as, the
@@ -400,8 +401,9 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
   and a space, has text after that, and has at most 500 characters. An approval line in a code fence does not count:
   `benefitfences()` marks the fences of each comment and each version of the text that has an approval line with
   `unfenced()`. The question goes to gh on stdin, so a long list of issues with a claim does not stop gh.
-  `unfenced()` does not read HTML blocks or comments, so a text with HTML in it (`benefithtml`: a `<` before a
-  letter, `!`, `/` or `?`) gives no yes, and a claim in such an issue text holds it, also in a code fence.
+  `unfenced()` refuses a text with a line that starts an HTML block or comment (such as `<!--` or `<details>`) or a
+  CR not in a CRLF line end. Such a text gives no yes, and a claim in such an issue text holds it, also in a code
+  fence. The refusal on stderr names the line.
 - `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
   `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
   account saved has a line whose letters start with `benefit` (other than a `Benefit:` line) and an owner's version

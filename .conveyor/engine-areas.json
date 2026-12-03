@@ -443,6 +443,7 @@
 {"area": "issues", "test": "onlyparts.test.sh"}
 {"area": "issues", "file": "conveyor/lib/issues.sh"}
 {"area": "issues", "file": "conveyor/lib/issueform.sh"}
+{"area": "issues", "file": "conveyor/pylib/fences.py"}
 {"area": "opencode", "test": "opencode.test.sh"}
 {"area": "opencode", "test": "ocambient.test.sh"}
 {"area": "opencode", "test": "ocjsonc.test.sh"}

@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: Apache-2.0
+"""pylib/fences.py, the one reader of Markdown code fences (unfenced(), foreman/filing-cause.sh, runs it for the filing
+hook and every issue check; the benefit hold reads it through lib/benefit.sh and snapshot/benefitwait.py): one corpus
+of the fence cases of the filing hook and the benefit hold, each run in this process, and the shapes it refuses.
+Run by conveyor/unit/unit.sh when pylib/fences.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import io
+import sys
+import unittest
+from unittest import mock
+
+from pylib import fences
+
+# (the bug the case catches, inline, quote, mark, the text, what unfenced() keeps of it). The text is given as the shell
+# gives it (a here-string: the text and a \n). Each kept text is what the awk reader the module took the place of gave,
+# so a case that fails is a change of what the hook and the hold read.
+CORPUS = [
+    # The cases of filing-cause.test.sh.
+    ("text after a closing tilde fence was not read on",
+     0, "", 0, "a\n~~~\nx\n~~~\nb\nc",
+     "a\nb\nc\n"),
+    ("text after a closing backtick fence was not read on",
+     1, "", 0, "a\n```\nx\n```\nb",
+     "a\nb\n"),
+    ("an inline body's closing quote did not end the block, or its opener was not found",
+     1, "'", 0, "x $'```md\ny\n```'\nafter",
+     "'\nafter\n"),
+    ("a here-document fence was closed by a quote, or not by the real fence",
+     0, "", 0, 'a\n```\nx\n```"\ny\n```\nz',
+     "a\nz\n"),
+    ("a double quote ended a block of a single-quoted body",
+     1, "'", 0, "x $'~~~\n~~~\"\nz\n~~~'\nafter",
+     "'\nafter\n"),
+    ("a backtick opener with a backtick in its info string hid text",
+     0, "", 0, "a\n``` `x`\nb",
+     "a\n``` `x`\nb\n"),
+    ("a fence in a nested list item was not hidden, or not closed after the item's indent",
+     0, "", 0, "a\n- * ~~~\n    x\n\n    y\n    ~~~\n    z\nb",
+     "a\n    z\nb\n"),
+    ("a tab counted as no indent, so a tab-indented line in the item ended its block early",
+     0, "", 0, "- ~~~\n\tx\n  y\n  ~~~\nb",
+     "b\n"),
+    ("a fence four columns past the item indent (a tab between spaces) closed its block",
+     0, "", 0, "- ~~~\n  \t  ~~~\n  x\n  ~~~\nb",
+     "b\n"),
+    ("a line indented less than the list item did not end its block",
+     0, "", 0, "- ```\n  x\nb\n- c",
+     "b\n- c\n"),
+    ("a fence on a later line of a list item was not read after the item's indent, so it hid no block",
+     0, "", 0, "- Example:\n    ~~~\n  x\n    ~~~\nb",
+     "- Example:\nb\n"),
+    ("a list item went on past a paragraph that ended it, so a fence 4 columns in hid text",
+     0, "", 0, "- a\n\nb\n    ~~~\nx",
+     "- a\n\nb\n    ~~~\nx\n"),
+    ("the marked form did not mark each fenced line (a block in a list item, and one left open at the end)",
+     0, "", 1, "a\n- ~~~\n  x\n\n  ~~~\nb\n```\ny",
+     "a\n\x02- ~~~\n\x01  x\n\x01\n  ~~~\nb\n\x02```\n\x01y\n"),
+    # The fence cases of the benefit hold's tests (benefit.test.sh, test_snapshot_more.py), in the marked form it reads.
+    ("a claim only a backtick fence holds was read as outside it",
+     0, "", 1, "Fix the docs.\n\n```\nBenefit: Not measured.\n```",
+     "Fix the docs.\n\n\x02```\n\x01Benefit: Not measured.\n```\n"),
+    ("a claim only a tilde fence holds was read as outside it",
+     0, "", 1, "Fix the docs.\n\n~~~\nGuards: No live case.\n~~~",
+     "Fix the docs.\n\n\x02~~~\n\x01Guards: No live case.\n~~~\n"),
+    ("a claim only a list item's fence holds was read as outside it",
+     0, "", 1, "Fix the docs.\n\n- An example:\n  ```\n  Benefit: Not measured.\n  ```",
+     "Fix the docs.\n\n- An example:\n\x02  ```\n\x01  Benefit: Not measured.\n  ```\n"),
+    ("a claim after a closed fence was read as fenced",
+     0, "", 1, "Speed up the cache.\n\n```\nBenefit: Saves 2 s.\n```\nBenefit: Not measured.",
+     "Speed up the cache.\n\n\x02```\n\x01Benefit: Saves 2 s.\n```\nBenefit: Not measured.\n"),
+    ("a quoted line after a closed fence was read as fenced",
+     0, "", 1, "Fix the docs.\n```\nBenefit: Not measured.\n```\n> Benefit: Not measured.",
+     "Fix the docs.\n\x02```\n\x01Benefit: Not measured.\n```\n> Benefit: Not measured.\n"),
+    ("a thematic break in a list item (indented as far as its text) ended the item, so its fence after it was not read",
+     0, "", 1, "Fix the docs.\n\n- Example:\n\n  ***\n\n    ~~~\n    Benefit: Not measured.\n    ~~~",
+     "Fix the docs.\n\n- Example:\n\n  ***\n\n\x02    ~~~\n\x01    Benefit: Not measured.\n    ~~~\n"),
+    # Right after the item's text, so only the break (not a blank line) can end the list: read as a lazy line, it
+    # would leave the item open and mark the 4-space fence after it.
+    ("a thematic break at the left margin did not end the list, so an indented fence after it was read in the item",
+     0, "", 1, "Fix the docs.\n\n- Example:\n***\n    ~~~\n    Benefit: Not measured.\n    ~~~",
+     "Fix the docs.\n\n- Example:\n***\n    ~~~\n    Benefit: Not measured.\n    ~~~\n"),
+    # A break or an underline ends the paragraph, so an ordered list that does not start at 1 can start after it.
+    ("a `***` indented four columns was read as a break, so the paragraph ended and `2. ~~~` opened a fence",
+     0, "", 1, "Notes\n    ***\n2. ~~~\nx", "Notes\n    ***\n2. ~~~\nx\n"),
+    ("a Setext `=` underline was read as paragraph text, so the fence in the `2.` item after it was not read",
+     0, "", 1, "Example\n=======\n2. ~~~\n   x", "Example\n=======\n\x022. ~~~\n\x01   x\n"),
+    ("indented code opened a paragraph, so the `=` line after it was read as an underline and `2. ~~~` opened a fence",
+     0, "", 1, "Fix the docs.\n\n    Example\n=======\n2. ~~~\n   ## Cause",
+     "Fix the docs.\n\n    Example\n=======\n2. ~~~\n   ## Cause\n"),
+    ("a lazy `***` indented four columns past the outer item ended the inner item, so its fence was not read",
+     0, "", 1, "- 1.    a\n      ***\n        ~~~\n        x\n        ~~~",
+     "- 1.    a\n      ***\n\x02        ~~~\n\x01        x\n        ~~~\n"),
+    ("a lazy line ended the list item, so the fence on the line after it was read as indented code",
+     0, "", 1, "Fix the docs.\n\n- Example of the text\nthe docs keep:\n    ~~~\n    Benefit: Not measured.\n    ~~~",
+     "Fix the docs.\n\n- Example of the text\nthe docs keep:\n\x02    ~~~\n\x01    Benefit: Not measured.\n    ~~~\n"),
+    ("marks already in the text changed which lines are fenced",
+     0, "", 1, "Fix the docs.\n\x02~~~\n\x01Benefit: Not measured.\nGuards: No live case.\n~~~",
+     "Fix the docs.\n\x02~~~\n\x01Benefit: Not measured.\nGuards: No live case.\n\x02~~~\n"),
+    ("an empty block did not close, so the claim after it read as fenced",
+     0, "", 1, "Fix the docs.\n\n~~~\n~~~\nBenefit: Not measured.",
+     "Fix the docs.\n\n\x02~~~\n~~~\nBenefit: Not measured.\n"),
+    ("a block left open lost its blank lines at the end",
+     0, "", 1, "Fix the docs.\n\n~~~\nBenefit: Not measured.\n\n\n",
+     "Fix the docs.\n\n\x02~~~\n\x01Benefit: Not measured.\n\x01\n\x01\n\x01\n"),
+    ("a `<` before a digit was read as HTML",
+     0, "", 1, "Fix the docs in <5 s.\n~~~\nBenefit: Not measured.\n~~~",
+     "Fix the docs in <5 s.\n\x02~~~\n\x01Benefit: Not measured.\n~~~\n"),
+    # A Markdown reader's own cases: a heading in a fence, in a quote, and two headings of one name.
+    ("a heading in a fence was read as a heading",
+     0, "", 0, "## Cause\n```\n## Cause\n```\nx",
+     "## Cause\nx\n"),
+    ("a quoted fence was read as a fence, so the quoted lines after it were taken out",
+     0, "", 0, "> ```\n> ## Cause\n> ```\n## Design",
+     "> ```\n> ## Cause\n> ```\n## Design\n"),
+    ("of two headings of one name, the second was lost",
+     0, "", 0, "## Cause\nx\n## Cause\ny",
+     "## Cause\nx\n## Cause\ny\n"),
+    # The other rules of the module's text.
+    (("an ordered marker that does not start at 1 was read as a list marker in a paragraph, so the fence after it was "
+      "read in an item"),
+     0, "", 0, "a\n2. ```\nx\n```\nb",
+     "a\n2. ```\nx\n"),
+    ("five spaces after a marker were read as the item's indent, so the indented code after them was a fence",
+     0, "", 0, "-      ```\nx\n- ~~~\n  y\n  ~~~\nz",
+     "-      ```\nx\nz\n"),
+    ("the line that opens a here-document went on a paragraph, so an ordered marker after it was no marker",
+     0, "", 0, "cat <<'EOF'\n3. ~~~\n   x\n   ~~~\nb",
+     "cat <<'EOF'\nb\n"),
+    # Odd data: an empty text, and one of a line break alone.
+    ("an empty text gave a line", 0, "", 0, "", "\n"),
+    ("a text of empty lines lost one", 0, "", 1, "\n", "\n\n"),
+]
+
+# (the bug the case catches, the text, the line the refusal must name, a part of its text). A refusal names the first
+# line the reader cannot read.
+REFUSED = [
+    ("a CR, which GitHub reads as a line end, was read as part of the line", "a\nb\rc", 2, "a carriage return"),
+    ("a CRLF line end left a fence open that GitHub closes", "```\r\nx\r\n```\r\nb", 1, "a carriage return"),
+    ("an HTML comment, which GitHub shows nothing of, let a heading in it count as a section",
+     "x\n\n<!--\n## Cause\n-->", 3, "starts an HTML block or comment (<!--)"),
+    ("an HTML block in a list item hid its fence from GitHub but not from the reader", "- <details>\n  ```\n  x", 1,
+     "(<details>)"),
+    ("a closing block tag was read as text", "a\n\n</DIV>", 3, "(</DIV>)"),
+    ("a processing instruction was read as text", "<?x\n```", 1, "(<?x)"),
+    ("a tag alone on its line after a blank line (an HTML block up to the next blank line) was read as text",
+     "a\n\n<email>\n```", 3, "(<email>)"),
+    ("of two such lines, the second was named", "x\n\n<span class='a'>\n<div>", 3, "(<span class='a'>)"),
+    # Whether a tag alone on its line starts a block hangs on how the line before ends a paragraph; the reader refuses
+    # it after any line, so a wrong read of that line (a Setext underline read as text) cannot hide a block.
+    ("a tag after a Setext underline was read as paragraph text, so the claim after the fence in it was fenced",
+     "Example\n=======\n<span>\n~~~\n\nBenefit: Not measured.", 3, "(<span>)"),
+    ("a tag after paragraph text was read as text", "x\n<b>\n<i>", 2, "(<b>)"),
+    ("a tag after a thematic break in a list item was read as text", "- ***\n  <span>", 2, "(<span>)"),
+]
+
+# Texts the reader reads, with a `<` in them: in a block, in indented code, inside a line, in a quote, and a `<` that
+# starts no tag (`<home path>` is the privacy check's mark, privmask(), lib/issues.sh).
+READ = [
+    ("```\n<b>\n```\nz", "z\n"),
+    ("    <b>\nz", "    <b>\nz\n"),
+    ("a <b> c", "a <b> c\n"),
+    ("> <!--\n> x", "> <!--\n> x\n"),
+    ("<home path>/x failed\n<5 s", "<home path>/x failed\n<5 s\n"),
+    ("<details2> is no block tag", "<details2> is no block tag\n"),
+]
+
+
+class Corpus(unittest.TestCase):
+    def test_corpus(self):
+        for why, inline, quote, mark, text, want in CORPUS:
+            with self.subTest(why):
+                got = fences.unfenced(text + "\n", bool(inline), quote, bool(mark))
+                self.assertEqual(got, want, f"{why}: unfenced({text + chr(10)!r}, {inline}, {quote!r}, {mark})")
+
+    def test_refused(self):
+        for why, text, line, part in REFUSED:
+            with self.subTest(why):
+                with self.assertRaises(fences.Unparsed, msg=f"{why}: unfenced({text!r}) was not refused") as e:
+                    fences.unfenced(text + "\n")
+                self.assertEqual(e.exception.line, line, f"{why}: unfenced({text!r}) named {e.exception}")
+                self.assertTrue(str(e.exception).startswith(f"line {line}: "), f"unfenced({text!r}): {e.exception}")
+                self.assertIn(part, str(e.exception), f"unfenced({text!r}): {e.exception}")
+
+    def test_read(self):
+        # Bug it catches: a refusal of a `<` that starts no HTML block on GitHub would refuse a good body, such as one the
+        # privacy check masked (a line that starts `<home path>`), and the engine could not file it.
+        for text, want in READ:
+            with self.subTest(text):
+                self.assertEqual(fences.unfenced(text + "\n"), want, f"unfenced({text!r})")
+
+
+class Cli(unittest.TestCase):
+    def run_main(self, argv, text):
+        out = io.BytesIO()
+        stdin = io.TextIOWrapper(io.BytesIO(text.encode("utf-8", "surrogateescape")), encoding="utf-8")
+        stdout = io.TextIOWrapper(out, encoding="utf-8")
+        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", stdout):
+            rc = fences.main(argv)
+            stdout.flush()
+        return rc, out.getvalue().decode("utf-8", "surrogateescape")
+
+    def test_main(self):
+        # Bug it catches: unfenced() (filing-cause.sh) reads the reader's exit and output; a refusal that exits 0, or
+        # names no line, lets the filing hook read a body it cannot, and a byte that is not UTF-8 must come back as it
+        # went in.
+        self.assertEqual(self.run_main(["0", "", "1"], "a\n~~~\n\udcffx\n"), (0, "a\n\x02~~~\n\x01\udcffx\n"))
+        self.assertEqual(self.run_main(["0", ""], "a\n<!--\n"), (2, "line 2: " + fences.TAG % "<!--" + "\n"))
+        # Bug it catches: the benefit hold (lib/benefit.sh, mark 1) printed its own copy of the hold line; it now prints
+        # the reader's, the one snapshot/benefitwait.py prints too.
+        self.assertEqual(self.run_main(["0", "", "1"], "a\n<!--\n"),
+                         (2, fences.HELD % ("line 2: " + fences.TAG % "<!--") + "\n"))
+        for argv in ([], ["2", ""], ["0", "", "x"], ["0", "", "1", "1"]):
+            with self.subTest(argv):
+                self.assertEqual(self.run_main(argv, "a\n")[0], 64, f"main({argv}) took a wrong argument")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -21,7 +21,9 @@ the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot
 # unit: conveyor/pylib/snapshot/stuck.py
 # unit: conveyor/pylib/snapshot/records.py
 import calendar
+import contextlib
 import importlib
+import io
 import json
 import os
 import re
@@ -88,10 +90,14 @@ BODIES = [
     ("Speed up the cache.\n\nBenefit: No live case known. This fix does not change the warning that reads Write failed"
      " because the security check rejected the writes’ today."),
     # #19: a fence line hidden in an HTML comment before the claim; unfenced() read it as an opener, so the claim read
-    # as fenced and the issue was not held, though GitHub shows the claim as plain text. #20: a `<` before a digit is no
+    # as fenced and the issue was not held, though GitHub shows the claim as plain text. The reader refuses it at line 3,
+    # so it is held. #20: a `<` before a digit is no
     # HTML, so its fenced claim is still none.
     "Fix the docs.\n\n<!--\n~~~\n-->\nBenefit: Not measured.",
     "Fix the docs in <5 s.\n~~~\nBenefit: Not measured.\n~~~",
+    # #21: a claim only a fence holds, in a text the fence reader refuses (pylib/fences.py: a CR, which GitHub reads as
+    # a line end and the reader does not): held, as its fences are not read.
+    "Fix the docs.\rSee below.\n~~~\nBenefit: Not measured.\n~~~",
 ]
 
 
@@ -100,37 +106,41 @@ class Hold(unittest.TestCase):
         # Whether the pick holds an issue for its benefit (BENEFIT, lib/benefit.sh): a wrong answer either picks an
         # issue the owner must approve first or holds one that is free to build.
         # The jq reads the issues as the pick gives them, through benefitmarked() (lib/benefit.sh), which marks the
-        # fences with unfenced(); the port runs unfenced() too. The last two claims have benefitYes, true and false.
+        # fences with unfenced(); the port runs the same reader (pylib/fences.py) in-process. The last two claims have benefitYes, true and false.
         xs = [{"number": i, "body": b} for i, b in enumerate(BODIES)]
         xs += [{"number": 98, "body": BODIES[0], "benefitYes": True}, {"number": 99, "body": BODIES[0], "benefitYes": False}]
         prog = quoted("lib/benefit.sh", "BENEFIT")
         r = subprocess.run(["bash", "-c", '. "$1" && benefitmarked "$(cat)"', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
                            input=json.dumps(xs), capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, r.stderr[:600])
+        # Bug it catches (#21): a text the fence reader refuses failed the pick's whole read, or was let go with no
+        # line named.
+        self.assertIn("line 1: a carriage return", r.stderr)
+        # Bug it catches (#19): the hold skipped the reader for a text with HTML in it, so it was held with no line
+        # named; the port (held()) must name each refused line as the shell does, in the same words.
+        self.assertIn("line 3: a line that starts an HTML block or comment (<!--)", r.stderr)
         want = jq(prog + " map(benefitwait)", json.loads(r.stdout))
-        got = [benefitwait.benefitwait(x) for x in xs]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            got = [benefitwait.benefitwait(x) for x in xs]
+        self.assertEqual(err.getvalue().splitlines(), r.stderr.splitlines())
         self.assertEqual(enc(got), want)
         # Bug it catches: a claim read from the wrong lines (prose, a fenced claim) or one a benefitYes did not release;
         # #8, a text saved with \r\n, freed when its closing fence with \r after it did not close the block; #11 and #12,
         # marks or NULs in the text that hid a claim; #17, a risk word in the guard's time phrase or a fence that freed
         # the claim, in the snapshot (this port) or the picker (the jq above, BENEFIT of lib/benefit.sh); #18, an
-        # unmatched closing quote after `s` that hid a word and freed the claim.
-        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 17, 18, 19, 99], enc(got))
+        # unmatched closing quote after `s` that hid a word and freed the claim; #21, a text the reader refuses.
+        self.assertEqual([x["number"] for x, g in zip(xs, got) if g], [0, 1, 2, 6, 8, 11, 12, 13, 17, 18, 19, 21, 99], enc(got))
 
-    def test_marked_keeps_the_body_out_of_arguments(self):
-        # Bug: marked() passed the issue body as an argument of bash, which any local account reads with ps; a private
-        # issue's body leaked. It goes on stdin.
+    def test_marked_reads_in_process(self):
+        # Bug: marked() ran bash and a second copy of the fence reader's way in (filing-cause.sh), and before that passed
+        # the issue body as an argument of bash, which any local account reads with ps. It calls pylib/fences.py in
+        # this process now: no process starts, so the body is in no process's arguments.
         body = "No live case known. A private body.\n~~~\nsecret line\n~~~"
-        real, seen = subprocess.run, []
-        def spy(args, **kw):
-            seen.append((args, kw.get("input")))
-            return real(args, **kw)
-        with mock.patch.object(benefitwait.subprocess, "run", spy):
+        no = AssertionError("marked() started a process")
+        with mock.patch.object(subprocess, "run", side_effect=no), mock.patch.object(subprocess, "Popen", side_effect=no):
             got = benefitwait.marked(body)
         self.assertEqual(got, "No live case known. A private body.\n\u0002~~~\n\u0001secret line\n~~~")
-        self.assertEqual(len(seen), 1)
-        self.assertFalse(any("private" in a or "secret" in a for a in seen[0][0]), f"marked({body!r}) ran {seen[0][0]}")
-        self.assertEqual(seen[0][1], body, f"marked({body!r}) gave stdin {seen[0][1]!r}")
 
 
 class Owners(unittest.TestCase):

@@ -78,6 +78,9 @@ t_sections() {
     || fail "an empty body did not name each missing part; exit $RC; output: $OUT"
   # A CRLF body is read as LF. Bug caught: the CR after a heading hid it.
   passes "$(body crlf.md "${GOOD//$'\n'/$'\r\n'}")" --kind fix
+  # The last line ends in CRLF too. Bug caught: the file's read took that LF and left its CR, which the fence reader
+  # refused.
+  passes "$(body crlf-end.md "${GOOD//$'\n'/$'\r\n'}"$'\r')" --kind fix
 }
 
 # A heading or line in a fenced code block does not count, by the filing hook's fence reader.

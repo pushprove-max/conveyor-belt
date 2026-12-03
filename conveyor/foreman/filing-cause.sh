@@ -20,120 +20,18 @@
 NO_CAUSE='Not run: a fix issue needs a "## Cause" section, and this one has none. Name the source of the problem, not only what the reader sees. The section holds three things. First, where the bad data or behaviour comes from and why it is there at all. Second, a place in the code that already solves the same problem, or that none was found. Third, what the reader sees when the data is stale or missing. Add the section and file it again.'
 NO_DESIGN='Not run: an issue with a "## What to build" section needs a "## Design" section, and this one has none. The section decides what "## What to build" leaves open, so the builder does not choose it. It names four things. First, where each new piece of data is kept (the file or record) and its key. Second, each limit as a number with its unit. Third, the one place that reads it. Fourth, each choice made where the text says "for example" or "A or B". Add the section and file the issue again.'
 NO_BENEFIT='Not run: each issue you file needs a line "Benefit: <the live case it fixes, or the gain as measured>" or "Guards: <the risk>", and this one has none. The benefit hold reads that line to know why the issue is worth building. Add the line to the body and file it again.'
-# unfenced <inline> <quote> <text>: the text without its fenced code blocks. A fence is a line of three or more backticks
-# or tildes, up to three spaces before them; an opener of backticks has no backtick after them (Markdown). The block ends
-# at a line of that fence character at least as often with nothing after it, or at the end of the text. With <inline> 1
-# (text written in a shell quote, as `--body '...'`) a fence may also follow the quote that opens the body (and up to three
-# spaces); that block also ends where its quote closes (the next quote of that kind with no backslash before it), and a
-# closing fence may be followed by the closing quote, where the text goes on after it: <quote> is that quote, or empty
-# for either. With <inline> 0 (a here-document or a body file, whose text is Markdown as written) a quote is no part of
-# a fence. A fence may follow list markers (`- `, `* `, `+ `, `1. `, `1) `, nested too); its block then holds the lines
-# indented at least as far as the item's text (blank lines too), and a line indented less ends it, as it ends the item.
-# Its closing fence is read after that indent. A fence on a later line of the item, indented at least as far as its text,
-# is in the item in the same way, and in the outer item when it is indented less than a nested one. A thematic break
-# (`***`) ends the list. A tab indents to the next multiple of four columns, after a list marker too. An ordered marker that
-# does not start at 1 is no list marker on a line that goes on a paragraph (outside a list), as such a list cannot
-# interrupt the paragraph. With <mark> 1 (the benefit hold, BENEFIT in lib/benefit.sh, and its port) each line is kept: a line
-# in a block gets \001 before it and its opening fence \002, and its closing fence stays as it is.
-unfenced() { # <inline> <quote> <text> [<mark>]
-  awk -v inline="$1" -v bq="$2" -v q="'" -v dq='"' -v mark="${4:-0}" '
-    # strip: x without up to 3 leading spaces. No run of `?` ends a regex here: mawk 1.3.4 20240123 matches it shortest.
-    function strip(x,   i) { for (i = 0; i < 3 && substr(x, 1, 1) == " "; i++) x = substr(x, 2); return x }
-    function isq(c) { return bq == "" ? (c == q || c == dq) : c == bq }
-    function tab(v, ch) { return ch == " " ? v + 1 : v + 4 - v % 4 }
-    # col: the column of the first character of x that is not a space or a tab
-    function col(x,   i, v) { for (i = 1; substr(x, i, 1) ~ /^[ \t]$/; i++) v = tab(v, substr(x, i, 1)); return v + 0 }
-    # cut: x without w columns of its indent (a tab that goes past them leaves its rest as spaces)
-    function cut(x, w,   i, v) {
-      for (i = 1; v < w && substr(x, i, 1) ~ /^[ \t]$/; i++) v = tab(v, substr(x, i, 1))
-      return substr("   ", 1, v - w) substr(x, i) }
-    # item: x without its list markers; W is the width they take (0 when none), the indent of the item text, W1 the
-    # width of the first, the indent of the text of the outermost item, and I1 the indent of that first marker. Five
-    # spaces or more after a marker start an indented code block, so only the first of them goes on the marker. With
-    # <para> 1 x goes on a paragraph, so a first ordered marker that does not start at 1 is none.
-    # M[1..nm] is the width each marker takes with those before it (the indent of each nested item text).
-    # <b> is the column x starts at in its line, which a tab after a marker is read from.
-    function item(x, para, b,   m, r, i, v, g, s) {
-      W = nm = 0
-      while (match(x, /^[ ]?[ ]?[ ]?([-*+]|[0-9]+[.)])[ \t]/)) {
-        r = RLENGTH - 1; m = substr(x, 1, r)
-        if (!W && para && m ~ /^[ ]*[0-9]/ && m !~ /^[ ]*0*1[.)]/) break
-        # The gap after the marker is read as the spaces it takes: a tab in it goes to the next multiple of four columns.
-        v = b + W + r
-        for (i = r + 1; substr(x, i, 1) ~ /^[ \t]$/; i++) v = tab(v, substr(x, i, 1))
-        s = ""; for (g = v - b - W - r; g > 0; g--) s = s " "
-        x = m s substr(x, i)
-        match(x, /^[ ]?[ ]?[ ]?([-*+]|[0-9]+[.)])/); r = RLENGTH; match(substr(x, r + 1), /^[ ]+/); r += RLENGTH > 4 ? 1 : RLENGTH
-        if (!W) { W1 = r; match(m, /^[ ]*/); I1 = RLENGTH }
-        W += r; M[++nm] = W; x = substr(x, r + 1) }
-      return W ? x : strip(x) }
-    # lazy: 1 when x (a line indented less than the item it would be in, without the indent of the items it is in) goes
-    # on the paragraph of the line before: it is no fence, heading, thematic break (`***`, `---`, `___`) or list item.
-    function lazy(x,   y) {
-      if (!P) return 0
-      x = strip(x); y = x; gsub(/[ \t]/, "", y)
-      if (x ~ /^([`~]|#[#]?[#]?[#]?[#]?[#]?([ \t]|$))/ || y ~ /^(\*\*\*+|---+|___+)$/) return 0
-      item(x, 0); return !W }
-    # fence: the line from its fence, or "" when none starts in it; fq is the quote the fence follows, or "" for none; W is
-    # the indent of the list item it is in (of the line start when none). S[1..ns] are the indents of the text of the open
-    # list items, outer first: a line is in each item it is indented at least as far as, so it is read after the indent of
-    # the last of them (a fence on a later line of an item is in the item too). A line indented less than an item that is
-    # no paragraph text going on (after a blank line, or a fence, heading, thematic break or list item) ends that item.
-    function fence(line,   c, i, k, w, w1, i1) {
-      fq = ""; k = ns
-      if (line !~ /^[ \t]*$/) {
-        while (k > 0 && S[k] > col(line)) k--
-        if (k < ns && !lazy(cut(line, S[k] + 0))) ns = k }
-      w = k ? S[k] : 0
-      c = item(w ? cut(line, w) : line, P && !L, w); W += w
-      for (i = 1; i <= nm; i++) S[++ns] = w + M[i]
-      w = W; w1 = W1; i1 = I1
-      if (c ~ /^[`~]/) return c
-      if (inline == 1)
-        for (i = 1; i < length(line); i++)
-          if (isq(substr(line, i, 1)) && (i == 1 || substr(line, i - 1, 1) ~ /[ \t$<]/) &&(c = item(substr(line, i + 1), 0)) ~ /^[`~]/) {
-            fq = substr(line, i, 1); return c }
-      W = w; W1 = w1; I1 = i1; return "" }
-    # qend: where the first quote <cq> with no backslash before it is in <s>, or 0 when none is
-    function qend(s, cq,   i) {
-      for (i = 1; i <= length(s); i++)
-        if (substr(s, i, 1) == "\\") i++
-        else if (substr(s, i, 1) == cq) return i
-      return 0 }
-    # A line indented less than the list item of an open fence ends the item, and its block with it.
-    open != "" && W > 0 && $0 !~ /^[ \t]*$/ && col($0) < W { open = "" }
-    {
-      line = $0
-      while (1) {
-        if (open == "") {
-          c = fence(line); ch = substr(c, 1, 1); k = 0
-          while (ch != "" && substr(c, k + 1, 1) == ch) k++
-          if (!(k >= 3 && !(ch == "`" && index(substr(c, k + 1), "`")))) {
-            # P: the line before goes on a paragraph; L: that paragraph is in a list, the text of whose last outermost item
-            # is at LI. A marker left of LI starts a new outermost item; a paragraph after a blank line that starts left of
-            # LI is outside the list.
-            if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ ]?[ ]?[ ]?#[#]?[#]?[#]?[#]?[#]?([ \t]|$)/) P = 0
-            else if (W) { if (!L || I1 < LI) LI = W1; P = L = 1 }
-            else { if (!P && col($0) < LI) L = 0; P = 1 }
-            # The line that opens a here-document ends the command text: the body starts a new paragraph.
-            if (inline != 1 && $0 ~ /<<-?[ ]*["\047]?[A-Za-z_][A-Za-z_0-9]*["\047]?[ ]*\)*[ ]*$/) P = 0
-            print line; next }
-          open = ch; n = k; oq = fq; P = 0; if (W) { if (!L || I1 < LI) LI = W1; L = 1 }
-          # A block after a quote can end on its own line (a title of ~~~ and a word), at its closing quote: read on from
-          # that quote. The rest of the opening line is its info string, never a closing fence (`~~~ ~~~` stays open).
-          if (oq == "" || !(j = qend(substr(c, k + 1), oq))) { if (mark == 1) print "\002" line; next }
-          open = ""; line = substr(substr(c, k + 1), j); continue }
-        # A closing fence is up to three columns past the item indent, tabs counted to their column.
-        c = line; if (col(line) - W < 4) sub(/^[ \t]*/, "", c); k = 0
-        while (substr(c, k + 1, 1) == open) k++
-        r = substr(c, k + 1); sub(/^[ \t]*/, "", r)
-        if (k >= n && r == "") { open = ""; if (mark == 1) print line; next }
-        if (k >= n && inline == 1 && isq(substr(r, 1, 1))) { open = ""; print r; next }
-        # The quote that the block follows ends its text, so the block ends there too: a title whose written \n became a
-        # line break ends at its closing quote, not at its line. The rest of the line is read again from that quote.
-        if (oq == "" || !(j = qend(line, oq))) { if (mark == 1) print "\001" line; next }
-        open = ""; line = substr(line, j) } }' <<<"$3"
-}
+# unfenced <inline> <quote> <text> [<mark>]: the text without its fenced code blocks, as the one fence reader,
+# pylib/fences.py, reads it (its text says which shapes it reads, and what <inline>, <quote> and <mark> do): each line it
+# keeps, with a \n after it, and 0. A text with a shape the reader does not read (a carriage return not in a CRLF line end, or a line that can
+# open an HTML block) is refused: it prints the refusal, `line <n>: <what is there>`, and returns 2. With <mark> 1 (the
+# benefit hold, BENEFIT in lib/benefit.sh) each line is kept: a line in a block gets \001 before it and its opening
+# fence \002, and a refusal is printed in the hold's line (HELD in pylib/fences.py). The text goes to the reader on stdin, never in its arguments, which any local account can read.
+FENCES_PY=$(cd "${BASH_SOURCE[0]%/*}/../pylib" && pwd -P)/fences.py || return 1
+# Each CRLF line end is read as LF first, the last line's too (a command substitution that read a body file took its LF
+# and left its CR), as GitHub reads it; a CR anywhere else is refused.
+unfenced() { local t=${3//$'\r\n'/$'\n'}; python3 -I -S "$FENCES_PY" "$1" "$2" "${4:-0}" <<<"${t%$'\r'}"; }
+# UNFENCED_WHY: the refusal of a body the fence reader does not read; %s is unfenced's refusal, which names the line.
+UNFENCED_WHY='Not run: the fence reader cannot read this body (%s), so its sections could not be checked. Change that line and file it again.'
 # BODY, BODY_WHY: the body body_read read, or why it read none. BODY_MAX: the largest body file it reads, in bytes.
 BODY='' BODY_WHY='' BODY_MAX=262144
 # body_real <var> <path>: p_realpath's path in <var>, its own trailing newlines kept (the `x`), as $() alone strips them:
@@ -357,8 +255,8 @@ FS_UNREAD='Not run: the body file was not read (%s), so its sections could not b
 # FILING_TI: a `testissue` word after `ask <project>` or a conveyor.sh word, in a command with its quote marks taken out.
 FILING_TI='(^|[[:space:];&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$)'
 # filing_read <hook input>: 1 when its command files no issue (foreman.sh files, and no FILING_TI). Else 0, with either
-# FT_REFUSE, the refusal text of a command the hook does not read (filing_shape) or of a body file it cannot read
-# (body_read), or FT_DW, the issue's body as gh is given it (the body file, or testissue's body word), FT_TEXT, that body
+# FT_REFUSE, the refusal text of a command the hook does not read (filing_shape), of a body file it cannot read
+# (body_read) or of a body the fence reader refuses (UNFENCED_WHY), or FT_DW, the issue's body as gh is given it (the body file, or testissue's body word), FT_TEXT, that body
 # with its fenced blocks out (unfenced), and FT_TI and FT_BUG (filing_shape). A relative body file is read from the
 # hook input's cwd (the hook's own folder when it gives none). The repository body_read allows is CONVEYOR_MAIN, the
 # main checkout, as in check-issue.sh (the temp folder alone when it is not set), never the checkout or folder the
@@ -380,7 +278,9 @@ filing_read() {
     body_read "$t" "${CONVEYOR_MAIN:-}" || { printf -v FT_REFUSE "$FS_UNREAD" "$BODY_WHY"; return 0; }
     FT_DW=$BODY
   fi
-  FT_TEXT=$(unfenced 0 "" "$FT_DW")
+  # A body the fence reader refuses is refused whole, with the line it names: its sections cannot be read.
+  # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+  FT_TEXT=$(unfenced 0 "" "$FT_DW") || { printf -v FT_REFUSE "$UNFENCED_WHY" "$FT_TEXT"; FT_TEXT=''; }
 }
 # has_heading <title>: 0 when FT_TEXT has a `## <title>` heading: the line whole, exactly two hashes, at a line start (up
 # to three spaces before them, as Markdown allows), so '### Cause' and a mention of '## What happens now' in a sentence

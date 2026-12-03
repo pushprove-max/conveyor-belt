@@ -6,7 +6,8 @@ the jq function it stands for."""
 import functools
 import re
 
-from .benefitwait import benefitclaims, benefithtml, marked
+from ..fences import Unparsed
+from .benefitwait import benefitclaims, held, marked
 from .jqv import key, test
 
 LABEL = "benefit-approved"
@@ -26,14 +27,16 @@ def benefitapproves(t):
 
 @functools.cache
 def marks(t):
-    """$fe[t] of benefityes() (benefitfences(), lib/benefit.sh): the lines of t as marked() marks them, each marked
-    \\x01 when t holds HTML (benefithtml: its fences are not read, so it gives no yes), or None when t has no approval
-    line."""
+    """$fe[t] of benefityes() (benefitfences(), lib/benefit.sh): the lines of t as marked() marks them (the one fence
+    reader, pylib/fences.py), each marked \\x01 when the reader refuses t (Unparsed, which held() reports with its
+    line): its fences are not read, so it gives no yes; or None when t has no approval line."""
     if not benefitapproves(t):
         return None
-    if benefithtml(t):
-        return ["\x01" + y for y in "\n".join(lines(t)).replace("\0", "").rstrip("\n").split("\n")]
-    return marked(t).split("\n")
+    try:
+        return marked(t).split("\n")
+    except Unparsed as e:
+        held(e)
+    return ["\x01" + y for y in "\n".join(lines(t)).replace("\0", "").rstrip("\n").split("\n")]
 
 
 def fenced(t):
