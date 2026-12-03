@@ -358,6 +358,9 @@ test('the head tiles: a figure that lands wider after its count is fitted again 
   assert.equal(shownTiles(w).length, 6, '$4.25 (100) and five more fit; the seventh does not');
   const wide = full();
   wide.panels.landed.data.cards = data.panels.landed.data.cards;
+  // Landed today stays at 1: a count of its own that changed would end after Cost today's and refit the whole head,
+  // so the case would pass with Cost today skipping its own refit (the bug it catches).
+  wide.panels.landed.data.count = 1;
   wide.panels.cost.data.cards.todayUsd = 1234.5;
   w.frames.length = 0;
   next(w, wide);

@@ -19,15 +19,15 @@ jq -n --arg m "$T/proj" --arg n "$T/new" '{records: [{repo: "proj", main: $m}, {
 export HOME=$T XDG_CONFIG_HOME=$T/config
 CONV=$HERE/../../../conveyor/conveyor.sh
 # proj: Land as pr and Merge PR button, both confirmed with Start, Lanes and the standing kind asked-fix; new: never set
-# up (onboarded null). (No pack here: a rules action reads the pack's area prefix, so the setup's rules actions are
-# checked by setup_rules below.)
+# up (onboarded null). (No pack here, but for the one standing case that saves to it: a rules action reads the pack's
+# area prefix, so the setup's rules actions are checked by setup_rules below.)
 for a in 'land-as pr' 'pr-merge button' 'onboarded start land-as pr-merge lanes standing-asked-fix'; do
   # shellcheck disable=SC2086 # each is an action and its words
   CONVEYOR_MAIN=$T/proj bash "$CONV" control $a > /dev/null || { echo "FAIL: setup: control $a on proj" >&2; exit 1; }
 done
 CONVEYOR_DASHBOARD_AUTH=$T/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$T/rulings.jsonl \
   CONVEYOR_MAIN="$T/proj" "$PY" -I - "$HERE/.." "$T/out" "$T" <<'EOF'
-import fcntl, functools, http.client, json, os, subprocess, sys, threading, time
+import fcntl, functools, http.client, json, os, shutil, subprocess, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import dashboard_server as ds
 
@@ -75,6 +75,17 @@ for case, body, why in (('cap_cuts_confirmed_lanes', {'action': 'cap', 'args': [
     was = record('proj')
     r = post(body)
     check(case, r[0] == 409 and r[1].strip() == '%s is already set; the setup does not change it' % why and record('proj') == was, body, r, record('proj'))
+# Bug caught: setupthen() (conveyor.sh) that stopped after setupkept() and never ran the pack's command still refused a
+# confirmed standing kind, but saved no unconfirmed one: review-followup, not confirmed, is saved in the pack.
+PACK = '%s/proj/.conveyor/project.json' % T
+os.makedirs(os.path.dirname(PACK))
+shutil.copy('%s/../../conveyor/lib/test-pack.json' % sys.argv[1], PACK)
+body = {'action': 'standing', 'args': ['review-followup', 'on'], 'repo': 'proj', 'setup': True}
+r = post(body)
+with open(PACK) as f:
+    standing = json.load(f).get('auto', {}).get('standing')
+check('asked_standing_saved', r[0] == 200 and standing == ['review-followup'], body, r, standing)
+os.remove(PACK)  # the cases below run with no pack, as the setup at the top made proj
 body = {'action': 'cap', 'args': ['2', 'keep'], 'repo': 'proj', 'setup': True}
 r = post(body)
 check('cap_keep_saved', r[0] == 200 and json.loads(record('proj'))['cap'] == 2, body, r)
@@ -154,6 +165,9 @@ for action, args, want in (('model', ['default'], ['builder']), ('start', ['coll
                            ('start', ['queue'], ['start']), ('rules', ['pushbatchwhen=5', 'pushbatch=on', 'area:x=on'], ['pushbatch', 'never']),
                            # Bug caught: a rules action for What to build (P0 to P3, followups) named no confirmed row.
                            ('rules', ['P1=on', 'followups=off', 'P3=off'], ['build']),
+                           # Bug caught: the Setup box's P0 or P2 button sends its key alone; a build row that left
+                           # either out let that one button change a confirmed What to build.
+                           ('rules', ['P0=on'], ['build']), ('rules', ['P2=off'], ['build']),
                            # Bug caught: the Setup box's daily limit (the row Project daily dollar limit) was named never.
                            ('rules', ['dayusd=off'], ['dayusd']),
                            # Bug caught: the row Mutation checks (mutwhen, mutmin) was named never, so a confirmed

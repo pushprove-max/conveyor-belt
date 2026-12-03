@@ -71,7 +71,24 @@ SENT = {
     'stop-card': ([card], 'stop-card', [card]), 'start-over': ([card], 'start-over', [card]),
 }
 MACHINE = {'machine-pause': 'pause', 'machine-resume': 'resume'}
-names = [a['id'] for a in acts] + [a['undo'] for a in acts if a['undo']]
+# Bug caught: the cases below run for each id the list has, so an id taken out of actions.json (stop) dropped its own
+# case, and a changed press count or key changed no case. The list must hold each id with the presses, Undo and key
+# docs/units.md gives it (two presses for a step that cannot be undone, one with an Undo for the others).
+DESIGN = {
+    'pause': (1, 'resume', 'p'), 'resume': (1, 'pause', 'p'), 'stop': (2, None, 's'),
+    'machine-pause': (1, 'machine-resume', 'a'), 'machine-resume': (1, 'machine-pause', 'a'),
+    'full-test-push': (2, None, 'l'), 'push-now': (2, None, 'n'), 'full-test': (2, None, 't'), 'merge-pr': (2, None, 'g'),
+    'retry': (2, None, None), 'retry-fresh': (2, None, None), 'fix': (2, None, None), 'unblock': (1, 'release', None),
+    'close': (2, None, None), 'approve': (2, None, None), 'decline': (2, None, None), 'release': (1, 'hold', None),
+    'release-skip': (2, None, None), 'skip-tests-land': (2, None, None), 'skip-tests-fix': (2, None, None),
+    'stop-card': (2, None, None), 'start-over': (2, None, None),
+}
+got = {a['id']: (a['presses'], a['undo'], a['key']) for a in acts}
+check('actions_list_is_the_design', got == DESIGN,
+      'actions.json differs from the design: missing %s, extra %s, changed %s' % (
+          sorted(set(DESIGN) - set(got)), sorted(set(got) - set(DESIGN)),
+          sorted((k, got[k], DESIGN[k]) for k in set(got) & set(DESIGN) if got[k] != DESIGN[k])))
+names =[a['id'] for a in acts] + [a['undo'] for a in acts if a['undo']]
 for name in dict.fromkeys(names):
     if name in MACHINE:
         want = ds.machine_script(MACHINE[name], main, target)

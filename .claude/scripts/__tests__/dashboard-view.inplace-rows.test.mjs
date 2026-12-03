@@ -63,6 +63,8 @@ test('cost and health: when the first row of a list leaves, each row after it st
   const rows = () => ({
     group: cost.querySelector('table.picks tr[data-group="engine"]'), trial: cost.querySelector('ul.trials > li[data-dropped="engine"]'),
     flaky: Array.from(health.querySelectorAll('details.output > ul.flaky-list > li')).find((li) => li.textContent.includes('b.test.sh')),
+    // The case line under that file line (bug: a refresh that kept the file line but drew each case line anew passed).
+    flakyCase: health.querySelector('ul.flaky-list ul.flaky-list > li[data-key^="flaky:b.test.sh: two"]'),
   });
   openEvery(w, health.querySelector('details.output > ul.flaky-list').parentElement);  // its lines are built once it opens (#2628)
   const was = rows();

@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { boot, panel, expand, deliver, next, full, clone, seen, tick, P, VIEW, cases } from './dashboard-view.helpers.mjs';
+import { boot, panel, expand, deliver, next, full, clone, seen, tick, P, VIEW, STORE, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const RENAMED = ' (renamed)';
@@ -617,6 +617,11 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
   w.relayout = () => { es.emit('snapshot', full()); frames(w); };
   const was = scrolledDown(w);
   const tops = checkTops(w);
+  // The reader reads Health's last check, at the top of the window: a scroll correction that runs only while the reader
+  // is on a Health check (bug: the reader left 50 px into the seventh panel never reached one) would show here.
+  const [readCheck, readTop] = [...tops].pop();
+  w.y = readTop - 10;
+  was.y = w.y;
   seen(w, false);
   es.emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
   const health = clone(full().panels.health);
@@ -627,8 +632,8 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
   assert.ok(was.health.querySelector('[data-check="Plugin problems"]'), 'the new Health warning shows');
   // The warning moved a check the reader could read down the page: a scroll by that move would show in w.scrolls.
   const now = checkTops(w), movedChecks = [...tops].filter(([k, t]) => now.has(k) && now.get(k) !== t).map(([k]) => k);
-  assert.ok(movedChecks.length > 0, `a Health check row moves under the new warning: ${[...now.keys()].join(' | ')}`);
-  keeps(w, was, 'shown again: Belt grown, Health warning added');
+  assert.ok(movedChecks.includes(readCheck), `the Health check read (${readCheck}) moves under the new warning: ${movedChecks.join(' | ')}`);
+  keeps(w, was, 'shown again: Belt grown, Health warning added, a Health check read');
 });
 
 // Bug it catches: a refresh that changed the values of every panel at once moved the page or closed an open fold: only
@@ -660,51 +665,68 @@ test('a polled refresh that changes the values of every panel keeps the page scr
   assert.deepEqual(unchanged, [], 'each shown panel shows its new values');
 });
 
-// ---- Belt's inner scroll through a round that takes its first card off. Belt's body is cut to a box height; its
+// ---- Belt's inner scroll through a round that takes its first card off. Belt starts with three cards and its length
+// set to one card, so arrange() cuts its body to a box height (a maxHeight in px) before and after the round; its
 // content is 200 px a card, and the scroll it can have is the content less the box. Before the round the box is
-// 200 px, with room for the reader's 120 px. The round takes a card off: in the old box there is no room left, so the
-// browser cuts the scroll to 0 as the draws end; arrange() then cuts the body to 50 px (its write of a maxHeight other
-// than the box's 200px: a value that did not change is not written, #1972), and 150 px of scroll fits again.
+// 300 px, with room for the reader's 120 px. The round takes a card off: in the old box there is room for 100 px only,
+// so the browser cuts the scroll to 100 as the draws end; arrange() then writes its own cut (48 px, as jsdom lays no
+// row out: a value other than the box's 300px, so it is written, #1972), and the scroll fits again. A write of no
+// maxHeight leaves the body uncut, with no scroll at all: room comes back only from a cut arrange() really writes
+// (bug: a stub that took any write, an empty one too, as a cut passed with no cut written).
 const CARD_PX = 200;
 function clamped(w) {
   const p = panel(w, 'belt'), body = p.querySelector('.panel-body');
-  let box = 200, inner = 0;
-  const room = () => Math.max(0, p.querySelectorAll('ul.belt > li').length * CARD_PX - box);
+  const content = () => p.querySelectorAll('ul.belt > li').length * CARD_PX;
+  let box = 300, inner = 0;
+  const room = () => Math.max(0, content() - (box === null ? content() : box));
   // As a browser does, a scroll past the room there is now is cut to it, and stays cut.
   const cut = (v) => { inner = Math.min(Math.max(0, v), room()); return inner; };
   Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => cut(inner), set: (v) => { cut(v); } });
   const style = body.style;
-  let max = '200px';
-  Object.defineProperty(style, 'maxHeight', { configurable: true, get: () => max, set: (v) => { max = v; box = 50; } });
+  let max = '300px';
+  Object.defineProperty(style, 'maxHeight', { configurable: true, get: () => max, set: (v) => {
+    max = String(v);
+    const px = /^(\d+(?:\.\d+)?)px$/.exec(max);
+    assert.ok(px || max === '', `Belt's maxHeight is a px value or none: ${max}`);
+    box = px ? Number(px[1]) : null;
+  } });
   body.scrollTop = 120;
   assert.equal(body.scrollTop, 120, 'the reader scrolled 120 px inside Belt');
   return body;
 }
+// Belt's part with a third card: with its length at one card, arrange() cuts Belt before and after the round.
+function three() {
+  const part = clone(full().panels.belt);
+  part.data.cards.push(Object.assign(clone(part.data.cards[1]), { card: 'c9-98', issue: 98, title: 'Third card' }));
+  return part;
+}
+const withThree = () => { const snap = full(); snap.panels.belt = three(); return snap; };
 // Belt's part with its first card taken off.
 function shrunk() {
-  const part = clone(full().panels.belt);
+  const part = three();
   part.data.cards.shift();
   return part;
 }
 // Bug it catches: putInner() put the inner scroll back before arrange() cut Belt's body to its new height, so the
 // browser cut it to 0, and nothing put it back once arrange() made room for it again.
 const innerRounds = [
-  ['a live update', (w) => { const es = w.sources[0]; es.readyState = 1; es.emit('open'); es.emit('snapshot', full()); frames(w); return () => es.emit('panel', { id: 'belt', part: shrunk(), updatedAt: full().updatedAt }); }, { feed: true }],
-  ['a polled refresh', (w) => { deliver(w, full()); frames(w); return () => { const snap = full(); snap.panels.belt = shrunk(); next(w, snap); }; }, {}],
+  ['a live update', (w) => { const es = w.sources[0]; es.readyState = 1; es.emit('open'); es.emit('snapshot', withThree()); frames(w); return () => es.emit('panel', { id: 'belt', part: shrunk(), updatedAt: full().updatedAt }); }, { feed: true }],
+  ['a polled refresh', (w) => { deliver(w, withThree()); frames(w); return () => { const snap = full(); snap.panels.belt = shrunk(); next(w, snap); }; }, {}],
   ['the page shown again', (w) => {
-    const es = w.sources[0]; es.readyState = 1; es.emit('open'); es.emit('snapshot', full()); frames(w);
+    const es = w.sources[0]; es.readyState = 1; es.emit('open'); es.emit('snapshot', withThree()); frames(w);
     return () => { seen(w, false); es.emit('panel', { id: 'belt', part: shrunk(), updatedAt: full().updatedAt }); seen(w, true); };
   }, { feed: true }],
 ];
 for (const [said, start, opts] of innerRounds) {
   test(`${said} that takes Belt's first card off puts Belt's inner scroll back once arrange() made room for it`, () => {
-    const w = boot({ width: 600, ...opts });
+    const w = boot({ width: 600, store: { [STORE]: JSON.stringify({ lengths: { belt: 1 } }) }, ...opts });
     laidOut(w);
     const round = start(w);
     const body = clamped(w);
     round();
     frames(w);
-    assert.equal(panel(w, 'belt').querySelectorAll('ul.belt > li').length, 1, `${said}: the first card left`);
+    assert.equal(panel(w, 'belt').querySelectorAll('ul.belt > li').length, 2, `${said}: the first card left`);
+    assert.match(body.style.maxHeight, /^\d+px$/, `${said}: arrange() cut Belt's body to its new height`);
     assert.equal(body.scrollTop, 120, `${said}: Belt's inner scroll is put back after arrange()`);
     assert.deepEqual(w.scrolls, [], `${said}: the Board does not scroll the page`);
   });
