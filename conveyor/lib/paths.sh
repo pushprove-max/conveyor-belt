@@ -84,10 +84,10 @@ if ! nohost; then
   mapfile -t hp < <(jq -r '(.stateDir // "" | strings), (.records | arrays | .[] | objects | .main | strings)' "$HOST" 2>/dev/null)
   # The host main's state folder (the stateDir, or its own conveyor/state when the host file names none), when that
   # checkout is there; the other checkouts are compared with each other either way.
-  declare -A whose=(); [ -z "$hm" ] || whose[$(realpath -m -- "${hp[0]:-$hm/conveyor/state}")]=$hm
+  declare -A whose=(); [ -z "$hm" ] || whose[$(p_realpath "${hp[0]:-$hm/conveyor/state}")]=$hm
   for m in "${hp[@]:1}" "$MAIN"; do
     p=$(cd "$m" 2>/dev/null && pwd -P) && [ "$p" != "$hm" ] || continue
-    q=$(realpath -m -- "$p/conveyor/state")
+    q=$(p_realpath "$p/conveyor/state")
     [ "${whose[$q]:-$p}" != "$p" ] || { whose[$q]=$p; continue; }
     [ "${1:-}" = doctor ] || { echo "conveyor: the host file $HOST gives the checkouts ${whose[$q]} and $p one state folder, $q: give each its own" >&2; exit 1; }
   done

@@ -76,7 +76,7 @@ swe_armsave() { # <name> <spec json>
   s=$(jq -cSse 'select(length == 1) | .[0] | objects' <<<"$2" 2>/dev/null) || { echo "conveyor: the arm's spec is not a JSON object; nothing saved" >&2; return 1; }
   w=$(swe_armwhy "$1" "$s")
   [ -z "$w" ] || { echo "conveyor: $w; nothing saved" >&2; return 1; }
-  id=arm-$(jq -cSn --arg n "$1" --argjson s "$s" '{name: $n, spec: $s}' | sha256sum | cut -c1-12)
+  id=arm-$(jq -cSn --arg n "$1" --argjson s "$s" '{name: $n, spec: $s}' | p_sha256 | cut -c1-12)
   if [ ! -s "$SWE_DIR/arms/$id.json" ]; then
     mkdir -p "$SWE_DIR/arms" && swe_put "$SWE_DIR/arms/$id.json" "$(jq -cn --arg id "$id" --arg n "$1" --argjson s "$s" --arg at "$(swe_now)" '{id: $id, name: $n, at: $at, spec: $s}')" \
       || { echo "conveyor: the arm could not be saved" >&2; return 1; }
@@ -189,9 +189,9 @@ swe_inputs() { # <arm json> <model>
     r=$(jq -c '{mode: (.rules // "engine")}' <<<"$1")
     if [ "$(jq -r .mode <<<"$r")" = project ]; then
       packget areas a || return 1
-      r=$(jq -c --arg h "$(sha256sum < "$o/.conveyor/card-rules.md" 2>/dev/null | cut -c1-64)" '. + {card: $h, areas: []}' <<<"$r")
+      r=$(jq -c --arg h "$(p_sha256 < "$o/.conveyor/card-rules.md" 2>/dev/null)" '. + {card: $h, areas: []}' <<<"$r")
       while IFS=$'\t' read -r g f; do
-        h=$(sha256sum < "$o/$f" 2>/dev/null | cut -c1-64)
+        h=$(p_sha256 < "$o/$f" 2>/dev/null)
         r=$(jq -c --arg g "$g" --arg f "$f" --arg h "$h" '.areas += [{glob: $g, file: $f, sha: $h}]' <<<"$r")
       done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a")
     fi
@@ -211,7 +211,7 @@ swe_ctlin() { # <arm json>
 # commit given, the part before the commit, the Board's keyPrefix), else at the end (<arm>-<fp>, <arm>-<model>-<fp>).
 # A result is kept with its inputs, and reused only while they are the same (swe_reused).
 swe_reskey() { # <arm json> <engine commit, conveyor kind> <model> <inputs json>
-  local f k n; f=$(jq -cS . <<<"$4" | sha256sum | cut -c1-12); n=$(jq -r .name <<<"$1")
+  local f k n; f=$(jq -cS . <<<"$4" | p_sha256 | cut -c1-12); n=$(jq -r .name <<<"$1")
   if [ "$(jq -r .kind <<<"$1")" = conveyor ]; then [ "$n" = conveyor ] && k=$f-$2 || k=$n-$f-$2
   else k=$(swe_armkey "$1" '' "$3")-$f; fi
   printf '%s\n' "${k//[^A-Za-z0-9._-]/-}"

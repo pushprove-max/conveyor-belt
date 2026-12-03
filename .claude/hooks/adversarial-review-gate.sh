@@ -177,6 +177,9 @@ reviewed_base() { # [<tip>] [<from>: the remote branch's commit, origin/main by 
   echo "$base"
 }
 
+# p_sha256 hashes the diff on Linux and on macOS, which has no sha256sum; without it no hash would match a review.
+. "${BASH_SOURCE[0]%/*}/../../conveyor/lib/portable.sh" 2>/dev/null
+type p_sha256 >/dev/null 2>&1 || { echo "BLOCKED: review gate could not load conveyor/lib/portable.sh, so it cannot hash the outgoing diff -- failing closed. Restore it (git checkout conveyor/lib/portable.sh) and retry." >&2; exit 2; }
 runtime_hash() {
   # mode 'record': prefer the staged index when it differs from HEAD
   # (record-after-staging workflow). mode 'gate': ALWAYS hash the committed
@@ -207,7 +210,7 @@ runtime_hash() {
     echo "EMPTY"
     return
   fi
-  echo "$diff_text" | grep -v '^index ' | sha256sum | awk '{print $1}'
+  echo "$diff_text" | grep -v '^index ' | p_sha256
 }
 
 changed_files() {

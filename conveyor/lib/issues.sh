@@ -6,7 +6,7 @@
 # neither: retry names one that holds a card of the issue it is asked for, and doctor names each.
 strays() {
   local s; for s in "$MAIN/conveyor/state" /conveyor/state; do
-    [ -s "$s/cards.jsonl" ] && [ "$(realpath -m -- "$s")" != "$(realpath -m -- "$ST")" ] && printf '%s\n' "$s"
+    [ -s "$s/cards.jsonl" ] && [ "$(p_realpath "$s")" != "$(p_realpath "$ST")" ] && printf '%s\n' "$s"
   done
   return 0
 }

@@ -270,6 +270,34 @@ t_dry() {
   loop pick --dry --issues "$STUB/issues.json" --state "$d/none" 2>/dev/null; [ $? = 2 ] || fail "a missing state folder is not a usage error"
 }
 
+# Bug: the dry pick (commands/pick.sh), the host file's check of one state folder for two checkouts (lib/paths.sh) and
+# strays() (lib/issues.sh) ran realpath -e or -m, which macOS's own realpath does not take: with it first on PATH the
+# dry pick of relative paths was a usage error, and a stray state folder was not named. p_realpath reads paths there.
+t_bsdrealpath() {
+  local d=$T/$CASE/frozen c=$T/$CASE/config out
+  setup "$(jq -cs . <(issue 6 2026-02-01 P1))"
+  mkdir -p "$d" "$c/conveyor" "$T/$CASE/far" "$T/$CASE/zeta" "$T/$CASE/delta" && cp "$ST/control.json" "$d/" && : > "$d/cards.jsonl"
+  # A realpath as macOS's: an option, -e and -m among them, is an error there.
+  printf '%s\n' '#!/usr/bin/env bash' 'case ${1:-} in -*) echo "realpath: illegal option -- ${1#-}" >&2; exit 1 ;; esac' 'exit 1' > "$STUB/realpath" \
+    && chmod +x "$STUB/realpath" && ! realpath -m -- "$d" 2>/dev/null || fail "the macOS realpath stub is not first on PATH"
+  out=$(cd "$d" && loop pick --dry --issues ../stub/issues.json --state . 2>&1) && [ "$out" = 6 ] || fail "a dry pick of relative paths with macOS's realpath did not answer 6: $out"
+  out=$(cd "$d" && loop pick --dry --issues ../stub/none.json --state . 2>&1); [ $? = 2 ] || fail "a missing issues file with macOS's realpath is not a usage error: $out"
+  # Two checkouts whose conveyor links lead to one folder share one state folder: every command there is refused.
+  for o in zeta delta; do ln -s "$T/$CASE/far" "$T/$CASE/$o/conveyor"; done
+  jq -n --arg a "$T/$CASE/zeta" --arg b "$T/$CASE/delta" '{main: $a, records: [{repo: "zeta", main: $a}, {repo: "delta", main: $b}]}' > "$c/conveyor/host.json"
+  out=$(XDG_CONFIG_HOME=$c CONVEYOR_MAIN=$T/$CASE/delta CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" state-dir 2>&1) \
+    && fail "with macOS's realpath, two checkouts ran on one state folder: $out"
+  [[ $out == *"give each its own"* ]] || fail "with macOS's realpath, the shared state folder was not named: $out"
+  # strays(): main's own conveyor/state with card records is a stray of another state folder, not of itself.
+  echo '{}' > "$R/conveyor/state/cards.jsonl"
+  # shellcheck disable=SC2034 # MAIN, ST and HERE are read by the sourced lib/issues.sh
+  out=$(MAIN=$R ST=$d HERE=$SRC; . "$SRC/lib/portable.sh" && . "$SRC/lib/issues.sh" && strays) && [ "$out" = "$R/conveyor/state" ] \
+    || fail "with macOS's realpath, strays() did not name main's own state folder: $out"
+  # shellcheck disable=SC2034 # MAIN, ST and HERE are read by the sourced lib/issues.sh
+  out=$(MAIN=$R ST=$R/conveyor/x/../state HERE=$SRC; . "$SRC/lib/portable.sh" && . "$SRC/lib/issues.sh" && strays) && [ -z "$out" ] \
+    || fail "with macOS's realpath, strays() named the state folder itself: $out"
+}
+
 # Bug: a ready issue whose number is no JSON text made the pick step's jq --argjson fail; the pick failed with only
 # jq's own error in the log (no step, no issue), and the other ready issue was not picked on that turn, nor on any later
 # one, as the same issue came first again. pick() is called as the loop calls it, once.
