@@ -2043,6 +2043,13 @@ you pick a column, the files that need a look come first, then the highest CPU s
 part of a case name, in the search box to see only the files that match it. The search matches file paths and case
 names. A row that a case name found shows that case beside the file name. The search and a filter chip work together.
 
+On a phone, the table has no heading row. Each test file is a block. The first line has the checkbox and the file's
+name. Then come the figures, three to a line, each under the name of its column. Then comes the status, on its full
+width. A long note in the status shows only 2 lines: open the file to read all of it in Overview. The bar above the
+table has the checkbox that selects every file that matches. To sort the table on a phone, pick a column in the
+**Sort by** list in that bar. It sorts as a first click on that column heading does. Click **Reverse** to reverse
+the order, as a second click on the heading does.
+
 Click a file's name to open its row. The row has four tabs: Overview, Timeline (with its count of events), Judge and
 Mutation. Overview shows first. Use the left and right arrow keys to move between the tabs.
 

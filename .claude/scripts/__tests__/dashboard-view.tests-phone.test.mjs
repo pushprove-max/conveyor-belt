@@ -84,6 +84,14 @@ test('Tests on a phone: the File column (.tests-name) is at least 20ch wide', ()
   assert.ok(Number(m[1]) >= 20, `.tests-name min-width ${m[0]} is under 20ch`);
 });
 
+// Bug (issue 2679): on a phone each figure's heading shows over it (data-label), and a figure cell (.tests-num) is
+// nowrap, so "Against its median" ran past its third of a 320px phone. The label wraps at its words there.
+test('Tests on a phone: a figure\'s label over it wraps at its words', () => {
+  const label = decls('.tests-files .tests-table td[data-label]::before');
+  assert.equal(label.content, 'attr(data-label)');
+  assert.equal(label['white-space'], 'normal', `.tests-files .tests-table td[data-label]::before white-space: ${label['white-space']}`);
+});
+
 // The same fault one level down: a grid that holds a <pre>, a table or a sideways-scrolling block, with no shrinkable
 // column, grows to its widest line and runs past the panel. Each grid of the Tests page is named here with what it
 // holds; a new one fails the last assertion until it is put in one list or the other.

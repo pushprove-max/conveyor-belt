@@ -19,12 +19,12 @@
 // record shows "Not timed yet" in place of its figures and comes after the timed files (by name, it sorts as any
 // other); one with clock times only (its runner's report gives no CPU time) shows "Wall only". Each column heading has a hint on hover and on focus. A file the pack marks wholeOnly (a runner that starts
 // other test files whole, each of them timed on its own) has "Runs other test files", is never Slower than usual or
-// Waits, and has no Optimize. No test file has a CPU budget (#349). A search box over it keeps
-// the rows whose path or one of whose case names (casesOf()) holds its text (any case), a row found by a case naming
-// it beside the file name; filter chips, each with its count, show one status alone; the two
-// apply together. Each column heading sorts the table by that column (file names A to Z, any other highest first; a
-// second click reverses it, and an arrow shows which). With no sort picked, the rows that need a look (slower
-// than usual, waits, flaky or fails often) come first, then the highest CPU s.
+// Waits, and has no Optimize. No test file has a CPU budget (#349). A search box over it keeps the rows whose path or
+// one of whose case names (casesOf()) holds its text (any case), a row found by a case naming it beside the file name;
+// filter chips, each with its count, show one status alone; the two apply together. Each column heading sorts the
+// table by that column (file names A to Z, any other highest first; a second click reverses it, and an arrow shows
+// which); on a phone, with the head row hidden, a Sort select does the same (parts/tests-sort.js). With no sort
+// picked, the rows that need a look (slower than usual, waits, flaky or fails often) come first, then the highest CPU s.
 // Selected files: the header checkbox selects every row the search and filters show. With one file or more selected,
 // a bar fixed at the foot of the screen (aria-live) says how many, with Judge, Optimize, Run and Clear. Judge and Run
 // send one POST for all of them (control {action: testaction, args: [judge | run, file...]}); Optimize opens one
@@ -757,7 +757,7 @@
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
     causeSaid, failsOf, caughtOf, partsOf, notCard, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, draw };
-  ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-patterns', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
     noIssue, askIssue, redraft, optsOf, fromAddress, ISSUE_URL, drawSet, drawTests, debugBtn, debugBox } = shared;
