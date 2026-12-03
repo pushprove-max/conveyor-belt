@@ -430,7 +430,7 @@ wfcard() { # <card> <n> <decision json> <reply> [forged]
     pre='ASKF=$(jq -c ". + {wontfix: \"option 2: WONT-FIX: an earlier answer\"}" <<<"$ASKF")'
   fi
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  askdirect "$1" "$pre" '[ $rc != 0 ] || { record "$ASKC" "$ASKN" build ok "$t" && emptychange "$ASKC" "$ASKN" "$w" "" && nochange "$ASKC" "$ASKN" "$w" brief; }'
+  askdirect "$1" "$pre" '[ $rc != 0 ] || { record "$ASKC" "$ASKN" build ok "$t" && emptychange "$ASKC" "$ASKN" "$w" "" && nochange "$ASKC" "$ASKN" "$w" brief; echo "nochange: $?"; }'
 }
 
 # Issue 2676 (D1). Bug it catches: the owner chose an option that ends the card with no change (won't fix), the
@@ -446,6 +446,8 @@ t_decisionwontfix() {
     || fail "option 1 \"WONT-FIX: leave the gap open\" answered, then no change: card $c's build line lacks the answer, or the card did not end with a closed line that names it: $(st "select(.card == \"$c\") | [.step, .reason, .wontfix] | @json") $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/closed" 2>&1)" = 7 ] && grep -qF -- '--reason not planned' "$STUB/close-comments" && [ ! -e "$CARDS/$c" ] \
     || fail "option 1 \"WONT-FIX: leave the gap open\" answered: #7 was not closed as not planned, or the worktree was kept: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
+  # Bug it catches too: nochange() ran `! wontfix || return`, so it returned 1 after it closed the card, and card() ended with that failure.
+  grep -qxF 'nochange: 0' "$T/$CASE/run.out" || fail "nochange() closed card $c for its won't-fix answer but did not exit 0: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: auto decide chose the won't-fix option (decide with CONVEYOR_DECIDEBY decision, as askcards() sends a

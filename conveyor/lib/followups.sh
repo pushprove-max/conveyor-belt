@@ -690,8 +690,8 @@ nochange() { # <card> <issue> <worktree> <brief>
     t=$(stdb ask card "$c" 2>/dev/null | jq -rn --arg c "$c" '[inputs | objects | select(.card == $c and (.step | IN("build", "fix", "rebase")))] | last // {} | select(.resumedEmpty == true) | (.stats.turns | numbers | tostring) // "an unknown number of"' 2>/dev/null)
     if [ -n "$t" ]; then why+=" The build session ended with exit 0 and no reply after $t turns, twice (resumed once)."; else why+=" The session ended well (exit 0) but left no reply."; fi
     why+=$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
-  ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return
-  ! wontfix "$c" "$n" "$wt" || return # the answer to its decision chose to end the card with no change (lib/decision.sh): it closes, with no review
+  ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return 0
+  ! wontfix "$c" "$n" "$wt" || return 0 # the answer to its decision chose to end the card with no change (lib/decision.sh): it closes, with no review
   r=$(lastreply "$wt.out" whole)
   said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac

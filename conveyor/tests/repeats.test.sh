@@ -269,6 +269,7 @@ t_repeatnochange() {
   # redproof() (the run of their cases on main, which bugproof.test.sh and mainredproof.test.sh test) is stubbed, in
   # a subshell so the case's engine shell keeps the real one.
   for i in 8 9; do git -C "$R" worktree add -q --detach "$T/$CASE/cards/c20261101T000000-x-$i" HEAD || fail "the worktree of card $i could not be made"; done
+  # Bug it catches too: nochange() ran `! rednochange || return`, so it returned 1 after it blocked a main-red card.
   engine_once 'nochange c20261101T000000-x-7 7 "$CARDS/c20261101T000000-x-7" brief || exit 1; wait
     jq -n "{reds: [range(8; 10) | {card: \"c20261101T000000-x-\\(.)\", sha: \"red\\(.)\", cases: [{case: \"tests/case\\(.).test.sh\", file: \"tests/case\\(.).test.sh\"}]}]}" > "$MAINRED" || exit 1
     ( redproof() { echo "\`tests/case${1##*-}.test.sh\` still fails on main." > "$2.unfixed"; return 1; }
