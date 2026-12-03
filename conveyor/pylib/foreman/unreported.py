@@ -6,14 +6,14 @@ A card the wake names "<repo>: not yet reported: blocked <ref>" (watch-conveyor.
 first wake as "<repo>: <ref> is blocked since <time>: <why>" (watch-conveyor.sh record, read as the same line), needs,
 since it blocked, a change of its state (health no longer holds it blocked as the line says: common.blocked_now and
 fresh_gone), an act logged under a standing kind (a row of a ruling log written at or after the block time health gives,
-and not marked void, nor the engine's log of a follow-up it let through: common.act_row) or an AskUserQuestion of this
+and not marked void, nor the engine's log of a follow-up it let through: common_wake.act_row) or an AskUserQuestion of this
 turn whose one question names it and whose result is no error (one a hook denied never reached the owner). The lines
 are read from last-wake.txt only in a turn that the wake opens (a meta entry that holds it), and only for a project
 this Foreman watches (mine): wake text the owner pastes or quotes in a prompt is no wake, and another Foreman's
 project is not this one's. A card whose record's health does not read (the build host not reached) is still held: its
 block time is then read from the snapshot the watcher kept of that record for the card id its line names, and only
 when that snapshot does not list that card does its act count from the wake's time (last-wake.txt's).
-The ruling logs read are this Foreman's own ($FD/rulings.jsonl) and the one of the record's host (common.hostacts). A
+The ruling logs read are this Foreman's own ($FD/rulings.jsonl) and the one of the record's host (common_wake.hostacts). A
 text names the card only by its id, or, for a card the line names by its issue ("#<n>"), by its project with that issue
 written together ("<project> #<n>", "<project> issue #<n>", not after a "/"), or by the GitHub repository of the
 record's main checkout where its belt runs (common.host_slug on the host file's ssh target, else repo_slug here),
@@ -45,7 +45,7 @@ from ..snapshot.jqv import (
     truth,
     unique,
 )
-from . import common
+from . import common, common_wake
 
 NYR = re.compile(r"[A-Za-z0-9._-]+: not yet reported: blocked .+")
 
@@ -159,7 +159,7 @@ class Cards:
         # This Foreman's own ruling log: rows of an act, {utc, answer}; and its owner's live rulings, {utc, answer: the
         # question}: a row of the owner's answer to a picker (.claude/hooks/ruling-log.sh, source "ask") with an answer
         # given, a question as text, and no void mark of any value: a ruling the owner withdrew answers nothing.
-        self.acts = common.act_rows(log)
+        self.acts = common_wake.act_rows(log)
         self.own = [{"utc": v.get("utc"), "answer": v["question"]} for v in map(_json, log.split("\n"))
                     if isinstance(v, dict) and v.get("source") == "ask" and not truth(v.get("void"))
                     and isinstance(v.get("answer"), str) and v["answer"] and isinstance(v.get("question"), str)]
@@ -198,12 +198,12 @@ class Cards:
             self.autoread = True
             t = common._out(["bash", common.ENGINE, "state-dir"])
             log = automode(f"{t}/auto/mode.json") if t is not None else None
-            self.auto = common.autowait(common._read(log)) if log is not None else None
+            self.auto = common_wake.autowait(common._read(log)) if log is not None else None
         if self.auto is None:
             return None
         if c and r not in self.hostwait:
             m = common.recmain(r) if common.host_ssh() else None
-            self.hostwait[r] = common.hostautowait(m) if m else ""
+            self.hostwait[r] = common_wake.hostautowait(m) if m else ""
         return self.auto + ("\n" + self.hostwait[r] if self.hostwait.get(r) else "")
 
     def left_for_owner(self, r, c, hw):
@@ -246,7 +246,7 @@ class Cards:
             return False
         if r not in self.hostacts:
             m = common.recmain(r)
-            self.hostacts[r] = common.hostacts(m) if m else []
+            self.hostacts[r] = common_wake.hostacts(m) if m else []
         return names(_since(self.acts + self.hostacts[r], since), c, r, n, slug)
 
 
@@ -265,7 +265,7 @@ def unreported(turn, w):
     lrepos = sorted({x.split(":", 1)[0] for x in left})
     now = common.blocked_now(lrepos) if now is None else now
     try:
-        left = [x for x in left if not common.fresh_gone(x, now)]
+        left = [x for x in left if not common_wake.fresh_gone(x, now)]
     except JqError:
         pass
     cards, kept = Cards(turn, now), common.keptblocked(now, lrepos)

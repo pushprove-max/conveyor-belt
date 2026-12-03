@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
-# owed.sh -- the owed-check lines of the Foreman's saved state ($FD/state.md); watch-conveyor.sh sources it. The stop
-# hook (stop.sh, pylib/foreman/stop.py) reads the same rule in Python: OPENAWK and owed_is as open_lines and owed_is of
+# owed.sh -- the owed-check lines of the Foreman's saved state ($FD/state.md); the watcher runs it. The stop hook
+# (stop.sh, pylib/foreman/stop.py) reads the same rule in Python: OPENAWK and owed_is as open_lines and owed_is of
 # pylib/foreman/common.py.
 # An owed-check line names a check the Foreman owes once an issue lands: the word OWED, in capitals, and "check",
 # "beside", "compare" or "list differences". The landing does not end it, as the check is still to do: overlines()
@@ -53,7 +53,7 @@ owed_lines() {
     | [(.[0] | tonumber), (.[2:] | join("\t")), .[1]])' 2>/dev/null || echo '[]'
 }
 
-# owed_jq: prints def owed($pushed), the wake rows (watch-conveyor.sh PROBLEMS, after its def one) of the owed-check
+# owed_jq: prints def owed($pushed), the wake rows (watch_jq.py PROBLEMS, after its def one) of the owed-check
 # lines (--argjson owed, owed_lines) whose issue is pushed: "<key> TAB check owed TAB #<n> TAB <text>"; none with no owed.
 owed_jq() {
   printf '%s' 'def owed($pushed): $ARGS.named.owed // [] | .[] | select(.[0] | IN($pushed[]))

@@ -14,23 +14,18 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from .. import fences
 from ..snapshot.acts import values
 from ..snapshot.jqv import (
     JqError,
-    capture,
-    each,
     g,
     gsub,
-    jcmp,
     jin,
     loads,
     opt,
-    startswith,
-    sub,
-    test,
     tostring,
 )
 
@@ -311,14 +306,51 @@ def engine_at(main):
             ".conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi")
 
 
-def _limited(argv, limit=None, merge=False, env=None):
-    """Runs argv with no stdin, as `timeout -k 2 <limit>` does with a limit: its process group is sent TERM at the limit
-    (exit 124) and KILL 2 s after (exit 137). (exit, stdout); stderr on stdout with merge, else dropped."""
+# The processes _limited waits on now: a watcher stopped by TERM (watch_conveyor.py) ends them with it, as one with a
+# limit has a process group of its own (start_new_session), which the TERM a stop sends to the watcher's does not reach.
+LIVE = []
+
+
+def _errpipe(err):
+    """The stderr of a run that sends it to err: (the fd the run writes, the fd read, or None, the file to close)."""
+    if callable(err):
+        r, w = os.pipe()
+        return w, r
     try:
-        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT if merge else subprocess.DEVNULL, env=env, start_new_session=True)
+        return os.open(err, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o666), None
     except OSError:
+        return subprocess.DEVNULL, None
+
+
+def _hear(r, sink):
+    """Calls sink with each line read from fd r (less its newline) as it comes, until the pipe ends."""
+    with os.fdopen(r, "rb") as f:
+        for line in f:
+            sink(line.decode("utf-8", "surrogateescape").rstrip("\n"))
+
+
+def _limited(argv, limit=None, merge=False, env=None, err=None):
+    """Runs argv with no stdin, as `timeout -k 2 <limit>` does with a limit: in a process group of its own, which is
+    sent TERM at the limit (exit 124) and KILL 2 s after (exit 137); with no limit, in this process's group, as bash
+    runs a command, so a TERM to the group (a waiter's stop of the watcher, sent from an ask of the tests' seam too)
+    reaches both. (exit, stdout); stderr on stdout with merge, else to err: dropped (None), added to the file err
+    names, or each line given to the function err as it comes (`2> >(...)`)."""
+    w, r = (subprocess.STDOUT, None) if merge else (subprocess.DEVNULL, None) if err is None else _errpipe(err)
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=w, env=env,
+                             start_new_session=limit is not None)
+    except OSError:
+        if r is not None:
+            os.close(r)
         return 127, ""
+    finally:
+        if isinstance(w, int) and w >= 0:
+            os.close(w)
+    hear = None
+    if r is not None:
+        hear = threading.Thread(target=_hear, args=(r, err), daemon=True)
+        hear.start()
+    LIVE.append(p)
     try:
         out, _ = p.communicate(timeout=limit)
         rc = p.returncode
@@ -331,33 +363,47 @@ def _limited(argv, limit=None, merge=False, env=None):
             os.killpg(p.pid, signal.SIGKILL)
             out, _ = p.communicate()
             rc = 137
+    finally:
+        LIVE.remove(p)
+    if hear is not None:
+        hear.join(2)  # a process left under the run can hold the pipe open: its lines after that are not waited for
     return rc, out.decode("utf-8", "surrogateescape")
 
 
-def askrun(cmd, limit=45, merge=False):
+def askrun(cmd, limit=45, merge=False, err=None):
     """Runs the shell command where the record is (over ssh when the host file names a target), stopped at the limit.
     (exit, stdout), stderr as _limited takes it."""
     t = host_ssh()
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, cmd] if t else ["bash", "-c", cmd]
-    return _limited(argv, limit, merge)
+    return _limited(argv, limit, merge, err=err)
 
 
-def ask(repo, main, *args, limit=45, merge=False):
+def ask_limit():
+    """The ask limit in seconds when none is given: ${ASK_LIMIT:-45}, as `timeout` reads it."""
+    try:
+        return float(_env("ASK_LIMIT", "45"))
+    except ValueError:
+        return 45.0
+
+
+def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None):
     """`conveyor.sh <args>` of the record repo, whose main checkout is main, where the record is (askrun), or by
-    CONVEYOR_FOREMAN_ASK, the tests' seam, with no limit. (exit, stdout). The filing asks (card, testissue, parts
-    --new), which check the issue's form first, are lib.sh ask's alone: no ported script files."""
+    CONVEYOR_FOREMAN_ASK, the tests' seam, with no limit. (exit, stdout); stderr as _limited takes it. envs: variables
+    set for this ask alone, as `ASK_LIMIT=10 ask ...` sets them in bash (the seam sees them). The filing asks (card,
+    testissue, parts --new), which check the issue's form first, are lib.sh ask's alone: no ported script files."""
     if args[0] in ("card", "testissue") or args[:1] == ("parts",) and len(args) > 2 and args[2] == "--new":
         raise ValueError(f"ask {args[0]} files an issue: lib.sh ask runs it")
+    e = dict(os.environ, **(envs or {}))
     fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan") else ""
-    if _env("CONVEYOR_REVIEWRETRY"):
-        fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(os.environ['CONVEYOR_REVIEWRETRY'])} "
+    if e.get("CONVEYOR_REVIEWRETRY"):
+        fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(e['CONVEYOR_REVIEWRETRY'])} "
     if args[0] == "retry":
         fm += "CONVEYOR_RETRYBY=foreman "
-    if _env("CONVEYOR_FOREMAN_ASK"):
-        env = dict(os.environ, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
-        return _limited(["bash", "-c", os.environ["CONVEYOR_FOREMAN_ASK"]], None, merge, env)
+    if e.get("CONVEYOR_FOREMAN_ASK"):
+        env = dict(e, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
+        return _limited(["bash", "-c", e["CONVEYOR_FOREMAN_ASK"]], None, merge, env, err)
     cmd = f'{engine_at(main)} && {fm}CONVEYOR_MAIN={shlex.quote(main)} bash "$e"' + "".join(" " + shlex.quote(a) for a in args)
-    return askrun(cmd, limit, merge)
+    return askrun(cmd, limit, merge, err)
 
 
 def _turn():
@@ -676,96 +722,3 @@ def keptblocked(live, repos):
             except JqError:
                 pass
     return out
-
-
-# FRESH (lib.sh): the forms of a wake's card line, each with its kind.
-FRESH_YES = "needs the owner's yes"
-FRESH_LINES = (
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
-      r"since (?<t>[0-9T:-]+Z): (?<why>.*)$"), FRESH_YES),
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
-      r"(?<why>.*)$"), "blocked"),
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
-      r"\(since (?<t>[0-9T:-]+Z)\): (?<why>.*)$"), "still blocked"),
-    (r"^(?<r>[A-Za-z0-9._-]+): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
-
-
-def _fresh_same(c, i):
-    """Whether health's entry i still holds the card of line c (FRESH's capture) as the line says."""
-    if startswith(tostring(g(i, "why")), "asks: ") or jcmp(g(i, "ref"), c["ref"]):
-        return False
-    if c.get("id") is not None and jcmp(g(i, "card"), c["id"]) or c.get("t") is not None and jcmp(g(i, "since"), c["t"]):
-        return False
-    w = c.get("why")
-    if w is not None and c["k"] != FRESH_YES:
-        w = sub(sub(w, r"; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\s\S]*$", ""),
-                r" \(as of [0-9]{2}:[0-9]{2}Z\)$", "")
-    return w is None or jcmp(w, g(i, "why")) == 0
-
-
-def fresh_gone(line, now, wnow=None):
-    """FRESH's card test (lib.sh): whether a wake line names a card its record no longer holds as the line says,
-    by health read now (now: blocked_now's object; wnow: its waiting one, for a needs-the-yes line). A line of no card
-    form, a record not read, or a review-retry line that was not logged is kept. JqError where jq stops."""
-    c = next((dict(d, k=k) for p, k in FRESH_LINES if (d := capture(line, p)) is not None), None)
-    if c is None or c.get("why") is not None and test(c["why"], r"; #[0-9]+ was retried \(review-retry\), but the act "
-                                                               r"was not logged: "):
-        return False
-    cur = opt(wnow if c["k"] == FRESH_YES else now, c["r"])
-    return cur is not None and not any(_fresh_same(c, i) for i in each(cur))
-
-
-def act_row(v):
-    """ACTROW (lib.sh): a standing act's row of a ruling log, not void, and not the engine's log of a follow-up (its
-    findings can name any card)."""
-    if not isinstance(v, dict) or v.get("source") != "standing" or v.get("void") is True or v.get("by") == "engine":
-        return False
-    a = v.get("answer")
-    return not (v.get("kind") == "review-followup" and isinstance(a, str)
-                and re.search(r" was not held: [^:]* only files of that card.s change: ", a))
-
-
-def act_rows(text):
-    """The acts (act_row) of a ruling log's text, one JSON row a line, as {utc, answer}."""
-    out = []
-    for x in text.split("\n"):
-        try:
-            v = loads(x)
-        except ValueError:
-            continue
-        if act_row(v):
-            out.append({"utc": v.get("utc"), "answer": v.get("answer")})
-    return out
-
-
-def hostacts(main):
-    """The acts (act_rows) in the ruling log of the record's host, where ask runs, read as it is (rulings.sh
-    rulings_log), so an older pinned engine's acts count too; none with no log."""
-    log = ('. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && '
-           '{ [ ! -e "$l" ] || cat -- "$l"; }')
-    return act_rows(askrun(f'{engine_at(main)} && CONVEYOR_MAIN={shlex.quote(main)} bash -c {shlex.quote(log)} _ "$e"',
-                           10)[1])
-
-
-# AUTOWAITAWK: the "- ask-" lines an auto log (commands/auto.sh) lists under its "## Waiting for the owner" heading
-# alone, the questions auto decide left for the owner; autowait() is its reading here, the awk text the host's.
-AUTOWAITAWK = '/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/'
-
-
-def autowait(text):
-    on, out = False, []
-    for x in text.split("\n"):
-        if x.startswith("## "):
-            on = x == "## Waiting for the owner"
-        elif on and x.startswith("- ask-"):
-            out.append(x)
-    return "\n".join(out)
-
-
-def hostautowait(main):
-    """AUTOWAITAWK's lines of the auto log on the record's host, where ask runs, as the auto mode of the record's state
-    folder there names it; nothing while auto is off there."""
-    cmd = (f'{engine_at(main)} && s=$(CONVEYOR_MAIN={shlex.quote(main)} bash "$e" state-dir) && '
-           '. "${e%/conveyor.sh}/lib/standing.sh" && l=$(automode "$s/auto/mode.json" | jq -re .log) && '
-           f'awk {shlex.quote(AUTOWAITAWK)} "$l"')
-    return askrun(cmd, 10)[1].rstrip("\n")
