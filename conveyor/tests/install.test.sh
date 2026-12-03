@@ -326,11 +326,11 @@ t_olderrunnames() {
   lines=$(rescan "${files[@]}")
   unread=$(grep '^unread ' <<<"$lines")
   [ -z "$unread" ] || fail "the scan cannot read these \`=~\` patterns whole, so it cannot check them for an empty alternative: $unread"
-  grep -qF '^(.+)\ \(card\ ' <<<"$lines" && grep -q '/tests/stubs/gh:[0-9]*:' <<<"$lines" && grep -q '/hooks/units-fetch.sh:[0-9]*:' <<<"$lines" \
+  grep -F ':=~ ^([0-9]{1,12})\ ([0-9a-f]{64})$' <<<"$lines" | grep -q '/lib/turns\.sh:[0-9]*:' && grep -q '/tests/stubs/gh:[0-9]*:' <<<"$lines" && grep -q '/hooks/units-fetch.sh:[0-9]*:' <<<"$lines" \
     && grep -q '/commands/parts.sh:[0-9]*:' <<<"$lines" || fail "the scan missed a pattern with an escaped space, an extensionless script, hooks/ or a pattern before &&: $lines"
   # Bug: the scan cut each pattern at its first unescaped space: in `[^ ]` (sessionenv.test.sh), in a quoted string
   # (revive.test.sh, adopt.test.sh) or in a group (followups.sh), so the rest of each pattern was never checked.
-  grep -qF '/sessionenv.test.sh:48:=~ --disallowedTools\ ([^ ]*)' <<<"$lines" && grep -qF '(exit status 143)"$' <<<"$lines" \
+  grep -F ':=~ --disallowedTools\ ([^ ]*)' <<<"$lines" | grep -q '/sessionenv\.test\.sh:[0-9]*:' && grep -qF '(exit status 143)"$' <<<"$lines" \
     && grep -qF '(exit status 137)"$' <<<"$lines" && grep -qF '|rare case|not this change|other)$' <<<"$lines" \
     || fail "the scan did not read whole a pattern with a space in a bracket, a quoted string or a group: $lines"
   # <file>:<line>:<pattern> lines in; the patterns with an empty alternative out, each as <pattern><tab><file>:<line>:
@@ -413,8 +413,7 @@ t_oldercheckout() {
   [ "$(jq .cap "$ST/control.json")" = 20 ] \
     || fail "conveyor.sh control cap 50 from A, with no plugin key in the pack, no engine in the checkout and the engine file left on B, changed the cap: $(jq .cap "$ST/control.json")"
   git -C "$R" fetch -q "$D.git" main && git -C "$R" merge -q --allow-unrelated-histories --no-edit FETCH_HEAD \
-    && sed -i 's/\. >= 1 and \. <= 100 and \. == floor/. >= 1 and . <= 60 and . == floor/' "$R/conveyor/lib/control.sh" \
-    && grep -q '<= 60 and . == floor' "$R/conveyor/lib/control.sh" && git -C "$R" commit -qam C60 && [ -d "$V/$B" ] \
+    && capbound "$R/conveyor/lib/control.sh" 60 && git -C "$R" commit -qam C60 && [ -d "$V/$B" ] \
     || fail "the plugin's code with a cap bound of 60 was not committed in the checkout, or B's install is gone"
   out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
     || fail "conveyor.sh control cap 50 from A, with no plugin key in the pack, the checkout at $(git -C "$R" rev-parse HEAD) after A and B installed, ran on A, not on the checkout: cap $(jq .cap "$ST/control.json"); it printed: $out"
