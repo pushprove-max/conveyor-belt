@@ -153,6 +153,29 @@ t_teststeponlypack() {
   ! grep -qF 'timeout 240' <<<"$r" || fail "with this pack and the rule on, the rules still hold a timeout 240 line: $(grep -F 'timeout 240' <<<"$r")"
 }
 
+# This repository's own areas map and its four area rule files (#2658), in a fixture project. Bug it catches: two
+# globs of the map name the same rule file, and an issue that names a path of each got that file twice; or an issue
+# that names no mapped path (docs/board.md) got an area rule file; or a rule file grew past 150 words.
+t_arearulesonce() {
+  local f n h two none
+  setup "[]"
+  mkdir -p "$R/.conveyor/rules" && cp "$SRC"/../.conveyor/rules/*.md "$R/.conveyor/rules/" \
+    && tune --slurpfile p "$SRC/../.conveyor/project.json" '.areas = $p[0].areas' \
+    || fail "this repository's area rule files or its areas map could not be copied into the fixture"
+  fx_in 'cardrules "{\"title\": \"t\", \"body\": \"conveyor/lib/session.sh and conveyor/lib/review.sh break\"}" > "$T/$CASE/rules.two" \
+    && cardrules "{\"title\": \"t\", \"body\": \"docs/board.md breaks\"}" > "$T/$CASE/rules.none"'
+  [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
+  two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
+  for f in board-state guards cli-adapters records-state; do
+    n=$(wc -w < "$R/.conveyor/rules/$f.md"); [ "$n" -le 150 ] || fail "the area rule file .conveyor/rules/$f.md has $n words, over 150"
+    h=$(head -n 1 "$R/.conveyor/rules/$f.md")
+    ! grep -qxF -- "$h" <<<"$none" || fail "an issue naming docs/board.md got the area rule file .conveyor/rules/$f.md: $none"
+  done
+  h=$(head -n 1 "$R/.conveyor/rules/cli-adapters.md")
+  [ "$(grep -cxF -- "$h" <<<"$two")" = 1 ] \
+    || fail "an issue naming conveyor/lib/session.sh and conveyor/lib/review.sh did not get .conveyor/rules/cli-adapters.md exactly once: $two"
+}
+
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
 # and this project's docs rule, word for word as the issue gives them (#1900).
 SELFCHECK='- Before you end, read your staged change once as the reviewer will, and check these six. Fix what you find; that is part of the issue.

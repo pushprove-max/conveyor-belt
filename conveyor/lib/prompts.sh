@@ -218,22 +218,22 @@ TESTSTEP='The tests, in a build or fix session:
 - Do not run tests. The Test step selects the test files the change touches and runs them after the session. It also runs a failed file on main to find out whether the failure was there before.
 - To know whether the tests pass, read the last Test step'"'"'s result: the file `<worktree>.test` beside this worktree (for the worktree `<dir>/<card>`, the file `<dir>/<card>.test`). When there is no such file, no Test step has run yet.'
 # The card rules (plan section 10): the core rules, then the pack's card-rules.md, then each area rule file the pack's
-# areas map, by path glob, to a path the issue's title or body names, in the pack's order. The pack's files are read
-# from main's checkout, as the pack is; a pack with no card-rules.md adds none. With the rule Only the Test step runs
-# tests on (teststeponly()), each paragraph that starts with the line TESTRUNS (up to its next empty line) is left out,
-# and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
+# areas map, by path glob, to a path the issue's title or body names, in the pack's order, each file once (seen_area)
+# when two globs map to it. The pack's files are read from main's checkout, as the pack is; a pack with no card-rules.md
+# adds none. With the rule Only the Test step runs tests on (teststeponly()), each paragraph that starts with the line
+# TESTRUNS (up to its next empty line) is left out, and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
 cardrules() { # <issue json>
-  local r t a g f x ps
+  local r t a g f x ps; local -A seen_area=()
   r=$(cat "$RULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the card rules file $RULES is missing or empty; a card never builds without it"; return 1; }
   [ ! -e "$MAIN/.conveyor/card-rules.md" ] || { t=$(cat "$MAIN/.conveyor/card-rules.md") && r+=$'\n\n'$t; } \
     || { echo "the pack's card rules $MAIN/.conveyor/card-rules.md could not be read"; return 1; }
   packget areas a || { echo "the project pack $PACK could not be read"; return 1; }
   mapfile -t ps < <(jq -r '[.title, .body] | map(strings) | join("\n") | scan("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")' <<<"$1")
   while IFS=$'\t' read -r g f; do
-    for x in "${ps[@]}"; do
+    [ -z "${seen_area[$f]+x}" ] || continue; for x in "${ps[@]}"; do
       [[ $x == $g ]] || continue
       t=$(cat "$MAIN/$f" 2>/dev/null) || { echo "the area rule file $f the pack maps to $g could not be read"; return 1; }
-      r+=$'\n\n'$t; break
+      r+=$'\n\n'$t; seen_area[$f]=1; break
     done
   done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a")
   ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \

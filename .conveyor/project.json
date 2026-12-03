@@ -130,6 +130,21 @@
   "review": {
     "proof": "real"
   },
+  "areas": {
+    ".claude/dashboard/parts/rules-*.js": ".conveyor/rules/board-state.md",
+    ".claude/dashboard/panels/rules.js": ".conveyor/rules/board-state.md",
+    "conveyor/foreman/filing-*.sh": ".conveyor/rules/guards.md",
+    "conveyor/opencode/*": ".conveyor/rules/guards.md",
+    "conveyor/agy/*": ".conveyor/rules/guards.md",
+    ".claude/hooks/*": ".conveyor/rules/guards.md",
+    "conveyor/lib/session.sh": ".conveyor/rules/cli-adapters.md",
+    "conveyor/lib/review.sh": ".conveyor/rules/cli-adapters.md",
+    "conveyor/lib/serena.sh": ".conveyor/rules/cli-adapters.md",
+    "conveyor/lib/slices.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/records.sh": ".conveyor/rules/records-state.md",
+    "conveyor/lib/issues.sh": ".conveyor/rules/records-state.md",
+    "conveyor/pylib/*": ".conveyor/rules/records-state.md"
+  },
   "split": {
     "doneWhen": 4,
     "files": 6,
