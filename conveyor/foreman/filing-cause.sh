@@ -149,6 +149,7 @@ body_real() { local r; r=$(p_realpath "$2" && printf x) && r=${r%x} && printf -v
 # check) or, after the read, as the path names it then (a link changed during the check: gh opens the path again),
 # a file that is no readable regular file, and
 # one over BODY_MAX bytes, counted in the one read of the open file, which stops one byte past the limit.
+# The checks cover the file only at hook time, not when gh opens the path again after the hook (body_open's last check).
 # check-issue.sh and filing_read both read a body file with it, with CONVEYOR_MAIN as <root>.
 body_read() {
   local fd rc
@@ -236,6 +237,9 @@ body_open() {
   fi
   # Checked last, by the path as given, opened as gh opens it again after the hook (a FIFO is not opened: it waits for a
   # writer): a link in it changed during the check, to point out of the allowed folders, is refused here, not sent to gh.
+  # The checks cover the file only at hook time: gh opens the path again after the hook ends, so a swap of the path or a
+  # rewrite of the file in place after this line still reaches gh. No check of the path can close that gap; the owner
+  # chose to leave it open rather than have the hook change the command to a copy of the checked body.
   k=''; [ -f "$1" ] && k=$(p_devino - 2>/dev/null < "$1")
   [ -n "$k" ] && [ "$k" = "$ino" ] \
     || { rm -f -- "$f"; BODY_WHY="$1: refused: the file changed while it was read (the path no longer names the file opened)"; return 1; }
