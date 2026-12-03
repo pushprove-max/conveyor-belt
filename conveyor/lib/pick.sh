@@ -522,16 +522,17 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # lane starts is passed over, and the line names the issue's kind and its lane (LANEOF); in the slot beyond the cap, why (BEYOND: control now).
   # The commit checks each of the plan's issues against what it reads under the lock (planissue(), lib/pickplan.sh):
   # one picked, held, shut or changed since is passed over; once 3 candidates failed, it picks nothing and the pick
-  # plans again. The queue it reads (pickq()) has no issue the turn took on the plan, so neither has `control order`.
+  # plans again. The fields are read before that check, so an issue whose fields do not read as JSON is skipped as
+  # above and is not counted as one of those 3. The queue it reads (pickq()) has no issue the turn took on the plan, so neither has `control order`.
   n=''
   while read -r m; do
     [ -n "$m" ] || continue
     [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]] || continue
-    if [ "${PICKPASS:-}" = commit ]; then planissue "${m% *}" "$c" "$issues"; k=$?; [ "$k" = 0 ] || { [ "$k" = 1 ] || { echo again; return 0; }; u=$(grep -vxF -- "$m" <<<"$u") || u=''; continue; }; fi # one passed over is no ready issue for pickempty() either
     f=$(jq -c --argjson n "${m% *}" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" "$DEPS$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
       | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu), dependsOn: ('"$DEPSON"' | unique)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$issues" 2>/dev/null) \
-      && { n=$m; break; }
-    echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2
+      || { echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2; continue; }
+    if [ "${PICKPASS:-}" = commit ]; then planissue "${m% *}" "$c" "$issues"; k=$?; [ "$k" = 0 ] || { [ "$k" = 1 ] || { echo again; return 0; }; u=$(grep -vxF -- "$m" <<<"$u") || u=''; continue; }; fi # one passed over is no ready issue for pickempty() either
+    n=$m; break
   done <<<"$u"
   # The machine's yes (room()): a card it holds back waits, and the loop asks again at its next turn.
   ! ghmissed || { echo again; return 0; }; [ -z "$n" ] || room "${n% *}" >/dev/null || { echo wait; return 0; } # a pick's commit that lacked a GitHub read (lib/pickplan.sh) picks nothing
