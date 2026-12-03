@@ -2710,8 +2710,19 @@ dismissReason, filedIssue, filedIssues, landedSha, afterPerWeek}]`). A new patte
 dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
-leaves it. When the store cannot be written, the scan ends failed. The snapshot gives the store, with the scan that
-wrote it last, in `tests.patternScan`.
+leaves it. When the store cannot be written, the scan ends failed.
+
+The snapshot gives the scans in `tests.patternScan`:
+- `running`: the pattern scan that runs now, or else the queued one that was asked first. It is `null` when there is
+  none.
+- `latest`: the scan that ended done last, with its `patterns`, `cards`, `skipped` and `commit`, or `null`.
+- `watermarkSha`, `lastScanId`, `lastScanAt` and `patterns`: as in the store.
+- `commitsSinceWatermark`: the number of commits on main after `watermarkSha`. It is `null` when the store has no
+  watermark or main does not hold it.
+- `tracked`: the rates of the landed patterns (see below).
+
+With no store, `patterns` and `tracked` are empty lists, and `latest`, `watermarkSha`, `lastScanId`, `lastScanAt`
+and `commitsSinceWatermark` are `null`. When the store does not read, each key but `running` is `null`.
 
 The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
 again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
@@ -2720,7 +2731,7 @@ of that landing. A scan with no `--diff` also measures each `landed` pattern: it
 that the signature finds, for each week since then (one week at the least). When the scan ends done, `afterPerWeek`
 holds that rate. A pattern whose `landedSha` is not on main is not measured. A pattern whose signature is `none`, or
 names no known signature, is not measured either: the count of all bug commits is not a count of that pattern. Its
-`afterPerWeek` is set back to null, so it has no `delta`. The snapshot's `tests.patternScan.effect` gives each landed pattern that has both rates:
+`afterPerWeek` is set back to null, so it has no `delta`. The snapshot's `tests.patternScan.tracked` gives each landed pattern that has both rates:
 `{id, landedSha, baselinePerWeek, afterPerWeek, delta}`, where `delta` is `afterPerWeek` less `baselinePerWeek`. A
 negative `delta` means the pattern comes back less often since its prevention landed.
 

@@ -286,8 +286,9 @@
 #   filing and next date (lib/survey.sh surveystate()), and suitePlan, the newest suite plan that ended done, its
 #   toggles, cards, the accelerators' status, its filed cards, the newest timed full-suite run at its start, when its
 #   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
-#   (lib/suiteplan.sh spnow()), and patternScan, the patterns store and its watermark with the scan that wrote the
-#   store last (lib/patternscan.sh pssnap()); null when the pack cannot be read.
+#   (lib/suiteplan.sh spnow()), and patternScan, the pattern scan running now (else the first queued one), the
+#   newest that ended done, the patterns store and its watermark, the commits since it and the rates of the landed
+#   patterns (lib/patternscan.sh pssnap()); null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
 #   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it

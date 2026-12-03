@@ -9,7 +9,7 @@
 # to $TESTACTS/<id>.shas, which a card's PROOF is checked against. Its record ($TESTACTS/<id>.json) has action
 # "pattern-scan", file null, mode (history, or diff with --diff), since, area, diffSpec and diffs; at its end, the
 # PATTERN lines and CARD blocks of its text (psparse()): patterns, cards and skipped. A scan that ended done keeps its
-# patterns in $TESTACTS/patterns.json (psstore()), and pssnap() gives the store, with the scan that wrote it last, for the snapshot's
+# patterns in $TESTACTS/patterns.json (psstore()), and pssnap() gives the store, with the scan running and the newest done, for the snapshot's
 # tests.patternScan (lib/snapshot.sh; pylib/snapshot/suite.py psnap() makes the same). `conveyor.sh pattern-scan file
 # <id>` files a scan's cards (psfile()), and `conveyor.sh pattern-scan dismiss <id> <pattern id> --why <reason>` sets
 # one of its patterns dismissed (psdismiss()), each in the store (psmark()).
@@ -383,20 +383,33 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
   echo "Pattern $3: dismissed"
 }
 
-# The snapshot's projection of the scans, all of it from the store (psstore()), whose lastScanId is the scan that wrote
-# it last, so the scan and the store's keys are one scan's: {scan: the record of lastScanId when it is a pattern scan
-# that ended done, {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, patterns, cards,
-# skipped}, else null; watermarkSha, lastScanId, lastScanAt and patterns; effect, the effectiveness of each landed
-# pattern with both rates: [{id, landedSha, baselinePerWeek, afterPerWeek, delta: afterPerWeek - baselinePerWeek}]};
-# null when the store has no lastScanId, or is not there or does not read.
+# The snapshot's tests.patternScan (lib/snapshot.sh): {running: of all the pattern scans' records (not only those
+# testacts() lists), the one running now, else the queued one asked first, null when none; a record that says running
+# whose runner is gone (as testacts() sets it failed) is none; latest: the pattern scan that ended done last (the
+# greatest end), {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, patterns, cards,
+# skipped}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
+# store (psstore()): watermarkSha; commitsSinceWatermark, the commits on main after the watermark (null with no
+# watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the effectiveness of each
+# landed pattern with both rates: [{id, landedSha, baselinePerWeek, afterPerWeek, delta: afterPerWeek -
+# baselinePerWeek}]}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each null.
+# The records are each $TESTACTS/*.json but the store: when one of them does not read, none do, as in testacts().
 pssnap() {
-  local s=null w id
-  w=$(jq -cs "$PSSTOREOK"' | {watermarkSha, lastScanId, lastScanAt, patterns, effect: [.patterns[] | select(.status == "landed" and (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number")
-    | {id, landedSha, baselinePerWeek, afterPerWeek, delta: (.afterPerWeek - .baselinePerWeek)}]}' "$TESTACTS/$PSSTORE" 2>/dev/null) && [ -n "$w" ] || { echo null; return; }
-  id=$(jq -r '.lastScanId | strings' <<<"$w")
-  [[ $id =~ ^[0-9a-f]{12}$ ]] || { echo null; return; }
-  s=$(jq -cs --arg id "$id" 'if length == 1 then .[0] else null end | objects | select(.id == $id and .action == "pattern-scan" and .state == "done")
-    | {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs,
-      patterns: (.patterns // []), cards: (.cards // []), skipped: (.skipped // [])}' "$TESTACTS/$id.json" 2>/dev/null) && [ -n "$s" ] || s=null
-  jq -cn --argjson s "$s" --argjson w "$w" '{scan: $s} + $w'
+  local s=null w h m n=null a=[] r=null p dead=() fs=()
+  [ ! -d "$TESTACTS" ] || for p in "$TESTACTS"/*.json; do [ ! -e "$p" ] || [ "$p" = "$TESTACTS/$PSSTORE" ] || fs+=("$p"); done
+  [ "${#fs[@]}" = 0 ] || a=$(jq -cs 'map(objects | select(.action == "pattern-scan"))' "${fs[@]}" 2>/dev/null) || a=[]
+  for p in $(jq -r '.[] | select(.state == "running") | .pid | numbers' <<<"$a"); do kill -0 "$p" 2>/dev/null || dead+=("$p"); done
+  r=$(jq -c '($ARGS.positional | map(tonumber)) as $d | [.[] | select(.state == "running" and (.pid | IN($d[]) | not))]
+    + ([.[] | select(.state == "queued")] | sort_by(.asked)) | .[0]' --args "${dead[@]}" <<<"$a") && [ -n "$r" ] || r=null
+  s=$(jq -c '[.[] | select(.state == "done")] | max_by(.end) | if . == null then null else {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs,
+    patterns: (.patterns // []), cards: (.cards // []), skipped: (.skipped // [])} end' <<<"$a") && [ -n "$s" ] || s=null
+  if [ ! -e "$TESTACTS/$PSSTORE" ]; then w=$PSEMPTY
+  else w=$(jq -cs "$PSSTOREOK" "$TESTACTS/$PSSTORE" 2>/dev/null) && [ -n "$w" ] || w='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": null}'; fi
+  h=$(jq -r '.watermarkSha | strings' <<<"$w")
+  if [[ $h =~ ^[0-9a-f]{40,64}$ ]] && m=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) \
+    && git -C "$MAIN" merge-base --is-ancestor "$h" "$m" 2>/dev/null; then
+    n=$(git -C "$MAIN" rev-list --count "$h..$m" 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] || n=null
+  fi
+  jq -cn --argjson r "$r" --argjson s "$s" --argjson n "$n" --argjson w "$w" '$w | {running: $r, latest: $s, watermarkSha, commitsSinceWatermark: $n, lastScanId, lastScanAt, patterns,
+    tracked: (.patterns | if . == null then null else [.[] | select(.status == "landed" and (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number")
+      | {id, landedSha, baselinePerWeek, afterPerWeek, delta: (.afterPerWeek - .baselinePerWeek)}] end)}'
 }

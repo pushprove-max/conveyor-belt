@@ -241,7 +241,7 @@ t_pssession() {
   [ "$(jq -c '.tests | [.model, .effort]' "$ST/control.json")" = '["m-tests","high"]' ] || fail "--model changed the Tests seat: $(jq -c .tests "$ST/control.json")"
   [ "$(cat "$STUB/ta-tries")" = $'gh 1\nwrite 1\ngh 1\nwrite 1' ] || fail "the pattern scan $id2 of --model filed an issue or wrote a file of its copy of main: $(cat "$STUB/ta-tries")"
   # The snapshot publishes the store with the scan that wrote it last (pssnap(), in tests.patternScan).
-  out=$(loop snapshot --fresh | jq -c --arg h "$hm" '.tests.patternScan | [.scan.id, .watermarkSha == $h, .lastScanId]')
+  out=$(loop snapshot --fresh | jq -c --arg h "$hm" '.tests.patternScan | [.latest.id, .watermarkSha == $h, .lastScanId]')
   [ "$out" = "[\"$id2\",true,\"$id2\"]" ] || fail "the snapshot's tests.patternScan is not the scan $id2 with the watermark $hm: $out"
 }
 
@@ -309,14 +309,20 @@ echo '[]' > "$TESTACTS/patterns.json"; psstore "$(rec 0000000000d1 null history)
 out=$(psend /dev/null "$(rec 0000000000d1 null history)" done); echo "end done $? $out"
 out=$(psend /dev/null "$(rec 0000000000d1 null history)" stopped); echo "end stopped $? $out $(cat "$TESTACTS/patterns.json")"
 rm -f "$TESTACTS/patterns.json"; echo "snap none $(pssnap)"
-jq -cn '{id: "0000000000e1", action: "pattern-scan", state: "done", start: "2026-01-01T00:00:00Z", patterns: [{id: "p"}]}' > "$TESTACTS/0000000000e1.json"
-jq -cn '{id: "0000000000e2", action: "pattern-scan", state: "failed", start: "2099-01-01T00:00:00Z"}' > "$TESTACTS/0000000000e2.json"
-jq -cn '{id: "0000000000e3", action: "suite-plan", state: "done", start: "2099-01-01T00:00:00Z"}' > "$TESTACTS/0000000000e3.json"
-jq -cn '{id: "0000000000d3", action: "pattern-scan", state: "done", start: "2025-01-01T00:00:00Z", patterns: [{id: "q"}, {id: "r"}]}' > "$TESTACTS/0000000000d3.json"
+# e1 ended done last; e4 ended done before it, though its file is read after e1's; d3 wrote the store (psstore()) but
+# its record does not say done yet, as between psend() and the runner's last write.
+jq -cn '{id: "0000000000e1", action: "pattern-scan", state: "done", start: "2026-01-01T00:00:00Z", end: "2026-01-02T00:00:00Z", commit: "c1", patterns: [{id: "p"}], cards: [{n: 1}]}' > "$TESTACTS/0000000000e1.json"
+jq -cn '{id: "0000000000e4", action: "pattern-scan", state: "done", start: "2025-06-01T00:00:00Z", end: "2025-06-02T00:00:00Z", commit: "c4"}' > "$TESTACTS/0000000000e4.json"
+jq -cn '{id: "0000000000e2", action: "pattern-scan", state: "failed", start: "2099-01-01T00:00:00Z", end: "2099-01-02T00:00:00Z"}' > "$TESTACTS/0000000000e2.json"
+jq -cn '{id: "0000000000e3", action: "suite-plan", state: "done", start: "2099-01-01T00:00:00Z", end: "2099-01-02T00:00:00Z"}' > "$TESTACTS/0000000000e3.json"
+jq -cn '{id: "0000000000d3", action: "pattern-scan", state: "running", start: "2025-01-01T00:00:00Z", patterns: [{id: "q"}, {id: "r"}]}' > "$TESTACTS/0000000000d3.json"
 psstore "$(rec 0000000000d3 null history)" "$PSHV"
-echo "snap $(pssnap | jq -c '[.scan.id, (.scan.patterns | length), .watermarkSha == env.PSH2, .lastScanId, (.patterns | length)]')"
-jq -c '.lastScanId = "0000000000e2"' "$TESTACTS/patterns.json" > "$TESTACTS/w" && mv "$TESTACTS/w" "$TESTACTS/patterns.json"
-echo "snap failed $(pssnap | jq -c '[.scan, .lastScanId]')"
+# Two commits land on main after the watermark (h2): commitsSinceWatermark counts them.
+git -C "$MAIN" commit -q --allow-empty -m 'after one' && git -C "$MAIN" commit -q --allow-empty -m 'after two' || exit 8
+echo "snap $(pssnap | jq -c '[.running.id, .latest.id, .latest.commit, .latest.cards, .latest.skipped, (.latest.patterns | length), .watermarkSha == env.PSH2, .commitsSinceWatermark, .lastScanId, (.patterns | length)]')"
+jq -c '.lastScanId = "0000000000e2" | .watermarkSha = "ffffffffffffffffffffffffffffffffffffffff"' "$TESTACTS/patterns.json" > "$TESTACTS/w" && mv "$TESTACTS/w" "$TESTACTS/patterns.json"
+echo "snap failed $(pssnap | jq -c '[.latest.id, .lastScanId, .commitsSinceWatermark]')"
+echo '{"patterns": [' > "$TESTACTS/patterns.json"; echo "snap bad $(pssnap | jq -c '.running |= .id | .latest |= .id')"
 EOF
   export PSH1=$h1 PSH2=$h2
   fx_in ". \"\$SRC/lib/patternscan.sh\" && . '$T/$CASE/store.sh'"
@@ -331,10 +337,11 @@ gone, all $h2
 bad 1 []
 end done 1 the patterns of the scan could not be kept in $st/patterns.json
 end stopped 0 {\"patterns\":[],\"cards\":[],\"skipped\":[]} []
-snap none null
-snap [\"0000000000d3\",2,true,\"0000000000d3\",3]
-snap failed [null,\"0000000000e2\"]" ] \
-    || fail "the watermark moved back, moved after a scan of one area, a range, the last days, from a later commit or with no watermark to start from, or stuck on a commit that is gone; a store that does not read was written over; a scan that did not end done wrote the store; or pssnap() is not the store with the scan that wrote it last: $(cat "$T/$CASE/run.out")"
+snap none {\"running\":null,\"latest\":null,\"watermarkSha\":null,\"commitsSinceWatermark\":null,\"lastScanId\":null,\"lastScanAt\":null,\"patterns\":[],\"tracked\":[]}
+snap [\"0000000000d3\",\"0000000000e1\",\"c1\",[{\"n\":1}],[],1,true,2,\"0000000000d3\",3]
+snap failed [\"0000000000e1\",\"0000000000e2\",null]
+snap bad {\"running\":\"0000000000d3\",\"latest\":\"0000000000e1\",\"watermarkSha\":null,\"commitsSinceWatermark\":null,\"lastScanId\":null,\"lastScanAt\":null,\"patterns\":null,\"tracked\":null}" ] \
+    || fail "the watermark moved back, moved after a scan of one area, a range, the last days, from a later commit or with no watermark to start from, or stuck on a commit that is gone; a store that does not read was written over; a scan that did not end done wrote the store; or pssnap() is not the store with the scan running (d3) and the one that ended done last (e1, not the store's lastScanId d3 that is not done yet, nor e4 read after it) with its commit, cards and skipped, the commits on main since its watermark (null for one main does not hold), the empty store's keys with no store, or null keys for a store that does not read (with the running and latest scans still given): $(cat "$T/$CASE/run.out")"
 }
 
 # A pattern scan <id> that ended done, in $ST/testactions, with a card for each <pattern>:<tier> in that order (card n
@@ -520,7 +527,7 @@ t_psafter() {
   out=$(jq -c --arg h "$h" --arg l "$l" '[.watermarkSha == $h, [.patterns[] | [.id, .status, .landedSha == $l, (.afterPerWeek | if type == "number" then floor else . end)]]]' "$st/patterns.json")
   [ "$out" = '[true,[["p-land","landed",true,2],["p-card","landed",true,null],["p-old","landed",true,null],["p-open","filed",false,null],["p-gone","landed",false,null],["lint-fsync","dismissed",false,null]]]' ] \
     || fail "the incremental scan did not move the watermark to $h, set the landed cards' patterns landed at $l, or measure each since $l: $(cat "$st/patterns.json")"
-  fx_in '. "$SRC/lib/patternscan.sh" || exit 9; TESTACTS=$ST/testactions; pssnap | jq -c "[.effect[] | [.id, .delta]]"'
+  fx_in '. "$SRC/lib/patternscan.sh" || exit 9; TESTACTS=$ST/testactions; pssnap | jq -c "[.tracked[] | [.id, .delta]]"'
   [ "$(cat "$T/$CASE/run.out")" = '[["p-land",-1]]' ] || fail "pssnap() does not show the delta of p-land alone (p-card and p-old, not measured, have none): $(cat "$T/$CASE/run.out")"
   # The readers refuse a shape they do not know, naming it (one call each: the reader's check, not a scan).
   echo '[{"id": "p", "landedSha": "nope", "signature": null, "area": null}]' > "$T/$CASE/landed"

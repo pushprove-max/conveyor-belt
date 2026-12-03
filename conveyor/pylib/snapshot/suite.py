@@ -29,8 +29,9 @@ from .jqv import (
     unique,
 )
 from .metrics import r3
-from .parts import git
+from .parts import branch, git
 from .testhist import fromstart, jsonl
+from .testmap import kill0
 from .tests import globbed
 
 SHA = r"^[0-9a-f]{7,64}$"
@@ -272,13 +273,43 @@ PSKEYS = ("id", "start", "end", "commit", "cli", "model", "effort", "mode", "sin
 PSNONE = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "patterns": []}
 
 
+def psrecords(acts):
+    """The pattern scans' records of the test actions' folder acts, each file's objects in the order of the files'
+    names (each .json file but the store, patterns.json), as pssnap() reads them with jq -s: none when a file does not
+    read."""
+    try:
+        names = sorted(n for n in os.listdir(acts) if n.endswith(".json") and not n.startswith(".") and n != "patterns.json")
+    except OSError:
+        return []
+    a = []
+    for n in names:
+        if not os.path.exists(os.path.join(acts, n)):
+            continue  # a link to nothing, which the shell's [ -e ] leaves out
+        t = readtext(os.path.join(acts, n))
+        if t is None:
+            return []
+        try:
+            a += [v for v in values(t) if isinstance(v, dict)]
+        except Bad:
+            return []
+    return [x for x in a if x.get("action") == "pattern-scan"]
+
+
 def psnap(f):
-    """tests.patternScan (pssnap(), lib/patternscan.sh), all of it from the patterns store, whose lastScanId is the
-    scan that wrote it last: {scan: the record of lastScanId when it is a pattern scan that ended done, else None} and
-    the store's watermarkSha, lastScanId, lastScanAt and patterns, and effect (each landed pattern with a number in
-    baselinePerWeek and afterPerWeek, with delta, the second less the first); None when the store has no lastScanId, or is not
-    there or does not read (PSSTOREOK: one object whose patterns are objects with an id)."""
+    """tests.patternScan (pssnap(), lib/patternscan.sh): {running: of all the pattern scans' records, the one running
+    now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
+    last (the greatest end), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
+    commits on main after it, None with no watermark or one main does not hold), lastScanId, lastScanAt and patterns,
+    and tracked (each landed pattern with a number in baselinePerWeek and afterPerWeek, with delta, the second less the
+    first). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
+    patterns are objects with an id), each of them None."""
     acts = os.path.join(f.st, "testactions")
+    ps = psrecords(acts)
+    dead = [x["pid"] for x in ps if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
+    r = [x for x in ps if x.get("state") == "running" and not (isnum(x.get("pid")) and x["pid"] in dead)] \
+        + sort_by([x for x in ps if x.get("state") == "queued"], lambda x: x.get("asked"))
+    x = max_by([x for x in ps if x.get("state") == "done"], lambda x: x.get("end"))
+    s = None if x is None else {**{k: x.get(k) for k in PSKEYS}, **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped")}}
 
     def one(name):
         try:
@@ -287,21 +318,27 @@ def psnap(f):
             return None
         return vs[0] if len(vs) == 1 and isinstance(vs[0], dict) else None
 
-    w = one("patterns.json")
-    ok = w is not None and isinstance(w.get("patterns"), list) \
-        and all(isinstance(p, dict) and isinstance(p.get("id"), str) for p in w["patterns"])
-    i = w.get("lastScanId") if ok else None
-    if not isinstance(i, str) or not re.fullmatch(r"[0-9a-f]{12}", i):
-        return None
-    x = one(f"{i}.json")
-    s = None
-    if x is not None and x.get("id") == i and x.get("action") == "pattern-scan" and x.get("state") == "done":
-        s = {**{k: x.get(k) for k in PSKEYS}, **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped")}}
-    return {"scan": s, **{k: w.get(k) for k in PSNONE}, "effect": [
-        {"id": p["id"], "landedSha": p.get("landedSha"), "baselinePerWeek": p["baselinePerWeek"],
-         "afterPerWeek": p["afterPerWeek"], "delta": p["afterPerWeek"] - p["baselinePerWeek"]}
-        for p in w["patterns"] if p.get("status") == "landed" and all(
-            isinstance(p.get(k), (int, float)) and not isinstance(p.get(k), bool) for k in ("baselinePerWeek", "afterPerWeek"))]}
+    if not os.path.exists(os.path.join(acts, "patterns.json")):
+        w = PSNONE
+    else:
+        w = one("patterns.json")
+        if w is None or not isinstance(w.get("patterns"), list) \
+                or not all(isinstance(p, dict) and isinstance(p.get("id"), str) for p in w["patterns"]):
+            w = {**PSNONE, "patterns": None}
+    h, n = w.get("watermarkSha"), None
+    if isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40,64}", h):
+        m = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+        if m and git(f, "merge-base", "--is-ancestor", h, m) is not None:
+            c = (git(f, "rev-list", "--count", f"{h}..{m}") or "").strip()
+            n = int(c) if c.isdigit() else None
+    p = w.get("patterns")
+    return {"running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
+            "lastScanId": w.get("lastScanId"), "lastScanAt": w.get("lastScanAt"),
+            "patterns": p, "tracked": None if p is None else [
+                {"id": q["id"], "landedSha": q.get("landedSha"), "baselinePerWeek": q["baselinePerWeek"],
+                 "afterPerWeek": q["afterPerWeek"], "delta": q["afterPerWeek"] - q["baselinePerWeek"]}
+                for q in p if q.get("status") == "landed" and all(
+                    isinstance(q.get(k), (int, float)) and not isinstance(q.get(k), bool) for k in ("baselinePerWeek", "afterPerWeek"))]}
 
 
 def parts(f, k, c, pool):
