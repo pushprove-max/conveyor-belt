@@ -202,7 +202,9 @@ see only that project. It shows:
   in the queue. An issue you released that is now in the queue shows on its own line:
   `released by you: #9 at 2026-11-24T10:15:00Z`. The Foreman does not hold such an issue again. When auto gives
   that answer, the release does not show as yours. When the Foreman, the standing kind `review-retry` or auto retries
-  the card of a held issue, the card goes back, but the issue stays held until you release it. To see who or what took a hold off, look in
+  the card of a held issue, the card goes back, but the issue stays held until you release it. One hold is not
+  yours: Conveyor holds an issue when its card stops on a question to you. After you answer in the issue, such a retry
+  releases that hold too, unless you held the issue yourself or the retry has `--no-decision`. To see who or what took a hold off, look in
   `<state folder>/holds-dropped.jsonl`: each line gives the time, the issue and who or what took the hold off
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.

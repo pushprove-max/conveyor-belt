@@ -83,7 +83,9 @@
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
   If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
-  an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. If the issue
+  an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
+  when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless
+  you held the issue yourself or the retry has `--no-decision`. If the issue
   has no card, `retry` names the state folder it read and says to release the issue with `conveyor.sh control release <issue>`, which starts a new card. If another
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card whose session changed nothing and asks you a question, or waits for your decision, needs your answer first.

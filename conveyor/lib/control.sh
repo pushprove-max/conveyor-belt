@@ -1619,6 +1619,8 @@ control() { # [action [arguments]]
     # (CONVEYOR_HOLDBY=split: splitcheck(), lib/slices.sh, and revive(), lib/run.sh): the entry keeps the sum of the
     # text the owner said yes to, which its parts read (relbody(), lib/pick.sh). Bug: without it a part lost the
     # approved text, and after a later pick removed the kept body (rehold()), got the title and body edited after the yes.
+    # So does the hold of a card's question (CONVEYOR_HOLDBY=ask: askhold()), which a retry not the owner's releases
+    # with no new yes. Bug: the next card's relbody() refused the issue the owner had said yes to.
     # Any other hold (the owner's) leaves out each umbrella a split holds already (splitholds()): it is held, and its
     # entry stays. Bug: the owner's `control hold` of such an umbrella took the entry out, with the same outcome.
     hold) [ $# != 0 ] && nums "$@" || { bad; return; }
@@ -1626,7 +1628,7 @@ control() { # [action [arguments]]
         [ -z "$x" ] || { x=" $(cut -f1 <<<"$x" | tr '\n' ' ')"; for o in "$@"; do [[ $x == *" $o "* ]] || rl+=("$o"); done
           [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
       fi; f='.held = (.held + ($v | map(tonumber)) | unique)'
-      [ "${CONVEYOR_HOLDBY:-}" = split ] || f+=' | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
+      [[ ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || f+=' | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
     # adopt: the filing hooks' hold (foreman/foreman.sh filed) of the issues named: each one opened in a span of
     # startHeld, or after the filing mark (the owner may select Queue while a command files several), that
     # startSeen does not have yet (an older issue opened in the queue, which the command's output may link too, is
@@ -1915,6 +1917,10 @@ control() { # [action [arguments]]
   # (CONVEYOR_HOLDBY=unblock: commands/unblock.sh takes the note away then). Bugs: an owner's hold of such a slice was
   # dropped by the card that kept it; a refused unblock took the note away, so the slice stayed held for good.
   [ "$a" != hold ] || [[ ${CONVEYOR_HOLDBY:-} =~ ^(withdrawal|unblock)$ ]] || splitunnote "$@"
+  # So a hold of an issue is not a card's question's (askother()), but the question's own (CONVEYOR_HOLDBY=ask:
+  # askhold()), and a release (a now too) takes the note away (askunnote()). Bug it stops: an owner's hold on top of
+  # the question's, or a hold set after a release, was released by a Foreman's retry (again(), commands/retry.sh).
+  case $a in hold) [ "${CONVEYOR_HOLDBY:-}" = ask ] || askother "$@" ;; release | now) askunnote "$@" ;; esac
   # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
   # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
   # release after it took the label off (CONVEYOR_UNLABELED) changed the label and released, so it says nothing.
@@ -2004,7 +2010,7 @@ pysame() { # <what> <py> <sh> [args]
 ctlpy() { # <file> <hold log> <by> [args]
   local k=()
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;;
-    hold) [ "${CONVEYOR_HOLDBY:-}" != split ] || k=("holdby=split") ;;
+    hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
     model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
@@ -2188,6 +2194,43 @@ splitunnote() { # <issue>...
   [ ! -e "$SPLITHELD" ] || { m=$(jq -ce 'objects | delpaths($ARGS.positional | map([.]))' --args "$@" < "$SPLITHELD") \
     && printf '%s\n' "$m" > "$SPLITHELD.new" && mv -f "$SPLITHELD.new" "$SPLITHELD"; } 2>/dev/null \
     || echo "conveyor: $SPLITHELD could not be read or written, so it may still name $(printf '#%s, ' "$@" | sed 's/, $//') as held by a withdrawal" >&2
+}
+# ASKHELD (lib/paths.sh) as one JSON object of strings, {} when it is not there. Fails on any other content: another
+# type, a value not a string, or more than one JSON value (a second line). Bug: a second object on its own line was
+# read as no fault, so a note of the first was taken.
+asknotes() {
+  [ -e "$ASKHELD" ] || { echo '{}'; return 0; }
+  jq -cse 'if length == 1 and (.[0] | type == "object" and all(.[]; type == "string")) then .[0] else error end' "$ASKHELD" 2>/dev/null
+}
+# Under the lock: ASKHELD written with <jq filter> run on it for each <issue> ($k, and $c the <card>). One that cannot
+# be read or written is said on stderr, ending with <what then>.
+asknote() { # <jq filter> <card> <what then> <issue>...
+  local m f=$1 c=$2 w=$3; shift 3
+  { m=$(asknotes) && m=$(jq -c --arg c "$c" "reduce \$ARGS.positional[] as \$k (.; $f)" --args "$@" <<<"$m") \
+    && printf '%s\n' "$m" > "$ASKHELD.new" && mv -f "$ASKHELD.new" "$ASKHELD"; } 2>/dev/null \
+    || echo "conveyor: $ASKHELD could not be read or written, so $w" >&2
+}
+# Under the lock: a hold of <issue> not the question's: noted "" in ASKHELD, so a retry not the owner's leaves it held
+# (again(), commands/retry.sh), and does not take it for a question's hold an engine before ASKHELD made.
+askother() { asknote '.[$k] = ""' '' "it may name $(printf '#%s, ' "$@" | sed 's/, $//') as held for a card's question" "$@"; } # <issue>...
+# Under the lock: a release of <issue>: its note goes from ASKHELD.
+askunnote() { asknote 'del(.[$k])' '' "it may still name $(printf '#%s, ' "$@" | sed 's/, $//')" "$@"; } # <issue>...
+# Under the lock: <issue> held for the question of its card <card> (ownerwait(), lib/donewhen.sh), noted in ASKHELD
+# as that question's hold, so a retry after the owner's decision releases it (again(), commands/retry.sh). The hold
+# keeps the issue's released entry (CONVEYOR_HOLDBY=ask, control()). An issue held already keeps that hold, not
+# noted: it is someone else's, and stays theirs. Fails when the control record cannot be read or the hold fails. A
+# note that cannot be written is said on stderr: the hold then stays until the owner releases it.
+askhold() { # <card> <issue>
+  local h
+  h=$(ctl | jq -r --argjson n "$2" '.held | index($n) != null') || return 1
+  [ "$h" = false ] || return 0
+  CONVEYOR_HOLDBY=ask control hold "$2" || return 1
+  asknote '.[$k] = $c' "$1" "#$2, held for card $1's question, stays held until the owner releases it" "$2"
+}
+# Under the lock: what ASKHELD notes of <issue>'s hold, as JSON: the card whose question holds it, "" for a hold not
+# the question's since, or null for no note. Fails when ASKHELD is not one object of strings (asknotes()).
+askheldby() { # <issue>
+  local m; m=$(asknotes) && jq -c --arg k "$1" '.[$k]' <<<"$m"
 }
 # Now, as the health record has it (CONVEYOR_NOW when set).
 clock() { jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate'; }

@@ -171,10 +171,31 @@ landable() { # <issue> [fresh]
     || { echo "decision blocked-$c could not be closed (the owner may have answered it): ${r_//$'\n'/ }"; return 1; }
   echo "blocked-$c"
 }
+# Under the lock: the card blocked on the owner's question of held <issue> (ownerblock()) whose question holds it, or
+# nothing: ASKHELD notes the hold as that card's (askhold(), lib/control.sh), or, with no note at all, an engine before
+# ASKHELD held it: its Held entry in MOVED (movedhold(), lib/control.sh), not left since, is dated from the card's block
+# to ASKOLDSEC after it, as ownerwait() held it then. Fails, saying why, when a record cannot be read. Bug (#2723): a
+# Foreman's retry after the owner's answer left the question's hold, so the card never started; and so for a hold made
+# before ASKHELD came in.
+ASKOLDSEC=600
+askheld() { # <issue>
+  local b c k o
+  b=$(ownerblock "$1") && c=$(jq -r '.card // empty' <<<"$b") && k=$(askheldby "$1") \
+    || { echo "conveyor: the card records of #$1 or $ASKHELD could not be read; nothing changed" >&2; return 1; }
+  [ -n "$c" ] || return 0
+  if [ "$k" = null ]; then
+    o=$(movedread | jq -r --arg k "$1" --arg t "$(jq -r .time <<<"$b")" --argjson w "$ASKOLDSEC" '.[$k]
+      | if type == "object" and .col == "held" and .left == null and .at != null then (.at | fromdate) - ($t | fromdate) else null end
+      | if . != null and . >= 0 and . <= $w then "old" else "" end') \
+      || { echo "conveyor: $MOVED, or the time of card $c's block, could not be read as dates; nothing changed" >&2; return 1; }
+    [ -z "$o" ] || k=$(jq -cn --arg c "$c" '$c')
+  fi
+  [ "$k" != "$(jq -cn --arg c "$c" '$c')" ] || echo "$c"
+}
 # A held issue (setup holds every open one) would stay off the belt once its card is given back: the owner's retry
 # releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was.
 again() { # <issue | card id> [fresh]
-  local held=false c u hs='' # hs: the issue is held and this retry leaves it held (below)
+  local held=false c u hs='' ab # hs: the issue is held and this retry leaves it held (below)
   [[ ! $1 =~ ^[0-9]+$ ]] || held=$(ctl | jq -r --argjson n "$1" '.held | index($n) != null') \
     || { echo "conveyor: cannot read the control record; nothing changed" >&2; return 1; }
   # The standing review-retry's retry (RETRYBY review-retry) gives an issue back once (reviewretried(), lib/views.sh),
@@ -217,6 +238,12 @@ again() { # <issue | card id> [fresh]
       *) echo "conveyor: the records of card $CONVEYOR_RETRYYES could not be read; nothing changed" >&2; return 1 ;;
     esac
   fi
+  # ab: the card whose question holds the issue (askheld(), above), when the owner's decision on it is read below
+  # (ownerdecided(): not --no-decision): this retry releases that hold too, whoever asks it. Read before landable()
+  # closes a decision, so its failure changes nothing.
+  ab=''
+  if [ "$held" = true ] && [ "$RETRYBY" != owner ] && [ -z "$NODECISION" ]; then ab=$(askheld "$1") || return 1; fi
+  [ "$held" != true ] || [ "$RETRYBY" = owner ] || [ -n "$ab" ] || hs=1
   # landable() closes the card's decision before retry() moves the card's lines, so no answer of the owner is written
   # between the two (the Board's answer is refused as already answered). A retry that then fails reopens the decision,
   # so the card that stays blocked is asked again; one stopped first (a restart) leaves that to needsask() (rlreopen()).
@@ -224,7 +251,6 @@ again() { # <issue | card id> [fresh]
   if [ "$RETRYBY" = review-land ]; then
     c=$(landable "$@") || { echo "conveyor: $c; nothing changed: it waits for the owner" >&2; return 1; }
   fi
-  [ "$held" != true ] || [ "$RETRYBY" = owner ] || hs=1
   # A card blocked on the owner's question goes back only with a decision kept since, or with --no-decision; --usd
   # too, as a card its dollar limit stopped has another reason (ownerblock()). Each slice umbrellaback() gives back is
   # checked so too. Bug: --usd, and the umbrella's retry of its slices, gave back such a card with no decision.
@@ -247,10 +273,11 @@ again() { # <issue | card id> [fresh]
   # A retry by the Foreman, by a standing rule (review-retry: the watcher's and needsretry()'s, review-land) or by auto
   # decide's answer to a decision (decision, needsask()) gives the card back and leaves the hold: only the owner's retry
   # releases an issue the owner held, dated in released as the owner's (control()). Bug: they released the hold, so
-  # the loop picked an issue the owner never released.
-  [ "$RETRYBY" = owner ] || { echo "conveyor: issue #$1 is held, and stays held: a retry by $RETRYBY does not release it; the owner releases it with \`conveyor.sh control release $1\`"; return 0; }
-  CONVEYOR_RELEASEBY='' control release "$1" >/dev/null || { echo "conveyor: issue #$1 is held; release it with \`conveyor.sh control release $1\`" >&2; return 1; }
-  echo "conveyor: issue #$1 was held; it is released, so the loop picks it again"
+  # the loop picked an issue the owner never released. The hold of the card's question the owner answered (ab, above)
+  # is the engine's: any retry releases it, logged as that retry's (CONVEYOR_RELEASEBY).
+  [ "$RETRYBY" = owner ] || [ -n "$ab" ] || { echo "conveyor: issue #$1 is held, and stays held: a retry by $RETRYBY does not release it; the owner releases it with \`conveyor.sh control release $1\`"; return 0; }
+  CONVEYOR_RELEASEBY=${ab:+$RETRYBY} control release "$1" >/dev/null || { echo "conveyor: issue #$1 is held; release it with \`conveyor.sh control release $1\`" >&2; return 1; }
+  echo "conveyor: issue #$1 was held${ab:+ for the question of card $ab, which the owner answered}; it is released, so the loop picks it again"
 }
 # A card whose last line is its picked line names no process (its worktree line, which does, comes later): it runs
 # only as a card of the loop (cardrun(), lib/run.sh), whose process and cards hold the run lock ($STATE.run). It ended

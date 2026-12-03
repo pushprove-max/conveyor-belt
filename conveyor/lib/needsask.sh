@@ -22,7 +22,8 @@
 #     later pass takes no second step. NEEDSASK_HELD takes none. The retry is the owner's own (CONVEYOR_RETRYBY owner,
 #     commands/retry.sh), which lets review-retry give the issue back once more and releases a held issue, only for an
 #     answer decision.sh marked as the owner's (the Board's). Another answer (auto decide's, a Foreman's, or one that
-#     names no one, to a question asked as RRAGAIN says too) is the engine's (decision): its retry leaves a held issue held.
+#     names no one, to a question asked as RRAGAIN says too) is the engine's (decision): its retry leaves a held issue held,
+#     but for the hold of its card's question once the owner answered it in the issue (askhold(), lib/control.sh).
 #   - A decision answered RLCLOSED (lib/standing.sh) whose card is still blocked is reopened (rlreopen()): the retry by
 #     review-land that closed it ended before it moved the card's lines (a restart stopped it), and needsland() tries
 #     each card once, so the card would stay blocked with no one asked.
@@ -103,7 +104,8 @@ needsask() {
   rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read" >&2; return 1; }
   # Split on the unit separator, not on a tab: read joins tabs, so an empty answer would move the asking time into it.
   # by: owner for an answer decision.sh marked as the owner's (answer --by owner: the Board's), else decision. Only the
-  # owner's retry releases a held issue (again(), commands/retry.sh). Bugs: auto decide's answer released an issue the
+  # owner's retry releases a held issue (again(), commands/retry.sh), but for the hold of a card's question the owner
+  # answered in the issue (askhold(), lib/control.sh). Bugs: auto decide's answer released an issue the
   # owner held, and so did an answer that named no one to a question asked as RRAGAIN says (auto decide holds those,
   # but a Foreman can answer one).
   rows=$(askedby "$led" "$rows") && lines=$(jq -r '.[] | select(.id | startswith("blocked-"))

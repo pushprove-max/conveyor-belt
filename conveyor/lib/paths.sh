@@ -155,6 +155,12 @@ HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # A `control hold` of one takes its note away, as the hold is then the holder's (splitunnote(), lib/control.sh).
 # shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
 SPLITHELD=${STATE%/*}/split-held.json
+# The issues held for their card's question that no one held before it, {"<issue>": "<card>"} (askhold(),
+# lib/control.sh): a retry not the owner's, after the owner's decision, releases such a hold (again(),
+# commands/retry.sh). Another hold of an issue notes it "" (askother()), and a release takes its note away
+# (askunnote()). An issue with no note was held by none of these since this file came in (an engine before it).
+# shellcheck disable=SC2034 # read by lib/control.sh and commands/retry.sh, which conveyor.sh sources beside this file
+ASKHELD=${STATE%/*}/ask-held.json
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
 # lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum, unless a card split it (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file

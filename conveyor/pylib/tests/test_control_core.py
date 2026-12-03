@@ -259,7 +259,7 @@ eval "$(sed -n "/^PYMOD='/,/^import runpy/p" "$R/lib/records.sh")"
 eval "$(grep '^CAP0=' "$R/lib/paths.sh")"
 . "$R/lib/control.sh" || exit 99
 names() { :; }; openissues() { echo '[]'; }; endedrecs() { :; }; turncards() { :; }; packget() { printf -v "$2" %s 'area:'; }
-movedlocked() { :; }; blockclear() { :; }; signinback() { :; }; splitunnote() { :; }; wakeloop() { echo "$a" >> "$S/woke"; }
+movedlocked() { :; }; blockclear() { :; }; signinback() { :; }; splitunnote() { :; }; askother() { :; }; askunnote() { :; }; wakeloop() { echo "$a" >> "$S/woke"; }
 nowrefuse() { echo '[6,7]'; }; relsums() { echo '{"5":"'"$(printf 'a%.0s' {1..64})"'"}'; }; stdb() { [ "$1" = sync ]; }
 while IFS= read -r l; do
   # A line's leading NAME=value words are its environment; the rest, shell-quoted, control()'s arguments.

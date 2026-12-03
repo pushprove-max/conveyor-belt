@@ -6,7 +6,7 @@ its work kept, until you retry or close it.
 
 A card that is blocked with its work kept also shows as an open decision on the Board, once. The recommended option is
 "Retry keeping the work": the loop gives the card back as `conveyor.sh retry <issue>` does. Only your own answer releases a held issue:
-your answer on the Board, or one given with `decision.sh answer <id> <answer> --by owner`. When auto or the Foreman gives the answer, a held issue stays held until you release it. "Fresh retry" gives it back
+your answer on the Board, or one given with `decision.sh answer <id> <answer> --by owner`. When auto or the Foreman gives the answer, a held issue stays held until you release it, except for the hold of a card's question that you answered in the issue (see below). "Fresh retry" gives it back
 as `retry <issue> --fresh` does, and the next card builds from nothing. "Leave it held" changes nothing.
 The loop looks for answers after each wait of the `tunables.idle` setting in the pack, and acts on an answer then. If you
 retry or shut the card by hand first, the loop closes the decision and takes no step.
@@ -285,7 +285,9 @@ blocks the card in the same way, with the reason "<step>: the session changed no
 question>". Neither card gets a fix session or a review. Conveyor posts the reason on the issue and holds the issue,
 as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
 in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
-you, release the issue in **Held**. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
+you, release the issue in **Held**. If the issue was not held before the card blocked, a retry by the Foreman or by
+auto after your answer also releases it. If you held the issue yourself, before or after the block, it stays held
+until you release it. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
 click **Retry**. Before you click it, keep your answer on the card with `conveyor.sh decide <card> <answer>`. Retry
 refuses such a card until an answer comes after the card blocked: an edit of the issue's body or your comment on the
 issue, or a `decide` of a card with no GitHub issue. `conveyor.sh retry <issue | card id> --no-decision` gives the card

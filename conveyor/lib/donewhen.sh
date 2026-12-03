@@ -465,8 +465,10 @@ asks() { # <worktree>
 }
 # A session that changed nothing and waits for the owner (asks()) goes to the owner: no fix session, check or review
 # answers it (#466). The card is blocked with the decision (NEEDSOWNER, lib/records.sh) or the question as its reason,
-# posted on its issue, and once the blocked line is written its issue is held as `control hold` holds it, so no retry
-# (a Foreman's either) builds it again before the owner answers in the issue and gives the card back on the Board. A card
+# posted on its issue, and once the blocked line is written its issue is held as `control hold` holds it, noted as the
+# question's hold when no one held it before (askhold(), lib/control.sh). No retry (a Foreman's either) builds it again
+# before the owner answers in the issue (ownerdecided(), commands/retry.sh); a retry after that answer releases a
+# noted hold, and only the owner's releases another. A card
 # of issue 0 (a split part, a Foreman order) is blocked the same way and holds nothing; a main-red fix card (its entry in
 # the main-red record, with no push block) is not blocked here: with no change, it runs main's failing cases again
 # (nochange(), lib/followups.sh), which no answer replaces. Fails when the card blocked.
@@ -477,7 +479,7 @@ ownerwait() { # <card> <issue> <worktree> <step>
   if [[ $t == 'NEEDS-OWNER: '* ]]; then t="$4: $NEEDSOWNER${t#NEEDS-OWNER: }"; else t="$4: $ASKSOWNER$t"; fi
   block "$1" "$2" "$3" "$t" post || return 1
   [ "$2" != 0 ] || return 1
-  x=$(locked control hold "$2" 2>&1 >/dev/null) || echo "conveyor: card $1 waits for the owner, and #$2 could not be held: ${x:0:300}. Hold it with \`conveyor.sh control hold $2\`" >&2
+  x=$(locked askhold "$1" "$2" 2>&1 >/dev/null) || echo "conveyor: card $1 waits for the owner, and #$2 could not be held: ${x:0:300}. Hold it with \`conveyor.sh control hold $2\`" >&2
   return 1
 }
 # A build, fix or rebase session's line, with the Done-when check of its reply on it (doneWhen, and the reply's D<n>
