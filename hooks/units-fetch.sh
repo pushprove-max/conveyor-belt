@@ -52,7 +52,8 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 #   or down: <why>, as lib.sh waiter_state reads it from waiter.pid and waiter.log>
 # The waiter writes waiter.pid only once it holds waiter.lock, and holds it while it runs, so a live waiter.sh by that
 # pid holds the lock: the lock is not tried here, as a try that held it while a waiter started would make that waiter
-# stand down. A watcher is up while a child of the waiter runs its watch-<name>.sh. Nothing is started; a read writes only
+# stand down. A watcher is up while a child of the waiter runs its watch-<name>.sh, or the Python module
+#   pylib.foreman.watch_<name> that script execs into. Nothing is started; a read writes only
 #   the waiter's end line, once, when waiter_state finds the waiter gone with no end line in waiter.log.
 # foremandir <FD> goes before it, and is printed in any Conveyor project (a checkout with .conveyor/project.json), with
 # no Foreman set up yet: the folder
@@ -76,7 +77,9 @@ foreman_line() {
         live=1
         for w in conveyor limit alerts idle; do
           s=down
-          awk -v p="$wpid" -v n="/watch-$w.sh" '$2 == p && index($0, n) { f = 1 } END { exit !f }' <<<"$procs" && s=up
+          # The script, or the Python module a ported watcher execs into (its command line then names only the module).
+          awk -v p="$wpid" -v n="/watch-$w.sh" -v m="pylib.foreman.watch_${w//-/_} " \
+            '$2 == p && (index($0, n) || index($0 " ", m)) { f = 1 } END { exit !f }' <<<"$procs" && s=up
           watch="$watch${watch:+ }$w:$s"
         done
       fi

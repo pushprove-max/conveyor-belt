@@ -156,6 +156,25 @@ echo "$WP $A s1" > "$FD/waiter.pid"
 same 'the waiter.pid of an older engine still names its session' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:down\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 kill -- -"$WP"; wait "$WP" 2>/dev/null
+# Issue 2694: the limit, alerts and idle watchers exec into their Python module, as the real ones do, so their command
+# lines name only pylib.foreman.watch_<name>. Bug it catches: /units said those three were down while they ran.
+# Each stand-in writes a line to a FIFO from inside Python, so after its exec: the cases read one line a Python watcher
+# before they fetch, as a child count also counts a watcher still in its watch-<name>.sh (the old matcher's up).
+mkfifo "$T/ready"; exec 8<>"$T/ready"
+for w in limit alerts idle; do
+  printf '%s\n' "exec python3 -S -c 'import sys, time; open(sys.argv[2], \"w\").write(\"up\\n\"); time.sleep(60)' pylib.foreman.watch_$w \"$T/ready\"" \
+    > "$M/v/$A/conveyor/foreman/watch-$w.sh"
+done
+pyup() { for _ in $(seq "$1"); do read -r -t 10 -u 8 || echo "no Python watcher started (the FIFO $T/ready)"; done; } # <how many>
+waiter; pyup 3
+same 'watchers that run as their Python module are up' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:up idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+kill -- -"$WP"; wait "$WP" 2>/dev/null
+waiter alerts; pyup 2
+same 'a watcher that runs as its Python module and is gone is down' \
+  "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:up limit:up alerts:down idle:up\tlistening' "$WP" "$A" "$A")" "$(foreman)"
+kill -- -"$WP"; wait "$WP" 2>/dev/null
+exec 8<&-
 # D4: no role mark and no launcher settings: no Foreman is expected, so no line (the other machines above have no
 # Foreman folder at all, and their whole output has none).
 : > "$FD/session"
