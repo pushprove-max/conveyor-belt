@@ -163,10 +163,12 @@ t_mutstepsec() {
 # same tick is the check's search for files, and stays in sec (bug it catches: mutstep() dropped a check's seconds when
 # it checked no file). A check that then moves bash's
 # clock one second (no real wait) ends the runs one second after its start, and the lock wait, from the run's end to
-# the check's start, is in sec and the slot wait and in TEST_STEPWAITAT; the running hours' reader (runs(),
+# the check's start, is in sec and in TEST_STEPWAITAT; the running hours' reader (runs(),
 # pylib/snapshot/timerates.py) then gives the run's second before the wait and the check's after it. Bug it catches:
 # mutstep() moved the end by the check's seconds only, so the reader placed the check right after the run, before the
-# lock wait, and a check that ran in the next hour was counted in the hour before.
+# lock wait, and a check that ran in the next hour was counted in the hour before. The slot wait (TEST_STEPWAIT, the
+# test line's slotWait) stays 0: no test slot was waited for. Bug it catches: mutstep() added the records-lock wait to
+# the slot wait, so the Health summary (slotwait, lib/perf.sh) reported it as a test-slot wait.
 t_mutstepend() {
   setup '[]'; mkdir -p "$T/$CASE/cards" || fail "the cards folder could not be made"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
@@ -185,7 +187,7 @@ t_mutstepend() {
   [ -n "$s" ] && [ "$s" -ge 5 ] \
     || fail "mutstep with mutwhen=test, no changed test file and a clock tick in its search, after a one-second run that ended 3 seconds before it (sec=1), did not keep the search's second and the lock wait in sec (>= 5): $(cat "$T/$CASE/run.out")"
   read -r e end s w f t <<< "$(sed -n 's/^check: rc=0 e=\([0-9]*\) end=\([0-9]*\) sec=\([0-9]*\) wait=\([0-9]*\) at=\([0-9]*\):\([0-9]*\) $/\1 \2 \3 \4 \5 \6/p' "$T/$CASE/run.out")"
-  [ -n "$t" ] && [ "$f" = "$e" ] && [ $((t - e)) -ge 3 ] && [ "$end" = $((t + 1)) ] && [ "$s" = $((t - e + 2)) ] && [ "$w" = $((t - e)) ] \
+  [ -n "$t" ] && [ "$f" = "$e" ] && [ $((t - e)) -ge 3 ] && [ "$end" = $((t + 1)) ] && [ "$s" = $((t - e + 2)) ] && [ "$w" = 0 ] \
     || fail "mutstep with a one-second check after a one-second run that ended 3 seconds before it (TEST_STEPEND=now-3, sec=1): $(cat "$T/$CASE/run.out")"
   r=$(PYTHONPATH="$SRC" python3 -S -c 'import json, sys; from pylib.snapshot.timerates import runs; b, e, f, t = map(int, sys.argv[1:]); print(json.dumps(runs(b, e, [[f, t]])))' \
     $((end - s)) "$end" "$f" "$t")

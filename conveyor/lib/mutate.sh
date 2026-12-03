@@ -192,7 +192,7 @@ mutgate() { # <the card's worktree> [step: test or build]
 # check's), 2 the check could not run (MUTWHY says why). Its seconds, its waits for a slot too, are added to card()'s
 # sec, the step's time on its test line (bash's dynamic scope), and its waits for a slot (the growth of TEST_SLOTS) to
 # the step's slot wait (TEST_STEPWAIT, which stepwait() ended before the check), and when they were (the growth of
-# TEST_SLOTSAT) to TEST_STEPWAITAT, so they are not counted as running time; the end of the step's runs (TEST_STEPEND) moves to the check's end, with the wait before the check counted as above.
+# TEST_SLOTSAT) to TEST_STEPWAITAT, so they are not counted as running time; the end of the step's runs (TEST_STEPEND) moves to the check's end, with the wait before the check in sec and TEST_STEPWAITAT, not in the slot wait.
 mutstep() { # <worktree>
   local x s=$SECONDS c=$EPOCHSECONDS g=0 w=${TEST_SLOTS:-0} a=${#TEST_SLOTSAT}; mutgate "$1"; x=$?; s=$((SECONDS - s))
   # A check the rule Mutation checks did not run (MUTOFF) took no time: its seconds are 0, as bash's clock can tick
@@ -200,15 +200,17 @@ mutstep() { # <worktree>
   [ -z "${MUTOFF:-}" ] || s=0
   sec=$((sec + s))
   # A check that took seconds ends the step's runs (TEST_STEPEND) when it ended. A wait between stepwait end and its
-  # start (g, settle()'s records lock) is added to sec and to the slot wait, and when it was to TEST_STEPWAITAT, so the
-  # running hours place the runs before it and the check after it. A check that took none (Mutation checks off) leaves
-  # the end and sec alone: an end moved by that wait placed the step's runs that much later.
+  # start (g, settle()'s records lock) is added to sec, and when it was to TEST_STEPWAITAT, so the running hours place
+  # the runs before it and the check after it. It is not added to the slot wait (TEST_STEPWAIT, the test line's
+  # slotWait): no test slot was waited for, and the Board's Health reads that field as test-slot waits. A check that
+  # took none (Mutation checks off) leaves the end and sec alone: an end moved by that wait placed the step's runs that
+  # much later.
   # shellcheck disable=SC2034 # TEST_STEPEND is read by testrec() (lib/testrun.sh) and reusedrec() (lib/testcache.sh)
   [ -z "${TEST_STEPWAIT:-}" ] || {
     [ "$s" = 0 ] || [[ ! ${TEST_STEPEND:-} =~ ^[0-9]+$ ]] || {
       [ "$c" -le "$TEST_STEPEND" ] || { g=$((c - TEST_STEPEND)); TEST_STEPWAITAT+="$TEST_STEPEND:$c "; sec=$((sec + g)); }
       TEST_STEPEND=$((TEST_STEPEND + g + s)); }
-    TEST_STEPWAIT=$((TEST_STEPWAIT + g + ${TEST_SLOTS:-0} - w)); TEST_STEPWAITAT+=${TEST_SLOTSAT:a}; }
+    TEST_STEPWAIT=$((TEST_STEPWAIT + ${TEST_SLOTS:-0} - w)); TEST_STEPWAITAT+=${TEST_SLOTSAT:a}; }
   [ $x != 1 ] || printf 'conveyor: %s\n' "$MUTWHY" >> "$1.test"
   return $x
 }

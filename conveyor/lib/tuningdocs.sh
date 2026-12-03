@@ -181,8 +181,8 @@ tn_briefsize() {
 }
 # The card rules Conveyor gave its last card, as tn_briefsize() wrote them (the rules and the brief apart, each in
 # bytes), then the files cardrules() (lib/prompts.sh) puts them together from: the core rules (RULES, lib/paths.sh), the
-# pack's .conveyor/card-rules.md, and the area rule files of the pack's areas, of which a card gets those its issue
-# names. A fine row: Conveyor makes these, and no CLI limit applies to them.
+# pack's .conveyor/card-rules.md, and the area rule files of the pack's areas, each file once however many areas map
+# to it, of which a card gets those its issue names. A fine row: Conveyor makes these, and no CLI limit applies to them.
 tn_cardrules() {
   local id=conveyor-card-rules t='Conveyor card rules' d=${MAIN:-$PWD} b c p a=0 k=0 f n m=() fs=''
   if ! b=$(tn_brieffile) || [ ! -e "$b" ]; then m+=('last card none')
@@ -193,7 +193,7 @@ tn_cardrules() {
   else m+=("$c"); fi
   c=$(tn_bytes "${RULES:-${BASH_SOURCE[0]%/*}/../rules/card-core.md}") && m+=("core $c bytes") || m+=('core not found')
   p=$(tn_bytes "$d/.conveyor/card-rules.md") && m+=("pack $p bytes") || m+=('pack none')
-  if [ -f "$d/.conveyor/project.json" ] && ! fs=$(jq -r '.areas // {} | objects | to_entries[] | .value | strings' "$d/.conveyor/project.json" 2> /dev/null); then
+  if [ -f "$d/.conveyor/project.json" ] && ! fs=$(jq -r '[.areas // {} | objects | to_entries[] | .value | strings] | unique[]' "$d/.conveyor/project.json" 2> /dev/null); then
     m+=("areas not read: $(tn_tilde "$d/.conveyor/project.json") is not JSON")
   else
     while IFS= read -r f; do

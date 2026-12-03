@@ -533,6 +533,7 @@ t_tuningagyrules() {
 
 # Bugs it catches: the card rules not reported apart (the core, the pack and the area files summed into one number or
 # left out), a missing area file counted as 0 bytes with no word, a pack that is not JSON read as one with no areas,
+# an area file that two areas map to counted (and its bytes added, or its absence named) once per area, not once,
 # the card rules held to a CLI's limit (a core file over 32768 bytes given as an item), and the assembled rules and
 # brief of the last card not reported as tn_briefsize() wrote them: their sizes counted in characters, not bytes, an
 # earlier card's sizes kept over the last one's, and a size file that is not one record read as sizes. That
@@ -541,7 +542,7 @@ t_tuningcardrules() {
   local m=$T/$CASE/main
   mkdir -p "$T/$CASE/home" "$T/$CASE/state" || fail 'the fixture folders'
   tnbig "$T/$CASE/core.md" 40000; tnbig "$m/.conveyor/card-rules.md" 100; tnbig "$m/rules/x.md" 300; tnbig "$m/rules/y.md" 200
-  tnput "$m/.conveyor/project.json" '{"areas": {"x/**": "rules/x.md", "y/**": "rules/y.md", "z/**": "rules/z.md"}}'
+  tnput "$m/.conveyor/project.json" '{"areas": {"x/**": "rules/x.md", "y/**": "rules/y.md", "z/**": "rules/z.md", "w/**": "rules/x.md", "v/**": "rules/z.md"}}'
   F_RULES=$T/$CASE/core.md tnbudget
   tnhas '[.items[].id] == [] and (.fine[] | select(.id == "conveyor-card-rules") | .metric
     == "last card none, core 40000 bytes, pack 100 bytes, area file rules/z.md not found, areas 500 bytes in 2 files, of which a card gets the ones its issue names")' \
