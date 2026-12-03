@@ -252,9 +252,31 @@ again() { # <issue | card id> [fresh]
   CONVEYOR_RELEASEBY='' control release "$1" >/dev/null || { echo "conveyor: issue #$1 is held; release it with \`conveyor.sh control release $1\`" >&2; return 1; }
   echo "conveyor: issue #$1 was held; it is released, so the loop picks it again"
 }
+# A card whose last line is its picked line names no process (its worktree line, which does, comes later): it runs
+# only as a card of the loop (cardrun(), lib/run.sh), whose process and cards hold the run lock ($STATE.run). It ended
+# at its pick, its process gone, when nothing holds that lock, or when the loop's list of its cards (SAYS, turnsay(),
+# lib/run.sh) was written in a later second than the picked line and leaves it out. A list with no cards (sayself(),
+# a loop that has not ended a turn yet) or of that second, or a lock and list that cannot be read, leave it running.
+# A land-branch card (its picked line names a branch: landbranch(), lib/lane.sh) runs in its own command, and is left.
+# Bug (#2731): such a card was open for good, and retry said its process ran, though none did.
+pickgone() { # <card>
+  local t m
+  t=$(stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(objects | select(.card == $c and .step != "push")) | last
+    | select(. != null and .step == "picked" and (.branch | type) != "string") | .time | fromdate? // empty' 2>/dev/null) && [ -n "$t" ] || return 1
+  ! ( flock -n 9 ) 9>>"$STATE.run" 2>/dev/null || return 0
+  jq -e --arg c "$1" '(.cards | type) == "array" and (.cards | index($c) == null)' "$SAYS" >/dev/null 2>&1 \
+    && read -r m _ < <(p_mtimes "$SAYS") && [[ $m =~ ^[0-9]+$ ]] && [ "$m" -gt "$t" ]
+}
+PICKGONE='pick: its process was gone after its pick, before its first step, and no line said why'
 # An issue's card stuck in flight (its process gone or stopped, or no process of its step for the pack's stuck) is ended first,
-# blocked with its work kept, outside the lock (unstick(), lib/run.sh): retry then takes it as a blocked card.
-[[ ! $2 =~ ^[0-9]+$ ]] || unstick "$2"
+# blocked with its work kept, outside the lock (unstick(), lib/run.sh): retry then takes it as a blocked card. So is one
+# that ended at its pick (pickgone(), above), as endcard() ends a card whose process is gone.
+if [[ $2 =~ ^[0-9]+$ ]]; then
+  unstick "$2"
+  for pc in $(stdb ask issue cards "$2" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
+    ! pickgone "$pc" || ! endcard "$pc" "$2" "" pick "$PICKGONE" || echo "conveyor: card $pc ended at its pick: no line came after its picked line, and no process of it runs; it is blocked"
+  done
+fi
 # The open cards of <issue | card id> that health lists as stuck while their own process is alive (its stuck entry's
 # alive, with shut true), "<card> TAB <pid>" a line: retry() refuses such a card naming `conveyor.sh shut <card>`, the
 # step that ends it, after which retry takes it. A card shut leaves open (alive.shut false: aliveshut(), lib/views.sh),
@@ -305,4 +327,11 @@ OWNERSAID=unread
 # approval's retry (CONVEYOR_RETRYYES).
 [ -z "${CONVEYOR_RETRYYES:-}" ] || { packget owner.name RYOWNER && yesforms "$RYOWNER"; } \
   || { echo "conveyor: the pack's owner.name could not be read; nothing changed" >&2; exit 1; }
+# The `Depends on:` line that holds the issue (cardbaddeps | badrule: DEPS, lib/prompts.sh), as the pick and the
+# snapshot's held list name it (jq/upnext.jq): an empty one among them. Read of GitHub before the lock, and said on
+# stderr before the retry, whatever the retry does: a card given back is not picked while that line stands. A refusal
+# stays the last stderr line, the one the Board shows (dashboard_server_handler.py). Nothing when no such line holds
+# it, or the issue cannot be read. Bug (#2731): retry named a card's process, not that line.
+DEPSHOLD=''; [[ ! $2 =~ ^[0-9]+$ ]] || DEPSHOLD=$(ghissue "$2" fresh 2>/dev/null | jq -r "$DEPS"'cardbaddeps | badrule // empty' 2>/dev/null) || DEPSHOLD=''
+[ -z "$DEPSHOLD" ] || echo "conveyor: issue #$2 waits on $DEPSHOLD; the pick does not take it while that line stands" >&2
 locked again "$2" ${FRESH:+fresh}

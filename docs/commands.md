@@ -97,7 +97,11 @@
   asked with options (see `decide <card id> <option number>` below) is not checked.
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
-  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
+  it back. A card can also stop at its pick, with no line after it. When no loop runs, or the loop's list of its cards
+  was written after the pick and leaves that card out, `retry` says that the card ended at its pick, blocks it and
+  gives it back. When a `Depends on:` line holds the issue, an empty one too, `retry` first names that line: the pick
+  does not take the issue while that line stands. If `retry` then refuses, the reason it refuses is its last line.
+  `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
   card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
   the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the
   card's pid and, one per line, each process under it with its pid and its command line, cut to 120 characters.
