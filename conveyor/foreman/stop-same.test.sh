@@ -32,16 +32,19 @@ fixture() {
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     && printf '%s\nalpha: #7 landed\n' "$WAKE" > "$FD/last-wake.txt" || fail "the fixture was not made"
 }
-# same <uuid> <opening> <reply> <expected stdout>: stop.sh reply on a turn whose opening entry is <opening> (a meta entry,
-# as the waiter relays a wake, when it holds WAKE; else the owner's prompt) and which ends with <reply>: it exits 0 and
-# prints exactly the expected text.
+# same <uuid> <opening> <reply> <expected stdout>: stop.sh reply (HOOK) on a turn whose opening entry is <opening> (a
+# meta entry, as the waiter relays a wake, when it holds WAKE; else the owner's prompt) and which ends with <reply>: it
+# exits 0, prints the expected text, with the one newline the bash hook's jq put after it (nothing at all for an empty
+# one), byte for byte, and prints nothing on stderr, as the bash hook printed nothing there on these turns.
+HOOK=$SRC/stop.sh
 same() {
-  local out rc
+  local rc
   jq -cn --arg u "$1" --arg o "$2" --arg r "$3" --arg w "$WAKE" '{type: "user", uuid: $u, isMeta: ($o | contains($w)), message: {content: $o}},
     {type: "assistant", uuid: ("a-" + $u), message: {content: [{type: "text", text: $r}]}}' > "$T/$1.jsonl"
-  out=$(jq -cn --arg t "$T/$1.jsonl" '{session_id: "s1", transcript_path: $t, stop_hook_active: false}' | bash "$SRC/stop.sh" reply); rc=$?
-  [ "$rc" = 0 ] && [ "$out" = "$4" ] \
-    || fail "stop.sh reply on a turn opened by [$2] that ends with the reply [$3]: exit $rc, printed [$out]; the bash hook printed [$4]"
+  jq -cn --arg t "$T/$1.jsonl" '{session_id: "s1", transcript_path: $t, stop_hook_active: false}' | bash "$HOOK" reply > "$T/out" 2> "$T/err"; rc=$?
+  printf '%s' "${4:+$4$'\n'}" > "$T/want"
+  [ "$rc" = 0 ] && cmp -s "$T/want" "$T/out" && [ ! -s "$T/err" ] \
+    || fail "stop.sh reply on a turn opened by [$2] that ends with the reply [$3]: exit $rc, printed [$(cat -et "$T/out")] (\$ marks a newline), stderr [$(cat "$T/err")]; the bash hook printed [$(cat -et "$T/want")], stderr []"
 }
 # The bash hook's refusal of a reply to a wake that says <what> does not need the owner.
 wakeref() {
@@ -64,6 +67,20 @@ t_same() {
   same u6 'what now' "I haven't filed it yet. Want me to?" '{"decision":"block","reason":"Unfinished work in your reply (Want me to|haven'"'"'t filed). If it is yours to do (file, check, retry, fix), do it now and say it is done. Keep the line only when it truly needs the owner, and say why in the same sentence."}'
   # The same turn's next stop passes: the refusal marked the turn in reply-mark.
   same u6 'what now' "I haven't filed it yet. Want me to?" ''
+}
+
+# Bug: same() took the hook's stdout through $( ), which cuts its last newlines, and never read its stderr, so a port
+# that printed a blank line for Idle, or a warning on stderr, passed the byte-for-byte check above. Each stand-in hook
+# here is the real one with one such change, and same() must refuse it.
+t_strict() {
+  CASE=strict
+  fixture
+  local w=$'Wake:\n'$WAKE
+  printf 'bash %q "$@"; echo\n' "$SRC/stop.sh" > "$T/blank.sh"
+  printf 'bash %q "$@"; echo "stop.sh: warning" >&2\n' "$SRC/stop.sh" > "$T/warn.sh"
+  ( HOOK=$T/blank.sh; same s1 "$w" 'Idle' '' ) 2> /dev/null && fail "same() let a hook print a blank line for the reply Idle"
+  ( HOOK=$T/warn.sh; same s2 "$w" 'Idle' '' ) 2> /dev/null && fail "same() let a hook print a warning on stderr for the reply Idle"
+  ( same s3 "$w" 'Idle' '' ) || fail "same() refused the real hook's silence for the reply Idle"
 }
 
 # The default list is every t_ function in this file.

@@ -901,6 +901,7 @@
     "conveyor/foreman/stop-same.test.sh",
     "conveyor/foreman/tell.test.sh",
     "conveyor/foreman/waiter-fresh.test.sh",
+    "conveyor/foreman/waiter.test.sh",
     "conveyor/foreman/watch-alerts.test.sh",
     "conveyor/foreman/watch-idle.test.sh",
     "conveyor/foreman/watch-limit.test.sh"
