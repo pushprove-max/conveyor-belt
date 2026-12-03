@@ -33,7 +33,7 @@
   const SNAP = 6;            // panels that share a row end at the same line when they are this many grid rows apart or less
   const REFRESH_MS = 15000;
   const ALIVE_MS = 45000;   // the collector's heartbeat is written every 15 s; three misses is a stopped collector
-  const STALE_MS = 300000;  // a collection runs every 60 s
+  const STALE_MS = 300000;  // a collection runs every 60 s (more while idle: alive.js idleSec, status() in app-feed.js)
   // What every panel says when the page has had no data at all: what is not seen, and the one thing to try.
   // No data has loaded, so the page does not know of a build machine (remote()): it names none.
   const NOTHING = 'The page could not load the Board\'s data, so there is nothing to show yet. Press Restart the Board\'s feed, above.';

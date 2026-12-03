@@ -112,6 +112,40 @@ class Alive(unittest.TestCase):
             self.take(f, f.recs[0], BEAT, 0)
             self.assertEqual(self.alive()['host'], want, f'host {host!r}')
 
+    # idle.json (issue 2673): the Board's cycle runs every 600 s while it says idle, so it must say so only after
+    # IDLE_AFTER s of a live stream with no content line, and stop at the next one.
+    def idle(self):
+        with open(self.path('idle.json')) as fh:
+            return json.load(fh)
+
+    def test_idle_after_300_s_with_no_content_line_and_cleared_by_the_next(self):
+        # Bugs caught: no idle flag, so the Board polls every 60 s on an empty belt; a beat taken for content, so the
+        # flag is never set; a flag a content line on another record does not clear, so a card change waits 600 s.
+        f = self.feed([('r', '/h'), ('s', '/s')])
+        r, s = f.recs
+        self.take(f, r, SNAP, 0)
+        self.take(f, s, SNAP, 0)
+        self.take(f, r, BEAT, 299)
+        self.assertEqual(self.idle(), {'idle': False, 'since': ds.iso(START)}, 'idle before 300 s with no content line')
+        self.clock.t = START + 300
+        f.write(whole=False)  # the ticker's write
+        self.assertEqual(self.idle(), {'idle': True, 'since': ds.iso(START + 300)}, 'not idle after 300 s with no content line')
+        self.take(f, s, BEAT, 310)
+        self.assertTrue(self.idle()['idle'], 'a beat cleared idle')
+        self.take(f, s, LIVE, 320)
+        self.assertEqual(self.idle(), {'idle': False, 'since': ds.iso(START + 320)}, 'the next content line did not clear idle')
+
+    def test_a_stream_that_is_not_live_is_never_idle(self):
+        # Bug caught: a stream down for 300 s set idle, and the Board waited 600 s while no card change could reach it.
+        f = self.feed([('r', '/h')])
+        rec = f.recs[0]
+        self.take(f, rec, SNAP, 0)
+        self.clock.t = START + 1
+        f.down(rec, 'buildhost: no line in 30 s', False)
+        self.clock.t = START + 400
+        f.write(whole=False)
+        self.assertFalse(self.idle()['idle'], 'a stream that is down set idle')
+
 
 if __name__ == '__main__':
     unittest.main()

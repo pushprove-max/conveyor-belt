@@ -5,15 +5,15 @@
 # (`window.DASH = {...};`), which the static page in .claude/dashboard/ reads, through the page server's /events as it
 # changes, or every 15 s when that stream is not open, and beside it limit.json, the usage limit alone, which the
 # plugin's pane in Claude Code reads. No model call, ever.
-# No argument collects once; --loop collects every 60 s, serves the page (dashboard_server.py), runs the live Conveyor
-# feed (dashboard_stream.py) and is what --install runs as a user service; between cycles it also runs
-# sync-install.sh when it is beside this script (a release folder has none), which reinstalls the main checkout's
-# packages when they no longer match its lockfiles, and --update, which brings the main checkout forward to
-# origin/main and restarts the service on new code.
+# No argument collects once; --loop collects every 60 s (every 600 s while the live feed's idle.json says idle:
+# pause), serves the page (dashboard_server.py), runs the live Conveyor feed (dashboard_stream.py) and is what
+# --install runs as a user service; between cycles it also runs sync-install.sh when it is beside this script (a
+# release folder has none), which reinstalls the main checkout's packages when they no longer match its lockfiles, and
+# --update, which brings the main checkout forward to origin/main and restarts the service on new code.
 # The live feed: Conveyor's part comes from one long-lived `conveyor.sh watch` per record, which
 # dashboard_stream.py keeps in stream.json and publishes with --publish: data.js built again at once from that and
 # the other parts as the last cycle read them (cache/part-*.json), so a card's step is on the page in seconds while
-# the usage limit, the decisions and the lanes keep the 60 s cycle. A cycle reads Conveyor itself (the one ssh
+# the usage limit, the decisions and the lanes keep the cycle's pace. A cycle reads Conveyor itself (the one ssh
 # command below) only when stream.json is not fresh: the feed is not running.
 #
 # What it reads, each read only:
@@ -713,13 +713,13 @@ copy_view() {
 # alive -- the --loop heartbeat, $OUT/alive.js: the time now and the cycle stamps the loop left in $OUT/.cycle. The
 # page tells a slow cycle (fresh heartbeat, old data.js) from a stopped collector (no heartbeat) by it. `view` is a
 # checksum of the installed page files, as copy_view last worked it out ($OUT/.view; null before it has, which the
-# page does not compare): a page left open reloads when it changes. No page file is read here. `stream` is the live feed's stream-alive.json ({heardAt, host}) while under STREAM_FRESH s old, else null: the page counts the stream's age from it.
+# page does not compare): a page left open reloads when it changes. No page file is read here. `stream` is the live feed's stream-alive.json ({heardAt, host}) while under STREAM_FRESH s old, else null: the page counts the stream's age from it. `idleSec` is IDLE_CYCLE while idle (dashboard_service.sh), else null: the page's Stale waits that much longer.
 alive() {
   local at age=null view=null stream=null  # snapshotAgeSec: how old the published data.js is, null before the first
   at=$(stat -c %Y "$OUT/data.js" 2>/dev/null) && age=$(( $(date +%s) - at ))
   view=$(cat "$OUT/.view" 2>/dev/null) && [[ $view =~ ^[0-9]+$ ]] && view="\"$view\"" || view=null
   at=$(stat -c %Y "$OUT/stream-alive.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$STREAM_FRESH" ] && stream=$(jq -ces 'select(length == 1) | .[0] | select(type == "object" and keys == ["heardAt", "host"] and (.heardAt | type == "string" or . == null) and (.host | type == "string" or . == null))' "$OUT/stream-alive.json" 2>/dev/null) || stream=null
-  printf 'window.DASH_ALIVE = {"at":"%s","view":%s,"snapshotAgeSec":%s,"stream":%s,%s};\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$view" "$age" "$stream" \
+  printf 'window.DASH_ALIVE = {"at":"%s","view":%s,"snapshotAgeSec":%s,"stream":%s,"idleSec":%s,%s};\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$view" "$age" "$stream" "$(idle && echo "$IDLE_CYCLE" || echo null)" \
     "$(cat "$OUT/.cycle" 2>/dev/null || echo '"cycleStartedAt":null,"lastCycleSec":null')" > "$OUT/.alive.js.$BASHPID" \
     && mv -f "$OUT/.alive.js.$BASHPID" "$OUT/alive.js"
 }
@@ -768,7 +768,7 @@ case "${1:-}" in
             [ -z "$si" ] || [ "$si" = "${si_last-}" ] || echo "$si" | sed "s/^/$(date +%FT%T) /" >&2
             si_last=$si
             timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/$NAME.sh" --update
-            sleep 60 & wait $!; done ;;  # a foreground sleep would hold off the TERM trap that stops the server
+            pause; done ;;  # 60 s, 600 s while the live feed says idle (dashboard_service.sh)
   --publish) mkdir -p "$CACHE" || exit 1
              republish || { echo "dashboard: publishing the live feed FAILED; data.js keeps the last snapshot" >&2; exit 1; } ;;
   --history) mkdir -p "$CACHE" || exit 1

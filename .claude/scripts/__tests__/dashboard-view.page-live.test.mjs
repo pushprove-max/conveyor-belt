@@ -198,6 +198,27 @@ const bannerAsGuideSays = (w) => {
   assert.equal(w.document.getElementById('banner').hidden, hidden, `docs/board.md and the page differ on the line under the mark "${mark}"`);
 };
 
+// Bug caught (issue 2673): the page showed Stale, and told the owner to restart the feed, 300 s into a healthy idle
+// Board's 600 s cycle. alive.js's idleSec (dashboard.sh's alive) moves the line out by one idle cycle, no more.
+test('an idle Board is Stale only once its data is older than one idle cycle past the usual limit', () => {
+  const w = boot({ list: [] });
+  const word = () => w.document.getElementById('status').textContent;
+  deliver(w, full());
+  const beat = (idleSec) => {
+    refresh(w);
+    w.DASH_ALIVE = { at: iso(w.clock), view: null, snapshotAgeSec: 5, cycleStartedAt: null, lastCycleSec: null, stream: null, idleSec };
+    pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+    tick(w, 0);  // status() is drawn on the 1 s tick
+  };
+  for (let i = 0; i < 40; i += 1) { tick(w, 15000); beat(600); }
+  assert.equal(word(), 'Polling', 'given idleSec 600, data 600 s old on a beating idle Board read as Stale');
+  tick(w, 15000); beat(null);
+  assert.equal(word(), 'Stale', 'given idleSec null, data 615 s old did not read as Stale');
+  for (const odd of ['600', -600, 600.5]) { beat(odd); assert.equal(word(), 'Stale', `given idleSec ${JSON.stringify(odd)}, the page took it as idle`); }
+  for (let i = 0; i < 20; i += 1) { tick(w, 15000); beat(600); }
+  assert.equal(word(), 'Stale', 'given idleSec 600, data 915 s old (past 300 s + 600 s) did not read as Stale');
+});
+
 test('a first load that fails says so in every panel; a later one keeps the last snapshot', () => {
   // Each panel open: a collapsed panel is not drawn until it opens (dashboard-view.panel-collapsed.test.mjs).
   const w = boot({ list: [...OVERVIEW, ...BELT3D_IDS, 'board', 'machine', 'rules'], open: OVERVIEW_IDS });

@@ -382,6 +382,13 @@ into `alive.js`, and the page reads it about every 15 seconds. The Board makes i
 changes, so a belt with no work stays **Live**. When the build machine stops sending, or the Board's feed stops, the
 row stops saying **Live**. It then shows how long ago the Board last heard from the build machine.
 
+When the feed is live and no card changes for 300 seconds, the Board goes idle. The feed then sets the flag in
+`idle.json`, in the Board's folder. While the Board is idle, it reads the usage limit, the lanes and the accounts every
+600 seconds, not every 60 seconds, so they can be up to 600 seconds old. For this reason, the mark waits 600 seconds
+more before it says **Stale**. A new issue, a Board action and a card change
+show on the page as before. The first card change clears the flag, and the Board reads those parts again within 60
+seconds. When the stream from the build machine is down, or the feed stops, the Board does not go idle.
+
 Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
 this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
 more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last

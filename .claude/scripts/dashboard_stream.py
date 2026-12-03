@@ -16,10 +16,12 @@ is down), rebuilding ([{repo, lag}]: each live record whose host's last snapshot
 lag the seconds its kept snapshot is behind, counted to when this file was written)}. It writes stream.json only
 after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as
 it is. After every line, and every TICK seconds, it replaces <dashboard folder>/stream-alive.json (ALIVE: {heardAt,
-host}, under ALIVE_MAX bytes) and units-feed.json (below); dashboard.sh's heartbeat copies the alive file into
-alive.js, and the page counts the stream's age from that. After a line that changed something it
+host}, under ALIVE_MAX bytes), units-feed.json (below) and idle.json (IDLE: {idle, since}, idle_doc: idle after
+IDLE_AFTER s of a live stream with no content line, cleared by the next one; dashboard.sh's cycle runs every 600 s
+while it is set); dashboard.sh's heartbeat copies the alive file into alive.js, and the page counts the stream's age
+from that. After a line that changed something it
 has `dashboard.sh --publish` build data.js again from that and the slower parts the last cycle read, so a card's step
-reaches the page without waiting for the 60 s cycle, and the slow reads (the usage limit, GitHub, cost history) never
+reaches the page without waiting for the cycle, and the slow reads (the usage limit, GitHub, cost history) never
 hold it up. A build starts at most every GAP seconds: the changes in that time go into the next one, none is lost. A
 live line that changes only a running card's figures (figures_only) is built SLOW seconds after the last build (this
 feed's or the cycle's) at the soonest, as such a line comes every second while a step runs; any other change in that wait builds after GAP. A
@@ -57,6 +59,8 @@ GAP = 2.0    # s from the start of one build of data.js to the start of the next
 SLOW = 15.0  # the same, when the only changes since the last build are a running card's figures (figures_only)
 ALIVE = 'stream-alive.json'  # the feed's heartbeat, beside stream.json: {heardAt, host}
 ALIVE_MAX = 200  # bytes the alive file stays under: a host name that would make it longer is cut
+IDLE = 'idle.json'  # the idle flag, beside the alive file: {idle, since} (idle_doc); dashboard.sh's cycle slows by it
+IDLE_AFTER = 300.0  # s with no content line, on a live stream, after which the feed says idle
 OPEN = set()  # the ssh of every stream open now: each in a group of its own, so each is ended with this process
 
 
@@ -257,13 +261,23 @@ def alive_doc(d):
     return {'heardAt': heard, 'host': host}
 
 
-def put(out, d, whole=True):
+def idle_doc(d, content, now):
+    """The idle flag of the feed document d: {idle, since}. idle is true once the stream is live (d's stream.live) and
+    its last content line came at content, IDLE_AFTER s or more before now; since is when that began (content +
+    IDLE_AFTER), or, while not idle, when the last content line came. A stream that is not live is never idle: no card
+    change could end it."""
+    s = d.get('stream') if isinstance(d.get('stream'), dict) else {}
+    idle = s.get('live') is True and now - content >= IDLE_AFTER
+    return {'idle': idle, 'since': iso(content + IDLE_AFTER if idle else content)}
+
+
+def put(out, d, whole=True, idle=None):
     """<out>/stream.json replaced by d, whole: a reader never sees half of it; with whole false (a line that changed
     nothing, a tick) it is left as it is. Then <out>/units-feed.json: the same, each snapshot cut to what /units draws
-    (units_doc), so it stays under the cap /units reads under as the history grows. Last <out>/stream-alive.json
-    (alive_doc), the same way."""
+    (units_doc), so it stays under the cap /units reads under as the history grows. Then <out>/stream-alive.json
+    (alive_doc), the same way, and last <out>/idle.json (idle: idle_doc's), when given."""
     tmp = os.path.join(out, '.stream.json.%d' % threading.get_ident())
-    docs = ([('stream.json', d)] if whole else []) + [('units-feed.json', units_doc(d)), (ALIVE, alive_doc(d))]
+    docs = ([('stream.json', d)] if whole else []) + [('units-feed.json', units_doc(d)), (ALIVE, alive_doc(d))] + ([(IDLE, idle)] if idle else [])
     try:
         for name, doc in docs:
             with open(tmp, 'w') as f:
@@ -297,6 +311,7 @@ class Feed:
         self.built = time.monotonic() - GAP  # when the last build of data.js started (none yet: the first is not held)
         self.shown = None               # what of the stream the last publish showed: (live, error)
         self.gone = False               # the host file changed: stream.json is no longer this feed's
+        self.content = time.time()      # when the last content line came (the feed's start before the first): idle_doc
 
     # ---- one record's stream ----
     def follow(self, rec):
@@ -476,6 +491,7 @@ class Feed:
             elif kind == 'error':
                 self.take_error(rec, ev, now)
                 changed = True
+            self.content = now if changed else self.content  # a content line ends idle (idle_doc); a beat or clock line does not
         # stream.json is replaced before the publisher is told, so a publish that starts at once reads this change; a
         # line that changed nothing (a beat, a clock line) replaces only the small files (put).
         self.write(changed)
@@ -563,7 +579,10 @@ class Feed:
         end()
 
     def _write(self, d=None, whole=True):
-        put(self.out, d or self.doc(), whole)
+        d = d or self.doc()
+        with self.lock:
+            content = self.content
+        put(self.out, d, whole, idle_doc(d, content, time.time()))
 
     # ---- data.js, built again after a change: one build at a time, at most every GAP s (SLOW s while only figures
     # changed), and the changes during the wait or a build give one more ----
