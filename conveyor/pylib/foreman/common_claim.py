@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The functions of conveyor/foreman/lib.sh (and marks.sh) that the claim of the Foreman's role uses, by the same names,
-each doing what its bash twin does (lib.sh and marks.sh say why): the launcher file (launcher), the wait for the
-session's start (await_start), the list of former Foremen (forget, told), the claim itself (claim, claim_, claude_rec)
-and the session marks the shim reads (markfile, markindex, markdrop). The globals are common.py's (common.init)."""
+"""The functions the claim of the Foreman's role uses, ported from conveyor/foreman/lib.sh (and marks.sh) by the same
+names: the launcher file (launcher), the wait for the session's start (await_start), the list of former Foremen
+(forget, told), the claim itself (claim, claim_, claude_rec) and the session marks the shim reads (markfile, markindex,
+markdrop). launcher and await_start (lib.sh) and the marks (marks.sh) keep a bash twin, which says why, for the bash
+files that call them (commands/auto.sh, waiter.sh); the rest are here alone. The globals are common.py's (common.init).
+former: the sessions that held the role and lost it, one a line: "<id>" until it is told so at its next start, then
+"<id> told". Only a claim takes a session off it, so a former Foreman never takes the role back by a resume."""
 import fcntl
 import os
 import re
@@ -237,8 +240,11 @@ def _remark(sid):
 
 
 def claim_(sid):
-    """lib.sh claim_ (under claim.lock): the mark moves to sid; the session that held it goes on former, and its
-    waiter is stopped now, so its watchers exit before the new Foreman's waiter starts. 0 once done."""
+    """The claim (under claim.lock): the mark moves to sid (empty: the role off); the session that held it goes on
+    former, and its waiter is stopped now, so its watchers exit before the new Foreman's waiter starts: two Foremen
+    never run the same watchers. A claim by the session that holds the role replaces its Stop hook's waiter
+    (_waiter_end). Refused while mine is not understood (groups): which folder is the Foreman's cannot be told then,
+    and a mark in the wrong one would make a second Foreman. 0 once done."""
     if common.mine() is None or not _remark(sid):
         return 1
     # The Claude process of the session just marked, so a /clear in it keeps the role (start.py cleared_).
@@ -264,7 +270,8 @@ def _waiter_stop(sid):
 def _waiter_end(sid, pid, wsid):
     """_waiter_stop's end of the waiter of pid, which waits for session wsid."""
     # The session's own waiter is left running, but for its Stop hook's (no --held), replaced by one that listens
-    # until the next stop (lib.sh claim_ says why).
+    # until the next stop: that hook may be one the session no longer reads, in the same process (Claude Code's
+    # /restart, issue 594), which nothing outside it can tell. Its wakes stay pending for that stop.
     if wsid == sid:
         args = common._out(["ps", "-o", "args=", "-p", pid]) if re.fullmatch(r"[0-9]+", pid) else None
         if args is None or not re.search(r"/conveyor/foreman/waiter\.sh *$", args, re.MULTILINE):

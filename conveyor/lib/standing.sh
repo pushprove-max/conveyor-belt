@@ -9,8 +9,8 @@
 # ruling log, source "standing", with its kind (standinglog); the Foreman then tells the owner in one line (a
 # review-retry act the watcher takes and logs, and no one tells the owner of). What no kind and no auto pass may take,
 # as it waits for the owner, is heldlist's: the pack's auto.reserved and the owner's profile items.
-# Sourced by commands/auto.sh and lib/followups.sh, after lib/prompts.sh (packget), and by lib/views.sh and
-# foreman/lib.sh for HELDIN and automode alone.
+# Sourced by commands/auto.sh and lib/followups.sh, after lib/prompts.sh (packget), and by lib/views.sh for HELDIN and
+# automode alone. The Foreman's Python reads HELDIN from here (pylib/foreman/common_wake.py heldin).
 # Test seam: CONVEYOR_RULING_LOG (the ruling log).
 STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry)
 # How the decision of a card blocked by its review, after review-retry gave its issue back once, says so
@@ -30,7 +30,7 @@ automode() { jq -ce 'select(type == "object" and (.scope == "full" or .scope == 
 # a reserved "rea" holds "the rea check" and not "already" or "create" (issue 1657: such a block was left for the
 # owner by accident). An edge of the item that is not a letter, digit or _ (a path's "/", a "[security]" tag) needs no
 # boundary. heldin($l): true when the text holds one; heldnames($l): the ones it holds, in the list's order. Read by
-# lib/needsask.sh, lib/views.sh (landable), commands/auto.sh, lib/followups.sh and foreman/lib.sh (retryable).
+# lib/needsask.sh, lib/views.sh (landable), commands/auto.sh, lib/followups.sh and pylib/foreman/common_wake.py (retryable).
 # shellcheck disable=SC2034 # HELDIN is read by the files named above
 HELDIN='def heldre: (if test("\\A\\w") then "(?<!\\w)" else "" end) + gsub("(?<c>[\\\\^$.|?*+()\\[\\]{}])"; "\\\(.c)")
     + (if test("\\w\\z") then "(?!\\w)" else "" end);

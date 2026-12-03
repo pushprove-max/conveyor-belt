@@ -194,6 +194,28 @@ class CcPid(Base):
             f.write("{}")
         self.assertEqual(common.cc_pid(), str(os.getppid()))
 
+    def test_cc_pid_one_ps(self):
+        # Moved from foreman-title.test.sh (lib.sh cc_pid is gone). Bug caught: one ps for each ancestor, each a read
+        # of every process, made a claim or start slow on a busy machine (foreman-size.test.sh ran past its time limit
+        # under the test step's strace). The session here is the parent's parent, so the walk passes an ancestor.
+        real = shutil.which("ps")
+        gp = subprocess.run([real or "ps", "-o", "ppid=", "-p", str(os.getppid())], capture_output=True, text=True, check=False).stdout.strip()
+        if not gp.isdigit() or int(gp) <= 1:
+            self.skipTest(f"this process's parent has no parent of its own to walk to ({gp!r})")
+        os.environ["CLAUDE_CONFIG_DIR"] = self.t + "/claude"
+        os.makedirs(self.t + "/claude/sessions")
+        with open(f"{self.t}/claude/sessions/{gp}.json", "w", encoding="utf-8") as f:
+            f.write("{}")
+        # A ps on PATH that counts its calls in calls, then runs the real ps, so the walk is the real one.
+        os.makedirs(self.t + "/bin")
+        with open(self.t + "/bin/ps", "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\necho x >> '{self.t}/calls'\nexec '{real}' \"$@\"\n")
+        os.chmod(self.t + "/bin/ps", 0o755)
+        os.environ["PATH"] = self.t + "/bin:" + os.environ["PATH"]
+        self.assertEqual(common.cc_pid(), gp, f"the session's process, {gp}, the parent of this process's parent")
+        with open(self.t + "/calls", encoding="utf-8") as f:
+            self.assertEqual(len(f.read().split()), 1, "ps calls for one walk")
+
 
 class HostSsh(Base):
     def test_host_ssh(self):

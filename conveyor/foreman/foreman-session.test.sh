@@ -218,7 +218,7 @@ t_state_stop_over() {
   # Bug: #12, the highest open issue, was closed by hand; the next snapshot names nothing above 7, so a line written
   # before that snapshot about #12 was let through as if #12 were filed after it. #12 is on an indented continuation,
   # which has the dated item's time (bug: such a line had no time, so #12 was let through). The item's first line is an
-  # owed-check line, which is never named itself (owed.sh) but still gives its time to the line under it.
+  # owed-check line, which is never named itself (common.py owed_is) but still gives its time to the line under it.
   jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}, landed: [{issue: 5}]}' > "$FD/conveyor-snapshot-alpha.json"
   printf '%s\n' '- 2026-11-27 10:06 ET: OWED: check its readers' '  after #12 lands.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)

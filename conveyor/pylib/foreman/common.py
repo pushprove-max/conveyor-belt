@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The functions of conveyor/foreman/lib.sh that the Foreman's ported scripts use, by the same names in snake case,
-each doing what its bash twin does (lib.sh says why); parts 2 to 5 of the port add to it, with common_wake.py,
-common_claim.py (the claim of the role) and common_filing.py (the filing ask and the filing hooks' shared state). The
-bash copy of each stays in lib.sh while a bash file calls it.
+"""The Foreman's shared functions, ported from conveyor/foreman/lib.sh by the same names in snake case, with
+common_wake.py, common_claim.py (the claim of the role) and common_filing.py (the filing ask and the filing hooks'
+shared state). lib.sh keeps only the functions a bash file still calls (the hooks that stay bash: waiter.sh, its
+pollwait.sh, units-fetch.sh, rulings.sh); each of those does what its twin here does, and lib.sh says why. Each other
+function is here alone (issue 2685: pylib/tests/foreman/test_lib_callers.py fails on a lib.sh function no bash calls).
 
-init() is what sourcing lib.sh sets up: CONVEYOR_MAIN (exported), HOSTF, FD, NAME, MARK and PENDING. A script calls it
-first; a failure there exits 1, as `. lib.sh || exit 1` does. The tests set the globals directly."""
+init() sets what sourcing lib.sh sets up, CONVEYOR_MAIN (exported), HOSTF, FD, MARK and PENDING, and NAME, the
+Foreman's name (the host file's foreman.name, default "Foreman"). A script calls it first; a failure there exits 1, as
+`. lib.sh || exit 1` does. The tests set the globals directly."""
 import fcntl
 import json
 import os
@@ -84,7 +86,8 @@ def git_main():
 def init():
     """What sourcing lib.sh sets: CONVEYOR_MAIN (the launcher's, else this checkout's main, exported), HOSTF, FD (the
     Foreman's folder: CONVEYOR_FOREMAN_DIR, else `foreman` in the state folder of the first project mine names, when its
-    main is a folder here, else of CONVEYOR_MAIN), NAME, MARK and PENDING. Exits 1 when the state folder is not named."""
+    main is a folder here, else of CONVEYOR_MAIN), MARK and PENDING, and NAME. Exits 1 when the state folder is not
+    named."""
     global CONVEYOR_MAIN, HOSTF, FD, NAME, MARK, PENDING
     CONVEYOR_MAIN = _env("CONVEYOR_MAIN") or git_main()
     os.environ["CONVEYOR_MAIN"] = CONVEYOR_MAIN
@@ -213,8 +216,10 @@ def has_heading(text, title):
 
 
 def ledger(repo, main):
-    """The checkout whose .claude/metrics/decisions.jsonl is the record's ledger: main when it is a checkout here, else
-    this one when the record is named for its repository; None when neither is."""
+    """The checkout whose .claude/metrics/decisions.jsonl is the record's ledger: main when it is a checkout here (it
+    has .git: an empty folder at a path of the belt's host is none), else this one when the record is named for its
+    repository (mine matched it by repo_name: the Foreman writes and answers its decisions here); None when neither
+    is: its ledger is not on this machine."""
     if os.path.lexists(os.path.join(main, ".git")):
         return main
     if repo and repo == repo_name() and os.path.isdir(CONVEYOR_MAIN):
@@ -268,8 +273,10 @@ def marked():
 
 
 def cc_pid():
-    """The pid (a string) of the Claude Code process this runs under: the nearest ancestor with a sessions/<pid>.json;
-    None when there is none."""
+    """The pid (a string) of the Claude Code process this runs under: the nearest ancestor with a sessions/<pid>.json
+    (Claude Code's file for a running session); None when there is none. It reads the process table once and walks the
+    ancestors in it. Bug: one ps for each ancestor, each a read of every process, made a claim or start slow on a busy
+    machine (under the test step's strace, foreman-size.test.sh ran past its time limit)."""
     cc = _env("CLAUDE_CONFIG_DIR", _home() + "/.claude")
     try:
         ps = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], env=dict(os.environ, LC_ALL="C"),
@@ -632,7 +639,9 @@ def host_slug(main):
 
 def plugin_home():
     """Whether one of the Foreman's projects (mine) is the plugin's own repository: its checkout's remote (ledger) is
-    the one this plugin's plugin.json names, owner and name alike."""
+    the one this plugin's plugin.json names, owner and name alike (case aside). A record whose main is on another host
+    (its belt runs there) is read from the checkout this runs for. There the Foreman files a plugin problem itself
+    (stop.py, context.py)."""
     try:
         with open(os.path.join(CODE, "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
             u = _field(json.loads(f.read()), "repository")
@@ -649,7 +658,7 @@ def plugin_home():
     return False
 
 
-# The open lines of state.md (owed.sh OPENAWK, archive.py's split): an item starts at a line beginning '- DONE', or
+# The open lines of state.md (archive.py's split): an item starts at a line beginning '- DONE', or
 # beginning '- ' and ending ' - DONE', and runs over the indented lines after it; those items are left out.
 DONE_ITEM = re.compile(rb"- DONE|- .* - DONE[ \t]*\Z")
 
@@ -678,8 +687,8 @@ def open_lines(path):
 
 
 def owed_is(line):
-    """owed.sh owed_is: whether the line names an owed check (the word OWED in capitals, and "check", "beside",
-    "compare" or "list differences", each a whole word)."""
+    """Whether the line names an owed check (common_wake.owed_lines): the word OWED in capitals, and "check",
+    "beside", "compare" or "list differences", each a whole word ("checklist" names no check)."""
     return bool(re.search(r"(?:^|[\W_])OWED(?:[\W_]|$)", line)
                 and re.search(r"(?:^|[\W_])(?:check|beside|compare|list differences)(?:[\W_]|$)", line.lower()))
 

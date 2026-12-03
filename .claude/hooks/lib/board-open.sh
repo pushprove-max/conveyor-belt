@@ -14,7 +14,7 @@
 # Board from the checkout (CONVEYOR_BOARD_START_CMD, when set, runs in its place), its output goes to a file, one line
 # says so and names the file, and the tab opens once the Board answers. The check, the start and the opener (open on
 # macOS, xdg-open elsewhere) run in the background, holding the caller half a second at most.
-# board_cc_pid_: the Claude Code process this runs under, found as foreman lib.sh cc_pid finds it: the nearest
+# board_cc_pid_: the Claude Code process this runs under, found as the Foreman's cc_pid (conveyor/pylib/foreman/common.py) finds it: the nearest
 # ancestor with a sessions/<pid>.json (Claude Code's file for a running session); prints nothing when there is none.
 board_cc_pid_() {
   local p cc=${CLAUDE_CONFIG_DIR:-$HOME/.claude}

@@ -459,7 +459,11 @@ or not up to date. When the start cannot write it, the start's text begins with 
 start's `foreman.sh` command then may not run, or may run the command that is already there.
 
 `foreman.sh` is Python: it runs `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit
-status.
+status. The other Foreman scripts in `conveyor/foreman/` (the watchers, the stop and filing checks, `note.sh` and
+`tell.sh`) are Python too, each at its own path. These files stay bash: the waiter (`waiter.sh`), which
+runs after each tool call, at each prompt, at each session start and at each stop, the filing hook (`filing-hook.sh`),
+which runs before and after each Bash command, the session marks (`marks.sh`), the watcher's wait between two polls
+(`pollwait.sh`, the Board's own wait) and the shared functions they use (`lib.sh`).
 
 A card that moves from one step to the next, as from build to review, gives no wake.
 

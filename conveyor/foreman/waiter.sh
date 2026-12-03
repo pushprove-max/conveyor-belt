@@ -19,7 +19,7 @@
 # then takes the lock), as that waiter would hold the lock and relay its wakes to no one. A session that goes on in
 # the same process (Claude Code's /restart) no longer reads its old hook: that hook's waiter ends at the first wake its
 # stderr does not take (deliver), its wake left pending; the next stop of the session replaces it, as a stop takes
-# over from any waiter that runs, and a claim of the session replaces it at once (lib.sh claim).
+# over from any waiter that runs, and a claim of the session replaces it at once (pylib/foreman/common_claim.py claim).
 # --start is the SessionStart hook (asyncRewake, issue 1172), which hooks.json runs as CONVEYOR_WAITER_START=1 with no
 # argument, so an older engine the shim selects runs it as a stop and never sends a usage error as a wake: a session
 # that Claude Code starts or resumes with no one typing runs no turn, so no other hook would start its waiter. It is the waiter that can wake the session, as the
@@ -72,12 +72,15 @@ AFTER=''
 [ -n "$MODE" ] || AFTER=$(jq -r '.stop_hook_active | booleans' <<<"$IN" 2>/dev/null)
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 0
-# reidle.sh: IDLETEXT, for pending_run, which --check never runs (it delivers nothing).
-[ "$MODE" = --check ] || . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || exit 0
+# IDLETEXT: idle.py's idle line text (idle-fresh.sh --text), for pending_run, which --check never runs. Read here at the
+# start, not at a relay: the install can be removed while the waiter runs, and its WATCHER DOWN wake must still go.
+# exec 7>&- first in the $(...) subshell: a --held waiter holds waiter.lock on fd 7, and neither the subshell nor the
+# read may hold it on past a TERM to the waiter (the next hook would find the lock held and start no waiter).
+[ "$MODE" = --check ] || { IDLETEXT=$(exec 7>&- 2>/dev/null; exec bash "$FHERE/idle-fresh.sh" --text) && [ -n "$IDLETEXT" ]; } || exit 0
 # The session's own SessionStart hook (foreman.sh start), which runs beside this one, may mark it the Foreman or claim
 # it again (the launcher's session, a resume or fork that adopts the mark, a /clear in the Foreman's process, a new
-# session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it (lib.sh
-# claim). So --start waits until that hook has ended, however the mark reads: the hook writes the session to
+# session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it
+# (common_claim.py claim). So --start waits until that hook has ended, however the mark reads: the hook writes the session to
 # $FD/started (lib.sh await_start), at most 10 s; then the mark is read once.
 [ "$MODE" != --start ] || [ -z "$SID" ] || await_start "$SID"
 foreman "$SID" || exit 0
@@ -124,12 +127,12 @@ fi
 held() { [[ $1 =~ ^[0-9]+$ ]] && ps -o args= -p "$1" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh --held'; }
 # waiter.pid (in the Foreman's folder, lib.sh FD), "<pid> <commit it runs from, - from a checkout> <session's process>
 # <session>", names
-# the live waiter: a claim by another session of the same Foreman stops it (lib.sh claim), and an update keeps that
+# the live waiter: a claim by another session of the same Foreman stops it (common_claim.py claim), and an update keeps that
 # commit's install. The session is last, as it may be empty. The mark is read again once waiter.pid is written: a claim or off
 # between the first check and then read the old waiter.pid, so it is this waiter that stands down.
 mkdir -p "$FD" || exit 0
 # --start takes waiter.lock under claim.lock (fd 9, freed by lockfree once waiter.pid names it), as a claim stops and starts the
-# session's waiter under it (lib.sh claim_): a claim beside this hook (foreman.sh start) ends before this reads
+# session's waiter under it (common_claim.py claim_): a claim beside this hook (foreman.sh start) ends before this reads
 # waiter.pid, or reads the waiter.pid this writes, never one this waiter is stopping. Each way out until then frees it
 # by lib.sh lockfree, which writes the free's turn first, so a claim's wait that ends as the lock changes hands goes on.
 [ "$MODE" != --start ] || { exec 9>>"$FD/claim.lock" && lockturn && trap lockfree EXIT; } || exit 0
@@ -279,7 +282,8 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
   lost=false
   if [ "$AFTER" = true ]; then
     { read -r sent < "$FD/sent-stop"; } 2>/dev/null || sent=''
-    [ -z "$sent" ] || ! grep -qxF -- "$sent" "$REFUSED" 2>/dev/null || lost=true
+    # refused-stops: the stops a hook refused (stop.sh: pylib/foreman/common.py refused_put), one stop_key a line.
+    [ -z "$sent" ] || ! grep -qxF -- "$sent" "$FD/refused-stops" 2>/dev/null || lost=true
   fi
   for f in "$PENDING"/*.wake.sent-*; do
     [ -f "$f" ] || continue

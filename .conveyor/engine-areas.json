@@ -2075,7 +2075,6 @@
 {"area": "cmd-snapshot", "test": "snapyou.test.sh"}
 {"area": "cmd-snapshot", "test": "snapidle.test.sh"}
 {"area": "cmd-snapshot", "test": "snapfeed.test.sh"}
-{"area": "cmd-snapshot", "file": "conveyor/lib/reidle.sh"}
 {"area": "cmd-snapshot", "file": "conveyor/pylib/foreman/idle.py"}
 {"area": "cmd-snapshot", "file": "conveyor/pylib/foreman/idle_fresh.py"}
 {"area": "cmd-snapshot", "file": "conveyor/pylib/foreman/watch_conveyor.py"}

@@ -687,7 +687,7 @@ health() {
              ($testout[.[0].card] | select(. != null and $l.step == "start") | {last: .})
              | [.last, .progress] | map(strings) | max | strings] | max)}] as $c
     # reviewRetried: the card came after review-retry gave its issue back (reviewretried(), above),
-    # so review-retry gives it back no more (foreman/lib.sh retryable()).
+    # so review-retry gives it back no more (pylib/foreman/common_wake.py retryable()).
     | retrylines($old) as $all
     | ($c | map(select(.end.step == "blocked") | {card, issue, reason: .end.reason, since: .end.time}
         + (if (.issue | numbers) > 0 and reviewretried(.issue; $all) != null then {reviewRetried: true} else {} end))) as $b

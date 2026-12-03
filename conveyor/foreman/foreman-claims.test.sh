@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Foreman mode's claims (foreman.sh claim, lib.sh locked, waiter.sh --start): claims at once, the waits at
+# Foreman mode's claims (foreman.sh claim, common.py locked, waiter.sh --start): claims at once, the waits at
 # claim.lock while the lock changes hands or one holder keeps it, and the start's line on an old engine. The other
 # Foreman session cases are in foreman-session.test.sh.
 set -uo pipefail
@@ -100,10 +100,28 @@ grep -qF 'alpha: #40 landed' "$FD"/pending/*.wake || fail "the awaited issue's l
 
 # Bug (issue 1687): claim.lock's wait was a fixed 30 s, so of ten claims at once on a loaded machine five gave up before
 # their turn, though no holder was stuck. A claim waits while the lock changes hands, and gives up, with its message,
-# only when one holder keeps it for a whole wait (CONVEYOR_FOREMAN_LOCK_WAIT, 1 s here). hold <name>: lib.sh locked,
-# which writes its pid to $T/<name>.held and keeps claim.lock until a line comes on the fifo $T/<name>; held <name> waits
-# for it. The case's end kills each process kept at a fifo ($T/*.held, $T/gate*/pid<n>): a failed check blocks none.
-hold() { mkfifo "$T/$1"; trap 'kill $(cat "$T"/*.held "$T"/gate*/pid* 2>/dev/null) 2>/dev/null' EXIT; (. "$SRC/lib.sh" && locked bash -c 'echo $$ > "$1.held"; read -r _ < "$1"' _ "$T/$1") & }
+# only when one holder keeps it for a whole wait (CONVEYOR_FOREMAN_LOCK_WAIT, 1 s here). hold <name>: a claim's own
+# take of claim.lock (pylib/foreman/common.py locked, the twin of lib.sh lockturn and lockfree) around a bash that
+# writes its pid to $T/<name>.held and keeps the lock until a line comes on the fifo $T/<name>; held <name> waits for
+# it. With GAP set, the take, once it has the lock but before it writes its turn, writes its pid to $GAP.held and waits
+# for a line on the fifo $GAP. The case's end kills each process kept at a fifo ($T/*.held, $T/gate*/pid<n>): a failed
+# check blocks none.
+PYHOLD='import os, subprocess, sys
+from pylib.foreman import common
+real = common._flock_wait
+def wait(fd, sec):
+    ok = real(fd, sec)
+    g = os.environ.get("GAP")
+    if ok and g:
+        with open(g + ".held", "w") as f:
+            f.write(str(os.getpid()))
+        with open(g) as f:
+            f.readline()
+    return ok
+common._flock_wait = wait
+common.init()
+sys.exit(common.locked(subprocess.call, ["bash", "-c", "echo $$ > \"$1.held\"; read -r _ < \"$1\"", "_", sys.argv[1]]))'
+hold() { mkfifo "$T/$1"; trap 'kill $(cat "$T"/*.held "$T"/gate*/pid* 2>/dev/null) 2>/dev/null' EXIT; (PYTHONPATH="$SRC/.." exec python3 -S -c "$PYHOLD" "$T/$1") & }
 held() { wait_until "[ -s '$T/$1.held' ]" || fail "the holder $1 did not take claim.lock"; }
 # PYCLAIM <session>: the claim foreman.sh runs (pylib/foreman/main.py claim <session>), in a process of its own, with
 # each of its waits at claim.lock (common._flock_wait on that file) first doing what the environment names, as the
@@ -154,13 +172,11 @@ ada
 # The claims' waits at claim.lock are held back at their gate folders (GATE, PYCLAIM): each waits first for a line on
 # the fifo $GATE/go<n> (its nth wait), after writing $GATE/call<n>, then runs the real wait for its whole time and
 # writes its status to $GATE/rc<n>: the test, not the clock, picks who holds the lock while each wait runs. With GAP
-# set, a bash take of claim.lock, once it has it but before it writes its turn, writes its pid to $GAP.held and waits
-# for a line on the fifo $GAP. With HOLD set, flock -n 7 (the start hook's next step once it holds claim.lock) writes
+# set, a holder's take (hold) stops before it writes its turn. With HOLD set, flock -n 7 (the start hook's next step once it holds claim.lock) writes
 # its pid to $HOLD.held and waits for a line on the fifo $HOLD: the line "exit" ends the hook there, any other goes on.
 flock() {
   local l
-  if [ -n "${GAP:-}" ] && [ "${1:-}" = -w ] && [ "${3:-}" = 9 ]; then command flock "$@" || return; echo "$BASHPID" > "$GAP.held"; read -r _ < "$GAP"; return 0
-  elif [ -n "${HOLD:-}" ] && [ "$*" = '-n 7' ]; then echo "$BASHPID" > "$HOLD.held"; read -r l < "$HOLD"; [ "$l" != exit ] || exit 0; fi
+  if [ -n "${HOLD:-}" ] && [ "$*" = '-n 7' ]; then echo "$BASHPID" > "$HOLD.held"; read -r l < "$HOLD"; [ "$l" != exit ] || exit 0; fi
   command flock "$@"
 }
 # A holder writes a turn as it frees claim.lock, so a wait that ends after the next take but before that taker writes
@@ -172,12 +188,12 @@ flock() {
 echo 'w0 2026-01-01T00:00:00Z' > "$FD/session"; echo w0 > "$FD/started"; mkfifo "$T/b" "$T/b2" "$T/dgap" "$T/egap" "$T/fgap"
 (mktemp() { return 1; }; export -f flock mktemp; export HOLD=$T/b CONVEYOR_WAITER_START=1; exec bash "$SRC/waiter.sh" <<<'{"session_id":"w0"}') > "$T/b.out" 2>&1 & held b
 claimer c1 "$T/gate1"; c1p=$cp; GAP=$T/dgap hold d; echo > "$T/b"; held dgap
-waitsagain c1 "$T/gate1" 'the start hook (waiter.sh --start, input {"session_id":"w0"}) freed it at waiter.pid and lib.sh locked took it'
-# 2. d (lib.sh locked) writes its turn and holds claim.lock while c2's first wait is held back; d frees it, and e takes
+waitsagain c1 "$T/gate1" 'the start hook (waiter.sh --start, input {"session_id":"w0"}) freed it at waiter.pid and common.py locked took it'
+# 2. d (common.py locked) writes its turn and holds claim.lock while c2's first wait is held back; d frees it, and e takes
 # it but does not yet write its turn.
 echo > "$T/dgap"; held d
 claimer c2 "$T/gate2"; c2p=$cp; GAP=$T/egap hold e; echo > "$T/d"; held egap
-waitsagain c2 "$T/gate2" 'lib.sh locked freed it and another lib.sh locked took it'
+waitsagain c2 "$T/gate2" 'common.py locked freed it and another common.py locked took it'
 # 3. b2, the start hook of w0 again, takes claim.lock once e frees it, and holds it while c3's first wait is held back;
 # b2 ends before it writes waiter.pid (its exit frees the lock, as when another waiter runs), and f takes it but does
 # not yet write its turn.
@@ -185,7 +201,7 @@ echo > "$T/egap"; held e; echo w0 > "$FD/started"
 (export -f flock; export HOLD=$T/b2 CONVEYOR_WAITER_START=1; exec bash "$SRC/waiter.sh" <<<'{"session_id":"w0"}') > "$T/b2.out" 2>&1 &
 echo > "$T/e"; held b2
 claimer c3 "$T/gate3"; GAP=$T/fgap hold f; echo exit > "$T/b2"; held fgap
-waitsagain c3 "$T/gate3" 'the start hook (waiter.sh --start, input {"session_id":"w0"}) freed it by its exit and lib.sh locked took it'
+waitsagain c3 "$T/gate3" 'the start hook (waiter.sh --start, input {"session_id":"w0"}) freed it by its exit and common.py locked took it'
 echo > "$T/fgap"; held f; echo > "$T/f"
 echo > "$T/gate1/go2"; wait "$c1p" || fail "a claim that waited again for claim.lock (foreman.sh claim c1) failed once the lock was free: $(cat "$T/c1")"
 echo > "$T/gate2/go2"; wait "$c2p" || fail "a claim that waited again for claim.lock (foreman.sh claim c2) failed once the lock was free: $(cat "$T/c2")"

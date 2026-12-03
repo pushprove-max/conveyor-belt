@@ -10,7 +10,7 @@ Only a snapshot shown built after the last change of the control record and the 
 recordsNewer both false, commands/snapshot.sh) tells: the kept one, read first, can be older than a release made while
 the wake waited, and its empty queue then reads idle; an engine pinned from before controlNewer gives no controlNewer.
 Any other one is read again with --fresh. A record whose snapshot does not read, or is no JSON object, keeps its line:
-the watcher marked the idle key reported when it put the wake (lib/reidle.sh putnow), so a line taken out on a guess
+the watcher marked the idle key reported when it put the wake (watch_conveyor.py putnow), so a line taken out on a guess
 would never wake again while the project stays idle. A record whose fresh read fails too (past ask's limit, as a long
 rebuild is) has only a snapshot that can be stale: its line is neither relayed nor lost, but held back (below). A line
 held back so stays held back while its record does not read: no read has shown that project idle.
@@ -21,7 +21,8 @@ leaves its wake and goes in a file of its own, pending/<name>.later, which the n
 <name>.wake, before it reads, so the next stop reads it again. deliver runs this last.
 A wake the watcher puts after the list below (during a record's read, or after the last one) was read by no check
 here, and a release can have come since its idle line was put: it is not changed here, and pending_run (given the
-list) does not relay it when it has an idle line; the next deliver reads it.
+list) does not relay it when it has an idle line; the next deliver reads it. `idle-fresh.sh --text` prints that line's
+text (IDLETEXT) alone, which waiter.sh reads at its start for pending_run: idle.py holds the one copy of it.
 fd 7 (the waiter's waiter.lock) is closed first: a read of a kept snapshot that is due starts its rebuild in the
 background (commands/snapshot.sh), which would hold the lock past the waiter's end, and the next stop would wait on it."""
 import glob
@@ -202,6 +203,9 @@ def takeout(wakes, out):
 
 
 def main():
+    if sys.argv[1:] == ["--text"]:
+        print(IDLETEXT)
+        return 0
     try:
         os.close(7)
     except OSError:

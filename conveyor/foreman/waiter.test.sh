@@ -144,6 +144,8 @@ belt() {
   BW="bash $SRC/watch-conveyor.sh"
   blocked
 }
+# claim <session>: foreman.sh claim's claim (pylib/foreman/common_claim.py), with no Board opened and no start text.
+claim() { PYTHONPATH="$SRC/.." python3 -S -c 'import sys; from pylib.foreman import common, common_claim; common.init(); sys.exit(common_claim.claim(sys.argv[1]))' "$1"; }
 blocked() { # [<issue>]
   jq -n --arg i "${1:-}" '{belt: [], queue: {next: [{issue: 99}], waiting: []}, open: {held: []}, suites: [],
     health: {time: "2025-11-15T12:00:00Z", loop: true, gh: true, waiting: [], stuck: [], pushFailingSince: null,
@@ -225,7 +227,7 @@ fixture oldpid; belt # a claim needs a host file with records
 flock "$FD/waiter.lock" sleep 600 & hp=$! # sleep: the stand-in older waiter, which holds the lock
 wait_until "! flock -n '$FD/waiter.lock' true"
 echo "$hp - s1" > "$FD/waiter.pid"
-(. "$SRC/lib.sh" && claim s1) || fail "the claim failed"
+claim s1 || fail "the claim failed"
 kill -0 "$hp" 2>/dev/null || fail "the claim stopped the older waiter of the session that claimed the role again"
 kill "$hp"
 }
@@ -300,12 +302,12 @@ put 'Alert: blocked #6'; wait "$s2"; rc=$?
 # never got it. The new session's first stop delivers it.
 t_claimed() {
 fixture claimed; belt # a claim needs a host file with records
-(. "$SRC/lib.sh" && claim s1) || fail "the claim by s1 failed"
+claim s1 || fail "the claim by s1 failed"
 put 'Alert: blocked #8'
 after false s1; rc=$?
 [ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: blocked #8' ] || fail "s1's stop did not relay the wake (exit $rc): $(cat "$T/wake")"
 h=$(wpid); isheld "$h" || fail "no waiter listens after s1's stop"
-(. "$SRC/lib.sh" && claim s2) || fail "the claim by s2 failed"
+claim s2 || fail "the claim by s2 failed"
 kill -0 "$h" 2>/dev/null && fail "the claim did not stop s1's waiter"
 after false s2; rc=$?
 [ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: blocked #8' ] || fail "the new Foreman's first stop did not deliver the wake (exit $rc): $(cat "$T/wake")"
@@ -402,9 +404,9 @@ put 'Alert: blocked #5'; wait "$s"; rc=$?
 # D2. Bug: the claim in the restarted session left the old waiter, as its session and process were the same.
 t_reclaim() {
 fixture reclaim; belt # a claim needs a host file with records
-(. "$SRC/lib.sh" && claim s1) || fail "the claim by s1 failed"
+claim s1 || fail "the claim by s1 failed"
 reader s1; old=$(wpid); restarted
-(. "$SRC/lib.sh" && claim s1) || fail "the claim by s1 in the restarted session failed"
+claim s1 || fail "the claim by s1 in the restarted session failed"
 WAIT_CEILING=$(loadlimit 20) wait_until "! kill -0 $old 2>/dev/null" || fail "the claim left the waiter whose hook is gone running" # its lock is freed just before its parent reaps it
 h=$(wpid); [ "$h" != "$old" ] && isheld "$h" || fail "the claim started no new waiter: waiter.pid names $h"
 }

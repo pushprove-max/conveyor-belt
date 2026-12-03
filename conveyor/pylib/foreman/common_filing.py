@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The functions of conveyor/foreman/lib.sh that foreman.sh's ask and its filing hooks use, by the same names, each
-doing what its bash twin does (lib.sh says why): the whole ask (ask, with the checks of an issue the Foreman files,
+"""The functions that foreman.sh's ask and its filing hooks use, ported from conveyor/foreman/lib.sh by the same
+names (ask, benefit_line and askfiling keep a bash twin there, which says why, for the waiter's health reads and pollwait.sh's note renewals): the
+whole ask (ask, with the checks of an issue the Foreman files,
 benefit_line, and askfiling), and the filing hooks' shared state in the folder of filings SF for the Bash call TID
 (ends, mark, unmark, kept_file, kept_put, kept_hold). SF and TID are set by the caller (main.py)."""
 import os
@@ -178,7 +179,9 @@ def _ended(fin):
 
 def ends():
     """Under the shared lock: each end left in $SF/ended takes its line from $SF/in (its first 3 fields); a line added
-    over 600 s ago (its 4th field, epoch seconds; with none, the file's mtime) is dropped, said on stderr."""
+    over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the file's mtime) is dropped, said on
+    stderr (a call another hook refused gets no filed hook); a line kept is kept whole, as an older engine ends its own
+    by the whole line."""
     fin = SF + "/in"
     try:
         m = int(os.stat(fin).st_mtime)
@@ -211,8 +214,12 @@ def ends():
 
 
 def mark(repo, main):
-    """Before a command that may file an issue runs, marks the record (control filing on), listed in $SF/marked.
-    (0, "") once marked; else (the record command's status, why it is not marked)."""
+    """Before a command that may file an issue runs, marks the record (control filing on), listed in $SF/marked, so
+    its loop holds every issue opened from now on from its first sight, a follow-up too (adopted(), lib/control.sh),
+    which it otherwise passes over: else it could pick a follow-up the command filed before filed holds it. An engine
+    before the mark (the record's pin) refuses it as a usage error (2): its loop reads no mark and passes over a
+    follow-up, so that is not marked either. (0, "") once marked; else (the record command's status, 124 at the ask
+    limit, and why it is not marked)."""
     rc, c = ask(repo, main, "control", "filing", "on", capture=True, merge=True)
     c = c.rstrip("\n")
     if rc != 0:
@@ -230,8 +237,9 @@ def mark(repo, main):
 
 
 def unmark():
-    """Under the shared lock, once no filing is in flight: takes each listed mark off (control filing off); a record
-    in $SF/held is passed over. The records whose mark stays, still listed, each a line."""
+    """Under the shared lock, once no filing is in flight (queue_again): takes each listed mark off (control filing
+    off, which holds what was opened since it was set, a follow-up too); a record in $SF/held is passed over, as its
+    Queue (control start queue filed) takes the mark off too. The records whose mark stays, still listed, each a line."""
     left = []
     recs = common.records(quiet=True) or []
     for repo in _lines(SF + "/marked"):
@@ -256,7 +264,10 @@ def unmark():
 
 
 def kept_file():
-    """This filing's list of the records that started new issues held before it began (the owner's Held)."""
+    """This filing's list of the records that started new issues held before it began (the owner's Held): the UTC
+    time it began on its first line, a record a line after. No filing ends that Held, so no Queue of filed's holds what
+    the command files there, and once its mark is off (unmark) the loop's own hold passes over a follow-up (adopted(),
+    lib/control.sh): kept_hold holds them."""
     return f"{SF}/kept-{re.sub(r'[^A-Za-z0-9_-]', '_', TID)}"
 
 

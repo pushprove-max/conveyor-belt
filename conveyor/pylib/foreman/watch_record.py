@@ -22,7 +22,7 @@ SEEN: str = ""  # conveyor-reported.txt: "<repo>/<key>" of each problem reported
 HELDF: str = ""  # conveyor-held.txt (holdlandings(), watch_conveyor.py)
 KINDS: str = ""  # .claude/scripts/dashboard_needs.json
 RECS_TEXT: str = ""  # RECS as lib.sh mine prints them, "<repo> TAB <main>" a line
-PROBLEMS: str = ""  # watch_jq.problems() with owed.sh's def
+PROBLEMS: str = ""  # watch_jq.problems()
 RECS: list[tuple[str, str]] = []
 WS = re.compile(r"[ \t\n\v\f\r]+")  # tr's [:space:]
 NUM = re.compile(r"[ \t\n]*[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?")
@@ -172,17 +172,9 @@ def keepsnap(repo, rec):
 
 
 def owed_lines(repo):
-    """owed.sh owed_lines of the record: [[<issue>, <line>, <sum>], ...] of the open owed-check lines of state.md."""
-    st = f"{common.FD}/state.md"
-    if not os.path.isfile(st):
-        return "[]"
-    out = common._out(["bash", "-c", '. "$1/lib.sh" && . "$1/owed.sh" && owed_lines "$2" "$3" "$4"', "_", common.FHERE, st, repo, RECS_TEXT],
-                      env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD))
-    try:
-        json.loads(out or "")
-    except ValueError:
-        return "[]"
-    return out
+    """common_wake.owed_lines of the record, as JSON text: [[<issue>, <line>, <sum>], ...] of the open owed-check
+    lines of state.md."""
+    return json.dumps(common_wake.owed_lines(f"{common.FD}/state.md", repo, RECS), ensure_ascii=False, separators=(",", ":"))
 
 
 def _last(rec):

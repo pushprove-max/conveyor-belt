@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Foreman mode's shared reading (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b). Sourced, never run.
+# It holds only what a bash file still calls: the hooks that stay bash (waiter.sh, hooks/units-fetch.sh,
+# .claude/hooks/lib/rulings.sh), the watcher's wait between two polls (pollwait.sh) and the engine files that source it
+# (commands/auto.sh, lib/standing.sh). Every other part of the Foreman is Python, in pylib/foreman/ (common.py, common_wake.py,
+# common_claim.py and common_filing.py hold the twins of the functions that were here); pylib/tests/foreman/
+# test_lib_callers.py fails on a function here that no bash file calls.
 # The Foreman is the session in a project's main checkout that /conveyor-belt:foreman (or the launcher `conveyor.sh
 # foreman`, or the owner's words: foreman.sh words) marks: it watches that project's Conveyor and brings the owner what needs them. There is one Foreman per
 # project, never one for the machine: a Foreman watching several projects would mix their memory, rules, state and
@@ -9,10 +14,10 @@
 # or a person: the Foreman's name is the host file's foreman.name (default "Foreman"), and its folder is `foreman` in
 # its project's state folder (conveyor.sh state-dir of that checkout), for a group the first-named project's.
 # FD: the Foreman's folder (CONVEYOR_FOREMAN_DIR, which the launcher and the settings setup writes both set).
-# HOSTF: the host file. NAME: the Foreman's name. pending_put / pending_run: the one path of a wake (below).
+# HOSTF: the host file. pending_put / pending_run: the one path of a wake (below).
 FHERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$FHERE/../lib/portable.sh" && require_bash 5.1 && p_tools || exit 1
-. "$FHERE/../lib/standing.sh" && . "$FHERE/marks.sh" || exit 1 # HELDIN, for retryable(); MARKS, for claim_
+. "$FHERE/marks.sh" || exit 1 # MARKS, markfile and markindex, for waiter.sh
 . "$FHERE/../lib/issueform.sh" || exit 1 # issueform() and ISSUEFORM_WHY, for ask()
 ENGINE=$FHERE/../conveyor.sh
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
@@ -74,120 +79,6 @@ repo_name() {
   [[ $u =~ ^[A-Za-z0-9._-]+$ ]] && printf '%s' "$u"
   return 0
 }
-# plugin_home: 0 when one of the Foreman's projects (mine) is the plugin's own repository: a main checkout on this
-# machine whose remote (the pack's .remote, default origin) is the repository this plugin's plugin.json names, owner
-# and name alike (case aside). A record whose main is on another host (its belt runs there) is read from the checkout
-# this runs for (ledger). There the Foreman files a plugin problem itself (stop.sh, context).
-plugin_home() {
-  local want repo main
-  want=$(slug_of "$(jq -r '.repository | if type == "object" then .url else . end | strings' "$FHERE/../../.claude-plugin/plugin.json" 2>/dev/null)") \
-    && [ -n "$want" ] || return 1
-  while IFS=$'\t' read -r repo main; do
-    [ -n "$main" ] && main=$(ledger "$repo" "$main") || continue
-    [ "$(repo_slug "$main")" = "$want" ] && return 0
-  done < <(mine 2>/dev/null)
-  return 1
-}
-# slug_of <address>: "owner/name" of git@host:owner/name.git or https://host/owner/name, lower case; nonzero for none,
-# as for a remote that is a folder on this machine (a path or file:// address), which names no hosted repository.
-slug_of() { local s=${1%/} n; case $s in /* | .* | '~'* | file:*) return 1 ;; esac
-  s=${s%.git}; s=${s//:/\/}; [[ $s == */*/* ]] || return 1; n=${s##*/}; s=${s%/*}; s="${s##*/}/$n"
-  [[ ${s,,} =~ ^[a-z0-9._-]+/[a-z0-9._-]+$ ]] && printf '%s' "${s,,}"; }
-# repo_slug <checkout>: slug_of the remote its pack names (.remote, default origin); nonzero when there is none.
-repo_slug() {
-  local r u
-  r=$(jq -r '.remote // "origin" | strings' "$1/.conveyor/project.json" 2>/dev/null) && [ -n "$r" ] || r=origin
-  u=$(git -C "$1" remote get-url -- "$r" 2>/dev/null) && slug_of "$u"
-}
-# host_slug <main>: repo_slug of a main checkout on the host file's ssh target (the host ask runs commands on);
-# nonzero when the host file names none, or the host does not answer within 10 s.
-host_slug() {
-  local t c u
-  t=$(host_ssh) && [ -n "$t" ] || return 1
-  printf -v c 'cd %q || exit 1; r=$(jq -r %q .conveyor/project.json 2>/dev/null); git remote get-url -- "${r:-origin}"' "$1" '.remote // "origin" | strings'
-  u=$(timeout -k 2 10 ssh -o BatchMode=yes -o ConnectTimeout=5 "$t" "$c" < /dev/null 2>/dev/null) && slug_of "$u"
-}
-# record_of <owner/name> <records>: the record, "<repo> TAB <main>" as records prints them, that holds an issue of the
-# GitHub repository <owner/name>: the first whose main checkout has that repository, owner and name (repo_slug of a
-# checkout on this machine, a worktree of it, as the checkout a hook runs in may be, sharing its remotes; else
-# host_slug, read on the host its belt runs on); else the one named <name> (so a record whose main cannot be read either way is
-# still found by its name), unless its main has another repository (another owner's of that name, or another name):
-# that is another project. Letter case aside, as GitHub prints a repository's name in its own case. Empty when none is.
-record_of() {
-  local rec main s n=${1,,} other=()
-  while IFS=$'\t' read -r rec main; do
-    [ -n "$main" ] || continue
-    # A folder here with no checkout in it (as an empty folder at a path of the belt's host is) is read on the host.
-    s=''; [ ! -e "$main/.git" ] || s=$(repo_slug "$main"); [ -n "$s" ] || s=$(host_slug "$main") || continue
-    [ "$s" != "$n" ] || { printf '%s\t%s\n' "$rec" "$main"; return 0; }
-    other+=("$rec")
-  done <<<"$2"
-  awk -F'\t' -v r="${n#*/}" -v o="$(printf '%s\n' "${other[@]}")" 'BEGIN { k = split(o, x, "\n"); for (i = 1; i <= k; i++) skip[x[i]] = 1 }
-    tolower($1) == r && !($1 in skip) { print; exit }' <<<"$2"
-}
-# The filing hooks' shared state (foreman.sh filing and filed), in the folder of filings SF, for the Bash call TID. ends: under the shared lock, each end left in
-# $SF/ended takes its line from $SF/in (its first 3 fields); a line added over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the file's
-# mtime) is dropped, said on stderr (a call another hook refused gets no filed hook); a line kept is kept whole, as an older engine ends its own by the whole line.
-filing_now() { if [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]]; then echo "$CONVEYOR_NOW"; else date +%s; fi; } # epoch seconds now (CONVEYOR_NOW when set)
-ends() {
-  local f ins d m; m=$(p_stat "$SF/in" | cut -d' ' -f2)
-  for f in "$SF"/ended/*; do [ -f "$f" ] && ins=$(F=$(cat "$f") awk '!d && ($0 == ENVIRON["F"] || index($0, ENVIRON["F"] "\t") == 1) { d = 1; next } 1' "$SF/in" 2>/dev/null) && printf '%s' "${ins:+$ins$'\n'}" > "$SF/in" && rm -f "$f"; done
-  [ -s "$SF/in" ] && [ -n "$m" ] && ins=$(awk -F'\t' -v now="$(filing_now)" -v m="$m" 'now - ($4 ~ /^[0-9]+$/ ? $4 : m) > 600 { d = d " " $1; next }
-    1; END { print "#" d }' "$SF/in") && d=${ins##*#} && [ -n "$d" ] || return 0
-  printf '%s' "${ins%#*}" > "$SF/in" && echo "foreman filing: a filing of session${d} had no filed hook in 600 s (another hook refused its call, or its session ended); it no longer holds new issues ($SF/in)" >&2
-}
-# mark <repo> <main>: before a command that may file an issue runs, marks the record (control filing on), so its loop
-# holds every issue opened from now on from its first sight, a follow-up too (adopted(), lib/control.sh), which it
-# otherwise passes over: else it could pick a follow-up the command filed before filed holds it. The record is listed
-# in $SF/marked, where unmark finds it. Prints why when it is not marked, ending with the record command's status (124 at the ask limit).
-# An engine before the mark (the record's pin) refuses it as a usage error (2): its loop reads no mark and passes over a follow-up, so that is not marked either.
-mark() {
-  local c rc
-  c=$(ask "$1" "$2" control filing on 2>&1) || { rc=$?; [ $rc = 2 ] && [[ $c == *'usage: conveyor.sh control'* ]] && c="its engine has no control filing; update the engine it runs"; printf '%s\n' "${c##*$'\n'}"; return "$rc"; }
-  grep -qxF -- "$1" "$SF/marked" 2>/dev/null || printf '%s\n' "$1" >> "$SF/marked"
-}
-# unmark: under the shared lock, once no filing is in flight (queue_again, foreman.sh), takes each listed mark off
-# (control filing off, which holds what was opened since it was set, a follow-up too). A record in $SF/held is passed
-# over: its Queue (control start queue filed) takes the mark off too. Prints each record whose mark stays, still listed.
-unmark() {
-  local repo main c left=()
-  while read -r repo; do
-    [ -n "$repo" ] && ! grep -qxF -- "$repo" "$SF/held" 2>/dev/null || continue
-    main=$(awk -F'\t' -v r="$repo" '$1 == r { print $2; exit }' <<<"$(records 2>/dev/null)")
-    [ -n "$main" ] && { c=$(ask "$repo" "$main" control filing off 2>&1) || { [ $? = 2 ] && [[ $c == *'usage: conveyor.sh control'* ]]; }; } || left+=("$repo")
-  done < <(cat "$SF/marked" 2>/dev/null)
-  if [ ${#left[@]} = 0 ]; then rm -f "$SF/marked"; else printf '%s\n' "${left[@]}" > "$SF/marked"; printf '%s\n' "${left[@]}"; fi
-}
-# kept_file: this filing's list of the records that started new issues held before it began (the owner's Held): the
-# UTC time it began on its first line, a record a line after. No filing ends that Held, so no Queue of filed's holds
-# what the command files there, and once its mark is off (unmark) the loop's own hold passes over a follow-up (adopted(), lib/control.sh).
-kept_file() { printf '%s/kept-%s' "$SF" "${TID//[^A-Za-z0-9_-]/_}"; }
-# kept_put <record>...: writes the list, timed now, before the command runs: what it files is created on or after it.
-kept_put() { { jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate' && printf '%s\n' "$@"; } > "$(kept_file)"; }
-# kept_hold <records, as records prints them>: in each record of the list, every open issue opened since the filing
-# began is held (control adopt since); prints a line for each record where it was not. The list is removed.
-kept_hold() {
-  local k t repo main c kr=()
-  k=$(kept_file)
-  if [ -s "$k" ]; then
-    { IFS= read -r t; mapfile -t kr; } < "$k"
-    for repo in "${kr[@]}"; do
-      main=$(awk -F'\t' -v r="$repo" '$1 == r { print $2; exit }' <<<"$1")
-      c='no record of that name'; [ -n "$main" ] && c=$(ask "$repo" "$main" control adopt since "$t" 2>&1) || printf '%s\n' "the issues filed in $repo since $t (${c##*$'\n'})"
-    done
-  fi
-  rm -f "$k"
-}
-# ledger <repo> <main>: the checkout whose decision ledger (.claude/metrics/decisions.jsonl) a record's open decisions
-# are read from: its main when that is a checkout on this machine (it has .git: an empty folder at a path of the
-# belt's host is none); else, for the record mine matched by this checkout's repository (repo_name), the checkout
-# this runs for, where the Foreman writes and answers them. Nonzero for any other record whose main is not on this
-# machine: its ledger is not here.
-ledger() {
-  if [ -e "$2/.git" ]; then printf '%s' "$2"
-  elif [ -n "$1" ] && [ "$1" = "$(repo_name)" ] && [ -d "$CONVEYOR_MAIN" ]; then printf '%s' "$CONVEYOR_MAIN"
-  else return 1; fi
-}
 # mine: the records this checkout's Foreman watches, as records prints them: its own record (the one whose main is
 # this checkout; else the one named for this checkout's repository (repo_name), whose main is then on the host the
 # Foreman asks (ask), as when the owner runs the Foreman on their own machine and the belt on another; a checkout no
@@ -219,12 +110,11 @@ mine() {
 FD=${CONVEYOR_FOREMAN_DIR:-}
 if [ -z "$FD" ]; then
   # The folder of the first project mine names (this checkout's own, but for a group); this checkout's when mine
-  # cannot be read, where no claim is made (claim_), or when that project's main is not on this machine (a record
+  # cannot be read, where no claim is made (pylib/foreman/common_claim.py claim_), or when that project's main is not on this machine (a record
   # matched by its repository, its belt on another host): the Foreman's folder is always on the machine it runs on.
   FM=$(mine 2>/dev/null) && FM=${FM%%$'\n'*} && FM=${FM#*$'\t'} && [ -d "$FM" ] || FM=$CONVEYOR_MAIN
   FD=$(CONVEYOR_MAIN=$FM bash "$ENGINE" state-dir)/foreman || exit 1
 fi
-NAME=$(jq -r '.foreman.name // empty | strings' "$HOSTF" 2>/dev/null); NAME=${NAME:-Foreman}
 # The Foreman is marked by session, one per project (or group): its folder FD holds session, "<session id> <time
 # claimed>" (empty once turned off), so a session continued or resumed any way stays the Foreman, and a claim in
 # another session of the same project (or of a project of its group) moves the role; a claim in another project
@@ -247,11 +137,11 @@ await_start() {
     sleep 0.2 # sleep: the poll of the file the session's start hook writes
   done
 }
-# locked <command> [<argument>...]: runs it holding claim.lock, so two changes of the mark or of former never mix.
-locked() { mkdir -p "$FD" && ( lockturn || exit 1; trap lockfree EXIT; "$@" ) 9>>"$FD/claim.lock"; }
+# claim.lock: held by each change of the mark or of former (a claim: pylib/foreman/common.py locked, the twin of
+# lockturn and lockfree), and by the start hook waiter.sh --start, so two never mix.
 # lockturn: takes claim.lock on fd 9, after however many turns before it, and writes the turn it takes to claim.turn.
-# Every take and every free of claim.lock writes a turn (lockturn and lockfree: locked, and the start hook waiter.sh
-# --start; a holder killed outright writes none, but its next taker's turn shows), so each change of hands shows. It
+# Every take and every free of claim.lock writes a turn (lockturn and lockfree, and their twins in common.py; a holder
+# killed outright writes none, but its next taker's turn shows), so each change of hands shows. It
 # gives up (status 1) only when no turn was written in a whole wait of CONVEYOR_FOREMAN_LOCK_WAIT seconds (30; set by
 # the tests): one holder kept the lock all that time. Bug (issue 1687): a fixed 30 s wait made claims at once on a
 # loaded machine give up before their turn, though no holder was stuck.
@@ -267,59 +157,6 @@ lockturn() {
 # writes its turn only once its flock returns, so a wait that ended in that gap read the turn of the take before and
 # gave up, though the lock had changed hands (the review finding of issue 1687); the free's turn is written first.
 lockfree() { printf '%s\n' "$BASHPID $EPOCHREALTIME" > "$FD/claim.turn"; exec 9>&-; }
-# former: the sessions that held the role and lost it, one a line: "<id>" until it is told so at its next start, then
-# "<id> told". Only a claim takes a session off it, so a former Foreman never takes the role back by a resume.
-# forget <session id>: takes it off former. told <session id>: marks it told.
-forget() { touch "$FD/former" && awk -v s="$1" '$1 != s' "$FD/former" > "$FD/former.new" && mv "$FD/former.new" "$FD/former"; }
-told() { awk -v s="$1" '{ print ($0 == s ? s " told" : $0) }' "$FD/former" > "$FD/former.new" && mv "$FD/former.new" "$FD/former"; }
-# claim <session id>: marks that session the Foreman; an empty id turns the role off. The session that held it is
-# listed in former and its waiter is stopped now, so its watchers exit before the new Foreman's waiter starts: two
-# Foremen never run the same watchers. A claim by the session that holds the role replaces its Stop hook's waiter
-# (below). Refused while mine is (groups not understood): which folder is the
-# Foreman's cannot be told then, and a mark in the wrong one would make a second Foreman.
-claim() { locked claim_ "${1:-}"; }
-# cc_pid: the Claude Code process this command runs under: the nearest of its ancestors with a sessions/<pid>.json
-# (Claude Code's file for a running session); prints nothing when there is none. It reads the process table once and
-# walks the ancestors in it. Bug: one ps for each ancestor, each a read of every process, made a claim or start slow
-# on a busy machine (under the test step's strace, foreman-size.test.sh ran past its time limit).
-cc_pid() {
-  local p cc=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
-  for p in $(LC_ALL=C ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$PPID" '{ pp[$1] = $2 }
-    END { while (p + 0 > 1 && !(p in seen)) { seen[p]; print p; p = pp[p] } }'); do
-    [ ! -f "$cc/sessions/$p.json" ] || { printf '%s' "$p"; return 0; }
-  done
-  return 1
-}
-# claude_rec: records the Claude process of the marked session in $FD/claude.pid (empty when none is found).
-claude_rec() { { cc_pid > "$FD/claude.pid.new" || : ; } && mv "$FD/claude.pid.new" "$FD/claude.pid"; }
-claim_() {
-  local old pid sid w3=''
-  mine > /dev/null || return 1
-  old=$(marked)
-  [ -z "$old" ] || [ "$old" = "$1" ] || { forget "$old" && printf '%s\n' "$old" >> "$FD/former"; } || return 1
-  forget "${1:-}" && { [ -z "$1" ] || markindex "$1"; } || return 1 # markindex, markdrop: marks.sh
-  if [ -n "$1" ]; then printf '%s %s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$MARK.new"; else : > "$MARK.new"; fi
-  mv "$MARK.new" "$MARK" && markdrop "$old" "$1" || return 1
-  # The Claude process of the session just marked, so a /clear in it keeps the role (pylib/foreman/start.py cleared_).
-  claude_rec || return 1
-  # A waiter writes waiter.pid, then checks the mark (waiter.sh): one that wrote it after this read sees the new mark.
-  # The session is the fourth field, or the third in a waiter.pid of an older engine's waiter (no session's process).
-  { read -r pid _ w3 sid < "$FD/waiter.pid"; } 2>/dev/null || return 0
-  [ -n "$sid" ] || [[ $w3 =~ ^[0-9]+$ ]] || sid=$w3
-  # The session's own waiter is left running, but for its Stop hook's (no --held): that hook may be one the session
-  # no longer reads, in the same process (Claude Code's /restart, issue 594), which nothing outside it can tell. So it
-  # is replaced by a waiter that listens until the next stop; its wakes stay pending for that stop.
-  if [ "$sid" = "$1" ]; then
-    [[ $pid =~ ^[0-9]+$ ]] && ps -o args= -p "$pid" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh *$' || return 0
-  fi
-  flock -n "$FD/waiter.lock" true 2>/dev/null && return 0 # no waiter alive
-  kill -TERM "$pid" 2>/dev/null; flock -w 10 "$FD/waiter.lock" true \
-    || { echo "foreman: the previous Foreman's waiter (pid $pid) did not stop" >&2; return 1; }
-  # Not on claim.lock (fd 9): the waiter it starts runs on, and would hold that lock from every later claim.
-  [ "$sid" != "$1" ] || jq -cn --arg s "$1" '{session_id: $s}' \
-    | bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh" --check > /dev/null 2>&1 9>&-
-  return 0
-}
 
 # waiter_state: the Foreman's waiter now, one line. "listening" while the pid waiter.pid names runs waiter.sh; else,
 # from the last line of waiter.log (waiter.sh log), "starting again" for a minute after it was written, then
@@ -339,28 +176,6 @@ waiter_state() {
   t=$(p_stat "$FD/waiter.log" | cut -d' ' -f2)
   [ $(( $(date +%s) - ${t:-0} )) -gt 60 ] || { echo 'starting again'; return; }
   echo "down: ${line#* * ended: }"
-}
-
-# healsdef: prints the jq def healsline, the Foreman status's self-heals line (watch-conveyor.sh STATUS), of a
-# snapshot's selfheals (snapshot.sh): its count, and when the sort of the queued follow-ups ran; none when the list is
-# empty and no sort ran. The list is no one's work now (an area's batch card, filed from the Board, fixes it), so the
-# line is never a "needs you".
-healsdef() {
-  printf '%s' 'def healsline: ([.areas[]?.count | numbers] | add // 0) as $n | select($n > 0 or .sorted != null)
-  | "self-heals list: \($n) finding(s) for the batch cards of their areas, filed from the Board (nothing to act on now)"
-    + (if .sorted then "; the sort of the queued follow-ups ran at \(.sorted.time) and moved \(.sorted.moved) of \(.sorted.items)"
-         + (if .sorted.failed then " (its judge failed: \(.sorted.failed))" else "" end)
-       else "; the sort of the queued follow-ups has not run" end);'
-}
-
-# status_tail: the last two lines of the Foreman's status, read from this machine's Foreman folder: the watcher's last
-# poll (conveyor-polls.log) and the waiter (waiter_state).
-status_tail() {
-  local t1 took rest
-  if read -r _ t1 took rest < <(tail -n 1 "$FD/conveyor-polls.log" 2>/dev/null); [ -n "${rest:-}" ]; then
-    echo "watcher: last poll ended $t1, took ${took%s} s ($rest)"
-  else echo "watcher: no poll logged yet"; fi
-  echo "waiter: $(waiter_state)"
 }
 
 # ask <repo> <main> <command> [<argument>...]: one Conveyor command (snapshot, health, control ...) of a record, by
@@ -416,30 +231,6 @@ ask() {
 engine_at() {
   printf 'cd %q && if jq -e ".plugin == null" .conveyor/project.json >/dev/null 2>&1; then e=$PWD/conveyor/conveyor.sh; else p=$(if jq -e .plugin.follow .conveyor/project.json >/dev/null 2>&1; then jq -er %q .git/conveyor-engine.json; else jq -er %q .conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi' \
     "$1" '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))'
-}
-# ACTROW (jq, for hostacts; stop.sh reads it as pylib/foreman/common_wake.py act_row): a standing act's row (lib/standing.sh standinglog), not void, and not the engine's
-# log of a follow-up (lib/fufile.sh: its findings can name any card), by "engine" or, from an older pin, unmarked.
-ACTROW='select(.source == "standing" and .void != true and .by != "engine" and ((.kind == "review-followup" and (.answer | type == "string" and test(" was not held: [^:]* only files of that card.s change: "))) | not))'
-# hostacts <main>: the acts (ACTROW) in the ruling log of the record's host, where ask runs, one JSON line each, {utc,
-# answer}, read as it is (rulings.sh rulings_log), so an older pinned engine's acts count too. Nothing with no log.
-hostacts() {
-  local cmd
-  printf -v cmd '%s && CONVEYOR_MAIN=%q bash -c %q _ "$e"' "$(engine_at "$1")" "$1" \
-    '. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && { [ ! -e "$l" ] || cat -- "$l"; }'
-  ASK_LIMIT=10 askrun "$cmd" | jq -cR "fromjson? | objects | $ACTROW | {utc, answer}"
-}
-# AUTOWAITAWK (awk, for hostautowait; stop.sh reads it as pylib/foreman/common_wake.py autowait): the "- ask-" lines an auto log (commands/auto.sh) lists under its
-# "## Waiting for the owner" heading alone, the questions auto decide left for the owner.
-AUTOWAITAWK='/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/'
-# hostautowait <main>: AUTOWAITAWK's lines of the auto log on the record's host, where ask runs, as the auto mode of the
-# record's state folder there names it (lib/standing.sh automode, of the engine the record pins there): `auto on` sets
-# the mode there (commands/auto.sh tohosts) and the engine there runs auto decide into that log (lib/needsask.sh
-# needsauto). Nothing while auto is off there, or when the engine there has no state-dir or automode.
-hostautowait() {
-  local cmd
-  printf -v cmd '%s && s=$(CONVEYOR_MAIN=%q bash "$e" state-dir) && . "${e%%/conveyor.sh}/lib/standing.sh" && l=$(automode "$s/auto/mode.json" | jq -re .log) && awk %q "$l"' \
-    "$(engine_at "$1")" "$1" "$AUTOWAITAWK"
-  ASK_LIMIT=10 askrun "$cmd"
 }
 # renewnotes <records> (the Conveyor watcher, at each poll; <records> as mine prints them): the Foreman's notes on blocked
 # cards (note.sh) stay shown while they are renewed (commands/foreman-note.sh: the snapshot shows them for NOTELEASE
@@ -501,45 +292,6 @@ askfiling() { # <repo> <command>
   return "$rc"
 }
 
-# retryable <record> <jq path to its blocked list>: "<card> TAB <issue>" for each card the standing kind review-retry
-# (lib/standing.sh) gives back: blocked by its review ("the fix for [P1] ... did not hold after <n> rounds", a reason
-# card.sh no longer writes since issue 1670, so only a block already in the card records matches;
-# as the Board's reviewWhy reads it, with any notes block() adds after it in brackets, lib/push.sh), with an issue,
-# whose reason holds no word of `conveyor.sh auto reserved` (case-insensitive, on word boundaries: HELDIN,
-# lib/standing.sh), and not reported yet. Such a card whose reason holds one is left for the owner: it is printed
-# "<card> TAB held TAB <the words, comma-separated>", reported or not, so its wake and each 30-minute reminder of it
-# (watch-conveyor.sh stillblocked) say so and name them. Not a card that
-# came after a review-retry of its issue (health's reviewRetried, lib/views.sh): review-retry gives an issue back once, and the second
-# block waits for the owner, who has it in Needs you (lib/needsask.sh needsask), or the engine lands it while auto is on
-# (needsland()). None unless the
-# kind is on in the pack now, as `conveyor.sh auto standing` on the record's host reads it: a kept snapshot's standing
-# can be from before the owner turned it off, and health has none. Called by watch-conveyor.sh with its $repo, $main,
-# $errf and $SEEN.
-retryable() {
-  local all c st res held
-  all=$(jq -r "$2"' | arrays | .[] | objects | select((.issue | numbers) > 0 and .reviewRetried != true and (.reason | strings
-    | test("\\Athe fix for \\[P[0-3]\\][\\s\\S]* did not hold after [0-9]+ rounds?( \\[[\\s\\S]*\\])?\\z"))) | "\(.card)\t\(.issue)"' <<<"$1" 2>/dev/null)
-  # Those not reported yet, each "<card> TAB <issue>" with a third field "new". A reported one is read on too, for the
-  # words that hold it: the reminder of a held card names them as its first wake did (bug: it dropped them).
-  c=$(awk -F'\t' -v OFS='\t' -v p="$repo/blocked:" 'FILENAME == ARGV[1] { s[$0]; next } $1 != "" { print $1, $2, (((p $1) in s) ? "" : "new") }' "$SEEN" - <<<"$all")
-  [ -n "$c" ] && st=$(ask "$repo" "$main" auto standing 2>>"${errf:-/dev/null}") && grep -q '^- review-retry:' <<<"$st" || return 0
-  # A reason that holds a word of auto.reserved or an item of the owner's profile waits for the owner (needsretry()
-  # leaves it too): the words are read from the record's host; none read, none retried.
-  res=$(ask "$repo" "$main" auto reserved 2>>"${errf:-/dev/null}") && jq -e arrays >/dev/null 2>&1 <<<"$res" || return 0
-  held=$(jq -r --argjson r "$res" "$HELDIN$2"' | arrays | .[] | objects | (.reason | strings | heldnames($r)) as $n
-    | select($n != []) | "\(.card)\theld\t\($n | join(", ") | gsub("[\t\r\n]+"; " "))"' <<<"$1" 2>/dev/null) || return 0
-  c=$(awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { s[$1] = $3; next } ($1 in s) { print $1, "held", s[$1]; next } $3 == "new" { print $1, $2 }' \
-    <(printf '%s\n' "$held") - <<<"$c")
-  [ -z "$c" ] || printf '%s\n' "$c"
-}
-# rrheld <retryable's lines>: the problem lines on stdin (<key> TAB ... with the wake's text in the fourth field), each
-# of a card retryable holds for the owner ending "; review-retry left it for the owner: its reason names <the words>".
-# Bug (issue 1657): that wake read as a block review-retry takes, so the Foreman took no step and the owner was never asked.
-rrheld() {
-  awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { if ($2 == "held") n["blocked:" $1] = $3; next }
-    ($1 in n) && $4 != "" { $4 = $4 "; review-retry left it for the owner: its reason names " n[$1] } { print }' <(printf '%s\n' "$1") -
-}
-
 # The pending items (a watcher's wake, owed to the session). $FD/pending holds one file per wake, written as
 # <name>.tmp and renamed into place, so a reader sees a whole file or none. A watcher puts its wake here BEFORE it
 # records the item as seen: a kill between the two repeats the item, never loses it. The waiter (waiter.sh) relays
@@ -551,11 +303,17 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
 # pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
-# With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line (IDLETEXT) it does not name waits.
+# With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. The idle line's
+# text is $IDLETEXT, idle.py's (`idle-fresh.sh --text`), which the caller reads at its start (waiter.sh); when it is
+# empty, every wake waits (nonzero, nothing printed): no wake can be told from an idle one.
 pending_run() {
   local f n=0
   for f in "$PENDING"/*.wake; do
-    [ -f "$f" ] && { [ $# -lt 2 ] || ! grep -qF -- ": ${IDLETEXT:?}" "$f" || grep -qxF -- "$f" <<<"$2"; } || continue
+    [ -f "$f" ] || continue
+    if [ $# -ge 2 ]; then
+      [ -n "${IDLETEXT-}" ] || return 1
+      ! grep -qF -- ": $IDLETEXT" "$f" || grep -qxF -- "$f" <<<"$2" || continue
+    fi
     cat "$f" && printf '%s\n' "$f" >> "$1" && n=$((n + 1))
   done
   [ "$n" -gt 0 ]
@@ -587,33 +345,6 @@ blocked_now() {
   done
   if [ "${1:-}" = both ]; then jq -cn --argjson b "$now" --argjson w "$wnow" '{blocked: $b, waiting: $w}'; else printf '%s\n' "$now"; fi
 }
-# The snapshot as the status reads its problems: while it is behind the card records (recordsNow, commands/snapshot.sh),
-# its health's blocked and waiting cards are the ones the records hold blocked now, and of them those stopped for the
-# owner's yes, so a card blocked or stopped for the yes since the snapshot was made is named as such, and one retried
-# or landed since is not (#1101); being read now, their lines carry no "(as of <time>)" (blockedNow). The watcher's
-# polls read the snapshot's own: a card it holds blocked is later waiting or not. Read by watch-conveyor.sh --status
-# and keptblocked().
-NOWBLOCKED='(if ((.recordsNow | objects | [.blocked, .waiting] | all(type == "array")) // false) and (.health | type) == "object" then
-    .health.blocked = [.recordsNow.blocked[] | objects | select(.card | type == "string")]
-    | .health.waiting = [.recordsNow.waiting[] | objects | select(.card | type == "string")] | .blockedNow = true
-  else . end) | '
-# keptblocked <live>: the blocked cards of the watcher's kept snapshot ($FD/conveyor-snapshot-<repo>.json,
-# watch-conveyor.sh keepsnap) of each record named on stdin that <live> (blocked_now's object) does not hold, as
-# `foreman status` lists them when that record's snapshot does not read (watch-conveyor.sh --status: recheck with no
-# health, then NOWBLOCKED), in blocked_now's form. A record with no snapshot kept gives nothing, and the loop goes on: its
-# failed read is not the loop's status, which pipefail would make the pipeline's and so drop every record's.
-keptblocked() {
-  local r
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    jq -e --arg r "$r" 'has($r)' <<<"$1" > /dev/null 2>&1 && continue
-    jq -c --arg r "$r" '(if .recordsNewer == true and (.health.blocked | type) == "array" and ((.recordsNow | objects | .blocked | arrays) // null) != null
-        then [.recordsNow.blocked[] | objects | .card] as $c | .health.blocked |= map(select(.card | IN($c[]))) else . end) | '"$NOWBLOCKED"'
-      {($r): [.health.blocked | arrays | .[] | objects
-        | {ref: ((.name | strings) // "#\(.issue)"), card, since, why: (.reason | tostring | gsub("\\s+"; " ") | .[0:240])}]}' "$FD/conveyor-snapshot-$r.json" 2>/dev/null \
-      || :
-  done | jq -cs 'add // {}' 2>/dev/null || echo '{}'
-}
 # pending_fresh: before a stop relays the pending wakes, each blocked card a wake names (its "<repo>: <ref> is blocked
 # since" or "has been blocked for" line, or its "not yet reported: blocked <ref>" line) that its record no longer holds
 # blocked as the line says, as `conveyor.sh health` reads it now (retried, landed or shut since the watcher put the
@@ -644,7 +375,7 @@ pending_fresh() {
 # reason as the watcher's line gives it; an asks entry of blocked_now is no blocked card) no longer holds, and without the cards named as needing the owner's yes that
 # $wnow (the same of the cards health holds waiting) no longer holds. A blocked line's reason is health's whole, but for the time of an
 # older snapshot the watcher may put after it (watch-conveyor.sh $asof) and the note of a review-retry that failed
-# after that (reviewretry), or of one that left the card for the owner (rrheld): an old reason with a note that the new one has not is another block. A needs-the-yes line's
+# after that (reviewretry), or of one that left the card for the owner (pylib/foreman/common_wake.py rrheld): an old reason with a note that the new one has not is another block. A needs-the-yes line's
 # reason is health's whole, with nothing stripped: an approval reason may itself end in "(as of HH:MMZ)". A line whose
 # review-retry worked but was not logged (its note "was retried (review-retry), but the act was not logged") is no
 # block's line: the card was retried, and the line reports that its act is not in the log, which no later read undoes.
@@ -683,75 +414,4 @@ FRESH='def yes: "needs the owner'\''s yes";
 stop_key() {
   [ -f "${1:-}" ] || return 0
   grep -F '"type":"assistant"' "$1" | jq -r 'select(.type == "assistant") | .uuid // empty | strings' 2>/dev/null | tail -n 1
-}
-# Stops a hook refused (stop.sh), one stop_key a line, the last 20: the waiter reads it to know whether the stop at
-# which it relayed a wake ended a turn.
-REFUSED=$FD/refused-stops
-refused_put() { # <key>
-  [ -n "${1:-}" ] || return 0
-  { mkdir -p "$FD" && printf '%s\n' "$1" >> "$REFUSED" && tail -n 20 "$REFUSED" > "$REFUSED.$$" && mv -f "$REFUSED.$$" "$REFUSED"; } 2>/dev/null
-}
-# recheck <repo> <main> <snapshot> <file>, for watch-conveyor.sh: the snapshot, with only the blocked and stuck cards that
-# `conveyor.sh health`, read from the card records, the retried lines and the live records now, still lists so: blocked
-# ones when the records changed after the snapshot was made (recordsNewer; #1114: a card retried since was named blocked
-# again), stuck ones always, as new live output (.live) changes no card record (#1784: a card in its test step was named
-# stuck from an older snapshot), and only at the step the snapshot names: one stuck since at a newer step is not the
-# stuck card the snapshot's line names. When health does not read, the blocked cards the snapshot's recordsNow
-# (commands/snapshot.sh) holds and, of a snapshot older than the records, the stuck ones with no line since
-# (recordsNow's lines); else it as it is. Health's stderr is added to <file> as it comes: its read marks a moved card's
-# note said (qsay(), lib/views.sh; over ssh too), and only a file the next poll reads (heard()) keeps one mid-read stops.
-recheck() {
-  local h=''
-  jq -e '(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)' <<<"$3" >/dev/null 2>&1 && { h=$(ask "$1" "$2" health 2>>"$4") || h=''; } \
-    && jq -c --arg h "$h" '([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
-      | ([$h.stuck | arrays | map(objects | {card, step})] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
-      | if (.health.stuck | type) != "array" then . elif $s then .health.stuck |= map(select({card, step} | IN($s[]))) elif $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end' <<<"$3" 2>/dev/null && return
-  printf '%s\n' "$3"
-}
-# heard <file>, for watch-conveyor.sh record(): the notes of a set-aside record (qsay(), lib/views.sh) in the reads'
-# stderr, saved in <file>. The read marks a moved card's note said, so no later read prints it again: the poll wakes on
-# it (setasiderows) or no one sees it. Each note goes out as it is read (a pipe as <file>: the status's health read).
-heard() {
-  grep --line-buffered -F 'conveyor: a set-aside record of card ' "$1" 2>/dev/null || :
-}
-# setasiderows <notes>: a poll row (<key> TAB <kind> TAB <issues> TAB <text>) for each note heard() gave, once each, its
-# key the note's cksum: the next poll, which does not hear it again, drops the key, so each note wakes once.
-setasiderows() {
-  local l k
-  while IFS= read -r l; do
-    [ -z "$l" ] || { k=$(printf '%s\n' "$l" | cksum) && printf 'setaside:%s\tset aside\t\t%s\n' "${k// /-}" "$l"; } || return # an empty line is no note, and no failure
-  done < <(awk '!s[$0]++' <<<"$1")
-}
-# setasidekeep <file> <repo> <notes>, for watch-conveyor.sh record() with $SEEN, before a snapshot read empties the
-# stderr file that holds <notes>: <file> then holds each note of <file> and <notes> whose wake is not put yet (no key of
-# its row, setasiderows(), in $SEEN), and is removed with none left. A note is said once, so it stays on disk until a
-# wake holds it: a stop of the watcher at any point before that leaves it for the next poll. Nonzero when <file> was
-# not written: the stderr file must then not be emptied.
-setasidekeep() {
-  local keep
-  keep=$(setasiderows "$(cat -- "$1" 2>/dev/null)"$'\n'"$3" | awk -F'\t' -v p="$2/" 'FILENAME == ARGV[1] { s[$0]; next } !((p $1) in s) { print $4 }' "$SEEN" -) || return
-  [ -n "$keep" ] || { rm -f -- "$1"; return; }
-  printf '%s\n' "$keep" > "$1.tmp" && mv -- "$1.tmp" "$1"
-}
-# restuck <the last record read>, for watch-conveyor.sh poll() with its $RECS, $FD and $SEEN: the poll's rows on stdin,
-# less each stuck or stopped card, not reported yet, of a record read before that one that recheck() of its kept
-# snapshot, made now, no longer lists stuck at the same step: the reads of the records after it can take minutes, in
-# which the card can land or move on. A record whose kept snapshot does not read keeps its rows. recheck()'s stderr goes
-# to the record's error file, which the next poll keeps the notes of (setasidekeep()); each note adds its row once.
-restuck() {
-  local rows repo main snap keep f ok
-  rows=$(cat)
-  while IFS=$'\t' read -r repo main; do
-    [ "$repo" != "$1" ] || continue
-    awk -F'\t' -v r="$repo" '!cur { seen[$0]; next } $1 == r && ($3 == "stuck" || $3 == "stopped") && $2 !~ /^stopped:engine:/ && !(($1 "/" $2) in seen)' \
-      "$SEEN" cur=1 - <<<"$rows" | grep -q . || continue
-    snap=$(cat "$FD/conveyor-snapshot-$repo.json" 2>/dev/null) && jq -e objects <<<"$snap" >/dev/null 2>&1 || continue
-    f=$FD/conveyor-watch-$repo.err
-    keep=$(recheck "$repo" "$main" "$snap" "$f" | jq -r '.health.stuck | arrays | .[] | objects | .card | strings'); ok=$?
-    rows=$(setasiderows "$(heard "$f")" | awk -F'\t' -v r="$repo" 'FILENAME == ARGV[1] { k[$1 FS $2]; print; next } !((r FS $1) in k) { print r "\t" $0 }' <(printf '%s\n' "$rows") -); [ "$ok" = 0 ] || continue
-    rows=$(awk -F'\t' -v r="$repo" 'FILENAME == ARGV[1] { k[$0]; next } !cur { seen[$0]; next }
-      $1 == r && ($3 == "stuck" || $3 == "stopped") && $2 !~ /^stopped:engine:/ && !(($1 "/" $2) in seen) { split($2, c, ":"); if (!(c[2] in k)) next } { print }' \
-      <(printf '%s\n' "$keep") "$SEEN" cur=1 - <<<"$rows")
-  done <<<"$RECS"
-  printf '%s\n' "$rows"
 }

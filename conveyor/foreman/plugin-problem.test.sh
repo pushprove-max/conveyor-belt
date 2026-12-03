@@ -269,11 +269,14 @@ t_split() {
 }
 
 # R57. Bug: an empty folder on this machine at the path of the record's main (on the belt's host) was taken as the
-# record's checkout (ledger): its remote did not read, so plugin_home never tried this checkout, the plugin's own.
+# record's checkout (ledger): its remote did not read, so plugin_home (pylib/foreman/common.py) never tried this
+# checkout, the plugin's own, and the stop passed a plugin problem with no issue number.
 t_splitempty() {
   fixture splitempty "git@github.com:${OWN#https://github.com/}.git" "${OWN##*/}"
   mkdir -p "$T/far/${OWN##*/}" || fail "the empty folder was not made"
-  (. "$SRC/lib.sh" && plugin_home) || fail "plugin_home was not 0 for a record whose main is an empty local folder and whose repo is this checkout's, the plugin's own: $(jq -c . "$XDG_CONFIG_HOME/conveyor/host.json")"
+  out=$(turn u1 "$LINE")
+  jq -e '.decision == "block" and (.reason | contains("filed as #<n>"))' <<<"$out" >/dev/null \
+    || fail "a plugin problem with no issue number passed in the plugin's repository, its record's main an empty local folder ($(jq -c . "$XDG_CONFIG_HOME/conveyor/host.json")): $out"
 }
 
 # D2: in another project the same line with no number passes, as before, and the owner files it: the start-up text

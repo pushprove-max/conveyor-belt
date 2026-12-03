@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # The idle wake that a stop relays (waiter.sh deliver, idle-fresh.sh).
-# Bug caught: during a Foreman turn the held waiter leaves alpha's idle wake (reidle, watch-conveyor.sh) in pending.
+# Bug caught: during a Foreman turn the held waiter leaves alpha's idle wake (reidle, watch_conveyor.py) in pending.
 # A `control release` of alpha's only held issue then makes it ready to pick, but the next stop relayed the wake as it
 # was put, so the Foreman was told that alpha was idle when it was not. Each case runs a real stop of waiter.sh and
 # checks the text it relays: the relay is what the Foreman reads, and a check of the pending files cannot show it.
@@ -11,8 +11,9 @@ SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d); trap 'rm -rf "$B"' EXIT
 unset CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_LAUNCH CONVEYOR_MAIN CLAUDE_PROJECT_DIR CONVEYOR_FOREMAN_DOWN CONVEYOR_FOREMAN_END CONVEYOR_FOREMAN_STOP CONVEYOR_FOREMAN_WATCHERS
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
-. "$SRC/../lib/reidle.sh" || exit 1
-IT=$IDLETEXT # the idle line's text, as the watcher writes it
+# The idle line's text, as the watcher writes it, read from its one copy (idle.py IDLETEXT) and not by `idle-fresh.sh
+# --text`, the read the waiter makes at its start for pending_run: a --text that gave other text would then fail the relays below.
+IT=$(PYTHONPATH="$SRC/.." python3 -S -c 'from pylib.foreman.idle import IDLETEXT; print(IDLETEXT)') && [ -n "$IT" ] || exit 1
 # The stand-in for `conveyor.sh snapshot [--fresh]`: it prints $SNAPD/<repo> (with --fresh, $SNAPD/<repo>.fresh), exit
 # 3 when there is none; then it runs $SNAPD/<repo>.then, if there is one: what happens while that record is read.
 export CONVEYOR_FOREMAN_ASK='s=$SNAPD/$CONVEYOR_REPO; case $CONVEYOR_CMD in snapshot) ;; "snapshot --fresh") s=$s.fresh ;; *) exit 3 ;; esac
