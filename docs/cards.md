@@ -1138,7 +1138,10 @@ it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Fla
 When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
 block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
 The issue names each card, its issue and its cost. Fix the cause once, then close the issue. While it is open, more
-such blocks file nothing. A block that waits for the owner's yes is not counted. A block of a session that made no
+such blocks file nothing. A block that waits for the owner's yes is not counted. A card blocked because its process
+was gone ("its process was gone: the machine or the loop stopped") is not counted, also with a note that its comment
+was not posted: a reboot or a stop of the service caused it (`docs/setup.md` says which cards Conveyor gives back). A
+note that its change could not be kept is counted. A block of a session that made no
 change and said why in its last reply is not counted: the reply gives the cause of that card. At most 3 such issues are open at a
 time (`conveyor/README.md`, Repeat issues). In a project that is not the plugin's own repository, Conveyor files no
 issue in the project's repository. It writes a plugin-problem note in place of the issue. The Board's Plugin problems

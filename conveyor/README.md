@@ -2138,7 +2138,11 @@ days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. 
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
 and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the
 issue. A block that waits for the owner's yes is not counted. A card that you shut with `shut` while it ran ("shut by
-the owner") is not counted. A block of a session that made no change and said why
+the owner") is not counted. A card whose process was gone ("its process was gone: the machine or the loop stopped")
+is not counted, also with a note that its comment was not posted: a reboot or a stop of the service caused it. Conveyor
+gives the card back with its work kept, unless its change could not be kept or it split its issue into slices. A
+note that its change could not be kept is counted.
+A block of a session that made no change and said why
 in its last reply ("the session made no change, so there is nothing to review. ... Its last reply: ...") is not
 counted: the reply gives the cause of that card, and the cause is different for each card. This includes a main-red
 fix card whose cases still fail on main ("... Its cases on main as it is now: ... Its last reply: ..."). A block of a session that

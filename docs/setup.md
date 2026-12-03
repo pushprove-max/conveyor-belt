@@ -514,6 +514,11 @@ project that has cards or a release run, the projects start new cards again, and
 --cancel` stops a restart that waits, and the projects start new cards again. When the restart has started, `--cancel`
 cannot stop it, and it says so. `conveyor.sh machine-restart --now`
 restarts the service at once: the cards in flight stop, and Conveyor picks them again with their work kept.
+A reboot, or a stop or restart of the service by hand, also stops the cards in flight. When the loop starts again, it
+blocks each one with the reason "its process was gone: the machine or the loop stopped", keeps its work and gives it
+back. This includes a card with no GitHub issue, such as a review follow-up. Two kinds of card stay blocked: a card
+whose change could not be kept, with its worktree left where it is, and a card that split its issue into slices. The
+issue of that second card stays held until its slices are done.
 In a Conveyor session, a command that restarts or stops `conveyor-machine.service` with `systemctl`, also through
 `ssh`, is refused, and the refusal names `conveyor.sh machine-restart`.
 `machine-restart` starts the service again on the Conveyor commit it runs now. To move the service to a newer
