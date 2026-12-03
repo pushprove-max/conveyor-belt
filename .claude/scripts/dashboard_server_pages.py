@@ -540,7 +540,7 @@ class Pages:
         hit files nothing and the reply names each hit (422); then the issue is created on the repository
         .claude-plugin/plugin.json names, through conveyor.sh gh-write (the engine's privacy gate, gh_write(),
         lib/issues.sh) run on this machine's checkout (board_main()); only once gh answers the new issue's link is the note removed, as dismiss
-        removes it, and the reply is that link. A failed gh call leaves the note and the reply is gh's error (502). A note
+        removes it, and the reply is that link (or note_remove()'s 502). A failed gh call leaves the note and the reply is gh's error (502). A note
         that names the issue it was filed as (NOTE_FILED) is neither previewed nor filed (409), nor is a price note
         whose model a filed line of the file names; a filed line can be dismissed, and takes that model's price note with it."""
         if not self.own_page():
@@ -562,19 +562,20 @@ class Pages:
                 text = f.read()
             bugs = json.loads(text[text.index('{'):text.rindex('}') + 1])['panels']['health']['data']['pluginBugs']
             files = {b['file'] for b in bugs if isinstance(b, dict) and isinstance(b.get('file'), str)}
+            repos = [b['repo'] for b in bugs if isinstance(b, dict) and b.get('file') == body['file'] and isinstance(b.get('repo'), str)]  # its records (a Foreman's group)
         except (OSError, ValueError, KeyError, TypeError):
-            files = set()
+            files, repos = set(), []
         path = body['file']
         if path not in files:
             return self.reply(409, 'the Board did not read plugin problems from that file; nothing was changed')
         if act == 'preview':
-            return self.note_act(act, body, path, user)
+            return self.note_act(act, body, path, user, repos)
         # One File or Dismiss of the note at a time, from the check that it is there to its removal (note_hold()): a
         # second File of the note waits, then finds it gone (409), so it is filed once.
         with note_hold(path, body['line']):
-            return self.note_act(act, body, path, user)
+            return self.note_act(act, body, path, user, repos)
 
-    def note_act(self, act, body, path, user):
+    def note_act(self, act, body, path, user, repos):
         """plugin_note()'s work on the note line body['line'] of path, checked already; a File or Dismiss runs it
         under note_hold()."""
         try:
@@ -603,7 +604,7 @@ class Pages:
             url = self.note_file(body, user)
             if not url:
                 return None  # note_file() replied why nothing was filed
-        return self.note_remove(body, path, url, user)
+        return self.note_remove(body, path, url, user, repos)
 
     def note_file(self, body, user):
         """note_act()'s filing of the issue body names: the new issue's link, or None once it has replied why nothing
@@ -636,8 +637,8 @@ class Pages:
         print(f'dashboard: plugin problem filed as {url} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
         return url
 
-    def note_remove(self, body, path, url, user):
-        """note_act()'s removal of the note line body['line'] from path, once dismissed or filed as url."""
+    def note_remove(self, body, path, url, user, repos):
+        """note_act()'s removal of line body['line'] from path, dismissed or filed as url, then note_drop_far()'s (its failure: 502 "<what> here, but <why>")."""
         # Read again: gh may have taken a while, and the Foreman may have noted another problem since. The read, the
         # edit and the replace hold the lock serve's price notes are appended under (noprice(), lib/control.sh:
         # noprice.lock beside the file), so a note appended meanwhile is not lost under the Board's older copy.
@@ -672,10 +673,28 @@ class Pages:
         finally:
             if lock:
                 lock.close()  # and with it the lock
-        if url:
-            return self.reply(200, url)
-        print('dashboard: plugin problem dismissed by %s from %s in %s' % (user, self.client_address[0], path), file=sys.stderr, flush=True)
-        self.reply(200, 'dismissed')
+        far = self.note_drop_far(body['line'], repos)
+        if not url:
+            print(f'dashboard: plugin problem dismissed by {user} from {self.client_address[0]} in {path}', file=globals()['sys'].stderr, flush=True)
+        return self.reply(*((502, f'filed as {url} and removed here, but {far}' if url else f'dismissed here, but {far}') if far else (200, url or 'dismissed')))
+
+    def note_drop_far(self, line, repos):
+        """`conveyor.sh foreman note-drop` of line on the build machine (whose copy repeatnotesigs() counts) as each record of repos (a Board
+        file's projects can be Foremen of their own there, and its copy does not say whose the line is) in the host file, over control
+        actions' ssh path (host_argv()). No ssh target (one machine) runs nothing. None, or why it failed."""
+        g = globals()  # the base and control parts' names, run in this namespace
+        try:
+            host, target, engine, records = g['conveyor_host']()
+        except ValueError:  # a host file that does not read names no target (each control action shows its error)
+            return None
+        why = [f"conveyor/host.json has no record {r}, so {host} still has the note" for r in repos or ['of this note'] if r not in records]
+        for record in dict.fromkeys(records[r] for r in repos if r in records) if target else ():  # one run a checkout
+            try:  # an empty stdin, so ssh reads nothing of this server's own
+                run = g['run_script'](host_argv(target, g['control_script']('foreman', ['note-drop', line], engine, None, record)), g['control_timeout']('foreman'), stdin='')
+            except (g['subprocess'].SubprocessError, OSError) as e:  # a timeout: it may have run, and the next would wait as long
+                return '; '.join(why + [f'{host} may still have the note: {getattr(e, "strerror", None) or e}'])
+            why += [f'{host} still has the note: ' + ('it did not answer' if run.returncode == 255 else (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1])] if run.returncode else []
+        return target and '; '.join(dict.fromkeys(why)) or None  # each reason once
 
     def notes_on_host(self, repo, version, text=None):
         """notes_script() for the host file's record repo, run on the Conveyor host: a save when text is given (on the

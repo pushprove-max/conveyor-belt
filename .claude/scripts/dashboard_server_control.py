@@ -597,7 +597,7 @@ def control_script(action, args, main, today, record=None, user=None):
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
-    if action in ('retry', 'decide'):  # decide: an option of a card's decision on Needs you, its card's session goes on with it; --asked makes it refuse a question the card no longer asks
+    if action in ('retry', 'decide', 'foreman'):  # decide: an option of a card's decision on Needs you, its card's session goes on with it; --asked makes it refuse a question the card no longer asks; foreman: no control action, note-drop of a note File or Dismiss took out (note_drop_far())
         return f'{conv} {action} ' + ' '.join(q(x) for x in args)
     if action == 'unblock':
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.

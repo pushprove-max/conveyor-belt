@@ -25,6 +25,13 @@ mkdir -p "$T/out" "$T/auth" "$T/bin" "$T/fm"
 # gh-started.<pid> mark and waits (to 30 s) until gh-hold is gone: a slow GitHub the test lets go of.
 # stub: it leaves a mark when run, so the case can show Dismiss never runs it, which the shared stub cannot show.
 printf '#!/usr/bin/env bash\nT=%q\ntouch "$T/gh-ran"\n[ ! -e "$T/gh-hold" ] || { touch "$T/gh-started.$$"; i=0; while [ -e "$T/gh-hold" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i + 1)); done; }\n[ ! -e "$T/gh-fail" ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }\nprintf "%%s\\n" "$@" > "$T/gh-args"; echo call >> "$T/gh-calls"\nwhile [ $# -gt 0 ]; do [ "$1" != --repo ] || r=$2; [ "$1" != --body-file ] || cat -- "$2" > "$T/gh-body"; shift; done\necho "https://github.com/$r/issues/77"\n' "$T" > "$T/bin/gh"; chmod +x "$T/bin/gh" # sleep: the stub's poll for gh-hold to go, a slow GitHub the test ends
+# stub: an ssh that keeps the arguments of its last call, one a line, counts its calls, and runs the command it was
+# given here, as the build machine's shell would; while ssh-down is there it fails as an unreachable host does (255).
+printf '#!/usr/bin/env bash\nT=%q\n[ ! -e "$T/ssh-down" ] || { echo "ssh: connect to host buildhost: No route to host" >&2; exit 255; }\nprintf "%%s\\n" "$@" > "$T/ssh-args"; echo call >> "$T/ssh-calls"\nexec sh -c "${@: -1}"\n' "$T" > "$T/bin/ssh"; chmod +x "$T/bin/ssh"
+# The build machine's conveyor.sh (the host file's main is $T/far): it keeps its CONVEYOR_MAIN and each argument it
+# got, one a line and each call ended by a line "--end--", so a case sees the words bash handed it after the ssh
+# command's quoting, not a parse of that text, and each call of one Dismiss.
+mkdir -p "$T/far/conveyor" && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$CONVEYOR_MAIN" "$@" --end-- >> %q\n' "$T/drop-args" > "$T/far/conveyor/conveyor.sh"
 # The Board files through conveyor.sh gh-write on its checkout (CONVEYOR_MAIN, here $T), which reads that checkout's pack.
 mkdir -p "$T/.conveyor" && cp "$HERE/../../../.conveyor/project.json" "$T/.conveyor/"
 PATH=$T/bin:$PATH CONVEYOR_DASHBOARD_AUTH=$T/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$T/rulings.jsonl XDG_CONFIG_HOME=$T/config \
@@ -375,6 +382,85 @@ check('other_note_not_held_by_filing', *apart)
 check('two_tabs_file_once', first and second and text(os.path.join(T, 'gh-calls')) == 'call\n'
       and sorted(s for s, _ in tabs.values()) == [200, 409] and D not in text(NOTES),
       'File of %r from two tabs at once: replies %r, gh calls %r, file %r' % (D, tabs, text(os.path.join(T, 'gh-calls')), text(NOTES)))
+
+# Bug (issue 2704): on a Board on another machine than the build machine, File and Dismiss took the note out of the
+# Board's copy of plugin-bugs.md only, so the build machine's repeated-block cap (repeatnotesigs()) still counted it.
+# With a host file that names an ssh target, the Board runs `conveyor.sh foreman note-drop <line>` there, the line one
+# argument, after its own removal; a failed ssh is the reply and keeps that removal. With no target nothing runs: the
+# cases above ran with no host file, and the next with a host file of one machine.
+SSH_ARGS, HOSTS, DROPS = os.path.join(T, 'ssh-args'), os.path.join(T, 'config', 'conveyor', 'host.json'), os.path.join(T, 'drop-args')
+check('no_host_file_runs_nothing', not os.path.exists(SSH_ARGS), 'ssh ran with no host file')
+
+
+def drops():
+    """The CONVEYOR_MAIN and arguments of each call of the build machine's conveyor.sh so far, oldest first."""
+    if not os.path.exists(DROPS):
+        return []
+    return [c[1:].split('\n') for c in ('\n' + text(DROPS)).split('\n--end--')[:-1]]  # each part starts with its "\n"
+
+
+def remote():
+    """The ssh target, and the CONVEYOR_MAIN and arguments the build machine's conveyor.sh got when the stub ssh ran
+    the command: a line quoted wrongly ($HOME or backticks expanded, or split in words) is not the note line here."""
+    return text(SSH_ARGS).splitlines()[-2], drops()[-1]
+
+
+F = '- 2026-11-20T11:00:00Z · card - · a note dismissed on one machine · evidence: -'
+G = "- 2026-11-20T11:01:00Z · card - · a note with 'quotes', $HOME and `ticks` · evidence: -"
+H = '- 2026-11-20T11:02:00Z · card - · a note the build machine is not told of · evidence: -'
+J = '- 2026-11-20T11:03:00Z · card - · a note filed from another machine · evidence: -'
+with open(NOTES, 'w') as f:
+    f.write(HEAD + F + '\n' + G + '\n' + H + '\n' + J + '\n')
+# One machine with a record of the note's project, whose conveyor.sh is the stub: a note-drop run here through local
+# bash, not only one over ssh, is a call of it.
+with open(HOSTS, 'w') as f:
+    json.dump({'host': 'buildhost', 'main': os.path.join(T, 'far'), 'records': [{'repo': 'sample', 'main': os.path.join(T, 'far')}]}, f)  # no ssh
+got = call('/plugin-dismiss', {'file': NOTES, 'line': F})
+check('one_machine_runs_nothing', got == (200, 'dismissed') and F not in text(NOTES) and not os.path.exists(SSH_ARGS) and drops() == [],
+      'Dismiss of %r with host file %r: reply %r, ssh ran %r, conveyor.sh got %r' % (F, text(HOSTS), got, os.path.exists(SSH_ARGS), drops()))
+with open(HOSTS, 'w') as f:
+    json.dump({'host': 'buildhost', 'ssh': 'user@buildhost', 'main': os.path.join(T, 'far'), 'records': [{'repo': 'sample', 'main': '/srv/sample'}]}, f)
+got = call('/plugin-dismiss', {'file': NOTES, 'line': G})
+check('dismiss_drops_the_line_on_the_build_machine', got == (200, 'dismissed') and G not in text(NOTES)
+      and remote() == ('user@buildhost', ['/srv/sample', 'foreman', 'note-drop', G]),
+      'Dismiss of %r with host file %r: reply %r, ssh args %r, conveyor.sh got %r' % (G, text(HOSTS), got, text(SSH_ARGS), remote()[1]))
+got = call('/plugin-file', {'file': NOTES, 'line': J, 'title': 'a note filed from another machine', 'body': 'j\n' + DW})
+check('file_drops_the_line_on_the_build_machine', got[0] == 200 and J not in text(NOTES) and remote()[1] == ['/srv/sample', 'foreman', 'note-drop', J],
+      'File of %r with host file %r: reply %r, conveyor.sh got %r' % (J, text(HOSTS), got, remote()[1]))
+open(os.path.join(T, 'ssh-down'), 'w').close()
+got = call('/plugin-dismiss', {'file': NOTES, 'line': H})
+os.remove(os.path.join(T, 'ssh-down'))
+check('unreached_build_machine_is_the_reply', got == (502, 'dismissed here, but buildhost still has the note: it did not answer')
+      and H not in text(NOTES), 'Dismiss of %r with ssh down, host file %r: reply %r, file %r' % (H, text(HOSTS), got, text(NOTES)))
+# A host file with no record of the note's project: no record's Foreman to run note-drop for, said, and nothing run.
+K = '- 2026-11-20T11:04:00Z · card - · a note of a project the host file does not name · evidence: -'
+with open(NOTES, 'a') as f:
+    f.write(K + '\n')
+with open(HOSTS, 'w') as f:
+    json.dump({'host': 'buildhost', 'ssh': 'user@buildhost', 'main': '/srv/main', 'records': [{'repo': 'other', 'main': '/srv/other'}]}, f)
+calls = text(os.path.join(T, 'ssh-calls'))
+got = call('/plugin-dismiss', {'file': NOTES, 'line': K})
+check('no_record_is_the_reply', got == (502, 'dismissed here, but conveyor/host.json has no record sample, so buildhost still has the note')
+      and K not in text(NOTES) and text(os.path.join(T, 'ssh-calls')) == calls,
+      'Dismiss of %r with host file %r: reply %r, ssh calls %r' % (K, text(HOSTS), got, text(os.path.join(T, 'ssh-calls'))))
+# Bug: a group on the Board (one file) whose projects run Foremen of their own on the build machine; the copied note may
+# be widgetshop's, so a note-drop for the group's first project only (sample) left widgetshop counting it.
+L = '- 2026-11-20T11:05:00Z · card c20261120T110500-widgetshop-3 · Repeated block: npm ci failed (3 cards in 2 days): - · evidence: -'
+with open(NOTES, 'a') as f:
+    f.write(L + '\n')
+with open(os.path.join(OUT, 'data.js'), 'w') as f:
+    f.write('window.DASH = %s;\n' % json.dumps({'panels': {'health': {'error': None, 'data': {'pluginBugs': [
+        {'repo': p, 'projects': ['sample', 'widgetshop'], 'count': 1, 'file': NOTES, 'url': 'plugin-bugs/sample.txt', 'notes': []}
+        for p in ('sample', 'widgetshop')]}}}}))
+with open(HOSTS, 'w') as f:
+    json.dump({'host': 'buildhost', 'ssh': 'user@buildhost', 'main': os.path.join(T, 'far'),
+               'records': [{'repo': 'sample', 'main': '/srv/sample'}, {'repo': 'widgetshop', 'main': '/srv/widgetshop'}]}, f)
+before = len(drops())
+got = call('/plugin-dismiss', {'file': NOTES, 'line': L})
+check('group_drops_the_line_for_each_foreman', got == (200, 'dismissed') and L not in text(NOTES)
+      and drops()[before:] == [['/srv/sample', 'foreman', 'note-drop', L], ['/srv/widgetshop', 'foreman', 'note-drop', L]],
+      'Dismiss of %r with host file %r: reply %r, conveyor.sh got %r' % (L, text(HOSTS), got, drops()[before:]))
+os.remove(HOSTS)
 srv.shutdown()
 print('PASS: dashboard-server-plugin (%d checks)' % passed[0])
 EOF

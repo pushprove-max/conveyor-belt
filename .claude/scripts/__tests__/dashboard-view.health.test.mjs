@@ -249,6 +249,51 @@ test('Health: File on GitHub previews the issue, files only the confirmed note w
   assert.equal(pane().querySelector('.plugin-filed a').getAttribute('href'), 'https://github.com/owner/plugin/issues/9', 'the link stays for the session');
 });
 
+// Bug (issue 2704): File or Dismiss the Board made, but the build machine did not (its note-drop over ssh failed), was
+// "Not dismissed" in a row the next snapshot drops, as the note is gone from the Board's copy: the error and the filed
+// issue's link were lost. Both stay in the pane, under the list, after a snapshot without the notes. The live feed
+// publishes the Board's own removal while the ssh call still waits, so each snapshot without its note comes before
+// its reply here: a reply dropped because its note already left the list fails this test.
+test('Health: a File or Dismiss the build machine did not take keeps its error and link after the note leaves', async () => {
+  const w = page('health');
+  const data = full(), file = '/srv/sample/conveyor/state/foreman/plugin-bugs.md';
+  const notes = [
+    { at: '2026-11-09T16:00:00Z', card: '-', text: 'a note to dismiss · evidence: -', line: '- 2026-11-09T16:00:00Z · card - · a note to dismiss · evidence: -' },
+    { at: '2026-11-09T16:10:00Z', card: '-', text: 'a note to file · evidence: -', line: '- 2026-11-09T16:10:00Z · card - · a note to file · evidence: -' }];
+  data.panels.health.data.pluginBugs = [{ repo: 'sample', projects: ['sample'], count: 2, file, url: 'plugin-bugs/sample.txt', notes }];
+  deliver(w, data);
+  const pane = () => panel(w, 'health').querySelector('section.plugin-problems');
+  const rows = () => Array.from(pane().querySelectorAll('li.row'));
+  const answer = (status, text) => ({ ok: status === 200, status, text: () => Promise.resolve(text) });
+  const held = (status, text) => { let go; const p = new Promise((r) => { go = () => r(answer(status, text)); }); p.go = go; return p; };
+  w.replies = { 'plugin-dismiss': held(502, 'dismissed here, but buildhost still has the note: it did not answer'),
+    'plugin-preview': answer(200, JSON.stringify({ title: 'Fix `npm ci` twice', body: 'b\n', repo: 'owner/plugin' })),
+    'plugin-file': held(502, 'filed as https://github.com/owner/plugin/issues/9 and removed here, but buildhost still has the note: exit 1') };
+  rows()[0].querySelector('[data-act="plugin-dismiss"]').click();
+  await settle();
+  const one = clone(data);
+  one.panels.health.data.pluginBugs[0].notes = [notes[1]];
+  next(w, one);  // the Board's own removal of the dismissed note, before its reply
+  w.replies['plugin-dismiss'].go();
+  await settle(); await settle();
+  rows()[0].querySelector('[data-act="plugin-file-open"]').click();
+  await settle(); await settle();
+  rows()[0].querySelector('[data-act="plugin-file"]').click();
+  await settle();
+  const none = clone(data);
+  none.panels.health.data.pluginBugs = [];
+  next(w, none);  // and of the filed note, before its reply
+  w.replies['plugin-file'].go();
+  await settle(); await settle();
+  assert.ok(pane(), 'the pane stays while it has a message to show');
+  const said = Array.from(pane().querySelectorAll('.plugin-filed li'), (li) => li.textContent);
+  assert.deepEqual(said, ['Dismissed here, but buildhost still has the note: it did not answer.',
+    'Filed "Fix npm ci twice" as https://github.com/owner/plugin/issues/9. Removed here, but buildhost still has the note: exit 1.'], `replies ${JSON.stringify(w.posts)}`);
+  assert.equal(pane().querySelector('.plugin-filed a').getAttribute('href'), 'https://github.com/owner/plugin/issues/9');
+  // The title is drawn as the Board's shared text draws it: its backticks are a code span, not text.
+  assert.equal(pane().querySelector('.plugin-filed code')?.textContent, 'npm ci', pane().querySelector('.plugin-filed').innerHTML);
+});
+
 // Bug (R28): a reply line ending ",filed as #449" (no space) left a note that was offered for filing a second time.
 test('Health: a note ending ",filed as #449" with no space is not offered for filing', () => {
   const w = page('health');
