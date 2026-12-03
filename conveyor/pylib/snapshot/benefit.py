@@ -3,10 +3,10 @@
 whether the owner gave a yes to a held issue's benefit, by a comment, the label benefit-approved or a line the owner
 added whole to a text no other account wrote such a line in. lib/benefit.sh says which shapes are read; each function here has the name of
 the jq function it stands for."""
+import functools
 import re
-from collections import Counter
 
-from .benefitwait import benefitclaims
+from .benefitwait import benefitclaims, marked
 from .jqv import key, test
 
 LABEL = "benefit-approved"
@@ -24,6 +24,32 @@ def benefitapproves(t):
     return any(benefitapproval(y) for y in lines(t))
 
 
+@functools.cache
+def marks(t):
+    """$fe[t] of benefityes() (benefitfences(), lib/benefit.sh): the lines of t as marked() marks them, or None when t
+    has no approval line."""
+    return marked(t).split("\n") if benefitapproves(t) else None
+
+
+def fenced(t):
+    """The approval lines of t outside a code fence; an owner's example of the line in a code fence is no yes."""
+    return [y for y in marks(t) or [] if benefitapproval(y)]
+
+
+def benefitadded(p, o):
+    """The lines o puts in p when o only puts lines in, each an approval line or an empty line (in a code fence, \\x01,
+    or not); else None."""
+    i, new = 0, []
+    for y in o:
+        if i < len(p) and p[i] == y:
+            i += 1
+        elif y in ("", "\x01") or benefitapproval(y):
+            new.append(y)
+        else:
+            return None
+    return new if i == len(p) else None
+
+
 def ascii_downcase(s):
     return "".join(c.lower() if "A" <= c <= "Z" else c for c in s)
 
@@ -36,9 +62,13 @@ def ownadd(vs, who):
     for k, v in enumerate(vs):
         if v["by"] not in who:
             continue
-        b, a = Counter(lines(v["text"])), Counter(lines(vs[k - 1]["text"])) if k else Counter()
-        if all(n <= b[y] for y, n in a.items()) and any(
-                benefitapproval(y) and n > a[y] and all(y in lines(w["text"]) for w in vs[k:]) for y, n in b.items()):
+        if k == 0:
+            new = marks(v["text"]) or []
+        elif marks(vs[k - 1]["text"]) is not None:
+            new = benefitadded(marks(vs[k - 1]["text"]), marks(v["text"]) or [])
+        else:
+            new = benefitadded(lines(vs[k - 1]["text"]), lines(v["text"]))
+        if any(benefitapproval(y) and all(y in fenced(w["text"]) for w in vs[k:]) for y in new or []):
             return True
     return False
 
@@ -52,7 +82,7 @@ def nodes(x):
 
 
 def bycomment(i, who):
-    return any(c.get("lastEditedAt") is None and login(c.get("author")) in who and benefitapproves(c.get("body") or "")
+    return any(c.get("lastEditedAt") is None and login(c.get("author")) in who and fenced(c.get("body") or "") != []
                for c in nodes(i.get("comments")))
 
 

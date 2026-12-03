@@ -13,26 +13,36 @@
 # benefitlike: a line whose letters, in lower case, start with `benefit`, other than a `Benefit:` line: an approval
 # line, one with a typo in it (`Benefit aproved:`), a quote of one or a heading. Another account's such line in any
 # version of the text means the owner's line can be a fix of it, so the text gives no yes.
-# ownadd($v; $who): an approval line that a version saved by the owner added (one more of it than the version before
-# had) while it kept each other line of the version before (as many times as that had it), and that each later version
-# kept. The one fact: the text gives a yes only for a line the owner put in whole and never took out, never one made
-# from another line (a typo fix of `Benfeit approved:`, which no letters read can tie to `benefit`, also of a line the
-# owner took out before), and a later owner edit that keeps the line does not take the yes back.
+# $fe (benefitfences()): each text that has an approval line, with its lines as benefitmarked() marks them (a line in a
+# code fence starts \001 or \002, so it is no approval line). Only an approval line with no mark gives a yes: an
+# owner's example of the line in a code fence (in a comment or the text) is no yes.
+# ownadd($v; $who; $fe): an approval line outside a code fence that a version saved by the owner put in as a new line,
+# and that each later version kept outside a code fence. The owner's version only puts lines in (benefitadded): the
+# version before is its lines with some taken out, in order, and each line taken out is an approval line outside a
+# code fence or an empty line, in a code fence (\001) or not: an empty line opens and closes no fence. When the version before has an approval line, both are read as $fe marks them, so each
+# line keeps its fence too: an edit of a fence (a split of a block round an example) or a fenced copy of a line makes
+# no yes. The one fact: the text gives a yes only for a line the owner put in whole, outside a code fence, and never
+# took out, never one made from another line (a typo fix of `Benfeit approved:`, which no letters read can tie to
+# `benefit`, also of a line the owner took out before) or one a fence edit shows, and a later owner edit that keeps
+# the line does not take the yes back.
 BENEFIT='def benefitclaim: test("^(Benefit|Guards):[[:space:]]") and test("not measured|no live case"; "i");
 def benefitclaims: [splits("\r?\n") | select(benefitclaim)] != [];
 def benefitapproval: length <= 500 and test("^Benefit approved:[[:space:]]+[^[:space:]]");
 def benefitapproves: [splits("\r?\n") | select(benefitapproval)] != [];
-def tally: reduce splits("\r?\n") as $l ({}; .[$l] += 1);
+def benefitlf: [splits("\r?\n")] | join("\n") | gsub("\u0000"; "");
 def benefitlike: (test("^Benefit:[[:space:]]") | not) and (ascii_downcase | gsub("[^a-z]"; "") | startswith("benefit"));
-def ownadd($v; $who): any(range(0; $v | length) as $k | $v[$k] | select(.by | IN($who[]))
-  | (.text | tally) as $b | (if $k == 0 then {} else $v[$k - 1].text | tally end) as $a
-  | select(all($a | to_entries[]; .value <= ($b[.key] // 0)))
-  | any($b | to_entries[]; (.key | benefitapproval) and .value > ($a[.key] // 0)
-    and (.key as $l | all($v[$k:][]; .text | tally | has($l)))); .);
+def benefitadded($p; $o): reduce $o[] as $l ({i: 0, new: []}; if . == null then null
+    elif .i < ($p | length) and $p[.i] == $l then .i += 1 elif $l == "" or $l == "\u0001" or ($l | benefitapproval) then .new += [$l] else null end)
+  | if . != null and .i == ($p | length) then .new else null end;
+def ownadd($v; $who; $fe): any(range(0; $v | length) as $k | $v[$k] | select(.by | IN($who[]))
+  | if $k == 0 then $fe[.text] // [] elif $fe[$v[$k - 1].text] then benefitadded($fe[$v[$k - 1].text]; $fe[.text] // [])
+    else benefitadded([$v[$k - 1].text | splits("\r?\n")]; [.text | splits("\r?\n")]) end
+  | any(.[]? | select(benefitapproval); . as $l | all($v[$k:][]; any($fe[.text] // [] | .[]; . == $l))); .);
 def benefitwait: (.body // "" | benefitclaims) and (.benefitmarked | type != "string" or benefitclaims) and .benefitYes != true;'
 # The open issues given, each with a claim in its listed text with benefitYes: true when the owner gave one of these
 # yeses, else false (an issue with no claim gets none, as no hold reads it):
-# - a comment of the owner's with an approval line, among the issue's newest 100 comments, that no one edited (any
+# - a comment of the owner's with an approval line outside a code fence, among the issue's newest 100 comments, that no
+#   one edited (any
 #   account that can write to the repository can edit any comment, so an edited comment can hold another's words);
 # - the label `benefit-approved`, when the newest of its added and removed events, among the issue's newest 100 label
 #   events, is the owner adding it;
@@ -43,10 +53,11 @@ def benefitwait: (.body // "" | benefitclaims) and (.benefitmarked | type != "st
 #   Only a history read whole gives this yes: at most 100 versions, none deleted from it, the newest the text, the
 #   first saved by the author.
 # The comments, label events, text, edit history and the two accounts come from one GraphQL question asked after the
-# list: the list's text only chooses which issues to ask about. The answer goes to jq as a file, not an argument: a
-# long edit history is over the size of one argument.
+# list: the list's text only chooses which issues to ask about. The question goes to gh on stdin (`-F query=@-`) and the
+# answer to jq as a file, neither as an argument: a question about some 300 issues, or a long edit history, is over
+# Linux's limit for one argument (128 KiB), and gh or jq could not start, so no issue could be picked.
 benefityes() { # <open issues json>
-  local qs='' n ns r
+  local qs='' n ns r fe
   ns=$(jq -r "$BENEFIT"' .[] | select(.body // "" | benefitclaims) | .number' <<<"$1") || return 1
   for n in $ns; do
     qs+=" i$n: issue(number: $n) { number body author { login } userContentEdits(first: 100) { totalCount nodes { editedAt deletedAt diff editor { login } } }"
@@ -56,18 +67,19 @@ benefityes() { # <open issues json>
   done
   [ -n "$qs" ] || { printf '%s\n' "$1"; return 0; }
   # An issue deleted between the two reads makes gh fail with the others' answers: it gets no yes.
-  r=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { viewer { login }
+  r=$(gh api graphql -F owner='{owner}' -F repo='{repo}' -F query=@- <<<"query(\$owner: String!, \$repo: String!) { viewer { login }
     repository(owner: \$owner, name: \$repo) { owner { login }$qs } }") || jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"${r:-null}" \
     || { echo "conveyor: the benefit approvals of the open issues could not be read (gh api graphql)" >&2; return 1; }
-  jq -c --argjson ow "${PACKOWNERS:-[]}" --slurpfile r <(printf '%s\n' "$r") "$BENEFIT"' $r[0] as $r
-    | def bycomment($who): any(.comments.nodes // [] | .[]; .lastEditedAt == null and (.author.login | IN($who[])) and (.body // "" | benefitapproves));
+  fe=$(benefitfences <<<"$r") || { echo "conveyor: the code fences of the benefit approvals could not be read" >&2; return 1; }
+  jq -c --argjson ow "${PACKOWNERS:-[]}" --slurpfile fe <(printf '%s\n' "$fe") --slurpfile r <(printf '%s\n' "$r") "$BENEFIT"' $r[0] as $r | $fe[0] as $fe
+    | def bycomment($who): any(.comments.nodes // [] | .[]; .lastEditedAt == null and (.author.login | IN($who[])) and any($fe[.body // ""] // [] | .[]; benefitapproval));
     def bylabel($who): [.timelineItems.nodes // [] | .[] | select(.label.name == "benefit-approved")] | last
       | . != null and .__typename == "LabeledEvent" and (.actor.login | IN($who[]));
     def versions: if .userContentEdits.totalCount == 0 then [{by: .author.login, text: .body}]
       else .userContentEdits.nodes | sort_by(.editedAt) | map({by: .editor.login, text: (if .deletedAt == null then .diff else null end)}) end;
     def bytext($who): versions as $v | .userContentEdits.totalCount == (.userContentEdits.nodes // [] | length)
       and all($v[]; .text | type == "string") and $v[-1].text == .body and $v[0].by == .author.login
-      and all($v[]; (.by | IN($who[])) or ([.text | splits("\r?\n") | select(benefitlike)] == [])) and ownadd($v; $who);
+      and all($v[]; (.by | IN($who[])) or ([.text | splits("\r?\n") | select(benefitlike)] == [])) and ownadd($v; $who; $fe);
     [$r.data.viewer.login, $r.data.repository.owner.login, ($ow | arrays | .[]) | strings] as $who
     | [$r.data.repository // {} | .[] | objects | select(.number != null)] as $got
     | map(.number as $n | (first($got[] | select(.number == $n)) // null) as $i
@@ -78,15 +90,32 @@ benefityes() { # <open issues json>
 # (foreman/filing-cause.sh, the one reader of code fences) marks it: \001 before each line in a block, \002 before its
 # opening fence, so no line there starts `Benefit:` or `Guards:`. Each line end is first made a \n (GitHub saves \r\n,
 # and a closing fence with \r after it closes nothing), and a NUL in the text is taken out, as bash takes it out of the
-# text it reads. Only those issues run awk, one each; a jq or awk that fails fails the call.
+# text it reads (benefitlf). Only those issues run awk, one each; a jq or awk that fails fails the call.
 . "${BASH_SOURCE[0]%/*}/../foreman/filing-cause.sh" || return 1
 benefitmarked() { # <open issues json>
-  local ts t m=()
-  ts=$(jq -c "$BENEFIT"' .[] | .body // "" | if benefitclaims then [splits("\r?\n")] | join("\n") | gsub("\u0000"; "") else null end' <<<"$1") || return 1
+  local ts m
+  ts=$(jq -c "$BENEFIT"' .[] | .body // "" | if benefitclaims then benefitlf else null end' <<<"$1") || return 1
   [[ $ts == *'"'* ]] || { printf '%s\n' "$1"; return 0; } # no issue with a claim: the list as it is
+  m=$(benefitunfenced <<<"$ts") || return 1
+  jq -c --slurpfile m <(printf '%s\n' "$m") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {benefitmarked: .[1]} end)' <<<"$1"
+}
+# Each text of stdin, a JSON string a line (null stays null), as unfenced() marks it, a JSON string a line.
+benefitunfenced() {
+  local t
   while IFS= read -r t; do
     [ "$t" = null ] || { t=$(jq -r . <<<"$t") && t=$(unfenced 0 "" "$t" 1) && t=$(printf '%s' "$t" | jq -Rs .); } || return 1
-    m+=("$t")
-  done <<<"$ts"
-  jq -c --slurpfile m <(printf '%s\n' "${m[@]}") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {benefitmarked: .[1]} end)' <<<"$1"
+    printf '%s\n' "$t"
+  done
+}
+# $fe of benefityes() from GitHub's answer (stdin): each text in it (an issue's text, a version of it or a comment) that
+# has an approval line, with its lines as benefitunfenced() marks them, as benefitmarked() does ({} when no text has
+# one). Only those texts run awk, one each; a jq or awk that fails fails it.
+benefitfences() {
+  local ts m
+  ts=$(jq -c "$BENEFIT"' [.data.repository // {} | .[] | objects | .body, (.userContentEdits.nodes // [] | .[].diff),
+    (.comments.nodes // [] | .[].body) | strings | select(benefitapproves)] | unique[]') || return 1
+  [ -n "$ts" ] || { echo '{}'; return 0; }
+  m=$(jq -c "$BENEFIT benefitlf" <<<"$ts") && m=$(benefitunfenced <<<"$m") || return 1
+  jq -cn "$BENEFIT"' [$t, $m] | transpose | map({key: .[0], value: [.[1] | splits("\n")]}) | from_entries' \
+    --slurpfile t <(printf '%s\n' "$ts") --slurpfile m <(printf '%s\n' "$m")
 }

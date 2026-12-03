@@ -74,9 +74,10 @@ t_benefitmisses() {
 }
 # Bugs: the pick builds an issue with a claim and no yes (#1); a `Visible change approved:` line, alone or with a risk
 # in its condition, lets it through (#2, #3); a `Benefit approved:` line with no benefitYes from GitHub releases it
-# (#4: a collaborator can write that line); benefitYes does not release it (#5); a `Benefit approved:` line under
-# `Nothing visible changes.` does not put the issue behind the visible-change gate (#6); a broken Depends on: line
-# loses to the benefit hold, which no yes on the line can lift (#7).
+# (#4: a collaborator can write that line); benefitYes does not release it (#5); a `Benefit approved:` line in the
+# visible-change section hides the real visible change under it (#6); a `Benefit approved:` line under `Nothing visible
+# changes.` puts the issue behind the visible-change gate (#9); a broken Depends on: line loses to the benefit hold,
+# which no yes on the line can lift (#7).
 t_benefithold() {
   local why deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
   local see=$'## What customers or staff will see\nA faster page.\n\nVisible change approved: owner, 2026-11-20'
@@ -88,14 +89,15 @@ t_benefithold() {
     5 free $'Speed up the cache.\n\nBenefit: Not measured.'
     6 before $'Add an export.\n\n## What customers or staff will see\nBenefit approved: owner, 2026-11-27\nStaff get a new export button.'
     7 deps $'Speed up the cache.\n\nDepends on: # 2 3\n\nBenefit: Not measured.'
-    8 free 'Fix the cache key.')
+    8 free 'Fix the cache key.'
+    9 free $'Speed up the cache.\n\nNot measured.\n\n## What customers or staff will see\nNothing visible changes.\n\nBenefit approved: owner, 2026-11-27')
   local -A who=([5]=true)
   local i list=() bad
   for ((i = 0; i < ${#cases[@]}; i += 3)); do list+=("$(benefitbody "${cases[i]}" "${cases[i + 2]}" "${who[${cases[i]}]:-}")"); done
   setup "$(printf '%s\n' "${list[@]}" | jq -cs .)"
   fx_in 'printf "%s" "$NOBENEFIT"'; why=$(cat "$T/$CASE/run.out")
   [ -n "$why" ] || fail "the engine has no NOBENEFIT reason"
-  # The visible-change gate on, so #6 shows whether a benefit approval line is read as part of its section.
+  # The visible-change gate on, so #6 and #9 show whether a benefit approval line is read as part of its section.
   loop control rules visible=on >/dev/null || fail "control rules visible=on was refused"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule, .before])"'
   local out; out=$(cat "$T/$CASE/run.out")
@@ -167,9 +169,45 @@ t_benefitowner() {
       why: "a later owner edit that changes a line and adds a second approval line does not cancel the first, unchanged owner line"},
      {number: 30, held: true, author: "c", body: "\($a)\n\nBenefit approved: cache timings verified",
       edits: [v("c"; $a), v("o"; "\($a)\n\nBenefit approved: cache timings verified"), v("o"; $a), v("c"; "\($a)\n\nBenfeit approved: cache timings verified"),
-        v("o"; "\($a)\n\nBenefit approved: cache timings verified")], why: "an owner line taken out comes back by the owner typo fix of a collaborator line"}]
+        v("o"; "\($a)\n\nBenefit approved: cache timings verified")], why: "an owner line taken out comes back by the owner typo fix of a collaborator line"},
+     {number: 31, held: true, author: "c", gqlComments: [say("o"; "The form, when you approve:\n```\nBenefit approved: example reason\n```")],
+      why: "an owner example of the approval line in a code fence of a comment"},
+     {number: 32, held: true, author: "c", body: "\($a)\n\n```\nBenefit approved: example reason\n```",
+      edits: [v("c"; $a), v("o"; "\($a)\n\n```\nBenefit approved: example reason\n```")], why: "an owner example in a code fence added to a collaborator text"},
+     {number: 33, held: true, author: "o", body: "\($a)\n\n~~~\nBenefit approved: example reason\n~~~", why: "an owner example in a tilde fence of the owner own text"},
+     {number: 34, held: false, author: "c", gqlComments: [say("o"; "```\nBenefit approved: example reason\n```\nBenefit approved: 2026-12-02")],
+      why: "an owner comment with a fenced example and an approval line outside the fence releases it"},
+     {number: 35, held: true, author: "c", body: "\($a)\n\nBenefit approved: cache timings measured.\n```\nBenefit approved: cache timings measured.\n```",
+      edits: [v("c"; "\($a)\n\nBenfeit approved: cache timings measured."), v("o"; "\($a)\n\nBenefit approved: cache timings measured."),
+        v("o"; "\($a)\n\nBenefit approved: cache timings measured.\n```\nBenefit approved: cache timings measured.\n```")],
+      why: "after the owner typo fix of #27, an owner fenced copy of the line adds a copy but no line outside a fence"},
+     {number: 36, held: true, author: "c", body: "\($a)\n\n```\n```\nBenefit approved: example reason\n```\n```",
+      edits: [v("c"; $a), v("o"; "\($a)\n\n```\nBenefit approved: example reason\n```"), v("o"; "\($a)\n\n```\n```\nBenefit approved: example reason\n```\n```")],
+      why: "the owner splits the fence of #32 round the example: a fence edit shows the line but adds none"},
+     {number: 37, held: true, author: "c", body: "\($a)\n\n```\n```\nBenefit approved: example reason\n```\nBenefit approved: example reason\n```",
+      edits: [v("c"; $a), v("o"; "\($a)\n\n```\nBenefit approved: example reason\n```"),
+        v("o"; "\($a)\n\n```\n```\nBenefit approved: example reason\n```\nBenefit approved: example reason\n```")],
+      why: "the owner splits the fence of #32 and adds a fenced copy: one copy more and one more outside a fence, but the new copy is fenced"},
+     {number: 38, held: false, author: "c", body: "\($a)\n\n```\nBenefit approved: example reason\n```\n\nBenefit approved: 2026-12-02",
+      edits: [v("c"; $a), v("o"; "\($a)\n\n```\nBenefit approved: example reason\n```"),
+        v("o"; "\($a)\n\n```\nBenefit approved: example reason\n```\n\nBenefit approved: 2026-12-02")],
+      why: "after the fenced example of #32, the owner adds an approval line outside the fence"},
+     {number: 39, held: false, author: "c", body: "\($a)\n\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02",
+      edits: [v("c"; $a), v("o"; "\($a)\n\n```\nBenefit approved: example reason\n```"),
+        v("o"; "\($a)\n\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02")],
+      why: "the owner edit of #38 also adds an empty line in the fence: a marked empty line was read as a changed line"}]
     | map($base + {title: "title \(.number)", body: $a, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   tune '.owners = ["p"]'
+  benefitpicked
+}
+# Bug: benefityes() gave gh the approval question as one argument, about 450 characters an issue with a claim; at
+# about 290 such issues it passed Linux's 128 KiB limit for one argument, gh could not start, openissues() failed and
+# no issue was picked. 400 issues with a claim, as a pick reads them (the gh stub refuses an argument over that limit
+# on each host, as Linux does); the owner's comment on #400 shows the answer is still read for each issue.
+t_benefitmany() {
+  setup "$(jq -cn --argjson base "$(issue 0 2026-01-01)" '[range(1; 401) as $n | $base + {number: $n, title: "title \($n)",
+    body: "Speed up the cache.\n\nBenefit: Not measured.", author: "c", authorAssociation: "COLLABORATOR", held: true, why: "one of 400 issues with a claim"}
+    + if $n == 400 then {held: false, gqlComments: [{by: "o", body: "Benefit approved: 2026-12-02"}], why: "the owner comment on one of 400 issues"} else {} end]')"
   benefitpicked
 }

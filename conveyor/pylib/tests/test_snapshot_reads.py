@@ -18,6 +18,7 @@ import importlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -106,10 +107,33 @@ ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": 
                              edit("boss", A, "2026-11-03T00:00:00Z"),
                              edit("col", B.replace("Benefit approved", "Benfeit approved"), "2026-11-04T00:00:00Z"),
                              edit("boss", B, "2026-11-05T00:00:00Z")]),
+    issue(24, body=A, comments=[say("boss", "The form:\n```\nBenefit approved: example reason\n```")]),
+    issue(25, body=A + "\n```\nBenefit approved: example reason\n```",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z")]),
+    issue(26, body=A, comments=[say("boss", "```\nBenefit approved: example reason\n```\nBenefit approved: 2026-12-02")]),
+    issue(27, body=T[1] + "\n```\n" + T[1].split("\n")[-1] + "\n```",
+          edits=[edit("col", A + "\nBenfeit approved: cache timings measured.", "2026-11-01T00:00:00Z"), edit("boss", T[1], "2026-11-02T00:00:00Z"),
+                 edit("boss", T[1] + "\n```\n" + T[1].split("\n")[-1] + "\n```", "2026-11-03T00:00:00Z")]),
+    issue(28, body=A + "\n```\n```\nBenefit approved: example reason\n```\n```",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z"),
+                 edit("boss", A + "\n```\n```\nBenefit approved: example reason\n```\n```", "2026-11-03T00:00:00Z")]),
+    issue(29, body=A + "\n```\nBenefit approved: example reason\n```\n\nBenefit approved: 2026-12-02",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z"),
+                 edit("boss", A + "\n```\nBenefit approved: example reason\n```\n\nBenefit approved: 2026-12-02", "2026-11-03T00:00:00Z")]),
+    issue(30, body=A + "\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02",
+          edits=[edit("col", A, "2026-11-01T00:00:00Z"), edit("boss", A + "\n```\nBenefit approved: example reason\n```", "2026-11-02T00:00:00Z"),
+                 edit("boss", A + "\n```\nBenefit approved: example reason\n\n```\n\nBenefit approved: 2026-12-02", "2026-11-03T00:00:00Z")]),
 ]}}}}
 OPEN = ([{"number": n, "title": f"t{n}", "body": A} for n in range(1, 20)] + [{"number": 20, "title": "t20", "body": "Benefit: Saves 2 s."}]
-        + [{"number": n, "title": f"t{n}", "body": A} for n in (21, 22, 23)])
-YES = [1, 2, 8, 9, 10, 15, 22]
+        + [{"number": n, "title": f"t{n}", "body": A} for n in range(21, 31)])
+YES = [1, 2, 8, 9, 10, 15, 22, 26, 29, 30]
+# The owner's example of the approval line in a code fence, of a comment (#24) or added to the text (#25), is no yes;
+# a comment with such an example and an approval line outside the fence is one (#26); after the owner's typo fix of a
+# collaborator's `Benfeit approved:` line, an owner edit that adds a fenced copy of the line is none (#27: the copy
+# raised the line's count, though no line outside a fence was added); an owner edit that splits the fence of #25
+# round the example is none (#28: the line shows outside a fence, but the edit put in fence lines and no approval
+# line); after such an example, an owner edit that adds an approval line outside the fence is one (#29), also when
+# it adds an empty line in the fence too (#30: the empty line's fence mark made it read as a changed line).
 
 
 class Benefit(unittest.TestCase):
@@ -119,19 +143,44 @@ class Benefit(unittest.TestCase):
         m = re.search(r"--slurpfile r <\(printf '%s\\n' \"\$r\"\) \"\$BENEFIT\"'([^']*)'", source("lib/benefit.sh"))
         if m is None:
             self.fail("no jq of benefityes() in lib/benefit.sh")
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        # $fe, the approval lines outside a code fence, as benefitfences() of lib/benefit.sh reads them from the answer.
+        fe = subprocess.run(["bash", "-c", '. "$1" && benefitfences', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
+                            input=json.dumps(ANSWER), capture_output=True, text=True, check=True).stdout
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f, \
+                tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as g:
             json.dump(ANSWER, f)
+            g.write(fe)
         try:
-            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--slurpfile", "r", f.name)
+            want = jq(quoted("lib/benefit.sh", "BENEFIT") + m[1], OPEN, "--argjson", "ow", '["pk"]', "--slurpfile", "fe", g.name,
+                      "--slurpfile", "r", f.name)
         finally:
             os.unlink(f.name)
+            os.unlink(g.name)
         got = benefit.benefityes(OPEN, ANSWER, ["pk"])
         self.assertEqual(enc(got), want)
         # Bug it catches: a yes read from the wrong account, a typo fix (in any word of the line: #21), an edited
-        # comment or a removed label.
+        # comment, a removed label or an owner's example in a code fence (#24, #25).
         self.assertEqual([i["number"] for i in got if i.get("benefitYes")], YES, enc(got))
         # Only the issues with a claim are asked about: #20 has a Benefit: line with no unmeasured token.
-        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + [21, 22, 23])
+        self.assertEqual(benefit.wanted(OPEN), list(range(1, 20)) + list(range(21, 31)))
+
+    def test_benefityes_asks_400(self):
+        # Bug: the approval question went to gh as one argument, about 450 characters an issue with a claim; with 400
+        # such issues it passed Linux's limit for one argument (128 KiB), gh could not start (execve: E2BIG) and the
+        # open issues could not be read. This gh fails as execve does there, and answers the question gh reads.
+        def gh(f, args, timeout=None, failed_out=False, stdin=None):
+            if any(len(a) > 131072 for a in args):
+                raise issues.GhFailed("[Errno 7] Argument list too long: 'gh'")
+            # As gh: only a typed field (-F) of `@-` is read from stdin; a raw one (-f) sends `@-` itself.
+            q = " ".join((stdin or "") if a == "query=@-" and k and args[k - 1] in ("-F", "--field") else a for k, a in enumerate(args))
+            ns = [int(n) for n in re.findall(r"issue\(number: (\d+)", q)]
+            return json.dumps({"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"}, **{
+                f"i{n}": issue(n, body=A, comments=[say("boss", "Benefit approved: 2026-12-02")] if n == 400 else []) for n in ns}}}})
+        many = [{"number": n, "title": f"t{n}", "body": A} for n in range(1, 401)]
+        with mock.patch.object(issues, "gh", gh):
+            got = issues.benefityes({"owners": []}, many)
+        self.assertEqual([i["number"] for i in got if i.get("benefitYes") is not None], list(range(1, 401)), "an issue was not asked about")
+        self.assertEqual([i["number"] for i in got if i["benefitYes"]], [400], "the owner's comment on #400 was not read")
 
 
 class ReleaseFix(unittest.TestCase):

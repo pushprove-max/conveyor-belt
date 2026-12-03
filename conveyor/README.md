@@ -389,12 +389,15 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
 - `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its
   newest 100 comments and its newest 100 label changes. The owner is the account gh is signed in as, the
   repository's owner and each login of the pack's `owners` list. An approval line starts with `Benefit approved:`
-  and a space, has text after that, and has at most 500 characters.
+  and a space, has text after that, and has at most 500 characters. An approval line in a code fence does not count:
+  `benefitfences()` marks the fences of each comment and each version of the text that has an approval line with
+  `unfenced()`. The question goes to gh on stdin, so a long list of issues with a claim does not stop gh.
 - `benefitYes` is true for an owner's comment with an approval line that no one edited, for the label
   `benefit-approved` when the owner added it last, or for an approval line in the text when no version that another
   account saved has a line whose letters start with `benefit` (other than a `Benefit:` line) and an owner's version
-  added an approval line that each later version kept, and kept every other line of the version before it
-  (`ownadd`). A later owner edit that keeps the line does not take that yes back; one that takes it out does, and
+  added an approval line outside a code fence that each later version kept, added no line other than approval
+  lines and empty lines, and kept every other line of the version before it, in or out of its code fence
+  (`ownadd`, `benefitadded`). So an edit of a fence that shows an example line gives no yes. A later owner edit that keeps the line does not take that yes back; one that takes it out does, and
   the same line made again by a typo fix gives no yes. So the owner's typo fix of
   another person's approval line gives no yes, also when the typo is in `Benefit`. An edit history that cannot be read whole gives no yes from the
   text.

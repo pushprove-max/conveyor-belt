@@ -1689,7 +1689,8 @@ not release it. The Board shows the issue as skipped by the rule `no live benefi
 
 The owner is the repository's owner, the GitHub account that Conveyor uses (the account gh is signed in as) or a login
 in the pack's `owners` list. An approval line starts with `Benefit approved:` and a space, then your reason, and has at
-most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. One of these releases the issue:
+most 500 characters. For example: `Benefit approved: 2026-12-02, approve and build`. An approval line in a code fence
+does not count, so you can show the form in a fence and the issue stays held. One of these releases the issue:
 
 - A comment by the owner with an approval line. Conveyor reads the newest 100 comments. A comment that someone edited
   does not count, because each account that can write to the repository can edit any comment. To approve again, add
@@ -1698,8 +1699,9 @@ most 500 characters. For example: `Benefit approved: 2026-12-02, approve and bui
   that, the issue is held again. Conveyor reads the newest 100 label changes.
 - An approval line that the owner adds to the issue text. Conveyor reads the edit history of the text. The line counts
   only when no version that another person saved has a line that starts with `Benefit` (in any case, also after marks
-  such as `>` or `**`), other than a `Benefit:` line. The edit that adds the approval line must also keep each other
-  line as it was. So when the owner corrects a typo in another person's approval line, the issue stays held. To change
+  such as `>` or `**`), other than a `Benefit:` line. The edit that adds the approval line can add only approval lines
+  and empty lines (also in a code fence), and must keep each other line as it was, in or out of a code fence. So an edit that changes a code
+  fence to show an example line outside it does not release the issue. When the owner corrects a typo in another person's approval line, the issue stays held. To change
   other text, do it in a different edit. A later edit by the owner keeps the approval while the line stays in the
   text. When the owner takes the line out, the approval ends: a correction of another person's line does not bring
   it back. When another person edits the text after the owner, the issue is held again. The text
