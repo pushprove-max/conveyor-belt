@@ -339,6 +339,16 @@ is for the repository, the Foreman tells you the repository, the records it look
 the project's record in the host file to its main checkout on this machine, or run `conveyor.sh setup` in that
 checkout.
 
+When the Foreman files an issue with `gh issue create`, it writes the body to a temporary file first. Then it files
+the issue with `gh issue create ... --body-file <path>`. This does not apply to the parts of an approved split: the
+Foreman files those with `ask <project> parts <parent> --new`. Before it files, it can check the file with
+`conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
+file. A section in a fenced code block does not count as that section. But a fenced `## Done when` heading before the
+section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
+a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
+`## What to build` section, a `Benefit:` or `Guards:` line, and a `## Done when` section with a bullet. It refuses a file outside the temporary folder (`$TMPDIR`) and the
+repository, also when a symlink points out of them, and a file larger than 262,144 bytes.
+
 The Foreman files a fix issue only with a `## Cause` section. A fix issue is one with a `## What happens now` section
 or the `bug` label. If the section is missing, the filing command does not run, and the Foreman is told what the
 section must hold: where the bad data or behaviour comes from and why it is there at all, a place in the code that

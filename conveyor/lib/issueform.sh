@@ -57,11 +57,14 @@ issueform() {
     if [ -n "$twice" ]; then printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; else printf '%s\n' "$ISSUEFORM_WHY"; fi
     return 1
   fi
+  # The awk reads its input to the end: an exit at the first bullet closed the pipe, and with pipefail (the filing hook,
+  # gh_write) unfenced's SIGPIPE on a long body made a good body fail at random.
   unfenced 0 "" "$b" | awk '
+    ok { next }
     { l = $0; sub(/\r$/, "", l) }
     tolower(l) ~ /^##[ \t]+done when[ \t]*$/ { s = 1; next }
     l ~ /^[ \t]*#+([ \t]|$)/ { s = 0; next }
-    s && l ~ /^[ \t]*-[ \t]+[^ \t]/ { ok = 1; exit }
+    s && l ~ /^[ \t]*-[ \t]+[^ \t]/ { ok = 1 }
     END { exit !ok }' && return 0
   printf '%s\n' "$ISSUEFORM_WHY"; return 1
 }
