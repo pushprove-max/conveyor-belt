@@ -902,6 +902,9 @@ An entry that a landed card fixes on main leaves the list after that landing, of
 checks each open entry whose finding names a file that the card changed. An entry stays when main still has the line its
 Proof quotes. Otherwise the judge says whether main still has the problem. A fixed entry shows under "Dropped entries" as
 "fixed on main by" and the id of that card. An entry that a batch card holds is not checked, and the docs list is not checked.
+When a batch card lands, or closes for a reason other than a shut, its entries leave the list at the next loop turn.
+They show under "Dropped entries" as "fixed on main by" and the id of that batch card. An entry of a blocked batch card
+stays on the list.
 Nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
 the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
@@ -929,6 +932,7 @@ then the loop files no docs sweep card, and you file them. The rule and this lim
 card" on the Board or to `conveyor.sh heals docs`. `conveyor.sh release-prep` files no docs sweep
 card: it only shows the number of open entries in each area. A docs sweep card has no bug
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
+When a docs sweep card lands, its entries leave the docs list as a batch card's do.
 
 `conveyor.sh heals sort` sorts the work that was filed before this rule, with the same judge. The loop runs it by
 itself, with `run` and `serve` alike, and picks no card until a sort has run. When the open issues cannot be read,

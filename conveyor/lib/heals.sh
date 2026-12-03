@@ -5,7 +5,7 @@
 # list (healsadd(), lib/followups.sh). Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope
 # (the self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
 . "${BASH_SOURCE[0]%/*}/healspos.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups())
-. "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" && . "${BASH_SOURCE[0]%/*}/healsrejudge.sh" || return 1 # healsharmbatch(): the loop's harm batch cards; healsrejudge(): the one-time fill of heal; healsfixed(): the close of entries main fixes
+. "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" && . "${BASH_SOURCE[0]%/*}/healsrejudge.sh" || return 1 # healsharmbatch(): the loop's harm batch cards; healsrejudge(): the one-time fill of heal; healsfixed(): the close of entries main fixes; healsbatchgone(): the close of an ended batch card's entries
 # shellcheck disable=SC2034 # jq: healof, an entry's way of healing (the Board's kind of a self-heals entry, read by healssnap(), lib/snapshot.sh): its heal when that is one of the five ways, else the first way whose words its why (a string) holds, else null.
 HEALOFJQ='def healof: if .heal | IN("wait", "again", "text", "extra", "docs") then .heal else ((.why | strings) // "") as $w | first(["wait", "\\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\\b"],
   ["again", "\\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\\b"], ["text", "\\b(text|label|message|wording|says|shown|display(?:s|ed)?|polls?)\\b"], ["extra", "\\b(extra|wasted?|costs?|redundant|more work)\\b"], ["docs", "\\b(docs?|comments?|readme|guide)\\b"] | select(.[1] as $re | $w | test($re; "i")) | .[0]) // null end;'
@@ -241,19 +241,17 @@ healsbatchone() { # <said>
 healsmissing() { # <id>...
   { cat "$SELFHEALS" 2>/dev/null || :; } | jq -rn '[inputs | objects | select(.batched == null) | .id] as $have | $ARGS.positional - $have | join(" ")' --args "$@"
 }
-# Entries <ids> (a JSON list) of the self-heals list leave it for the dropped record (HEALSDROPPED), each with dropped
-# {time, why: <why>} and, when given, filed: for a move up to harm its card's issue number or id, for why fixed (healsfixed()) the landed card's id. Its freed goes, so a retry of
-# the batch card that gave it back (healstake(), lib/followups.sh) does not take it back to the list. Its expired mark
-# stays only when it is a move up to harm (a review listed the entry again after that move), so the Board's harm tile
-# still counts the move. The dropped lines
-# are written before the list is, as healsexpiry() writes them: a failure between the two leaves an entry in both, never
-# in neither. The caller holds the list's lock.
-healsgone() { # <ids json> <why> [<filed>]
-  local f=$SELFHEALS t
+# Entries <ids> (a JSON list) of the self-heals list leave it for the dropped record (HEALSDROPPED), each with dropped {time, why: <why>} and, when given, filed: for a move up to harm its card's issue number or id, for why fixed (healsfixed()) the landed card's id or the ended batch card's (healsbatchgone(), lib/healsrejudge.sh).
+# Only open entries (no batch card holds them) leave, but with <batched> (healsbatchgone() alone) those the batch card known by it holds too; with <list> (the docs list) they leave that list. Its freed goes, so a retry of
+# the batch card that gave it back (healstake(), lib/followups.sh) does not take it back to the list. Its expired mark stays only when it is a move up to harm (a review listed the entry again after that move), so the Board's harm tile
+# still counts the move. The dropped lines are written before the list is, as healsexpiry() writes them: a failure between the two leaves an entry in both, never in neither. The caller holds the list's lock (and the self-heals list's, for the dropped record).
+healsgone() { # <ids json> <why> [<filed>] [<batched>] [<list>]
+  local f=${5:-$SELFHEALS} t q
   t=$(clock) || return 1
-  jq -c --argjson ids "$1" --arg t "$t" --arg why "$2" --arg n "${3:-}" 'select(type == "object" and (.id | IN($ids[])) and .batched == null)
+  q='def gone: type == "object" and (.id | IN($ids[])) and (.batched == null or ($b != "" and (.batched | tostring) == $b));'
+  jq -c --argjson ids "$1" --arg t "$t" --arg why "$2" --arg n "${3:-}" --arg b "${4:-}" "$q"'select(gone) | del(.batched)
     | del(.freed) | if .expired.why == "harm" then . else del(.expired) end | . + {dropped: ({time: $t, why: $why} + if $n == "" then {} else {filed: ($n | tonumber? // $n)} end)}' "$f" >> "$HEALSDROPPED" \
-    && jq -c --argjson ids "$1" 'select(type != "object" or (.id | IN($ids[]) | not) or .batched != null)' "$f" > "$f.new" && mv -f "$f.new" "$f" \
+    && jq -c --argjson ids "$1" --arg b "${4:-}" "$q"'select(gone | not)' "$f" > "$f.new" && mv -f "$f.new" "$f" \
     || { rm -f "$f.new"; return 1; }
 }
 # `conveyor.sh heals drop <id>...` (the Board's Self-heals page, "Drop now"): the owner takes entries off the self-heals
@@ -414,17 +412,18 @@ healssweep() {
 }
 # The areas ("" for no area), as a JSON list, with a docs sweep card filed in the last HEALSSWEEPGAP seconds: the area
 # and time each entry of the docs list keeps of the last sweep card that took it (swept, healsbatch()), so a restart
-# of the loop does not reset the limit, nor does a sweep shut before it lands (healsfree() keeps swept), a sweep issue
-# closed before its pick, or an entry the Board's sweep added from another area. An entry with no swept that a card
-# with no GitHub issue holds (batched: its id in TACARDS) counts with its own area at that card's time there (when it was filed), so the
+# of the loop does not reset the limit, nor does a sweep shut before it lands (healsfree() keeps swept), a sweep that landed (its entries leave for the
+# dropped record as fixed with swept and filed, healsbatchgone()), a sweep issue closed before its pick, or an entry the Board's sweep added from another area. An entry with no swept that a card
+# with no GitHub issue holds (batched: its id in TACARDS; or filed, its card there, once it left as fixed) counts with its own area at that card's time there (when it was filed), so the
 # card stops a second sweep of the area for the day too. The Tests page's cards go to jq as a file, as they grow
 # (healsbatch()). Fails when the list or a TACARDS that is there cannot be read, so no card is filed on no answer.
 healssweptnow() {
   local now tc='{}'
   now=$(clock) || return 1
-  [ ! -e "$TACARDS" ] || tc=$(jq -c '[.cards[]? | select(.id | type == "string") | {key: .id, value: .time}] | from_entries' "$TACARDS") || return 1
-  jq -cs --arg now "$now" --argjson gap "$HEALSSWEEPGAP" --slurpfile tc <(printf '%s' "$tc") 'def sec: sub("\\.[0-9]+"; "") | fromdateiso8601? // null;
-    ($now | sec) as $n | $tc[0] as $tc | [.[] | objects | if (.swept | type) == "object" then .swept elif (.batched | type) == "string" then {area, time: $tc[.batched]} else empty end
+  [ ! -e "$TACARDS" ] || tc=$(jq -c '[.cards[]? | select(.id | type == "string") | {key: .id, value: .time}, (select(.card | type == "string") | {key: .card, value: .time})] | from_entries' "$TACARDS") || return 1
+  jq -cs --arg now "$now" --argjson gap "$HEALSSWEEPGAP" --slurpfile tc <(printf '%s' "$tc") --slurpfile d <(cat "$HEALSDROPPED" 2>/dev/null || :) 'def sec: sub("\\.[0-9]+"; "") | fromdateiso8601? // null;
+    ($now | sec) as $n | $tc[0] as $tc | [(.[], ($d[] | objects | select((.id | strings | startswith("d")) and .dropped.why == "fixed"))) | objects
+      | if (.swept | type) == "object" then .swept elif (.batched | type) == "string" then {area, time: $tc[.batched]} elif (.dropped.filed | type) == "string" then {area, time: $tc[.dropped.filed]} else empty end
       | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
@@ -713,11 +712,12 @@ HEALSTRIED=-1000000
 # do; a retry of that card (healstake()) after that takes it back from HEALSDROPPED. The docs list never expires. Both files change under the list's lock, as healsadd()
 # takes it: an entry seen again in the meantime stays. A turn that finds the lock held checks nothing and tries at the next. The dropped lines are written before the list is, so a failure
 # between the two leaves an entry in both, never in neither. turnask() (lib/run.sh) calls it at each turn, so it says
-# on stderr when it could not check the list.
+# on stderr when it could not check the list. First, the entries of each list that a batch card that ended holds leave it as fixed by that card (healsbatchgone(), lib/healsrejudge.sh).
 healsexpire() { healsexpiry || { echo "conveyor: the self-heals list could not be checked for expired entries" >&2; return 1; }; }
 healsexpiry() {
-  local f=$SELFHEALS
-  [ -s "$f" ] || return 0
+  local f=$SELFHEALS g=0 # g: 1 when the entries of the batch cards that ended could not be checked; the expiry runs all the same
+  healsbatchgone "$SELFHEALS" && healsbatchgone "$DOCSDRIFT" || g=1
+  [ -s "$f" ] || return "$g"
   # Neither the age nor the time is read before the lock is held, so an age saved while this waited is the one used. A
   # list locked by another writer (healsbatch() holds it across its GitHub calls) is left to the next turn: the loop never waits on it.
   ( flock -n 9 || exit 0
@@ -730,7 +730,7 @@ healsexpiry() {
       && jq -c --arg t "$t" --argjson days "$days" "${ha[@]}" "$q"'if open and lastat == null then .seen = $t
         elif expires then empty else . end' "$f" > "$f.new" \
       && { [ ! -s "$f.drop" ] || cat "$f.drop" >> "$HEALSDROPPED"; } && { cmp -s "$f" "$f.new" || mv -f "$f.new" "$f"; }
-    rc=$?; rm -f "$f.new" "$f.drop"; exit $rc ) 9>>"$f.lock"
+    rc=$?; rm -f "$f.new" "$f.drop"; exit $rc ) 9>>"$f.lock" && return "$g"
 }
 # Each open entry of the self-heals list (no batch card holds it) whose why is FUCAP or FULOW (lib/followups.sh) and whose effect is self-heals, as such a parked finding was written before capheals() and followups() wrote it as
 # harm, gets effect harm; each open parked entry (parkedwhy) of a [cleanup] P2 or P3 (cleanfinding, lib/healsharmbatch.sh), written as harm or self-heals before they wrote it as cleanup, gets effect cleanup

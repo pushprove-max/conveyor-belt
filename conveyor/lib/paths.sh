@@ -219,13 +219,14 @@ HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.heal
 HEALSFIXEDMARK=${STATE%/*}/selfheals.fixedmark HEALSFIXEDTRY=${STATE%/*}/selfheals.fixedtry HEALSFIXEDLOCK=${STATE%/*}/selfheals.fixed.lock
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
-# list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. Kept, not erased: the same
+# list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. An entry of the self-heals
+# list or the docs list that main fixed leaves with why fixed and filed, the card that fixed it (healsfixed(), healsbatchgone(), lib/healsrejudge.sh). Kept, not erased: the same
 # finding found again takes its line back to the list (healsadd(), lib/followups.sh). Written under the list's lock.
 # shellcheck disable=SC2034 # read by lib/followups.sh and lib/heals.sh, which conveyor.sh sources beside this file
 HEALSDROPPED=${STATE%/*}/healsdropped.jsonl
 # The docs list: every finding the judge sorted as docs drift, its lines as the self-heals list's (effect: docs drift).
-# No entry expires (healsexpire() reads the self-heals list alone): a docs sweep card of its area (healsbatch() docs, lib/heals.sh) holds it, filed from the Board or
-# by the loop (healssweep()).
+# No entry expires (the expiry of healsexpire() reads the self-heals list alone): a docs sweep card of its area (healsbatch() docs, lib/heals.sh) holds it, filed from the Board or
+# by the loop (healssweep()), and it leaves as fixed when that card ends with its work on main (healsbatchgone(), lib/healsrejudge.sh, at each healsexpire()).
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 DOCSDRIFT=${STATE%/*}/docsdrift.jsonl
 # Each sort of the queued follow-up cards and open finding issues (healssort(), lib/heals.sh), one line a run: {time,

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The one-time pass that fills heal, the way of healing, on the self-heals list's entries written before the judge
 # named it (healsput(), lib/followups.sh), and the pass after landings that closes the entries main now fixes
-# (healsfixed()). Sourced by lib/heals.sh.
+# (healsfixed()), and at each turn the close of the entries a batch card that ended holds (healsbatchgone()). Sourced by
+# lib/heals.sh.
 # The most entries one judge call is given.
 HEALSREJUDGEMAX=40
 # The pid of the pass the loop started (healsrejudgeturn()), or none.
@@ -79,6 +80,48 @@ Read the code a finding names, as it stands in this worktree (main), when you ne
     "Name how each finding's failure heals: $HEALWAYS." \
     'Answer with exactly one line for each finding, in order, and no other line:
 `F<n>: <wait | again | text | extra | docs>`'
+}
+
+# The id of the card that ended the batch card or docs sweep card known by <batched> (its issue number, or for a card
+# with no GitHub issue its Tests page id, healsbatch()), or nothing while its entries stay held. Of the card records and
+# the ended list (endedrecs(), lib/records.sh: an archived card's), the last end line (landed, pushed, closed or
+# blocked) of the newest card of the issue, or of the newest card whose picked line names the Tests page entry (entry,
+# pickplan.sh: the Tests page itself drops a landed card's entry, tcput()), ends them when it is pushed or work on main
+# (TADONE, lib/paths.sh: landed, or closed for a reason that is no shut; shut() gives the entries back, healsfree(),
+# lib/followups.sh). A blocked card, an open one, one given back (`retry` moves its lines to the retried file) and one
+# not yet picked hold them still. Fails when the records cannot be read.
+healsbatchcard() { # <batched>
+  local l c n=null
+  if [[ $1 =~ ^[0-9]+$ ]]; then
+    n=$1; l=$(endedrecs && stdb ask issue cards "$1") || return 1
+  else
+    c=$({ endedrecs && stdb ask lines cards; } | jq -Rrn --arg b "$1" 'last(inputs | fromjson? | objects | select(.step == "picked" and .entry == $b) | .card | strings)') || return 1
+    [ -n "$c" ] || return 0
+    l=$(cardall "$c") || return 1
+  fi
+  jq -rs --argjson n "$n" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(objects | select((.card | strings) and ($n == null or .issue == $n))) as $l
+    | ($l | map(select(.step | IN("landed", "pushed", "closed", "blocked"))) | last) as $e
+    | select($e != null and $e.card == ($l | last).card and ($e | .step == "pushed" or '"$TADONE"')) | $e.card' <<<"$l"
+}
+# At each turn (healsexpiry(), lib/heals.sh): the entries of <list> (the self-heals list or the docs list) that a batch
+# card or docs sweep card holds (batched) leave it for the dropped record, with dropped {time, why: fixed, filed: that
+# card's id} (healsgone()), once that card has ended (healsbatchcard()): its change fixed them, and no other writer
+# frees them. Under the list's lock, and for the docs list the self-heals list's too (the dropped record is written
+# under it); a turn that finds a lock held changes nothing and tries at the next. Fails when the list or the records
+# cannot be read, or the list cannot be written.
+healsbatchgone() { # <list>
+  local f=$1
+  [ -s "$f" ] || return 0
+  ( flock -n 9 || exit 0
+    [ "$f" = "$SELFHEALS" ] || { exec 7>>"$SELFHEALS.lock" && flock -n 7; } || exit 0
+    bs=$(jq -rs '[.[] | objects | .batched | select(. != null) | tostring] | unique[]' "$f") || exit 1
+    while IFS= read -r b; do
+      [ -n "$b" ] || continue
+      c=$(healsbatchcard "$b") || exit 1
+      [ -n "$c" ] || continue
+      ids=$(jq -cs --arg b "$b" '[.[] | objects | select(.batched != null and (.batched | tostring) == $b) | .id]' "$f") \
+        && healsgone "$ids" fixed "$c" "$b" "$f" || exit 1
+    done <<<"$bs" ) 9>>"$f.lock"
 }
 
 # The pass after landings that closes the open self-heals entries main now fixes (healsfixed()).
