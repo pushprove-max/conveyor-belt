@@ -13,6 +13,11 @@ import os  # already in the namespace run_part() gives, as json above
 import re  # likewise
 import shlex  # likewise
 
+# The most a pattern-scan-file request may be: the Board sends a File press whole, as one request (the host checks every
+# edit before it files one card), and a scan has at most 15 cards (PSMAXCARDS, lib/patternscan.sh), each with an edited
+# title of up to 200 characters and a text of up to TEST_ISSUE_BODY (the Board's BODY_MAX), each character 3 bytes at
+# most in the JSON (121,500 bytes), and room for the rest of the request.
+PS_FILE_BODY = 15 * (200 + globals()['TEST_ISSUE_BODY']) * 3 + globals()['MAX_CONTROL_BODY']
 PS_PATH = re.compile(r'[A-Za-z0-9_./-]{1,200}')  # --area: a path of the project, 1 to 200 characters (ps_area_ok())
 PS_SIDE = re.compile(r'(?!-)[A-Za-z0-9_./^~:-]+')  # one side of --diff: a commit's name, never from - (a flag of git)
 # --since: a SHA or tag (the host takes a tag under refs/tags alone), never from - or with `..` in it; all and <N>d
@@ -90,6 +95,13 @@ def pattern_scan_ok(a, v):
         return len(v) >= 1 and g['RUN_ID'].fullmatch(v[0]) is not None and g['suite_file_rest_ok'](v[1:])
     return (a == 'pattern-scan-dismiss' and len(v) == 4 and g['RUN_ID'].fullmatch(v[0]) is not None
             and PS_PATTERN.fullmatch(v[1]) is not None and v[2] == '--why' and g['said_ok'](v[3]))
+
+
+def file_stdin(action, args):
+    """The stdin of the host's command of a filing (suite-plan-file or pattern-scan-file, suite_plan_script()): its
+    arguments, each ended by a NUL, which no checked value holds. They never go in the command, which bash -c and ssh
+    take as one argument of at most 128 KiB on Linux, less than a filing's texts may be once quoted. None for any other action."""
+    return ''.join(x + '\0' for x in args) if action in ('suite-plan-file', 'pattern-scan-file') else None
 
 
 def pattern_scan_script(action, args, conv, home):

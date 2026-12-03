@@ -746,8 +746,8 @@ def part_script(args, conv):
 # a member's, refuses a plan); suite-plan-apply <id> <setting>... sets the
 # plan's TOGGLE values of the settings checked (`suite-plan apply`: the values are the record's, never sent);
 # suite-plan-file <id> [--cards <n>,...] [--edit <n> <title> <body>]... files the cards selected, each edited one with
-# the title and text sent (`suite-plan file`). Its edited texts may pass MAX_CONTROL_BODY, up to SUITE_FILE_BODY, which
-# still fits one argument of the host's command (Linux takes 128 KiB).
+# the title and text sent (`suite-plan file`). Its edited texts may pass MAX_CONTROL_BODY, up to SUITE_FILE_BODY; the
+# host reads them on stdin (file_stdin(), the patterns part).
 SUITE_FILE_BODY = 4 * MAX_CONTROL_BODY
 SUITE_CARDS = re.compile(r'[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*')  # the card numbers of a plan, as spfile() takes them
 SUITE_SETTING = re.compile(r'[A-Za-z][A-Za-z.]{0,39}')  # a setting's name; the host takes only the ones a plan can set
@@ -788,7 +788,7 @@ def suite_plan_script(action, args, conv, home):
         return f'{conv} testaction suite-plan stop {q(args[1])}' if args[:1] == ['stop'] else f'{conv} testaction suite-plan {words}'.rstrip()
     if action == 'suite-plan-apply':
         return f'{conv} suite-plan apply {words}'
-    return f'cd {q(home)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {action.removesuffix("-file")} file {words}'  # suite-plan-file, or pattern-scan-file (pattern_scan_script())
+    return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {action.removesuffix("-file")} file "${{a[@]}}"'  # suite-plan-file, or pattern-scan-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 
 def preset_script(args, conv):

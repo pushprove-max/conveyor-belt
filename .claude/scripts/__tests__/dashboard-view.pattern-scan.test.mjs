@@ -123,6 +123,44 @@ test('Commit patterns: a running scan shows its bar, text as it comes, Stop and 
   await settle();
 });
 
+// Bug it guards: a card's Copy copied its original text after the preview showed an edit, as the redraw of a checkbox
+// toggle keeps the Copy button (put()) and its click listener held the text of its first draw.
+test('Commit patterns: after an edit and a redraw, a card\'s Copy copies the edited text the preview shows', async () => {
+  const w = boot({ tab: 'tests' }), copied = [], EDIT = 'Use a FIFO barrier.\n\n## Done when\n- no sleep poll';
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  deliver(w, withScan());
+  const card = () => box(w).querySelector('.tests-patterns-card[data-item="card:2"]');
+  const copy = () => card().querySelector('.tests-patterns-body .output-copy');
+  const first = copy();
+  type(act(card(), 'pattern-card-body'), EDIT);
+  act(card(), 'pattern-card').click();
+  assert.equal(copy(), first, 'the redraw keeps the Copy button (the path of the bug)');
+  assert.equal(card().querySelector('.tests-patterns-body .text-rows').textContent, 'Use a FIFO barrier.## Done when- no sleep poll', 'the preview shows the edit');
+  copy().click();
+  await settle();
+  assert.deepEqual(copied, [EDIT], 'Copy copies the edited text, not the scan\'s');
+});
+
+// Bug it guards: File sent large edits in parts, one request after another, so the host filed the first cards before
+// it refused an edit of a later part (it checks every edit of one request before it files any). Five cards of 2,180
+// three-byte characters each (over 32,768 bytes) go in one request, the fifth with no Done-when item: one refusal, and
+// no second request.
+test('Commit patterns: File sends every selected card and edit in one request, however large', async () => {
+  const w = boot({ tab: 'tests' }), FIVE = [1, 2, 3, 4, 5];
+  const body = (n) => `${'€'.repeat(2180)}\n${n === 5 ? 'No list here' : `## Done when\n- card ${n} ok`}`;
+  const cards = FIVE.map((n) => ({ ...LATEST.cards[1], n, title: `Card ${n}` }));
+  deliver(w, withScan({}, { ...PS, latest: { ...LATEST, cards } }));
+  const card = (n) => box(w).querySelector(`.tests-patterns-card[data-item="card:${n}"]`);
+  FIVE.forEach((n) => type(act(card(n), 'pattern-card-body'), body(n)));
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: the text of card 5 has no Done-when item; nothing filed') };
+  act(box(w).querySelector('.tests-patterns-drawer'), 'pattern-file').click();
+  await settle();
+  await settle();
+  const edit = (n) => ['--edit', String(n), `Card ${n}`, body(n)];
+  assert.deepEqual(posts(w), [['pattern-scan-file', [SCAN, '--cards', '1,2,3,4,5', ...FIVE.flatMap(edit)]]], 'one request, all five cards and edits');
+  assert.match(said(w), /^Not done: .*nothing filed/);
+});
+
 // Bugs it guards: the patterns were not grouped by tier in order; a backticked name, card text or dismissal reason
 // showed its backticks, not a code span; a card's proof had no link to its commits, or linked them only through an
 // issue of a test run, not the project's origin; a dismissed pattern's card could be filed; a box ticked, a text typed

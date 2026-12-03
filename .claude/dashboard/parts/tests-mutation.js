@@ -183,8 +183,9 @@
       return null;
     });
   }
-  // A suite plan's stop is the admin-only suite-plan action: the engine's testaction stop refuses a plan.
-  const stop = (a) => send(a.action === 'suite-plan' ? 'suite-plan' : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}, ${a.file}. ${t}`, () => S.stopping.add(a.id));
+  // A suite plan's or pattern scan's stop is its admin-only action (suite-plan, pattern-scan): the engine's testaction
+  // stop refuses each.
+  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}, ${a.file}. ${t}`, () => S.stopping.add(a.id));
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.

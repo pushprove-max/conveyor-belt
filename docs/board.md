@@ -1831,7 +1831,8 @@ Area rules, Brief hints, Refactors and Ignored rules. Each pattern shows its sev
 back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. Under each pattern are its
 cards. Each card has a checkbox, the commits that prove it (each a link to the commit on GitHub, when the project's
 origin is on GitHub), its text, and a fold where you can edit its title and text. **File N selected cards** files the
-cards that you checked, with your edits (`conveyor.sh pattern-scan file`). A card that is filed shows "Filed as" and
+cards that you checked, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
+before it files one: if it refuses one card, it files none. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss** and **File N selected

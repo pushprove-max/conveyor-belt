@@ -147,15 +147,16 @@ spparse() { # <text file> <the record>
     and (any(.toggles[]; .setting == $a.setting) | not) then .toggles += [$a] else . end' <<<"$plan"
 }
 
-# The kind check of a stop (tastop(), lib/testaction.sh, stops): a suite plan is an admin's, and the Board sends its
-# stop as the admin-only suite-plan action. So `testaction stop <id>` (other: a member may send it) refuses a suite plan,
-# and `testaction suite-plan stop <id>` (plan) refuses any other action, each with exit 2 and nothing stopped. An id
-# that is no test action's passes the other check: tastop() refuses it.
+# The kind check of a stop (tastop(), lib/testaction.sh, stops): a suite plan and a pattern scan are an admin's, and the
+# Board sends their stop as the admin-only suite-plan or pattern-scan action. So `testaction stop <id>` (other: a member
+# may send it) refuses a suite plan and a pattern scan, and `testaction suite-plan stop <id>` (plan) refuses any other
+# action, each with exit 2 and nothing stopped. An id that is no test action's passes the other check: tastop() refuses it.
 spstopok() { # <id> <plan | other>
   local a=''
   [[ $1 =~ ^[0-9a-f]{12}$ ]] && a=$(jq -r 'objects | .action' "$TESTACTS/$1.json" 2>/dev/null)
   case $2:$a in
     other:suite-plan) echo "conveyor: the test action $1 is a suite plan, stopped with testaction suite-plan stop $1; nothing stopped" >&2; return 2 ;;
+    other:pattern-scan) echo "conveyor: the test action $1 is a pattern scan, stopped with testaction pattern-scan stop $1; nothing stopped" >&2; return 2 ;;
     plan:suite-plan | other:*) return 0 ;;
     *) echo "conveyor: there is no suite plan $1; nothing stopped" >&2; return 2 ;;
   esac

@@ -2679,7 +2679,8 @@ history, and how to stop each one. The model is the Tests seat. `--model` sets a
 that the test actions run (`claude`, `codex`, `opencode` or `antigravity`), an effort that CLI takes and a model this
 machine can start. With `--model`, the scan needs no Tests seat. It runs as a suite plan does: the same tools,
 read-only copy of main, queue, time limit and text file. `testaction pattern-scan stop <id>` stops a pattern scan, and
-no other action (exit 2).
+no other action (exit 2). `conveyor.sh testaction stop <id>` does not stop a pattern scan (exit 2). On the Board, only
+an admin can stop a pattern scan.
 
 The command checks each flag before anything starts. It refuses (exit 2), and starts nothing, when a flag is given
 twice or has no value, or when a value is not one of these:

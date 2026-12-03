@@ -4,6 +4,7 @@ this process (dashboard_handlers.py): pattern-scan starts `conveyor.sh testactio
 pattern-scan-file runs `conveyor.sh pattern-scan file`, pattern-scan-dismiss runs `conveyor.sh pattern-scan dismiss`.
 Each is an admin's alone, as the suite plan is. Each case checks the command the host would run (the conveyor.sh stub
 records it), and that a refused request runs nothing."""
+import json
 import os
 import tempfile
 import unittest
@@ -83,6 +84,35 @@ class PatternScan(unittest.TestCase):
             with self.subTest(body=b):
                 fresh_control()
                 self.assertEqual((self.ctl(b), calls()), (400, ''), f'pattern_scan_refused: POST /control {b} answered {self.out!r}')
+
+    def test_file_of_long_edits_is_taken_whole(self):
+        # Bug it catches: a File press within the Board's limits (at most 15 cards, a title of 200 characters and a text
+        # of 2,500 each) refused: as a 413 when held to MAX_CONTROL_BODY (four ASCII texts of 2,200) or to SUITE_FILE_BODY
+        # (five texts of 2,180 three-byte characters and a Done-when item, over 32,768 bytes), or failed to start on the
+        # host when its texts went in the bash -c command (15 texts of 2,500 quotes, over 128 KiB once quoted). Each
+        # request must reach the host whole, every argument as sent, so that the host checks every edit before it files one.
+        def edits(ns, title, text):
+            return [x for n in ns for x in ('--edit', str(n), title(n), text(n))]
+        all15 = range(1, 16)
+        cases = (('four ASCII', range(1, 5), lambda n: f'Title {n}', lambda n: 'b' * 2200),
+                 ('five three-byte', range(1, 6), lambda n: f'Card {n}', lambda n: '€' * 2180 + f'\n## Done when\n- card {n} ok'),
+                 ('fifteen at the limits', all15, lambda n: '€' * 200, lambda n: '€' * 2500),
+                 ('fifteen of quotes', all15, lambda n: f'Card {n}', lambda n: "'" * 2500))
+        for what, ns, title, text in cases:
+            with self.subTest(what=what):
+                args = [ID, '--cards', ','.join(map(str, ns)), *edits(ns, title, text)]
+                fresh_control()
+                self.assertEqual((self.ctl(act('pattern-scan-file', *args)), self.ran()), (200, ['pattern-scan', 'file', *args]),
+                                 f'pattern_scan_file_whole: POST /control pattern-scan-file, {what}, answered {self.out!r}')
+
+    def test_file_over_its_limit_is_refused(self):
+        # Bug it catches: no limit on a pattern scan's filing (any size read and sent to the host): one byte past
+        # PS_FILE_BODY is a 413, and nothing runs.
+        body = act('pattern-scan-file', ID, '--edit', '1', 'T', 'x')
+        pad = dh.ds.PS_FILE_BODY + 1 - len(json.dumps(body, separators=(',', ':')).encode())
+        body['args'][-1] = 'x' * (1 + pad)
+        fresh_control()
+        self.assertEqual((self.ctl(body), calls()), (413, ''), f'pattern_scan_file_over: POST /control of {dh.ds.PS_FILE_BODY + 1} bytes answered {self.out!r}')
 
     def test_member_refused(self):
         # Bug it catches: a member who starts a Tests seat session, files cards or dismisses a pattern; the suite plan's

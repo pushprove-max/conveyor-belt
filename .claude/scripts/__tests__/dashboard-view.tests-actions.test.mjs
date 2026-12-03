@@ -158,13 +158,17 @@ test('Tests actions: Stop posts the stop of that action alone; Copy puts the box
 });
 
 // Bug it guards: a suite plan's Stop in Recent actions sent testaction stop, which a member may send and which the
-// engine now refuses for a plan; it sends the admin-only suite-plan stop.
-test('Tests actions: Stop of a suite plan in Recent actions posts the suite-plan stop', async () => {
+// engine now refuses for a plan; it sends the admin-only suite-plan stop. Likewise a pattern scan's Stop sent
+// testaction stop, by which a member stopped an admin's scan; it sends the admin-only pattern-scan stop.
+test('Tests actions: Stop of a suite plan or pattern scan in Recent actions posts its admin-only stop', async () => {
   const w = boot({ tab: 'tests' });
-  deliver(w, snap({ acts: [rec({ action: 'suite-plan', file: null })] }));
+  deliver(w, snap({ acts: [rec({ action: 'suite-plan', file: null }), rec({ id: ID2, action: 'pattern-scan', file: null })] }));
   act(resultRow(w, ID1), 'stop').click();
   await settle();
-  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'suite-plan', args: ['stop', ID1], repo: 'sample' } }]);
+  act(resultRow(w, ID2), 'stop').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'suite-plan', args: ['stop', ID1], repo: 'sample' } },
+    { url: 'control', body: { action: 'pattern-scan', args: ['stop', ID2], repo: 'sample' } }]);
 });
 
 // Bug it guards: a result shown with no time, CLI, model or effort, a verdict lost, or a result gone at the next render.

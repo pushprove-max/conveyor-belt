@@ -379,7 +379,7 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     zone=$3 hours=$4; set -- explain "$5"
   fi
   case ${1:-}:$# in
-    stop:2) spstopok "$2" other && tastop "$2"; return ;; # spstopok(), lib/suiteplan.sh: a suite plan is refused
+    stop:2) spstopok "$2" other && tastop "$2"; return ;; # spstopok(), lib/suiteplan.sh: a suite plan or pattern scan is refused
     run:2) tafile "$2"; return ;;
     debug:*) shift; tadebug "$@"; return ;;
     pattern-scan:*) shift; patternscan "$@"; return ;; # lib/patternscan.sh: the Tests seat (taseat()) unless --model
