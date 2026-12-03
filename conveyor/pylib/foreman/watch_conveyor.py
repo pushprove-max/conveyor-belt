@@ -85,7 +85,7 @@ import time
 from ..snapshot.acts import Bad, lines, values
 from ..snapshot.facts import readtext
 from ..snapshot.jqv import fromdate_or
-from . import common, common_wake, idle, watch_jq
+from . import common, common_wake, idle, live, watch_jq
 from . import watch_record as R
 from .watch_record import f, key2, rm, write
 
@@ -532,16 +532,32 @@ def status_one(repo, main, now, errf):
     status_needs(repo, rec, now)
 
 
+def status_lanes(repo, rec):
+    """The status's "waits for a lane" lines (live.lanebusy(), from the snapshot's queue.laneBusy), after its "needs
+    you" lines, where the owner's yes lines are: a queue that does not start while lanes are free is a wait, not a
+    fault. None for a snapshot that does not parse: the status says that above."""
+    try:
+        vals = values(rec)
+    except Bad:
+        return
+    for v in vals:
+        if isinstance(v, dict):
+            for x in live.lanebusy(repo, v.get("queue")):
+                print(x)
+
+
 def status_needs(repo, rec, now):
     """The status's "needs you" lines of the snapshot, and its cards not yet reported."""
     rc, probs = R.problems(rec, "--argjson", "push", "-1", "--argjson", "now", str(now), "--argjson", "poll", str(R.POLL), "--argjson", "await",
                            "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", R.KINDS, nowblocked=True)
     if rc != 0:
         print("needs you: unknown, the snapshot holds no health record")
+        status_lanes(repo, rec)
         return
     for x in probs:
         if f(x, 0) != "" and f(x, 1) not in QUIET:
             print("needs you: " + f(x, 3))
+    status_lanes(repo, rec)
     for x in unreported(now, [f"{repo}\t{x}" for x in probs if x != ""]):
         print(x.split(" ", 1)[-1])
 
@@ -571,7 +587,8 @@ def status(want):
     then every problem a wake names (the blocked cards as NOWBLOCKED gives them), the push failing at once, the suite
     that ended, a push block's fix card in flight (it asks for nothing) and each queued kind no lane takes left out
     (their lines are above), and a release-prep started again by its landed fixes (it needs no one), each "needs you:
-    <text>", then each card unreported() names, "not yet reported: blocked #N (card <id>)" (or a card's name and id,
+    <text>", then each kind whose lanes are all busy (queue.laneBusy, status_lanes()), "<repo> waits for a lane: ...",
+    then each card unreported() names, "not yet reported: blocked #N (card <id>)" (or a card's name and id,
     who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why never empty and one line
     (the last the engine said: of a stack trace, its error); when one read before (keepsnap), "<repo>: the last
     snapshot, made <age> ago (a new one failed: <why>):" in its place, and that snapshot's lines as above. <project>
