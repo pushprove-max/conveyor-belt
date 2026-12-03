@@ -305,11 +305,15 @@ class Answers(Case):
     def test_options_match_answer_validation(self):
         # The card's buttons are answers /answer takes: decision.sh --options uses Python's printable test, so a Unicode
         # space or format character is refused at add, never offered as a button that answers 400: a no-break space, a
-        # line separator, a zero-width space and an ideographic space, by their code points.
+        # line separator, a zero-width space and an ideographic space, by their code points. Each option is then posted
+        # to /answer: bug caught, /answer refusing an option decision.sh offers (café) passed, as only decision.sh ran.
         odd = [chr(c).join(('No', 'thanks') if c == 0xA0 else 'ab') for c in (0xA0, 0x2028, 0x200B, 0x3000)]
         for n, o in enumerate(['café', 'Go ahead', *odd]):
             err = decision('add', f'opt-{n}', f'Is option {n} fine?', 'Yes', 'main', '--options', json.dumps(['Yes', o])).stderr
             self.assertEqual('--options takes' not in err, o.isprintable(), f'options_match_answer_validation: decision.sh on {o!r}: {err}')
+            with open(L, 'a') as f:
+                f.write(dh.dec(f'opt-{n}', ASKED, f'Is option {n} fine?'))
+            self.send(200 if o.isprintable() else 400, f'options_match_answer_validation: /answer on {o!r}', dh.ans(f'opt-{n}', o))
 
 
 class Sessions(Case):

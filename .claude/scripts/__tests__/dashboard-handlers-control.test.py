@@ -110,14 +110,16 @@ C0 = 'c20261128T000000-main-0'
 
 
 def pin_day(test, day):
-    """The handler's clock held at noon Eastern of day (year, month, day) for the test: each request reads the date
-    again, so a run across midnight would write another day than the line the test built before it."""
-    class Noon(datetime.datetime):
+    """The handler's clock held at 22:00 Eastern of day (year, month, day) for the test: each request reads the date
+    again, so a run across midnight would write another day than the line the test built before it. At 22:00 Eastern
+    it is the next day in UTC, so a handler that dates the line in UTC, not Eastern, writes the wrong day: at noon the
+    two dates were the same and that change passed."""
+    class Evening(datetime.datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime.datetime(*day, 12, tzinfo=zoneinfo.ZoneInfo('America/New_York')).astimezone(tz)
+            return datetime.datetime(*day, 22, tzinfo=zoneinfo.ZoneInfo('America/New_York')).astimezone(tz)
     clock = {k: getattr(datetime, k) for k in dir(datetime) if not k.startswith('__')}
-    clock['datetime'] = Noon
+    clock['datetime'] = Evening
     patch = mock.patch.object(ds, 'datetime', types.SimpleNamespace(**clock))
     patch.start()
     test.addCleanup(patch.stop)
@@ -232,7 +234,10 @@ class Control(unittest.TestCase):
         with mock.patch.object(ds, 'run_script', timed):
             self.assertEqual(self.ctl(act('start', 'held')), 200, f'control_start_outwaits_its_lookup: {self.out!r}')
         self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} control start held', 'control_start_outwaits_its_lookup: the start did not reach the host')
-        self.assertTrue(waits and min(waits) > lookup, f'control_start_outwaits_its_lookup: POST /control start waited {waits} s, the lookup {lookup} s')
+        # The wait less the card records lock's allowance (LOCK_WAIT, spent before the start runs) must still outlast the
+        # lookup: the whole wait outlasted it with no start entry at all (30 s + 70 s).
+        self.assertTrue(waits and min(waits) - ds.LOCK_WAIT > lookup,
+                        f'control_start_outwaits_its_lookup: POST /control start waited {waits} s, {ds.LOCK_WAIT} s of it for the lock, the lookup {lookup} s')
 
     def test_answer_says_when(self):
         # The answer says when it was in (this machine's clock, whole seconds rounded up), so the Board can tell a

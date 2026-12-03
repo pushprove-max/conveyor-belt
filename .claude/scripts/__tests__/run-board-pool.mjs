@@ -15,7 +15,8 @@
 // `node --max-old-space-size=4096 --test <file>` timed by conveyor/tools/testtime.sh, as a run of one file does: its
 // cases would run in the pool's threads, outside node:test's runner.
 // A file's CPU seconds are the pool's own while it ran and, on Linux, those of the processes its cases started
-// (/proc/self/stat); where there is no /proc (macOS), a pooled file's are the pool's own only.
+// (/proc/self/stat); where there is no /proc (macOS), a file that names node:child_process runs alone (pooled()), as
+// the pool cannot read the CPU of the processes it starts there.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,6 +39,13 @@ export const poolSize = (cores, mem, given) => {
   }
   return Math.min(16, cores, Math.max(2, Math.floor(mem / (2 * 1024 ** 3))));
 };
+
+// pooled(text, proc) -- whether a file of this text runs on the pool's threads: a line of its own that makes cases(),
+// and node:test named nowhere, as its test() would throw here. With no /proc (`proc` false) a file that names
+// node:child_process runs alone too: testtime.sh then counts the CPU of the processes its cases start, which the pool
+// cannot read.
+export const pooled = (text, proc) => /^const \w+ = cases\(import\.meta\.url\);$/m.test(text) && !text.includes('node:test')
+  && (proc || !text.includes('node:child_process'));
 
 // The URL a file's cases are kept under: its import.meta.url, the real path's.
 const urlOf = (file) => pathToFileURL(fs.realpathSync(path.resolve(file))).href;
@@ -170,15 +178,14 @@ if (!isMainThread) {
     c.on('close', (code) => { if (rest) pass(rest); done({ ok: code === 0, cpu }); });
   });
   // The CPU seconds of the pool's child processes that have ended (and been waited for), all that a pooled file's
-  // cases started among them: cutime and cstime of /proc/self/stat, in clock ticks. 0 where there is no /proc.
+  // cases started among them: cutime and cstime of /proc/self/stat, in clock ticks. 0 where there is no /proc, where
+  // pooled() runs a file that starts processes alone.
   const TICK = fs.existsSync('/proc/self/stat') ? Number(execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' })) || 100 : 0;
   const kids = () => {
     if (!TICK) return 0;
     const s = fs.readFileSync('/proc/self/stat', 'utf8'), f = s.slice(s.lastIndexOf(')') + 2).split(' ');
     return (Number(f[13]) + Number(f[14])) / TICK;
   };
-  // A file of cases(): a line of its own that makes them, and node:test named nowhere, as its test() would throw here.
-  const pooled = (text) => /^const \w+ = cases\(import\.meta\.url\);$/m.test(text) && !text.includes('node:test');
 
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const file of lines) {
@@ -187,7 +194,7 @@ if (!isMainThread) {
     const t0 = performance.now(), c0 = process.cpuUsage(), k0 = kids();
     let ok = false, cpu = 0;
     try {
-      if (pooled(fs.readFileSync(file, 'utf8'))) { ok = await runCases(file); cpu = kids() - k0; }
+      if (pooled(fs.readFileSync(file, 'utf8'), TICK > 0)) { ok = await runCases(file); cpu = kids() - k0; }
       else ({ ok, cpu } = await runAlone(file));
     } catch (e) {
       out(`run-board-pool: ${file} did not run: ${e && e.message}`);

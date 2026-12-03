@@ -15,13 +15,15 @@ PY=$XDG_DATA_HOME/conveyor/board-venv/bin/python3
 "$PY" -c 'import pyotp, segno, cryptography' || { echo "FAIL: the Board's virtualenv $PY lacks its packages: run conveyor.sh setup" >&2; exit 1; }
 D=$(mktemp -d) || exit 1; trap 'rm -rf "$D"' EXIT
 # A stub main checkout: its conveyor.sh logs the folder it ran in and its arguments, one JSON line a call, and says done.
-mkdir -p "$D/m/conveyor"
+# The project's record checkout ($D/r) is another folder than the engine's ($D/m), so a filing run in the engine's
+# checkout, not the record's, fails the filing check below.
+mkdir -p "$D/m/conveyor" "$D/r"
 cat > "$D/m/conveyor/conveyor.sh" <<'EOF'
 printf '%s\0' "$PWD" "$@" | jq -sRc 'split("\u0000")[:-1]' >> "$STUBD/calls"; echo done
 EOF
 # One machine's host file (dashboard-server-onemachine.test.sh) whose project is the stub checkout.
 mkdir -p "$D/config/conveyor" "$D/auth" "$D/out" && echo page > "$D/out/index.html" \
-  && jq -n --arg m "$D/m" '{records: [{repo: "proj", main: $m}]}' > "$D/config/conveyor/host.json" || exit 1
+  && jq -n --arg m "$D/r" '{records: [{repo: "proj", main: $m}]}' > "$D/config/conveyor/host.json" || exit 1
 LIMIT30=$(loadlimit 30) STUBD=$D CONVEYOR_DASHBOARD_AUTH=$D/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$D/rulings.jsonl CONVEYOR_MAIN=$D/m \
   XDG_CONFIG_HOME=$D/config HOME=$D "$PY" -I - "$HERE/.." "$D" <<'EOF'
 import functools, http.client, json, os, sys, threading
@@ -109,7 +111,7 @@ try:
         got = calls()
         check('admin %s %s' % (a, args[:1]), said == (200, 'done') and [c[1:] for c in got] == [want], (a, args[:3], said, [c[:6] for c in got]))
         if a == 'suite-plan-file':
-            check('filing runs in the record checkout', got[0][0] == d + '/m', got[0][0])
+            check('filing runs in the record checkout, not the engine\'s', got[0][0] == d + '/r', got[0][0])
 finally:
     ds.role_of, ds.Handler.authed = real_role, real_authed
 print('dashboard-server-suiteplan: %d passed' % passed)

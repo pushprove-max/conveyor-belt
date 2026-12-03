@@ -114,6 +114,26 @@ test('the one-second tick moves the running bar and its time texts only: no node
   assert.notEqual(now.querySelector('.tl-bar').style.width, width, 'and its bar grows');
 });
 
+// Bug it catches: under reduced motion the tick returns before its beat; an arrange (ctx.relength()) or a frame asked
+// on that path went unchecked, as the case above runs with motion on.
+test('under reduced motion the one-second tick asks for no frame and no arrange', () => {
+  const w = boot({ reducedMotion: true });
+  deliver(w, belt3());
+  timelines(w, 'belt').forEach((d) => { openEvery(w, d); });
+  w.frames.splice(0).forEach((f) => f());
+  const p = panel(w, 'belt');
+  const frames = w.frames.length;
+  const gbcr = w.Element.prototype.getBoundingClientRect;
+  let measured = 0;
+  w.Element.prototype.getBoundingClientRect = function () { if (this.classList.contains('panel')) measured += 1; return gbcr.call(this); };
+  try {
+    for (let i = 0; i < 10; i += 1) tick(w, 1000);
+  } finally { w.Element.prototype.getBoundingClientRect = gbcr; }
+  assert.equal(w.frames.length, frames, 'the tick asks for no frame');
+  assert.equal(measured, 0, 'the tick never calls the panel arrange');
+  assert.equal(p.querySelectorAll('.tl-bar.beat').length, 0, 'no beat under reduced motion');
+});
+
 test('with three timelines open, a refresh with the same cards and steps keeps all three open, the focus and both scroll positions', () => {
   const w = boot();
   const data = belt3();
