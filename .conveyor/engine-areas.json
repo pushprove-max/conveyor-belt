@@ -852,6 +852,7 @@
 {"area": "followups", "file": "conveyor/lib/followups.sh"}
 {"area": "followups", "file": "conveyor/lib/fufile.sh"}
 {"area": "followups", "file": "conveyor/lib/alreadyfix.sh"}
+{"area": "followups", "file": "conveyor/lib/outsidehold.sh"}
 {"area": "followups", "file": "conveyor/lib/declinedadd.sh"}
 {"area": "followups", "test": "antigravity.test.sh"}
 {"area": "followups", "test": "standing.test.sh"}

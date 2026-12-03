@@ -69,6 +69,7 @@
 . "$HERE/lib/standing.sh" || exit 1
 . "$HERE/lib/fufile.sh" || exit 1 # fufile(): one follow-up of followups()
 . "$HERE/lib/alreadyfix.sh" || exit 1 # alreadyfix(): the one rebuild of an ALREADY-DONE line the reviewer refused (nochange())
+. "$HERE/lib/outsidehold.sh" || exit 1 # outsidenums(), outsideholds(): the issues outsidefacts() gives, and their holds
 MAIN_TEST_EVERY=3600 MAIN_ALONE=3
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() {
@@ -734,16 +735,16 @@ nochange() { # <card> <issue> <worktree> <brief>
 # before a file does not leave the file out, then the folders. In a folder, the files the session changed (at or after
 # its start, the time of the <worktree>.before that session() writes as it begins) first, the smallest first, so the
 # records it wrote come before older files and session logs; the files the limit leaves out are counted. What cannot
-# be read says so.
+# be read says so. Each issue ends with its hold, as the snapshot gives it, read once at the review (outsideholds()).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
-  local w i j f p s m o='' left=40000 more
-  for i in $(grep -oE '#[0-9]+( *(to|through|-|–|\.\.) *#?[0-9]+)?' <<<"$1" | awk '{ a = substr($0, 2) + 0; match($0, /[0-9]+$/)
-      b = substr($0, RSTART) + 0; if (b > a && b - a <= 50) for (; a <= b; a++) print a; else { print a; print b } }' \
-    | awk '!s[$0]++' | head -n 50); do
+  local w i j f p s m o='' left=40000 more ns hs h
+  ns=$(outsidenums "$1")
+  [ -z "$ns" ] || hs=$(outsideholds "$(ctl 2>/dev/null)" "$(openissues number,body 2>/dev/null)" "$ns" 2>/dev/null) || hs=''
+  for i in $ns; do
     [ "$i" != "$2" ] || continue
     j=$(timeout 20 gh issue view "$i" --json number,title,state,body 2>/dev/null </dev/null \
       | jq -er 'objects | select(.number) | "\(.title) (\(.state))\n\(.body // "" | .[0:2000])"' 2>/dev/null) || j="GitHub did not give this issue."
-    o+=$'\n\n## Issue #'"$i"$'\n'"$j"
+    h=$(awk -F'\t' -v i="$i" '$1 == i { print $2; exit }' <<<"${hs:-}"); o+=$'\n\n## Issue #'"$i"$'\n'"$j"$'\n'"Conveyor: ${h:-hold not known (the control record could not be read)}"
   done
   while IFS= read -r w; do
     p=$ST/${w#conveyor/state/}; p=${p%/}

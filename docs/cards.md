@@ -346,7 +346,11 @@ its reply ends with one of two lines:
   reviewer checks each `Done when` item against the evidence that the line names. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
-  limit leaves out is counted in the evidence, not shown.
+  limit leaves out is counted in the evidence, not shown. For each issue that the line names, the reviewer also sees
+  whether Conveyor holds it at the time of the review, with the reasons that the Board's **Held (not built)** column shows for it:
+  `Conveyor: held (your hold)`, `Conveyor: held (waits for #14)`, `Conveyor: released at <time>`,
+  `Conveyor: not in the control record`, or `Conveyor: hold not known (the control record could not be read)`. The
+  session does not have to run `control hold` to prove that an issue it filed is held.
 
 When the reviewer answers GO, Conveyor closes the issue and the card ends as `closed`, not landed. For
 `DONE-OUTSIDE`, the issue's closing comment is the session's report, and the card's reason starts "Done outside
