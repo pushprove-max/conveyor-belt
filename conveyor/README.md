@@ -3233,8 +3233,11 @@ PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module> <argument>...
 `PYMOD` (in `conveyor/lib/records.sh`) runs the module as `python3 -m` does, but it never loads a module from the
 folder where the command runs. A `pylib` folder in your checkout is never run in place of the engine's own.
 
-When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` ask that daemon,
-as the state database's calls do, and start no Python of their own. When no daemon listens on that socket (the daemon
+The snapshot that `conveyor.sh snapshot` gives the Board and `watch` is built by the package `snapshot/`. Its notices
+(such as that it is made anew from the whole card records) come as the build writes them, also when the daemon builds it.
+
+When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` and the snapshot
+build ask that daemon, as the state database's calls do, and start no Python of their own. When no daemon listens on that socket (the daemon
 was stopped and left its socket file, or the file is gone), these calls run in a Python of their own, as with no
 socket named.
 
@@ -3250,6 +3253,17 @@ how they differ and exits 1. The shell's change stays, and the action ends as it
 `CONVEYOR_PY_VERIFY=1` in the engine's environment, each seat, route, key and account a session asks for is also
 worked out both ways. When the two are not the same, stderr says which one differs, but not its value (a key can be
 in it), and the session gets no answer for it.
+
+To compare the snapshot with the shell's own build, set `CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh snapshot`
+(or in the environment of `conveyor.sh watch`). Each build of the snapshot then runs both ways, at one clock
+(`CONVEYOR_NOW` when you set it). Two
+readings of the machine can change between the two builds, so they can differ by a small amount: `health.diskFreeKb`
+by 1,048,576 KB (1 GiB) or less, and `testSlots.used` by 2 or less. When any other field is not the same, stderr
+names each field that differs (the first 20) with both values. The build is then not kept, and the snapshot exits 3.
+The Board shows the last snapshot that was kept, with the first line of that message as the reason the snapshot
+could not be made. An input of the snapshot (such as the card records) can change while the builds run. So the
+Python build runs once before the shell's build and once after it, and a field passes when the shell's build has it
+as one of the two Python builds has it. The snapshot you get is the second Python build.
 
 The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conveyor/unit/unit.sh` runs them with
 `unittest` when the module changes, and all of them when `unit.sh` changes. A failed case makes `unit.sh` exit 1.

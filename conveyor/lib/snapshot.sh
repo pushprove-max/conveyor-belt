@@ -1113,7 +1113,7 @@ snapfacts() {
   local k cb bw
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
-  # shellcheck disable=SC2034 # read by the caller of pylib.snapshot (snapfresh, tests/helpers/snapboth.sh)
+  # shellcheck disable=SC2034 # read by the caller of pylib.snapshot (snappy, commands/snapshot.sh; snapfresh, tests/helpers/snapboth.sh)
   SNAPARGS=("main=$MAIN" "cards=$CARDS" "repo=$REPO" "host=$HOST" "home=$HOME" "github=${GITHUB:-}" "now=${CONVEYOR_NOW:-}"
     "tz=${TZ:-}" "notes=${SNAPNOTES:-}" "counts=${SNAPCOUNTS:-}" "versions=$VERSIONS" "shut=$SHUT" "ownshut=$OWNSHUT"
     "engshut=$ENGSHUT" "nobenefit=$NOBENEFIT" "cap0=$CAP0" "lanesmax=$LANESMAX" "maxreviews=$MAX_REVIEWS"
@@ -1154,7 +1154,9 @@ snapshot() (
   # rows and the summaries of READ (linesum(), lib/records.sh) read in place of a sum of the whole copy.
   # shellcheck disable=SC2034 # read by endedrecs() (lib/records.sh)
   READ_ENDED=$d/ended.jsonl
-  READ=$STATE.copy.r$BASHPID; READ_OLD=$d/${RETRIED##*/}; CONTROL=$d/control.json; LIVEJSON=$(live); : "${LIVEJSON:={\}}"
+  # LIVECTL: the live control record (CONTROL, paths.sh), which health's reason names in place of this copy.
+  # shellcheck disable=SC2034 # read by health() (lib/views.sh)
+  LIVECTL=$CONTROL; READ=$STATE.copy.r$BASHPID; READ_OLD=$d/${RETRIED##*/}; CONTROL=$d/control.json; LIVEJSON=$(live); : "${LIVEJSON:={\}}"
   { read -r READG < "$d/lineage"; } 2>/dev/null || READG=''
   # The control record read once, in this shell: the readers below (health's among them) find it kept (ctlread).
   if ctlread 2>/dev/null; then control=$CTL_V; else control=null; fi

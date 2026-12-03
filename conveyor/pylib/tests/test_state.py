@@ -10,9 +10,12 @@ import importlib
 import io
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -346,6 +349,36 @@ class Daemon(Folder):
         self.assertEqual((setups, state.DAEMON), (["set"], daemon), "start() did not run each module's setup once")
         self.assertEqual(self.rpc(*self.call_of("in", module=b"echo", data=b"hi")), (7, f"{self.folder} in hi set\n", ""))
         self.assertEqual(self.rpc(*self.call_of("ask", "lines", "samples")), (0, "", ""))
+
+    def test_gives_stderr_as_it_is_written(self):
+        """Bug caught: the daemon kept a call's stderr until the call ended, so a snapshot it built gave its notice
+        that it is made from the whole card records only after the slow work it warns of (#282). The module writes a
+        line, then waits until the caller has read it: the caller must get it in 'R' frames while the call still runs
+        (a socket timeout of 10 s fails the case in place of a hang)."""
+        go = threading.Event()
+
+        def run(folder, args):
+            print("conveyor: a notice", file=sys.stderr)
+            return 0 if go.wait(10) else 1
+        daemon.register("live", run)
+        daemon.start()
+        a, b = socket.socketpair()
+        t = threading.Thread(target=daemon.request, args=(b,))
+        t.start()
+        try:
+            with a, a.makefile("rb") as f:
+                a.settimeout(10)
+                a.sendall(rpchelp.frames(*self.call_of(module=b"live")))
+                got = b""
+                while got != b"conveyor: a notice\n":
+                    head = f.read(5)
+                    self.assertEqual(head[:1], b"R", f"a frame other than stderr came while the call ran, after {got!r}: {head!r}")
+                    got += f.read(struct.unpack(">I", head[1:])[0])
+                go.set()
+                self.assertEqual(rpchelp.answer(f.read()), (0, "", ""))
+        finally:
+            go.set()
+            t.join()
 
 
 class Load(unittest.TestCase):

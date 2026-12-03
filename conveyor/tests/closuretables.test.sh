@@ -101,8 +101,10 @@ t_closureloads() {
 
 # Bug: a relative Python import (from . import tables, from .controlrecord import ...) was not followed, so the set
 # shipped pylib/state.py without pylib/tables.py, which it imports at its start, nor pylib/daemon.py, which
-# state.py --daemon runs. Each module such an import names (two in one line, a dotted one, one a folder up) is in the
-# set; a name that is no file (a name the package holds) is not followed.
+# state.py --daemon runs. Each module such an import names (two in one line, a list in parentheses over lines, a
+# dotted one, one a folder up) is in the set; a name that is no file (a name the package holds) is not followed.
+# Bug: the list over lines (as pylib/snapshot/assemble.py imports most of its package) was not followed, so the set
+# shipped `conveyor.sh snapshot`'s build without the modules it imports.
 t_closurepyrel() {
   local c o f
   relset
@@ -110,11 +112,13 @@ t_closurepyrel() {
     [ -f "$c/$f" ] || fail "the release set misses $f, which pylib/state.py imports"
   done
   mkdir -p "$c/conveyor/pylib/zzsub" && touch "$c/conveyor/pylib/zza.py" "$c/conveyor/pylib/zzb.py" \
-    "$c/conveyor/pylib/zzsub/zzc.py" "$c/conveyor/zzup.py" "$c/conveyor/pylib/zzout.py" \
-    && printf '%s\n' 'from . import zza, zzb as b, NOFILE' 'from .zzsub.zzc import x' 'from .. import zzup' >> "$c/conveyor/pylib/state.py" \
+    "$c/conveyor/pylib/zzsub/zzc.py" "$c/conveyor/zzup.py" "$c/conveyor/pylib/zzout.py" "$c/conveyor/pylib/zzp1.py" \
+    "$c/conveyor/pylib/zzp2.py" \
+    && printf '%s\n' 'from . import zza, zzb as b, NOFILE' 'from .zzsub.zzc import x' 'from .. import zzup' \
+      'from . import (' '    zzp1,' '    zzp2 as p2,' ')' >> "$c/conveyor/pylib/state.py" \
     && git -C "$c" add -A || fail "cannot add the imports"
   bash "$c/conveyor/tools/closure.sh" "$c" > "$o" || fail "closure.sh failed with every imported file in place: $(cat "$o")"
-  for f in conveyor/pylib/zza.py conveyor/pylib/zzb.py conveyor/pylib/zzsub/zzc.py conveyor/zzup.py; do
+  for f in conveyor/pylib/zza.py conveyor/pylib/zzb.py conveyor/pylib/zzsub/zzc.py conveyor/zzup.py conveyor/pylib/zzp1.py conveyor/pylib/zzp2.py; do
     grep -qxF "$f" "$o" || fail "the set misses $f, which a relative import in pylib/state.py names"
   done
   ! grep -qxF conveyor/pylib/zzout.py "$o" || fail "the set holds conveyor/pylib/zzout.py, which no file imports"

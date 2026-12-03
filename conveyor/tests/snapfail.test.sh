@@ -11,34 +11,37 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Bug (#2609): every snapshot build failed for an hour (jq: Argument list too long), and the Board and `foreman status`
-# showed the last good snapshot, which said the belt was paused, with no reason. Here the snapshot's main jq run fails
-# while a flag file is there: the failure must be recorded with the last good snapshot's time and the error's first
-# line, the kept snapshot a reader gets must carry it (snapshotFailed), `foreman status` must say it, and a build kept
-# again must clear it. The whole snapshot command runs (a fresh build, then a reader): the failure is caught where the
-# build's stderr goes, in snapkeep, which no direct call of snapshot() passes through.
+# showed the last good snapshot, which said the belt was paused, with no reason. Here the snapshot's build
+# (pylib.snapshot, snapbuild()) fails while a flag file is there: the failure must be recorded with the last good
+# snapshot's time and the error's first line, the kept snapshot a reader gets must carry it (snapshotFailed), `foreman
+# status` must say it, and a build kept again must clear it. The whole snapshot command runs (a fresh build, then a
+# reader): the failure is caught where the build's stderr goes, in snapkeep, which no direct call of the build passes
+# through.
 t_snapfail() {
   local bin=$T/$CASE/bin flag=$T/$CASE/fail real out at rec lk snap=$T/$CASE/snap.json st
-  setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST" "$bin"; real=$(type -P jq) || fail "no jq on PATH"
-  # A jq on PATH that, while the flag is there, fails on the snapshot's main program (-f <scratch>/snapshot.jq) as
-  # exec failed in #2609, after a blank line and before a second line the record must both leave out (a flag that is
-  # not empty: with no message); else the real jq.
+  setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST" "$bin"; real=$(type -P python3) || fail "no python3 on PATH"
+  # A python3 on PATH that, while the flag is there, fails as the snapshot's build (the module pylib.snapshot.__main__): it
+  # runs the real build, whose notices (on stderr) pass, then gives a set-aside record's notice (qnote()'s line, which
+  # only a set-aside record makes real) and a blank line, and fails before a second line; the record must leave all
+  # but the error out (a flag that is not empty: it fails at once with no message); else the real python3.
   printf '%s\n' '#!/usr/bin/env bash' "flag=$(printf '%q' "$flag") real=$(printf '%q' "$real")" \
-    'if [ -e "$flag" ]; then for a in "$@"; do [[ $a != */snapshot.jq ]] || { [ -s "$flag" ] || printf "%s\n" "" "/usr/bin/jq: Argument list too long" "second line" >&2; exit 126; }; done; fi
-    exec "$real" "$@"' > "$bin/jq" && chmod +x "$bin/jq" || fail "the jq shim was not made"
+    'if [ -e "$flag" ]; then for a in "$@"; do [ "$a" != pylib.snapshot.__main__ ] || { [ -s "$flag" ] || { "$real" "$@" > /dev/null; printf "%s\n" "conveyor: a set-aside record of card c1-1 passes the record check now; it is back in cards.jsonl" "" "jq: Argument list too long" "second line" >&2; }; exit 1; }; done; fi
+    exec "$real" "$@"' > "$bin/python3" && chmod +x "$bin/python3" || fail "the python3 shim was not made"
   landed 1 >> "$ST/cards.jsonl" || fail "the card record was not written"
   out=$(PATH=$bin:$PATH loop snapshot --fresh) || fail "the first snapshot, with no flag, failed"
   at=$(jq -r .snapshotAt <<<"$out") && [[ $at == 20*Z ]] || fail "the first snapshot has no snapshotAt: ${out:0:200}"
   [ ! -e "$ST/snapshot.json.failed" ] || fail "a snapshot that was made left a failure record: $(cat "$ST/snapshot.json.failed")"
-  # The rows' summary gone, the failing build first says it is made from the whole card records: a notice, which
-  # reaches the caller's stderr and is never recorded as the error (it was the record's line while notices went to
-  # the same stderr as the build's errors).
+  # The rows' summary gone, the failing build first says it is made from the whole card records, then that a set-aside
+  # record is back: notices on the same stderr as its error, which reach the caller's stderr and are never recorded as
+  # the error (snapfailed passes over them; each was the record's line while it did not).
   : > "$flag"; rm -f "$ST/cards.jsonl.rows"
-  PATH=$bin:$PATH loop snapshot --fresh > /dev/null 2> "$T/$CASE/err" && fail "the snapshot with its main jq failing exited 0"
+  PATH=$bin:$PATH loop snapshot --fresh > /dev/null 2> "$T/$CASE/err" && fail "the snapshot with its build failing exited 0"
   grep -qF 'Argument list too long' "$T/$CASE/err" || fail "the failed build's error no longer reaches the caller's stderr: $(head -c 300 "$T/$CASE/err")"
-  grep -qF 'made from the whole card records' "$T/$CASE/err" || fail "the build's notice did not reach the caller's stderr: $(head -c 300 "$T/$CASE/err")"
+  grep -qF 'made from the whole card records' "$T/$CASE/err" && grep -qF 'a set-aside record of card c1-1 passes' "$T/$CASE/err" \
+    || fail "the build's notices did not reach the caller's stderr: $(head -c 600 "$T/$CASE/err")"
   rec=$(jq -c . "$ST/snapshot.json.failed" 2>&1) || fail "the failed build left no failure record: $rec"
-  [ "$rec" = "$(jq -cn --arg s "$at" '{since: $s, error: "/usr/bin/jq: Argument list too long"}')" ] \
-    || fail "the failure record does not name the last good snapshot's time ($at) and the error's first line: $rec"
+  [ "$rec" = "$(jq -cn --arg s "$at" '{since: $s, error: "jq: Argument list too long"}')" ] \
+    || fail "the failure record does not name the last good snapshot's time ($at) and the error's first line, past the notice: $rec"
   # The kept snapshot as a reader gets it (its lock held: no writer replaces it while it is read).
   exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
   PATH=$bin:$PATH loop snapshot > "$snap" 2> "$T/$CASE/err"; st=$?
@@ -46,7 +49,7 @@ t_snapfail() {
   [ "$st" = 0 ] || fail "the reader exited $st: $(head -c 300 "$T/$CASE/err")"
   [ "$(jq -c .snapshotFailed "$snap")" = "$rec" ] || fail "the reader's snapshot does not carry the failure: $(jq -c .snapshotFailed "$snap")"
   [ "$(jq -r .snapshotAt "$snap")" = "$at" ] || fail "the reader's snapshot is not the last good one ($at): $(jq -r .snapshotAt "$snap")"
-  local said="the snapshot could not be made since $at: /usr/bin/jq: Argument list too long"
+  local said="the snapshot could not be made since $at: jq: Argument list too long"
   fstatus "$snap"; grep -qxF "$said" <<<"$out" || fail "foreman status (on the reader's snapshot) does not say \"$said\": $out"
   # A build kept again clears it.
   rm -f "$flag"
@@ -58,7 +61,7 @@ t_snapfail() {
   # Odd data: a build that fails with no message and no kept snapshot before it is recorded with since null and the
   # exit status; a record not in the shape a failed build writes is refused, with its file and line, and left out.
   echo quiet > "$flag"; rm -f "$ST/snapshot.json"
-  PATH=$bin:$PATH loop snapshot --fresh > /dev/null 2>&1 && fail "the snapshot with its main jq failing with no message exited 0"
+  PATH=$bin:$PATH loop snapshot --fresh > /dev/null 2>&1 && fail "the snapshot with its build failing with no message exited 0"
   rec=$(jq -c . "$ST/snapshot.json.failed" 2>&1)
   [ "$rec" = '{"since":null,"error":"the snapshot build exited 1 with no error message"}' ] \
     || fail "a failure with no message and no kept snapshot is not recorded with since null and the exit status: $rec"

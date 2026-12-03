@@ -153,8 +153,8 @@ t_snapsumshort() {
 # of state.since(), which the Python build (pylib.snapshot) calls in its own process (records.ask()) and the stub wraps
 # there. The first run of the view rows (rows(), lib/views.sh: pylib.views rows) after the case makes $STUB/hold waits
 # there (it renames hold to held, then waits for $STUB/go) with no lock held and the build's link to the kept copy made.
-# snapsum_build <log name>: one build by the case's build (snapfresh, helpers/snapboth.sh: SNAPBUILD, the bash build
-# when not set). snapsum_whole <log name>: a whole build of the same records, with no copy or summary of them kept.
+# snapsum_build <log name>: one build by the case's build (snapfresh, helpers/snapboth.sh: SNAPBUILD, `conveyor.sh
+# snapshot` when not set). snapsum_whole <log name>: a whole build of the same records, with no copy or summary of them kept.
 # snapsum_kept: the summary's lines now; snapsum_rows: the rows in them.
 snapsum_builds() {
   local py
@@ -178,7 +178,9 @@ runpy.run_module("pylib.snapshot", run_name="__main__", alter_sys=True)'
     printf '  if [ -e %q ] && mv %q %q 2>/dev/null; then k=0; while [ ! -e %q ] && [ $k -lt 1200 ]; do k=$((k + 1)); sleep 0.1; done; fi\n' \
       "$STUB/hold" "$STUB/hold" "$STUB/held" "$STUB/go"
     printf '  exec < "$i"; rm -f "$i"\nfi\n'
+    # The build as snapfresh runs it (-S -m pylib.snapshot) and as `conveyor.sh snapshot` does (-S -c "$PYMOD" pylib.snapshot.__main__, snappy()).
     printf '[ "$1 $2 $3" != "-S -m pylib.snapshot" ] || { shift 3; SNAPSUM_SINCE=%q exec %q -S -c %q "$@"; }\n' "$STUB/since" "$(command -v python3)" "$py"
+    printf '[ "$1 $2 $4" != "-S -c pylib.snapshot.__main__" ] || { shift 4; SNAPSUM_SINCE=%q exec %q -S -c %q "$@"; }\n' "$STUB/since" "$(command -v python3)" "$py"
     printf '%q "$@"; rc=$?; o=\nfor a in "$@"; do case $a in --) o= ;; since) [ -z "$o" ] || head -n 1 "$o" >> "$STUB/since" ;; esac; [ "$p" != -o ] || o=$a; p=$a; done\nexit $rc\n' \
       "$(command -v python3)"; } > "$STUB/python3" && chmod +x "$STUB/python3" || fail "the python3 stub could not be made"
 }
@@ -187,7 +189,7 @@ runpy.run_module("pylib.snapshot", run_name="__main__", alter_sys=True)'
 # which the engine's bash runs before any program on PATH.
 snapsum_route() { eval "python3() { $(printf %q "$STUB/python3") \"\$@\"; }; export -f python3"; }
 # The Python build called directly keeps no snapshot: it writes its line counts of the cards (SNAPCOUNTS) where
-# `conveyor.sh snapshot` keeps the bash build's (KEPTREAD, commands/snapshot.sh).
+# `conveyor.sh snapshot` keeps its own build's (KEPTREAD, commands/snapshot.sh).
 snapsum_build() {
   : > "$STUB/since"
   ( snapsum_route && { [ "${SNAPBUILD:-sh}" = sh ] || export SNAPCOUNTS=$ST/snapshot.json.records; } && snapfresh > /dev/null ) \

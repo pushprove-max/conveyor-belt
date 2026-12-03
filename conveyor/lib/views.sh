@@ -557,7 +557,9 @@ health() {
   wt=$(jq -rs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
       | map(select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.card)\t\(.pid)\t\(.started // "")"] | .[]' "$hd/rec") || { rm -rf "$hd"; return 1; }
   { IFS= read -r gone && IFS= read -r own; } < <(while IFS=$'\t' read -r k p t; do [ -z "$k" ] || { p_alive "$p" "$t" && printf '%s\t%s\n' "$k" "$p"; } || printf '%s\n' "$k"; done <<<"$wt" | jq -Rcs 'split("\n") | map(select(. != "") | split("\t")) | (map(select(length == 1) | .[0]), (map(select(length == 2) | {key: .[0], value: (.[1] | tonumber)}) | from_entries))') || { rm -rf "$hd"; return 1; }
-  c=$(ctl 2>/dev/null) || { c=null; why=$(notwhole); }
+  # The reason names the live control record (LIVECTL, which snapshot() keeps of CONTROL, paths.sh), never the
+  # snapshot's copy of it, which is gone once it ends.
+  c=$(ctl 2>/dev/null) || { c=null; why=$(CONTROL=${LIVECTL:-$CONTROL} notwhole); }
   if a=${ISSUESJSON:-$(openissues number,title,body,labels,createdAt 2>/dev/null)} && [ "$a" != null ]; then
     cyc=$(jq -c --slurpfile cards "$hd/rec" "$DEPS"' cycles($cards)' <<<"$a" 2>/dev/null) && [ -n "$cyc" ] || cyc=null
     bf=$(jq -c --slurpfile cards "$hd/rec" --argjson c "$c" --arg built "$BUILT" \

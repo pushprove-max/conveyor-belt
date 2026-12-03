@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh snapshot [--fresh]`: the snapshot the Board reads (snapshot(), lib/snapshot.sh), sourced by conveyor.sh.
+# `conveyor.sh snapshot [--fresh]`: the snapshot the Board reads, built by pylib.snapshot (snapbuild; snapshot(),
+# lib/snapshot.sh, is its bash form, which CONVEYOR_PY_VERIFY=1 checks it against), sourced by conveyor.sh.
 # A reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once and builds nothing. Its first four fields are
 # snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
 # recordsNewer (the card records changed after that build began: snapprint) and controlNewer (the control record
@@ -134,21 +135,87 @@ snapask() { # <since> [nowait]
 snapfed() { local f; [ -d "$1" ] || return 1; for f in "${@:2}"; do [ -e "$f" ] || return 1; done; }
 # A build that fails is recorded in SNAPFAIL, one line {since, error}: since, when the kept snapshot's build began
 # (KEPT's time, as snapshotAt gives it; null with no kept snapshot), and error, the first line the build wrote to
-# stderr that is not blank (KEPT.err, snapkeep; none: that the build exited <rc> with no message). snapprint gives it
+# stderr that is not blank and is no notice (KEPT.err, snapkeep; none: that the build exited <rc> with no message).
+# The notices are pylib.snapshot's, which it gives on stderr, where the bash build gives them on SNAPSAY: that it is
+# made from the whole card records (keptrows(), pylib/snapshot/rowsio.py), a set-aside record put back (qnote(),
+# records.py), and the history not written (snaptail.py). snapprint gives it
 # as snapshotFailed while it is newer than KEPT, so the Board and `foreman status` say why the snapshot they show is
 # old (#2609: every build failed for an hour, and the Board showed the belt paused, as the last good snapshot said).
 # A build that is kept removes it. Written whole and renamed into place: a reader never reads half a line.
 SNAPFAIL=$KEPT.failed
 snapfailed() { # <rc>
   local l e='' k since=''
-  { while IFS= read -r l; do [[ $l != *[![:space:]]* ]] || { e=$l; break; }; done < "$KEPT.err"; } 2>/dev/null
+  { while IFS= read -r l; do
+      case $l in *[![:space:]]*) ;; *) continue ;; esac
+      case $l in 'conveyor: the snapshot is being made '*'from the whole card records '*'; this one takes longer' \
+        | 'conveyor: a set-aside record of card '* | 'conveyor: cannot write '*'; the history the Board reads is the last one written') continue ;; esac
+      e=$l; break
+    done < "$KEPT.err"; } 2>/dev/null
   [ -n "$e" ] || e="the snapshot build exited $1 with no error message"
   [ ! -s "$KEPT" ] || { read -r k _ < <(p_mtimes "$KEPT") && since=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${k%%[.,]*}"); }
   jq -nc --arg s "$since" --arg e "$e" '{since: (if $s == "" then null else $s end), error: $e}' > "$SNAPFAIL.new" \
     && mv -f "$SNAPFAIL.new" "$SNAPFAIL" || rm -f "$SNAPFAIL.new"
 }
+# pylib.snapshot's build (pylib/snapshot/assemble.py) on SNAPARGS (snapfacts(), lib/snapshot.sh): the daemon's (its
+# module snapshot) with CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, as stdb() asks it (lib/records.sh); else,
+# and where no daemon listens on the socket (stdbrpc's 69), `python3 -S -m pylib.snapshot` of its own (PYMOD,
+# lib/records.sh: run by its __main__, from the engine folder the libraries above are sourced from, never from the
+# caller's folder, as the release closure follows a module run by name to its file). The daemon gives a build's stderr
+# (its notices too) as the build writes it (request(), pylib/daemon.py), and a stop of the snapshot never reaches the
+# daemon's build.
+snappy() {
+  local rc
+  if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
+    stdbrpc snapshot "$CONVEYOR_STDB_SOCK" "$ST" "${SNAPARGS[@]}" < /dev/null; rc=$?
+    [ "$rc" = 69 ] || return "$rc"
+  fi
+  (PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.snapshot.__main__ "$ST" "${SNAPARGS[@]}" < /dev/null)
+}
+# The live readings each build takes for itself, which CONVEYOR_PY_VERIFY=1 lets differ within a limit: each a path
+# of the snapshot and the most its two numbers may differ by (health.diskFreeKb: 1 GiB in KB; testSlots.used: 2 slots).
+SNAPNEAR='[[["health", "diskFreeKb"], 1048576], [["testSlots", "used"], 2]]'
+# snapdiff <py> <bash> [<py2>]: each field (a path to a value that is no array or object, or an empty one) in which the
+# bash snapshot file differs from <py>, and from <py2> too when it is named, a line each, as its path, <py>'s value and
+# the bash one's ((none): it has no such field); nothing when they are the same field for field (SNAPNEAR's readings
+# within their limits).
+snapdiff() {
+  jq -rn --slurpfile a "$1" --slurpfile b "$2" --slurpfile c "${3:-$1}" --argjson near "$SNAPNEAR" '
+    def leaf: (type | IN("array", "object") | not) or length == 0;
+    def at($k): try getpath($k) catch null;
+    def say($i; $j; $v): if $i[$j] == null then "(none)" else $v | tojson end;
+    def diffs($p): reduce $near[] as [$k, $lim] ($b[0]; ($p | at($k)) as $x | at($k) as $y
+      | if ($x | type) == "number" and ($y | type) == "number" and ($x - $y | fabs) <= $lim then setpath($k; $x) else . end)
+      | . as $s | [$p | paths(leaf) | tojson] as $pa | [$s | paths(leaf) | tojson] as $sa
+      | ($pa | INDEX(.)) as $ia | ($sa | INDEX(.)) as $ib
+      | [($pa + $sa | unique)[] as $j | ($j | fromjson) as $k | ($p | at($k)) as $x | ($s | at($k)) as $y
+        | select($ia[$j] == null or $ib[$j] == null or $x != $y)
+        | {key: $j, value: "\($k | map(tostring) | join(".")): pylib.snapshot \(say($ia; $j; $x)), bash \(say($ib; $j; $y))"}];
+    diffs($c[0]) as $other | ($other | from_entries) as $o | diffs($a[0])[] | select($o[.key] != null) | .value'
+}
+# The snapshot build: pylib.snapshot's (snappy). With CONVEYOR_PY_VERIFY=1 the bash one (snapshot(), lib/snapshot.sh)
+# is built too, between two builds of pylib.snapshot, all three at one clock (the caller's CONVEYOR_NOW; the clock's
+# when unset). Each build reads its inputs (the card records, GitHub's answers, ...) for itself, so an input that
+# changes once while they run is read by the bash build as by one of the two others: as by the first when it changes
+# after the bash build read it, else as by the second, which reads after the bash build ends. So a field passes when
+# the bash build has it as either pylib.snapshot build has it (snapdiff), and the second is printed; else each field
+# that differs from both (the first 20, as the first build has it) is named on stderr, and the build fails with 3.
+snapbuild() {
+  [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] || { snapfacts && snappy; return; }
+  local -x CONVEYOR_NOW=${CONVEYOR_NOW:-$EPOCHSECONDS}
+  local rc d py=$KEPT.$BASHPID.py sh=$KEPT.$BASHPID.sh py2=$KEPT.$BASHPID.py2
+  snapfacts && snappy > "$py" || { rc=$?; rm -f "$py"; return "$rc"; }
+  snapshot > "$sh" || { rc=$?; rm -f "$py" "$sh"; echo "conveyor: CONVEYOR_PY_VERIFY: the bash snapshot build failed (exit $rc), so pylib.snapshot's is not checked" >&2; return 3; }
+  snapfacts && snappy > "$py2" || { rc=$?; rm -f "$py" "$sh" "$py2"; return "$rc"; }
+  d=$(snapdiff "$py" "$sh" "$py2") || d="the snapshots do not read as JSON"
+  [ -z "$d" ] || {
+    printf 'conveyor: CONVEYOR_PY_VERIFY: the snapshot of pylib.snapshot is not its bash form'"'"'s in %s field(s):\n%s\n' \
+      "$(grep -c '' <<<"$d")" "$(head -n 20 <<<"$d")" >&2
+    rm -f "$py" "$sh" "$py2"; return 3
+  }
+  cat "$py2" && rm -f "$py" "$sh" "$py2"
+}
 snapkeep() {
-  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=()
+  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ ! -e "$a" ] || had+=("$a"); done
   for a in "$KEPT".*.asked; do
     p=${a#"$KEPT".}; p=${p%.asked}
@@ -156,13 +223,15 @@ snapkeep() {
   done
   g=$(snapghsum)
   # The build's stderr goes to KEPT.err (one build at a time: the lock), whose first line a failure records
-  # (snapfailed), and then to the caller's stderr. A notice the build gives as it runs (that it is made anew, a
-  # set-aside record put back, the history not written) is no error: it goes to fd SNAPSAY, the caller's stderr, at
-  # once, so the caller sees it before the build ends and a failure never records it.
-  { : > "$KEPT.at" && SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapshot > "$n" && [ -s "$n" ] \
+  # (snapfailed), and to the caller's stderr as it is written (tee, waited for before KEPT.err is read). A notice the
+  # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
+  # the bash build gives it on fd SNAPSAY, the caller's stderr; pylib.snapshot gives it on stderr, which snapfailed
+  # passes over. Either way the caller sees it before the build ends (#282), and a failure never records it.
+  exec {e}> >(tee -- "$KEPT.err" >&2) && ep=$! || return 1
+  { : > "$KEPT.at" && SNAPSAY=4 SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapbuild > "$n" && [ -s "$n" ] \
     && { [ -z "$feed" ] || snapfed "$feed" "${had[@]}" || { echo "conveyor: the watch feed folder $feed or a file in it was removed during the snapshot build; it was not kept" >&2; false; }; } \
-    && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; } 4>&2 2> "$KEPT.err"; rc=$?
-  [ ! -s "$KEPT.err" ] || printf '%s\n' "$(< "$KEPT.err")" >&2
+    && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; } 4>&2 2>&"$e"; rc=$?
+  exec {e}>&-; wait "$ep" 2>/dev/null || :
   # A count that could not be taken leaves the last one, now older than the kept snapshot: recordsnow takes none.
   [ "$rc" != 0 ] || printf '%s\n' "$g" > "$KEPT.gh" || :
   if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; [ ! -e "$SNAPFAIL" ] || rm -f "$SNAPFAIL"

@@ -20,6 +20,12 @@ def rpc(daemon, *fs):
         got = b""
         while x := a.recv(1 << 16):
             got += x
+    return answer(got)
+
+
+def answer(got):
+    """The answer in the bytes got, the frames the daemon sent (each 'O' and 'R' frame joined to the one before of its
+    type): (exit, stdout, stderr)."""
     out = {b"O": b"", b"R": b"", b"X": b""}
     while got:
         n = struct.unpack(">I", got[1:5])[0]
