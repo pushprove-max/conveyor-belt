@@ -170,6 +170,9 @@ t_arearulesonce() {
     && ok=1 && for p in conveyor/tests/helpers/swebench.sh .claude/scripts/__tests__/dashboard_handlers.py \
       conveyor/pylib/tests/test_snapshot_more.py README.test.sh hooks/units.test.mjs hooks/units.test.tsx; do
       cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.glob.${p##*/}" || ok=
+    done && [ -n "$ok" ] && for p in conveyor/lib/benefit.sh conveyor/lib/donewhen.sh conveyor/lib/issueform.sh \
+      conveyor/pylib/snapshot/benefit.py conveyor/pylib/snapshot/benefitwait.py; do
+      cardrules "{\"title\": \"t\", \"body\": \"$p breaks\"}" > "$T/$CASE/rules.guard.${p##*/}" || ok=
     done && [ -n "$ok" ]'
   [ "$RC" = 0 ] || fail "the card rules could not be made: $(cat "$T/$CASE/run.out")"
   two=$(cat "$T/$CASE/rules.two"); none=$(cat "$T/$CASE/rules.none")
@@ -199,6 +202,18 @@ t_arearulesonce() {
       || fail "an issue naming conveyor/lib/${f#*:}.sh did not get .conveyor/rules/records-state.md exactly once: $(cat "$T/$CASE/rules.${f%%:*}")"
     grep -qF '(time, id)' "$T/$CASE/rules.${f%%:*}" \
       || fail "an issue naming conveyor/lib/${f#*:}.sh did not get the (time, id) cursor rule: $(cat "$T/$CASE/rules.${f%%:*}")"
+  done
+  # Bug it catches: the Markdown gate readers (the benefit hold, the approval line, the Done-when check) were not
+  # mapped to .conveyor/rules/guards.md, so a card on them missed the heading-outside-a-fence and allowlist rules. The
+  # two pylib files keep .conveyor/rules/records-state.md as well, from conveyor/pylib/*.
+  h=$(head -n 1 "$R/.conveyor/rules/guards.md")
+  for f in "$T/$CASE"/rules.guard.*; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] && grep -qF 'outside a code fence and a quote' "$f" \
+      || fail "an issue naming ${f##*/rules.guard.} did not get .conveyor/rules/guards.md exactly once: $(cat "$f")"
+  done
+  h=$(head -n 1 "$R/.conveyor/rules/records-state.md")
+  for f in "$T/$CASE"/rules.guard.benefit.py "$T/$CASE"/rules.guard.benefitwait.py; do
+    [ "$(grep -cxF -- "$h" "$f")" = 1 ] || fail "an issue naming ${f##*/rules.guard.} lost .conveyor/rules/records-state.md: $(cat "$f")"
   done
 }
 
