@@ -47,14 +47,19 @@ wait "$wp"; rc=$?; wp=''
 [ "$rc" = 2 ] && grep -qxF 'alpha: #7 landed: your step is due' "$T/err" || fail "the landing of #7 did not wake the Foreman (exit $rc): $(cat "$T/err")"
 # Bug: the waiter that took a moved one's place began the renew time again, so a hook moved late in its day ran past
 # its 86400 s timeout, was ended, and nothing started it again. Started from A with the install at B, it moves at its
-# first look (3 s) and renews at its start's 6 s, not the 9 s a renew time begun at the move gives.
+# first look (5 s) and renews at its start's 6 s, not the 11 s a renew time begun at the move gives. The time counts
+# from waiter.pid naming A, not from the start of the process, whose start time changes from run to run. The limit is
+# 9.5 s: the waiter reads the time in whole seconds and so wakes up to 1 s past its renew, and the rest of its start, its
+# deliveries and its stop take about 1.7 s more. A run that keeps the renew ends by about 8.7 s, and one that begins it
+# again ends at 11.4 s or later.
+echo '{}' | CONVEYOR_FOREMAN_LOOK=5 CONVEYOR_FOREMAN_RENEW=6 bash "$V/$A/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/err" & wp=$!
+till '{ read -r _ c _ < "$FD/waiter.pid"; } 2>/dev/null && [ "$c" = "$A" ]' || fail "the waiter started from A did not write waiter.pid: $(cat "$FD/waiter.pid" "$T/err")"
 t0=${EPOCHREALTIME/[.,]/} # microseconds
-echo '{}' | CONVEYOR_FOREMAN_LOOK=3 CONVEYOR_FOREMAN_RENEW=6 bash "$V/$A/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/err" & wp=$!
 wait "$wp"; rc=$?; wp=''
 took=$(( (${EPOCHREALTIME/[.,]/} - t0) / 100000 ))
 read -r _ c _ < "$FD/waiter.pid"
 # Bug: the weekly `conveyor.sh pitfalls` run (procedures, Findings that repeat) had no wake to start it in an idle
 # week, so its report and picker were missed: the renew, the one wake an idle Foreman gets, sends it there.
-[ "$rc" = 2 ] && grep -q '^Renew: .*When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures and follow its Findings that repeat;' "$T/err" && [ "$c" = "$B" ] && [ "$took" -lt "$(loadlimit 75 90)" ] \
-  || fail "the moved waiter did not keep its renew time: exit $rc in $took tenths of a second from $c (limit: 7.5 s times the load factor $CASE_LOAD, under the 9 s of a renew begun at the move): $(cat "$T/err")"
+[ "$rc" = 2 ] && grep -q '^Renew: .*When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures and follow its Findings that repeat;' "$T/err" && [ "$c" = "$B" ] && [ "$took" -lt "$(loadlimit 95 110)" ] \
+  || fail "the moved waiter did not keep its renew time: exit $rc $took tenths of a second after waiter.pid named A, from $c (limit: 9.5 s times the load factor $CASE_LOAD, under the 11 s of a renew begun at the move): $(cat "$T/err")"
 echo "ok moved"
