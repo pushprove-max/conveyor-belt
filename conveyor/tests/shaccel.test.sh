@@ -289,7 +289,8 @@ EOF
 }
 
 # The calls of t_shacceljq that the builtin gives to the jq on PATH: another flag, a flag with a bad or missing
-# argument, no filter, a filter that reads the environment, a -f file that is not a regular file. A --slurpfile,
+# argument, no filter, a filter that reads the environment, a -f file that is not a regular file. A filter that reads
+# the time zone goes there too: t_shacceljqtz checks it. A --slurpfile,
 # --rawfile or -f file from a process substitution is read only by the jq that runs the call.
 shaccel_jq_delegated() {
   cat << 'EOF'
@@ -396,6 +397,23 @@ t_shacceljqcache() {
   want=$(printf 'compile %s + 0\n' {1..128}; printf '%s\n' 'compile null' 'drop 2 + 0' 'compile 2 + 0' 'drop 3 + 0')
   [ "$(cat "$d/log")" = "$want" ] && [ "$out" = "$(printf '%s\n' {1..128} 1 null 1 2)" ] \
     || fail "jq -n '\$i + 0' for i 1 to 128, then '1 + 0', null, '1 + 0', '2 + 0': not one compile each and the least recently used dropped: log: $(tail -n 6 "$d/log"); out: $(tail -n 5 <<< "$out")"
+}
+
+# Bug caught: the jq builtin runs in the shell's own process, where glibc reads TZ once, so a local-time filter
+# (strflocaltime, localtime) run after a shell with no TZ exports one answered in this machine's zone, not the one a
+# jq process sees: `conveyor.sh pr merge --time Asia/Tokyo` gave GitHub's reset time in this machine's zone
+# (ghresetsay(), which exports TZ in a subshell so). The first call reads the machine's zone; its answer is not kept.
+t_shacceljqtz() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local out L=$SRC/tools/sh-accel/load.sh
+  # shellcheck disable=SC2016 # the child shell's script
+  out=$(shaccel_env -u TZ PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"
+    [ "$(type -t jq)" = builtin ] || exit 9
+    jq -nr "0 | strflocaltime(\"%H\")" > /dev/null
+    echo "$(export TZ=Asia/Tokyo; jq -nr "0 | strflocaltime(\"%H\")") $(export TZ=Etc/GMT+5; jq -n "0 | localtime | .[3]")"' _ "$L" 2>&1) \
+    || fail "the run exited $?: $out"
+  [ "$out" = '09 19' ] \
+    || fail "with no TZ, then export TZ=Asia/Tokyo (jq -nr '0 | strflocaltime(\"%H\")') and TZ=Etc/GMT+5 (jq -n '0 | localtime | .[3]') in subshells: want 09 19; got: $out"
 }
 
 # Bug caught: a filter that stops before the end of a named input file (first(inputs)) leaves the file open in the

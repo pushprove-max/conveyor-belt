@@ -396,11 +396,13 @@ static struct jq_entry jq_cache[JQ_CACHE_SIZE];
 static unsigned long jq_clock;
 
 // A filter with one of these words reads something this shell does not have as jq's own process has it: the
-// environment (env, $ENV: libjq reads environ, which bash does not keep up to date), a module (import, include,
-// modulemeta, get_search_list and the like: jq finds them from its own path and the working folder), or the build
-// configuration ($JQ_BUILD_CONFIGURATION). Such a filter goes to the jq on PATH.
+// environment (env, $ENV: libjq reads environ, which bash does not keep up to date), the time zone (localtime,
+// strflocaltime: glibc reads TZ once a process, and bash does not read it again for a TZ it exports, as in
+// `(export TZ=<zone>; jq ...)`), a module (import, include, modulemeta, get_search_list and the like: jq finds them
+// from its own path and the working folder), or the build configuration ($JQ_BUILD_CONFIGURATION). Such a filter goes
+// to the jq on PATH.
 static const char *const jq_delegated_words[] = {
-  "env", "ENV", "import", "include", "modulemeta", "get_", "JQ_BUILD", (const char *)NULL
+  "env", "ENV", "localtime", "import", "include", "modulemeta", "get_", "JQ_BUILD", (const char *)NULL
 };
 
 // The jq builtin's options, as jq's main() names them.
