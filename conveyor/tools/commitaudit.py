@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> | --diff <base>..<head> | --diff <sha>)
-[--area <path>] [--diffs none|hotspots|all] [--patterns <file>] --out <file>: the bug classes of a project's git
-history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary file beside it.
-It runs git only to read: it changes no repository and writes no file but <file>. It uses Python's standard library
-only. It reads:
-  the commits of the range (`git log --no-merges`, at most MAXCOMMITS, newest first): --since all, every commit of
-      HEAD; --since <sha|tag>, the commits after it, never it; --since <N>d, those of the last N days;
+"""commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> [--head <sha>] | --diff <base>..<head> | --diff <sha>)
+[--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] --out <file>: the bug classes of a
+project's git history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary
+file beside it. It runs git only to read: it changes no repository and writes no file but <file> (and the --shas
+file). It uses Python's standard library only. It reads:
+  the commits of the range (`git log --no-merges`, at most MAXCOMMITS, newest first), up to --head (HEAD when it is
+      not given; --diff names its own): --since all, every commit of it; --since <sha|tag>, the commits after it, never it; --since <N>d, those of the last N days;
       --diff <base>..<head>, those of that range, and --diff <sha> that commit alone. --area <path> keeps the commits
       that touch <path>, and of those only the lines of <path>;
   each commit's message: its findings, a single finding's subject (`fix(<scope>): [P<n>] <file>:<line> ...`) or each
@@ -37,7 +37,9 @@ depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, def
   hotspots [{file, bugCommits, recentBugCommits, diffLines}]: the files the most bug commits changed, at most
       MAXHOTSPOTS.
 sampleShas are newest first, at most MAXSAMPLES. When the JSON is over MAXBYTES, fit() cuts the sample lists, then
-the longest list, until it fits. A bad argument, a git failure or a patterns file it cannot read exits 1 with why.
+the longest list, until it fits. With --shas <file>, the SHAs of the commits it read (the range's, as above: at most
+MAXCOMMITS, newest first) go to <file>, one a line, written as <file> is: lib/patternscan.sh checks a card's PROOF
+against them. A bad argument, a git failure or a patterns file it cannot read exits 1 with why.
 """
 import argparse
 import fnmatch
@@ -525,10 +527,9 @@ def fit(doc):
     return t
 
 
-def run(a):
-    repo = git(a.repo, 'rev-parse', '--show-toplevel')
-    paths = [f':(top,literal){a.area}'] if a.area else []
-    pats = patterns(a.patterns)
+def revrange(repo, a):
+    """(mode, base, head, revs, range text) of --diff or --since; base is None in history mode."""
+    base = None
     if a.diff:
         mode = 'diff'
         if '..' in a.diff:
@@ -547,7 +548,7 @@ def run(a):
                 revs = [head, '--max-count=1']
             rng = f'{head}^!'
     else:
-        mode, head = 'history', revision(repo, 'HEAD', 'HEAD')
+        mode, head = 'history', revision(repo, a.head or 'HEAD', '--head')
         if a.since == 'all':
             revs, rng = [head], 'all'
         elif re.fullmatch(r'\d+d', a.since):
@@ -555,8 +556,18 @@ def run(a):
         else:
             s = revision(repo, a.since, '--since')
             revs, rng = [f'{s}..{head}'], f'{s}..{head}'
+    return mode, base, head, revs, rng
+
+
+def run(a):
+    repo = git(a.repo, 'rev-parse', '--show-toplevel')
+    paths = [f':(top,literal){a.area}'] if a.area else []
+    pats = patterns(a.patterns)
+    mode, base, head, revs, rng = revrange(repo, a)
     headtime = int(git(repo, 'log', '-1', '--format=%ct', head))
     commits = scan(repo, revs, paths, a.diffs == 'all', pats)
+    if a.shas and not writeatomic(a.shas, ''.join(c['sha'] + '\n' for c in commits)):
+        raise ValueError(f'{a.shas} could not be written')
     if a.diffs == 'hotspots':
         hot = [h['file'] for h in hotspots(commits, 0)]
         if hot:
@@ -586,8 +597,12 @@ def main(argv=None):
     p.add_argument('--area')
     p.add_argument('--diffs', choices=('none', 'hotspots', 'all'), default='hotspots')
     p.add_argument('--patterns')
+    p.add_argument('--shas')
+    p.add_argument('--head')
     p.add_argument('--out', required=True)
     a = p.parse_args(argv)
+    if a.head is not None and a.diff:
+        p.error('--head is for --since; --diff names its own head')
     if a.area is not None and (not a.area.strip('/') or a.area.startswith(('-', '/')) or '..' in a.area.split('/')):
         p.error(f'--area {a.area!r} is not a path in the repository')
     if a.area:

@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: the pattern scan (lib/patternscan.sh): `testaction pattern-scan [<flag> <value>]...` checks each flag
+# before anything starts, runs one session on the dossier of tools/commitaudit.py, keeps the PATTERN lines and CARD
+# blocks its text gives in its record and its patterns in $TESTACTS/patterns.json; `testaction pattern-scan stop <id>`
+# stops a scan alone. The model's text is a stub's (no real call).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# Bugs caught: a flag that does not read let through, so a session starts on a range the owner did not ask for (a
+# --diff that git would take as an option, a --since of 0 or 10,000 days or of a branch (by name, by ref, or named as
+# hex), an --area outside the repository, a --model
+# of a CLI the test actions do not run read-only or an effort it does not take; an empty value of any flag, which
+# started a scan of the whole history, and an empty value given first, which let the same flag through twice), or a
+# refused ask that still made a record. And the edges each flag takes refused. Each call is `testaction pattern-scan`
+# as the command makes it (testaction()), with no Tests seat set: a flag is refused before any seat is read, an ask
+# with no --model is refused for the seat, and one with --model needs no seat (it was refused for the missing seat).
+t_psflags() {
+  setup '[]'; local out
+  mkdir -p "$R/tests" && echo 'echo ok' > "$R/tests/x.test.sh" && git -C "$R" add tests && git -C "$R" commit -qm 'a test file' || fail "the test file could not be committed"
+  # A tag, and a branch named as hex (a SHA is looked up among the objects, never the refs).
+  git -C "$R" tag v1 HEAD~1 && git -C "$R" branch abcdef0123 HEAD || fail "the tag and branch could not be made"
+  # Each refused ask: exit 2, and no record. Each ask that reads: past every check, to the record's folder, which
+  # cannot be made here (/dev/null/x: exit 1), so no session starts. Each refusal's why is on a "why:" line.
+  fx_in '. "$SRC/lib/testdebug.sh" && . "$SRC/lib/patternscan.sh" || exit 9
+    h=$(git -C "$MAIN" rev-parse HEAD)
+    for a in "--diff -x" "--diff a;b" "--diff nosuch..HEAD" "--diff HEAD...HEAD" "--diff HEAD.." "--since 0d" "--since 3651d" "--since 10000d" \
+      "--since nosuch" "--since -x" "--since main" "--since refs/heads/main" "--since abcdef0123" \
+      "--area ../x" "--area nosuch" "--area /etc" "--area -x" "--model bogus:m:high" "--model claude:m:ultra" \
+      "--model claude-m-high" "--diffs some" "--since all --diff HEAD" "--since all --since 1d" "--since" "--nope x"; do
+      read -ra w <<<"$a"; testaction pattern-scan "${w[@]}" 2>&1 > /dev/null | sed "s/^/why: /"; echo "${PIPESTATUS[0]} $a"
+    done
+    for a in --since --area --diff --diffs --model; do testaction pattern-scan "$a" "" 2>&1 > /dev/null | sed "s/^/why: /"; echo "${PIPESTATUS[0]} $a empty"; done
+    testaction pattern-scan --diff "" --diff HEAD 2>&1 > /dev/null | sed "s/^/why: /"; echo "${PIPESTATUS[0]} --diff empty, then again"
+    echo "records $(ls "$TESTACTS" 2>/dev/null | grep -c .)"
+    TESTACTS=/dev/null/x
+    testaction pattern-scan --since all 2>&1 > /dev/null | sed "s/^/why: /"; echo "${PIPESTATUS[0]} no seat"
+    testaction pattern-scan --model claude:m-other:low > /dev/null 2>&1; echo "$? no seat, --model"
+    control tests claude m-tests high > /dev/null || echo "control tests was refused"
+    for a in "--since 1d" "--since 3650d" "--since all" "--since $h" "--since ${h:0:10}" "--since v1" "--diff $h" "--diff $h..$h" "--area tests" "--area tests/" "--diffs none" "--model claude:m-other:low" ""; do
+      read -ra w <<<"$a"; testaction pattern-scan "${w[@]}" > /dev/null 2>&1; echo "$? ${a:-no flag}"
+    done
+    # The record as the ask writes it, with no session (taask() prints it): each name a full SHA.
+    TESTACTS='"'$T/$CASE/acts'"'; taask() { jq -c "[.since, .diffSpec, .commit]" "$TESTACTS/$1.json"; }
+    for a in "--since v1" "--since ${h:0:10}" "--diff HEAD~1..HEAD" "--diff HEAD"; do read -ra w <<<"$a"; echo "pin $(testaction pattern-scan "${w[@]}" 2>&1)"; done'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -c '^2 ' <<<"$out")" = 32 ] && grep -qx 'records 0' <<<"$out" \
+    || fail "a pattern scan flag that does not read was not refused with exit 2 (a branch taken as --since), or a refused ask made a record: $out"
+  grep -qx '2 no seat' <<<"$out" && grep -qF 'no Tests seat is set' <<<"$out" && grep -qx '1 no seat, --model' <<<"$out" \
+    || fail "a scan with no Tests seat and no --model was not refused for the seat, or one with --model was: $out"
+  [ "$(grep -c '^1 ' <<<"$out")" = 14 ] || fail "a pattern scan flag at an edge it takes was refused (exit 1 is past the checks): $out"
+  # Bug caught: a tag, a short SHA or a --diff name kept as given, so a scan that waits in the queue reads where the
+  # name points when it starts, not at the ask.
+  local h h0; h=$(git -C "$R" rev-parse HEAD) h0=$(git -C "$R" rev-parse HEAD~1)
+  [ "$(grep '^pin ' <<<"$out")" = "pin [\"$h0\",null,\"$h\"]
+pin [\"$h\",null,\"$h\"]
+pin [null,\"$h0..$h\",\"$h\"]
+pin [null,\"$h\",\"$h\"]" ] || fail "an ask did not keep --since or --diff as the full SHA each names: $(grep '^pin ' <<<"$out")"
+  grep -qF -- '--since <N>d takes N from 1 to 3650, not "0d"' <<<"$out" && grep -qF 'a pattern scan runs on claude, codex, opencode or antigravity, not bogus' <<<"$out" \
+    && [ "$(grep -c -- '^why: conveyor: --[a-z]* has no value' <<<"$out")" = 6 ] || fail "a refusal does not say why: $out"
+}
+
+# The text of a scan: 8 patterns (each of the 6 tiers, and two of card-core.md, one in other case) and 6 bad ones;
+# one card a tier, each kept; and one card of each kind psparse() refuses. Each refused line is kept in PSWANT as
+# "<line> <why>", by its place in the text as it is made. The range is $PSA, $PSB and $PSC; $PSD1 and $PSD2 share
+# their first 8 characters.
+PSA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa PSB=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb PSC=cccccccccccccccccccccccccccccccccccccccc
+PSD1=dddddddd1ddddddddddddddddddddddddddddddd PSD2=dddddddd2ddddddddddddddddddddddddddddddd
+PSWHY='PATTERN does not read as PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <summary>'
+pstext() { # <text file>: writes it, and PSWANT
+  local a=() l H=/home # the home path is put together here, so this file holds none itself
+  add() { l=$((${#a[@]} + 1)); a+=("$@"); }
+  PSWANT=()
+  add 'The patterns:' \
+    'PATTERN: lint-fsync | LINT | P1 | .conveyor/lint-traps.sh | raw-fsync | 0.5 | raw fsync calls come back' \
+    '- PATTERN: `area-lock` | AREA-RULE | P2 | conveyor/lib/claim.sh | none | 1 | a lock read before it is held' \
+    'PATTERN: brief-quote | BRIEF-HINT | P2 | conveyor/lib/prompts.sh | none | 2 | paths not quoted' \
+    'PATTERN: inv-atomic | TEST-INVARIANT | P1 | conveyor/tests/records.test.sh | none | 0.25 | a record written in place' \
+    'PATTERN: refactor-jq | REFACTOR | P3 | conveyor/lib/records.sh | none | 1.5 | one jq filter copied' \
+    'PATTERN: audit-rule | RULE-AUDIT | P2 | conveyor/rules/ste80.md | none | 3 | a rule no card follows' \
+    'PATTERN: core-add | BRIEF-HINT | P2 | conveyor/rules/card-core.md | none | 1 | a rule to add to the core' \
+    'PATTERN: core-case | BRIEF-HINT | P2 | conveyor/rules/CARD-CORE.md | none | 1 | the core in other case'
+  add 'PATTERN: bad-tier | NOPE | P1 | a.sh | none | 1 | x'; PSWANT+=("$l PATTERN bad-tier has the tier NOPE, not one of LINT, AREA-RULE, BRIEF-HINT, TEST-INVARIANT, REFACTOR, RULE-AUDIT")
+  add 'PATTERN: short | LINT | P1 | a.sh'; PSWANT+=("$l $PSWHY")
+  add 'PATTERN: lint-fsync | LINT | P1 | a.sh | none | 1 | x'; PSWANT+=("$l a second PATTERN lint-fsync")
+  add 'PATTERN: up-path | LINT | P1 | ../a.sh | none | 1 | x'; PSWANT+=("$l PATTERN up-path has the target ../a.sh, not a path in the repository")
+  # The core rules by a second spelling (its card was kept at the cap), and a field too many (kept, summary and all).
+  add 'PATTERN: core-slash | BRIEF-HINT | P2 | conveyor//rules/card-core.md | none | 1 | x'; PSWANT+=("$l PATTERN core-slash has the target conveyor//rules/card-core.md, not a path in the repository")
+  add 'PATTERN: extra | LINT | P2 | conveyor/lib/claim.sh | none | 1 | missing lock | extra field'; PSWANT+=("$l $PSWHY")
+  for p in lint-fsync area-lock brief-quote inv-atomic refactor-jq audit-rule; do
+    add "CARD: Stop $p" "FOR: $p" "PROOF: ${PSA:0:7}, ${PSB:0:12}" "Make $p hold." '' '## Done when' "- $p holds" 'END CARD'
+  done
+  add 'CARD: Open' 'FOR: lint-fsync' "PROOF: $PSA $PSB" 'x'; PSWANT+=("$l CARD 7 has no END CARD line")
+  add 'CARD: No Done when' 'FOR: lint-fsync' "PROOF: $PSA, $PSB" 'no section' 'END CARD'; PSWANT+=("$l CARD 8 has no ## Done when section with an item")
+  add 'CARD: Ask a person' 'FOR: lint-fsync' "PROOF: $PSA, $PSB" 'Ask someone@example.com.' '## Done when' '- asked' 'END CARD'; PSWANT+=("$l CARD 9 names a person, an email, a link or a handle")
+  add 'CARD: One proof' 'FOR: lint-fsync'; add "PROOF: $PSA"; PSWANT+=("$l CARD 10 cites 1 commit of the scanned range in PROOF, fewer than 2"); add 'x' '## Done when' '- x' 'END CARD'
+  add 'CARD: Out of range' 'FOR: lint-fsync'; add "PROOF: eeeeeee, ${PSD1:0:8}, $PSA"; PSWANT+=("$l CARD 11 cites 1 commit of the scanned range in PROOF, fewer than 2"); add 'x' '## Done when' '- x' 'END CARD'
+  add 'CARD: Grow the core' 'FOR: core-add' "PROOF: $PSA, $PSC" 'Add a rule.' '## Done when' '- added' 'END CARD'; PSWANT+=("$l CARD 12 adds to conveyor/rules/card-core.md, which has 1600 words: 1600 or more")
+  add 'CARD: No pattern' 'FOR: nope' "PROOF: $PSA, $PSC" 'x' '## Done when' '- x' 'END CARD'; PSWANT+=("$l CARD 13 is for the pattern nope, which no PATTERN line that was kept gives")
+  add 'CARD: Bad proof' 'FOR: lint-fsync'; add 'PROOF: HEAD, HEAD~1'; PSWANT+=("$l CARD 14: PROOF is not commit SHAs, comma-separated"); add 'x' '## Done when' '- x' 'END CARD'
+  add 'END CARD'; PSWANT+=("$l END CARD is outside a CARD block")
+  add 'CARD: Home path' 'FOR: lint-fsync' "PROOF: $PSA, $PSB" "Read $H/someone/project/config." '## Done when' '- read' 'END CARD'; PSWANT+=("$l CARD 15 holds a home path, which the privacy check refuses")
+  add 'CARD: Grow the core again' 'FOR: core-case' "PROOF: $PSA, $PSC" 'Add a rule.' '## Done when' '- added' 'END CARD'; PSWANT+=("$l CARD 16 adds to conveyor/rules/card-core.md, which has 1600 words: 1600 or more")
+  printf '%s\n' "${a[@]}" > "$1"
+}
+# The record, dossier and range of a scan <id> in $TESTACTS: <mode> and <diffSpec> of the record, <words> of card-core.md.
+psfix() { # <id> <mode> <diffSpec or null> <words or null>
+  jq -cn --arg id "$1" --arg m "$2" --argjson d "$3" '{id: $id, action: "pattern-scan", mode: $m, diffSpec: $d, area: null}' > "$TESTACTS/$1.json"
+  jq -cn --argjson w "$4" '{headSha: null, defenses: {cardCoreWords: $w}}' > "$TESTACTS/$1.facts"
+  printf '%s\n' "$PSA" "$PSB" "$PSC" "$PSD1" "$PSD2" > "$TESTACTS/$1.shas"
+}
+# psparse() as tarun() calls it at a scan's end (psend()), in the engine as commands/testaction.sh loads it (its
+# privacy check, privwords(), and pitfallnamed() read the host's terms and main's authors): for each "<text> <id>" of
+# its arguments, the proposals in $T/$CASE/<id>.out, or a "failed" line in run.out. One engine for every call.
+psread() { # <text file>:<id>...
+  fx_in ". '$SRC/lib/patternscan.sh' || exit 9; TESTACTS='$TESTACTS'
+    for x in $*; do psparse \"\${x%%:*}\" \"\$(cat \"\$TESTACTS/\${x#*:}.json\")\" > '$T/$CASE/'\"\${x#*:}.out\" || echo \"psparse \$x failed\"; done"
+  [ ! -s "$T/$CASE/run.out" ] || fail "psparse failed: $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs caught: a PATTERN or CARD of a tier lost, or its fields mixed; a card kept with no END CARD, no Done-when item
+# (which gh_write() refuses to file), a person's email, a home path (which the privacy check refuses), too few commits
+# of the range in PROOF (a SHA out of the range, or one prefix of two commits, counted), a FOR of no kept pattern, a
+# PROOF that is no SHAs, or an addition to card-core.md at its 1600-word cap, by its path in any case; a pattern kept
+# with a tier of none of the six, missing fields, a field too many, a second id, a path out of the repository or a
+# second spelling of a path (//); any of these left out with no line or the wrong line in skipped.
+t_psparse() {
+  setup '[]'; local d=$T/$CASE TESTACTS=$T/$CASE/acts out want
+  mkdir -p "$TESTACTS" || fail "no test actions' folder"
+  pstext "$d/scan.txt"; : > "$d/empty.txt"
+  psfix 0000000000a1 history null 1600; psfix 0000000000a2 history null 1599; psfix 0000000000a3 history null null
+  psfix 0000000000a4 diff "\"$PSA\"" 1600; psfix 0000000000a5 diff "\"$PSA..$PSB\"" 1600
+  # A range with no list (.shas gone) keeps no card: e1 is a1 with no list.
+  psfix 0000000000e1 history null 1600; rm -f "$TESTACTS/0000000000e1.shas"; cp "$TESTACTS/0000000000a1.json" "$TESTACTS/0000000000e2.json"
+  psread "$d/scan.txt:0000000000a1" "$d/scan.txt:0000000000a2" "$d/scan.txt:0000000000a3" "$d/scan.txt:0000000000a4" \
+    "$d/scan.txt:0000000000a5" "$d/scan.txt:0000000000e1" "$d/empty.txt:0000000000e2"
+  out=$(cat "$d/0000000000a1.out")
+  [ "$(jq -c '[.patterns[] | [.id, .tier, .severity, .target, .signature, .baselinePerWeek]]' <<<"$out")" = '[["lint-fsync","LINT","P1",".conveyor/lint-traps.sh","raw-fsync",0.5],["area-lock","AREA-RULE","P2","conveyor/lib/claim.sh",null,1],["brief-quote","BRIEF-HINT","P2","conveyor/lib/prompts.sh",null,2],["inv-atomic","TEST-INVARIANT","P1","conveyor/tests/records.test.sh",null,0.25],["refactor-jq","REFACTOR","P3","conveyor/lib/records.sh",null,1.5],["audit-rule","RULE-AUDIT","P2","conveyor/rules/ste80.md",null,3],["core-add","BRIEF-HINT","P2","conveyor/rules/card-core.md",null,1],["core-case","BRIEF-HINT","P2","conveyor/rules/CARD-CORE.md",null,1]]' ] \
+    || fail "the patterns of $d/scan.txt are not its 8 that read, one of each tier, with their fields: $(jq -c .patterns <<<"$out")"
+  [ "$(jq -r '[.cards[] | . as $c | [.n, .tier, .pattern, .proof == [$a, $b], .body == "Make \($c.pattern) hold.\n\n## Done when\n- \($c.pattern) holds"]] | map(tojson) | join(" ")' --arg a "$PSA" --arg b "$PSB" <<<"$out")" \
+    = '[1,"LINT","lint-fsync",true,true] [2,"AREA-RULE","area-lock",true,true] [3,"BRIEF-HINT","brief-quote",true,true] [4,"TEST-INVARIANT","inv-atomic",true,true] [5,"REFACTOR","refactor-jq",true,true] [6,"RULE-AUDIT","audit-rule",true,true]' ] \
+    || fail "the cards of $d/scan.txt are not its 6 of the 6 tiers, each with the whole SHAs of its PROOF and its text: $(jq -c .cards <<<"$out")"
+  want=$(printf '%s\n' "${PSWANT[@]}" | sort -n)
+  [ "$(jq -r '.skipped[] | "\(.line) \(.why)"' <<<"$out")" = "$want" ] \
+    || fail "the skipped lines of $d/scan.txt are not each refused line with its line and why: $(jq -c .skipped <<<"$out"); want: $want"
+  # The cap of card-core.md: at 1599 words a card that adds to it, by either spelling, is kept; with no count in the
+  # dossier it is not.
+  out=$(jq -c '[.cards[] | select(.pattern | startswith("core-")) | .n]' "$d/0000000000a2.out")
+  [ "$out" = '[12,16]' ] || fail "a card that adds to card-core.md at 1599 words was not kept: $out"
+  out=$(jq -r '.skipped[] | select(.why | startswith("CARD 12")) | .why' "$d/0000000000a3.out")
+  [ "$out" = 'CARD 12 adds to conveyor/rules/card-core.md, which has an unknown number of words: 1600 or more' ] || fail "a card that adds to card-core.md was kept with no word count in the dossier: $out"
+  # A scan of one commit (--diff <sha>) takes 1 commit in PROOF; a range (--diff <base>..<head>) takes 2.
+  out=$(jq -c '[.cards[] | .n]' "$d/0000000000a4.out")
+  [ "$out" = '[1,2,3,4,5,6,10,11]' ] || fail "a scan of one commit did not keep the cards that cite 1 commit of it: $out"
+  out=$(jq -c '[.cards[] | .n]' "$d/0000000000a5.out")
+  [ "$out" = '[1,2,3,4,5,6]' ] || fail "a scan of a range kept a card that cites 1 commit of it: $out"
+  # Odd data: an empty text gives nothing; a range with no list (.shas gone) keeps no card.
+  [ "$(cat "$d/0000000000e2.out")" = '{"patterns":[],"cards":[],"skipped":[]}' ] || fail "the proposals of an empty text are not empty: $(cat "$d/0000000000e2.out")"
+  out=$(jq -c '[(.cards | length), (.patterns | length)]' "$d/0000000000e1.out")
+  [ "$out" = '[0,8]' ] || fail "a card was kept with no list of the range's commits to check its PROOF against: $out"
+}
+
+# Bugs caught: a scan that keeps more than 25 patterns or 15 cards, or that drops the ones over the limit with no line
+# in skipped; a refused card counted toward the 15, so a good card after it is dropped.
+t_pslimits() {
+  setup '[]'; local d=$T/$CASE TESTACTS=$T/$CASE/acts out i
+  mkdir -p "$TESTACTS" || fail "no test actions' folder"
+  # Lines 1 to 27: the patterns; 28 to 34: card 1, refused (PROOF on line 30); from 35: cards 2 to 18, 7 lines each.
+  { for i in $(seq 1 27); do echo "PATTERN: p$i | LINT | P2 | a.sh | none | 1 | pattern $i"; done
+    printf '%s\n' 'CARD: Refused' 'FOR: p1' "PROOF: $PSA" 'x' '## Done when' '- x' 'END CARD'
+    for i in $(seq 1 17); do printf '%s\n' "CARD: Card $i" "FOR: p$i" "PROOF: $PSA, $PSB" 'x' '## Done when' "- card $i" 'END CARD'; done; } > "$d/many.txt"
+  psfix 0000000000b1 history null 0
+  psread "$d/many.txt:0000000000b1"
+  out=$(jq -c '[(.patterns | length), .patterns[-1].id, ([.cards[].n] | tostring), .skipped]' "$d/0000000000b1.out")
+  [ "$out" = '[25,"p25","[2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]",[{"line":26,"why":"PATTERN p26 is over the limit of 25 patterns a scan"},{"line":27,"why":"PATTERN p27 is over the limit of 25 patterns a scan"},{"line":30,"why":"CARD 1 cites 1 commit of the scanned range in PROOF, fewer than 2"},{"line":140,"why":"CARD 17 is over the limit of 15 cards a scan"},{"line":147,"why":"CARD 18 is over the limit of 15 cards a scan"}]]' ] \
+    || fail "the scan of $d/many.txt does not keep the first 25 patterns and the first 15 cards that read, each other one named in skipped: $out"
+}
+
+# Bugs caught: a scan that does not run commitaudit.py's dossier, reads its range with no record of the commits for
+# PROOF, does not keep its proposals in its record, or keeps its patterns nowhere; the runner's store read before the
+# store's lock, so a status written while the scan ended (a pattern filed) is set back to proposed; a later scan with
+# no --since that reads the whole history again in place of the commits after the watermark; a scan that waits in the
+# queue while main moves on, whose dossier reads main as it is when it starts, not the commit of its ask that its
+# read-only copy holds; a --model that is not used, or that changes the Tests seat for later scans. It runs the real
+# session in the background, as a suite plan's, and waits for its record to end (wait_until): what is checked is the
+# record, dossier, store and prompt the queued runner writes.
+t_pssession() {
+  tasetup; local id id2 out h hm h2 a b lock pid i sl=() st=$ST/testactions
+  loop control tests claude m-tests high > /dev/null || fail "control tests was refused"
+  h=$(git -C "$R" rev-parse HEAD) a=$(git -C "$R" rev-list --no-merges --max-count=1 HEAD) b=$(git -C "$R" rev-list --no-merges --skip=1 --max-count=1 HEAD)
+  [ -n "$b" ] || fail "the fixture's main has fewer than 2 commits that are not merges"
+  printf '%s\n' 'PATTERN: lint-fsync | LINT | P1 | .conveyor/lint-traps.sh | none | 1 | raw fsync calls come back' \
+    'CARD: Lint raw fsync' 'FOR: lint-fsync' "PROOF: ${a:0:10}, $b" 'Add a lint rule.' '## Done when' '- the lint fails a raw fsync' 'END CARD' > "$STUB/ta-last"
+  # The store holds the scan's pattern as proposed. The session waits on $STUB/ta-go (tasetup).
+  mkdir -p "$st" && jq -cn '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "lint-fsync", status: "proposed"}]}' > "$st/patterns.json" || fail "the store could not be written"
+  id=$(loop testaction pattern-scan --since all 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "testaction pattern-scan --since all did not start: $id"
+  pid=$(tarec "$id" '.pid | numbers') && [ -n "$pid" ] || fail "the scan $id has no runner: $(cat "$st/$id.json")"
+  # The store's lock held here, then the session let end: the runner's psstore() waits on the lock (a flock under the
+  # runner), the store is changed as a filing changes it, and the lock let go. Polled (wait_until) for that flock: no
+  # event marks the wait.
+  { exec {lock}>>"$st/patterns.lock"; } && flock "$lock" || fail "the store's lock could not be held"
+  : > "$STUB/ta-go"
+  wait_until "ps -eo pid=,ppid=,comm= | awk -v r=$pid '{u[\$1] = \$2; c[\$1] = \$3} END {for (x in c) if (c[x] ~ /(^|\\/)flock\$/) {y = x; while ((y in u) && y != r && y > 1) y = u[y]; if (y == r) exit 0}; exit 1}'" "cat '$st/$id.err'" \
+    || { exec {lock}>&-; fail "the scan's runner did not wait on the store's lock"; }
+  jq -c '.patterns[0] += {status: "filed", filedIssue: 7}' "$st/patterns.json" > "$st/patterns.json.t" && mv "$st/patterns.json.t" "$st/patterns.json"
+  exec {lock}>&-
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$st/$id.json' '$st/$id.err'" || fail "the pattern scan $id did not end done"
+  out=$(tarec "$id" '[.action, .file, .mode, .since, .area, .diffSpec, .diffs, .cli, .model, .effort, [.patterns[].id], [.cards[] | [.n, .tier, (.proof | length)]], .skipped] | tojson')
+  [ "$out" = '["pattern-scan",null,"history","all",null,null,"hotspots","claude","m-tests","high",["lint-fsync"],[[1,"LINT",2]],[]]' ] \
+    || fail "the record of the pattern scan $id does not hold its flags, the Tests seat and the proposals of its text: $(cat "$st/$id.json")"
+  # The session's tries (the stub's, helpers/testaction.sh): its file of an issue and its write in the copy of main both
+  # failed. Bug caught: a scan started in a copy it may write, or with a gh that files.
+  [ "$(cat "$STUB/ta-tries")" = $'gh 1\nwrite 1' ] || fail "the pattern scan $id filed an issue or wrote a file of its copy of main: $(cat "$STUB/ta-tries")"
+  [ "$(jq -r .headSha "$st/$id.facts")" = "$h" ] && grep -qx "$b" "$st/$id.shas" || fail "the dossier or the range's commits of $id were not written: $(head -c 300 "$st/$id.facts")"
+  grep -lF 'PATTERN: <id> | <tier>' "$STUB"/ta-prompt.* | xargs grep -qF '"headSha":"'"$h"'"' || fail "the session was not given the form of its answer and the dossier: $(cat "$STUB"/ta-prompt.*)"
+  [ "$(jq -c --arg h "$h" --arg id "$id" '[.watermarkSha == $h, .lastScanId == $id, (.lastScanAt | strings | length > 0), [.patterns[] | [.id, .status, .filedIssue]]]' "$st/patterns.json")" = '[true,true,true,[["lint-fsync","filed",7]]]' ] \
+    || fail "the scan $id that ended done did not keep its watermark and id in the store, or set back the status filed while it waited on the lock: $(cat "$st/patterns.json")"
+  # A second scan, with no --since and a --model, asked after main moved on (hm) and queued behind 3 running actions
+  # (sleep: each a running action's process, until the case kills it); a card lands (h2) before it starts. It reads
+  # from the watermark (h) to the commit of its ask (hm), on the model given, and the seat stays.
+  git -C "$R" commit -q --allow-empty -m 'main moves on' && hm=$(git -C "$R" rev-parse HEAD) || fail "main did not move on"
+  for i in 1 2 3; do sleep 60 & sl+=($!); echo "{\"id\":\"f$i\",\"state\":\"running\",\"asked\":$i,\"pid\":$!}" > "$st/f$i.json"; done # sleep: a running action's process, until the case kills it
+  id2=$(loop testaction pattern-scan --model claude:m-other:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || { kill "${sl[@]}"; fail "testaction pattern-scan --model was not taken: $id2"; }
+  git -C "$R" commit -q --allow-empty -m 'a card lands' && h2=$(git -C "$R" rev-parse HEAD) || { kill "${sl[@]}"; fail "main did not move on again"; }
+  kill "${sl[@]}" 2>/dev/null; wait "${sl[@]}" 2>/dev/null; rm -f "$st"/f[123].json
+  [ "$(tarec "$id2" '[.state, .since, .commit, .model, .effort] | tojson')" = "[\"queued\",\"$h\",\"$hm\",\"m-other\",\"low\"]" ] \
+    || fail "the scan $id2 was not queued from the watermark at main's commit of its ask, on the model of --model: $(cat "$st/$id2.json")"
+  # The queue starts it, as the end of a running action does (taqueue()).
+  fx_in '. "$SRC/lib/patternscan.sh" || exit 9; taqueue'
+  wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$st/$id2.json' '$st/$id2.err'" || fail "the pattern scan $id2 did not end done"
+  [ "$(jq -c '[.headSha, .range]' "$st/$id2.facts")" = "[\"$hm\",\"$h..$hm\"]" ] && [ "$(cat "$st/$id2.shas")" = "$hm" ] \
+    || fail "the dossier of $id2 did not read from the watermark $h to the commit of its ask $hm (not $h2, which landed while it waited): $(jq -c '[.headSha, .range]' "$st/$id2.facts") $(cat "$st/$id2.shas")"
+  [ "$(jq -c '.tests | [.model, .effort]' "$ST/control.json")" = '["m-tests","high"]' ] || fail "--model changed the Tests seat: $(jq -c .tests "$ST/control.json")"
+  [ "$(cat "$STUB/ta-tries")" = $'gh 1\nwrite 1\ngh 1\nwrite 1' ] || fail "the pattern scan $id2 of --model filed an issue or wrote a file of its copy of main: $(cat "$STUB/ta-tries")"
+  # The snapshot publishes the store with the scan that wrote it last (pssnap(), in tests.patternScan).
+  out=$(loop snapshot --fresh | jq -c --arg h "$hm" '.tests.patternScan | [.scan.id, .watermarkSha == $h, .lastScanId]')
+  [ "$out" = "[\"$id2\",true,\"$id2\"]" ] || fail "the snapshot's tests.patternScan is not the scan $id2 with the watermark $hm: $out"
+}
+
+# Bug caught: `testaction pattern-scan stop <id>` stopped an action that is no pattern scan (a judge, a suite plan), or
+# did not stop a scan. A queued record each: the kind check comes before the stop.
+t_psstop() {
+  setup '[]'; local s=0123456789ab j=ba9876543210 p=00000000c0de out
+  mkdir -p "$ST/testactions"
+  printf '{"id":"%s","action":"pattern-scan","file":null,"state":"queued"}\n' "$s" > "$ST/testactions/$s.json"
+  printf '{"id":"%s","action":"judge","file":"tests/x.test.sh","state":"queued"}\n' "$j" > "$ST/testactions/$j.json"
+  printf '{"id":"%s","action":"suite-plan","file":null,"state":"queued"}\n' "$p" > "$ST/testactions/$p.json"
+  for out in "$j" "$p" nosuch; do
+    loop testaction pattern-scan stop "$out" > /dev/null 2>&1; [ $? = 2 ] || fail "testaction pattern-scan stop $out did not refuse an action that is no pattern scan"
+  done
+  [ "$(tarec "$j" .state)$(tarec "$p" .state)" = queuedqueued ] || fail "testaction pattern-scan stop stopped an action that is no pattern scan"
+  out=$(loop testaction pattern-scan stop "$s" 2>&1) && [ "$(tarec "$s" .state)" = stopped ] || fail "testaction pattern-scan stop $s did not stop the scan: $out $(cat "$ST/testactions/$s.json")"
+}
+
+# Bugs caught: a dismissed or filed pattern set back to proposed by a later scan; the watermark moved by a scan of one
+# area (whose other files' commits no scan read), moved back by a scan of an older head, or stuck on a commit that is
+# gone; the watermark moved past commits no scan read by a scan of the last N days, of a range from a commit after it,
+# or of a range from a commit when the store has no watermark (a first scan from a SHA); a store that does not read
+# written over; a scan that ended another way writing the store. And the snapshot's projection: the scan that wrote the
+# store last (d3, which started before e1 and ended after it), never a newer one, so its scan and the store's
+# lastScanId are one scan's; no scan when lastScanId names one that did not end done.
+t_psstore() {
+  setup '[]'; local h1 h2 st=$ST/testactions
+  h1=$(git -C "$R" rev-parse HEAD); git -C "$R" commit -q --allow-empty -m 'one more' || fail "main's commit"; h2=$(git -C "$R" rev-parse HEAD)
+  mkdir -p "$st" || fail "no test actions' folder"
+  export PSHV='{"patterns": [{"id": "p-new", "tier": "LINT", "severity": "P1", "summary": "new", "target": "a.sh", "signature": null, "baselinePerWeek": 1},
+    {"id": "p-dis", "tier": "LINT", "severity": "P1", "summary": "again", "target": "a.sh", "signature": null, "baselinePerWeek": 1},
+    {"id": "p-prop", "tier": "LINT", "severity": "P1", "summary": "again", "target": "a.sh", "signature": null, "baselinePerWeek": 1}], "cards": [], "skipped": []}'
+  export PSREC='{"id": "0000000000d1", "action": "pattern-scan", "mode": "history", "area": null, "diffSpec": null}'
+  # The dossiers' heads and ranges, as commitaudit.py writes them: d1 from h1 (the watermark) to h2; d2 all to h1; d3
+  # all to h2; d4 the last day; d5 from h2, after the watermark h1.
+  jq -cn --arg a "$h1" --arg b "$h2" '{headSha: $b, range: "\($a)..\($b)"}' > "$st/0000000000d1.facts"
+  jq -cn --arg h "$h1" '{headSha: $h, range: "all"}' > "$st/0000000000d2.facts"; jq -cn --arg h "$h2" '{headSha: $h, range: "all"}' > "$st/0000000000d3.facts"
+  jq -cn --arg h "$h2" '{headSha: $h, range: "last 1 days"}' > "$st/0000000000d4.facts"; jq -cn --arg h "$h2" '{headSha: $h, range: "\($h)..\($h)"}' > "$st/0000000000d5.facts"
+  jq -cn --arg h "$h1" '{watermarkSha: $h, lastScanId: "000000000000", lastScanAt: "2026-01-01T00:00:00Z", patterns: [
+    {id: "p-dis", status: "dismissed", dismissReason: "an accepted limit"}, {id: "p-prop", status: "proposed", summary: "old"}]}' > "$st/patterns.json"
+  # A pattern filed before the scan ends. (The store read under its lock, while a filing writes it, is t_pssession's,
+  # through the scan's runner.)
+  jq -c '.patterns[1].status = "filed" | .patterns[1].filedIssue = 7' "$st/patterns.json" > "$st/patterns.json.t" && mv "$st/patterns.json.t" "$st/patterns.json"
+  fx_in '. "$SRC/lib/patternscan.sh" && psstore "$PSREC" "$PSHV"'
+  [ "$RC" = 0 ] || fail "psstore() failed: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c --arg h "$h2" '[.watermarkSha == $h, .lastScanId, [.patterns[] | [.id, .status, .dismissReason, .filedIssue, .summary]]]' "$st/patterns.json")" \
+    = '[true,"0000000000d1",[["p-dis","dismissed","an accepted limit",null,null],["p-prop","filed",null,7,"old"],["p-new","proposed",null,null,"new"]]]' ] \
+    || fail "the store after a scan set a filed or dismissed pattern back, or lost the new pattern or the watermark: $(cat "$st/patterns.json")"
+  # Only forward (d2 scanned the older head), only after a history scan of every file that read each commit after the
+  # watermark; past a watermark that is no longer a commit only by a scan of all. A store that does not read is left. A
+  # scan's end (psend()) writes the store only when it ended done.
+  cat > "$T/$CASE/store.sh" <<'EOF'
+rec() { jq -cn --arg id "$1" --argjson a "$2" --arg m "$3" '{id: $id, action: "pattern-scan", mode: $m, area: $a, diffSpec: null}'; }
+wm() { jq -r .watermarkSha "$TESTACTS/patterns.json"; }
+setwm() { jq -c --argjson w "$1" '.watermarkSha = $w' "$TESTACTS/patterns.json" > "$TESTACTS/w" && mv "$TESTACTS/w" "$TESTACTS/patterns.json"; }
+psstore "$(rec 0000000000d2 null history)" "$PSHV"; echo "older $(wm)"
+setwm "\"$PSH1\""; psstore "$(rec 0000000000d1 '"tests"' history)" "$PSHV"; echo "area $(wm)"
+psstore "$(rec 0000000000d1 null diff)" "$PSHV"; echo "diff $(wm)"
+psstore "$(rec 0000000000d4 null history)" "$PSHV"; echo "days $(wm)"
+psstore "$(rec 0000000000d5 null history)" "$PSHV"; echo "after $(wm)"
+setwm null; psstore "$(rec 0000000000d1 null history)" "$PSHV"; echo "none $(wm)"
+setwm '"ffffffffffffffffffffffffffffffffffffffff"'; psstore "$(rec 0000000000d1 null history)" "$PSHV"; echo "gone $(wm)"
+psstore "$(rec 0000000000d3 null history)" "$PSHV"; echo "gone, all $(wm)"
+echo '[]' > "$TESTACTS/patterns.json"; psstore "$(rec 0000000000d1 null history)" "$PSHV"; echo "bad $? $(cat "$TESTACTS/patterns.json")"
+out=$(psend /dev/null "$(rec 0000000000d1 null history)" done); echo "end done $? $out"
+out=$(psend /dev/null "$(rec 0000000000d1 null history)" stopped); echo "end stopped $? $out $(cat "$TESTACTS/patterns.json")"
+rm -f "$TESTACTS/patterns.json"; echo "snap none $(pssnap)"
+jq -cn '{id: "0000000000e1", action: "pattern-scan", state: "done", start: "2026-01-01T00:00:00Z", patterns: [{id: "p"}]}' > "$TESTACTS/0000000000e1.json"
+jq -cn '{id: "0000000000e2", action: "pattern-scan", state: "failed", start: "2099-01-01T00:00:00Z"}' > "$TESTACTS/0000000000e2.json"
+jq -cn '{id: "0000000000e3", action: "suite-plan", state: "done", start: "2099-01-01T00:00:00Z"}' > "$TESTACTS/0000000000e3.json"
+jq -cn '{id: "0000000000d3", action: "pattern-scan", state: "done", start: "2025-01-01T00:00:00Z", patterns: [{id: "q"}, {id: "r"}]}' > "$TESTACTS/0000000000d3.json"
+psstore "$(rec 0000000000d3 null history)" "$PSHV"
+echo "snap $(pssnap | jq -c '[.scan.id, (.scan.patterns | length), .watermarkSha == env.PSH2, .lastScanId, (.patterns | length)]')"
+jq -c '.lastScanId = "0000000000e2"' "$TESTACTS/patterns.json" > "$TESTACTS/w" && mv "$TESTACTS/w" "$TESTACTS/patterns.json"
+echo "snap failed $(pssnap | jq -c '[.scan, .lastScanId]')"
+EOF
+  export PSH1=$h1 PSH2=$h2
+  fx_in ". \"\$SRC/lib/patternscan.sh\" && . '$T/$CASE/store.sh'"
+  [ "$(cat "$T/$CASE/run.out")" = "older $h2
+area $h1
+diff $h1
+days $h1
+after $h1
+none null
+gone ffffffffffffffffffffffffffffffffffffffff
+gone, all $h2
+bad 1 []
+end done 1 the patterns of the scan could not be kept in $st/patterns.json
+end stopped 0 {\"patterns\":[],\"cards\":[],\"skipped\":[]} []
+snap none null
+snap [\"0000000000d3\",2,true,\"0000000000d3\",3]
+snap failed [null,\"0000000000e2\"]" ] \
+    || fail "the watermark moved back, moved after a scan of one area, a range, the last days, from a later commit or with no watermark to start from, or stuck on a commit that is gone; a store that does not read was written over; a scan that did not end done wrote the store; or pssnap() is not the store with the scan that wrote it last: $(cat "$T/$CASE/run.out")"
+}

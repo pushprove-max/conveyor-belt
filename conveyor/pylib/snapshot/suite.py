@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's tests.settings.survey (surveystate(), lib/survey.sh), tests.suitePlan (spsnap() and spafter(),
-lib/suiteplan.sh) and tests.suiteNow (spnow(), lib/suiteplan.sh, with testtmpfs(), lib/testtmpfs.sh), each as the
-shell makes it from the same files; the comments there say what each field holds. Each is None where the shell's
-gives null."""
+lib/suiteplan.sh), tests.suiteNow (spnow(), lib/suiteplan.sh, with testtmpfs(), lib/testtmpfs.sh) and
+tests.patternScan (pssnap(), lib/patternscan.sh), each as the shell makes it from the same files; the comments there
+say what each field holds. Each is None where the shell's gives null."""
 import calendar
 import math
 import os
@@ -268,6 +268,38 @@ def spnow(f, c, pool):
         "test.cache": {"value": cm or "off", "on": cm == "manifest"} if pk else {"value": None, "on": None}}}
 
 
+PSKEYS = ("id", "start", "end", "commit", "cli", "model", "effort", "mode", "since", "area", "diffSpec", "diffs")
+PSNONE = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "patterns": []}
+
+
+def psnap(f):
+    """tests.patternScan (pssnap(), lib/patternscan.sh), all of it from the patterns store, whose lastScanId is the
+    scan that wrote it last: {scan: the record of lastScanId when it is a pattern scan that ended done, else None} and
+    the store's watermarkSha, lastScanId, lastScanAt and patterns; None when the store has no lastScanId, or is not
+    there or does not read (PSSTOREOK: one object whose patterns are objects with an id)."""
+    acts = os.path.join(f.st, "testactions")
+
+    def one(name):
+        try:
+            vs = values(readtext(os.path.join(acts, name)) or "")
+        except Bad:
+            return None
+        return vs[0] if len(vs) == 1 and isinstance(vs[0], dict) else None
+
+    w = one("patterns.json")
+    ok = w is not None and isinstance(w.get("patterns"), list) \
+        and all(isinstance(p, dict) and isinstance(p.get("id"), str) for p in w["patterns"])
+    i = w.get("lastScanId") if ok else None
+    if not isinstance(i, str) or not re.fullmatch(r"[0-9a-f]{12}", i):
+        return None
+    x = one(f"{i}.json")
+    s = None
+    if x is not None and x.get("id") == i and x.get("action") == "pattern-scan" and x.get("state") == "done":
+        s = {**{k: x.get(k) for k in PSKEYS}, **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped")}}
+    return {"scan": s, **{k: w.get(k) for k in PSNONE}}
+
+
 def parts(f, k, c, pool):
-    """{survey, suitePlan, suiteNow} of the state folder now (k: the records' copy, c: the control record)."""
-    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool)}
+    """{survey, suitePlan, suiteNow, patternScan} of the state folder now (k: the records' copy, c: the control
+    record)."""
+    return {"survey": surveystate(f), "suitePlan": spsnap(f, k, c), "suiteNow": spnow(f, c, pool), "patternScan": psnap(f)}

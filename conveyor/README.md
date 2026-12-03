@@ -1617,7 +1617,7 @@ to write instead.
 
 **The bug history.** `python3 conveyor/tools/commitaudit.py --since <all|sha|tag|Nd> --out <file>`, run in the
 checkout, writes a JSON summary of the review findings in the git history to `<file>`. It changes no file but
-`<file>`. `--since <sha>` reads only the commits after that commit. `--since 30d` reads the commits of the last 30
+`<file>`, and the file of `--shas <file>`, which lists the SHAs of the commits it read, newest first, one a line. `--since <sha>` reads only the commits after that commit. `--since 30d` reads the commits of the last 30
 days. `--area <folder>` reads only the commits that change that folder. The summary counts the findings by
 severity and by follow-up depth. `cascades` names the files that got many findings in a week or many deep follow-ups.
 `hotspots` names the files that the most fix commits changed. `diffSignatures` counts the commits that added a known
@@ -2662,6 +2662,56 @@ and `suiteAtOnce` (a whole number from 1 to 999, as `control atonce` sets it). T
 It refuses (exit 2) and sets nothing when a setting is not one of these or is named twice, when the plan has no
 `TOGGLE` line for it, or when its value is not one that the setting takes. It prints one line for each setting that
 it sets. When a write fails, it stops (exit 1), and the settings that it set before stay set.
+
+`conveyor.sh testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs
+<none|hotspots|all>] [--model <cli>:<model>:<effort>]` asks a model which classes of bugs come back in the git
+history, and how to stop each one. The model is the Tests seat. `--model` sets another one for this scan only: a CLI
+that the test actions run (`claude`, `codex`, `opencode` or `antigravity`), an effort that CLI takes and a model this
+machine can start. With `--model`, the scan needs no Tests seat. It runs as a suite plan does: the same tools,
+read-only copy of main, queue, time limit and text file. `testaction pattern-scan stop <id>` stops a pattern scan, and
+no other action (exit 2).
+
+The command checks each flag before anything starts. It refuses (exit 2), and starts nothing, when a flag is given
+twice or has no value, or when a value is not one of these:
+
+- `--since`: `all`, `<N>d` (the last N days, N from 1 to 3650), or a SHA or tag of a commit. A branch name is
+  refused. The record keeps the SHA that a tag or a `--diff` side names when you ask, and the scan reads main as it
+  was then, also when it waits in the queue. With no `--since` and no
+  `--diff`, the scan starts at the `watermarkSha` of the patterns store, below, or at `all` when it has none.
+- `--diff`: `<base>..<head>`, or one `<sha>`, of the characters `A-Z a-z 0-9 _ . / ^ ~ : -`, not starting with `-`,
+  each side a commit. It cannot go with `--since`.
+- `--area`: a path of main. The scan reads only the commits and lines of that path.
+- `--diffs`: `none`, `hotspots` (the default) or `all`: whose diff lines the dossier reads.
+
+When it starts, `conveyor/tools/commitaudit.py` writes the dossier of the range to `<id>.facts` in `testactions/`, and
+the commits that the dossier read go to `<id>.shas`. The session gets the dossier and gives its answer in two parts.
+First, a line for each pattern:
+`PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <summary>`. The tier is one of `LINT`,
+`AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`, `REFACTOR` and `RULE-AUDIT`. No field holds a `|`. The target is a path
+of the repository with no `.` or `..` part, no `//` and no `/` at its end. Then a block for each card: a
+`CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, the text of the issue and an `END CARD` line.
+
+When the session ends, its record (`action` pattern-scan, `file` null) holds `mode` (`history`, or `diff` with
+`--diff`), `since`, `area`, `diffSpec`, `diffs`, `patterns`, `cards` (`[{n, title, pattern, tier, target, proof,
+body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read goes in `skipped`, with its line in the
+text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is not kept when:
+
+- its text has no `## Done when` section with a `- <item>` line;
+- its title or text names a person, an email, a link or a handle, or holds a home path, a token or another item that
+  the privacy check refuses;
+- its `PROOF` names fewer than 2 commits of the scanned range (1 when `--diff` names one commit);
+- its pattern targets `conveyor/rules/card-core.md` (in any case) and the dossier counts 1600 words or more in that
+  file;
+- its `FOR` names no pattern that was kept, or the block has no `END CARD`, a bad field or no text.
+
+A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
+`lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
+dismissReason, filedIssue, landedSha, afterPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
+dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
+`--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
+commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
+leaves it. When the store cannot be written, the scan ends failed. The snapshot gives the store, with the scan that
+wrote it last, in `tests.patternScan`.
 
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's

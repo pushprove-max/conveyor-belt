@@ -30,6 +30,7 @@
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/testdebug.sh" || exit 1
 . "$HERE/lib/suiteplan.sh" || exit 1
+. "$HERE/lib/patternscan.sh" || exit 1
 . "$HERE/lib/testcardact.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/mutate.sh" || exit 1
@@ -41,4 +42,4 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
-case $1 in testaction) shift; if [ "${1:-}:${2:-}:$#" = suite-plan:stop:3 ]; then spstopok "$3" plan && tastop "$3"; else testaction "$@"; fi ;; testissue) shift; testissue "$@" ;; suite-plan) shift; if [ "${1:-}" = apply ]; then spapply "$@"; else spfile "$@"; fi ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; skip-tests) shift; skiptests "$@" ;; esac
+case $1 in testaction) shift; if [ "${1:-}:${2:-}:$#" = suite-plan:stop:3 ]; then spstopok "$3" plan && tastop "$3"; elif [ "${1:-}:${2:-}:$#" = pattern-scan:stop:3 ]; then psstopok "$3" && tastop "$3"; else testaction "$@"; fi ;; testissue) shift; testissue "$@" ;; suite-plan) shift; if [ "${1:-}" = apply ]; then spapply "$@"; else spfile "$@"; fi ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; skip-tests) shift; skiptests "$@" ;; esac

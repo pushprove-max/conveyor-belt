@@ -152,7 +152,7 @@ cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]
 cmd release release-prep.sh 'release <version> [--anyway] [--allow-commit <sha>]... [--by <who>]'
 cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --serial] [--machine local] | release-run anyway <version> --by <who> | release-run skip <version> --by <who> [--allow-commit <sha>]... | release-run stop [<version> | <since>] | release-run atonce [--machine local]'
 cmd suite-machine suite-machine.sh 'suite-machine check [--json]'
-cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction stop <id>'
+cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction stop <id>'
 cmd testissue testaction.sh 'testissue <test file> <title> <body>'
 cmd suite-plan testaction.sh 'suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... | suite-plan apply <id> <setting>...'
 cmd cardissue testaction.sh 'cardissue <card id>'

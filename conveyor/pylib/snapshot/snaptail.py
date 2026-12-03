@@ -154,14 +154,15 @@ def packparts(f):
 
 
 def suitein(t, sp):
-    """tests with its settings.survey, suitePlan and suiteNow (sp's), as the shell puts them in: none in a tests of
-    null, and none with no sp."""
+    """tests with its settings.survey, patternScan, suitePlan and suiteNow (sp's), as the shell puts them in: none in a
+    tests of null, and none with no sp."""
     if t is None or sp is None:
         return t
     s = t.get("settings")
     if s is not None and not isinstance(s, dict):
         raise JqError("cannot put the survey in the tests' settings")
-    return {**t, "settings": {**(s or {}), "survey": sp["survey"]}, "suitePlan": sp["suitePlan"], "suiteNow": sp["suiteNow"]}
+    return {**t, "settings": {**(s or {}), "survey": sp["survey"]}, "patternScan": sp["patternScan"],
+            "suitePlan": sp["suitePlan"], "suiteNow": sp["suiteNow"]}
 
 
 def testsin(f, r, tp, sp):
@@ -175,8 +176,9 @@ def testsin(f, r, tp, sp):
 
 def full(f, r, dec, rr, sh, pr, mv, tp=None, sp=None):
     """$d/full: the record with the parts made after it (see the module's doc); tp is tests.parts()'s (tests, testMap,
-    the test actions' records), with none the three fields are left out; sp is {survey, suitePlan, suiteNow, serena,
-    bench} (suite.parts(), bench.parts()), with none serena, bench and the three keys of tests are left out."""
+    the test actions' records), with none the three fields are left out; sp is {survey, suitePlan, suiteNow,
+    patternScan, serena, bench} (suite.parts(), bench.parts()), with none serena, bench and the four keys of tests are
+    left out."""
     r = {k: v for k, v in r.items() if k != "cols"}
     r.update(declined=dec["shown"], declinedRest=dec["rest"], reviewerRates=rr, selfheals=sh, prices=pr)
     r["standing"], r["pushCheck"], r["lintCommands"] = packparts(f)

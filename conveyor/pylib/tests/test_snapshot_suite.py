@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow, serena and bench made in Python
-(pylib/snapshot/suite.py, bench.py), against the shell's (surveystate(), lib/survey.sh; spsnap() and spnow(),
-lib/suiteplan.sh; serenastatus(), lib/serena.sh; the bench part of snapshot() with swe_versionsnow(), bench/swe.sh, and
+"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow, tests.patternScan, serena and bench made in
+Python (pylib/snapshot/suite.py, bench.py), against the shell's (surveystate(), lib/survey.sh; spsnap() and spnow(),
+lib/suiteplan.sh; pssnap(), lib/patternscan.sh; serenastatus(), lib/serena.sh; the bench part of snapshot() with swe_versionsnow(), bench/swe.sh, and
 the jq of lib/snapshot.sh that puts them in the record) on the same state folder: each field the same JSON text,
 number for number and key for key. Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_suite.py."""
@@ -34,7 +34,7 @@ PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", 
         "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
                    "nonProductAreas": []},
         "test": {"command": "bash run-tests.sh"}, "push": {"env": {}}, "models": {}}
-FIELDS = ("survey", "suitePlan", "suiteNow", "serena", "bench")
+FIELDS = ("survey", "suitePlan", "suiteNow", "patternScan", "serena", "bench")
 
 
 def write(path, text):
@@ -94,6 +94,16 @@ def state(d, st, s1, s2, s3):
     write(os.path.join(ta, "p2.json"), json.dumps({**plan, "id": "p2", "start": "2026-11-06T00:00:00Z", "asked": "x"}))
     write(os.path.join(ta, "p3.json"), json.dumps({**plan, "id": "p3", "start": "2026-11-09T00:00:00Z", "state": "running"}))
     write(os.path.join(ta, "j.json"), json.dumps({"id": "j", "action": "judge", "state": "done", "start": "2026-11-10T00:00:00Z"}))
+    # Pattern scans: a1 started first and ended last, so the store's lastScanId is a1; a2 started later and ended done
+    # first; the newest failed. a1 is taken (its patterns false: []); the store as psstore() writes it, with a key the
+    # snapshot leaves out.
+    scan = {"action": "pattern-scan", "state": "done", "commit": s1, "cli": "claude", "model": "m", "effort": "low", "mode": "history",
+            "since": "all", "area": None, "diffSpec": None, "diffs": "hotspots", "patterns": False, "cards": [{"n": 1}], "skipped": None}
+    write(os.path.join(ta, "0000000000a1.json"), json.dumps({**scan, "id": "0000000000a1", "start": "2026-11-04T00:00:00Z", "end": "2026-11-06T02:00:00Z"}))
+    write(os.path.join(ta, "0000000000a2.json"), json.dumps({**scan, "id": "0000000000a2", "start": "2026-11-06T00:00:00Z", "end": "2026-11-06T01:00:00Z"}))
+    write(os.path.join(ta, "0000000000a3.json"), json.dumps({**scan, "id": "0000000000a3", "start": "2026-11-09T00:00:00Z", "state": "failed"}))
+    write(os.path.join(ta, "patterns.json"), json.dumps({"watermarkSha": s1, "lastScanId": "0000000000a1", "lastScanAt": "2026-11-06T02:00:00Z",
+                                                         "patterns": [{"id": "p1", "status": "proposed", "baselinePerWeek": 0.5}], "other": 1}))
     write(os.path.join(d, "cfg", "conveyor", "host.json"), json.dumps({"testTmpfs": "auto", "testTmpMB": 1, "reserveCores": [0]}))
     write(os.path.join(st, "bench", "swe", "board.json"), json.dumps({
         "live": {"state": "running", "pid": DEAD, "current": "t1", "active": ["a"], "run": "r1"}, "soloKey": "stale",
@@ -140,9 +150,9 @@ cp "$STATE" "$READ" 2>/dev/null || : > "$READ"
 svy=$(surveystate 2>/dev/null) && [ -n "$svy" ] || svy=null
 snappart serena "$(serenakey)" "$d/serena" serenastatus 2>/dev/null && [ -s "$d/serena" ] || echo null > "$d/serena"
 eval "$5"
-jq -cn --argjson tp '[{"settings": {}}]' --argjson svy "$svy" --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --slurpfile sr "$d/serena" \
+jq -cn --argjson tp '[{"settings": {}}]' --argjson svy "$svy" --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --slurpfile pss <(pssnap) --slurpfile sr "$d/serena" \
   --slurpfile bn "$d/bench" --argjson bv "$bv" "{} | .serena = \$sr[0] | $6 | {survey: .tests.settings.survey, suitePlan: .tests.suitePlan,
-  suiteNow: .tests.suiteNow, serena, bench}"
+  suiteNow: .tests.suiteNow, patternScan: .tests.patternScan, serena, bench}"
 jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
   '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd}'
 rm -rf "$d"
@@ -195,7 +205,7 @@ class Same(unittest.TestCase):
             self.assertEqual(rc, 0, perr.getvalue()[-2000:])
             r = jqv.loads(pout.getvalue())
             py = {"survey": r["tests"]["settings"]["survey"], "suitePlan": r["tests"]["suitePlan"], "suiteNow": r["tests"]["suiteNow"],
-                  "serena": r["serena"], "bench": r["bench"]}
+                  "patternScan": r["tests"]["patternScan"], "serena": r["serena"], "bench": r["bench"]}
             for k in FIELDS:
                 self.assertEqual(enc(py[k]), enc(want[k]), f"{k}: the Python snapshot's is the first, the shell's the second")
             self.assertEqual(list(r).index("serena"), list(r).index("lintCommands") + 1, "serena is not where the shell puts it")
@@ -224,13 +234,19 @@ class Same(unittest.TestCase):
         self.assertEqual((a["testTmpfs"]["on"], a["test.poolCommand"]["on"], a["test.cache"]["on"]), (linux, True, True))
         self.assertEqual((py["serena"]["version"], py["bench"]["live"]["state"]), ("serena 1.2.3", "stopped"))
         self.assertEqual([x["name"] for x in py["bench"]["versions"]], ["main", "v1.10.0", "v1.2.0"])
+        # Bugs caught: the snapshot did not publish the store's watermark with its scan, or took the scan that started
+        # last (a2), so its scan and the store's lastScanId named two scans.
+        s = py["patternScan"]
+        self.assertEqual((s["scan"]["id"], s["scan"]["patterns"], s["lastScanId"], [p["id"] for p in s["patterns"]], "other" in s),
+                         ("0000000000a1", [], "0000000000a1", ["p1"], False))
 
     def test_no_source_state(self):
         """Bug caught: with no survey record, suite plan, suite run, host file, board, kept versions or serena, the
         Python snapshot gives these fields otherwise than the shell (a plan or run where the shell has null, a survey
         with a last, serena installed, a board of its own)."""
         py, _ = self.compare(False)
-        self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["serena"]["installed"]), (None, None, None, False))
+        self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["serena"]["installed"], py["patternScan"]),
+                         (None, None, None, False, None))
 
     def test_stale_versions(self):
         """Bug caught: when the bench source cannot be read, the Python snapshot does not fall back to the last list

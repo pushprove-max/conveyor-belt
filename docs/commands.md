@@ -374,6 +374,10 @@ Tests:
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
   `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
+  `testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>]
+  [--model <cli>:<model>:<effort>]` asks the Tests seat, or the model of `--model`, in a read-only session, for the
+  bug classes that come back in the git history and for cards that stop them.
+  `testaction pattern-scan stop <id>` stops a pattern scan, and no other action.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.

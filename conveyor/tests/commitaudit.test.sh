@@ -99,11 +99,11 @@ t_commitaudit() {
     and ([.hotspots[] | select(.file == "conveyor/state.py") | .bugCommits] == [1])' "$o/nodiffs.json" > /dev/null \
     || fail "commitaudit.py --diffs none: diff lines read, or no hotspots: $(jq -c '{diffSignatures, hotspots}' "$o/nodiffs.json")"
 
-  # Bug caught: --since <sha> scanning <sha> itself (b.sh's last finding, 6 findings) or the whole history.
-  ca_run "$r" "$o/since.json" --since "${s[7]}"
+  # Bug caught: --since <sha> scanning <sha> itself (b.sh's last finding, 6 findings) or the whole history; --shas (a pattern scan's PROOF list) not the 3 commits it read.
+  ca_run "$r" "$o/since.json" --since "${s[7]}" --shas "$o/since.shas"
   jq -e --arg s "${s[7]}" '.range == "\($s)..\(.headSha)" and .scannedCommits == 4 and .nonMergeCommits == 3
-    and .unpackedFindings == 5 and ([.cascades[] | .file] == ["conveyor/lib/c.sh"])' "$o/since.json" > /dev/null \
-    || fail "commitaudit.py --since ${s[7]}: not only the commits after it: $(jq -c 'del(.repo, .headSha, .defenses)' "$o/since.json")"
+    and .unpackedFindings == 5 and ([.cascades[] | .file] == ["conveyor/lib/c.sh"])' "$o/since.json" > /dev/null && [ "$(cat "$o/since.shas")" = "$(git -C "$r" rev-list --no-merges "${s[7]}..HEAD")" ] \
+    || fail "commitaudit.py --since ${s[7]}: not only the commits after it, or --shas not them: $(jq -c 'del(.repo, .headSha, .defenses)' "$o/since.json") $(cat "$o/since.shas")"
 
   # Bug caught: --area counting a commit that does not touch the area (the state.py fix and its os.fsync signature).
   ca_run "$r" "$o/area.json" --since all --area conveyor/lib
