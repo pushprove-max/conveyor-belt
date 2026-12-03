@@ -98,6 +98,10 @@ check "a restart in a here-document with an opener split by a \\ line end is ref
 # string, no opener), though bash keeps a comment's lines apart and opens the here-document.
 check "a restart in a here-document after a comment that ends in <\\ is refused" rc=2 \
   "$(run "# <\\"$'\n'"<<EOF cat"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
+# Bug: with the opener after that comment split between its two < (`<\`, then `<EOF`), the text as written held no <<
+# and the joined text made `<<<EOF`, though bash keeps the comment's line and joins the opener's two lines.
+check "a restart in a here-document whose split opener follows a comment that ends in <\\ is refused" rc=2 \
+  "$(run "# <\\"$'\n'"<\\"$'\n'"<EOF cat"$'\n'"$RQ"$'\n'"EOF" | tail -n 1)"
 check "a restart in a case inside \$( ) in a here-document is refused" rc=2 \
   "$(run "cat <<EOF"$'\n'"'\$(case x in x) systemctl --user restart conveyor-machine;; esac)'"$'\n'"EOF" | tail -n 1)"
 check "a restart with the verb in \$'...' escapes inside \$( ) in a here-document is refused" rc=2 \

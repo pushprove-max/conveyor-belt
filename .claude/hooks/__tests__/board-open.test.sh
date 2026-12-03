@@ -87,8 +87,8 @@ check "a Board that is not running is named in one line, with the start's output
 for _ in $(seq 100); do [ -s "$T/opened" ] && break; sleep 0.1; done
 check "it is started from the project's checkout" "$(cd "$T/repo" && pwd -P)" "$(cat "$T/started" 2>/dev/null)"
 check "and opened once it answers, on localhost" "https://localhost:$PORT/" "$(cat "$T/opened" 2>/dev/null)"
-check "option on, a pack and a fresh start open the Board once, on localhost" \
-  "rc=0|opened https://localhost:$PORT/" "$(start startup "$T/repo" true | paste -sd'|')"
+ON=$(start startup "$T/repo" true | paste -sd'|')
+check "option on, a pack and a fresh start open the Board once, on localhost" "rc=0|opened https://localhost:$PORT/" "$ON"
 check "the option unset (its default) opens it too" \
   "rc=0|opened https://localhost:$PORT/" "$(start startup "$T/repo" | paste -sd'|')"
 echo '{"board": {"lan": true}}' > "$T/config/conveyor/host.json"
@@ -150,6 +150,9 @@ check "and nothing opens once its check gives up" no "$([ -f "$T/opened" ] && ec
 # https://localhost:<port>/, with the session's port.
 check "board_url, as /units runs it, prints the address board_open opens, with the session's port" "https://localhost:09443/" \
   "$(CONVEYOR_DASHBOARD_PORT=09443 bash -c '. "$1" && board_url' board-url "$SRC/.claude/hooks/lib/board-open.sh")"
+# Bug it catches: the check above calls board_url alone, so a board_open that built its own address (port 8790 put in
+# directly) still passed. board_url with the port of the "option on" start gives the very address that start opened.
+check "board_url with the session's port is the address board_open opened in that session" "rc=0|opened $(CONVEYOR_DASHBOARD_PORT=$PORT bash -c '. "$1" && board_url' board-url "$SRC/.claude/hooks/lib/board-open.sh")" "$ON"
 
 # A card session opens no Board: it is launched with no setting sources (so no plugin and its SessionStart hook;
 # conveyor/tests codex.test.sh t_codexclaude and opencode.test.sh t_opencodeclaude check the launch args), and the

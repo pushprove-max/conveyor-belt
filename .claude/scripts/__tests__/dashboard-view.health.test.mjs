@@ -330,6 +330,11 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   es.emit('panel', { id: 'health', part, updatedAt: iso(T0) });
   const downText = dd(w, 'Age of the data on this page').textContent;
   assert.match(downText, /the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `the stream ${JSON.stringify(down)}: ${downText}`);
+  // Bug: that mixed stream's row had no expiry mark (only a live stream's had one), so once its last write was past
+  // STREAM_EXPIRE_MS (90 s) the tick never drew it again and it kept saying the counts are live.
+  tick(w, 91000);
+  const goneText = dd(w, 'Age of the data on this page').textContent;
+  assert.doesNotMatch(goneText, /rebuilding|counts are live/, `the stream ${JSON.stringify(down)}, 91 s after its last write: ${goneText}`);
 });
 
 // Issue 407 (UX3). Bug: three words for the same wait ("the next snapshot", "the next reading", "within a minute");

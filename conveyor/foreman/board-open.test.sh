@@ -300,6 +300,45 @@ t_stuck() {
     || fail "a start at a lock with a dead breaker's flock file did not record its pid: $(cat "$M/$REC" 2>&1)"
 }
 
+# A lock with an empty id, as a start that died in its ps call (a reboot) leaves it, is taken over. Bug it catches:
+# a start skipped the takeover for a lock with no id, so every later start waited it out and opened the Board
+# without recording it, and a claim in that process then opened a second tab.
+t_noid() {
+  fixture noid
+  mkdir -p "$M/$REC.lock" && : > "$M/$REC.lock/pid" || fail "the lock with an empty id was not made"
+  ( as_cc a; echo "$BASHPID" > "$T/a"; hook startup a > /dev/null ) || fail "the start failed"
+  grep -q "^$(cat "$T/a") " "$M/$REC" 2>/dev/null \
+    || fail "a start at a lock with an empty id did not record its pid: $(cat "$M/$REC" 2>&1)"
+}
+
+# A start that has made the lock but not yet written its id keeps it. What must stay true: no start takes over a lock
+# whose taker is still writing its id. The other writer is a real start a, run while b is held in the ps call of its
+# take (a ps stub). Bug it catches: once a lock with no id could be taken over, a took b's lock in that moment, and
+# both wrote the record at once.
+t_taking() {
+  fixture taking
+  local rps; rps=$(command -v ps)
+  mkdir -p "$T/slow" && cat > "$T/slow/ps" <<EOF || fail "the ps stub was not written"
+#!/usr/bin/env bash
+if [ -n "\${PAUSE:-}" ] && [ "\$1 \$2" = "-o lstart=" ] && [ ! -e "$T/b-taking" ]; then
+  : > "$T/b-taking"
+  for _ in \$(seq 200); do [ -e "$T/go" ] && break; sleep 0.05; done # sleep: holds b between its mkdir and its id
+fi
+exec "$rps" "\$@"
+EOF
+  chmod +x "$T/slow/ps" || fail "the ps stub was not made runnable"
+  ( as_cc b; echo "$BASHPID" > "$T/b"; PATH=$T/slow:$PATH PAUSE=1 hook startup b > /dev/null ) & local bp=$!
+  # A wait, not a direct check: b runs in the background so a can act while b is held.
+  wait_until '[ -e "$T/b-taking" ]' || fail "the first start did not reach the ps call of its take"
+  ( as_cc a; echo "$BASHPID" > "$T/a"; hook startup a > /dev/null ) || fail "the second start failed"
+  local was; was=$(cat "$M/$REC" 2>&1)
+  : > "$T/go"
+  wait "$bp" || fail "the first start failed"
+  ! grep -q "^$(cat "$T/a") " <<<"$was" || fail "a start took over a lock whose taker was writing its id: record $was"
+  grep -q "^$(cat "$T/b") " "$M/$REC" 2>/dev/null \
+    || fail "the start held in its take did not record its pid: $(cat "$M/$REC" 2>&1)"
+}
+
 # A breaker killed while its mv runs never moves a lock taken after it. What must stay true: while a breaker's rename
 # of the abandoned lock can still happen, no other start breaks or takes that lock. The other writer is a second real
 # hook start (a). The first start (b) is stopped at the weak point: its mv (a stub) notes its parent shell and waits;
@@ -405,7 +444,7 @@ t_tz() {
     || fail "a TZ=EST5 start took over the live lock ($was) of a TZ=UTC0 start: lock $lock, record $rec"
 }
 
-cases=(once again off down fresh live clear proc shell openoff race stale stuck late reusedpid tz)
+cases=(once again off down fresh live clear proc shell openoff race stale stuck noid taking late reusedpid tz)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

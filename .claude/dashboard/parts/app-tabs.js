@@ -32,23 +32,28 @@
     if (l) l.collapsed = l.collapsed.filter((id) => id !== mod.id);
     return mod.tab;
   }
-  function address(t, push) {
+  // set: params() of this address alone (an ask for the tab opened), never of the one it was opened from.
+  function address(t, push, set = {}) {
     try {
       const u = new URL(window.location.href);
       // ?view= is the Rules tab's own (parts/rules-studio.js): another tab's address does not keep it.
-      if (u.searchParams.get('tab') === t && (t === 'rules' || !u.searchParams.has('view'))) return;
+      if (u.searchParams.get('tab') === t && (t === 'rules' || !u.searchParams.has('view')) && !Object.keys(set).length) return;
       u.searchParams.set('tab', t);
       if (t !== 'rules') u.searchParams.delete('view');
+      setParams(u, set);
       if (push) window.history.pushState({ tab: t }, '', u.toString()); else window.history.replaceState({ tab: t }, '', u.toString());
     } catch { /* a page opened from a file keeps the tab in this browser only */ }
   }
   // A panel's choices kept in the address beside the tab (the project picked, a filter, a sort), so a reload or a
   // link keeps them: param(name) reads one (null when unset), params({name: value}) sets them (null or '' clears).
   function param(name) { try { return new URL(window.location.href).searchParams.get(name); } catch { return null; } }
+  function setParams(u, set) {
+    Object.entries(set).forEach(([k, v]) => { if (v === null || v === undefined || v === '') u.searchParams.delete(k); else u.searchParams.set(k, String(v)); });
+  }
   function params(set) {
     try {
       const u = new URL(window.location.href);
-      Object.entries(set).forEach(([k, v]) => { if (v === null || v === undefined || v === '') u.searchParams.delete(k); else u.searchParams.set(k, String(v)); });
+      setParams(u, set);
       window.history.replaceState(window.history.state, '', u.toString());
     } catch { /* a page opened from a file keeps the choice for this view only */ }
   }
@@ -419,9 +424,12 @@
     setAttr(b, 'aria-label', !n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
   }
   // The tab in view: its panels are put in the page and drawn from the last data; the other tab's are taken out.
-  function setTab(t, push) {
+  // set: params() for the tab's own new address (address()), as a one-time ask: Back then returns to an address with
+  // no ask, which a later visit of the tab would read again. Without push, they are set in the address in place.
+  function setTab(t, push, set) {
     if (!TABS.some((x) => x[0] === t)) return;
-    if (push) address(t, true);
+    if (push) address(t, true, set);
+    else if (set) params(set);
     try { window.localStorage.setItem(TAB_KEY, t); } catch { /* the tab then lasts for this visit */ }
     if (t === app.tab) return;
     app.tab = t;

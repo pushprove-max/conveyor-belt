@@ -88,6 +88,23 @@ test('Health flaky: Fix failures opens the Tests page preview of that file', () 
   assert.equal(address(w).get('fixfails'), null, 'the ask is read once, then cleared from the address');
 });
 
+// Bug it guards: Health wrote the ask in the Overview's address before it opened Tests, so Back, then the Tests tab,
+// read the ask again and replaced the draft the user had edited.
+test('Health flaky: Back after Fix failures, then the Tests tab, keeps the edited draft', async () => {
+  const w = show();
+  act(fileLine(w, MERGE), 'flaky-fix').click();
+  const title = preview(w, MERGE);
+  title.value = 'My own title';
+  title.dispatchEvent(new w.Event('input', { bubbles: true }));
+  const back = new Promise((ok) => w.addEventListener('popstate', ok, { once: true }));
+  w.history.back();
+  await back;
+  assert.equal(address(w).get('tab'), 'overview', 'Back returns to the Overview');
+  assert.equal(address(w).get('fixfails'), null, `the Overview's address holds no ask: ${w.location.href}`);
+  w.document.getElementById('tab-tests').click();
+  assert.equal(preview(w, MERGE)?.value, 'My own title', 'the Tests tab keeps the edited draft');
+});
+
 // Bug it guards: back on a Tests tab drawn before from the same part, the Board skipped the draw, and the ask in the
 // address was never read: the click went to Tests and opened nothing.
 test('Health flaky: Fix failures opens the preview on a Tests tab already drawn from the same part', () => {

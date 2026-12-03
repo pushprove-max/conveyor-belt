@@ -271,6 +271,21 @@ test('Setup: a click on a pressed rare-case level of an unset Judge takes it out
     'clicking the pressed P3 of an unset Judge sends judge rare none, not the Judge defaults');
 });
 
+// Bug guarded: the setup's copy of a rule and the Rules tab's own gave their pick lists one id (rules-kinds), and a
+// field takes the first list in the page with its id: with the saved Judge always accepting security, the setup's
+// default Judge offers security, so the tab's field offered it too, though its own list leaves it out.
+test('Setup: the setup\'s and the Rules tab\'s Always accept fields each offer their own list of kinds', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap({ at: '2026-11-01T00:00:00Z', rules: ALL.filter((k) => k !== 'judge') }, { judgeAlways: ['security'] }));
+  review(w);
+  const offers = (f) => Array.from(w.document.getElementById(f.getAttribute('list'))?.querySelectorAll('option') || [], (o) => o.value);
+  const fields = Array.from(w.document.querySelectorAll('[data-act="judge-kind"]'));
+  const inBox = fields.find((f) => box(w).contains(f)), onTab = fields.find((f) => !box(w).contains(f));
+  assert.ok(inBox && onTab, 'both the setup and the Rules tab draw the Always accept field');
+  assert.ok(offers(inBox).includes('security'), `the setup's default Judge offers security: ${offers(inBox)}`);
+  assert.ok(!offers(onTab).includes('security'), `the Rules tab's Judge, which always accepts security, does not offer it: ${offers(onTab)}`);
+});
+
 // Bug guarded: the setup reopened on every load after Finish.
 test('Setup: an onboarded project does not open the setup on a Board load', () => {
   const w = boot({ tab: 'rules' });

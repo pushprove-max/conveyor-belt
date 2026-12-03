@@ -283,11 +283,14 @@
         rare.includes(p), () => send('judge', to(LV.filter((x) => (x === p) !== rare.includes(x))), null, ['judge', to(rare)])))));
     return box;
   }
-  // The values a field offers to pick from (its list), or null when there is none to offer.
+  // The values a field offers to pick from (its list), or null when there is none to offer. Its id is <id>-<n>, new at
+  // each call: the setup draws the Rules tab's rows again beside the tab's own, and a field takes the first list in
+  // the page with its list's id, so a shared id gave the setup's field the tab's list (or the tab's field the setup's).
+  let pickSeq = 0;
   function pickList(id, values) {
     if (!values.length) return null;
     const dl = S.ctx.h('datalist');
-    dl.id = id;
+    dl.id = `${id}-${++pickSeq}`;
     values.forEach((v) => { const o = S.ctx.h('option'); o.value = v; dl.append(o); });
     return dl;
   }
