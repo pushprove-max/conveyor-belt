@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# The Foreman's filing hook (foreman.sh filing, filing-exceptions.sh no_exceptions, after no_design) refuses an
+# The Foreman's filing hook (foreman.sh filing, filing-exceptions.sh issue_no_exceptions, after issue_no_design) refuses an
 # issue whose `## Done when` asks a doc or the brief for a flat rule ("docs/x.md says no tests run") unless its
 # `## Design` section has an `Exceptions:` line.
 # Bug caught: such an issue was filed with no exceptions named, and each review of its card found another case the one
@@ -78,7 +78,11 @@ body $'docs/x.md says no tests run.' '- The row shows.' $'## Notes\n- docs/x.md 
 filed
 CASE=fenced-done-when-line
 body 'Notes are kept in notes.json.' $'- The row shows.\n```\n- docs/x.md says no tests run\n```'
-filed
+# The fenced flat line is no Done-when line, so the Exceptions check passes the body on; the Done-when check, which
+# reads the body file too, then refuses its fenced bullet (gh_write's issueform rule), not the Exceptions check.
+out=$(hook "$CMD")
+jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null \
+  || fail "a fenced flat docs line was read as a Done-when line; command: $CMD; body: $(cat "$M/body.md"); output: $out"
 CASE=no-whole-flat-word
 body 'Notes are kept in notes.json.' '- docs/x.md says the notes show nowhere else'
 filed
@@ -88,28 +92,6 @@ out=$(hook "$CMD")
 jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs one \"## Done when\" section")' <<<"$out" >/dev/null \
   || fail "an issue with no Done-when section was not passed on to the Done-when check; body: $(cat "$M/body.md"); output: $out"
 
-# Other shapes: an inline body, and a command that files two issues, the second of which lacks the line.
-# Bug caught (review E1): the quote that closes an inline body was read as part of the line and quoted in the refusal.
-CASE=inline-body
-CMD="gh issue create --title x --body '## Design
-Kept.
-Benefit: a case.
-## Done when
-- docs/x.md says no tests run'"
-refused '- docs/x.md says no tests run'
-# Bug caught (review E1): the check read every body of the command, but gh files only the last of a repeated `--body`,
-# so an Exceptions line in an earlier body passed a last body that has none.
-CASE=last-body-counts
-CMD="gh issue create --title x --body \$'## Design\nExceptions: none.\nBenefit: a case.\n## Done when\n- The row shows.' --body \$'## Design\nKept.\nBenefit: a case.\n## Done when\n- docs/x.md says no tests run'"
-refused '- docs/x.md says no tests run'
-# Bug caught (review E1): a `## Done when` heading at the start of a `body=` field was not read as a heading.
-CASE=body-field
-CMD="gh api repos/example/alpha/issues -f title=x -f 'body=## Done when
-- docs/x.md says no tests run
-## Design
-Kept.
-Benefit: a case.'"
-refused '- docs/x.md says no tests run'
 # Bug caught (review E2): a lowercase `## done when` heading, which the Done-when check accepts, was not read.
 CASE=lowercase-heading
 CMD='gh issue create --title x --body-file body.md'
@@ -132,29 +114,10 @@ refused '- docs/x.md says no tests run'
 CASE=subheading-in-design
 body $'Notes are kept in notes.json.\n### Notes\nExceptions: none, checked in conveyor/lib/x.sh:f()' '- docs/x.md says no tests run'
 filed
-# Bug caught (review E6): a `## Design` heading with spaces before it, which no_design accepts, was not read, so its
+# Bug caught (review E6): a `## Design` heading with spaces before it, which issue_no_design accepts, was not read, so its
 # Exceptions line did not count and the issue was refused.
 CASE=indented-design-heading
 body $'Notes are kept in notes.json.\n- Exceptions: none, checked in conveyor/lib/x.sh:f()' '- docs/x.md says no tests run'
 sed -i.bak 's/^## Design$/  ## Design/' "$M/body.md"
 filed
-# Bug caught (review F1 of #1942): filing_part added an earlier, overridden `"$(cat old.md)"` body's file to FT_DW, so
-# its `## Design` with an Exceptions line passed a last body, the one gh files, that has none.
-CASE=superseded-file-body
-printf '## Design\nExceptions: none.\n' > "$M/old.md"
-body 'Notes are kept in notes.json.' '- docs/x.md says no tests run'
-CMD='gh issue create --title x --body "$(cat old.md)" --body "$(cat body.md)"'
-refused '- docs/x.md says no tests run'
-CMD="gh issue create --title x --body \"\$(< old.md)\" -b \$'## What to build\nA check.\n## Design\nKept.\nBenefit: a.\n## Done when\n- docs/x.md says no tests run'"
-refused '- docs/x.md says no tests run'
-# The same file as the last body is the one gh files, so its Exceptions line counts.
-body $'Notes are kept in notes.json.\nExceptions: none.' '- docs/x.md says no tests run'
-printf 'Benefit: a.\n' > "$M/old.md"
-CMD='gh issue create --title x --body "$(cat old.md)" --body "$(cat body.md)"'
-filed
-CASE=two-issues
-CMD="gh issue create --title a --body \$'## Design\nExceptions: none.\nBenefit: a.\n## Done when\n- docs/a.md says no tests run'; gh issue create --title b --body \$'## Design\nKept.\nBenefit: b.\n## Done when\n- docs/b.md says no tests run'"
-out=$(hook "$CMD")
-jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("Not run: a \"## Done when\" line asks the docs") and contains("docs/b.md")' <<<"$out" >/dev/null \
-  || fail "the second issue's flat docs line was not refused, as the first issue's Exceptions line counted for it; command: $CMD; output: $out"
 echo "filing-exceptions: ok"

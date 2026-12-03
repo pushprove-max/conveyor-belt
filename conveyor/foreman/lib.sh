@@ -672,67 +672,6 @@ refused_put() { # <key>
   [ -n "${1:-}" ] || return 0
   { mkdir -p "$FD" && printf '%s\n' "$1" >> "$REFUSED" && tail -n 20 "$REFUSED" > "$REFUSED.$$" && mv -f "$REFUSED.$$" "$REFUSED"; } 2>/dev/null
 }
-# stdin_file <command>: the file the command's first `< file` redirect names, as the shell reads the name, printed; 1 when
-# there is none. A `<` inside quotes (a title) is no redirect, nor is `<<`, `<<<`, `<(`, `<&`, `<>` or one after an fd
-# number that is not 0 (`3< x.md`: a word of digits alone, not `Fix\ 3< x.md`). The name is any run of unquoted, quoted
-# and backslash-escaped parts (`./'fix notes.md'`, `fix\ notes.md`), and ends at an unquoted space or one of `<>|;&(`.
-stdin_file() {
-  local s=$1 n=${#1} i=0 c d q='' w='' pw='' st=scan # st: scan (no redirect yet), gap (after `<`), word (the name is being read); pw: the word scan is in, a quoted or escaped part as x
-  while ((i < n)); do
-    c=${s:i:1}
-    i=$((i + 1))
-    if [ "$q" = "'" ]; then # a single quote keeps every character as it is
-      if [ "$c" = "'" ]; then q=; elif [ $st = word ]; then w+=$c; fi
-      continue
-    fi
-    if [ "$c" = '\' ]; then # unquoted: keeps the next character; in double quotes: only before $ ` " \ (as bash does)
-      d=${s:i:1}
-      i=$((i + 1))
-      [ "$d" != $'\n' ] || continue # a backslash and newline is a line continuation: bash removes both
-      pw+=x; if [ $st = word ]; then
-        if [ "$q" = '"' ]; then case $d in '$' | '`' | '"' | '\') ;; *) w+=$c ;; esac; fi
-        w+=$d
-      fi
-      continue
-    fi
-    if [ "$q" = '"' ]; then
-      if [ "$c" = '"' ]; then q=; elif [ $st = word ]; then w+=$c; fi
-      continue
-    fi
-    case $c in "'" | '"')
-      q=$c pw+=x
-      [ $st != gap ] || st=word
-      continue
-      ;;
-    esac
-    case $st in
-      scan)
-        case $c in '<') [[ $pw =~ ^[0-9]+$ && ! $pw =~ ^0+$ ]] && c=fd; pw='' ;; [[:space:]] | [\>\|\;\&\(\)]) pw=''; continue ;; *) pw+=$c; continue ;; esac
-        d=${s:i:1}
-        while [ "$d" = '<' ]; do # `<<` and `<<<` read no file
-          i=$((i + 1))
-          d=${s:i:1}
-          c='<<'
-        done
-        case $c$d in fd* | '<&' | '<>' | '<(' | '<<'*) ;; *) st=gap ;; esac
-        continue
-        ;;
-      gap)
-        case $c in [[:space:]]) continue ;; esac
-        st=word
-        ;;
-    esac
-    case $c in
-      [[:space:]] | '<' | '>' | '|' | ';' | '&' | '(')
-        [ -z "$w" ] || break
-        st=scan
-        ;;
-      *) w+=$c ;;
-    esac
-  done
-  [ -n "$w" ] || return 1
-  printf '%s\n' "$w"
-}
 # recheck <repo> <main> <snapshot> <file>, for watch-conveyor.sh: the snapshot, with only the blocked and stuck cards that
 # `conveyor.sh health`, read from the card records, the retried lines and the live records now, still lists so: blocked
 # ones when the records changed after the snapshot was made (recordsNewer; #1114: a card retried since was named blocked

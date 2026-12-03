@@ -51,7 +51,7 @@ hook() {
 # and beta gets no command at all; alpha is held while the command runs and set back after.
 t_other() {
 CASE=other; case_ other
-local c='gh issue create --title example --body example' out before
+local c='gh issue create --title example --body-file body.md' out before
 before=$(cat "$ST/beta.json")
 out=$(hook filing "$c"); [ -z "$out" ] || fail "filing in alpha was refused (command: $c): $out"
 [ "$(jq -r '.start + " " + .filing' "$ST/alpha.json")" = 'held on' ] || fail "alpha was not held and marked before the command ran (command: $c): $(cat "$ST/calls")"
@@ -64,35 +64,37 @@ out=$(hook filed "$c" https://github.com/example/alpha/issues/7)
 # D1: an issue filed in beta with -R from alpha's checkout holds beta only: alpha's record is left as it was.
 t_repoflag() {
 CASE=repoflag; case_ repoflag
-local c='gh issue create -R example/beta --title example --body example' out
+local c='gh issue create -R example/beta --title example --body-file body.md' out
 out=$(hook filing "$c"); [ -z "$out" ] || fail "filing in beta was refused (command: $c): $out"
 grep -qx 'beta control start held' "$ST/calls" || fail "beta was not held before the command ran (command: $c): $(cat "$ST/calls")"
 hook filed "$c" https://github.com/example/beta/issues/8 > /dev/null
 ! grep -q '^alpha ' "$ST/calls" || fail "a filing in beta sent alpha a command (command: $c): $(grep '^alpha ' "$ST/calls")"
 # A repository no record is for: no record builds its issues, so none is touched, and the command runs.
-c='gh issue create -R example/gamma --title example --body example'; : > "$ST/calls"
+c='gh issue create -R example/gamma --title example --body-file body.md'; : > "$ST/calls"
 out=$(hook filing "$c"); [ -z "$out" ] || fail "a filing in a repository with no record was refused (command: $c): $out"
 [ ! -s "$ST/calls" ] || fail "a filing in a repository with no record sent a record a command (command: $c): $(cat "$ST/calls")"
 }
 
-# D1: a command that changes folder to beta first files in beta: beta is held and alpha gets no command. Bug: a cd
-# was not read, so the filing marked every record and set alpha held too.
+# D1: a command that changes folder first (`cd ../beta && gh issue create ...`) is no plain filing command: it is
+# refused, and no record gets a command. Bug: a cd that was not read marked alpha's record for an issue filed in beta.
 t_cdfirst() {
 CASE=cdfirst; case_ cdfirst
-local c='cd ../beta && gh issue create --title example --body example' out
-out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
-grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls" \
-  || fail "a filing in beta after a cd did not hold beta alone (command: $c): $(cat "$ST/calls")"
+local c='cd ../beta && gh issue create --title example --body-file body.md' out
+out=$(hook filing "$c")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("could not be read (a command list (&&)"))' <<<"$out" >/dev/null \
+  || fail "a filing after a cd was not refused naming the command list (command: $c): $out"
+[ ! -s "$ST/calls" ] || fail "a refused filing sent a record a command (command: $c): $(cat "$ST/calls")"
 }
 
-# D1: a gh api post to beta's issues list, from alpha's checkout, holds beta alone. Bug: a gh api filing was not read,
-# so it marked every record.
+# D1: a gh api post to an issues list is no gh issue create: it is refused, and no record gets a command. Bug: a gh
+# api filing that was not read marked every record.
 t_api() {
 CASE=api; case_ api
 local c='gh api repos/example/beta/issues -f title=example -f body=example' out
-out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
-grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls" \
-  || fail "a gh api filing in beta did not hold beta alone (command: $c): $(cat "$ST/calls")"
+out=$(hook filing "$c")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("not gh issue create (gh api"))' <<<"$out" >/dev/null \
+  || fail "a gh api filing was not refused (command: $c): $out"
+[ ! -s "$ST/calls" ] || fail "a refused filing sent a record a command (command: $c): $(cat "$ST/calls")"
 }
 
 # D1: a title that looks like a repository option is a title: the issue is filed in alpha, so alpha is held and beta
@@ -100,8 +102,8 @@ grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls
 t_title() {
 CASE=title; case_ title
 local c
-for c in 'gh issue create --title "-Rexample/beta" --body example' 'gh issue create --title --repo=example/beta --body example' \
-  'gh issue create -t --repo --body example/beta'; do
+for c in 'gh issue create --title "-Rexample/beta" --body-file body.md' 'gh issue create --title --repo=example/beta --body-file body.md' \
+  'gh issue create -t --repo --body-file example/beta'; do
   : > "$ST/calls"
   out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
   grep -qx 'alpha control start held' "$ST/calls" && ! grep -q '^beta ' "$ST/calls" \
@@ -110,11 +112,11 @@ for c in 'gh issue create --title "-Rexample/beta" --body example' 'gh issue cre
 done
 }
 
-# D1: a quoted `<<EOF` is text, not a here-document: the filing on the next line, in beta, holds beta alone. Bug: the
-# reader took it for a here-document and dropped the filing as its body.
+# D1: a quoted `<<EOF` is text, not a here-document: the filing, in beta, holds beta alone. Bug: the reader took it for
+# a here-document and did not read the filing.
 t_quoted() {
 CASE=quoted; case_ quoted
-local c=$'echo \'Use <<EOF\'\ngh issue create -R example/beta --title example --body example' out
+local c="gh issue create -R example/beta --title 'Use <<EOF' --body-file body.md" out
 out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
 grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls" \
   || fail "a filing after a quoted <<EOF did not hold beta alone (command: $c): $(cat "$ST/calls")"
@@ -124,9 +126,9 @@ grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls
 # this group of two it is refused, saying what was not read, and no record gets a command. Bug: it marked every record.
 t_unread() {
 CASE=unread; case_ unread
-local c='gh issue create -R "$repo" --title example --body example' out r
+local c='gh issue create -R "$repo" --title example --body-file body.md' out r
 out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
-[[ $r == *'could not be read (the repository <expansion>, in: gh issue create -R "$repo"'* ]] \
+[[ $r == *'could not be read (an expansion ($), in: gh issue create -R "$repo"'* ]] \
   || fail "a command whose project cannot be read was not refused with what was not read (command: $c): $out"
 [ ! -s "$ST/calls" ] || fail "a refused filing sent a record a command (command: $c): $(cat "$ST/calls")"
 }
@@ -150,7 +152,7 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput
 # refusal said was exit 1), then the read of the control record.
 t_refusal() {
 CASE=refusal; case_ refusal
-local c='gh issue create --title example --body example' out r
+local c='gh issue create --title example --body-file body.md' out r
 echo 'alpha control filing on' > "$ST/fail"; echo 124 > "$ST/rc"
 out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
 [[ $r == *"in alpha (record main $T/alpha: conveyor.sh control filing on printed nothing (exit 124))"* && $r != *'()'* ]] \
@@ -166,7 +168,7 @@ out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason
 # failed, stays listed for the next filing's end, and alpha's filing says to change nothing there.
 t_leftother() {
 CASE=leftother; case_ leftother
-local c='gh issue create --title example --body example' out
+local c='gh issue create --title example --body-file body.md' out
 mkdir -p "$XDG_CONFIG_HOME/conveyor/filing" && echo beta > "$XDG_CONFIG_HOME/conveyor/filing/held" && echo '{"start":"held","filing":"on"}' > "$ST/beta.json" \
   && echo 'beta control start queue filed' > "$ST/fail" || fail "the fixture was not made"
 hook filing "$c" > /dev/null
@@ -176,11 +178,10 @@ out=$(hook filed "$c" https://github.com/example/alpha/issues/9)
 grep -qx beta "$XDG_CONFIG_HOME/conveyor/filing/held" || fail "beta was dropped from the list the next filing's end sets back: $(cat "$XDG_CONFIG_HOME/conveyor/filing/held")"
 }
 
-# filing_targets reads only the shapes it knows: for each command, the records it files in (alpha's checkout is the
-# folder), or "?" for one it does not read, which the hook refuses in a group of two. Bug caught: an odd shape read as
-# another project's (a value taken for an option, a body or a quoted text taken for a command) moves the hold there.
-# Bug caught (review E1): a body made by an expansion and joined to its option (`--body="$(cat good.md)"`, `-b"$x"`)
-# was read as a word gh does not take, so such a filing was refused; a repository or URL joined that way is not read.
+# filing_targets reads only the shapes filing_shape allows: for each command, the record it files in (alpha's checkout
+# is the folder), or "?" for one it does not read, which the hook refuses. Bug caught: an odd shape read as another
+# project's (a value taken for an option, a body or a quoted text taken for a command) moves the hold there; any
+# compound command is now "?", as its parts are never parsed.
 t_shapes() {
 CASE=shapes; case_ shapes
 local c w got recs
@@ -195,19 +196,23 @@ shot() {
 while read -r w c; do
   got=$(shot "$c"); [ "$got" = "$w" ] || fail "filing_targets read the command '$c' as $got, not $w"
 done <<'EOF'
-alpha gh issue create --title "a b" --body x
-beta,alpha gh issue create -R example/beta --title x; gh issue create --repo=example/alpha
-beta gh -Rexample/beta issue 'create' --title x 2>&1 | grep -oE x
-alpha gh issue create --title x --body-file - < body.md 2>/dev/null
-beta bash conveyor.sh gh-write issue create -R example/beta --title x
+alpha gh issue create --title "a b" --body-file x
+alpha gh issue create
+alpha gh issue create --title -R --body-file example/beta
+beta gh issue create -R example/beta --title x
+beta gh issue create --repo=example/beta --title x
 beta foreman.sh ask beta testissue t.sh 'x' 'y'
-beta curl --netrc https://api.github.com/repos/example/beta/issues -d @x.json
-alpha gh issue create --title x --body="$(cat good.md)"
-alpha gh issue create --title x -b"$(cat good.md)"
+beta bash /p/foreman.sh ask beta testissue t.sh 'x' 'y'
+? gh issue create -R example/beta --title x; gh issue create --repo=example/alpha
+? gh -Rexample/beta issue 'create' --title x
+? gh issue create -R example/beta --title x 2>&1
+? gh issue create --title x --body-file - < body.md
+? bash conveyor.sh gh-write issue create -R example/beta --title x
+? curl --netrc https://api.github.com/repos/example/beta/issues -d @x.json
+? gh issue create --title x --body="$(cat good.md)"
+? gh issue create --title x --body y
 ? gh issue create -R"$repo" --title x
-? gh issue create --repo="$repo" --title x
-? gh issue create --re"po"="$repo" --title x
-? curl https://api.github.com/repos/example/beta/issues --url="$u"
+beta gh issue create --re"po"=example/beta --title x
 ? gh issue create -R example/alpha -R example/beta
 ? gh issue create -R "example/a b"
 ? gh issue create --title x -R
@@ -215,13 +220,13 @@ alpha gh issue create --title x -b"$(cat good.md)"
 ? env gh issue create -R example/beta
 ? gh issue create -ew
 ? gh issue "$sub" --title x
-? curl -K req.curl https://api.github.com/repos/example/beta/issues
 ? (cd ../beta && gh issue create --title x)
 EOF
+# A here-document, quoted or not, is no plain command: neither is read.
 c=$'gh issue create --body-file - <<\'BODY\'\ncd ../beta; gh issue create -R example/beta\nBODY'
-got=$(shot "$c"); [ "$got" = alpha ] || fail "a quoted here-document's body was read as a command ($c): $got"
+got=$(shot "$c"); [ "$got" = '?' ] || fail "a quoted here-document was read ($c): $got"
 c=$'gh issue create --body-file - <<BODY\n$(gh issue create -R example/beta)\nBODY'
-got=$(shot "$c"); [ "$got" = '?' ] || fail "an unquoted here-document's command was not taken as unread ($c): $got"
+got=$(shot "$c"); [ "$got" = '?' ] || fail "an unquoted here-document was read ($c): $got"
 }
 
 cases=(other repoflag cdfirst api title quoted unread onerecord refusal leftother shapes)

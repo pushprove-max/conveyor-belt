@@ -37,14 +37,15 @@ EOF
         bash "$SRC/foreman/foreman.sh" "$1")
   }
 }
-# Issue 761: a command that pipes `gh issue create` to `grep -oE '[0-9]+$'` prints the new issue's number and no link.
+# Issue 761: the output of a filing names the new issue's number and no link (as `gh issue create ... | grep -oE
+# '[0-9]+$'` printed it; the filing hook now reads one plain command, so the output is given to filed as it is here).
 # Bug: filed held only the issues the output links, so it held none, set new issues back to the queue, and the loop
 # picked the issue before the owner's yes. The issue is a follow-up, which the loop's own hold of new issues (adopted())
 # passes over, so only filed's Queue (control start queue filed) can hold it: here it is held once filed has run, and
 # the loop picks #4 alone.
 t_filedbare() {
   filedsetup
-  cmd='n=$(gh issue create --title example --body example --label conveyor-followup | grep -oE "[0-9]+$"); echo "$n"'
+  cmd='gh issue create --title example --body-file body.md --label conveyor-followup'
   out=$(hook filing "$cmd"); [ -z "$out" ] && [ "$(jq -r .start "$C")" = held ] || fail "filing did not set new issues held: $out $(cat "$C")"
   n=$(gh issue create --title example --body example --label conveyor-followup | grep -oE '[0-9]+$') || fail "the stub filed no issue"
   out=$(hook filed "$cmd" "$n"$'\n')
@@ -65,7 +66,7 @@ t_filedkept() {
   filedsetup
   jq -c '.start = "held" | .startHeld = [{from: 4, to: null}]' "$C" > "$C.new" && mv "$C.new" "$C" || fail "the record could not be set held"
   jq -cn '{number: 100101, title: "f", body: "f", milestone: null, createdAt: "2026-05-01T00:00:00Z", labels: [{name: "conveyor-followup"}]}' >> "$STUB/filed"
-  cmd='n=$(gh issue create --title example --body example --label conveyor-followup | grep -oE "[0-9]+$"); echo "$n"'
+  cmd='gh issue create --title example --body-file body.md --label conveyor-followup'
   # The filing begins 2026-06-01T00:00:00Z, after the engine's follow-up and before the stub's date for what it files.
   out=$(CONVEYOR_NOW=1780272000 hook filing "$cmd"); [ -z "$out" ] || fail "filing in a held record printed: $out (command: $cmd)"
   n=$(gh issue create --title example --body example --label conveyor-followup | grep -oE '[0-9]+$') || fail "the stub filed no issue"
@@ -95,13 +96,13 @@ filedmid() {
 t_filedmidkept() {
   filedsetup
   jq -c '.start = "held" | .startHeld = [{from: 4, to: null}]' "$C" > "$C.new" && mv "$C.new" "$C" || fail "the record could not be set held"
-  filedmid 'gh issue create --title example --body example --label conveyor-followup | grep -oE "[0-9]+$"'
+  filedmid 'gh issue create --title example --body-file body.md --label conveyor-followup'
   [ "$(jq -r .start "$C")" = held ] || fail "filed set the owner's Held back to the queue: $(cat "$C")"
 }
 # Queue: filing sets new issues held, and filed sets them back.
 t_filedmidqueue() {
   filedsetup
-  filedmid 'gh issue create --title example --body example --label conveyor-followup | grep -oE "[0-9]+$"'
+  filedmid 'gh issue create --title example --body-file body.md --label conveyor-followup'
   [ "$(jq -r .start "$C")" = queue ] || fail "filed did not set new issues back to the queue: $(cat "$C")"
 }
 # A Queue that failed left the record listed in the filings' held list, and the owner then took its mark off and set
@@ -110,7 +111,7 @@ t_filedmidqueue() {
 t_filedmidstale() {
   filedsetup
   mkdir -p "$FC/conveyor/filing" && echo r > "$FC/conveyor/filing/held" || fail "the held list could not be written"
-  filedmid 'gh issue create --title example --body example --label conveyor-followup | grep -oE "[0-9]+$"'
+  filedmid 'gh issue create --title example --body-file body.md --label conveyor-followup'
   [ "$(jq -r .start "$C")" = queue ] && [ ! -s "$FC/conveyor/filing/held" ] || fail "filed did not set the listed record back to the queue: $(cat "$C") $(cat "$FC/conveyor/filing/held")"
 }
 # A record pinned to an engine before the mark answers `control filing on` with a usage error (2), as here.
@@ -120,7 +121,7 @@ t_filedmidstale() {
 t_filedoldengine() {
   filedsetup
   ASKE="[ \"\$CONVEYOR_CMD\" != 'control filing on' ] || { echo 'usage: conveyor.sh control [pause]' >&2; exit 2; }; $ASKE"
-  cmd='gh issue create --title example --body example --label conveyor-followup'
+  cmd='gh issue create --title example --body-file body.md --label conveyor-followup'
   out=$(hook filing "$cmd")
   jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("r \\(record main [^:]*: its engine has no control filing"))' <<<"$out" >/dev/null \
     || fail "filing (command: $cmd) ran the command in a record whose engine has no mark: $out"
@@ -175,7 +176,8 @@ t_filedblock() {
 # second, released between the command and its hook) stays released: Queue holds neither again.
 t_filedlink() {
   filedsetup
-  cmd='gh issue create --title a --body a; gh issue create --title b --body b'
+  # One plain filing command (the filing hook reads no other), with two issues linked in its output.
+  cmd='gh issue create --title a --body-file body.md'
   hook filing "$cmd" >/dev/null
   o=$(gh issue create --title a --body a; gh issue create --title b --body b) || fail "the stub filed no issues"
   a=$(sed -n '1s|.*/||p' <<<"$o"); b=$(sed -n '2s|.*/||p' <<<"$o")
@@ -195,7 +197,7 @@ t_filedlink() {
 # filed says #4 was opened before the filing, and holds the issue the command filed.
 t_filedolder() {
   filedsetup
-  cmd='gh issue create --title a --body a'
+  cmd='gh issue create --title a --body-file body.md'
   hook filing "$cmd" >/dev/null
   o=$(gh issue create --title a --body a) || fail "the stub filed no issue"
   a=${o##*/}; o="$o"$'\n'"${o%/*}/4"

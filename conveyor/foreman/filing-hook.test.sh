@@ -47,7 +47,7 @@ done
 # the background is still refused.
 t_files() {
 CASE=files; case_ files
-local c='gh issue create -R example/alpha --title example --body example'
+local c='gh issue create -R example/alpha --title example --body-file body.md'
 out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse"}')")
 [ -z "$out" ] || fail "filing an issue was refused: $out"
 grep -qx 'conveyor/foreman/foreman.sh filing' "$T/marks" 2>/dev/null || fail "the filing line did not start foreman.sh filing: $(cat "$T/marks" 2>/dev/null)"
@@ -119,7 +119,7 @@ startstub() {
   echo queue > "$T/start"
 }
 refused() {
-  local c='gh issue create -R example/alpha --title example --body example' in now
+  local c='gh issue create -R example/alpha --title example --body-file body.md' in now
   startstub; in=$XDG_CONFIG_HOME/conveyor/filing/in; now=$(date +%s)
   out=$(CONVEYOR_NOW=$now run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_use_id: "x1"}')")
   [ -z "$out" ] && [ "$(cat "$T/start")" = held ] || fail "the first filing did not set start held; command: $c; output: $out; calls: $(cat "$T/calls")"
@@ -160,7 +160,7 @@ local in=$XDG_CONFIG_HOME/conveyor/filing/in
 # its first 3 fields, the 4th being its time; an exact match of the whole line would miss it and keep start held.
 t_filedmoved() {
 CASE=filedmoved; case_ filedmoved; startstub
-local c='gh issue create -R example/alpha --title example --body example'
+local c='gh issue create -R example/alpha --title example --body-file body.md'
 out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse"}')")
 [ "$(cat "$T/start")" = held ] || fail "the filing did not set start held; command: $c; output: $out"
 out=$(unset CONVEYOR_LANE; run "$(line PostToolUse)" "$(input "$c" '{hook_event_name: "PostToolUse"}')")

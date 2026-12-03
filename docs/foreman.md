@@ -311,19 +311,17 @@ the card it waits on, the main-red record and the test log. Then it fixes the ca
 rules allow it, it makes a fix by hand. If not, it files an issue.
 
 An issue that the Foreman files is held until you say yes. While the Foreman files it, the record of the project it
-files in starts new issues held, follow-ups too. That is the record of the repository that `-R` or `--repo` names,
-or that a `gh api`, `curl` or `wget` post to an issues list names. Else it is the record of the checkout the command
-runs in, after the `cd` commands before it. The records of other projects do not change. A command that files no
+files in starts new issues held, follow-ups too. That is the record of the repository that `-R` or `--repo` names.
+Else it is the record of the checkout the command runs in. The records of other projects do not change. A command that files no
 issue runs as usual: `gh issue edit` and the other `gh issue` subcommands, a `gh api` call on one issue or on comments
 (`repos/<owner>/<name>/issues/<number>` or `.../issues/comments`, with any method, the owner and name written out or as
 `{owner}/{repo}`, and a body in quotes with code spans, `$` or line breaks in it), a
 `gh api` read with no field, a `curl` or `wget` read of one URL with no body and no method, a `curl` that sends a body to one URL on a host that is
 not GitHub's (such as a local proxy at `http://127.0.0.1:4000/...`, with a header value from a variable in double
-quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. If the command does not
-show where it files, the filing command does not run, also when the host file has only one record. That is so when
-its repository or its subcommand comes from a variable, or when it runs a script. A body from a variable, such as
-`--body="$(cat body.md)"`, does not stop it. The Foreman is told the part it could not read, and files the issue with
-`gh issue create` in the checkout of its project or with `-R <owner>/<name>`. When the last filing in progress ends,
+quotes), and a search such as `rg` or `grep` whose quoted pattern has `gh issue create` in it. A filing command that is
+not one plain `gh issue create` (see below) does not run, also when the host file has only one record. The Foreman is
+told the part it could not read, and files the issue with `gh issue create` in the checkout of its project or with
+`-R <owner>/<name>`. When the last filing in progress ends,
 they start new issues in the queue
 again, unless you had set them to Held. Another hook can refuse the filing command before it runs, so that filing
 never ends. After 600 seconds it no longer counts, and the next filing to end sets them back. If a record that
@@ -353,18 +351,29 @@ a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## 
 `## What to build` section, a `Benefit:` or `Guards:` line, and a `## Done when` section with a bullet. It refuses a file outside the temporary folder (`$TMPDIR`) and the
 repository, also when a symlink points out of them, and a file larger than 262,144 bytes.
 
+The filing check reads a filing command only in one of two forms, each one plain command with nothing before or
+after it:
+
+- `gh issue create` with `--body-file <path>` (or `-F <path>`) once, and only these other options, each followed by
+  its value or joined to it with `=`: `--title` (`-t`), `--label` (`-l`), `--assignee` (`-a`), `--milestone` (`-m`),
+  `--project` (`-p`) and `--repo` (`-R`, once, as `<owner>/<name>`).
+- `foreman.sh ask <project> testissue <test file> <title> <body>`, with a path before `foreman.sh` or `bash` before
+  it if you like.
+
+Each word is plain text, text in single quotes, or text in double quotes with no `$`, backquote or backslash in it. Any
+other filing command does not run. That includes a pipe, `;`, `&&`, `||`, a line break between two commands, a
+here-document, a here-string, `$(...)`, a backquote, `<(...)`, any redirection, a variable, an inline `--body` or
+`-b`, `--body-file -`, a `gh api` post and a `curl` post. The Foreman is told what the check refused and the form to
+use: write the body to a temporary file, then run `gh issue create --title '<title>' --body-file <path>`. The check
+reads the body file as `check-issue` does, with the same limits. A relative path is read from the folder the command
+runs in.
+
 The Foreman files a fix issue only with a `## Cause` section. A fix issue is one with a `## What happens now` section
 or the `bug` label. If the section is missing, the filing command does not run, and the Foreman is told what the
 section must hold: where the bad data or behaviour comes from and why it is there at all, a place in the code that
 already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing.
-When the body is in a file (`--body-file`) that the check cannot read, the filing command does not run, and the
-Foreman is told the path of that file: write the file there, or name a file that exists, and run the command again.
-A `gh api` post to an issues list can also take its body from a file, with the field `-F body=@<file>` or
-`--field body=@<file>`. The check reads that file the same way. It does not read a file that another field names, such
-as `title`.
-A body given as `"$(cat <file>)"` or `"$(< <file>)"`, after `--body` or as the body of `ask <project> testissue`, is
-read from that file the same way. If that file cannot be read, the filing command does not run, and the Foreman is
-told its path. When one command has more than one such body, each file must have the section.
+When the check cannot read the body file, the filing command does not run, and the Foreman is told the path of that
+file and why: write the file there, or name a file that exists, and run the command again.
 The check also covers `foreman.sh ask <project> testissue`. An issue for new work that you ordered, with neither the
 section nor the label, is not checked, and nor is an issue that the engine files itself, such as a follow-up.
 
@@ -385,61 +394,28 @@ card starts while paused", is a test of behaviour and needs no `Exceptions:` lin
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
-again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. In the JSON
-`body` of a curl or wget post to an issues list, the line must be at the start of the body or after a line break: a
-quoted `"Benefit: ..."` in a sentence does not count. When the body is a file (`--body-file <file>`, or
-`--body-file -` with one `< <file>`), the line and the `## Done when` section must be in that file: text in the title
-does not count. A `--body-file` word that is the value of the option before it (`--title --body-file=body.md`)
-is the title, not a body file, so the hook checks the body that gh files. A body that uses a shell variable or `$(...)` is refused, because
-the hook cannot read the text it sends.
+again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. The line and
+the `## Done when` section must be in the body file: text in the title does not count. A `--body-file` word that is
+the value of the option before it (`--title --body-file`) is the title, not a body file option.
 
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
 for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
 section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
 fenced code block. A body is refused too when a fenced code block in the section has a bullet at the
-indent of the section's own bullets, or a `#` or `##` line before one of them. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
-a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
-`--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
-curl part after `--next` that goes to one issue, not to the list, files no issue. After these checks, a curl command
-with `--next` or `-:` does not run, because the hook cannot read which project it files in. A curl post whose
-`--expand-url` puts a `{{name}}` in the path to one issue does not run for the same reason. Send each request as its
-own curl command, with the issue URL written out. The value of a curl option is only a
-value: in `--user-agent '--next'`, the `--next` does not start a new part. A redirection such as `>/dev/null` is not
-the value of the option before it. The hook also finds the issues list in the value of `--request-target`, and in an
-`--expand-url` or `--expand-request-target` that curl fills from `--variable` values, also when the path is split over
-two of them (`{{a}}{{b}}`). A redirection such as `&>/dev/null` or `2>&1` does not end the command, and a `curl` that
-is the value of an option (`--user-agent 'curl'`) does not start a new post. A here-document or here-string is part of the body
-only when it is in the filing command's own body text (`--body "$(cat <<'EOF' ...)"`), when it is the only stdin
-redirection of a filing command with `--body-file -` (`gh issue create --body-file - <<EOF`), or when it is in a plain `cat` that pipes straight into a filing command with
-`--body-file -`, with no redirection of its output other than `2>file`, `2>>file` or `2>&1`
-(`cat <<EOF | gh issue create --body-file -`). Bash gives stdin only the last here-document or here-string, so a piped
-one counts only when it is the only one on the `cat` and the filing command has no stdin redirection of its own (`<`, `<<`
-or `<<<`). A `< file` is the body only when it is the only stdin redirection of a filing command with `--body-file -`.
-When that command has two or more (`< good.md <<EOF`, also after a `2>&1`), or one the hook cannot read (`<&3`), the hook reads no body from stdin and refuses the issue. The refusal names those redirections. One in an earlier command (`cat <<EOF; gh issue create ...`), two steps
-back in the pipe, in a command that sends its output away (`>file`, `&>file`, `>&2`), in a command other than a plain
-`cat` (`wc -l <<EOF |`, `cat notes.md <<EOF |`), or piped into a filing command that has its own `--body` is not part
-of the body. A filing command with `--body-file -` and two or more stdin redirections (`< good.md <<EOF`,
-`<<<'...' <<EOF`, `< a.md 2>&1 < b.md`, `< a.md 3< b.md 0>&3`) gets only the last one, so the hook reads none of them and refuses that issue. A
-redirection with another fd number before it (`3< a.md`, `3<<<'...'`) is not stdin, so the hook does not read it as the body. The
-refusal names those redirections, and the Foreman is told to keep one of them or name the body file in `--body-file`. If a command gives `--body` or `-b` more than once, the hook reads only the last one, as gh
-files only that one. The `Benefit:` and heading checks read that same last body. A command that gives a `body=` field
-more than once does not run: one gh version refuses such a command, and another sends a `-F` field in place of a `-f`
-field. The refusal names those fields. Give the body in one field. A value joined to `-b` is a body
-too (`-b'<text>'`, `-bText`). An option's value is no body option: in `--title -b'<text>'`, the text is the title. When the last one is a `"$(cat <file>)"` body, the hook reads only that file for this section. A body
-option with a quote or a backslash in it (`'-b<text>'`, `"--body"`, `\-b`), or with a `cat` that is not one whole word of one plain file name
-(`-b "$(cat a.md b.md)"`, `-b "$(cat $f)"`, `-b "$(cat a.md)"x`), is refused, and the Foreman is told that option: write it as `--body <text>`, `-b <text>`
-or `--body "$(cat <file>)"`. It cannot read other text that a command pipes in (`printf ... | gh issue create --body-file -`), so it refuses that issue. If the
+indent of the section's own bullets, or a `#` or `##` line before one of them. The hook reads the section from the body
+file, or from the body of `foreman.sh ask <project> testissue`. If the
 body has no such section, the filing command does not run, and the Foreman is told to add the section and file the
 issue again. This check comes after the `Benefit:` check. It also covers `foreman.sh ask <project> card`,
 `foreman.sh ask <project> testissue` and each body of `foreman.sh ask <project> parts <parent> --new`: the ask ends
 with exit 2 and files nothing.
 
-The Foreman can also file an issue about a test file with `conveyor.sh testissue`, the Tests page's command. For a
+The Foreman can also file an issue about a test file with `foreman.sh ask <project> testissue`, which runs
+`conveyor.sh testissue`, the Tests page's command. The filing check refuses a direct `conveyor.sh testissue`. For a
 Foreman session, this command holds the issue in the project's record and says so. It also holds an issue that it
 files when the project's Your issues start in is Held. When the Rules tab's **Tests page actions** (under **Cards with
 no GitHub issue**) is On, the command files no issue. For a Foreman session, it starts a held card with no GitHub
-issue and says so: `conveyor.sh control release <card id>` releases the card after your yes. The Foreman runs the
-command with `foreman.sh ask <project> testissue`, so the issue or the card is held also when the project is on a
+issue and says so: `conveyor.sh control release <card id>` releases the card after your yes. As the command runs
+through `foreman.sh ask`, the issue or the card is held also when the project is on a
 host, or is another project of the Foreman's group. The same is true for the cards of a suite plan that the Foreman
 files with `foreman.sh ask <project> suite-plan file <id>`.
 

@@ -1991,8 +1991,8 @@ Mutation check, Split it, Keep a case off, Close its issue as done and Mark as s
 (`conveyor.sh test-settings`). Use the arrow keys to move in the More menu, and Escape to close it.
 
 An issue that you file from the Tests page goes to the queue. When the Rules tab's Your new issues start in is Held, the
-issue is held. `conveyor.sh testissue <test file> <title> <body>` files the same issue from a shell. When a Foreman
-session runs it, the issue is held too, and the command says so.
+issue is held. `conveyor.sh testissue <test file> <title> <body>` files the same issue from a shell. A Foreman
+session runs it as `foreman.sh ask <project> testissue`: the issue is held too, and the command says so.
 
 When the Rules tab's **Tests page actions** (under **Skip GitHub issues for**) is On, these buttons show no preview
 and file no issue. A click starts the card at once, with the title and text that the preview would show, and the row

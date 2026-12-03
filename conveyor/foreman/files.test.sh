@@ -116,10 +116,12 @@ filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=%22; gh issue create
 # command substitution that files, and the edit was refused.
 allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\x24(gh issue create -t y --body-file b.md)\""
 allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\u0060gh issue create -t y --body-file b.md\\u0060\""
+# The same text in a post to the issues list is still a filing: the Foreman's filing hook reads only gh issue create
+# (filing-cause.sh filing_shape), so it is refused as a command the hook does not read.
 local c="gh api repos/o/n/issues -f title=x -f body='The \`Depends\` line let #2057 build; it costs \$5.'"
 out=$(hook "$c")
-jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
-  || fail "a post to the issues list with no Benefit line was not refused for it; command: $c; output: $out"
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("not gh issue create (gh api"))' <<<"$out" >/dev/null \
+  || fail "a post to the issues list was not refused as a filing command the hook does not read; command: $c; output: $out"
 # A command substitution in a double-quoted body runs, and a `;` after the quote ends the edit: both still file.
 filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\$(gh issue create -t y --body-file b.md)\""
 filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"it's\"; gh issue create -t y --body-file b.md; x=\"it's\""
