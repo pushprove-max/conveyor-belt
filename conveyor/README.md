@@ -2469,6 +2469,9 @@ landing while it runs. One run at a time per project: a second press while one r
 The run's time limit is not the card's `testTimeout`. It is 2 times the time of the last run of every file on record for
 the project, and at least 1 hour. With no such run on record, the limit is 4 hours. A run that stopped at its time
 limit is not such a run. A release's suite run keeps its own limits.
+A run that stops at its time limit ends as cut. Its line says "stopped at its time limit, <s> s, after <done> of <of>
+cases; <n> not run". `foreman status` and the snapshot's `fullTest` show that line. A cut run lists its failed cases,
+but runs none of them alone and does not run the suite again.
 
 - **Run full test suite** (`full-test`) runs it and shows the result, passed or failed with each failed case, and
   pushes nothing.

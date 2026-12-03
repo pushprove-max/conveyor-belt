@@ -15,16 +15,19 @@
 # caller's environment the assignments given (with no CONVEYOR_SUITE_* of the runner's own); the stand-in full test
 # command (the pack's test.full), run by the real tests(), writes the two variables it sees to <out>, "none" for one unset,
 # and the run's limit (testonce()'s <worktree>.limit, in the folder above the worktree it runs in) to <out>.limit; it
-# exits CONVEYOR_FSE_EXIT, 0 when unset (124: as timeout ends a run stopped at its limit).
+# exits CONVEYOR_FSE_EXIT, 0 when unset (124: as timeout ends a run stopped at its limit). A caller's fsecmd, when set,
+# is the stand-in command in its place; a caller's fselimit, when set, is the first pass's limit (fulllimit()'s) in seconds.
 fserun() {
-  local out=$1 rec=$2 a
+  local out=$1 rec=$2 a c
   shift 2
-  tune --arg c "echo \"\${CONVEYOR_SUITE_MODE-none} \${CONVEYOR_SUITE_AT_ONCE-none}\" > '$out'; cat \"../\${PWD##*/}.limit\" > '$out.limit'; echo '-- ok a.test.sh'; exit \${CONVEYOR_FSE_EXIT:-0}" '.test.full = $c' || fail "the pack's test.full could not be set"
+  c="echo \"\${CONVEYOR_SUITE_MODE-none} \${CONVEYOR_SUITE_AT_ONCE-none}\" > '$out'; cat \"../\${PWD##*/}.limit\" > '$out.limit'; echo '-- ok a.test.sh'; exit \${CONVEYOR_FSE_EXIT:-0}"
+  tune --arg c "${fsecmd:-$c}" '.test.full = $c' || fail "the pack's test.full could not be set"
   ( unset CONVEYOR_SUITE_MODE CONVEYOR_SUITE_AT_ONCE; for a in "$@"; do export "${a?}"; done
     export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
       && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
     mkdir -p "$CARDS/fulltest" && printf '%s\n' "$rec" > "$CONTROL" || exit 1 # the folder fulltest() makes before it calls fullrun()
     deps() { :; }; slot_pool() { :; }; suitereuse() { return 1; }; suitekeep() { return 1; }
+    [ -z "${fselimit:-}" ] || fulllimit() { echo "$fselimit"; }
     fullrun run "$(git rev-parse HEAD)" 'test.full' '' ) > "$out.run" 2>&1
 }
 
@@ -74,6 +77,46 @@ t_fulllimitcut() {
   [ "$(jq -sc 'map([.how, .wall])' "$ST/suiteruns.jsonl" 2>&1)" = '[["full",null]]' ] \
     || fail "a full test pass whose suite command exited 124 was recorded with a wall: $(cat "$ST/suiteruns.jsonl" 2>&1) $(tail -c 300 "$T/$CASE/env.run")"
   [ "$(SUITERUNS=$ST/suiteruns.jsonl fulllimit)" = 14400 ] || fail "after a pass stopped at its limit, the next limit is $(SUITERUNS=$ST/suiteruns.jsonl fulllimit), not 14400"
+}
+
+# Bug caught (#2719): a first pass stopped at its limit with cases unrun was judged as a red run: nothing said it was
+# cut off or how many cases had not run, and its judge ran the suite command again (the whole suite, for one case).
+# The real fullrun() runs a stand-in suite that ends 2 of its 5 cases (one ok, one failed) and is then held past a
+# stand-in limit of 1 s, so the run's own clock (testclock()) stops it: its line is cut with 3 not run, its failed case
+# is listed, the suite command started once only, and the snapshot and the Foreman's status line show the reason.
+t_fullcut() {
+  setup '[]'; mkdir -p "$T/$CASE"
+  local d=$T/$CASE fselimit=1 snap line want
+  local fsecmd="echo run >> '$d/runs'; mkdir -p \"\$CONVEYOR_TEST_LOG/cases/ok\" \"\$CONVEYOR_TEST_LOG/cases/failed\" && : > \"\$CONVEYOR_TEST_LOG/cases/ok/one\" && : > \"\$CONVEYOR_TEST_LOG/cases/failed/two\"; printf '%s\n' 'TESTRUN cases=5' '== a.test.sh' '-- ok a.test.sh' '== b.test.sh' '-- FAIL b.test.sh' > \"\$CONVEYOR_TEST_LOG/files\"; exec sleep 60" # sleep: the stand-in suite must still run when the run's 1 s clock stops it
+  fserun "$d/env" '{}' CONVEYOR_LOAD_FACTOR=1
+  want='stopped at its time limit, 1 s, after 2 of 5 cases; 3 not run'
+  [ "$(ftl '[.state, .notRun, .reason]')" = "[\"cut\",3,\"$want\"]" ] \
+    || fail "a pass held past its limit after 2 of 5 cases was not recorded cut with 3 not run: $(ftl .) $(tail -c 400 "$d/env.run")"
+  [ "$(ftl '[.cases[] | [.case, .verdict]]')" = '[["b.test.sh","cut"]]' ] || fail "the cut pass does not list its failed case b.test.sh: $(ftl .cases)"
+  [ "$(wc -l < "$d/runs")" = 1 ] || fail "the cut pass ran the suite command again ($(wc -l < "$d/runs") runs): $(tail -c 400 "$d/env.run")"
+  snap=$(loop snapshot --fresh)
+  [ "$(jq -r '.fullTest.last.reason' <<<"$snap")" = "$want" ] || fail "the snapshot's fullTest does not show the cut reason: $(jq -c .fullTest <<<"$snap")"
+  # The status line is the one `foreman status` prints of the snapshot's suites (foreman/watch_jq.py SUITE).
+  line=$(jq -c '.suites[] | select(.kind == "full test")' <<<"$snap" \
+    | jq -r "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from foreman.watch_jq import SUITE; print(SUITE)' "$SRC/pylib") suiteline(0)")
+  [[ $line == "full test cut on "*": $want; failed cases: b.test.sh" ]] || fail "the Foreman's status line of the cut pass is '$line', not one with its reason"
+}
+
+# Bug caught (#2719 odd data): fullcut() must not claim a count of cases not run that it cannot know: with no total of
+# the cases selected, or one under the cases done (a stale count), notRun is null and the reason says so; with no
+# <worktree>.limit it names the limit given; and it lists each failed file of two, none of them run again.
+t_fullcutcount() {
+  local wt=$T/$CASE/wt got e
+  mkdir -p "$wt.testlog/cases/ok" || fail "the fixture could not be made"
+  : > "$wt.testlog/cases/ok/one"; : > "$wt.testlog/cases/ok/two"
+  local f='{"files": [{"file": "a.test.sh", "cases": []}, {"file": "b.test.sh", "cases": [{"name": "bb", "line": "x"}]}]}'
+  for e in 'none:' 'stale:TESTRUN cases=1'; do
+    printf '%s\n' "${e#*:}" > "$wt.testlog/files"
+    # In a subshell: lib/fulltest.sh sets the full test's globals, which the next case in this shell must not see.
+    got=$(export STATE=$T/$CASE/state.jsonl; . "$SRC/lib/fulltest.sh" && fullcut "$wt" test.full "$f" 7 | jq -c '[.reason, .notRun, [.cases[] | [.case, .verdict]]]')
+    [ "$got" = '["stopped at its time limit, 7 s, after 2 cases; the cases not run are not known",null,[["a.test.sh","cut"],["b.test.sh: bb","cut"]]]' ] \
+      || fail "fullcut() with the count '${e%%:*}' (${e#*:}) and no limit file gave $got"
+  done
 }
 
 # Bug caught (#2719): fulllimit() must read only the last whole run's wall (a run of some files has wall null), keep

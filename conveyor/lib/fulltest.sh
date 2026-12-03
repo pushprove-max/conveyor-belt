@@ -44,7 +44,7 @@
 # A run that cannot start (its worktree, its test slots) tested nothing: its line says why (state error).
 # $FULLTEST (fulltest.jsonl) keeps a line for each run as it ends and for each push anyway: time, id (12 hex digits of
 # its own), kind (run or anyway),
-# push (asked to push), sha (the commit run or pushed), state (passed, flaky, failed or error, with reason), exit, cases (a red
+# push (asked to push), sha (the commit run or pushed), state (passed, flaky, failed, error with reason, or cut: stopped at its time limit, with reason and notRun, fullcut()), exit, cases (a red
 # run's: each {case, line, runs: each run alone, passed, failed, timeout or killed, together: false (a release's
 # rerun only: true when it passed as the failed cases ran again together), verdict: flaky, fix, declined or
 # unconfirmed, why, issue, reused, and a fix case's area}; an anyway line's: those of the red run it pushed over), pushed ({ok, reason}; null:
@@ -312,7 +312,7 @@ fullpush() { # <commit> <card> <issue>
 }
 fullwait() { local _o=$CARDS/fulltest/step.out _r; mkdir -p "${_o%/*}" || return 1; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end. It makes its own folder, as fullrun() runs the worktree's setup through it before the worktree add can make the folder
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
-  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa='' lim
+  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa='' lim cut=null
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
     fullwait pushed fullpush "$sha" "$c" "$n"; fullline "$(jq -cn --arg s "$sha" --argjson p "$pushed" --arg by "$5" --slurpfile r <(printf '%s' "$6") \
@@ -355,7 +355,9 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     [ -z "$l" ] || f=$(jq -c --slurpfile l <(printf '%s' "$l") --rawfile run "$wt.files" '$l[0] as $l | .passed = ((.passed // []) + ([$l.files | to_entries[] | select(.value == "ok") | .key] - ($run | split("\n"))))' <<<"$f")
     # Each case run alone below runs in this worktree and starts a new log folder: the suite's counts are kept first.
     jq -c --slurpfile p <(suiteprog "$wt") '. + {counts: $p[0]}' "$FULLTEST.running" > "$FULLTEST.running.new" 2>/dev/null && mv -f "$FULLTEST.running.new" "$FULLTEST.running"
-    fullwait cases fulljudge "$wt" "$sha" "$3" "$f" || cases='[]'
+    # A pass stopped at its time limit (124) is cut (fullcut(), #2719): its cases not run are counted, and no case runs again.
+    if [ $rc = 124 ]; then state='cut'; cut=$(fullcut "$wt" "$3" "$f" "$lim") || cut=null; cases=$(jq -c '.cases // []' <<<"$cut")
+    else fullwait cases fulljudge "$wt" "$sha" "$3" "$f" || cases='[]'; fi
     # Push landed pushes a red run whose every failed case passed alone each time (flaky, on the flaky-test record):
     # the code passed, only the run did not (#1079 item 1). The run's state is flaky.
     if [ "$how" = push ] && jq -e 'length > 0 and all(.verdict == "flaky")' <<<"$cases" > /dev/null 2>&1; then
@@ -367,8 +369,8 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
   un=$(jq -c '[.[] | select(.verdict != "flaky" and .verdict != "fix") | {case, line, why}]' <<<"$cases") || un='[]'
   nu=$(jq length <<<"$un")
   [ "$nu" = 0 ] || echo "conveyor: full-test: $nu $([ "$nu" = 1 ] && echo 'failure not confirmed as a code bug' || echo 'failures not confirmed as code bugs'): no issue filed"
-  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" --argjson ys "$ys" \
-    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un, yieldSec: $ys}')"
+  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" --argjson ys "$ys" --slurpfile cut <(printf '%s' "$cut") \
+    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un, yieldSec: $ys} + ($cut[0] | if type == "object" then {reason, notRun} else {} end)')"
 }
 # The 1-minute load and the CPU count of the machine the tests run on, "<load> <cpus>": this one's, or the box's of a
 # release suite on a box over ssh or a devbox (lib/suitehost.sh hostssh()). Fails when either cannot be read.
@@ -446,11 +448,7 @@ fullagain() { # <worktree> <testfails() of the run> <units>
 fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
   local wt=$1 sha=$2 u us name runs outside code why cause x v issue reused out=() fix=() run="the full test suite" pass=0 n judged=0 again=null together side='' k=0 l r
   [ -z "${5:-}" ] || run="the suite run of $5"
-  us=$(jq -c --arg cmd "$3" '(.files | map(.file)) as $fs
-    | [(.files[] | .file as $f | if .cases == [] then {file: $f, case: null, line: (if .at then "the file failed naming no case (at \(.at))" else null end)}
-         else .cases[] | {file: $f, case: .name, line} end),
-       (.timeout.file // empty | select(IN($fs[]) | not) | {file: ., case: null, line: "it ran out of time"})]
-    | unique_by([.file, .case])[] | . + {name: (if .case == null then .file elif .file == $cmd or .file == "" then .case else "\(.file): \(.case)" end)}' <<<"$4")
+  us=$(fullunits "$3" "$4")
   n=$(grep -c . <<<"$us")
   if [ "$n" -gt 1 ] && [ -n "${5:-}" ]; then
     pass=1; relrec '.rerun = null'; rm -rf "$wt.testlog" "$wt.test"
