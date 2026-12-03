@@ -16,8 +16,13 @@ ends). Every line has `type` and `at` (when it was printed):
             readAt, when the read began, is not part of the answer; every read has a new one). None is
             built fresh: the snapshot's health.loop is read from loop.json and its process at each print (snapprint).
             Changes that come while one is built give one more after it, not one each. With no other for REFRESH
-            seconds, one is made anyway (refresh): what counts on the clock alone (a card stuck for want of output,
-            today's totals at midnight, a loop that ended in a way no notification shows) never stands still.
+            seconds while a card of the last snapshot's belt is in flight (not landed), or IDLE_REFRESH seconds while
+            none is, one is made anyway (refresh): what counts on the clock alone (a card stuck for want of output,
+            today's totals at midnight, a loop that ended in a way no notification shows) never stands still, and an
+            empty belt is not read again every REFRESH seconds. A snapshot is sent only on a change: when the sha256
+            of the snapshot less snapshotAt and snapshotAge (UNSENT: new at every read), with repoUrl and lastPushAt,
+            differs from the last line's; the reader keeps the last one it got. The first one of a stream (each
+            connection is a stream of its own) is always sent.
             A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
             of the snapshot last sent, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
   live      {cards: {<card>: {tokens, usd, usdKnown, notPriced, reading, atEnd, live: {turns, lastOutputAt, action}, files}}}: the running steps'
@@ -48,9 +53,10 @@ Whether the loop runs is whether the process loop.json names (its pid and start 
 lib/portable.sh's p_started) is alive: looked at with each poll, and its start time asked of ps with each beat and
 whenever loop.json changes, so a pid used again by another process is not taken for the loop.
 Test seams: CONVEYOR_WATCH_BEAT, CONVEYOR_WATCH_GITHUB (GITHUB_EVERY), CONVEYOR_WATCH_GITHUB_FIRST,
-CONVEYOR_WATCH_REFRESH (REFRESH).
+CONVEYOR_WATCH_REFRESH (REFRESH and IDLE_REFRESH both).
 """
 import datetime
+import hashlib
 import importlib
 import json
 import os
@@ -74,7 +80,11 @@ except Exception:  # noqa: BLE001 -- no table: the live dollars are unknown, nev
 BEAT = float(os.environ.get('CONVEYOR_WATCH_BEAT') or 10)
 GITHUB_EVERY = float(os.environ.get('CONVEYOR_WATCH_GITHUB') or 60)
 GITHUB_FIRST = float(os.environ.get('CONVEYOR_WATCH_GITHUB_FIRST') or 10)
-REFRESH = float(os.environ.get('CONVEYOR_WATCH_REFRESH') or 30)
+REFRESH = float(os.environ.get('CONVEYOR_WATCH_REFRESH') or 30)  # while a card is in flight
+IDLE_REFRESH = float(os.environ.get('CONVEYOR_WATCH_REFRESH') or 300)  # while none is: the empty belt does no work
+# New at every read of the same kept snapshot (commands/snapshot.sh snapsame dates it when it looked): no change of its
+# content, so left out of the hash that decides whether a snapshot line goes (Stream.content).
+UNSENT = ('snapshotAt', 'snapshotAge')
 LIVE_EVERY = 1.0
 RETRIED_TAIL = 262144  # the end of retried.jsonl the retried line reads: retry appends, so the newest are there
 RETRIED_KEEP = 50
@@ -257,6 +267,7 @@ class Stream:
         self.loop = self.loop_runs(True)  # whether the loop's process ran when last looked
         self.snapped = time.monotonic()  # when the last snapshot began: REFRESH counts from it
         self.sent_at = self.kept_at()  # the snapshotAt of the snapshot the reader has (kept_lag)
+        self.sent_hash = None  # the content of the last snapshot line sent (content): None, so the first always goes
 
     # ---- the pieces of a snapshot line that conveyor.sh snapshot does not give ----
     def origin(self):
@@ -341,24 +352,48 @@ class Stream:
                     err = (run.stderr.strip().splitlines() or ['exit %d' % run.returncode])[-1]
                 Out.send('error', error=('the snapshot failed: %s' % err)[:300])
                 continue
-            extra = dict(repoUrl=self.repo_url, lastPushAt=self.last_push())
-            # The snapshot holds the live records as they were when it began; a live line sent while it was built is
-            # newer, and the reader drops its live fields with each snapshot. So the live fields as they are now
-            # follow it at once, and no live line comes between the two.
-            with self.emit:
-                with self.cond:
-                    self.belt = {b.get('card'): b for b in snap.get('belt') or [] if isinstance(b, dict)}
-                    self.models = (snap.get('health') or {}).get('models') or {}
-                    self.sent_live = None
-                # A kept snapshot is as old as its age (conveyor.sh snapshot): one whose build began before this read
-                # did not read the change asked for, so the next kept one owes it.
-                took, age = time.monotonic() - began, snap.get('snapshotAge')
-                if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0:
-                    self.owed = why if age > took else None
-                    took = age
-                self.sent_at = time.time() - took
-                Out.send('snapshot', why=why, took=round(took, 3), snap=snap, **extra)
-                self.send_live()
+            self.send_snapshot(why, began, snap)
+
+    @staticmethod
+    def content(snap, extra):
+        """The sha256 of what a snapshot line tells its reader: the snapshot less UNSENT, and the line's extra fields."""
+        body = {k: v for k, v in snap.items() if k not in UNSENT}
+        return hashlib.sha256(json.dumps([body, extra], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+    def send_snapshot(self, why, began, snap):
+        """The snapshot line of <snap>, whose build began at <began> (monotonic), asked for as <why>; none when its
+        content is the last line's: the reader already has it."""
+        extra = {'repoUrl': self.repo_url, 'lastPushAt': self.last_push()}
+        # The snapshot holds the live records as they were when it began; a live line sent while it was built is
+        # newer, and the reader drops its live fields with each snapshot. So the live fields as they are now
+        # follow it at once, and no live line comes between the two.
+        with self.emit:
+            # A kept snapshot is as old as its age (conveyor.sh snapshot): one whose build began before this read
+            # did not read the change asked for, so the next kept one owes it.
+            took, age = time.monotonic() - began, snap.get('snapshotAge')
+            if isinstance(age, (int, float)) and not isinstance(age, bool) and age >= 0:
+                self.owed = why if age > took else None
+                took = age
+            digest = self.content(snap, extra)
+            if digest == self.sent_hash:
+                return  # the reader keeps the last one, and its live fields: nothing it shows is new
+            self.sent_hash = digest
+            with self.cond:
+                self.belt = {b.get('card'): b for b in snap.get('belt') or [] if isinstance(b, dict)}
+                self.models = (snap.get('health') or {}).get('models') or {}
+                self.sent_live = None
+            self.sent_at = time.time() - took
+            Out.send('snapshot', why=why, took=round(took, 3), snap=snap, **extra)
+            self.send_live()
+
+    def refresh_every(self):
+        """The seconds with no other snapshot after which one is made (refresh): REFRESH while a card of the last
+        snapshot sent is in flight (on the belt and not landed: a landed one waits only for its push, a record
+        change), or before one was sent; IDLE_REFRESH when none is."""
+        with self.cond:
+            if self.models is None:
+                return REFRESH
+            return REFRESH if any(not b.get('landed') for b in self.belt.values()) else IDLE_REFRESH
 
     def kept_at(self):
         """The kept snapshot's snapshotAt as a time: snapshot.json's mtime, as commands/snapshot.sh dates it; None when
@@ -559,7 +594,7 @@ class Stream:
             now = time.monotonic()
             if not self.started and (self.first_github.is_set() or now >= first_by):
                 self.start()
-            wait = min(beat, self.snapped + REFRESH, now + POLL) - now
+            wait = min(beat, self.snapped + self.refresh_every(), now + POLL) - now
             if live_due:
                 wait = min(wait, live_last + LIVE_EVERY - now)
             if not self.started:
@@ -598,7 +633,7 @@ class Stream:
             if live_due and now >= live_last + LIVE_EVERY:
                 live_due, live_last = False, now
                 self.send_live()
-            if self.started and now >= self.snapped + REFRESH:
+            if self.started and now >= self.snapped + self.refresh_every():
                 self.snapped = now  # asked once: the snapshot thread sets it again when it begins
                 self.ask('refresh')
             if now >= beat:
