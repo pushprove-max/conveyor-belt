@@ -86,6 +86,9 @@ t_warmpingresume() {
   jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
   [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "ok" and (.model | type == "string" and . != "") and .tokens.claude > 0 and (.usage | type) == "object"' "$T/$CASE/warmrec" > /dev/null \
     || fail "warmstop c7 7 <worktree> <pid> did not record one warm line, result ok, with the ping's model, tokens and usage: $(cat "$T/$CASE/warmrec")"
+  # Bug caught: the warm line had no time of the ping's end, so the Board drew the ping at the end of the review.
+  jq -e '(.pingedAt | type == "string" and test("Z$")) and (.pingedAt | fromdate) <= (.time | fromdate)' "$T/$CASE/warmrec" > /dev/null \
+    || fail "warmstop c7 7 <worktree> <pid> recorded a warm line with no pingedAt at or before its time: $(cat "$T/$CASE/warmrec")"
   recok "$T/$CASE/warmrec" "warmstop()"
   [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "the fix 50 s after the ping (300 s after the build) did not resume the pinged session: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix after the ping has no resumedFix true: $(cat "$T/$CASE/fix")"
@@ -233,6 +236,21 @@ t_warmpingsubscription() {
   [ "$RC" = 0 ] || fail "session1 <worktree> brief build, then warmping <worktree>, exited $RC: $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/pingroutes" 2>&1)" = subscription ] \
     || fail "warmping <worktree>, run where PROXY_NOW is 1, after a build on the subscription (PROXY_NOW not set, a builder fallback proxy configured), did not take the subscription: $(cat "$STUB/pingroutes" 2>&1)"
+}
+
+# Bug it catches: the warm line's pingedAt was not the ping's end, so the Board drew the ping's bar after it ended:
+# warmping() took the time after it read the ping's output (a read that crosses a second), or warmstop() wrote the
+# record's own time (after the judge) there. The clock is a plain EPOCHSECONDS at 1800000000 that each jq call of
+# warmping()'s own shell moves 5 s on (its first one reads the ping's output), and warmstop() records the line now.
+t_warmpingendtime() {
+  serenacase '[]'; pingstub || fail "the ping stub could not be put in $STUB"; buildstream 60000
+  fx_in "$SERENAWT"' && echo "{}" > "$w.settings" && session1 "$w" brief build > /dev/null || exit 3
+    unset EPOCHSECONDS; EPOCHSECONDS=1800000000; jq() { EPOCHSECONDS=$((EPOCHSECONDS + 5)); command jq "$@"; }
+    warmping "$w" || exit 4; unset -f jq; : & p=$!; wait "$p"; warmstop c7 7 "$w" "$p"'
+  [ "$RC" = 0 ] || fail "session1 <worktree> brief build, then warmping <worktree> and warmstop c7 7 <worktree> <pid>, exited $RC: $(cat "$T/$CASE/run.out")"
+  jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
+  [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.pingedAt == "2027-01-15T08:00:00Z" and .sec == 0 and .time != .pingedAt' "$T/$CASE/warmrec" > /dev/null \
+    || fail "warmping <worktree> on a ping that ended at 1800000000 (2027-01-15T08:00:00Z), its output read 5 s later, then warmstop c7 7 <worktree> <pid>, did not record one warm line with pingedAt the ping's end and sec 0: $(cat "$T/$CASE/warmrec")"
 }
 
 # Bug it catches: spent() (SPENTSTEPS, lib/records.sh, and SPEND of pylib/views.py, which CONVEYOR_PY_VERIFY holds to

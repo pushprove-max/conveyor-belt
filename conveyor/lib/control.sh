@@ -1678,7 +1678,13 @@ control() { # [action [arguments]]
     # (CONVEYOR_HOLDBY=split: splitcheck(), lib/slices.sh, and revive(), lib/run.sh): the entry keeps the sum of the
     # text the owner said yes to, which its parts read (relbody(), lib/pick.sh). Bug: without it a part lost the
     # approved text, and after a later pick removed the kept body (rehold()), got the title and body edited after the yes.
-    hold) [ $# != 0 ] && nums "$@" || { bad; return; }; f='.held = (.held + ($v | map(tonumber)) | unique)'
+    # Any other hold (the owner's) leaves out each umbrella a split holds already (splitholds()): it is held, and its
+    # entry stays. Bug: the owner's `control hold` of such an umbrella took the entry out, with the same outcome.
+    hold) [ $# != 0 ] && nums "$@" || { bad; return; }
+      if [ "${CONVEYOR_HOLDBY:-}" != split ]; then x=$(splitholds "$c" "$@") || return 1
+        [ -z "$x" ] || { x=" $(cut -f1 <<<"$x" | tr '\n' ' ')"; for o in "$@"; do [[ $x == *" $o "* ]] || rl+=("$o"); done
+          [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
+      fi; f='.held = (.held + ($v | map(tonumber)) | unique)'
       [ "${CONVEYOR_HOLDBY:-}" = split ] || f+=' | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
     # adopt: the filing hooks' hold (foreman/foreman.sh filed) of the issues named: each one opened in a span of
     # startHeld, or after the filing mark (the owner may select Queue while a command files several), that

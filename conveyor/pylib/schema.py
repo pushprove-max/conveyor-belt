@@ -507,6 +507,7 @@ class CardRecord(Shape):
     unread: AStr = ABSENT
     retriedAt: Annotated[str, ALT, date] = ABSENT
     judgedAt: Annotated[str, ALT, date] = ABSENT
+    pingedAt: Date = ABSENT
     head: AStr = ABSENT
     yesFrom: ANum = ABSENT
     paths: AStrs = ABSENT
@@ -674,6 +675,7 @@ def card_rules(r):
         g("flaky") is None or step == "pushed",
         "trust" not in r or step == "review",
         "scope" not in r or step == "review",
+        "pingedAt" not in r or step == "warm",
         ("stop" in r) == ("pass" in r or "rounds" in r),
         g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),

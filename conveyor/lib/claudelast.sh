@@ -175,13 +175,14 @@ warmdue() { # <worktree>
 # lose no rule they refuse with. With the card's guards off, no tool that asks for a permission (Bash, Edit, Write, an
 # MCP tool) may run, as a headless session refuses each one, and a read the card denies stays denied. Told
 # WARMPROMPT, under WARMWAIT seconds. Its fields
-# (SESSIONREAD: model, sec, tokens, usage, stats), with ok, go as one line to <worktree>.warm, for warmstop() to record.
+# (SESSIONREAD: model, sec, tokens, usage, stats), with ok and pingedAt (when it ended: warmstop() records it once the
+# judge has run, and the Board draws the ping's bar to end there), go as one line to <worktree>.warm, for warmstop().
 # When it answered (a result that is no error, of that same session) and its last answer read the session's cache
 # (cache_read_input_tokens over 0), the record's end is now and its ctx that answer's context (CLCTX), so a fix after
 # the review resumes it (fixresume()). Fails, with ok false and its reason and the record unchanged, when it did not:
 # an answer that read no cache found the cache cold, so keepwarm() sends no more pings.
 warmping() { # <worktree>
-  local id m a b f ok=false ctx o=$1.warm.out d mc pn rd why
+  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why
   id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) \
     && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) && mc=$(jq -re '.mcp | if . == null then "" else objects | tojson end' "$1.claudelast" 2>/dev/null) \
     && pn=$(jq -re '.proxyNow | booleans | if . then "1" else "" end' "$1.claudelast" 2>/dev/null) || return 1
@@ -190,6 +191,7 @@ warmping() { # <worktree>
     sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
     exec timeout --kill-after=5 "$WARMWAIT" claude -p --resume "$id" --max-turns 1 --model "$m" --permission-mode default --disallowedTools "$d" --setting-sources "" --strict-mcp-config "${sa[@]}" "${s[@]}" \
       --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$WARMPROMPT" > "$o" 2>/dev/null 8>&- )
+  pe=$EPOCHSECONDS # the ping's end, before its output is read: that read may cross a second
   ! jq -Rne --arg id "$id" 'any(inputs | fromjson? | objects; .type == "result" and .is_error == false and .session_id == $id)' "$o" >/dev/null 2>&1 || ok=true
   why="the ping got no answer of the session it resumed"
   if [ "$ok" = true ]; then # an answer that read none of the session's cache wrote it again at full price: the cache had gone cold
@@ -198,9 +200,9 @@ warmping() { # <worktree>
     [[ $rd =~ ^[0-9]+\ [0-9]+$ ]] || { ok=false; why="the ping's answer has no cache read and cache write tokens"; }
     [ "$ok" = false ] || [ "${rd%% *}" -gt 0 ] || { ok=false; why="the ping read none of the session's cache (cache write ${rd##* } tokens): the cache had gone cold"; }
   fi
-  f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((EPOCHSECONDS - b))" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
-  jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((EPOCHSECONDS - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
-  jq -c --argjson ok "$ok" --arg why "$why" 'del(.ok, .effort) + {ok: $ok} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
+  f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((pe - b))" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)
+  jq -e 'objects' <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$m" --argjson s "$((pe - b))" '{model: $m, sec: $s, unread: "the ping output could not be read"}')
+  jq -c --argjson ok "$ok" --arg why "$why" --argjson e "$pe" 'del(.ok, .effort) + {ok: $ok, pingedAt: ($e | todate)} + (if $ok then {} else {reason: $why} end)' <<<"$f" >> "$1.warm" 2>/dev/null
   [ "$ok" = true ] || return 1
   ctx=$(jq -rRn "$CLCTX" "$o" 2>/dev/null)
   jq -c --argjson e "$EPOCHSECONDS" --arg c "$ctx" '.end = $e | if $c | test("^[0-9]+$") then .ctx = ($c | tonumber) else . end' "$1.claudelast" > "$1.claudelast.new" 2>/dev/null \

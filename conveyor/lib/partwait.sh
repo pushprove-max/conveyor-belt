@@ -66,7 +66,7 @@ partfree() { # <the record's cards json> <the card lines read, one a line> [look
   printf '%s' "$f"
 }
 # A jq def: cardends, the last end line (landed, closed, blocked or pushed) of each card of the card lines on jq's
-# input, by card (tcfirst(), below; tcback(), lib/pickplan.sh).
+# input, by card (tcfirst() and umbrellagate(), below; tcback(), lib/pickplan.sh).
 CARDENDS='def cardends: [inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries; '
 # The cards testpick() gives back with no one asked (TCRETRY below, its reason), one a line: each card of an entry of
 # <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
@@ -493,12 +493,26 @@ umbrellaback() { # <issue> [fresh]
 # umbrellas(): their current cards, PLAINSHUT in lib/grow.sh): the card records lock, left in GHGATEFD and held until gh
 # has ended (as idlegate(), lib/push.sh), and each card still has its plain shut line. A `retry <umbrella>`
 # (umbrellaback(), above, under that lock) moves it to the retried records. Bug: a retry that ended after umbrellas()
-# read the records queued the slice again, and the umbrella still closed.
+# read the records queued the slice again, and the umbrella still closed. The plain shut line must be the card's last
+# end line (landed, pushed, closed or blocked), and the card still its slice's current card: no entry of TACARDS has it
+# in its was. Both writers take that lock too: `shut <card> --done` (its line's append) and `land-branch <slice>`
+# (slicetake(), lib/lane.sh, under locked). Bug: the old shut line still closed the umbrella after land-branch made a
+# new card current, and after `shut --done` said the slice was done the close comment said it still had to be built.
 umbrellagate() {
-  local ok
+  local ok tc
   { exec {GHGATEFD}>>"$STATE"; } 2>/dev/null && flock "$GHGATEFD" || { echo "conveyor: the card records lock could not be taken" >&2; return 1; }
-  ok=$(endedrecs && echo && recs) && ok=$(jq -s --arg c "${CUT:-}" --arg shut "$SHUT" --arg own "$OWNSHUT" "$PLAINSHUT"'. as $in | ($c | split(" ") - [""]) as $c
-    | $c != [] and all($c[]; . as $d | any($in[]; .card == $d and plainshut($shut; $own)))' <<<"$ok" 2>/dev/null) || { echo "conveyor: the card records could not be read again before the close" >&2; return 1; }
+  # The record of the cards with no GitHub issue: absent is no entry; else its cards a list of objects, each was absent,
+  # null or a list. Any other shape is refused: whether a card was taken over cannot be told.
+  if [ ! -e "$TACARDS" ]; then tc='[]'
+  elif ! tc=$(jq -ce '.cards | arrays | select(all(.[]; type == "object" and (.was // [] | type == "array")))' "$TACARDS" 2>/dev/null); then
+    echo "conveyor: $TACARDS is not one this release reads before the close (its cards not a list of objects, or a was not a list)" >&2; return 1
+  fi
+  # The record's cards go on jq's input, its first line, never as an argument: its split entries keep their bodies, and
+  # an argument over Linux's 128 KiB limit stops jq from starting.
+  ok=$(printf '%s\n' "$tc" && endedrecs && echo && recs) && ok=$(jq -Rn --arg c "${CUT:-}" --arg shut "$SHUT" --arg own "$OWNSHUT" "$PLAINSHUT$CARDENDS"'input | fromjson as $tc
+    | cardends as $end | ($c | split(" ") - [""]) as $c
+    | $c != [] and all($c[]; . as $d | $end[$d] as $e
+      | $e != null and ($e | plainshut($shut; $own)) and (any($tc[] | .was // [] | .[]; . == $d) | not))' <<<"$ok" 2>/dev/null) || { echo "conveyor: the card records could not be read again before the close" >&2; return 1; }
   [ "$ok" = true ] && return 0
-  echo "conveyor: a slice card it names as shut (${CUT:-none named}) was given back since this turn read the records, so it waits for that slice again" >&2; return 1
+  echo "conveyor: a slice card it names as shut (${CUT:-none named}) was given back, taken over by another card or ended otherwise since this turn read the records, so it waits for that slice again" >&2; return 1
 }

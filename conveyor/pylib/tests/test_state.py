@@ -96,6 +96,7 @@ GOOD = [
     line("pushed", flaky={"files": ["a"], "issues": []}, pr=4, kind="check", check="c", log="l"),
     line("blocked", "fail", waitsOn="c0", retriedAt=T, retriedWhy="w", speedcheck=2, **{"class": "build"}),
     line("judge", of="review"),
+    line("warm", pingedAt=T),
     line("rebase", port=True),
 ]
 ODD = {"x": [1]}
@@ -122,7 +123,8 @@ def fixtures():
     out += [{**o, "step": "future"} for o in out if isinstance(o.get("step"), str)]
     texts = [json.dumps(o) for o in out]
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
-                    json.dumps(line("picked", newField=1)), json.dumps(line("review", scope="partial")), json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
+                    json.dumps(line("picked", newField=1)), json.dumps(line("review", scope="partial")), json.dumps(line("picked", scope="fix")), json.dumps(line("picked", pingedAt=T)),
+                    json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
                     json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
                     json.dumps(line("picked", lane=1.5)),
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
@@ -209,6 +211,12 @@ class Check(Folder):
         # A review line's scope other than whole, fix or reused (bug: a scope cardreview() never writes, taken by both checks).
         scope = texts.index(json.dumps(line("review", scope="partial"))) + 1
         self.assertIn(scope, refused, f"check.jq took a review line of scope partial: {texts[scope - 1]}")
+        # A valid scope on a line other than review (bug: both checks lost the review-step limit, so they still agree).
+        scope = texts.index(json.dumps(line("picked", scope="fix"))) + 1
+        self.assertIn(scope, refused, f"check.jq took a picked line of scope fix: {texts[scope - 1]}")
+        # A ping's end time off a warm line (bug: a pingedAt warmping() never writes there, taken by both checks).
+        ping = texts.index(json.dumps(line("picked", pingedAt=T))) + 1
+        self.assertIn(ping, refused, f"check.jq took a picked line with pingedAt: {texts[ping - 1]}")
         # willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and a picked line (bug: a time
         # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by either check).
         will = {texts.index(t) + 1 for t in WILLBAD}
@@ -375,6 +383,8 @@ class Load(unittest.TestCase):
         for machine in ({"kind": "local"}, {"kind": "devbox", "idleStop": "1h", "size": "s", "tag": "t", "box": "b"},
                         {"kind": "ssh", "dir": "~/x", "target": "h"}):
             self.assertEqual(schema.load_control({**good, "suiteMachine": machine}).suiteMachine, machine)
+        # Bug: load_control() took the rules but dropped the rule a newer engine added.
+        self.assertEqual(schema.load_control(good).rules, good["rules"], "load_control dropped rules.laterRule")
         for k, v in (("rules", {**seed["rules"], "push": "yes"}), ("rules", {"serena": ["lint"]}), ("cards", {"7": {"builder": {"model": 1}}}),
                      ("cards", {"7": {"tester": choice}}), ("startHeld", [{"from": "1", "to": None}]), ("released", {"7": 5}),
                      ("released", {"7": {"at": "t"}}), ("onboarded", {"at": 1, "rules": []}), ("pickBack", {"at": "t"}),
@@ -412,6 +422,17 @@ class Load(unittest.TestCase):
         self.assertEqual([jt.conform(n, v) for v in (1, None, "1")], [True, True, False])
         self.assertEqual([jt.conform(m, v) for v in ({"a": "b", "c": [1]}, {"a": 1})], [True, False])
         self.assertTrue(jt.shaped(shape, {"n": None, "m": {}}))
+        # Bug: schema.py or controlrecord.py (what state.py append cards imports) lost its postponed annotations, so
+        # on Python 3.9 their `X | Y` fields fail at the import; on a newer Python only text annotations show that.
+        from dataclasses import fields, is_dataclass
+        record = importlib.import_module("pylib.controlrecord")
+        for mod in (schema, record):
+            shapes = [c for c in vars(mod).values() if is_dataclass(c) and c.__module__ == mod.__name__]
+            self.assertTrue(shapes, f"{mod.__name__} has no Shape")
+            for c in shapes:
+                for f in fields(c):
+                    self.assertIsInstance(f.type, str, f"{mod.__name__}.{c.__name__}.{f.name}: its type is no text")
+                self.assertEqual(len(jt.spec(c)), len([f for f in fields(c) if not f.metadata.get("extra")]), c.__name__)
 
 
 if __name__ == "__main__":

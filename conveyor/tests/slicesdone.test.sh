@@ -134,6 +134,46 @@ t_slicesdoneretrygate() {
     || fail "umbrellas() closed or released #7, or did not say why not, after retry 7 queued slice C again between its read and the close (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: umbrellagate() read only that C still had a plain shut line, so `land-branch C` after umbrellas() read
+# the records (pickbranch() under the lock, which makes a new card C's current card: slicetake()) still let #7 close
+# while that card was open. The case runs land-branch's own locked pickbranch inside the turn's gh_write(), after the
+# read and before the gate: the whole land-branch command also builds and reviews the card, which proves nothing here.
+t_slicesdonetakegate() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  fx_in 'eval "sd_$(declare -f gh_write)"; gh_write() { locked pickbranch "$SDC" 0 "Part 3" "$(git rev-parse HEAD)" "$SDC" > "$STUB/take.out" || exit 8; sd_gh_write "$@"; }; umbrellas "$(asked)"'
+  [ "$(jq -r --arg c "$SDC" '.cards[] | select(.id == $c) | .was' "$ST/testactions/cards.json" 2>/dev/null | jq -c .)" = "[\"$SDC\"]" ] \
+    || fail "pickbranch inside the close of #7 did not make a new card current for slice C: $(cat "$ST/testactions/cards.json" "$STUB/take.out" 2>&1) $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    && grep -qF "(conveyor: a slice card it names as shut ($SDC) was given back, taken over by another card or ended otherwise" "$T/$CASE/run.out" \
+    || fail "umbrellas() closed #7, or did not say why not, after pickbranch made $(cat "$STUB/take.out") slice C's current card between its read and the close (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: umbrellagate() read only that C still had a plain shut line, so `shut C --done` after umbrellas() read
+# the records left that line, and #7 closed with a comment that said C was shut without landing, so not built.
+t_slicesdonedonegate() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  fx_in 'eval "sd_$(declare -f gh_write)"; gh_write() { loop shut "$SDC" --done > "$STUB/done.out" 2>&1 || exit 8; sd_gh_write "$@"; }; umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ ! -e "$STUB/closed" ] \
+    && grep -qF "(conveyor: a slice card it names as shut ($SDC) was given back, taken over by another card or ended otherwise" "$T/$CASE/run.out" \
+    || fail "umbrellas() closed #7 as with C shut without landing, or did not say why not, after shut $SDC --done between its read and the close (exit $RC): $(cat "$STUB/done.out" "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: umbrellagate() gave jq the Tests page card record as an argument, so once split entries and their
+# bodies grew it past Linux's 128 KiB argument limit, jq did not start and #7 never closed with C plainly shut.
+t_slicesdonebiggate() {
+  local out
+  sdclose '{"reason": "ALREADY-DONE: src/app.sh does it"}'
+  out=$(loop shut "$SDC" 2>&1) || fail "shut $SDC failed: $out"
+  jq -c '.cards[0].body = ("Do it. " * 30000)' "$ST/testactions/cards.json" > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/testactions/cards.json"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    || fail "umbrellas() did not close #7 with C plainly shut and a cards record of $(wc -c < "$ST/testactions/cards.json") bytes (exit $RC): $(cat "$STUB/closed" 2>&1) $(cut -c1-600 "$T/$CASE/run.out")"
+}
+
 # Bug it catches: umbrellagate() let the card records lock go before gh had ended, so a `retry 7` (which takes that
 # lock) could queue C again while gh still sent the close. The gh stub's close (close-cmd) tries the lock without a wait.
 t_slicesdonegatelock() {

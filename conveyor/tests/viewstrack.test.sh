@@ -355,6 +355,21 @@ t_trackjudgeat() {
     || fail "a judge line with judgedAt :45 written at :50, and one with none at :59, are not drawn to end at :45 and :59: $out"
 }
 
+# A keep-warm ping that ended at :40 (pingedAt, warmping()), its line written at :50 by warmstop() after the judge.
+# Bug caught: the ping's record ended at its line's time, so the Board drew its bar at the end of the review, not when
+# the ping ran. A warm line with no pingedAt (an older line) still ends at its time.
+t_trackwarmat() {
+  local out
+  jq -nc 'def g($s; $t; $x): {card: "c1", issue: 7, step: $s, time: "2026-11-01T00:00:\($t)Z", result: "ok", tokens: {claude: 0, codex: 0}, reason: ""} + $x;
+    g("picked"; "00"; {}), g("warm"; "50"; {model: "m", sec: 3, pingedAt: "2026-11-01T00:00:40Z"}), g("warm"; "59"; {model: "m", sec: 2})' > "$T/$CASE/rec" \
+    && jq -cs --argjson max 3 --arg nodeps "" --arg yes "" --arg lintyes "" --arg shut "" --arg ownshut "" --arg engshut "" -f "$SRC/jq/rows.jq" "$T/$CASE/rec" > "$T/$CASE/rows" \
+    || fail "the rows of the fixture could not be made"
+  out=$(jq -c "$(<"$SRC/jq/track.jq")"' sort_by(.card)[] | track(null; null) | [.records[] | select(.name | startswith("warm")) | [.at, .sec]]' "$T/$CASE/rows") \
+    || fail "the track of a card with two warm lines could not be drawn: $out"
+  [ "$out" = '[["2026-11-01T00:00:40Z",3],["2026-11-01T00:00:59Z",2]]' ] \
+    || fail "a warm line with pingedAt :40 written at :50, and one with none at :59, are not drawn to end at :40 and :59: $out"
+}
+
 # A judge line is a step of the card's steps, which the Board prices by step and model (dashboard_limit_pricing.py)
 # and the snapshot's metrics timeline lists. Bugs caught: fold() left the judge line out of the steps, so the judge's
 # tokens and cost were in no total; and a judge step taking the review's 30 seconds in place of its own 12.

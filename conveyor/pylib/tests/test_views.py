@@ -128,6 +128,18 @@ class Rows(unittest.TestCase):
         self.assertIn('"tokens":{"claude":2.50,"codex":0}', out)
         self.assertIn('"tokens":{"claude":2.5,"codex":0}', out)
 
+    def test_warm_bar_ends_at_pinged_at_in_the_python_snapshot(self):
+        """Bug caught: a keep-warm ping that ended at :40 (pingedAt) and whose line warmstop() wrote at :50, after the
+        judge, was drawn as ending at :50: rowsview.py did not keep pingedAt on the log, or track.py did not read it. A
+        warm line with no pingedAt (an older line) still ends at its time."""
+        lines = [line("picked", time="2026-11-01T00:00:00Z", title="t"),
+                 line("warm", time="2026-11-01T00:00:50Z", model="m", sec=3, pingedAt="2026-11-01T00:00:40Z"),
+                 line("warm", time="2026-11-01T00:00:59Z", model="m", sec=2)]
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        got = [[r["at"], r["sec"]] for r in track.track(json.loads(out)[0], None, None)["records"] if r["name"].startswith("warm")]
+        self.assertEqual(got, [["2026-11-01T00:00:40Z", 3], ["2026-11-01T00:00:59Z", 2]])
+
     def test_judge_bar_ends_at_judged_at_in_the_python_snapshot(self):
         """Bug caught: the Python snapshot (this rows view, then snapshot/track.py) drew a judge whose call ended at :45
         (judgedAt) and whose line was written at :50, after the declined list's lock, as ending at :50: rowsview.py
