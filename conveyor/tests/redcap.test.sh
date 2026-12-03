@@ -223,3 +223,18 @@ t_turnaskbig() {
   [ -s "$STUB/limsec" ] && [ "$(sort -u "$STUB/limsec")" = 90 ] \
     || fail "at load factor 3 the limit questions did not get 90 s each: $(tr '\n' ' ' < "$STUB/limsec" 2>/dev/null)"
 }
+
+# Bug it catches: reading fresh (a card's after reading, lib/cardland.sh) waited a fixed 40 s for an asker already at
+# the limit question, while at load factor 3 that question has 90 s (t_turnaskbig): the waiter gave up first and the
+# card ended with no after reading. t_turnaskbig asks through guardread ask, which takes the lock with no wait, so it
+# does not reach this wait. The flock() wrapper records the wait reading fresh gives the limit lock (fd 7): 100 s, the
+# 90 s question and 10 s more. The lock is free here, so the real flock takes it at once and the reading is kept.
+t_readingfreshwait() {
+  setup "[$(issue 5 2026-01-01)]"
+  export CONVEYOR_LIMIT_CMD='echo "{\"seven_day\":{\"utilization\":42}}"'
+  fx_in 'export CONVEYOR_LOAD_FACTOR=3; flock() { [ "$1 ${3:-}" != "-w 7" ] || echo "$2" >> "$STUB/waitsec"; command flock "$@"; }
+    reading fresh; lastread | jq -r .pct'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = 42 ] || fail "reading fresh kept no reading (exit $RC): $(tail -c 400 "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/waitsec" 2>/dev/null)" = 100 ] \
+    || fail "at load factor 3 reading fresh waited for the limit lock for $(tr '\n' ' ' < "$STUB/waitsec" 2>/dev/null) s, not 100 s"
+}
