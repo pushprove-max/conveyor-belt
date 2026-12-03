@@ -410,10 +410,12 @@ t_shacceljqtz() {
   out=$(shaccel_env -u TZ PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"
     [ "$(type -t jq)" = builtin ] || exit 9
     jq -nr "0 | strflocaltime(\"%H\")" > /dev/null
-    echo "$(export TZ=Asia/Tokyo; jq -nr "0 | strflocaltime(\"%H\")") $(export TZ=Etc/GMT+5; jq -n "0 | localtime | .[3]")"' _ "$L" 2>&1) \
+    echo "$(export TZ=Asia/Tokyo; jq -nr "0 | strflocaltime(\"%H\")") $(export TZ=Etc/GMT+5; jq -n "0 | localtime | .[3]") $(export TZ=Etc/GMT-7; jq -n "0 | localtime | .[3]")"' _ "$L" 2>&1) \
     || fail "the run exited $?: $out"
-  [ "$out" = '09 19' ] \
-    || fail "with no TZ, then export TZ=Asia/Tokyo (jq -nr '0 | strflocaltime(\"%H\")') and TZ=Etc/GMT+5 (jq -n '0 | localtime | .[3]') in subshells: want 09 19; got: $out"
+  # localtime runs in two zones 12 hours apart (hours 19 and 7): a localtime that answers in this machine's zone
+  # gives one hour twice, so it fails on every host, also one in UTC-5, where one zone alone would pass.
+  [ "$out" = '09 19 7' ] \
+    || fail "with no TZ, then export TZ=Asia/Tokyo (jq -nr '0 | strflocaltime(\"%H\")'), TZ=Etc/GMT+5 and TZ=Etc/GMT-7 (jq -n '0 | localtime | .[3]') in subshells: want 09 19 7; got: $out"
 }
 
 # Bug caught: a filter that stops before the end of a named input file (first(inputs)) leaves the file open in the
