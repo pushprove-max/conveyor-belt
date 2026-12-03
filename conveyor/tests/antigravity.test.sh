@@ -16,7 +16,9 @@
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# A stub `agy` on PATH ($STUB): `agy models` lists two models, as agy does (a slug, then its name); any other call
+# A stub `agy` on PATH ($STUB): `agy models` lists two models, as agy does (a slug, then its name); `agy conversations
+# clean <id>` (tidy() after a card lands, agypurge() in lib/claudelast.sh) does nothing, so it does not write over the
+# session's files that the cases read; any other call
 # keeps its arguments, one a line (agy-args), its folder (agy-dir) and what it was given on stdin (agy-in), then runs
 # $STUB/agy-cmd, its output kept in agy-out too.
 agysetup() { # <issues json>
@@ -28,6 +30,7 @@ agystub() {
 #!/usr/bin/env bash
 set -o pipefail
 [ "$1" != models ] || { printf '%s\n' 'gem-1                Gem 1' 'gem-2-high           Gem 2 (High)'; exit 0; }
+[ "$1" != conversations ] || exit 0
 printf '%s\n' "$@" > "$STUB/agy-args"; pwd > "$STUB/agy-dir"; cat > "$STUB/agy-in"
 . "$STUB/agy-cmd" | tee "$STUB/agy-out"
 EOF
