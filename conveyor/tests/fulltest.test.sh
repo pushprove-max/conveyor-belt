@@ -73,10 +73,12 @@ t_fullpush() {
 # The suite of t_fullred, a runner of five files that honours CONVEYOR_TEST_RERUN as conveyor.sh's own runner does
 # (a file listed as passed is not run): code.test fails once a.txt holds the card's line (a landed commit breaks it),
 # old.test always fails (it failed before any landing), flaky.test fails only in the whole run, net.test fails with a
-# refused connection (the network), ok.test passes.
+# refused connection (the network), ok.test passes. With $STUB/full-slow, the whole run takes a second more than its
+# files, so its wall time can be told from 0 and from its files' seconds summed.
 ftsuite() {
   cat > "$STUB/full-cmd" <<'EOF'
 rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log; rc=0; echo "$(git rev-parse HEAD) ${rr:+alone}" >> "$STUB/fulls"
+[ -n "$rr" ] || [ ! -e "$STUB/full-slow" ] || sleep 1 # sleep: time the whole run spends in no file
 one() { # <file> <case> <1: it fails> <its failure>
   [ -z "$rr" ] || ! grep -qxF "pass"$'\t'"$1" "$rr" || return 0
   echo "== $1"; echo "== $1" >> "$log"
@@ -96,7 +98,7 @@ EOF
 t_fullred() {
   setup "[$(issue 7 2026-01-01)]"
   local A O0 c s
-  tune '.test.full = ". \"$STUB/full-cmd\""'; ftsuite
+  tune '.test.full = ". \"$STUB/full-cmd\""'; ftsuite; : > "$STUB/full-slow"
   ftland; A=$(ftmain); O0=$(ftorigin)
   loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
   # The full test suite is a full run the owner allows (issue 461): its run is given no list, so it runs whole.
@@ -105,9 +107,10 @@ t_fullred() {
   [ "$(ftl '[.state, .exit, .pushed]')" = '["failed",1,null]' ] && [ "$(ftorigin)" = "$O0" ] || fail "a red run pushed, or is not recorded red: $(cat "$ST/fulltest.jsonl")"
   # Its files' results reach the Tests page (testlist.sh suiterec()): one line for the whole run, none for the runs of a
   # case alone. Bug caught: a whole-suite run's results were dropped with its worktree, so the page never showed them.
-  # Its wall is the run's own seconds (a number), not its files' summed: the Suite speed box's full-suite wall time.
-  [ "$(jq -sc --arg a "$A" 'map([.how, .sha == $a, (.wall | type), (.files | map_values(.result))])' "$ST/suiteruns.jsonl" 2>&1)" \
-    = '[["full",true,"number",{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
+  # Its wall is the run's own seconds, not its files' summed: the Suite speed box's full-suite wall time. Bug caught: a
+  # writer that kept 0, or the files' seconds summed (none here), for a run that took a second more (full-slow).
+  [ "$(jq -sc --arg a "$A" 'map([.how, .sha == $a, (.wall | numbers >= 1), (.files | map_values(.result))])' "$ST/suiteruns.jsonl" 2>&1)" \
+    = '[["full",true,true,{"ok.test":"ok","code.test":"fail","old.test":"fail","flaky.test":"fail","net.test":"fail"}]]' ] \
     || fail "the whole run's files are not kept once for the Tests page: $(cat "$ST/suiteruns.jsonl" 2>&1)"
   [ "$(ftl '[.cases[] | [.case, .verdict, (.runs | join(","))]]')" = '[["code.test: breaks","fix","failed,failed,failed"],["flaky.test: flips","flaky","passed,passed,passed"],["net.test: fetch","declined","failed,failed,failed"],["old.test: old","unconfirmed","failed,failed,failed"]]' ] \
     || fail "the failed cases are not judged from three runs alone each: $(fl .cases)"

@@ -913,8 +913,8 @@ machine, and the card worktrees and card records of every project in the host fi
   card and step come first, as a group, the heaviest group first. Then come the busy processes that no card owns. A
   group of a closed card says "closed: left over" and gives the command that stops all of the card's processes.
   The Board's Health panel shows the same list under **Work now** (docs/board.md). With `--json`, each process
-  also has `ramMB` (its resident memory in MB) and `ioMBps` (the MB a second that it read from and wrote to disk over
-  the same second). Each group has the sums of its processes' readings and `context`: the open card's `tokens` of its
+  also has `ramMB` (its resident memory in MB) and `ioMBps` (the MB a second that it read from and wrote to disk
+  between its two disk readings, which take in that second). Each group has the sums of its processes' readings and `context`: the open card's `tokens` of its
   session's last request and their `cacheHitPct` (the percent read from the cache). A reading that the machine does
   not give is null. On Linux, the disk I/O of a process is only there when the user can read its counters: the
   user's own processes, or all of them as root. macOS gives no disk I/O of a process.

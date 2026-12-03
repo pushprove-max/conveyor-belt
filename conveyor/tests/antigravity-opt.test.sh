@@ -393,7 +393,7 @@ EOF
 agywatched() {
   local p o; p=$(cat); W=$T/$CASE/wt; mkdir -p "$W" || fail "the case's worktree folder could not be made"
   printf '%s\n' "$p" > "$T/$CASE/step.sh"
-  o=$( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^rollout() {/,/^}/p; /^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout()'s cxthread() and cxroll()
+  o=$( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout() and its cxthread() and cxroll()
     # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
     LIVE=0.2 STUCK=1 SESSION_STUCK=600; bash "$T/$CASE/step.sh" > "$W.out" 2> /dev/null < /dev/null &
     watch $! "$W.out" "$W.live" build gem-1 antigravity > /dev/null 2>&1; echo "$?"; printf '%s\n' "$WATCHED" )

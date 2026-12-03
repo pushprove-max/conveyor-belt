@@ -1064,12 +1064,13 @@ queuedfar() { # [the parents' lines json]
     && rec=$(farstates "$rec") && jq -c '[.[].far // {}] | add // {}' <<<"$rec"
 }
 # The `Depends on:` lines of the parent issue of each waiting review follow-up, as testpick() reads them (parentlines(),
-# lib/partwait.sh), each parent asked of GitHub: {"<parent>": its lines, or null when they cannot be read}. Fails when
+# lib/partwait.sh): {"<parent>": its lines, or null when they cannot be read}. A parent in <the open issues> (a json
+# list, as openissues() gives it; none when left out) is read from there, the others are asked of GitHub. Fails when
 # the record or the card records cannot be read.
-queuedparents() {
+queuedparents() { # [the open issues json]
   local have rec
   [ -s "${TACARDS:-}" ] || { echo '{}'; return 0; }
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && have=$(stdb ask issue cards 0) && parentlines "$rec" '[]' "$have" 2>/dev/null
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && have=$(stdb ask issue cards 0) && parentlines "$rec" "${1:-[]}" "$have" 2>/dev/null
 }
 # The body kept at the owner's release (RELBODIES, relsums() in lib/control.sh) of each issue the pick held again after
 # an edit (its released entry's changed: edited(), lib/pick.sh), as {"<issue>": text}; one with no body kept is left out.
@@ -1081,11 +1082,13 @@ relbodies() { # <control record>
   printf '%s\n' "$out"
 }
 # <folder>: queuedparents' answer kept in the GitHub folder as cardparents, and queuedfar's as cardfar, beside the
-# issues; no file when it cannot be read. With no record of the cards nothing runs.
+# issues; no file when it cannot be read. With no record of the cards nothing runs. The open issues kept there (issues,
+# a json list) give their parents' bodies, so an open parent is not asked of GitHub again; with no such list, each is.
 queuedfarkeep() {
-  local cp
+  local cp open
   [ -s "${TACARDS:-}" ] || return 0
-  cp=$(queuedparents) && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
+  open=$(jq -ce 'arrays' "$1/issues" 2>/dev/null) || open='[]'
+  cp=$(queuedparents "$open") && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
   queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
 }
 # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:

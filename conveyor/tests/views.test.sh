@@ -106,7 +106,7 @@ t_snapshotpushed() { snapshotstart; card 12 "$d" 'pushed:ok:{"sha":"abd","sec":5
     || fail "a card landed 10 days ago and pushed today is not in pushedCards: $(loop snapshot --fresh | jq -c .pushedCards)"
 }
 # cost.firstGo, the measure of how often a card's first review is GO, is over the cards landed in the 7 days that had
-# a review: 9 and 13 (GO first) of 9, 10, 11, 13 and 14. Card 14 landed after one NO-GO (its findings all P2), so a
+# a review: 9 and 13 (GO first) of 9, 10, 11, 13 and 14. Card 14 landed after one NO-GO (the default review, with no findings), so a
 # count of landings after one review (landedAfter) says 3 of 5; card 15, closed with no review, would make it 2 of 6;
 # card 12 (GO, landed 10 days ago) 3 of 6.
 t_snapshotfirstgo() { snapshotstart

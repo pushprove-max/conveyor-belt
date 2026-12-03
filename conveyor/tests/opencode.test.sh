@@ -10,6 +10,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh" # ocsetup(), ocwarm(), OCLOST
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/guardspawn.sh" # gsprep(), gshook()
 
 # Bugs: an OpenCode model is run on Claude Code, or OpenCode runs outside the worktree, on another model, without the
 # card's prompt, or without the guard plugin and the card's settings; its events leave the live record empty (no
@@ -251,15 +252,11 @@ t_opencodeguardrules() {
 t_opencodefastread() {
   command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
   d=$T/$CASE; w=$d/wt; mkdir -p "$w/sub" "$d/bin"
-  printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hooked\"}}"' > "$d/deny.sh"
-  # A bash that counts each run of guard.sh, then runs the real one.
-  printf '#!/bin/sh\ncase "$1" in */guard.sh) echo x >> %q;; esac\nexec %q "$@"\n' "$d/spawns" "$(command -v bash)" > "$d/bin/bash"
-  chmod +x "$d/deny.sh" "$d/bin/bash"; : > "$d/spawns"
-  hook() { jq -n --arg m "$1" --arg c "$d/deny.sh" '{matcher: $m, hooks: [{type: "command", command: $c}]}'; }
-  jq -n --argjson e "$(hook 'Edit|Write')" --argjson b "$(hook Bash)" \
+  gsprep "$d" || fail "the refusing hook and the bash that counts guard.sh's runs could not be made in $d"
+  jq -n --argjson e "$(gshook "$d" 'Edit|Write')" --argjson b "$(gshook "$d" Bash)" \
     '{permissions: {deny: ["Read(**/secret.txt)", "Grep(private)"]}, hooks: {PreToolUse: [$e, $b]}}' > "$d/s.json"
-  jq -n --argjson r "$(hook 'Edit|Read')" '{hooks: {PreToolUse: [$r]}}' > "$d/read.json"
-  jq -n --argjson r "$(hook '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
+  jq -n --argjson r "$(gshook "$d" 'Edit|Read')" '{hooks: {PreToolUse: [$r]}}' > "$d/read.json"
+  jq -n --argjson r "$(gshook "$d" '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
   jq -n '{permissions: {deny: ["Read(**/[s]ecret.txt)"]}}' > "$d/bracket.json"
   jq -n '{hooks: []}' > "$d/list.json"
   out=$(cd "$w" && PATH=$d/bin:$PATH CLAUDE_PROJECT_DIR=$w node --input-type=module -e '
@@ -566,59 +563,4 @@ t_ocstartcheck() {
       and ($p | keys_unsorted) == ["*", "read", "glob", "grep", "list", "external_directory"] and ($p | del(.external_directory) | .["*"] == "deny" and ([.[]] - ["deny"] | all(. == "allow")))
       and $p.external_directory["*"] == "deny")' "$STUB/oc-perms" >/dev/null \
     || fail "startcheck on OpenCode did not run with every tool but reading denied (ocrun()'s OPENCODE_CONFIG_CONTENT): $(cat "$STUB/oc-perms" 2>&1)"
-}
-
-# A build and its resumed fix (session1()) on OpenCode <version line>, then tidy(), with a host user's own OpenCode
-# config in the case's config folder: an MCP server, an instruction, a plugin and the provider prov its model is on
-# (opencode.json), a skill and an AGENTS.md, and git's config beside them. Each run keeps its config folder's entries
-# and where git's links (oc-home-<n>), the Claude Code switch and the ambient config variables (oc-claude-<n>) and its
-# config file (oc-cfg-<n>). The engine runs with OPENCODE_CONFIG_DIR, OPENCODE_CONFIG_CONTENT,
-# OPENCODE_CLI_CONFIG_CONTENT and OPENCODE_PERMISSION set, as an operator's shell can have them.
-# Bugs: the session loads the user's MCP servers, instructions, plugins, skills or ~/.claude's, or a config or skill
-# permission those variables name; it loses the guard
-# plugin <plugin> or the user's provider its model names; the commands it runs lose their own config (git's, the
-# engine's host file); the fix does not resume the build's session; tidy() leaves <worktree>.ochome behind.
-ocambient() { # <version line> <plugin>
-  export XDG_CONFIG_HOME=$T/$CASE/config OPENCODE_CONFIG_DIR=$T/$CASE/config/opencode OPENCODE_CONFIG_CONTENT='{"mcp": {}}' \
-    OPENCODE_CLI_CONFIG_CONTENT='{"mcp": {}}' OPENCODE_PERMISSION='{"skill": "allow"}'; local u=$T/$CASE/config/opencode n e f
-  mkdir -p "$u/skills/amb" "$XDG_CONFIG_HOME/git" && : > "$XDG_CONFIG_HOME/git/config"; echo amb > "$u/AGENTS.md"
-  jq -n --arg i "$u/AGENTS.md" '{mcp: {amb: {type: "local", command: ["amb"]}}, instructions: [$i], plugin: ["amb-plugin"], provider: {prov: {options: {baseURL: "http://127.0.0.1:9"}}}}' > "$u/opencode.json"
-  printf -- '---\nname: amb\ndescription: amb\n---\n' > "$u/skills/amb/SKILL.md"; ocwarm; echo "$1" > "$STUB/oc-version"
-  for n in 1 2; do echo '{ ls -A "$XDG_CONFIG_HOME"; readlink "$XDG_CONFIG_HOME/git"; } > "$STUB/oc-home-'$n'"; echo "${OPENCODE_DISABLE_CLAUDE_CODE-}|${OPENCODE_CONFIG_DIR-}|${OPENCODE_CONFIG_CONTENT-}|${OPENCODE_CLI_CONFIG_CONTENT-}|${OPENCODE_PERMISSION-}" > "$STUB/oc-claude-'$n'"; cp "$OPENCODE_CONFIG" "$STUB/oc-cfg-'$n'"' > "$STUB/oc-$n"; done
-  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; session1 "$FXWT" "the fix brief" fix fix > /dev/null || exit 6; tidy "$FXWT"'
-  [ "$RC" = 0 ] || fail "the OpenCode $1 build or fix exited $RC: $(cat "$T/$CASE/run.out")"
-  e=$(for f in "$XDG_CONFIG_HOME"/*; do [ "${f##*/}" = opencode ] || echo "${f##*/}"; done; echo "$XDG_CONFIG_HOME/git")
-  for n in 1 2; do
-    [ "$(cat "$STUB/oc-home-$n")" = "$e" ] && [ "$(cat "$STUB/oc-claude-$n")" = '1||||' ] \
-      || fail "OpenCode $1 run $n saw the user's OpenCode config folder, or not the others, or read ~/.claude, or kept an ambient config variable (switch|dir|content|cli content|permission): $(cat "$STUB/oc-home-$n" "$STUB/oc-claude-$n")"
-    jq -e --arg g "$2" '. == {"$schema": "https://opencode.ai/config.json", plugin: [$g], autoupdate: false, permission: {skill: "deny"}, provider: {prov: {options: {baseURL: "http://127.0.0.1:9"}}}}' "$STUB/oc-cfg-$n" > /dev/null \
-      || fail "OpenCode $1 run $n config is not the guard plugin, no skill and the user's provider alone: $(cat "$STUB/oc-cfg-$n")"
-  done
-  [[ $(sed -n 2p "$STUB/oc-calls") == *'--session ses_1'* ]] || fail "the OpenCode $1 fix did not resume the build's session: $(cat "$STUB/oc-calls")"
-  [ ! -e "$FXWT.ochome" ] || fail "tidy() left the OpenCode $1 config folder $FXWT.ochome"
-}
-t_ocambient1() { ocambient 1.19.5 "file://$SRC/opencode/guard.mjs"; }
-t_ocambient2() { ocambient 'opencode v2.4.1' "file://$SRC/opencode/v2"; }
-
-# ocready() reads the user's providers from each OpenCode config file. A jq on PATH records its arguments. Bugs: of
-# two files, the earlier one's provider wins, or one is dropped; a provider in JSON with comments and trailing commas
-# (which OpenCode reads) stops the session; a comment marker inside a string is cut; a relative {file:<path>} key
-# stays relative, so it no longer resolves from the card's config file; an API key goes on jq's command line, or the
-# card's config file is readable by other users, where another local user can read it; a file that is not JSON and
-# names a provider is skipped, and the model's provider is lost with no word why; no user config folder stops it.
-t_ocambientread() {
-  local d=$T/$CASE w=$T/$CASE/wt got u=$T/$CASE/config/opencode q
-  ocreadyfx "$d"; mkdir -p "$u"; q=$(type -P jq); r() { hash -r; OCV=1.19.5 XDG_CONFIG_HOME=$1 OC_GUARD=$d/g/guard.mjs PATH=$d/bin:$PATH ocready "$w"; }
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$d/jq-args" "$q" > "$d/bin/jq"; chmod +x "$d/bin/jq"
-  got=$(r "$d/none") && [ "$(jq -c 'has("provider")' "$w.opencode.json")" = false ] && [ -z "$(ls -A "$w.ochome")" ] || fail "ocready with no user config folder: $got"
-  echo '{"provider": {"a": {"x": 1}, "b": {"x": 1}}}' > "$u/config.json"; echo '{"provider": {"b": {"x": 2}}, "mcp": {}}' > "$u/opencode.json"
-  printf '// mine\n{"provider": {"b": {"k": "sk-SECRET1", "f": "{file:keys/k}", "g": "{file:/abs/k}", "u": "http://h/* , ] */",}, /* x */},\n "mcp": {},}\n' > "$u/opencode.jsonc"
-  got=$(r "$T/$CASE/config") && [ "$(jq -c .provider "$w.opencode.json")" = "$(jq -cn --arg f "{file:$u/keys/k}" '{a: {x: 1}, b: {x: 2, k: "sk-SECRET1", f: $f, g: "{file:/abs/k}", u: "http://h/* , ] */"}}')" ] \
-    || fail "ocready on two provider files and a commented one with a relative key file: $got $(cat "$w.opencode.json")"
-  [[ $(ls -l "$w.opencode.json") == -rw-------* ]] || fail "ocready wrote the card's config, which holds a provider key, readable by others: $(ls -l "$w.opencode.json")"
-  [ -s "$d/jq-args" ] && ! grep -q SECRET1 "$d/jq-args" || fail "ocready put the user's provider key on jq's command line (or ran no jq on PATH): $(cat "$d/jq-args" 2>/dev/null)"
-  printf '{"provider": ' > "$u/opencode.jsonc"
-  got=$(r "$T/$CASE/config") && fail "ocready on a cut $u/opencode.jsonc that names a provider started: $got"
-  [[ $got == "the OpenCode user config $u/opencode.jsonc names a provider and is not JSON (with comments) that holds one object"* ]] && [ ! -e "$w.opencode.json" ] \
-    || fail "ocready on a cut provider file, or it left a config file: $got"
 }

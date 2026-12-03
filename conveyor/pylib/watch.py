@@ -392,7 +392,7 @@ class Stream:
         lib/issues.sh) is when the read began, new at every read: kept, each read was a change, a github snapshot came
         every GITHUB_EVERY seconds, and each one took the place of the change a stale kept snapshot still owed."""
         out = {}
-        for name in ('issues', 'labelled', 'gh', 'ghreach', 'cardfar'):
+        for name in ('issues', 'labelled', 'gh', 'ghreach', 'cardfar', 'cardparents'):
             try:
                 with open(os.path.join(self.github, name), 'rb') as f:
                     out[name] = f.read()

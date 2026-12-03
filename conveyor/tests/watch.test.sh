@@ -223,6 +223,37 @@ sys.exit('\n'.join(bad) or None)
 PY
 }
 
+# Bug it catches: an edit of a closed parent's `Depends on:` lines changes only the GitHub folder's cardparents (no open
+# issue, no cardfar), and the stream's comparison of two GitHub reads did not read that file, so the Board kept the
+# review follow-up's old wait until its periodic refresh. A new, removed or added cardparents is a change; the same is not.
+t_watchcardparents() {
+  local d=$T/$CASE/cp
+  mkdir -p "$d/state" "$d/cards" "$d/main" || fail "the case's folders could not be made"
+  python3 -I - "$SRC" "$d" <<'PY' || fail "the stream's comparison of two GitHub reads missed a change of cardparents (above)"
+import os, shutil, sys
+sys.path.insert(0, sys.argv[1])
+import pylib.watch as watch
+d = sys.argv[2]
+s = watch.Stream(os.path.join(d, 'state'), os.path.join(d, 'cards'), os.path.join(d, 'main'))
+def read(text):
+    p = os.path.join(s.github, 'cardparents')
+    if text is None:
+        if os.path.exists(p):
+            os.remove(p)
+    else:
+        with open(p, 'w') as f:
+            f.write(text)
+    return s.github_files()
+bad = []
+for before, after, changed in (('{"7":""}', '{"7":"Depends on: #8"}', True), ('{"7":"Depends on: #8"}', '{"7":"Depends on: #8"}', False),
+                               (None, '{}', True), ('{"7":null}', None, True), ('{}', '{"7":"Depends on: #8","10":null}', True)):
+    if (read(before) != read(after)) != changed:
+        bad.append('cardparents %r then %r: changed %s, not %s' % (before, after, not changed, changed))
+shutil.rmtree(s.github, ignore_errors=True)
+sys.exit('\n'.join(bad) or None)
+PY
+}
+
 # A stream that connects (or reconnects) while GitHub is slow: a record appended at once is not held up by the
 # wait for GitHub's first answer. That wait is longer than the stream lasts, so a record held up by it never comes;
 # and the record is written at the stream's first beat, which says the stream is looking for changes.

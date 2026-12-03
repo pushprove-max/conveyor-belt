@@ -140,7 +140,7 @@ stallwatched() { # <step> <stuck> <last shell>
     && git -C "$W" commit -qm a || fail "the case's worktree could not be made"
   printf '%s\n' "$p" "$3" > "$T/$CASE/step.sh"
   s=$SECONDS
-  ( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^rollout() {/,/^}/p; /^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout()'s cxthread() and cxroll()
+  ( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout() and its cxthread() and cxroll()
     # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
     LIVE=0.2 STUCK=$2 SESSION_STUCK=600; (cd "$W" && exec bash "$T/$CASE/step.sh") > "$W.out" 2>&1 < /dev/null &
     watch $! "$W.out" "$W.live" "$1" ); RC=$?; TOOK=$((SECONDS - s))
@@ -154,7 +154,7 @@ stallwatched() { # <step> <stuck> <last shell>
 t_stallreaped() {
   local out W=$T/$CASE/wt
   mkdir -p "$W"; : > "$W.out"
-  out=$( ( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^rollout() {/,/^}/p; /^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")"
+  out=$( ( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")"
     wait() { # bash 5.2's `wait -n [-p <name>] <pid>...`: a pid that has ended is no job; else the builtin
       [ "$1" = -n ] || { builtin wait "$@"; return; }
       local a=(-n) x; shift; [ "$1" != -p ] || { a+=(-p "$2"); shift 2; }
