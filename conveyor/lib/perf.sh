@@ -50,8 +50,11 @@ perf_json() {
   t=$(busy_table "$PERF_LOOK" | busy_work --json 2>/dev/null) && jq -e 'type == "object"' <<<"$t" > /dev/null 2>&1 || t=null
   h=$(cat <&"$fd"); exec {fd}<&-
   p_darwin && os=macOS
-  jq -cn --argjson h "${h:-null}" --argjson t "$t" --arg os "$os" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson look "$PERF_LOOK" \
-    '{time: $at, os: $os, lookSec: $look} + ($h // {}) + (if $t then {top: $t} else {} end)'
+  # The readings go to jq as files, not arguments: Linux refuses one argument over 128 KiB, and top keeps each busy
+  # process's command line whole (busy_table).
+  jq -cn --slurpfile h <(printf '%s\n' "${h:-null}") --slurpfile t <(printf '%s\n' "$t") --arg os "$os" \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson look "$PERF_LOOK" \
+    '{time: $at, os: $os, lookSec: $look} + ($h[0] // {}) + (if $t[0] then {top: $t[0]} else {} end)'
 }
 
 # The ring of 1-minute samples (`conveyor.sh perf --sample`), a JSONL file in the state folder: a sample that leaves it
@@ -417,6 +420,7 @@ perf_rangejson() { # <range> <ring>
     && ser=$(perf_series "$since" "$now" "${rs#* }" "$d/streams" < "$d/recs") \
     || { rm -rf "$d"; echo "conveyor: perf: the readings of the range $1 could not be made" >&2; return 1; }
   rm -rf "$d"
-  jq -cn --argjson h "$h" --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" \
-    '$h + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se}'
+  # perf_json's object (its top can be over Linux's 128 KiB limit of one argument) goes to jq on stdin.
+  jq -c --arg r "$1" --arg s "$iso" --argjson ai "$ai" --argjson p "$pipe" --argjson t "$tr" --argjson se "$ser" \
+    '. + {range: $r, since: $s, ai: $ai, pipeline: $p, trend: $t, series: $se}' <<<"$h"
 }

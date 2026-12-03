@@ -485,7 +485,8 @@ rangerecs() {
   printf '{"t":%s,"usr":5}\n' $((EPOCHSECONDS - 30)) $((EPOCHSECONDS - 2000)) $((EPOCHSECONDS - 50000)) $((EPOCHSECONDS - 300000)) > "$T/$CASE/perf.jsonl"
 }
 
-# Bugs: `perf --range` gave no JSON, or not the host's readings with the range's; its since was not the range's start;
+# Bugs: `perf --range` gave no JSON, or not the host's readings with the range's, or a top (null) when the busy
+# processes could not be read (rangefix's busy_table fails); its since was not the range's start;
 # its readings took records from outside the range (the loop sample of 10 minutes ago in 5m) or left out those in it;
 # its trend was not of the whole range (the ring's samples of each range: 1 in 5m, 2 in 1h, 3 in 24h, 4 in 7d) or
 # of the wrong step; a range other than the four gave output.
@@ -497,7 +498,7 @@ t_perfrange() {
     out=$(perffn Linux "$r" rangefix perf_rangejson "$rg" "$T/$CASE/perf.jsonl" 2> "$T/$CASE/err") \
       || fail "perf_rangejson $rg failed: $(cat "$T/$CASE/err")"
     jq -e --arg rg "$rg" --argjson s "$s" --argjson k "$k" --argjson n "$n" --argjson now "$EPOCHSECONDS" '.range == $rg
-      and ($now - (.since | fromdate) - $s | fabs) <= 5 and .os == "Linux" and .ramGB.total == 16 and .disk.freePct == 50
+      and ($now - (.since | fromdate) - $s | fabs) <= 5 and .os == "Linux" and (has("top") | not) and .ramGB.total == 16 and .disk.freePct == 50
       and .ai.claude.outputTokPerSec == 30 and .ai.claude.cacheHitPct == 75 and (.ai | has("codex") | not)
       and .pipeline.testSlots == {active: 2, max: 4} and .pipeline.wallSec.aiWait == 10 and .pipeline.wallSec.hooksTools == 10
       and (.pipeline.activeCards == (if $rg == "5m" then null else 3 end)) and .trend.stepSec == $k
@@ -531,4 +532,21 @@ t_perfsource() {
   out=$(loop perf --range 1h --json 2>&1) || fail "conveyor.sh perf --range 1h --json failed: $out"
   [[ $out != *'unbound variable'* ]] && jq -e '.range == "1h"' <<<"$out" > /dev/null \
     || fail "conveyor.sh perf --range 1h --json: want its JSON and no unbound variable, got $out"
+}
+
+# Issue 2671: perf_rangejson gave perf_json's object (with top, busy_work's JSON) to jq as one argument, and Linux
+# refuses one over 128 KiB, so a busy process with a long command line (busy_table keeps it whole) left the Board's
+# Performance tab (`perf --range 1h --json`) with no reading. busy_work --json stubbed to print an object over 200 KB:
+# the range's reading gives it whole as top. A direct call: the command sources lib/busy.sh again over any stub of
+# busy_work. The command's own case of `perf --json` is perfhost.test.sh's t_perfbigcli.
+t_perfbigtop() {
+  local r=$T/$CASE/root out
+  sampleroot "$r" 60; rangerecs
+  # shellcheck disable=SC2329 # run by perffn
+  # The runner's jq builtin (tools/sh-accel) has no argument limit: the case runs jq as the program, as the engine does.
+  bigbusy() { enable -n jq 2> /dev/null || :; busy_table() { :; }; busy_work() { [ "$1" = --json ] && printf '{"groups":[],"other":[{"pid":1,"cpu":50,"command":"%s"}]}\n' "$(head -c 210000 /dev/zero | tr '\0' x)"; }; "$@"; }
+  out=$(perffn Linux "$r" rangefix bigbusy perf_rangejson 1h "$T/$CASE/perf.jsonl" 2> "$T/$CASE/err") \
+    || fail "perf_rangejson 1h with a 210 KB busy command line failed: $(cat "$T/$CASE/err")"
+  jq -e '.range == "1h" and (.top.other[0].command | length) == 210000' <<<"$out" > /dev/null \
+    || fail "perf_rangejson 1h with busy_work --json over 200 KB: want the range with top, got $(head -c 300 <<<"$out")"
 }
