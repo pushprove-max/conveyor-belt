@@ -188,6 +188,10 @@ printf 'Benefit: a row.\n## Done when\n- The row shows.\n' > "$M/good.md"
 printf 'Benefit: a row.\n' > "$M/plain.md"
 dupbody "gh api repos/example/alpha/issues -F title=x -F body=@plain.md -f body=\$'Benefit: a row.\n## Done when\n- The row shows.'" \
   "-F body=@plain.md, -f body=\$'Benefit: a row.\n## Done when\..."
+# Bug caught (follow-up of a review finding): shell_word decoded only \n, \t, \r and quotes in a `$'...'` quote, so
+# `$'\x62ody=@plain.md'` stayed `\x62ody=...` and was skipped, though Bash gives gh `body=@plain.md`.
+dupbody "gh api repos/example/alpha/issues -F title=x -F \$'\\x62ody=@plain.md' -f body=\$'Benefit: a row.\n## Done when\n- The row shows.'" \
+  "-F \$'\\x62ody=@plain.md', -f body=\$'Benefit: a row.\n## Done when\..."
 dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md -Fbody='Benefit: a row.'" "-F body=@good.md, -Fbody='Benefit: a row.'"
 dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md --raw-field body='Benefit: a row.'" "-F body=@good.md, --raw-field body='Benefit: a row.'"
 dupbody "gh api repos/example/alpha/issues -F title=x -F body=@good.md -f body=\$'Details.\n## Done when\n- The row shows.'" \

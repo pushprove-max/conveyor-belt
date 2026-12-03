@@ -351,21 +351,20 @@ filing_parts() {
   printf '%s\0' "${s:p}"
 }
 # shell_word <text>: the shell word that starts the text, printed as Bash reads it, with its quotes and backslashes taken
-# out (`body=@"$f"` is `body=@$f`, `'a b.md'` is `a b.md`). In a `$'...'` quote `\n`, `\t` and `\r` are that
-# character and `\\`, `\'` and `\"` the character after the backslash; in a double quote a backslash goes only before
+# out (`body=@"$f"` is `body=@$f`, `'a b.md'` is `a b.md`). A `$'...'` quote is decoded as Bash decodes it, each
+# escape included (`$'\x62ody'` is `body`, `$'\n'` a newline); in a double quote a backslash goes only before
 # `$`, a backquote, `"` or `\`. It ends at an unquoted blank or a character that ends a word
 # (`;`, `|`, `&`, `<`, `>`, `)`, a backquote: `-<<<'text'` is `-`).
 shell_word() {
-  local s=$1 w='' i=0 c q=''
+  # a: the text of an open `$'...'` quote as written, decoded whole by Bash's own `@E` when it closes.
+  local s=$1 w='' i=0 c q='' a=''
   while ((i < ${#s})); do
     c=${s:i:1}
     i=$((i + 1))
     if [ "$q" = a ]; then
-      if [ "$c" = "'" ]; then q=''
-      elif [ "$c" = '\' ]; then
-        c=${s:i:1} i=$((i + 1))
-        case $c in n) w+=$'\n' ;; t) w+=$'\t' ;; r) w+=$'\r' ;; \\ | \' | \") w+=$c ;; *) w+=\\$c ;; esac
-      else w+=$c; fi
+      if [ "$c" = "'" ]; then q='' w+=${a@E} a=''
+      elif [ "$c" = '\' ]; then a+=$c${s:i:1} i=$((i + 1))
+      else a+=$c; fi
       continue
     fi
     if [ -n "$q" ]; then
@@ -382,6 +381,7 @@ shell_word() {
       *) w+=$c ;;
     esac
   done
+  [ "$q" != a ] || w+=${a@E}
   printf '%s' "$w"
 }
 # filing_cmd <text>: the simple command of the text that files the issue (gh's `issue create` or `new`, gh's `issue`
