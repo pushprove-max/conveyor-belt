@@ -10,7 +10,14 @@ your answer on the Board, or one given with `decision.sh answer <id> <answer> --
 as `retry <issue> --fresh` does, and the next card builds from nothing. "Leave it held" changes nothing.
 The loop looks for answers after each wait of the `tunables.idle` setting in the pack, and acts on an answer then. If you
 retry or shut the card by hand first, the loop closes the decision and takes no step.
-A card stopped for your yes, and a main-red fix card, are not put as decisions.
+A main-red fix card is not put as a decision.
+
+A card with no GitHub issue that stops for your yes, to a lint policy change or to a visible change, also shows as an
+open decision, once. The question names the kind first, then the files or the change. The recommended option is
+"Approve and retry": the loop does what **Approve** on the Board does. It adds the line `Visible change approved:`
+and the change to the card, then gives the card back. "Leave it held" changes nothing. If you approve, retry or shut
+the card first, the loop closes the decision and takes no step. A card of a GitHub issue that stops for your yes is
+not put as a decision: approve it on the Board.
 
 When the nightly whole test files an issue for a test that fails on main and the issue is held, the held issue also shows
 as an open decision. The recommended option is "Release it, first in the order": the loop puts the issue first in

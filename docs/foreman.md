@@ -599,16 +599,18 @@ asks the host about the record over ssh. Open decisions for that record come fro
   pack's `auto.reserved` holds (the pack is the project's settings, `.conveyor/project.json`; by default production deploys, deletes, new feature flags, security and password
   settings, configured product values, and licence or consent questions). Those are listed under "Waiting for the
   owner". A band above the prompt shows whether auto is on.
-- Two `needs you` items from the engine are open decisions too, so auto decides them like any other
+- Three `needs you` items from the engine are open decisions too, so auto decides them like any other
   ([Cards](cards.md)). A card that is blocked with its work kept: the recommended step is "Retry keeping the work",
   which gives the card back as `conveyor.sh retry <issue>` does. Auto retries an issue once for one block reason: when
   the issue is blocked again for the same reason after that retry, auto leaves it under "Waiting for the owner". A retry you pick yourself counts when you chose "Retry keeping the work", and does not count when you chose "Fresh retry". An issue that the nightly whole test filed for a test
   that fails on main, and the engine holds: the recommended step is "Release it, first in the order". On `narrow`, auto
   decides one only when you gave that answer to the same question before. After an engine upgrade, the engine can ask
   this decision again with no recommended step, when it cannot tell if an older engine acted on your answer. Auto
-  does not decide that one: it stays under "Waiting for the owner". Auto leaves either one under "Waiting for the owner"
-  when its text holds a word of `auto.reserved`, such as `delete`. A card stopped for your yes, and a main-red fix
-  card, are not decisions, so auto does not touch them.
+  does not decide that one: it stays under "Waiting for the owner". A card with no GitHub issue that stops for your
+  yes to a lint policy change or a visible change: the recommended step is "Approve and retry", which approves the
+  card as **Approve** on the Board does and gives it back. Auto leaves any of them under "Waiting for the
+  owner" when its text holds a word of `auto.reserved`, such as `delete`. A card of a GitHub issue stopped for your
+  yes, and a main-red fix card, are not decisions, so auto does not touch them.
 - Auto goes on deciding on the build machine (the host that has the card record) while your machine is off or the
   Foreman session is not running. Each time the engine posts a new open decision, the engine decides it by the same
   rules as `auto decide`. It logs each decision in the auto log on that host, then takes the step that the answer

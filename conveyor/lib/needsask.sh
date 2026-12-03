@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # The engine's needs-you items as open decisions in the owner's decision ledger (.claude/scripts/decision.sh), and the
-# step an answer names, sourced by the loop (commands/run.sh). Three kinds: a card blocked with its work kept (needsask()),
-# a card that waits on the owner's answer to its decision (askcards(), which needsask() runs), and a held issue of the
+# step an answer names, sourced by the loop (commands/run.sh). Four kinds: a card blocked with its work kept (needsask()),
+# a card that waits on the owner's answer to its decision (askcards(), which needsask() runs), a card with no GitHub
+# issue held for the owner's yes (yescards(), which needsask() runs too), and a held issue of the
 # nightly whole test (needsmain(), below); and the auto pass that answers them while auto is on
 # (needsauto(), at the end), with the standing review-retry (needsretry()) and the landing of a card blocked by its
 # review again (needsland()), and, when the host file names a webhook, one notice for each card that waits for the
 # owner (needsnotify(), below). The loop runs them as one job (needsjob()).
 # needsask() looks at the card records and the ledger once. The loop (`serve`) calls it every IDLE seconds, a job beside
 # the cards.
-#   - Each card blocked with a kept patch (an issue's card, not one stopped for the owner's yes) that has no decision yet
-#     gets one, id `blocked-<card>`, once: its recommended option is NEEDSASK_RETRY, the others NEEDSASK_FRESH and
+#   - Each card blocked with a kept patch (an issue's card, not one stopped for the owner's yes: yescards(), below) that
+#     has no decision yet gets one, id `blocked-<card>`, once: its recommended option is NEEDSASK_RETRY, the others NEEDSASK_FRESH and
 #     NEEDSASK_HELD. A card blocked by its review after review-retry gave its issue back (reviewretried(), lib/views.sh) is
 #     asked as RRAGAIN (lib/standing.sh) says, with its kept patch and both block reasons, this one and the one
 #     review-retry gave back: auto decide leaves that decision to the owner. While auto is on (full), needsland() lands
@@ -69,6 +70,7 @@ needsask() {
   # nor one blocked to be shut for a privacy hit (PRIVSHUT, privshut()): this job can read it before the shut, and nothing waits for the owner there.
   cs=$(stdb ask lines cards) && old=$(stdb ask lines retried) || { echo "conveyor: the card records could not be read; no blocked card was put to the owner" >&2; return 1; }
   askcards "$cs" || :
+  yescards "$cs" || :
   [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read" >&2; return 1; }
   while IFS=$'\t' read -r c n k r r1; do
     [ -s "$ST/$k/$c.patch" ] && issue[$c]=$n || continue
@@ -200,6 +202,76 @@ askcards() {
         && echo "conveyor: decision $id is closed: card $c no longer waits on it" >&2
     fi
   done < <(jq -c --arg re "$CARDIDRE" '.[] | .id as $i | select(($i | startswith("ask-")) and ($i[4:] | test($re)) and (.source | startswith("conveyor engine: card " + $i[4:] + " asked at ")))' <<<"$rows") # CARDIDRE: lib/control.sh
+  return 0
+}
+# yescards <card records>, in each pass of needsask(): a card with no GitHub issue (issue 0) whose last closing line is
+# its block for the owner's yes, to a lint policy change (LINTYES) or a visible change (YES), the cards the Board's
+# Approve takes (cardyes(), lib/testcardact.sh). A card of a GitHub issue held so is not asked here: its yes goes on
+# the issue, which only the Board writes.
+#   - Each such card with no decision yet gets one, id `yes-<card>`, once: its question names the kind first, "needs
+#     your yes on a lint policy change: <the files>. <title>." or "on a visible change: <the sentence of its stop>.",
+#     whole (auto decide reads no kept text of a yes- question), so its reserved and profile checks read all of it.
+#     A "condition:" in the stop's text loses its colon: the approval line below repeats that text, and conditional()
+#     (lib/prompts.sh) reads "condition:" there as the owner's condition, which the owner never gave.
+#     Its recommended option is NEEDSASK_YES, the other NEEDSASK_HELD.
+#   - Answered NEEDSASK_YES while the card is still held, the pass takes the Board's Approve: `cardyes <card> "Visible
+#     change approved: <what the question names after "on ">"`, then `retry <card>`, by the same rule as NEEDSASK_RETRY
+#     (CONVEYOR_RETRYBY owner only for the Board's answer). The card then leaves the held cards, so a later pass takes no
+#     second step. The line is written once for each asking: its id and asking time go to $ST/auto/yes-written, so a
+#     retry refused (the card's process still ending, a held lane) is tried again in the next pass with no second line.
+#     NEEDSASK_HELD takes none. Another answer (the Board's answer field takes any text) opens the decision again.
+#   - An open decision whose card no longer waits for the yes (approved on the Board, retried or shut by hand) is
+#     answered NEEDSASK_YESGONE.
+# Test seam: CONVEYOR_LEDGER (decision.sh's).
+NEEDSASK_YES='Approve and retry' NEEDSASK_YESGONE='Closed: the card no longer waits for your yes'
+yescards() {
+  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
+  local rows='[]' c n w t e id ans asked by lines opts
+  local -A what=()
+  [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read; no card held for your yes was put to the owner" >&2; return 1; }
+  opts=$(jq -cn --arg a "$NEEDSASK_YES" --arg b "$NEEDSASK_HELD" '[$a, $b]')
+  while IFS=$'\t' read -r c n w t; do
+    [ -n "$c" ] || continue
+    what[$c]=$w
+    jq -e --arg id "yes-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null && continue
+    e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "yes-$c" "Card $c (#$n) needs your yes on $w.${t:+ $t.}" "$NEEDSASK_YES" "conveyor engine: card $c held for your yes" \
+      --options "$opts" --reask "a new card, $c, is held for your yes" 2>&1 >/dev/null) \
+      && echo "conveyor: card $c (#$n) is held for your yes: put to the owner as decision yes-$c" >&2 \
+      || echo "conveyor: decision yes-$c could not be put to the owner: ${e//$'\n'/ }" >&2
+  done < <(jq -rs --arg yes "$YES" --arg lintyes "$LINTYES" '
+    group_by(.card)[] | (map(select(.step == "picked")) | first) as $p | select(all(.step != "pushed") and $p.issue == 0)
+    | map(select(.step | IN("landed", "closed", "blocked"))) | last | select(. != null and .step == "blocked")
+    | (.reason // "" | gsub("[\\p{C}\\s]+"; " ") | gsub("(?<k>condition)\\s*:"; "\(.k)"; "i")) as $r
+    | (if ($r | startswith($lintyes)) then "a lint policy change: " + ($r[($lintyes | length):] | sub("^it changes lint policy: "; ""))
+       elif ($r | startswith($yes)) then "a visible change: " + $r[($yes | length):] else empty end) as $w
+    | [.card, 0, ($w | sub("[. ]+$"; "")),
+       (if ($r | startswith($lintyes)) then $p.title // "" | gsub("[\\p{C}\\s]+"; " ") | sub("[. ]+$"; "") else "" end)] | map(tostring) | join("\t")' <<<"$1")
+  [ -e "$led" ] || return 0
+  rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) && rows=$(askedby "$led" "$rows") \
+    && lines=$(jq -r --arg re "$CARDIDRE" '.[] | select((.id | startswith("yes-")) and (.id[4:] | test($re)))
+      | [.id, (.answer // ""), .askedAt, ._by] | join("\u001f")' <<<"$rows") \
+    || { echo "conveyor: the decision ledger $led or its mark file could not be read; no yes decision is read in this pass" >&2; return 1; }
+  while IFS=$'\x1f' read -r id ans asked by; do
+    [ -n "$id" ] || continue # no decision: the one empty line of an empty list
+    c=${id#yes-}
+    if [ -z "${what[$c]+held}" ]; then
+      [ -n "$ans" ] || { CONVEYOR_MAIN=$MAIN bash "$dec" answer "$id" "$NEEDSASK_YESGONE" --asked-at "$asked" >/dev/null 2>&1 \
+        && echo "conveyor: decision $id is closed: card $c no longer waits for your yes" >&2; }
+    elif [ "$ans" = "$NEEDSASK_YES" ]; then
+      echo "conveyor: decision $id is answered \"$ans\": cardyes and retry $c" >&2
+      if ! grep -qxF -- "$id"$'\t'"$asked" "$ST/auto/yes-written" 2>/dev/null; then
+        bash "$HERE/conveyor.sh" cardyes "$c" "Visible change approved: ${what[$c]}" < /dev/null >&2 || continue
+        { mkdir -p "$ST/auto" && printf '%s\t%s\n' "$id" "$asked" >> "$ST/auto/yes-written"; } \
+          || { echo "conveyor: the approval of $id could not be marked in $ST/auto/yes-written; the retry waits for the next pass" >&2; continue; }
+      fi
+      CONVEYOR_RETRYBY=$by bash "$HERE/conveyor.sh" retry "$c" < /dev/null >&2 \
+        || echo "conveyor: card $c holds its approval line, and its retry was refused; it is tried again in the next pass" >&2
+    elif [ -n "$ans" ] && [ "$ans" != "$NEEDSASK_HELD" ]; then
+      CONVEYOR_MAIN=$MAIN bash "$dec" reopen "$id" >/dev/null 2>&1 \
+        && echo "conveyor: decision $id is open again: its answer \"$ans\" is none of its options, and card $c still waits for your yes" >&2 \
+        || echo "conveyor: decision $id is answered \"$ans\", which is none of its options, and could not be opened again: card $c waits for the owner" >&2
+    fi
+  done <<<"$lines"
   return 0
 }
 # rlreopen <id> <card> <issue>, under the records' lock: decision <id>, closed RLCLOSED, is reopened when <card>'s last
