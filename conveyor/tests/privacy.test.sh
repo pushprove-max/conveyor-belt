@@ -373,7 +373,7 @@ t_ghwrite() {
     grep -nHE "$w" "$1"
     if grep -qE "${g}api" "$1"; then
       grep -nHE "${g}api" "$1" | grep -vE "^[^:]*:[0-9]+:[[:space:]]*#|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest" || :
-      grep -nHE "${g}api.*(-X|--method)|mutation|${g}api.*${g}api" "$1" || :
+      grep -nHE "${g}api.*(-X|--method)|mutation|${g}api.*${g}api" "$1" | grep -vE "^[^:]*:[0-9]+:[[:space:]]*#" || :
     fi
   }
   for f in "${files[@]}"; do
@@ -387,18 +387,20 @@ t_ghwrite() {
   # unquoted $ or backtick expansion, which word splitting can make into fields. The backtick one has no space in it, so
   # only the endpoint's backtick rule refuses it (bug: with a space, a scan that let backticks in still flagged it). And
   # an unquoted endpoint that a backslash continues onto a line with an expansion (bug: the scan read the first line as
-  # a read). The reads not flagged: graphql, graphql with -i
-  # (ghreset(), lib/ghlimit.sh), a REST endpoint alone (landingprs(), lib/push.sh) and a comment.
+  # a read). A graphql mutation is flagged too. The reads not flagged: graphql, graphql with -i
+  # (ghreset(), lib/ghlimit.sh), a REST endpoint alone (landingprs(), lib/push.sh) and a comment, also one that says
+  # mutation (bug: the mutation rule read comment lines, so a comment in lib/push.sh about the mutation check failed it).
   mkdir -p "$T/$CASE"; f=$T/$CASE/example
   for x in 'gh --repo owner/repo issue comment 7 --body x' 'gh -R o/r pr edit 1' 'gh --repo o/r api repos/o/r/issues -f title=x' \
     'gh api repos/o/r/issues --input body.json' 'out=$(gh api repos/o/r/pulls 2>&1) && gh api repos/o/r/issues -f title=x' \
-    'gh api repos/o/r/x$X' 'gh api repos/o/r/x`y`' 'gh api "repos/o/r/x"$X' $'gh api repos/o/r/x\\\n$X'; do
+    'gh api repos/o/r/x$X' 'gh api repos/o/r/x`y`' 'gh api "repos/o/r/x"$X' $'gh api repos/o/r/x\\\n$X' \
+    "gh api graphql -f query='mutation { closeIssue(input: {issueId: \"x\"}) { clientMutationId } }'"; do
     printf '%s\n' "$x" > "$f"; [ -n "$(flagged "$f")" ] || fail "the guard misses: $x"
   done
   for x in "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { issue(number: 7) { id } } }'" \
     "o=\$(gh api -i graphql -f query='{rateLimit{resetAt}}' 2>/dev/null < /dev/null) || :" \
     'out=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
-    '# the headers of one `gh api -i` call'; do
+    '# the headers of one `gh api -i` call' '  # gh api reads the mutation check'"'"'s copy'; do
     printf '%s\n' "$x" > "$f"; [ -z "$(flagged "$f")" ] || fail "the guard flags a read: $x"
   done
 }
