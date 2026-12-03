@@ -601,7 +601,7 @@ cardreview() {
   go=''
 }
 # What follows the review (afterreview()): its line is written (with why the loop ended: ended), then the card is shut (privshut(), lib/cardland.sh),
-# blocks on a NO-GO with no finding, goes to a fix round (go: next) or goes on to land (go: '').
+# blocks on a NO-GO with no finding or at a fix round whose work folder is gone, goes to a fix round (go: next) or goes on to land (go: '').
 cardfix() {
   # rl: this review's line, whose judge's reasons go with the fix round's findings (rounded()).
   afterreview; local rl=$rline; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
@@ -611,7 +611,7 @@ cardfix() {
   else
     # A card stacked on this one (stackto()) that passed its tests goes on during this round, fitted onto main alone
     # (giveway(), claim()). A kept patch landed with no review (land) is reviewed after this fix, as after lintgate's fix.
-    [ "$mode" != land ] || mode=''; [ -z "$priv" ] || { privfix=$((${privfix:-0} + 1)); echo "conveyor: card $c: a finding of its last review is a privacy hit in its own change, so it goes to fix round $privfix of $PRIVFIXES for it: ${priv:0:200}"; }
+    [ -d "$wt" ] || { block "$c" "$n" "$wt" "fix: the card's work folder $wt is gone, so the step did not start"; return; }; [ "$mode" != land ] || mode=''; [ -z "$priv" ] || { privfix=$((${privfix:-0} + 1)); echo "conveyor: card $c: a finding of its last review is a privacy hit in its own change, so it goes to fix round $privfix of $PRIVFIXES for it: ${priv:0:200}"; } # its work folder gone (#2713: removed under a card in flight, as by a restart), the card blocks here, its reason naming the folder: a fix session run in an empty place made no change and blocked with a reason that did not
     [ -z "$p1" ] || { p1fix=1; echo "conveyor: card $c: its last review holds a P1 finding, so it goes to one fix round and a review of that fix: ${p1:0:200}"; }
     lintfixed=''; locked giveway "$c" "$wt" fix; began "$c" "$n" fix
     old=$(git -C "$wt" write-tree); more=''; [ -z "$rep" ] || more=$'\n\n'"$(again "$rep")"
