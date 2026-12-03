@@ -83,7 +83,11 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh).
   began "$c" "$2" build >&2
   m=$(jq -c --arg c "$c" --argjson n "$2" --arg r "$REPO" 'del(.ok) + {card: $c, issue: $n, repo: $r, step: "build", time: (now | todate)}' <<<"$4")
-  f=$(ASKOK=1 ASKRESUME=$id ASKSEAT=$(jq -c .seat <<<"$s") SPENTMORE=$m session "$wt" "$(jq -r --arg a "$a" --arg o "$o" --arg w "$who" '(if $w == "" then "# The owner'"'"'s decision" else "# The answer to your decision" end)
+  # Locals, not assignments before the call: those are exported to every process the resumed session starts, and an
+  # engine process among them would resume this session in another card's builds (conveyor.sh drops them too).
+  # shellcheck disable=SC2034,SC2155 # read by session1() (lib/session.sh), which session() calls; $s is checked above
+  local ASKRESUME=$id ASKSEAT=$(jq -c .seat <<<"$s")
+  f=$(ASKOK=1 SPENTMORE=$m session "$wt" "$(jq -r --arg a "$a" --arg o "$o" --arg w "$who" '(if $w == "" then "# The owner'"'"'s decision" else "# The answer to your decision" end)
     + "\nYou asked: \(.question)\n\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)\nGo on with the issue on that choice."' <<<"$q")") \
     || { askspent "$wt" "$4"; echo "$f"; return 1; }
   # wontfix: this answer's alone, never an earlier answer's (the asking session's fields, of an earlier resume) nor one

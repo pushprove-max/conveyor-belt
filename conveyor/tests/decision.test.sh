@@ -305,6 +305,51 @@ t_decisionseat() {
     || fail "the answer did not mark the card's build again after its decision line: $(st 'select(.card == "c20260101T000000-belt-7") | .step' | tr '\n' ,)"
 }
 
+# D1 of #2728. Bug it catches: after the owner answered a card blocked on its build's question (here in the issue
+# body) and gave it back with `retry`, the new card's build resumed the old card's Claude session (--resume b1-2), a
+# session of another worktree, so it made no change and stopped, and the answer never reached a build. The new
+# card's first build session starts fresh (no --resume) in a worktree of its own, with the answer in its brief.
+t_decisionretrynew() {
+  local c1 c2 at
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree: the first session (b1-2) changes nothing and
+  # asks the owner; the second, the retried card's, keeps its brief and worktree and makes the change (session c3-4).
+  asksetup 'n=$(wc -l < "$STUB/sessions"); if [ "$n" = 1 ]; then jq -cn '"'"'{type: "system", subtype: "init", session_id: "b1-2"}, {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, result: "Changed nothing.\nNEEDS-OWNER: one or two in a.txt", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}'"'"' > "$STUB/claude-usage"
+    elif [ "$n" = 2 ]; then cp "$STUB/brief" "$STUB/brief.2"; echo "$PWD" > "$STUB/wt.2"; echo two >> a.txt; jq -cn '"'"'{type: "system", subtype: "init", session_id: "c3-4"}, {type: "result", is_error: false, session_id: "c3-4", num_turns: 1, result: "Added two.", usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}'"'"' > "$STUB/claude-usage"; fi'
+  # loop: the block comes from the card's real build and block steps, and the old card's .claudelast from its session.
+  loop run --only 7 > "$T/$CASE/run1.log" 2>&1
+  c1=$(st 'select(.issue == 7 and .step == "blocked") | .card' | head -n 1)
+  [ -n "$c1" ] && [[ $(st "select(.card == \"$c1\" and .step == \"blocked\") | .reason") == *"waits for the owner's decision: one or two in a.txt" ]] \
+    || fail "#7's build (reply NEEDS-OWNER: one or two in a.txt) did not block on the owner's question: $(st 'select(.issue == 7) | .step + " " + .reason')"
+  # The owner's answer, an edit of the issue's body a second after the block, as `retry` reads it (ownerdecided()).
+  at=$(st "select(.card == \"$c1\" and .step == \"blocked\") | .time | fromdate + 1 | todate")
+  jq -c --arg at "$at" 'map(if .number == 7 then .edits = [{by: "o", at: .createdAt, text: .body}, {by: "o", at: $at, text: (.body + "\n\nOwner decision: option two.")}]
+    | .body += "\n\nOwner decision: option two." else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json" \
+    || fail "the owner's answer on #7 could not be put in the gh stub"
+  loop retry 7 > "$T/$CASE/retry.log" 2>&1 || fail "retry 7 after the owner's answer in the body failed: $(cat "$T/$CASE/retry.log")"
+  # It runs with the ASKRESUME and ASKSEAT of the old card's session, as a process the answered session started had
+  # them (askowner() exported them to it): the engine must take neither from its environment.
+  # loop: the retried card's own pick, worktree and brief make the build session this case reads.
+  ASKRESUME=b1-2 ASKSEAT='{"model":"m-old","agent":"claude","effort":"low"}' loop run --only 7 > "$T/$CASE/run2.log" 2>&1
+  c2=$(st "select(.issue == 7 and .step == \"picked\" and .card != \"$c1\") | .card" | head -n 1)
+  [ -n "$c2" ] && [ -s "$STUB/brief.2" ] || fail "retry 7 gave no new card a build session: $(st 'select(.issue == 7) | .card + " " + .step + " " + .reason'); $(cat "$T/$CASE/run2.log")"
+  ! sed -n 2p "$STUB/sessions" | grep -q -- '--resume\|m-old' || fail "the retried card $c2's build resumed a session, or ran on the old card's seat, instead of starting fresh: $(sed -n 2p "$STUB/sessions")"
+  ! grep -q -- '--resume b1-2' "$STUB/sessions" || fail "a session after the retry resumed the old card $c1's session b1-2: $(cat "$STUB/sessions")"
+  [ "$(cat "$STUB/wt.2")" = "$T/$CASE/cards/$c2" ] || fail "the retried card's build ran in $(cat "$STUB/wt.2"), not in its own worktree cards/$c2"
+  grep -qF 'Owner decision: option two.' "$STUB/brief.2" || fail "the retried card $c2's build brief does not hold the owner's answer: $(head -c 2000 "$STUB/brief.2")"
+}
+
+# D1 of #2728. Bug it catches: askowner() gave the resumed session its id as ASKRESUME=<id> before the call, which
+# bash exports, so each process that session started (an engine command among them) held the old card's session id.
+# The answer still resumes b1-2, and the claude process it runs holds no ASKRESUME or ASKSEAT.
+t_decisionnoexport() {
+  setup "[$(issue 7 2026-01-01)]"
+  echo 'echo "${ASKRESUME-unset} ${ASKSEAT-unset}" > "$STUB/askenv"; echo two >> a.txt' > "$STUB/build"
+  usdcard 7 c20260101T000000-belt-7; askdirect c20260101T000000-belt-7
+  grep -q '^ask: 0$' "$T/$CASE/run.out" && grep -q -- '--resume b1-2' "$STUB/sessions" \
+    || fail "the answer did not resume b1-2: $(cat "$STUB/sessions" "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/askenv")" = 'unset unset' ] || fail "the resumed session's claude process holds ASKRESUME and ASKSEAT (want 'unset unset'): $(cat "$STUB/askenv")"
+}
+
 # Bug it catches: a fix (or rebase) session that wrote the decision file left it in the change, or made the card wait.
 # Only the build session that cardbuild() runs with ASKOK keeps the file for askowner(); session() removes any other's.
 t_decisionfix() {
