@@ -539,7 +539,7 @@ t_onlyheld() {
 # The same-file check before a pick (overlap(), pick.sh). #1's card is on the belt (picked, not ended) and changes
 # upnext() in conveyor/lib/pick.sh; #2 (P0) names the same function in the same file, #3 only the folder, #4 only
 # README.md. The judgement is CONVEYOR_OVERLAP_CMD (<command>): it is given the prompt on stdin. Each build changes
-# nothing, so its card ends after it (blocked: no change to review): the cases read what is picked.
+# nothing: the cases read what is picked, not what a card does.
 overlapsetup() { # <the judgement's command>
   setup "$(jq -cs . <(issue 1 2026-01-01 P2 | jq -c '.body = "Change upnext() in conveyor/lib/pick.sh"') \
     <(issue 2 2026-01-02 P0 | jq -c '.body = "Make upnext() in conveyor/lib/pick.sh skip a held issue"') \
@@ -557,8 +557,14 @@ t_overlap() {
   printf '%s\n' 'p=$(cat); s=$(sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p")' \
     'for n in $(grep -oE "^#[0-9]+" <<<"$s"); do echo "$n" >> "$STUB/judged"; printf "%s\n" "$p" > "$STUB/prompt.${n#\#}"; done' \
     'a=$(awk "/^#[0-9]+ /{n=\$1} /upnext[(][)]/ && n {print n \" DEPENDS #1: conveyor/lib/pick.sh\"}" <<<"$s"); echo "${a:-NONE}"' > "$STUB/judge"
+  # The loop is stopped once it has picked and judged, two of its turns (the second whole after the picks, so a check
+  # asked again would show): bug it catches, the case waited for both cards to load the engine and build, work no
+  # assertion reads, which a loaded machine stretched past the file's timeout.
+  tune '.tunables.poll = 1'; watchturns
   # loop: only a run shows the cards started beside #1's, and each queued issue judged once across the loop's turns
-  loop run >/dev/null 2>&1
+  loop run > "$STUB/run.out" 2>&1 & pid=$!
+  wait_until "[ \"\$(grep -cxF '$R' '$TURNS')\" -ge 2 ] || ! kill -0 $pid 2>/dev/null" || { wait_end $pid; wait $pid; fail "the loop took no two turns: $(cat "$STUB/run.out")"; }
+  wait_end $pid; wait $pid 2>/dev/null || :
   [ "$(picks)" = "3 4 " ] || fail "the issue changing the same function was picked, or one sharing only a folder or README.md was not: $(picks)"
   [ "$(jq -r '.[] | select(.number == 2) | .body' "$STUB/issues.json")" = $'Make upnext() in conveyor/lib/pick.sh skip a held issue\nDepends on: #1' ] \
     || fail "#2 did not get the Depends on line pick reads: $(jq -c '.[] | select(.number == 2)' "$STUB/issues.json")"
