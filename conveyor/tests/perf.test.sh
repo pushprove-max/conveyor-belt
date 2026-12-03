@@ -523,17 +523,6 @@ t_perfrangemac() {
     || fail "perf --range 7d on the macOS fixture: want the Mac's readings with the range's, got $out"
 }
 
-# Issue 2650: lib/machine.sh read MACH (set only by lib/pick.sh) at source time, so `perf`, which sources machine.sh
-# and not pick.sh, failed with "MACH: unbound variable" and the Board's Performance tab showed the error. Through the
-# dispatcher on this host: a direct call of perf_rangejson cannot show that the command's own source list loads.
-t_perfsource() {
-  setup '[]'
-  local out
-  out=$(loop perf --range 1h --json 2>&1) || fail "conveyor.sh perf --range 1h --json failed: $out"
-  [[ $out != *'unbound variable'* ]] && jq -e '.range == "1h"' <<<"$out" > /dev/null \
-    || fail "conveyor.sh perf --range 1h --json: want its JSON and no unbound variable, got $out"
-}
-
 # Issue 2671: perf_rangejson gave perf_json's object (with top, busy_work's JSON) to jq as one argument, and Linux
 # refuses one over 128 KiB, so a busy process with a long command line (busy_table keeps it whole) left the Board's
 # Performance tab (`perf --range 1h --json`) with no reading. busy_work --json stubbed to print an object over 200 KB:

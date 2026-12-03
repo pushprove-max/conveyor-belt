@@ -1157,6 +1157,7 @@
 {"area": "machine", "file": "conveyor/lib/machine.sh"}
 {"area": "machine", "test": "perf.test.sh"}
 {"area": "machine", "test": "busy.test.sh"}
+{"area": "machine", "test": "perfhost.test.sh"}
 {"area": "machine", "test": "machinerestart.test.sh"}
 {"area": "machine", "test": "dayusd.test.sh"}
 {"area": "install", "test": "install.test.sh"}

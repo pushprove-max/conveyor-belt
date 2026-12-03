@@ -258,10 +258,13 @@ t_healsdropharmagain() {
   fx_in "healsadd c9 9 area:engine 'it heals' '[P2] a.sh:1 a slow poll. Proof: a.sh:1' review self-heals" > /dev/null
   fx_in "healsadd c9 9 area:engine 'it heals' '[P2] c.sh:3 a stale label. Proof: c.sh:3' review self-heals" > /dev/null
   fx_in 'healstake "" 100101' > /dev/null
-  got=$(jq -sc 'map([.id, (.expired | del(.was))])' "$ST/selfheals.jsonl" 2>&1)
-  want=$(jq -cn --argjson m "$mark" '[["h00000000c1", $m], ["h00000000c3", {time: "2026-11-23T00:00:00Z", why: "dropped"}], ["h00000000c2", $m]]')
+  # Each entry's dropped mark that waits in keptdrop for its later withdrawal is read too: a healstake() that kept the
+  # expired mark of h00000000c2 but deleted its keptdrop left the withdrawal no drop to give back.
+  got=$(jq -sc 'map([.id, (.expired | del(.was)), (.keptdrop | del(.was)?)])' "$ST/selfheals.jsonl" 2>&1)
+  want=$(jq -cn --argjson m "$mark" '[["h00000000c1", $m, {time: "2026-11-23T00:00:00Z", why: "dropped"}], ["h00000000c3", {time: "2026-11-23T00:00:00Z", why: "dropped"}, null],
+    ["h00000000c2", $m, {time: "2026-11-24T00:00:00Z", why: "expired"}]]')
   [ "$got" = "$want" ] && [ ! -s "$ST/healsdropped.jsonl" ] \
-    || fail "healsadd of h00000000c1 and h00000000c3 again, and healstake of h00000000c2, gave the expired marks $got, not $want: $(cat "$ST/healsdropped.jsonl" 2>&1)"
+    || fail "healsadd of h00000000c1 and h00000000c3 again, and healstake of h00000000c2, gave the expired and keptdrop marks $got, not $want: $(cat "$ST/healsdropped.jsonl" 2>&1)"
 }
 # Bug: a review that listed again an entry moved up to harm and then dropped now kept the harm mark but lost the Drop now
 # mark and the fields it had then, so when the review withdrew it (healsunput()) its dropped mark was the move up to harm
