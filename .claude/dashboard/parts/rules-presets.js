@@ -311,8 +311,8 @@
       area: '', other: new Set(), usd: new Map(), laneHeld: null };
     P.skipped = opts.skipped || null;
     draw();
-    const el = document.querySelector(`#panel-${ID} .pre-detail`);
-    if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+    const el = document.querySelector(`#panel-${ID} .pre-detail`);  // at its top: the draw keeps the pane and its scroll place (rules-place.js)
+    if (el) { el.scrollTop = 0; if (el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }
   }
   // This project's rules now, as a set of every rule a preset can hold (a seat only when its CLI is named; a fix seat as it is, a model alone too, as `preset save` copies it).
   function rulesNow(rec) {

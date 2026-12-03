@@ -156,7 +156,7 @@ HOLDLOG=${STATE%/*}/holds-dropped.jsonl
 # shellcheck disable=SC2034 # read by lib/grow.sh and lib/control.sh, which conveyor.sh sources beside this file
 SPLITHELD=${STATE%/*}/split-held.json
 # The body of each issue not the owner's as it was when the owner released it, <n>.md (`control release`,
-# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum (rehold(), lib/pick.sh).
+# lib/control.sh): the Board's "Show the change" shows it beside the body now. The pick removes it once the issue is closed and its release has no sum, unless a card split it (rehold(), lib/pick.sh).
 # shellcheck disable=SC2034 # read by lib/control.sh, lib/pick.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 RELBODIES=${STATE%/*}/released-bodies
 # What the running loop makes of the control record: {pid, started (p_started: with pid, it names the loop's
@@ -492,18 +492,33 @@ sliceparent() { # <issue json>
   jq -r '.body // "" | split("\n")[0]' <<<"$1" 2>/dev/null | sed -nE 's/^Follow-up of #([1-9][0-9]{0,8}): slice [0-9]+ of [0-9]+\. Conveyor card .*/\1/p'
 }
 # Parent issue <n> of a slice, held to one fact: a part gets only text the owner approved, of an issue Conveyor split.
-# The opening line of a part is only a claim, so <n> is read only when the records (a retried card's too, and the ended
-# list, endedrecs() in lib/records.sh, where the archive moves a split line while its parts still wait) hold a split
-# or grown line of #<n> that split it (its own card's change split for its size, too): a card picked it, so the owner wrote or released it. It is then read as a card is built
-# from an issue: ghissue() (lib/ghlimit.sh), then relbody() (lib/pick.sh), so an edit after the owner's release that
-# the owner did not make never reaches the part. Fails when it is no such issue, cannot be read or is refused. A card
+# The opening line of a part is only a claim, so <n> is read only when wassplit() finds that a card split it: a card
+# picked it, so the owner wrote or released it. It is then read as a card is built
+# from an issue: ghissue() (lib/ghlimit.sh, asked of GitHub, never the pick's list), then relbody() (lib/pick.sh), so an
+# edit after the owner's release that the owner did not make never reaches the part. With no released sum (a `control
+# hold` took the entry out), relbody() refuses it while the text of the yes is kept (RELBODIES), which the pick keeps
+# for an issue that was split (rehold(), lib/pick.sh): no author's edit after the hold reaches a retried part. With no
+# sum and no kept text (one never released, or one split before the pick kept it), it is read only when its author is
+# not outside (openedby(), OPENEDBY): an outside author's issue is never picked without a yes. Fails when it is no such
+# issue, cannot be read or is refused, or who opened it cannot be read. A card
 # reads its slice's parent once (slicepre(), in cardopen(), lib/card.sh, which keeps SLICEP and SLICEJ local):
 # inherit() and parentbrief(), each in a subshell of it, take that read (SLICEJ, "" when it failed) and read no other.
 sliceget() { # <parent number>
   if [ "${SLICEP:-}" = "$1" ]; then [ -n "${SLICEJ:-}" ] && printf '%s\n' "$SLICEJ"; return; fi
-  # jq reads to the end: one that stops at its match fails the pipe (pipefail) when more lines follow than it holds.
-  local v; { endedrecs; stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" 'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")) as $_ (false; true)' >/dev/null 2>&1 \
-    && v=$(ghissue "$1" 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && printf '%s\n' "$v"
+  local v c a; wassplit "$1" && v=$(ghissue "$1" fresh 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
+    && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
+      || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role != "outside"' <<<"$a" >/dev/null 2>&1; }; } \
+    && printf '%s\n' "$v"
+}
+# 0 when the records hold a split or grown line of #<n> that split it (its own card's change split for its size, too):
+# the card records, a retried card's and the ended list (endedrecs(), lib/records.sh, where the archive moves a split
+# line while its parts still wait). 1 when they hold none; 2 when they cannot be read. sliceget() reads a part's parent
+# only after it, and rehold() (lib/pick.sh) keeps the text of the owner's yes of such an issue.
+wassplit() { # <issue number>
+  local r
+  r=$({ endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null) || return 2
+  jq -Rne --argjson n "$1" 'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")) as $_ (false; true)' <<<"$r" >/dev/null 2>&1 \
+    || { [ $? = 1 ] && return 1; return 2; }
 }
 slicepre() { # <issue json>
   local p; SLICEP=''; SLICEJ=''; p=$(sliceparent "$1"); [ -n "$p" ] || return 0

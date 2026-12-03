@@ -521,6 +521,22 @@ test('Presets: typing in Find and a refresh keep the scrolled editor and diff in
   assert.equal(w.document.activeElement, act(pp(w), 'preset-find'), 'Find keeps its focus');
 });
 
+// Bug this guards (self-heals list): New preset kept the scrolled editor's pane node, as both drafts use the same
+// unkeyed .pre-detail, so the new draft opened at the old editor's scroll place, not at its Name field. jsdom keeps no
+// scroll place, so the pane's is set as its own value.
+test('Presets: New preset after a scrolled editor opens at the top of the pane', () => {
+  const w = open();
+  deliver(w, data());
+  act(pp(w), 'preset-pick-saved-3').click();
+  act(pp(w), 'preset-edit-saved-3').click();
+  const ed = pp(w).querySelector('.pre-detail');
+  Object.defineProperty(ed, 'scrollTop', { configurable: true, writable: true, value: 300 });
+  act(pp(w), 'preset-new').click();
+  const now = pp(w).querySelector('.pre-detail');
+  assert.equal(now.querySelector('.pre-title').textContent, 'New preset: New preset', 'New preset opens its editor');
+  assert.equal(now.scrollTop, 0, 'New preset clicked with the editor of saved-3 scrolled to 300: the new draft is at the top');
+});
+
 // Bug this guards (review F3): a description with a code span (`main`) showed its backticks on the card and on the
 // side, as it was put in as plain text, not through the Board's shared text part.
 test('Presets: a description with backticks shows a code span on the card and the side, with no backticks', () => {

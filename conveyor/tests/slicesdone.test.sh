@@ -20,6 +20,9 @@ sdline() {
     '{card: $c, issue: 0, step: $s, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"} + $x'
 }
 
+# sdgone: GONECLOSE, the reason goneclose() (lib/dwgone.sh) closes a card with, read from its one source.
+sdgone() { (. "$SRC/lib/dwgone.sh" && printf '%s' "$GONECLOSE"); }
+
 # sdclose <B's last line> [<C's blocked reason>]: the open umbrella #7, held, split into the slice cards A, B and C: A
 # landed at main's commit, B ended with <B's last line> and C, its first card, is blocked (not shut yet).
 sdclose() {
@@ -83,6 +86,40 @@ t_slicesdoneshut() {
   echo '[]' > "$STUB/issues.json"
   [ "$(loop snapshot --fresh | jq -c '[.open.held[] | select(.issue == 7)]')" = '[]' ] \
     || fail "the snapshot still holds #7 after umbrellas() closed it, so foreman status shows it held as the umbrella of a split: $(loop snapshot --fresh | jq -c '.open.held')"
+}
+
+# Bug it catches (self-heals list): a slice closed before its build because the rule Mutation checks withdrew each of
+# its items (goneclose(), lib/dwgone.sh) counts as done, and the umbrella's close comment then said each Done-when item
+# was built. A landed, B closed so and C (shut --done): #7 closes, and the comment names B as not built.
+t_slicesdonegone() {
+  local out gone
+  gone=$(sdgone) && [ -n "$gone" ] || fail "GONECLOSE could not be read from lib/dwgone.sh"
+  sdclose "$(jq -cn --arg r "$gone" '{reason: $r}')"
+  out=$(loop shut "$SDC" --done 2>&1) || fail "shut $SDC --done failed: $out"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    && grep -qF "each follow-up of this issue ended ($SDA, $SDB, $SDC), so this issue is closed. These were closed before their build because $gone, so their Done-when items are not built: $SDB." "$STUB/close-comments" \
+    && ! grep -qF 'each of its Done-when items is built' "$STUB/close-comments" \
+    || fail "umbrellas() with A landed, B closed as '$gone' and C shut --done did not close #7 with a comment naming B as not built (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (review E2): gonein() (lib/dwgone.sh) matched only the closing card's id, but the umbrella names a
+# retried slice by its entry (its first card's id). B's first card was blocked and retried (its lines in the retried
+# file); its new card L, picked for entry B, closed as GONECLOSE says. The comment named no slice as not built.
+t_slicesdonegoneretry() {
+  local out gone l=c20261101T000008-main-0
+  gone=$(sdgone) && [ -n "$gone" ] || fail "GONECLOSE could not be read from lib/dwgone.sh"
+  sdclose '{}'
+  { jq -c --arg b "$SDB" 'select(.card != $b)' "$ST/cards.jsonl"
+    sdline "$l" picked "$(jq -cn --arg b "$SDB" '{entry: $b, noIssue: "Split part of #7"}')"
+    sdline "$l" closed "$(jq -cn --arg r "$gone" '{reason: $r}')"; } > "$STUB/cards.new" && mv "$STUB/cards.new" "$ST/cards.jsonl"
+  { sdline "$SDB" picked '{"noIssue": "Split part of #7"}'; sdline "$SDB" blocked '{"reason": "the build failed", "retriedAt": "2026-11-01T00:02:00Z"}'; } > "$ST/retried.jsonl"
+  out=$(loop shut "$SDC" --done 2>&1) || fail "shut $SDC --done failed: $out"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    && grep -qF "These were closed before their build because $gone, so their Done-when items are not built: $SDB." "$STUB/close-comments" \
+    && ! grep -qF 'each of its Done-when items is built' "$STUB/close-comments" \
+    || fail "umbrellas() with B retried as card $l and $l closed as '$gone' did not close #7 with a comment naming B as not built (exit $RC): $(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
 # Review E6 (#2040). Bug it catches: umbrellas() read only SHUT, the shut of a blocked card, as a plain shut, so a

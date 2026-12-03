@@ -568,7 +568,7 @@ commands the session runs still find their own config. Your MCP servers, plugins
 `AGENTS.md` stay out of the session, and so do `~/.claude`'s (`OPENCODE_DISABLE_CLAUDE_CODE`). The card's config
 file denies every skill, and holds the `provider` and `providers` of your `config.json`, `opencode.json` and
 `opencode.jsonc`, so a model on a provider you defined there still runs. These files can have comments and trailing
-commas. A `{file:<path>}` value in a provider can be relative to its file. Only you can read the card's config file.
+commas. A `{file:<path>}` value in a provider can be relative to its file, and its path can come from `{env:<name>}`. Only you can read the card's config file.
 If one of these files names a provider and is not valid JSON, the session does not start, and the card blocks saying
 why. The variables `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT`, `OPENCODE_CLI_CONFIG_CONTENT` and
 `OPENCODE_PERMISSION` are removed from the session's environment.

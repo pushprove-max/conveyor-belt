@@ -26,6 +26,17 @@ dwallgone() { # <issue json>
   local -a DWGONE; dwgoneargs
   jq -e "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts as $t | $t != [] and ($t | dwgone($b) | length) == ($t | length)' <<<"$1" > /dev/null 2>&1
 }
+# The slices of <list> (a card id or #<issue> each, ", " between them) that a closed line of <records> (JSON lines)
+# closed with the reason GONECLOSE: done for their umbrella, but not built. Its close comment (umbrellas(),
+# lib/slices.sh) names them. Bug: it said each Done-when item of the umbrella was built. A retried slice is named in
+# <list> by its entry, the first card's id, and its new card's picked line holds that entry: a closed card's entry
+# counts too. Bug: a retried slice closed so was not named.
+gonein() { # <list> <records>
+  jq -Rrn --arg s "$1" --arg r "$GONECLOSE" '[inputs | fromjson? | objects] as $l
+    | [$l[] | select(.step == "closed" and .reason == $r) | .card, "#\(.issue)"] as $g
+    | ($g + [$l[] | select(.step == "picked" and (.card | IN($g[]))) | .entry | strings]) as $c
+    | [$s | split(", ")[] | select(IN($c[]))] | join(", ")' <<<"$2"
+}
 # Under the lock: closes card <card> of issue <number> with the reason GONECLOSE, as closed() (lib/followups.sh) closes a
 # card already done on main: its GitHub issue (none for issue 0) is closed with the reason as its comment, then the
 # closed line is written, which counts a split part as done for its parent (TADONE, lib/paths.sh). Prints the

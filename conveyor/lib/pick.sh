@@ -427,10 +427,9 @@ edited() { # <control record> <open issues json>
 }
 # The pick's hold after an edit (edited()), saved; the places of kept texts with none read again (relrevs(), lib/relfix.sh); then the kept bodies (RELBODIES) removed of issues no longer open
 # whose released entry has no sum now (a hold took it out) and that no open card builds (a card with no landed, closed
-# or blocked line). A closed issue's is kept while its entry has the sum: the release limit reads a closed fix with the
-# text of the yes (relfixtexts(), lib/relfix.sh). It is kept while a card of it is open: that card's split check and
-# brief (relbody()) refuse the issue's text while the body is kept with no sum, and would read the edited text as
-# approved once the body is gone.
+# or blocked line). One is kept while its entry has the sum (the release limit reads a closed fix with the text of the
+# yes: relfixtexts(), lib/relfix.sh), while a card of it is open, and for good once a card split it (wassplit(), lib/paths.sh,
+# as its parts read it: sliceget()): relbody() refuses its text while the body is kept with no sum, and reads an edit as approved once it is gone.
 rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan read, and reads none]
   local c new f n o r
   { c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1; } && relrevs "$1" "$new" "${2:-}"
@@ -439,6 +438,7 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
     n=${f##*/}; n=${n%.md}; [[ $o == *" $n "* ]] && continue
     [[ $n =~ ^[1-9][0-9]*$ ]] || { rm -f "$f" "${f%.md}.rev" "${f%.md}.title"; continue; }
+    wassplit "$n"; case $? in 0) continue ;; 1) ;; *) echo "conveyor: the records of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac
     r=$(stdb ask issue cards "$n") || return 1
     jq -es --argjson n "$n" 'map(select(.issue == $n)) | group_by(.card) | any(all(.step | IN("landed", "closed", "blocked") | not))' >/dev/null <<<"$r"
     case $? in 0) ;; 1) rm -f "$f" "${f%.md}.rev" "${f%.md}.title" ;; *) echo "conveyor: the cards of #$n could not be read; the kept text of #$n is left as it is" >&2; return 1 ;; esac

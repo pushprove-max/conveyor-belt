@@ -294,23 +294,26 @@ agypurge() { # <worktree>
 # every skill (one in ~/.agents, which no setting hides), and carries the user's providers (provider, providers),
 # which its model may name. jq reads them from the user's files (JSON with comments and trailing commas, as OpenCode
 # reads it), never from its arguments, where another local user could read a key; a relative {file:<path>} in them is
-# made absolute from the folder of its file, as OpenCode resolves it; the file is written readable by its owner alone.
+# made absolute from the folder of its file, as OpenCode resolves it, its {env:<name>} parts read first as OpenCode
+# reads them (one that is absolute after that is left for OpenCode to read); the file is written readable by its owner alone.
 ocready() { # <worktree>
   local v p u=${XDG_CONFIG_HOME:-$HOME/.config} fs=() f j
-  # The text of JSON with comments, as plain JSON: // and /* */ comments outside strings, and a comma before } or ], dropped.
+  # The text of JSON with comments, as plain JSON: // (to a CR or an LF, as OpenCode ends it) and /* */ comments outside
+  # strings, and a comma before } or ], dropped.
   local jc='def jsonc: explode as $c | reduce range(0; $c | length) as $i ({o: [], s: 0, k: 0, l: -1};
     $c[$i] as $x | $c[$i + 1] as $y
     | if .k > 0 then .k -= 1
       elif .s == 1 then .o += [$x] | .l = (.o | length) - 1 | .s = (if $x == 92 then 2 elif $x == 34 then 0 else 1 end)
       elif .s == 2 then .o += [$x] | .s = 1
-      elif .s == 3 then if $x == 10 then .o += [10] | .s = 0 else . end
+      elif .s == 3 then if $x == 10 or $x == 13 then .o += [$x] | .s = 0 else . end
       elif .s == 4 then if $x == 42 and $y == 47 then .s = 0 | .k = 1 else . end
       elif $x == 47 and $y == 47 then .s = 3
       elif $x == 47 and $y == 42 then .s = 4 | .k = 1
       elif ($x == 125 or $x == 93) and .l >= 0 and .o[.l] == 44 then .o = .o[:.l] + .o[.l + 1:] + [$x] | .l = (.o | length) - 1
       elif $x == 32 or $x == 9 or $x == 10 or $x == 13 then .o += [$x]
       else .o += [$x] | .l = (.o | length) - 1 | .s = (if $x == 34 then 1 else 0 end) end) | .o | implode;
-    def rel($d): walk(if type == "string" then gsub("\\{file:(?<p>[^}/~][^}]*)\\}"; "{file:\($d)/\(.p)}") else . end);
+    def rel($d): walk(if type == "string" then gsub("\\{file:(?<p>(?:[^{}]|\\{env:[^}]*\\})+)\\}";
+      (.p | gsub("\\{env:(?<v>[^}]*)\\}"; $ENV[.v] // "")) as $e | if $e == "" or ($e | test("^[/~]")) then "{file:\(.p)}" else "{file:\($d)/\($e)}" end) else . end);
     reduce inputs as $l ({}; .[input_filename] += $l + "\n") as $t
     | reduce ($t | keys_unsorted[]) as $f ({}; ($t[$f] | try (jsonc | fromjson) catch null) as $j
       | if ($j | type) == "object" then . * ($j | {provider, providers} | with_entries(select(.value != null)) | rel($f | sub("/[^/]*$"; "")))

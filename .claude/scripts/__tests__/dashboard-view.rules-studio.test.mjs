@@ -442,6 +442,67 @@ test('Rules Undo bar: its Undo goes from the Rules panel after a setup click; hi
   assert.deepEqual([undoBar(w).hidden, undoBar(w).querySelector('[data-armed]')], [true, null], 'hidden on Overview, with no armed Undo left in it');
 });
 
+// Bug (self-heals list): the bar's Undo always went from the Rules panel, so the host's refusal of it, clicked in
+// Presets or Projects, was said in the Rules panel, which those views hide. It is said in the panel the view shows, and
+// in a view with no Rules panel of its own (Projects) on the bar's own line.
+test('Rules Undo bar: the host\'s refusal of its Undo shows in the view it was clicked in', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, studio());
+  const p2 = () => act(rulesP(w), 'rule-P2');
+  p2().click();
+  await sent(w, () => p2().click());
+  const said = 'conveyor: rules: the record changed since; nothing changed';
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve(said) };
+  const note = (el) => (el.querySelector('.rules-note') || { textContent: '' }).textContent;
+  for (const [k, where] of [['presets', () => panel(w, 'rules-presets')], ['projects', () => undoBar(w)]]) {
+    viewBtn(w, k).click();
+    assert.equal(view(w), k);
+    assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'rules', args: ['P2=on'], repo: 'sample' }], `${k}: the bar's Undo sends`);
+    assert.ok(note(where()).includes(said), `${k}: the refusal "${said}" of the bar's Undo shows in the view: ${note(where())}`);
+    assert.equal(note(rulesP(w)), '', `${k}: the hidden Rules panel holds no line`);
+  }
+});
+
+// Bug (review E3): with the view's panel collapsed (Presets here), the bar's Undo still went from it, so the host's
+// refusal was said in its hidden body. It is said on the bar's own line.
+test('Rules Undo bar: the host\'s refusal of its Undo shows on the bar when the view\'s panel is collapsed', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, studio());
+  const p2 = () => act(rulesP(w), 'rule-P2');
+  p2().click();
+  await sent(w, () => p2().click());
+  viewBtn(w, 'presets').click();
+  panel(w, 'rules-presets').querySelector('.tool.collapse').click();
+  assert.equal(panel(w, 'rules-presets').dataset.collapsed, 'true', 'Presets is collapsed');
+  const said = 'conveyor: rules: the record changed since; nothing changed';
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve(said) };
+  assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'rules', args: ['P2=on'], repo: 'sample' }], 'the bar\'s Undo sends');
+  const line = undoBar(w).querySelector(':scope > .rules-note');
+  assert.ok(line && line.textContent.includes(said), `the refusal "${said}" of the bar's Undo, clicked in Presets collapsed, is on the bar: ${line && line.textContent}`);
+});
+
+// Bug (review E4): an Undo of the bar that left no Undo for the new last change (a preset's `preset undo --at`) hid
+// the bar, and the answer on its line with it, in Projects (a view with no Rules panel of its own). The answer is the
+// success line itself (review E8: "Sending…" left on the line passed a check for any text). Then (review E7) another
+// project picked, one with no Undo: the bar showed the first project's answer there.
+test('Rules Undo bar: the answer to its Undo stays in Projects with no Undo left, for its own project only', async () => {
+  const AT = '2026-11-28T19:19:01Z', last = { what: 'applied Bug bash (2 rules)', at: iso(T0 - 60000), repo: 'sample', undo: [['preset', ['undo', '--at', AT]]] };
+  const w = boot({ tab: 'rules', store: { 'conveyor-board-rules-last': JSON.stringify({ sample: last }) } });
+  const d = studio(), m = d.panels.machine.data;
+  Object.assign(d.panels.rules.data, { repos: ['sample', 'widgetshop'], others: { widgetshop: { ...clone(d.panels.rules.data), repo: 'widgetshop' } } });
+  Object.assign(m, { repos: ['sample', 'widgetshop'], projects: [m.projects[0], { ...m.projects[0], repo: 'widgetshop' }] });
+  deliver(w, d);
+  pickProject(w, 'sample');
+  viewBtn(w, 'projects').click();
+  assert.deepEqual(await sent(w, () => barUndo(w).click()), [{ action: 'preset', args: ['undo', '--at', AT], repo: 'sample' }], 'the bar\'s Undo sends the preset undo');
+  const line = () => undoBar(w).querySelector(':scope > .rules-note'), text = () => (line() ? line().textContent : null);
+  assert.equal(barUndo(w), null, 'no Undo is left for the new last change');
+  const done = 'Done. Queue forecast updates in about a minute.';
+  assert.deepEqual([undoBar(w).hidden, text()], [false, done], 'the success line of the bar\'s Undo shows in Projects');
+  pickProject(w, 'widgetshop');
+  assert.ok(undoBar(w).hidden && text() !== done, `widgetshop, with no Undo, shows no bar with sample's answer: hidden ${undoBar(w).hidden}, line ${text()}`);
+});
+
 // Bug: the bar's Undo of a Lanes change sent the lanes back over a `control lanes` saved since (lanesStill skipped).
 test('Rules Undo bar: hides over lanes changed since, and its Undo held from before sends nothing', async () => {
   const w = boot({ tab: 'rules' }), lanes = (l) => { const d = studio(); d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 2, lanes: l }; return d; };

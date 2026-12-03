@@ -18,12 +18,13 @@
   const VIEWS = [['rules', 'Rules', 'rules', 'rules differ from the preset in force'], ['presets', 'Presets', 'rules-presets', 'presets'],
     ['setup', 'Onboarding & Setup', null, 'rules to review'], ['prices', 'Model prices', 'rules-prices', 'models have no price'], ['projects', 'Projects', 'machine', 'projects']];
   const ALL = 'machine-all';  // the panel the Projects view shows above its own
-  const KEYS = VIEWS.map(([k]) => k), RULES = VIEWS[0][2];
+  const KEYS = VIEWS.map(([k]) => k);
   let sh;  // the Rules part's shared parts (panels/rules.js)
   // nav: the bar, once made; d and ctx: the part and the overlay's ctx of the last draw; rule: the address had ?rule= at
   // load (rules-rows.js takes it out at its first draw, which can come first); shown: the view drawn last; setupFor:
-  // the project whose setup the Setup view opened (it opens once each time the view is picked); busy: a paint runs.
-  const N = { nav: null, undo: null, d: null, ctx: null, rule: new URLSearchParams(window.location.search).has('rule'), shown: null, setupFor: null, busy: false };
+  // the project whose setup the Setup view opened (it opens once each time the view is picked); busy: a paint runs;
+  // undoRepo: the project of the Undo bar's last Undo, whose answer its own line holds.
+  const N = { nav: null, undo: null, d: null, ctx: null, rule: new URLSearchParams(window.location.search).has('rule'), shown: null, setupFor: null, busy: false, undoRepo: null };
   const onTab = () => window.DASH_APP.tab === 'rules' && !!N.d && !!sh.S.d && !N.ctx.picking();
   const record = () => (sh.S.d && sh.S.d.repo !== null ? sh.ctl() : null);
   function viewNow() {
@@ -151,12 +152,28 @@
     }
     if (!N.undo) return;
     const line = on ? sh.lastLine('undo-bar') : null, can = !!line && !!line.querySelector('[data-act="undo-bar"]');
-    ctx.setHidden(N.undo, !can);
+    // Its own line says the answer to its Undo (BAR) only in the project that Undo was for (undoRepo): another project
+    // picked empties it. Bug: one project's answer showed in the bar of another. With no Undo, the bar still shows on
+    // the tab while that line says something, alone. Bug: a successful Undo that left no Undo for the new last change
+    // hid the bar, and the answer, in Setup and Projects.
+    const kept = N.undo.querySelector(':scope > .rules-note');
+    if (kept && (!sh.S.d || N.undoRepo !== sh.S.d.repo)) kept.replaceChildren();
+    const said = on && !!kept && kept.textContent !== '';
+    ctx.setHidden(N.undo, !can && !said);
     // Hidden: its line goes too, so an Undo left armed in it does not hold the page's reload (app-feed.js busy()).
-    if (!can) { N.undo.replaceChildren(); return; }
-    // Its Undo goes from the Rules panel (run() reads S.from), never as the setup's when the setup was used last.
-    line.addEventListener('click', () => { sh.S.from = RULES; }, true);
-    if (at) sh.placed(N.undo, () => [line], sh.lock, at.ctx); else { sh.lock(line); N.undo.replaceChildren(line); }
+    if (!can) { N.undo.replaceChildren(...(said ? [kept] : [])); return; }
+    // Its Undo goes from the panel the view shows (run() reads S.from, and says the host's answer in that panel's line),
+    // never as the setup's when the setup was used last; in a view that shows no panel of the Rules part (Setup,
+    // Projects), or one collapsed (data-collapsed, set at the click: its body hides once it has folded), from the bar, whose own line under it says the answer (BAR). Bug: it
+    // went from the Rules panel, so in Presets the host's refusal was said in a hidden panel.
+    line.addEventListener('click', () => {
+      const p = VIEWS.find(([k]) => k === viewNow())[2], at = sh.S.at.get(p);
+      sh.S.from = at && !at.el.closest('[hidden], [data-collapsed="true"]') ? p : sh.BAR;
+      N.undoRepo = sh.S.d.repo;
+    }, true);
+    const note = kept || ctx.h('p', 'board-note rules-note');
+    if (!note.isConnected) N.undo.append(note);
+    if (at) sh.placed(N.undo, () => [line], sh.lock, at.ctx); else { sh.lock(line); N.undo.replaceChildren(line, note); }
   }
   function paintNow(grid, ctx) {
     const on = onTab(), at = Array.from(sh.S.at.values()).find((p) => p.ctx && typeof p.ctx.list === 'function');

@@ -142,6 +142,19 @@ t_dwmutgone() {
   [ "$RC" = 0 ] && [ "$(cut -d ' ' -f 1 "$T/$CASE/run.out" | grep '^c[0-9]')" = "$next" ] || fail "the part that depends on the closed part $DMPART was not picked: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (self-heals list): dwallgone() lost its guard for a card with no Done-when items (no heading, or a
+# heading with no item), which then closed unbuilt; or it held that exactly one item is withdrawn, so a card whose two
+# items are both withdrawn was built; or it closed a card with one of two items kept.
+t_dwmutallgone() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules mutwhen=off > /dev/null || fail "control rules mutwhen=off was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  DMB=$DMBODY fx_in 'for b in "A fault." $'"'"'A fault.\n\n## Done when\n'"'"' $'"'"'A fault.\n\n## Done when\n- tests catch at least 70% of mutants\n- tests catch at least 80% of mutants in lib/b.sh'"'"' "$DMB"; do
+      dwallgone "$(jq -cn --arg b "$b" "{number: 7, title: \"t\", body: \$b}")" && echo gone || echo kept; done'
+  [ "$RC" = 0 ] && [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'kept kept gone kept ' ] \
+    || fail "dwallgone with the rule off, on no Done when, a Done when with no item, two mutation targets, and one of two (want kept kept gone kept; exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # D2. Bug it catches: the close ran with the rule on too, so a mutation target no check withdrew was dropped unbuilt.
 t_dwmuttest() {
   dmpart test "$DMONLY"
