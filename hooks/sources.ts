@@ -1009,7 +1009,9 @@ export const foremanOf = (f: string[] | null, sid: string): Foreman | null => {
     running || live === '1' ? `waiter ${pid} on ${COMMIT.test(commit) ? commit.slice(0, 7) : 'a checkout'}${running ? '' : ` for ${wsid || 'no session'}`}` : 'no waiter',
     ...(watchers.length ? [`watchers: ${watchers.map(([n, st]) => `${n} ${st}`).join(', ')}`] : []),
   ].join(' · ')
-  const down = watchers.find(([, st]) => st !== 'up')
+  // A watcher the waiter has not started yet (starting, hooks/units-fetch.sh) is not down; any state but up and
+  // starting is.
+  const down = watchers.find(([, st]) => st !== 'up' && st !== 'starting')
   const why = !sid || mark !== sid ? 'not the Foreman session'
     : !running ? (state === 'starting again' ? 'waiter starting again' : state.startsWith('down: ') ? `waiter ${state}` : 'no waiter running')
     : COMMIT.test(commit) && COMMIT.test(cur) && commit !== cur ? 'waiter on an old install'

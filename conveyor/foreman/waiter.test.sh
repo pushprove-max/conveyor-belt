@@ -117,8 +117,11 @@ check "echo \$\$ >> $T/starts; exit 1"$'\n'"echo \$\$ >> $T/long; sleep 600" # s
 h=$(wpid)
 wait_until '[ "$(logged "is down until the next stop")" = 1 ]' || fail "a watcher that died 4 times was not set down: $(cat "$FD/waiter.log")"
 [ "$(wc -l < "$T/starts")" = 4 ] && kill -0 "$h" 2>/dev/null || fail "the down watcher started $(wc -l < "$T/starts") times, or the waiter ended"
+# Issue 2703: /units reads watchers.down. Bug it catches: a watcher set down showed as one still to start.
+grep -qxF "echo \$\$ >> $T/starts; exit 1" "$FD/watchers.down" || fail "watchers.down does not name the watcher set down: $(cat "$FD/watchers.down")"
 stop "echo \$\$ >> $T/long; sleep 600"; rc=$? # sleep: a watcher that finds nothing
 [ "$rc" = 2 ] && grep -q '^WATCHER DOWN: ' "$T/wake" || fail "the stop did not deliver the WATCHER DOWN of the turn (exit $rc): $(cat "$T/wake")"
+! grep -q . "$FD/watchers.down" || fail "the next stop's waiter still names a watcher down in watchers.down: $(cat "$FD/watchers.down")"
 }
 
 # The same rule in the stop's waiter: it wakes the session, and the waiter that listens next leaves that watcher out.
@@ -127,6 +130,7 @@ fixture downstop
 stop "echo \$\$ >> $T/starts"$'\n'"echo \$\$ >> $T/long; sleep 600"; rc=$? # sleep: a watcher that finds nothing
 [ "$rc" = 2 ] && grep -q '^WATCHER DOWN: ' "$T/wake" || fail "a watcher that died 4 times woke nothing (exit $rc): $(cat "$T/wake")"
 h=$(wpid); isheld "$h" || fail "no waiter listens after the WATCHER DOWN wake"
+[ "$(cat "$FD/watchers.down")" = "echo \$\$ >> $T/starts" ] || fail "watchers.down does not name the watcher the held waiter leaves out: $(cat "$FD/watchers.down")"
 # Its watchers are all started once its own pause between two looks runs.
 wait_until "[ \"\$(wc -l < $T/long)\" = 2 ] && pgrep -P $h -xf 'sleep 1' > /dev/null" || fail "the waiter that listens did not start its other watcher" # sleep: no sleep here, the pattern names the waiter's pause
 [ "$(wc -l < "$T/starts")" = 4 ] || fail "the watcher set down was started again before the next stop: $(wc -l < "$T/starts") starts"

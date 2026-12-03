@@ -32,7 +32,9 @@
 # wake (a held waiter tells a wake by that exit alone; a stop's waiter by that exit and a wake the freshness check took
 # out as stale, which is not counted); one that exits with nothing put died: it is started again
 # after 5 s, up to 3 times an hour each; past that one WATCHER DOWN wake names it, and it is
-# not started again until the next stop (a held waiter leaves it out too: CONVEYOR_FOREMAN_DOWN).
+# not started again until the next stop (a held waiter leaves it out too: CONVEYOR_FOREMAN_DOWN). watchers.down, in
+# the Foreman's folder, names each watcher the waiter that waiter.pid names leaves out, one a line (blank: none); it is
+# written before waiter.pid, so /units (hooks/units-fetch.sh) never reads a watcher left out as one still to start.
 # The hook is ended at its 86400 s timeout, and nothing would start it again in a day with no wake: after 23 hours
 # with nothing it wakes the session with one renew line.
 # The text relayed is never cut: every wake names every item (watch-conveyor.sh). It is kept as last-wake.txt, so the
@@ -198,6 +200,7 @@ rm -f "$FD/watchers.pid"
 handoff() {
   local p g
   (trap - TERM HUP INT; export CONVEYOR_FOREMAN_DOWN=${1:-}; p_execsid bash "$SELF" --held <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')" > /dev/null 2>&1) & p=$!
+  printf '%s\n' "${1:-}" > "$FD/watchers.down"
   printf '%s %s %s %s\n' "$p" "${FROM:--}" "$CONVEYOR_FOREMAN_SESSION_PID" "$SID" > "$FD/waiter.pid"
   # Its group is its own once its setsid ran; until then it is this waiter's, so this waits for that, 2 s at most.
   for _ in $(seq 20); do g=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' '); [ "$g" = "$p" ] && break; sleep 0.1; done
@@ -214,6 +217,7 @@ fi
 # Listed for the prune of every project of this machine, whose own lists may not name this Foreman's folder.
 FOREMEN=${VERSIONS%/*}/foremen
 { grep -qxF "$FD" "$FOREMEN" || echo "$FD" >> "$FOREMEN"; } 2>/dev/null
+printf '%s\n' "${CONVEYOR_FOREMAN_DOWN:-}" > "$FD/watchers.down"
 printf '%s %s %s %s\n' "$$" "${FROM:--}" "$CONVEYOR_FOREMAN_SESSION_PID" "$SID" > "$FD/waiter.pid"
 # lockfree closes fd 9 (lib.sh); another mode closes any fd 9 it was started with.
 if [ "$MODE" = --start ]; then trap - EXIT; lockfree; else exec 9>&-; fi
@@ -359,7 +363,7 @@ while :; do
     for t in ${TRIES[$w]:-}; do [ $((now - t)) -ge 3600 ] || kept+=("$t"); done
     if [ ${#kept[@]} -ge 3 ]; then
       echo "WATCHER DOWN: $w exited with nothing to report 4 times in an hour; it is not started again until the next stop" | pending_put
-      if [ "$MODE" = --held ]; then unset 'PID[$w]'; log "$w is down until the next stop"; continue; fi
+      if [ "$MODE" = --held ]; then unset 'PID[$w]'; echo "$w" >> "$FD/watchers.down"; log "$w is down until the next stop"; continue; fi
       deliver; why="$why (WATCHER DOWN: $w)"; stop_all; handoff "$w"; exit 2
     fi
     TRIES[$w]="${kept[*]} $now"

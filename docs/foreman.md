@@ -556,7 +556,8 @@ that the Foreman's watchers still use. A later update deletes it, after those wa
 `/units` and its pane show one Foreman line:
 
 - **Foreman listening**, in the colour for success: this session is the Foreman, its waiter runs from the Conveyor
-  version that the project uses now, and its four watchers run.
+  version that the project uses now, and its four watchers run. A new waiter that has not started its watchers yet
+  shows each of them as `starting`, and the line still says the Foreman is listening.
 - **Foreman not listening**, in the colour for a warning, with the reason:
   - `not the Foreman session`: another session has the Foreman role, or no session has it. In the Foreman's own
     session, run `/conveyor-belt:foreman` to take the role again.
@@ -566,7 +567,7 @@ that the Foreman's watchers still use. A later update deletes it, after those wa
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
   - `watcher down: <name>`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped and did not start
-    again.
+    again, after the waiter started its watchers.
 
 `/units` and the pane show one more line under it: the session that has the role, the waiter's process and its
 version, and the state of each watcher. A project where no session has the role and no Foreman is set up shows no
