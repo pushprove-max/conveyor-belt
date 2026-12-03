@@ -1428,6 +1428,7 @@
 {"area": "snapshot", "test": "suiteplan.test.sh"}
 {"area": "patternscan", "file": "conveyor/lib/patternscan.sh"}
 {"area": "patternscan", "test": "patternscan.test.sh"}
+{"area": "patternscan", "test": "patternscanmark.test.sh"}
 {"area": "testaction", "test": "patternscan.test.sh"}
 {"area": "cmd-testaction", "test": "patternscan.test.sh"}
 {"area": "commitaudit", "test": "patternscan.test.sh"}

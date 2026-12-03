@@ -2737,7 +2737,7 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
 `lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, area, baselinePerWeek, status,
-dismissReason, filedIssue, filedIssues, landedSha, afterPerWeek, healIds, baselineHealsPerWeek,
+dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, afterPerWeek, healIds, baselineHealsPerWeek,
 afterHealsPerWeek}]`). A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
@@ -2775,7 +2775,8 @@ pattern scan `<id>`, as `suite-plan file` files the cards of a suite plan, with 
 `REFACTOR`, `RULE-AUDIT`, so the cheapest prevention is filed first. No card needs another card. Each card that it
 files sets the `status` of its pattern to `filed` in `patterns.json`, and `filedIssue` to the issue number, or to the
 card id of a card with no GitHub issue. `filedIssues` keeps each card filed for the pattern, and the pattern becomes
-`landed` when any of them lands. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
+`landed` when any of them lands. `filedEvidence` keeps the `signature`, `baselinePerWeek` and `healIds` of the scan
+of each filed card. When a card lands, the pattern takes the values of that card, and its rates measure that card. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
 pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a dismissed
 pattern, or when an edited title or text names a person, an email, a link or a handle, or holds an item that the

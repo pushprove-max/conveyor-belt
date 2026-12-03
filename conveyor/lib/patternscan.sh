@@ -22,15 +22,15 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 # The most patterns and cards one scan keeps; the word cap of the core card rules a card may not add to.
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
-# signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, landedSha, afterPerWeek, healIds,
-# baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
+# signature, area, baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature,
+# baselinePerWeek, healIds}], landedSha, afterPerWeek, healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
 # are objects, each with an id; else nothing (psstore() and pssnap() read it so).
 PSSTORE=patterns.json PSLOCK=patterns.lock
 PSSTOREOK='if length == 1 then .[0] else null end | objects | select(.patterns | type == "array" and all(.[]; type == "object" and (.id | type) == "string"))'
 # The store before any scan wrote it; a pattern of a scan's proposals as the store first keeps it, proposed.
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
-PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], landedSha: null, afterPerWeek: null,
+PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null,
   healIds: ((.healIds | arrays) // []), baselineHealsPerWeek: null, afterHealsPerWeek: null};'
 
 # What the session is asked. The proposals are read from its PATTERN lines and CARD blocks (psparse()).
@@ -165,7 +165,9 @@ psgone() {
 # Each filed pattern whose card landed, set landed in the store under its lock, as psmark() writes it: landedSha is the
 # SHA of the newest landed line (step landed, result ok, a full SHA) of the card records of any of its filedIssues (or
 # its filedIssue, in a store written before filedIssues), each an issue's number; or, for a card with no GitHub issue,
-# of the Tests page's card it names ($TESTACTS/cards.json: its id, the card it started as, or one it was before). A pattern of a card that has not landed stays filed. Card records or a store
+# of the Tests page's card it names ($TESTACTS/cards.json: its id, the card it started as, or one it was before). The
+# pattern takes the signature, baselinePerWeek and healIds that filedEvidence keeps for the link of that landed line,
+# so its rates measure the card that landed. A pattern of a card that has not landed stays filed. Card records or a store
 # that do not read change nothing: the scan goes on with the store as it is.
 psland() {
   local f=$TESTACTS/$PSSTORE lock cur new lines tc
@@ -179,7 +181,11 @@ psland() {
       | [$vs[] | numbers] as $nums
       | [$vs[] | strings | . as $v | (first($tc[] | select(.id == $v) | .ids) // [$v])[]] as $ids
       | [$l[] | select((.issue | IN($nums[])) or (.card | IN($ids[])))] as $m
-      | if $m == [] then . else .status = "landed" | .landedSha = $m[-1].sha end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
+      | if $m == [] then . else $m[-1] as $x
+        | ([.filedEvidence | arrays | .[] | objects | select(((.ref | type) == "number" and .ref == $x.issue)
+            or ((.ref | type) == "string" and (.ref as $v | (first($tc[] | select(.id == $v) | .ids) // [$v]) | any(.[]; . == $x.card))))] | .[-1]) as $e
+        | .status = "landed" | .landedSha = $x.sha
+        | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds end end end)' <<<"$cur") && [ "$new" != "$cur" ]; then
     taput "$f" "$new"
   fi
   exec {lock}>&-
@@ -404,9 +410,11 @@ psstopok() { # <id>
 
 # One pattern's status set in the store, under its lock, as psstore() writes it: filed, with filedIssue the issue's
 # number of a ref #<n>, else the card id of a card with no GitHub issue, added to filedIssues, which keeps each card
-# filed for the pattern so that psland() finds the landing of any of them (a landed pattern keeps its status, and its
+# filed for the pattern so that psland() finds the landing of any of them, and to filedEvidence, which keeps the
+# signature, baselinePerWeek and healIds of the scan <id> for that link (a landed pattern keeps its status, and its
 # measure; a dismissed one, dismissed while its card was filed, keeps the owner's dismissal and its reason); or
-# dismissed, with dismissReason. A pattern the store lacks is added from the record of the scan <id>. A
+# dismissed, with dismissReason. A pattern the store lacks is added from the record of the scan <id>, and a proposed
+# one set filed takes that record's entry (a later scan's proposal held there would drop this card's evidence). A
 # store that does not read is left as it is, and so is one that lacks the pattern when the scan has none (return 1).
 psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
   local f=$TESTACTS/$PSSTORE lock cur p new rc=1
@@ -415,11 +423,14 @@ psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
   if [ ! -e "$f" ]; then cur=$PSEMPTY; else cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) || cur=''; fi
   if [ -n "$cur" ] && new=$(jq -ce --arg id "$2" --arg s "$3" --arg v "$4" --argjson p "$p" "$PSENTRY"'
     if any(.patterns[]; .id == $id) then . elif $p == null then null else .patterns += [$p.p | psentry($p.a)] end
-    | objects | .patterns |= map(if .id != $id then .
+    | objects | .patterns |= map(if .id == $id and .status == "proposed" and $s != "dismissed" and $p != null then $p.p | psentry($p.a) else . end)
+    | .patterns |= map(if .id != $id then .
       elif $s == "dismissed" then .status = "dismissed" | .dismissReason = $v
       else (if $v | test("^#[0-9]+$") then $v[1:] | tonumber else $v end) as $r
         | (if .status == "landed" or .status == "dismissed" then . else .status = "filed" end)
         | .filedIssues = reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
+        | .filedEvidence = ((.filedEvidence | arrays) // [])
+        | (if any(.filedEvidence[]; .ref == $r) then . else .filedEvidence += [{ref: $r} + (if $p == null then . else $p.p end | {signature, baselinePerWeek, healIds: ((.healIds | arrays) // [])})] end)
         | .filedIssue = $r end)' <<<"$cur"); then
     taput "$f" "$new" && rc=0
   fi
