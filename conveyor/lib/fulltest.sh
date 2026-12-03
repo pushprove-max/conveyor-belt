@@ -57,7 +57,7 @@
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
-. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fullonce() and fullside(), which fulljudge() calls
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls
 FULLTEST=${STATE%/*}/fulltest.jsonl
 FULL_ALONE=3 FULL_BATCH=10
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
@@ -312,7 +312,7 @@ fullpush() { # <commit> <card> <issue>
 }
 fullwait() { local _o=$CARDS/fulltest/step.out _r; mkdir -p "${_o%/*}" || return 1; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end. It makes its own folder, as fullrun() runs the worktree's setup through it before the worktree add can make the folder
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
-  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa=''
+  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa='' lim
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
     fullwait pushed fullpush "$sha" "$c" "$n"; fullline "$(jq -cn --arg s "$sha" --argjson p "$pushed" --arg by "$5" --slurpfile r <(printf '%s' "$6") \
@@ -337,11 +337,11 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     rc=0; reused=$(jq -c '{sha, time, ran: [], kept: (.files | length), machine}' <<<"$l")
     echo "conveyor: full-test: reuses the green run of $(jq -r .time <<<"$l") on ${sha:0:12}; no test runs"
   else
-    if [ $rc = 0 ]; then
-      echo "conveyor: full-test: reruns the files that failed or changed since the suite run on $(jq -r '.sha[0:12]' <<<"$l") ($(wc -l < "$wt.files") listed) and reuses its other passes"
-      CONVEYOR_SUITE_FILES=$wt.files fullcached "$wt" "$sha"; rc=$?
+    lim=$(fulllimit) # the first pass's limit, sized from the last whole run, not the card's testTimeout (lib/fulllimit.sh)
+    if [ $rc = 0 ]; then echo "conveyor: full-test: reruns the files that failed or changed since the suite run on $(jq -r '.sha[0:12]' <<<"$l") ($(wc -l < "$wt.files") listed) and reuses its other passes"
+      CONVEYOR_SUITE_FILES=$wt.files scoped TEST_TIMEOUT "$lim" fullcached "$wt" "$sha"; rc=$?
     # Only a run of every file is timed whole (suiterec()): none that the test cache kept a file off (<worktree>.cached).
-    else l=''; t0=$EPOCHSECONDS; fullcached "$wt" "$sha"; rc=$?; [ -s "$wt.cached" ] || wall=$((EPOCHSECONDS - t0)); fi
+    else l=''; t0=$EPOCHSECONDS; scoped TEST_TIMEOUT "$lim" fullcached "$wt" "$sha"; rc=$?; [ -s "$wt.cached" ] || wall=$(fullwall "$t0" "$rc"); fi
     suiterec "$wt" full "$sha" "$wall" "$(fullyield "$wt.yield")" # its yieldSec so far, which the Tests page shows
     reused=$(suitekeep "$wt" "$sha" "$rc" "$([ "$how" = push ] && echo 'push landed' || echo 'full test')" "$l") && [ -n "$reused" ] || reused=null
     # A run of some files only whose results could not be kept proves nothing of the others: it is no pass.

@@ -993,6 +993,7 @@
 {"area": "fulltest", "file": "conveyor/lib/fullyield.sh"}
 {"area": "fulltest", "file": "conveyor/lib/fullstop.sh"}
 {"area": "fulltest", "file": "conveyor/lib/fullside.sh"}
+{"area": "fulltest", "file": "conveyor/lib/fulllimit.sh"}
 {"area": "fulltest", "test": "fullside.test.sh"}
 {"area": "fulltest", "test": "fullcache.test.sh"}
 {"area": "fulltest", "test": "fullstop.test.sh"}

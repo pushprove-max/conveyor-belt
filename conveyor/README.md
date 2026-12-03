@@ -2466,6 +2466,9 @@ that names none has none, and the Board shows both of
 its buttons disabled with that reason. It runs only when asked, from Push and tests on the Board's Overview tab (`conveyor.sh full-test`),
 on main as it is at that moment, in a worktree of that commit alone and on one of the machine's test slots. Cards keep
 landing while it runs. One run at a time per project: a second press while one runs is refused and says so.
+The run's time limit is not the card's `testTimeout`. It is 2 times the time of the last run of every file on record for
+the project, and at least 1 hour. With no such run on record, the limit is 4 hours. A run that stopped at its time
+limit is not such a run. A release's suite run keeps its own limits.
 
 - **Run full test suite** (`full-test`) runs it and shows the result, passed or failed with each failed case, and
   pushes nothing.

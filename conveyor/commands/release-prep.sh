@@ -492,7 +492,7 @@ relsuite() { # <command name> <commit>
       CONVEYOR_SUITE_FILES=$wt.files hosttests "$wt" test.full; rc=$?
     # A whole run here (not a rerun of some files) makes a test map that is due again from its coverage (lib/testmap.sh
     # mapcovon(), maprefresh()); a run on another machine collects none. Its wall seconds are the Suite speed box's (suiterec()).
-    else l=''; [ "$SH_KIND" != local ] || mapcovon "$wt" || :; t0=$EPOCHSECONDS; hosttests "$wt" test.full; rc=$?; wall=$((EPOCHSECONDS - t0)); mapcovoff; fi
+    else l=''; [ "$SH_KIND" != local ] || mapcovon "$wt" || :; t0=$EPOCHSECONDS; hosttests "$wt" test.full; rc=$?; wall=$(fullwall "$t0" "$rc"); mapcovoff; fi
     suiterec "$wt" release "$sha" "$wall"
     u=$(suitekeep "$wt" "$sha" "$rc" "$n" "$l") && [ -n "$u" ] || u=null
     # A run with some files only whose results could not be kept proves nothing of the others: it is no pass.
