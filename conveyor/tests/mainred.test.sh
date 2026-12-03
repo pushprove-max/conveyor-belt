@@ -201,9 +201,12 @@ t_mainredholdsec() {
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { :; }; verdicts() { echo "{\"verdicts\":[]}"; }; testroute() { echo machine; }
     record() { :; }; failline() { :; }; testrulespass() { :; }; repairlane() { REPAIRED=no; return 1; }; locked() { :; }; began() { :; }
     unmate() { :; }; redbrief() { :; }; settle() { return 1; }; holdwait() { SECONDS=$((SECONDS + 60)); }
-    cardfailed || :; echo "mainsec $mainsec"'
-  # 60 s, or 61 when the clock's second turns as it is read.
-  grep -qxE 'mainsec (60|61)' "$T/$CASE/run.out" || fail "cardfailed of a card whose failed case is the machine's did not add its 60 s wait for the machine hold to mainsec: $(tr '\n' '|' < "$T/$CASE/run.out")"
+    s0=$SECONDS; cardfailed || :; echo "mainsec $mainsec span $((SECONDS - s0))"'
+  # The 60 s wait, and no more than the clock moved over the whole call (span: the same 60 s plus the real time it
+  # took): a fixed bound of 61 can fail on a loaded machine, where over 1 s can pass between holdwaited()'s clock reads.
+  local m s
+  read -r m s < <(sed -n 's/^mainsec \([0-9]*\) span \([0-9]*\)$/\1 \2/p' "$T/$CASE/run.out")
+  [ -n "$m" ] && [ "$m" -ge 60 ] && [ "$m" -le "$s" ] || fail "cardfailed of a card whose failed case is the machine's did not add its 60 s wait for the machine hold to mainsec, once: $(tr '\n' '|' < "$T/$CASE/run.out")"
 }
 
 # Issue 598. Bug it catches: a landing broke a test its card did not run, and nothing linked the test to the files it
