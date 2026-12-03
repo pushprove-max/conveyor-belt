@@ -56,6 +56,16 @@ filed
 CASE=empty-exceptions-line
 body $'Notes are kept in notes.json.\nExceptions:' '- docs/x.md says no tests run'
 refused '- docs/x.md says no tests run'
+# Bug caught (review F2 of the Python port): `Exceptions:` and an em space alone (U+2003, as UTF-8 bytes) was read as
+# naming an exception, where bash's [[:space:]] took the em space as a blank and refused the issue.
+CASE=em-space-exceptions-line
+body $'Notes are kept in notes.json.\nExceptions:\xe2\x80\x83' '- docs/x.md says no tests run'
+refused '- docs/x.md says no tests run'
+# Bug caught (review E1): widening the blanks before `Exceptions:` too let `-` and a no-break space (U+00A0, as UTF-8
+# bytes), which is no list marker's gap, pass as an exceptions line.
+CASE=nbsp-after-dash
+body $'Notes are kept in notes.json.\n-\xc2\xa0Exceptions: none.' '- docs/x.md says no tests run'
+refused '- docs/x.md says no tests run'
 CASE=exceptions-outside-design
 body 'Notes are kept in notes.json.' $'- docs/x.md says no tests run\n- Exceptions: none.'
 refused '- docs/x.md says no tests run'
@@ -121,4 +131,15 @@ CASE=indented-design-heading
 body $'Notes are kept in notes.json.\n- Exceptions: none, checked in conveyor/lib/x.sh:f()' '- docs/x.md says no tests run'
 sed -i.bak 's/^## Design$/  ## Design/' "$M/body.md"
 filed
+# Bug caught (review F3 of the Python port): no test ran filing-exceptions.sh itself, as the hook imports its module in
+# process, so a broken command-line entry (the wrapper or main()) passed each case above. One CLI smoke case: the
+# process start is what is under test; a flat docs line with no exceptions ends 1 quoting it, a body with them 0.
+CASE=command-line
+body 'Notes are kept in notes.json.' '- docs/x.md says no tests run'
+out=$(bash "$SRC/filing-exceptions.sh" < "$M/body.md"); rc=$?
+[ "$rc" = 1 ] && [[ $out == 'Not run: a "## Done when" line asks the docs or the brief'*'The line: "- docs/x.md says no tests run"' ]] \
+  || fail "filing-exceptions.sh < a body with no Exceptions line did not end 1 with NO_EXCEPTIONS (exit $rc); body: $(cat "$M/body.md"); output: $out"
+body $'Notes are kept in notes.json.\nExceptions: none, checked in conveyor/lib/x.sh:f()' '- docs/x.md says no tests run'
+out=$(bash "$SRC/filing-exceptions.sh" < "$M/body.md"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] || fail "filing-exceptions.sh < a body with an Exceptions line did not end 0 with no word (exit $rc); body: $(cat "$M/body.md"); output: $out"
 echo "filing-exceptions: ok"

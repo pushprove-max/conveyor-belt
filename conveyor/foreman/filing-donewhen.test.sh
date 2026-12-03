@@ -106,7 +106,19 @@ askd parts 7 --new "Part one" "$yes" "Part two" "$no" "Part three" "$yes"
   || fail "ask alpha parts 7 --new, part two with no Done-when section, did not end 2 naming part 2 with nothing filed (exit $rc): $err"
 }
 
-cases=(hook testissue ask)
+# Bug caught (review F3 of the Python port): no test ran filing-donewhen.sh itself, as the hook imports its module in
+# process, so a broken command-line entry (the wrapper or main()) passed each case above. One CLI smoke case: the
+# process start is what is under test; a body with no section ends 1 with the refusal, a good body 0 with no word.
+t_cli() {
+CASE=cli
+local out rc
+out=$(printf '## Cause\nThe cache is stale.\nBenefit: the form works.\n' | bash "$SRC/filing-donewhen.sh"); rc=$?
+[ "$rc" = 1 ] && [[ $out == "$WHY"* ]] || fail "filing-donewhen.sh < a body with no Done-when section did not end 1 with the refusal (exit $rc): $out"
+out=$(printf '## Cause\nThe cache is stale.\nBenefit: the form works.\n## Done when\n- The form saves.\n' | bash "$SRC/filing-donewhen.sh"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] || fail "filing-donewhen.sh < a body with a Done-when bullet did not end 0 with no word (exit $rc): $out"
+}
+
+cases=(hook testissue ask cli)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

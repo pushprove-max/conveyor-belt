@@ -8,7 +8,8 @@ issue_no_exceptions refuses a body that, with its fenced code left out, has a li
 a doc word (`docs/`, `README`, `.md`, `brief`, `guide`, `help text`, `say`, which `says` holds, read in any case, also
 inside a longer word) and a flat word as a whole word in any case (`no`, `never`, `only`, `every`, `all`, `nothing`,
 `none`, `always`), when its `## Design` section has no line `Exceptions: <text>` or `- Exceptions: <text>` (blanks
-before it allowed). The sections are read by common.sections(), the section names in any case; a section runs up to
+before it allowed: spaces, tabs, vertical tabs or form feeds; a `<text>` of Unicode whitespace alone, an em space too,
+does not count). The sections are read by common.sections(), the section names in any case; a section runs up to
 the next `#` or `##` heading, so a `###` subheading is in it. A line with a flat word and no doc word ("no card
 starts") is a test of behaviour, and does not count; nor does an issue with no `## Done when` section. NO_EXCEPTIONS
 then quotes the first such line, cut to 200 characters."""
@@ -25,7 +26,11 @@ NO_EXCEPTIONS = ('Not run: a "## Done when" line asks the docs or the brief to s
                  '<file:function>", and file the issue again. The line: "%s"')
 DOC = re.compile(r"docs/|readme|\.md|brief|guide|help text|say")
 FLAT = re.compile(r"(?:^|\W)(?:no|never|only|every|all|nothing|none|always)(?:\W|$)")
-EXCEPTIONS = re.compile(r"[ \t\v\f]*(?:-[ \t\v\f]+)?Exceptions:[ \t\v\f]*[^ \t\v\f]")
+# Before `Exceptions:` a blank is a space, a tab, \v or \f alone. After it, the text must hold a character that is not
+# Python's \s, Unicode whitespace: bash's [[:space:]] took an em space as a blank in a UTF-8 locale, so `Exceptions:`
+# and an em space alone names no exception. \s also takes a no-break space and \x1c-\x1f, which glibc's [[:space:]]
+# does not: after the colon that refuses more, never less.
+EXCEPTIONS = re.compile(r"[ \t\v\f]*(?:-[ \t\v\f]+)?Exceptions:\s*\S")
 
 
 def issue_no_exceptions(text):
