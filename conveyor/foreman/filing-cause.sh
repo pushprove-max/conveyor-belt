@@ -146,7 +146,8 @@ body_real() { local r; r=$(p_realpath "$2" && printf x) && r=${r%x} && printf -v
 # set) and outside <root> (the repository; with <root> empty, the temp folder alone) is refused, and so is a file in a
 # folder below them that is another user's or writable by another user (body_safe), a file whose
 # device and inode are not those of the file open, as named in that folder (a link changed between the open and the
-# check), a file that is no readable regular file, and
+# check) or, after the read, as the path names it then (a link changed during the check: gh opens the path again),
+# a file that is no readable regular file, and
 # one over BODY_MAX bytes, counted in the one read of the open file, which stops one byte past the limit.
 # check-issue.sh and filing_read both read a body file with it, with CONVEYOR_MAIN as <root>.
 body_read() {
@@ -188,21 +189,19 @@ body_at() (
 )
 # body_safe <allowed folder>...: 0 when the folder the shell is in, or one above it, is an allowed folder (by device and
 # inode, read as the walk up by `..` reaches it), and each folder below that one is the user's own and writable by no
-# other user (no other write bit, and no group write bit unless its group is the user's own, `id -g`, as a umask of 002
-# makes it): a folder another user can write to, a parent of the body path they control, can be moved out of the
-# allowed folder, or be given a file from outside, after the check. 2 when the walk reaches the
-# root (/) first; 3, with the path of the folder (from the external `pwd -P`), when a folder is another user's or
+# other user (no group or other write bit; also not when its group is the user's own, `id -g`, as a umask of 002 makes
+# it: that group can have other members, as staff on macOS has): a folder another user can write to, a parent of the
+# body path they control, can be moved out of the allowed folder, or be given a file from outside, after the check. 2
+# when the walk reaches the root (/) first; 3, with the path of the folder (from the external `pwd -P`), when a folder is another user's or
 # writable by one; 1 when a folder cannot be read. Run in a subshell: it changes the folder.
 body_safe() (
-  local a s up o w g n=0 ok=" "
-  g=$(id -g) || exit 1
+  local a s up o n=0 ok=" "
   for a; do s=$(p_devino "$a") && ok+="${s/ /:} "; done
   s=$(p_devino .) || exit 1
   while ((n++ < 256)); do
     [[ $ok != *" ${s/ /:} "* ]] || exit 0
     o=$(p_owner .) && [[ $o =~ ^([0-9]+)\ ([0-9]+)\ ([0-7]+)$ ]] || exit 1
-    w=8#002; [ "${BASH_REMATCH[2]}" = "$g" ] || w=8#022
-    [[ ${BASH_REMATCH[1]} == "$EUID" ]] && (((8#${BASH_REMATCH[3]} & w) == 0)) || { env pwd -P; exit 3; }
+    [[ ${BASH_REMATCH[1]} == "$EUID" ]] && (((8#${BASH_REMATCH[3]} & 8#022) == 0)) || { env pwd -P; exit 3; }
     cd -P .. 2>/dev/null && up=$(p_devino .) || exit 1
     [ "$up" != "$s" ] || exit 2
     s=$up
@@ -235,6 +234,11 @@ body_open() {
     [[ $size =~ ^[0-9]+$ ]] && ((size > BODY_MAX)) || size="more than $BODY_MAX"
     BODY_WHY="$1: refused: the file is $size bytes, over the limit of $BODY_MAX bytes"; return 1
   fi
+  # Checked last, by the path as given, opened as gh opens it again after the hook (a FIFO is not opened: it waits for a
+  # writer): a link in it changed during the check, to point out of the allowed folders, is refused here, not sent to gh.
+  k=''; [ -f "$1" ] && k=$(p_devino - 2>/dev/null < "$1")
+  [ -n "$k" ] && [ "$k" = "$ino" ] \
+    || { rm -f -- "$f"; BODY_WHY="$1: refused: the file changed while it was read (the path no longer names the file opened)"; return 1; }
   BODY=$(cat -- "$f"); rm -f -- "$f"
   BODY=${BODY//$'\r\n'/$'\n'}
 }

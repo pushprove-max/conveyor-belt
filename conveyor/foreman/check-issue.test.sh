@@ -132,7 +132,8 @@ t_file() {
   # Bug caught: `conveyor.sh foreman check-issue body.md` from a subfolder read body.md of the main checkout, as
   # conveyor.sh is in MAIN by the dispatch (lib/records.sh). The dispatch file is run as conveyor.sh sources it, from
   # MAIN with CALLED the subfolder; the subfolder's body lacks its Done when section and MAIN's passes.
-  mkdir "$M/sub" && printf '%s\n' "${GOOD%%## Done when*}" > "$M/sub/body.md"
+  # Mode 755 as the umask may give 775, a folder its group can write to, which body_read refuses.
+  mkdir -m 755 "$M/sub" && printf '%s\n' "${GOOD%%## Done when*}" > "$M/sub/body.md"
   OUT=$(cd "$M" && bash -c 'HERE=$1 MAIN=$2 CALLED=$3; set -- foreman check-issue body.md; . "$HERE/commands/foreman.sh"' _ "$SRC/.." "$M" "$M/sub" 2>&1)
   RC=$?
   [ "$RC" = 1 ] && [[ $OUT == *'"## Done when" section'* ]] \
