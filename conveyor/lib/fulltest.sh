@@ -310,7 +310,7 @@ fullpush() { # <commit> <card> <issue>
   elif [ $rc = 3 ]; then jq -cn --arg r "$RELNOPUSH" '{ok: false, reason: $r}'
   else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
 }
-fullwait() { local _o=$CARDS/fulltest/step.out _r; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end
+fullwait() { local _o=$CARDS/fulltest/step.out _r; mkdir -p "${_o%/*}" || return 1; "${@:2}" > "$_o" & wait $!; _r=$?; printf -v "$1" '%s' "$(<"$_o")"; rm -f "$_o"; return $_r; } # <var> <command> [args]: $(<command>) into <var>, run in the background and waited on, so a stop's TERM trap (fulltest()) runs at once: a trap waits for a foreground child, as $(...) is, to end. It makes its own folder, as fullrun() runs the worktree's setup through it before the worktree add can make the folder
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
   local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys sm='' sa=''
   read -r c n <<<"$4"
