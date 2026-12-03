@@ -127,12 +127,12 @@ test('Tests on a phone: the bar over the table has the checkbox that selects eve
 // getComputedStyle gives what that width shows (jsdom lays nothing out, but it applies the rules).
 const styled = (w, width) => { const s = w.document.createElement('style'); s.textContent = cssAt(width); w.document.head.append(s); return w; };
 const style = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
-// TA.snap() with WALL, a file with clock times only (no CPU run): Wall only.
+// TA.snap() with WALL, a file with clock times only (no CPU run): Wall only; `over` sets more of its fields.
 const WALL = 'src/a.test.ts';
-function withWall() {
+function withWall(over = {}) {
   const d = snap(), t = d.panels.tests.data.tests, base = t.files.find((x) => x.file === MERGE);
   t.files.push({ ...base, file: WALL, runs: [{ ...base.runs[0], cpu: null, sec: 4.2 }], cpu: null, median: null, change: null,
-    lastRun: { sec: 4.2, cpu: null, clockPerCpu: null }, timedRuns: 0, slower: false, hollow: null, waits: null });
+    lastRun: { sec: 4.2, cpu: null, clockPerCpu: null }, timedRuns: 0, slower: false, hollow: null, waits: null, ...over });
   return show(d);
 }
 
@@ -146,13 +146,24 @@ test('Tests: the Overview shows the whole status notes on a phone only, and a Wa
     assert.equal(ov.textContent.split(why).length - 1, 1, `the Wall only reason "${why}" in the Overview of ${WALL} at ${width}px`);
   }
 });
+// Bug it catches: a file both wholeOnly and Wall only has the whole-suite sentence as its state, so dropping the Wall
+// only note from the phone's Overview left its reason only in the row's clamped Status cell.
+test('Tests on a phone: the Overview of a wholeOnly file that is Wall only keeps its Wall only reason whole', () => {
+  const w = styled(withWall({ wholeOnly: true }), 390), ov = open(w, WALL).querySelector('.tests-overview');
+  const why = rowOf(w, WALL).querySelector('.tests-wall-why').textContent, notes = ov.querySelector('.tests-notes-whole');
+  assert.match(ov.querySelector('.tests-diag-state').textContent, /^This file runs only in whole-suite runs/, `the state of ${WALL}, wholeOnly and Wall only`);
+  assert.equal(notes && notes.textContent.split(why).length - 1, 1, `the Wall only reason "${why}" in the Overview notes of ${WALL}: ${notes && notes.textContent}`);
+});
 
 // Bug it catches: no check held the phone's table form: its head row hidden and each file a grid of 3 figures a line.
+// On a tablet the row must stay a table row: a check that only refused a 3-column grid passed a 2-column grid there.
 test('Tests on a phone: the head row is hidden and each file row is a 3-column grid; a tablet keeps the table', () => {
   for (const width of [390, 1024]) {
     const w = styled(show(), width), head = tp(w).querySelector('.tests-table thead'), row = style(rowOf(w, MERGE));
     assert.equal(style(head).display === 'none', width <= 700, `the head row's display at ${width}px: ${style(head).display}`);
-    assert.equal(row.display === 'grid' && /^repeat\(3,/.test(row.gridTemplateColumns), width <= 700, `the row of ${MERGE} at ${width}px: ${row.display}, ${row.gridTemplateColumns}`);
+    const said = `the row of ${MERGE} at ${width}px: ${row.display}, ${row.gridTemplateColumns}`;
+    if (width <= 700) assert.ok(row.display === 'grid' && /^repeat\(3,/.test(row.gridTemplateColumns), said);
+    else assert.equal(row.display, 'table-row', said);
   }
 });
 
@@ -163,14 +174,16 @@ test('Tests: a Wall only file shows a dash under Last runs', () => {
 });
 
 // Bug it catches: the file cell was nowrap and the name 24ch wide at least, so a "Case:" match beside the name made
-// the row wider than a 320px phone, which then scrolled sideways.
+// the row wider than a 320px phone, which then scrolled sideways. The matched text kept its own nowrap (.tests-quiet)
+// too, so a long case name stayed one line. jsdom lays nothing out, so the rules that let each wrap are read.
 test('Tests on a phone: a file cell with a case match wraps, and its name may shrink', () => {
-  const d = snap();
-  d.panels.tests.data.tests.files.find((x) => x.file === MERGE).cases = ['capwaittests'];
-  const w = styled(show(d), 320), s = act(tp(w), 'search');
-  s.value = 'CapWait'; s.dispatchEvent(new w.Event('input'));
-  const cellOf = rowOf(w, MERGE).querySelector('.tests-file');
-  assert.equal(cellOf.querySelector('.tests-matched').textContent, 'Case: capwaittests', `the search "CapWait" finds ${MERGE} by its case`);
-  assert.equal(style(cellOf).whiteSpace, 'normal', `the file cell of ${MERGE} at 320px, search "CapWait"`);
-  assert.equal(style(cellOf.querySelector('.tests-name')).minWidth, '0px', `the name of ${MERGE} at 320px, search "CapWait"`);
+  const d = snap(), long = 'a file an Optimize merged shows under Removed by Optimize with its issue and the file that took its cases';
+  d.panels.tests.data.tests.files.find((x) => x.file === MERGE).cases = [long];
+  const w = styled(show(d), 320), s = act(tp(w), 'search'), q = 'a file an Optimize merged';
+  s.value = q; s.dispatchEvent(new w.Event('input'));
+  const cellOf = rowOf(w, MERGE).querySelector('.tests-file'), hit = cellOf.querySelector('.tests-matched');
+  assert.equal(hit.textContent, `Case: ${long}`, `the search "${q}" finds ${MERGE} by its case`);
+  assert.equal(style(cellOf).whiteSpace, 'normal', `the file cell of ${MERGE} at 320px, search "${q}"`);
+  assert.equal(style(cellOf.querySelector('.tests-name')).minWidth, '0px', `the name of ${MERGE} at 320px, search "${q}"`);
+  assert.deepEqual([style(hit).whiteSpace, style(hit).overflowWrap], ['normal', 'anywhere'], `the matched case of ${MERGE} at 320px, search "${q}"`);
 });

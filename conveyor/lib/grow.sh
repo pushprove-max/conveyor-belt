@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The growth check's helpers (growcheck(), lib/slices.sh, which sources this file): the earlier slices of an issue's
 # grown change (growprior(), growgone()) and a split part's side of the check (growpart(), growparts(), SPLITGROWN;
-# lib/snapshot.sh sources this file for SPLITGROWN too, lib/testaction.sh for GROWTO); splitlost(), the slice a failed create may have filed; and the
+# lib/snapshot.sh sources this file for SPLITGROWN too, lib/testaction.sh for GROWTO, lib/pick.sh for BODYLINES); splitlost(), the slice a failed create may have filed; and the
 # withdrawal of a split's slices (splitbusy(), splitfence(), splitwithdraw(), splitback()); splitgone(), the parts of a
 # stopped split that are gone from the queue.
 # The slice cards of a split, in jq: splitgrown($ids; $grown; f) is the entry ids $ids (a split line's cards) with the
@@ -17,13 +17,44 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
 # split's slice whose listed card ended so no longer holds its umbrella open (#2040).
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)
 PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | IN($shut, $own));'
-# The lines of an issue's body (its input) that are its own text, each with its \r and trailing blanks cut: those not
-# in a fenced code block (``` or ~~~) and not quoted (>). splitmade() and growopen() find a slice's notes there, on any
-# line: an owner may write above them, and an issue that quotes a slice is not that slice. Bug: an open issue that
-# quoted a grown slice in a code block was taken for it, and closed. Here, not in lib/slices.sh: testpick()
-# (lib/testaction.sh, which sources this file) reads the notes too.
-BODYLINES='def bodylines: . // "" | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; ""))
-  | reduce .[] as $l ({f: false, o: []}; if $l | test("^\\s*(```|~~~)") then .f |= not elif .f or ($l | test("^\\s*>")) then . else .o += [$l] end) | .o;'
+# The lines of an issue (its input, as ownbodied() below gave it) that are its own text, each with its \r and trailing
+# blanks cut: those of its ownbody not quoted (>). splitmade() and growopen() find a slice's notes there, on any line:
+# an owner may write above them, and an issue that quotes a slice is not that slice. Bug: an open issue that quoted a
+# grown slice in a code block was taken for it, and closed. Here, not in lib/slices.sh: testpick() (lib/testaction.sh,
+# which sources this file) and the pick (jq/upnext.jq, through upread(), lib/pick.sh) read the notes too. An issue
+# whose body has a slice note ("Follow-up of #") and no ownbody did not go through ownbodied(): an error, never a guess.
+BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | test("Follow-up of #"))
+    then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/grow.sh)") else "" end
+  | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; "")) | map(select(test("^\\s*>") | not));'
+# ownbodied <issues json>: the issues, each whose body has a slice note ("Follow-up of #", the line each reader of
+# BODYLINES finds) with ownbody, its text without its fenced code blocks as the one fence reader (unfenced(),
+# lib/issueform.sh) reads them. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, or a
+# fence after a list marker) as text, and a slice note the owner quoted in that block as the issue's own. A body the
+# reader refuses (HTML, a lone CR) is read whole, every line its own, as the benefit hold reads one (lib/benefit.sh):
+# the pick holds such an issue rather than start it; the refusal, which names the line, goes to stderr.
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # unfenced(), the one fence reader
+ownbodied() { # <issues json>
+  local ts m
+  ts=$(jq -c '.[] | .body | if type == "string" and test("Follow-up of #") then . else null end' <<<"$1") || return 1
+  [[ $ts == *'"'* ]] || { printf '%s\n' "$1"; return 0; } # no issue with a slice note: the list as it is
+  m=$(ownunfenced <<<"$ts") || return 1
+  jq -c --slurpfile m <(printf '%s\n' "$m") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {ownbody: .[1]} end)' <<<"$1"
+}
+# Each text of stdin, a JSON string a line (null stays null), as unfenced() keeps it (the text whole when it refuses
+# it, its refusal to stderr), a JSON string a line.
+ownunfenced() {
+  local t u
+  while IFS= read -r t; do
+    if [ "$t" != null ]; then
+      t=$(jq -r . <<<"$t") || return 1
+      if u=$(unfenced 0 "" "$t"); then t=$u
+      elif [ $? = 2 ]; then printf 'conveyor: an issue with a slice note is read whole: %s\n' "$u" >&2
+      else return 1; fi
+      t=$(printf '%s' "$t" | jq -Rs .) || return 1
+    fi
+    printf '%s\n' "$t"
+  done
+}
 # Two jq defs on an issue body's own lines (bodylines, BODYLINES), as splitfile() writes a grown slice of <issue> $n:
 # sliceby($n), the card its "slice <i> of <k>" note names (null when none), and slicefiles, the "- " lines under its
 # file heading (blank lines skipped; null with no heading). growopen() and growto() read a slice so.
@@ -44,7 +75,7 @@ GROWTO='def growto($al; $iss; $ow): [$al[] | objects | select(.step == "start") 
     | select(has("to") | not) | (.files // [] | arrays | map(strings)) as $hf | (.n | numbers) as $k
     | [$al[] | objects | select(.step == "start" and .issue == $p and any(.replaces // empty | arrays | .[] | objects;
         .n == $k and any(.files // [] | arrays | .[]; IN($hf[])))) | .card | strings] as $by
-    | $iss[] | objects | select(openedby($ow).role == "you") | (.body | bodylines) as $b | select($b | sliceby($p) | IN($by[]))
+    | $iss[] | objects | select(openedby($ow).role == "you") | bodylines as $b | select($b | sliceby($p) | IN($by[]))
     | select($b | slicefiles // [] | . == [] or any(.[]; IN($hf[]))) | {p: $p, n: (.number | numbers), f: $hf}];'
 # Before card <card> files <slices> (the slices of its grown change, whose files are <files>), the slices that earlier
 # cards of <issue> filed for their grown changes and that are still open (growopen()), each with the files its body
@@ -116,7 +147,8 @@ growshut() { # <issue> <open json> <gone json>
     l=$(gh issue list --state all --limit "$lim" --json number,body,state) && jq -e 'arrays' <<<"$l" >/dev/null || return 1
     [ "$(jq length <<<"$l")" -ge "$lim" ] || break; lim=$((lim * 10))
   done
-  l=$(jq -r --argjson n "$1" --argjson c "$c" --argjson g "$3" "$BODYLINES$GROWSLICE"'.[] | select(.state == "CLOSED") | (.body | bodylines) as $l | ($l | sliceby($n)) as $b
+  l=$(ownbodied "$l") || return 1
+  l=$(jq -r --argjson n "$1" --argjson c "$c" --argjson g "$3" "$BODYLINES$GROWSLICE"'.[] | select(.state == "CLOSED") | bodylines as $l | ($l | sliceby($n)) as $b
     | if $b != null then select($b | IN($c[])) | "\(.number)\t\($b)\tshut"
       elif any($l[]; test("^\\s*Follow-up of #\($n): slice ")) then
         .number as $k | $c[] | . as $x | select($k > ([$g[] | select(any(.cards[]; .card == $x)) | .n] | max // 0)) | "\($k)\t\($x)\tunsure"
@@ -259,7 +291,8 @@ splitlost() { # <card> <issue> <place>
     l=$(gh issue list --state open --limit "$lim" --json number,body) && jq -e 'arrays' <<<"$l" >/dev/null || return 1
     [ "$(jq length <<<"$l")" -ge "$lim" ] || break; lim=$((lim * 10))
   done
-  jq -r --arg re "$re" --arg c "$1" "$BODYLINES"'.[] | select(any(.body | bodylines[] | capture($re)?; .c == $c)) | .number' <<<"$l"
+  l=$(ownbodied "$l") || return 1
+  jq -r --arg re "$re" --arg c "$1" "$BODYLINES"'.[] | select(any(bodylines[] | capture($re)?; .c == $c)) | .number' <<<"$l"
 }
 # The issues <slice> that a card took (a card of its own, in the card records or endedrecs(), not blocked): prints
 # "a card took #N, #M already", nothing when none; fails when the records cannot be read.

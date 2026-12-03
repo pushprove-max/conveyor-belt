@@ -64,15 +64,15 @@
     | (reduce ($cards[], $retried[] | select(.step == "split" and (.split.resumed? | type == "string")) | .time as $t | .split
         | (.filed | arrays) as $f | .slices | arrays | to_entries[] | ($f[.key] | numbers) as $n
         | {n: $n, t: $t, d: [.value.dependsOn | arrays | .[] | numbers | select(. >= 1) | $f[. - 1] | numbers]}) as $s ({}; .[$s.n | tostring] = {d: $s.d, t: $s.t})) as $resumed
-    # The lines of an issue's own text, as splitmade() reads them (BODYLINES, lib/slices.sh): not in a fenced code block
-    # and not quoted. Bug: an issue that quoted a slice's note was held as that slice.
-    | def ownlines: . // "" | split("\n") | reduce .[] as $l ({f: false, o: []};
-        if $l | test("^\\s*(```|~~~)") then .f |= not elif .f or ($l | test("^\\s*>")) then . else .o += [$l] end) | .o;
-      # Why a slice of a split is not picked yet (null: it may be): its split is being filed now, it is of a plan not
+    # The lines of an issue's own text are bodylines, as splitmade() reads them (BODYLINES, lib/grow.sh, given with this
+    # program by upread(), lib/pick.sh, which reads the issues through ownbodied()): not in a fenced code block, as the
+    # one fence reader (pylib/fences.py) reads it, and not quoted. Bug: an issue that quoted a slice's note was held as
+    # that slice.
+    | # Why a slice of a split is not picked yet (null: it may be): its split is being filed now, it is of a plan not
       # recorded, its split was recorded without it, or its recorded dependencies are not yet in the issue
       # read. A rule, so a list of all issues, the Board and a run limited by --only show it and name why. Its note is
       # read on any line of its own text, as splitmade() finds it there: an owner may write above it.
-      def splitwait: .number as $no | [.body | ownlines[] | capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?")] as $s
+      def splitwait: .number as $no | [bodylines[] | capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?")] as $s
         | (first($s[] | select($filing[.p] == true) | "the split of #\(.p), whose slices are being filed now")
           // first($s[] | select($unrecorded[.c // ""] == true) | "the split of #\(.p) that card \(.c) stopped filing, until a card of #\(.p) records it or withdraws this slice")
           // first($s[] | select(.c != null and ($kept[.c] | arrays | any(.[]; . == $no) | not)) | "the split of #\(.p) by card \(.c), whose records do not keep this slice")

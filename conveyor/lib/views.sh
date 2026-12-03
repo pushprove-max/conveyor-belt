@@ -486,6 +486,18 @@ REVIEWAGAIN="$HELDIN"'def retrylines($old): [.[], $old[] | select(.step | IN("bl
   and any($l[]; .issue == $n and .step == "blocked" and .retriedBy == "review-land" and (.retriedAt | type) == "string" and .retriedAt > $g.retriedAt);
   def landable($r; $rb): (.reason | strings | test($rb)) and (.reason | startswith("the fix for [P0]") | not)
   and (.reason | heldin($r) | not);'
+# Whether card <card>'s last end line (landed, pushed, closed or blocked) is still its block for the owner's yes (its
+# reason starts with YES or LINTYES, yesforms(), lib/records.sh): status 1 when not, 2 when its records cannot be read
+# or the two forms are not set (an empty form starts every reason).
+# Asked under the records' lock by yesgate() (lib/needsask.sh), before the approval line is written, and by retry's
+# again() (commands/retry.sh) before the approval's retry (CONVEYOR_RETRYYES), as the line's write lets the lock go
+# when gh ends and a `shut` can take it before the retry does.
+yeswaits() { # <card>
+  local l
+  [ -n "${YES:-}" ] && [ -n "${LINTYES:-}" ] && l=$(stdb ask card "$1") || return 2
+  jq -se --arg y "$YES" --arg ly "$LINTYES" 'map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | last
+    | .step == "blocked" and (.reason | strings | startswith($y) or startswith($ly))' <<<"$l" >/dev/null || return 1
+}
 # When health first read each stopped process of the "<pid> TAB <started> TAB <card>" lines on stdin stopped, as ps
 # gives no time a process stopped: <now> for one not read so before. $STATE.stopped keeps "<pid> TAB <started> TAB
 # <epoch>" for those still stopped, so a stop is dated from the first reading of it, not from the card's last output.

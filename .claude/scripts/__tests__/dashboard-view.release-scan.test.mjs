@@ -66,9 +66,12 @@ test('count 0, a failed scan or no scan: no callout, and Release stays enabled',
 
 // ---- the Diff Scan view on the Tests tab (#2677) ----
 const view = (w) => panel(w, 'release-diffscan').querySelector('[data-project="plugin"]');
-// The scan's time as ctx.when writes a time it read (a date when not today, then 3:04 PM or 15:04). '.+' passed the
-// 'not read' ctx.when gives for a time it cannot parse, so a broken time went unseen.
+// Any time as ctx.when writes a time it read (a date when not today, then 3:04 PM or 15:04): only to refuse the
+// 'not read' fallback, which '.+' passed, so a broken time went unseen.
 const AT = String.raw`(?:\d{2}/\d{2}/\d{4}, )?\d{1,2}:\d{2}(?: [AP]M)?`;
+// The scan's own time, the run's start (since), by the Board's stamp(): the page's clock (T0) is another day, so with
+// its date. AT matched the run's end (ended, 15 minutes on) as well, so a view that showed the end time passed.
+const START = (w) => w.DASH_APP.stamp(Date.parse(RUN.since), { date: true }).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const TWO = { sha: HEAD, baseTag: 'v1.0.0', count: 2, error: null, items: [
   { kind: 'trap', id: 'raw-fsync', severity: null, file: 'conveyor/s.py', line: 12, summary: 'A raw `os.fsync` call' },
   { kind: 'pattern', id: 'stale-lock', severity: 'P2', file: 'conveyor/lib/lock.sh', line: 40, summary: 'A lock read twice' },
@@ -90,7 +93,7 @@ test('Diff Scan view: two warnings each with kind, id, severity, file:line and s
     ['Pattern', 'stale-lock', 'P2', 'conveyor/lib/lock.sh:40', 'A lock read twice']], 'both warnings, each with its file:line');
   assert.deepEqual(Array.from(view(w).querySelectorAll('tbody code'), (c) => c.textContent),
     ['raw-fsync', 'conveyor/s.py:12', 'os.fsync', 'stale-lock', 'conveyor/lib/lock.sh:40'], 'file:line, ids and code as code spans');
-  assert.match(view(w).textContent, new RegExp(`The diff scan of v1\\.0\\.0\\.\\.${HEAD.slice(0, 12)} by release-prep at ${AT}: 2 warnings\\.`), 'its range and time');
+  assert.match(view(w).textContent, new RegExp(`The diff scan of v1\\.0\\.0\\.\\.${HEAD.slice(0, 12)} by release-prep at ${START(w)}: 2 warnings\\.`), 'its range and start time');
   next(w, scanned({ sha: HEAD, baseTag: 'v1.0.0', count: 0, items: [], error: null }));
   assert.equal(view(w).querySelector('table'), null, 'a clean scan leaves no rows of the last one');
   assert.match(view(w).textContent, /: no scan warnings\./, 'and says it found none');
@@ -112,7 +115,7 @@ test('Diff Scan view: no scan, no tag, a failed scan and items it cannot draw ea
   deliver(w, data(null));
   await settle();
   assert.match(view(w).textContent, /No diff scan yet/, 'no scan in the record');
-  says({ sha: HEAD, baseTag: null, count: 0, items: [], error: null }, new RegExp(`No release is tagged yet, so the diff scan by release-prep at ${AT} read no commits\\.`), 'no tag');
+  says({ sha: HEAD, baseTag: null, count: 0, items: [], error: null }, new RegExp(`No release is tagged yet, so the diff scan by release-prep at ${START(w)} read no commits\\.`), 'no tag');
   says({ sha: HEAD, baseTag: 'v1.0.0', count: 0, items: [], error: 'the diff scan ran over 15 seconds' }, /failed, so it gave no warnings: the diff scan ran over 15 seconds$/, 'its error');
   assert.equal(view(w).querySelector('table'), null, 'a failed scan has no table');
   says({ ...TWO, count: 4, items: [TWO.items[0], { kind: 'odd', file: 'a.sh' }] }, /4 warnings\..*3 more not shown here\.$/, 'items it cannot draw');

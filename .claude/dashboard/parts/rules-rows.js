@@ -46,16 +46,16 @@
     const { s, missing } = roleInForce(key, action, s0);
     const clis = s.clis && typeof s.clis === 'object' ? s.clis : {};
     const setCli = s.modelFrom === 'control' && s.agent ? s.agent : '';
-    const setModel = setCli ? bare(setCli, s.model) || '' : '';
-    const setEffort = setModel && s.effortFrom === 'control' && s.effort ? s.effort : '';
+    const setModel = setCli ? bare(setCli, s.model) || '' : '', setEffort = setModel && s.effortFrom === 'control' && s.effort ? s.effort : '';
     const now = { cli: setCli, model: setModel, effort: setEffort, other: false };
-    const v = draftOf(key) || now;
-    const cli = v.cli;
-    const of = cli && clis[cli] && typeof clis[cli] === 'object' ? clis[cli] : null;
-    const listed = cliModels(s, cli, of);
-    const allowed = of && !Array.isArray(of.models) ? listed : [];
+    const d = draftOf(key) || now, v = keptDraft(d, d !== now && ownEfforts(s, d.cli, d.model.trim()));
+    if (v !== d) draftPut(key, v);
+    const cli = v.cli, of = cli && clis[cli] && typeof clis[cli] === 'object' ? clis[cli] : null;
+    const listed = cliModels(s, cli, of), allowed = of && !Array.isArray(of.models) ? listed : [];
     return { name, key, action, s, missing, clis, setCli, setModel, setEffort, now, v, cli, of, listed, allowed, typed: typedModel(v, of, listed, allowed) };
   }
+  // A kept draft's effort that its model no longer takes (own, an older model list) goes back to the default, as its menu shows, so Save never sends it.
+  const keptDraft = (v, own) => (own && v.effort && !own.includes(v.effort) ? { ...v, effort: '' } : v);
   // Whether the model picked (v) is typed in: Other… picked, a model the CLI's list (listed) lacks, or a CLI (of) with
   // no list of its own and none from the pack (allowed).
   const typedModel = (v, of, listed, allowed) => !!of && (v.other || (v.model !== '' && !listed.includes(v.model)) || (!Array.isArray(of.models) && !allowed.length));

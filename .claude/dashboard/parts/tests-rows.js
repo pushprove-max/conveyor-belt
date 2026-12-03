@@ -290,10 +290,11 @@
     if (tabOf(f.file) === 'timeline') readOlder(f);
     const h = S.ctx.h, el = h('div', 'tests-more'), file = f.file, on = tabOf(file), all = events(f), opt = optRuns(f), any = anyIssueUrl([f]);
     // Overview: the diagnosis, its status notes whole on a phone only (a phone cuts them in the row: noteEl; app.css),
-    // less the Wall only reason that the diagnosis (stateOf) shows, the rest of its actions, the editors picked, the
-    // tiles, its failures, its Debug run and the 3 latest events.
-    const ov = h('div', 'tests-overview'), acts = rowActions(f), fl = failures(f), notes = h('div', 'tests-notes-whole');
-    notesOf(f).filter((n) => n[0] !== 'tests-wall-why').forEach((n) => notes.append(noteEl(n, true)));
+    // less the Wall only reason when the diagnosis (stateOf) shows it (a wholeOnly file's state is the whole-suite
+    // sentence, so its notes keep that reason), the rest of its actions, the editors picked, the tiles, its failures,
+    // its Debug run and the 3 latest events.
+    const ov = h('div', 'tests-overview'), acts = rowActions(f), fl = failures(f), notes = h('div', 'tests-notes-whole'), state = stateOf(f);
+    notesOf(f).filter((n) => n[0] !== 'tests-wall-why' || !state.includes(n[1])).forEach((n) => notes.append(noteEl(n, true)));
     ov.append(diagnosis(f));
     if (notes.childNodes.length) ov.append(notes);
     if (acts) ov.append(acts);

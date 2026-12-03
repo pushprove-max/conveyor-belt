@@ -778,10 +778,15 @@ echo 'sess-1 2026-11-12T08:00:00Z' > "$FM/session"
 jq --arg s "$T/fstate" 'del(.records) | .stateDir = $s' "$T/host.before" > "$MAIN/conveyor/host.json"
 # Bug it catches too (self-heals list h2cbb965e4bcf): the host's blocked card had no Foreman note, so a default project
 # whose live note never reached its Foreman row passed on the session mark here alone.
-PF=$(jq -c '.needsYou.blocked[0].foreman = {note: "retries after #12", ask: false, since: "2026-11-12T09:40:00Z"}' <<< "$P")
+# Bug it catches too (self-heals list h14cbdac9d7d5): the host's note for a model with no built-in price was added to
+# the Board's fallback folder alone; the host file's own project, whose Foreman folder is stateDir/foreman, got none.
+PN0='- 2026-11-12T09:20:00Z · card - · No built-in price for claude-new-0: the belt runs or offers this Claude model · evidence: -'
+PF=$(jq -c --arg n "$PN0" '.needsYou.blocked[0].foreman = {note: "retries after #12", ask: false, since: "2026-11-12T09:40:00Z"} | .priceNotes = [$n]' <<< "$P")
 printf '%s\n%s\n%s\n@@end\n' "$PF" "$P_URL" 1794000000 > "$T/ssh-out" # the host's answer for its one record
 run
 q '.panels.machine.data | .foremenError == null and (.foremen | map([.projects, .held, .since]) == [[["project"], true, "2026-11-12T08:00:00Z"]])' "a host file with no records has its one project's Foreman"
+[ "$(grep -cxF -- "$PN0" "$FM/plugin-bugs.md" 2>&1)" = 1 ] \
+  || fail "with ssh and stateDir, the host's note for its own project is not in $FM/plugin-bugs.md once: $(cat "$FM/plugin-bugs.md" 2>&1)"
 q '.panels.machine.data.foremen[0].waiting | index("Foreman has it: project: #13 Broken") != null' "the default project's live Foreman note on its blocked card #13 reaches its Foreman row"
 : > "$FM/session"
 # Bug (issue 454): with the belt on an ssh host, a record's main is the host's path, not on this machine; the Foreman

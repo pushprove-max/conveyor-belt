@@ -5,6 +5,7 @@ reach and cyclesof, lib/prompts.sh) and who opened an issue (OPENEDBY, lib/paths
 import re
 import time
 
+from ..fences import Unparsed, unfenced
 from .benefitwait import benefitwait
 from .cards import badrule, carddeps, landed, needs, tadone, ups
 from .jqv import capture, isnum, jcmp, sort_by, unique
@@ -72,13 +73,19 @@ def level(ls, prio):
 
 
 def ownlines(body):
-    f, out = False, []
-    for y in (body or "").split("\n"):
-        if re.match(r"^\s*(```|~~~)", y):
-            f = not f
-        elif not (f or re.match(r"^\s*>", y)):
-            out.append(y)
-    return out
+    """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it, which upnext.jq reads: a body with a
+    slice note has its fenced code blocks taken out by the one fence reader (pylib/fences.py; read whole when it refuses
+    the body), and its quoted lines; a body with none has no lines read. Bug: a reader of its own took a fence it did
+    not know (a ~~~ line in a ``` block, a fence after a list marker) as text, and a slice note in it as the issue's."""
+    if not isinstance(body, str) or "Follow-up of #" not in body:
+        return []
+    t = body.replace("\r\n", "\n").removesuffix("\r")
+    try:
+        t = unfenced(t + "\n")
+    except Unparsed:
+        pass
+    t = t.rstrip("\n")
+    return [y for y in (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t and not re.match(r"^\s*>", y)]
 
 
 class Ctx:
