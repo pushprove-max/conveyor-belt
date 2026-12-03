@@ -109,6 +109,25 @@ def hostacts(main):
                            10)[1])
 
 
+# RETRIEDJQ: the times `retry` gave back the blocked card $c, or with no $c each blocked card of the issue $n, from the
+# lines of retried.jsonl (retry moves a card's lines there, its blocked line marked retriedAt: lib/issues.sh MOVETAG),
+# one a line; a line that does not read is skipped.
+RETRIEDJQ = ('fromjson? | select(type == "object" and .step == "blocked" and '
+             'if $c != "" then .card == $c else (.issue | tostring) == $n end) | .retriedAt | strings')
+
+
+def hostretried(main, card, issue=""):
+    """The times (RETRIEDJQ) `retry` gave back the card, or with no card each card of the issue, in the state folder of
+    the record's host, where ask runs; none when the folder or its retried.jsonl does not read."""
+    if not card and not issue:
+        return []
+    cmd = (f'{engine_at(main)} && s=$(CONVEYOR_MAIN={shlex.quote(main)} bash "$e" state-dir) && [ -n "$s" ] && '
+           f'{{ [ ! -e "$s/retried.jsonl" ] || jq -rR --arg c {shlex.quote(card)} --arg n {shlex.quote(issue)} '
+           f'{shlex.quote(RETRIEDJQ)} "$s/retried.jsonl"; }}')
+    rc, out = askrun(cmd, 10)
+    return [x for x in out.split("\n") if x] if rc == 0 else []
+
+
 # AUTOWAITAWK: the "- ask-" lines an auto log (commands/auto.sh) lists under its "## Waiting for the owner" heading
 # alone, the questions auto decide left for the owner; autowait() is its reading here, the awk text the host's.
 AUTOWAITAWK = '/^## / { on = ($0 == "## Waiting for the owner"); next } on && /^- ask-/'

@@ -6,7 +6,10 @@ A card the wake names "<repo>: not yet reported: blocked <ref>" (watch-conveyor.
 first wake as "<repo>: <ref> is blocked since <time>: <why>" (watch-conveyor.sh record, read as the same line), needs,
 since it blocked, a change of its state (health no longer holds it blocked as the line says: common.blocked_now and
 fresh_gone), an act logged under a standing kind (a row of a ruling log written at or after the block time health gives,
-and not marked void, nor the engine's log of a follow-up it let through: common_wake.act_row) or an AskUserQuestion of this
+and not marked void, nor the engine's log of a follow-up it let through: common_wake.act_row), a retry of the card id
+the line or health gives, or with neither, of a card of the issue the line names (its blocked line in retried.jsonl of
+the record's host, given back at or after that block time, or else the wake's time: common_wake.hostretried, read also
+when health does not read; issue 2712) or an AskUserQuestion of this
 turn whose one question names it and whose result is no error (one a hook denied never reached the owner). The lines
 are read from last-wake.txt only in a turn that the wake opens (a meta entry that holds it), and only for a project
 this Foreman watches (mine): wake text the owner pastes or quotes in a prompt is no wake, and another Foreman's
@@ -166,7 +169,7 @@ class Cards:
         wake = common.FD + "/last-wake.txt"
         # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
         self.wt = todate(int(os.stat(wake).st_mtime)) if os.path.exists(wake) else ""
-        self.slug, self.hostacts, self.hostwait = {}, {}, {}
+        self.slug, self.hostacts, self.hostwait, self.hostretried = {}, {}, {}, {}
         self.auto, self.autoread = None, False
 
     def _slug(self, r):
@@ -225,7 +228,7 @@ class Cards:
 
     def cleared(self, line, kept):
         """Whether the turn took a step on the card of the line: asked the owner about it, logged an act naming it
-        since it blocked (blocked), or had the owner's answer naming it since it asked (asks)."""
+        or retried it since it blocked (blocked), or had the owner's answer naming it since it asked (asks)."""
         m = re.fullmatch(r"([A-Za-z0-9._-]+): not yet reported: (blocked|asks) (.+)", line)
         if not m:
             return True
@@ -247,7 +250,20 @@ class Cards:
         if r not in self.hostacts:
             m = common.recmain(r)
             self.hostacts[r] = common_wake.hostacts(m) if m else []
-        return names(_since(self.acts + self.hostacts[r], since), c, r, n, slug)
+        return names(_since(self.acts + self.hostacts[r], since), c, r, n, slug) or self.retried(r, c, n, since)
+
+    def retried(self, r, c, n, since):
+        """Whether `retry` gave back the card c at or after since, its block time (retried.jsonl on the record's host),
+        read even when its health does not (issue 2712: a kept snapshot from before the retry held it). A line that
+        names the card by its issue n alone, with no card id from it or health, takes a retry of any card of that issue
+        since the wake (since is then the wake's time): the card the wake named was that issue's blocked one. A line
+        that names neither has none: a name can be shared."""
+        if not c and not n:
+            return False
+        if (r, c, n) not in self.hostretried:
+            m = common.recmain(r)
+            self.hostretried[r, c, n] = common_wake.hostretried(m, c, "" if c else n) if m else []
+        return any(t >= since for t in self.hostretried[r, c, n])
 
 
 def unreported(turn, w):
