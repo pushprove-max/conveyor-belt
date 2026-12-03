@@ -402,7 +402,12 @@ ask() {
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"
   [ "$k" = 0 ] || { ASKPARTS=$k askfiling "$1" "$cmd"; return; }
-  case $3 in card | testissue) askfiling "$1" "$cmd" ;; *) askrun "$cmd" ;; esac
+  case $3 in card | testissue) askfiling "$1" "$cmd"; return ;; esac
+  # Any other command stopped at the limit says so (askfiling's words), so an empty answer is not taken for a full one.
+  local rc=0
+  askrun "$cmd" || rc=$?
+  case $rc in 124 | 137) echo "foreman: ${*:3:2} was stopped at its ${ASK_LIMIT:-45}-second limit" >&2 ;; esac
+  return "$rc"
 }
 # engine_at <main>: a shell command that goes to the record's main checkout and sets e to the engine ask runs there.
 # A pin names a version folder, so only a full commit id may (as the shim requires): anything else could name a path

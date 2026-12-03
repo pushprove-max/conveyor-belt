@@ -445,7 +445,9 @@ you said yes to it, and takes the built label off it. When it is stopped or lose
 link, or GitHub did not answer in time, the Foreman looks for the issue in the project before it files again: GitHub
 can make the issue and still not answer. When the command printed `Card queued with no GitHub issue: <title>` before
 it stopped, the card is in the record and has no issue: the command ends with success and tells the Foreman not to
-order the card again.
+order the card again. When any other `foreman.sh ask` command is stopped at its time limit, it prints
+`foreman: <command> was stopped at its <n>-second limit` on stderr and ends with the exit of the stop. The time limit
+is the `ASK_LIMIT` environment value.
 **Review follow-ups** and **Split parts** are
 for the cards that Conveyor files itself, so the Foreman does nothing for them; see
 [Cards with no GitHub issue](cards.md#cards-with-no-github-issue).

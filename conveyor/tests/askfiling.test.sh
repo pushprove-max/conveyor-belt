@@ -3,7 +3,7 @@
 # timeout: 300
 # Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card`, `testissue`, `suite-plan file` or `parts <parent> --new`: ask()
 # and askfiling(), foreman/lib.sh) on the real engine's cardnew() and testissue() (lib/testaction.sh) and newparts()
-# (commands/parts.sh). Its fixture is
+# (commands/parts.sh), and any other ask stopped at its limit (t_askstopped). Its fixture is
 # testaction.test.sh's tasetup.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -90,6 +90,20 @@ t_cardasknolink() {
   [[ $rc = 124 || $rc = 137 ]] && ! grep -q '/issues/' <<<"$out" \
     && grep -qF 'before it printed an issue link: look for the issue in alpha before you file it again' "$STUB/ask.err" \
     || fail "ask alpha card 'Add a Rules row', stopped before gh answered, did not end 124 with the warning to look for the issue (exit $rc): $out $(cat "$STUB/ask.err")"
+  # Bug this also catches (#2697): the filing, stopped, said so twice, its own words and the stopped line of any other ask.
+  [ "$(grep -c 'stopped at its' "$STUB/ask.err")" = 1 ] \
+    || fail "ask alpha card 'Add a Rules row', stopped at its limit, did not say so exactly once: $(cat "$STUB/ask.err")"
+}
+# Bug this catches (#2697): any ask but a filing, stopped at its limit, ended 124 with no word on stderr, so the Foreman
+# read an empty answer as a full one (a release-run killed before its release commit). The stand-in engine sleeps past
+# ASK_LIMIT=1: no condition stands for a command that runs too long.
+t_askstopped() {
+  local m=$T/$CASE/main err=$T/$CASE/ask.err
+  mkdir -p "$m/.conveyor" "$m/conveyor" && echo '{}' > "$m/.conveyor/project.json" \
+    && printf '#!/usr/bin/env bash\nsleep 30\n' > "$m/conveyor/conveyor.sh" || fail "the stand-in engine could not be made" # sleep: a command that runs past the limit is the case itself
+  out=$( (unset CONVEYOR_FOREMAN_ASK; . "$SRC/foreman/lib.sh" && ASK_LIMIT=1 ask alpha "$m" release-run skip 1.23.0 --by owner) 2> "$err"); rc=$?
+  [[ $rc = 124 || $rc = 137 ]] && [ -z "$out" ] && [ "$(cat "$err")" = 'foreman: release-run skip was stopped at its 1-second limit' ] \
+    || fail "ask alpha release-run skip 1.23.0 --by owner, stopped at ASK_LIMIT=1, did not end 124 or 137 with the stopped line alone on stderr (exit $rc): $out $(cat "$err")"
 }
 # Bug this catches (an ssh record): the connection lost after the engine printed the link ended the ask 255, and the
 # Foreman, with a failed ask, filed the issue again.
