@@ -39,7 +39,9 @@ PIN=0123456789abcdef0123456789abcdef01234567 PIN2=89abcdef0123456789abcdef012345
 fixture() { # <case>
 T=$B/$1
 export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/xstate HOME=$T/home
-mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME"
+# Bug: made by mkdir -p alone, $T took the host's umask; under umask 0002 it was group-writable, and the filing check
+# (filing_cause.py _safe) refused t_filing's body file below it. Mode 755 whatever the umask.
+mkdir -m 755 "$T" && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" || fail "the case folder $T was not made"
 # Two project checkouts: alpha is the main checkout the Foreman runs in, beta another record of the same host. Each
 # case writes to its own copy of the pair made once below (REPOS), not a git init and a pin of its own.
 cp -a "$REPOS/alpha" "$REPOS/beta" "$T/" || fail "the checkouts alpha and beta were not copied"
@@ -411,8 +413,6 @@ ready
 # in its own record, and the records start new issues in the queue again. The filing hook reads one plain command, so
 # each record's issue is filed by a command of its own.
 : > "$T/calls"
-# Mode 755 as the umask may give 775, a folder its group can write to, which body_read refuses.
-chmod 755 "$T" || fail "the case folder $T could not be set to mode 755"
 fileask; printf 'Benefit: example\n## Done when\n- It shows.\n' > "$T/body.md" || fail "the body file was not written"
 b=$T/body.md # b: a body file the filing checks let through
 # Each Bash call's filing is its own (tool_use_id): beta's call is fb, alpha's has none, as the filed hooks below.
@@ -723,9 +723,10 @@ SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for one_case in $SEL; do case " ${cases[*]} " in *" $one_case "*) ;; *) echo "unknown case $one_case" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
 # side_<case>: the case on its own fixture, its output in $B/<case>.out, and $B/<case>.passed once it ran to its end.
-# Each name is one of the cases above, checked, so the eval runs no text from outside.
+# Each name is one of the cases above, checked, so the eval runs no text from outside. Each case runs under umask 0002
+# whatever the host's, so t_filing always runs the input of the fixture bug (fixture: a group-writable $T).
 for one_case in "${cases[@]}"; do
-  eval "side_$one_case() { (CASE=${one_case//_/-}; fixture $one_case; t_$one_case; : > \"\$B/$one_case.passed\") > \"\$B/$one_case.out\" 2>&1; }"
+  eval "side_$one_case() { (umask 0002; CASE=${one_case//_/-}; fixture $one_case; t_$one_case; : > \"\$B/$one_case.passed\") > \"\$B/$one_case.out\" 2>&1; }"
 done
 cases_side side_ "${cases[@]}"
 bad=0
