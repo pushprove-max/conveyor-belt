@@ -534,6 +534,13 @@ redheld() { # <file> <command> [<arg>...]
   return "$rc"
 }
 
+# The snapshot build's pause points, for the test cases: with CONVEYOR_SNAP_HOOK set, the program it names is run with
+# the point's name as its one argument, and waited for: copied (just after the copy of the card records is read), rows
+# (just before the rows), health (just before health reads the free disk) and cardruns (just before the card runs are
+# read) (snapshot(), lib/snapshot.sh, and health() below). Its output is not the snapshot's, and its exit is not read.
+# With it not set, nothing runs. The Python build calls the same points (snaphook(), pylib/snapshot/procs.py).
+snaphook() { [ -z "${CONVEYOR_SNAP_HOOK:-}" ] || "$CONVEYOR_SNAP_HOOK" "$1" > /dev/null || :; } # <point>
+
 # READCHECKED, when set, says READ is a copy that check() has already passed and nothing appends to (the snapshot's):
 # health does not check it again. REDPUSH, when set, is the file of the main-red record's push entries that
 # redheld() wrote with that copy (whole(), snapcopy()); with none, health reads the record as it is now.
@@ -596,8 +603,9 @@ health() {
       (.engine |= if . then tree else . end) | .cards |= map_values(if .of == "card" then tree else . end | if .own then .own |= tree else . end)' <<<"$stopped") \
     || { rm -rf "$hd"; return 1; }
   fi
-  # One free space reading for the state and the Disk row (diskFreeKb), so the two never differ.
-  free=$(diskfree) || free=''
+  # One free space reading for the state and the Disk row (diskFreeKb), so the two never differ. The snapshot's pause
+  # point health comes just before it (snaphook(), lib/snapshot.sh).
+  snaphook health; free=$(diskfree) || free=''
   st=$(state "$c" "$(jq -r '.pct // empty' <<<"$r")" "$free")
   [ -n "$free" ] || free=null
   # A loop a sign-in failure paused (signinpause()) says why, and what to run.

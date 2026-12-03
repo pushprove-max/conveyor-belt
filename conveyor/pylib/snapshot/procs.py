@@ -2,6 +2,7 @@
 """The machine as the snapshot reads it: processes (p_started, p_alive, p_stopped, p_stoppedtree, lib/portable.sh),
 free disk (p_dfk), the cores (p_ncpu) and the test-slot pool (slot_pool(), slot_used(), slot_reserve_why(),
 lib/slots.sh). On Linux the processes are read from /proc; elsewhere from ps, as the shell reads them."""
+import contextlib
 import fcntl
 import json
 import os
@@ -102,6 +103,16 @@ def dfk(path):
     except OSError:
         return None
     return s.f_bavail * s.f_frsize // 1024
+
+
+def snaphook(point):
+    """The build's pause point, for the test cases (snaphook(), lib/views.sh): with CONVEYOR_SNAP_HOOK set, the program
+    it names is run with point as its one argument, and waited for; its output is not the snapshot's, and its exit is
+    not read. With it not set, nothing runs."""
+    h = os.environ.get("CONVEYOR_SNAP_HOOK")
+    if h:
+        with contextlib.suppress(OSError):
+            subprocess.run([h, point], stdout=subprocess.DEVNULL, check=False)
 
 
 def ncpu():

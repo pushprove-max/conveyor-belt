@@ -1124,6 +1124,7 @@ snapshot() (
   # snapcopy reads beside it (the pushes among them) then all hold it.
   { [ ! -s "$QUARANTINE" ] || putback; } || exit 1
   snapcopy "$issues"; case $? in 0) ;; 3) issues='' ;; *) echo "conveyor: cannot copy the card records" >&2; exit 1 ;; esac
+  snaphook copied
   # shellcheck disable=SC2034 # read by health (lib/views.sh)
   REDPUSH=$d/redpush
   # READ is the kept copy of the card records (snapcopy's link) and READG its lineage and size, which the check, the
@@ -1142,7 +1143,7 @@ snapshot() (
   # The copy's lineage and size (READG) go to the rows unless the check dropped a line from the copy (it empties
   # READG): it is then no longer the copy kept, and the rows are checked against the copy's bytes instead.
   # shellcheck disable=SC2034 # READCHECKED is read by health (lib/views.sh), which conveyor.sh sources beside this file
-  check && READCHECKED=1 && snaprows "$READ" "$STATE.rows" "$d/rows" "${READG% *}" "${READG#* }" || exit 1
+  check && READCHECKED=1 && snaphook rows && snaprows "$READ" "$STATE.rows" "$d/rows" "${READG% *}" "${READG#* }" || exit 1
   # The machine's test-slot pool (lib/slots.sh slot_pool) read once, in this shell: health's cores and the slots in
   # use below read it. SLOTSREAD says it was read.
   SLOTSREAD=''; ! slot_pool >/dev/null 2>&1 || SLOTSREAD=1
@@ -1370,6 +1371,7 @@ snapshot() (
   bwhy=$(blockwhy) || exit 1
   # Each card with its metrics and its runs' sums, then the waits ($d/cards: two arrays, $all[0] and $all[1]), from a
   # summary kept beside the card records ($STATE.cardruns): only the issues whose cards changed are made again.
+  snaphook cardruns
   printf '%s\n%s\n' "$METRICS" "$CARDRUNS" > "$d/cardruns.jq" \
     && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.cardruns "$d/priced" "$STATE.cardruns" "$d/cards" "$d/cardruns.jq" "$d/samples" "$ht" "$SAMPLE" "$yes" \
     || exit 1

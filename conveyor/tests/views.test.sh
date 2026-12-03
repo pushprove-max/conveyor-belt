@@ -170,12 +170,15 @@ latestart() {
 }
 # One read: a card that lands while the snapshot is built (here just after the state database wrote the snapshot's copy of the records, before the rows, health and the prices are read) is in no part of that snapshot. Not as health asks gh: the snapshot asks GitHub before its build begins (snapask), so a card landed then is in the whole snapshot.
 t_snapshotlate() { latestart
-  # The hooks below are exported bash functions, not programs on PATH: on macOS p_path puts Homebrew's python3 and df
-  # first on PATH, so a stub there is never run; the engine's bash runs a function of that name before any program.
-  # The copy is the state database's answer to `since cards` (snapcopy(), lib/snapshot.sh).
-  out=$(python3() { command python3 "$@"; local rc=$?; case "$*" in *pylib.state*" -o "*" since cards "*) [ -e "$STUB/was-late" ] || { cat "$STUB/late" >> "$ST/cards.jsonl"; : > "$STUB/was-late"; } ;; esac; return $rc; }
-    export -f python3; loop snapshot --fresh 2>/dev/null) || fail "snapshot exited non-zero when a card landed as it was built"
+  # The build's pause hook (CONVEYOR_SNAP_HOOK, snaphook(), lib/views.sh) lands the card at its point copied, just
+  # after the copy of the records was read, and notes each point it is run at; after the retry below, another writes at
+  # health what the snapshot had said.
+  printf '#!/bin/sh\necho "$#:$1" >> %q\n[ "$1" != copied ] || [ -e %q ] || { cat %q >> %q; : > %q; }\n' "$STUB/points" "$STUB/was-late" "$STUB/late" "$ST/cards.jsonl" "$STUB/was-late" > "$STUB/hook" \
+    && printf '#!/bin/sh\n[ "$1" != health ] || { grep -c "made anew" %q || :; } >> %q\n' "$STUB/err" "$STUB/said" > "$STUB/hook2" \
+    && chmod +x "$STUB/hook" "$STUB/hook2" || fail "the case's hooks were not written"
+  out=$(CONVEYOR_SNAP_HOOK=$STUB/hook loop snapshot --fresh 2>/dev/null) || fail "snapshot exited non-zero when a card landed as it was built"
   [ -e "$STUB/was-late" ] || fail "the late landing's hook never ran in the snapshot"
+  [ "$(tr '\n' ' ' < "$STUB/points")" = '1:copied 1:rows 1:health 1:cardruns ' ] || fail "the build did not run CONVEYOR_SNAP_HOOK once at each of its points, in order, with one argument: $(cat "$STUB/points")"
   grep -q '"card":"c5".*"landed"' "$S/cards.jsonl" || fail "the test's late landing was not written"
   [ "$(q '[(.belt | map(.card) | index("c5") != null), (.landed | map(.card)), (.health.unpushed | map(.card)), .health.newest[11:16]]')" = '[true,["c10","c9","c13"],["c10"],"00:05"]' ] \
     || fail "a card that landed while the snapshot was built is in part of it: $out"
@@ -184,7 +187,7 @@ t_snapshotlate() { latestart
   # A blocked card given back with `retry` leaves the views; what it cost stays in today's and the week's dollars.
   [ "$(q '.cost | [.today, .week]')" = '[31,37]' ] || fail "cost before the retry: $(q .cost)"
   loop retry 8 >/dev/null || fail "retry of the blocked #8 failed"; # what the snapshot had said when health read the free disk (df), in the build: gh is asked before the build begins
-  out=$(df() { { grep -c "made anew" "$STUB/err" || :; } >> "$STUB/said"; command df "$@"; }; export -f df; loop snapshot --fresh 2>"$STUB/err") || fail "snapshot after a retry exited non-zero"; [ "$(sort -u "$STUB/said")" = 1 ] || fail "the snapshot after a retry rewrote the card records did not say it is made anew before health's long work, so a reader that stops it waits with no reason (#282): $(tr '\n' ' ' < "$STUB/said"), $(cat "$STUB/err")"
+  out=$(CONVEYOR_SNAP_HOOK=$STUB/hook2 loop snapshot --fresh 2>"$STUB/err") || fail "snapshot after a retry exited non-zero"; [ "$(sort -u "$STUB/said")" = 1 ] || fail "the snapshot after a retry rewrote the card records did not say it is made anew before health's long work, so a reader that stops it waits with no reason (#282): $(tr '\n' ' ' < "$STUB/said"), $(cat "$STUB/err")"
   [ "$(q '[(.cost | del(.cards)), .needsYou.blocked, (.health.blocked | length), ([.belt[], .landed[]] | map(.card) | index("c8")), (.cost.cards[] | select(.card == "c8") | [.state, .today, .week])]')" \
     = '[{"today":31,"todayLeftOut":0,"todayEstimate":0,"week":37,"weekLeftOut":0,"weekEstimate":0,"perLanded":4.8,"perLandedLeftOut":0,"perLandedEstimate":0,"landedAfter":{"1":3,"2":1,"3":1,"more":0},"firstGo":0.6,"firstGoOf":5,"unpricedSteps":0,"unpriced":[],"picks":[],"trials":{"dropped":[],"flagged":[],"groups":[]},"replay":null},[],0,null,["retried",2,2]]' ] || fail "a retried card's spend left the totals, or the card is still shown: $out"
   # The rest of a landed card's track. Cards 10 and 5 landed and are not at origin: both are on the belt, pushing.

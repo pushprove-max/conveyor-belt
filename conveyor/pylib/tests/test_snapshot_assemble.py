@@ -16,6 +16,7 @@ import importlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 assemble = importlib.import_module("pylib.snapshot.assemble")
 records = importlib.import_module("pylib.snapshot.records")
+procs = importlib.import_module("pylib.snapshot.procs")
 daemon = importlib.import_module("pylib.daemon")
 tables = importlib.import_module("pylib.tables")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
@@ -148,6 +150,48 @@ class Assemble(unittest.TestCase):
             self.assertEqual(json.load(f)["held"], [11], "the hold was not written during the copy")
         r = json.loads(out)
         self.assertEqual([x["issue"] for x in r["queue"]["order"]], [11], out[:600])
+
+    def test_pause_hook_points(self):
+        """Bug caught: the Python build has no pause points, so a case that holds the build through CONVEYOR_SNAP_HOOK
+        (snaphook(), lib/views.sh) never holds it. The hook must run with one argument at copied, rows, health and
+        cardruns, in that order, and the build must wait for it: here it is held at copied until the case lets it go.
+        An empty CONVEYOR_SNAP_HOOK runs nothing."""
+        with tempfile.TemporaryDirectory() as d:
+            log, at, go, hook = (os.path.join(d, n) for n in ("log", "at", "go", "hook"))
+            os.mkfifo(at)
+            os.mkfifo(go)
+            write(hook, f'#!/bin/sh\necho "$#:$1" >> {shlex.quote(log)}\n'
+                        f'[ "$1" != copied ] || {{ echo > {shlex.quote(at)}; read -r _ < {shlex.quote(go)}; }}\n')
+            os.chmod(hook, 0o755)
+            os.environ["CONVEYOR_SNAP_HOOK"] = hook
+            got = []
+
+            def build():
+                got.append(self.run_(self.args))
+                # A build that never reached the hook lets the case's read of at end (no reader: nothing to free).
+                with contextlib.suppress(OSError):
+                    os.close(os.open(at, os.O_WRONLY | os.O_NONBLOCK))
+            t = threading.Thread(target=build)
+            t.start()
+            with open(at, encoding="utf-8") as f:
+                f.read()
+            held = t.is_alive()
+            with open(log, encoding="utf-8") as f:
+                before = f.read().split()
+            if held:
+                with open(go, "w", encoding="utf-8") as f:
+                    f.write("\n")
+            t.join(120)
+            self.assertTrue(held and before == ["1:copied"], f"the build did not wait at copied for the hook: {before}")
+            self.assertFalse(t.is_alive(), "the build did not end once the hook let it go")
+            rc, _, err = got[0]
+            self.assertEqual(rc, 0, err)
+            with open(log, encoding="utf-8") as f:
+                self.assertEqual(f.read().split(), ["1:copied", "1:rows", "1:health", "1:cardruns"])
+            os.environ["CONVEYOR_SNAP_HOOK"] = ""
+            with mock.patch.object(procs.subprocess, "run") as run:
+                procs.snaphook("rows")
+            run.assert_not_called()
 
     def test_pushed_red_fix_with_empty_remote_facts(self):
         """Bug caught: with the facts remote= and branch= empty (read them from the pack, facts.py), health's push read
