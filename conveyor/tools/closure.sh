@@ -247,10 +247,13 @@ def refs(path):
         text = "FHERE=" + mk("conveyor/foreman") + "\n" + text
     # The Foreman modules (pylib/foreman/) reach those scripts through common.py FHERE (the foreman folder) and CODE
     # (the engine folder): os.path.join(common.FHERE, "note.sh"), common.FHERE + "/archive.py". Only such a path is
-    # read; the bare folder (a bash -c argument, or common.py FHERE = os.path.join(CODE, "foreman"), the definition
-    # dropped here) is not, as the walk would take it for all of the folder files.
+    # read; the bare folder (common.py FHERE = os.path.join(CODE, "foreman"), the definition dropped here) is not, as
+    # the walk would take it for all of the folder files. A bash -c script given the folder as its $1
+    # (["bash", "-c", <script that sources "$1/pollwait.sh">, "_", common.FHERE]) reads each "$1/<path>" in it as that path.
     if re.fullmatch(r"conveyor/pylib/foreman/[^/]+\.py", path) and ".test." not in path:
         text = re.sub(r"^(?:CODE|FHERE)\s*=.*$", "", text, flags=re.M)
+        text = re.sub(r"([\x27\"]-c[\x27\"]\s*,\s*)\x27([^\x27]*)\x27(?=\s*,\s*[\x27\"]_[\x27\"]\s*,\s*(?:common\.)?FHERE\b(?!\s*\+))",
+                      lambda m: m.group(1) + "\x27" + re.sub(r"\$(?:1|\{1\})(?=/)", mk("conveyor/foreman"), m.group(2)) + "\x27", text)
         text = re.sub(r"\b(?:common\.)?(FHERE|CODE)\b(?:\s*\+\s*[\x27\"](/[^\x27\"]*)[\x27\"]|(?=\s*,\s*[\x27\"]))",
                       lambda m: mk(os.path.join({"FHERE": "conveyor/foreman", "CODE": "conveyor"}[m.group(1)], (m.group(2) or "/")[1:])), text)
     text = rewrite(text, here, ext in (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx"))

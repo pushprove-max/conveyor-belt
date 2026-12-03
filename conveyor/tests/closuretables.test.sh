@@ -128,10 +128,16 @@ t_closurepyrel() {
 # its full name (from pylib.foreman import common), which the walk does not follow: the set shipped no
 # pylib/foreman/common.py nor its __init__.py, and each ported Foreman command failed at its start. Bug: the Foreman
 # modules reach the scripts by common.FHERE (os.path.join(common.FHERE, "note.sh") in main.py), which the walk did not
-# read as the foreman folder, so the set shipped no note.sh nor the pylib/foreman/note.py it runs.
+# read as the foreman folder, so the set shipped no note.sh nor the pylib/foreman/note.py it runs. Bug: watch_conveyor.py
+# waitpoll() sources "$1/pollwait.sh" in a bash -c script given common.FHERE as $1, which the walk did not read, so
+# --unreached named foreman/pollwait.sh and the shipped watcher fell back to a fixed wait.
 t_closureforeman() {
   local o=$T/$CASE.out f
+  (cd "$SRC/.." && bash conveyor/tools/closure.sh --unreached) > "$o" || fail "closure.sh --unreached failed on this checkout: $(head -c 500 "$o")"
+  ! grep -qxF conveyor/foreman/pollwait.sh "$o" \
+    || fail "closure.sh --unreached named conveyor/foreman/pollwait.sh, which watch_conveyor.py waitpoll() sources by \$1 = common.FHERE"
   (cd "$SRC/.." && bash conveyor/tools/closure.sh) > "$o" || fail "closure.sh failed on this checkout: $(head -c 500 "$o")"
+  grep -qxF conveyor/foreman/pollwait.sh "$o" || fail "the release set misses conveyor/foreman/pollwait.sh, which watch_conveyor.py waitpoll() sources"
   for f in __init__ common tell note watch_alerts flaky_fresh watch_idle watch_limit stop overlines plugin_notes unreported; do
     grep -qxF "conveyor/pylib/foreman/$f.py" "$o" || fail "the release set misses conveyor/pylib/foreman/$f.py, which a Foreman wrapper runs or its module imports"
   done
