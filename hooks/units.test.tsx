@@ -1744,9 +1744,10 @@ test('D2: a watchers.pid that changes makes the tick read the Foreman line again
   expect(foremanReads(w).length).toBe(3)
   expect(await draw($, 'Pane')).toContain('Foreman listening')
   // The waiter writes watchers.pid again each time it starts a watcher: a rewrite of the file that is already there is
-  // read too. Bug it catches: a key that changed only when watchers.pid came or went.
+  // read too. The rewrite keeps the file's size, so only its write time changes. Bug it catches: a key that changed
+  // only when watchers.pid came or went, or that was built from its size rather than its write time (review F2).
   w.fetch = inFolder(['me', '4242', COMMIT_A, 'me', '1', COMMIT_A, 'conveyor:up limit:up alerts:down idle:up'])
-  w.files.set(`${FD}/watchers.pid`, { text: '4300 1\n4301 1\n', at: NOW + 2500 })
+  w.files.set(`${FD}/watchers.pid`, { text: '4301 1\n', at: NOW + 2500 })
   await w.clock.advance(1000)
   expect(foremanReads(w).length).toBe(4)
   expect(await draw($, 'Pane')).toContain('Foreman not listening: watcher down: alerts')

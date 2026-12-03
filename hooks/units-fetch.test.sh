@@ -174,7 +174,9 @@ kill -- -"$WP"; wait "$WP" 2>/dev/null
 waiter hold
 same 'D1: a live waiter with no watchers.pid that runs no watcher yet prints each watcher starting' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:starting limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
-touch -t 200001010000 "$FD/watchers.pid"
+# The stale one names all four, as a past waiter's did: only its age leaves them starting. Bug it catches (review
+# F1): a fetch that counted an older watchers.pid's rows said all four were down while they were about to start.
+printf '%s 1\n' 1 2 3 4 > "$FD/watchers.pid"; touch -t 200001010000 "$FD/watchers.pid"
 same 'D1: a live waiter whose watchers.pid is older than its waiter.pid prints each watcher not running starting' \
   "$(printf 'foreman\ts1\t%s\t%s\ts1\t1\t%s\tconveyor:starting limit:starting alerts:starting idle:starting\tlistening' "$WP" "$A" "$A")" "$(foreman)"
 # The waiter writes watchers.pid again after each watcher it starts: two of four started, newer than waiter.pid. Bug
