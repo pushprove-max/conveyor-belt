@@ -159,7 +159,7 @@
         (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; });
     });
     b.disabled = !can;
-    row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing. Admins only.'
+    row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing.'
       : `${NO_SEAT} Or pick a CLI, a model and an effort for this scan.`));
     if (!s) return [row];
     return [row, filled('p', 'tests-fact tests-refused', s.state === 'refused' ? `Not started: ${s.text}`

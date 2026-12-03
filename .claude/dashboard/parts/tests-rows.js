@@ -663,7 +663,7 @@
           button('Build the test map', behind ? 'btn-quiet' : 'btn-primary', 'map-build', 'Build the test map', start('build')));
         ctl.append(h('span', 'board-from', `Runs the whole suite once with ${m.tool}. ${num(m.suiteSec) === null
           ? 'No whole-suite run is recorded: it takes about as long as the whole suite, or more.'
-          : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`} Admins only.`));
+          : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`}`));
       } else if (m.own === true) {
         ctl.append(h('span', 'board-from', `${S.ctx.cap(m.toolWhy || 'the project keeps this map itself: Conveyor does not make it')}.`));
       } else {

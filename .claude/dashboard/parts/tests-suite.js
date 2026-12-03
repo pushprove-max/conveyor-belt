@@ -109,7 +109,7 @@
       send('suite-plan', ['--target', m], (t) => `Started: ${NAME}, target ${m} min. ${t.replace(/^conveyor: /, '')}`.trim());
     });
     b.disabled = !seat;
-    row.append(b, h('span', 'board-from', seat ? 'A session on the Tests model reads the suite and plans settings and cards. It changes nothing. Admins only.' : NO_SEAT));
+    row.append(b, h('span', 'board-from', seat ? 'A session on the Tests model reads the suite and plans settings and cards. It changes nothing.' : NO_SEAT));
     return row;
   }
 
