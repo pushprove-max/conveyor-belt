@@ -223,6 +223,16 @@ def made(f, h, tag):
             "written": w, "head": h, "releases": rel}
 
 
+def withwarnings(rl, su):
+    """releasemain()'s object with patternWarnings: the release run record's of suites() (release-prep's diff scan,
+    lib/relscan.sh), else None; None stays None (lib/snapshot.sh's release)."""
+    if rl is None:
+        return None
+    w = next((x["patternWarnings"] for x in su if isinstance(x, dict) and x.get("kind") == "release"
+              and isinstance(x.get("patternWarnings"), dict)), None)
+    return {**rl, "patternWarnings": w}
+
+
 def drafts(f, c):
     d = os.path.join(f.st, "release")
     ds = []

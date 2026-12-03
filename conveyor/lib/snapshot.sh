@@ -532,6 +532,7 @@ suites() {
 # version after the newest release). plugin.json's version is not read: it can name a version with no notes.
 # It is kept in $STATE.release beside its key (main's head, the newest tag's name and object, main's docs/releases/
 # tree) and made again only when the key changed: no git log, rev-list or jq on each snapshot of an unchanged main.
+# The snapshot adds patternWarnings to it: the release run record's (release-prep's diff scan, lib/relscan.sh), else null.
 relhigher() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; } # <X.Y.Z> <X.Y.Z>
 # releasemain()'s JSON with drafts: each X.Y.Z whose release notes are saved in the state folder (<state>/release/
 # <X.Y.Z>.md, not empty: relnotesfile(), lib/relskip.sh, which the snapshot loads), which `release` writes into its
@@ -1805,7 +1806,7 @@ snapshot() (
        priceFiled: $pn.filed,
        fullTest: $ft,
        suites: $su,
-       release: $rl,
+       release: (if $rl == null then null else $rl + {patternWarnings: ([$su[] | objects | select(.kind == "release") | .patternWarnings | objects][0])} end),
        drift: $dr,
        flaky: $fl,
        belt: [($c[] | select(.result == "")), ($c[] | select(.x.after != null and .x.after != "wait")) | sofar as $s | (.x.after != null) as $landed

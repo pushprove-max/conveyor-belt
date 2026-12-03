@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The record the snapshot's last jq prints (lib/snapshot.sh snapshot(), "> $d/out"), from its inputs: Snap's (i, the
 jq's named arguments). The comments in lib/snapshot.sh say what each part means."""
-from . import cards
+from . import cards, release
 from .health import withnames
 from .jqv import alt, each, g, group_by, isnum, loads, max_by, sort_by, truth
 from .metrics import landed, splitroot
@@ -61,7 +61,7 @@ def out(i):
     tsk = g(g(ctl, "rules"), "testskip")
     built = i["built"]
     r = {"time": h.get("time"), "day": i["day"], "repo": h.get("repo"), "needsYou": needsyou(s, pg), "mainTest": i["mt"],
-         "priceNotes": i["pn"].get("notes"), "priceFiled": i["pn"].get("filed"), "fullTest": i["ft"], "suites": i["su"], "release": i["rl"],
+         "priceNotes": i["pn"].get("notes"), "priceFiled": i["pn"].get("filed"), "fullTest": i["ft"], "suites": i["su"], "release": release.withwarnings(i["rl"], i["su"]),
          "drift": i["dr"], "flaky": i["fl"], "belt": belt(s), "queue": queue(s), "open": openpart(s), "control": ctl, "modelSettings": i["settings"],
          "accounts": i["accts"], "limits": i["ga"],
          "inFlight": cards.inflight(s.c),

@@ -20,7 +20,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
 2. On the build machine, run `conveyor.sh release-prep <version>`. First it shows the number of open entries of the
    docs list in each area. It files no docs sweep card. Between releases, you file those with
    `conveyor.sh heals docs <area>`, or the loop files them while the rule `rules.docsweeps` is on
-   ([Harm or self-heals](cards.md#harm-or-self-heals)). A model writes a draft of the release notes in
+   ([Harm or self-heals](cards.md#harm-or-self-heals)). Then it scans the changes since the last tag for known bug
+   patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
+   `release/run.json` in the cards folder, with at most 20 items. A warning does not stop the release. When the scan
+   fails or does not end in 15 seconds, `patternWarnings` keeps the reason and the command continues. A project with
+   no release tag gets no scan. A model writes a draft of the release notes in
    the [release notes style](#release-notes). It reads the issues that landed since the last tag, their
    titles and text, and the commit subjects. When the project has no release tag yet, the draft lists no changes:
    it is an overview of what the project does, in sections by area, from the README and the pages in `docs/`, and
