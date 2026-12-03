@@ -424,6 +424,12 @@ bash=$(jq -cn '{type: "assistant", message: {content: [{type: "tool_use", id: "b
 out=$(stop "$bash"$'\n'"$(say "$r")")
 { refused "$out" && grep -qF 'A reply to a wake says only what needs the owner' <<<"$out"; } \
   || fail "wake [$WAKE], a Bash result [User has answered your questions: Retry], reply [$r]: the stop was not refused as a wake reply: $out"
+# Bug caught: a result counted as the answer when the turn had any picker, not only when the result is of that picker:
+# a denied picker, then the Bash result above, let the wake reply through.
+rm -f "$FD/reply-mark"
+out=$(stop "$(denied 'Ship #12 now?')"$'\n'"$bash"$'\n'"$(say "$r")")
+{ refused "$out" && grep -qF 'A reply to a wake says only what needs the owner' <<<"$out"; } \
+  || fail "wake [$WAKE], a picker a hook denied, then a Bash result [User has answered your questions: Retry], reply [$r]: the stop was not refused as a wake reply: $out"
 }
 
 # In the plugin's own repository a plugin-problem line with words after its issue number is filed: it passes, and its

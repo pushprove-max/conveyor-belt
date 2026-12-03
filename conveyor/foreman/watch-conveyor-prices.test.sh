@@ -31,12 +31,16 @@ poll() { # <case> <models>
 check() { if "${@:2}"; then echo "ok [watch-conveyor-prices]: $1"; else echo "FAIL [watch-conveyor-prices]: $1: ${line:-no line} $(cat "$T"/*.err 2>/dev/null)" >&2; fails=$((fails + 1)); fi; }
 
 # D2: 27 long names give at most 240 characters, the advice first, as many whole names as fit, no comma at the end,
-# then how many more and the command that lists them.
+# then how many more and the command that lists them. The names shown are the first ones whole and nothing else: a cut
+# name before them (`cl, claude-...-0`) was not counted, so a line that held one passed.
 many() {
   poll many "$(jq -cn '[range(27) | "claude-experimental-long-model-name-\(.)"]')" || return 1
-  local shown; shown=$(sed 's/.*prices alias: //; s/ and [0-9]* more .*//; s/, /\n/g' <<<"$line" | grep -c '^claude-experimental-long-model-name-[0-9]*$')
+  local list shown want
+  list=$(sed 's/.*prices alias: //; s/ and [0-9]* more .*//' <<<"$line")
+  shown=$(sed 's/, /\n/g' <<<"$list" | grep -c .)
+  want=$(jq -rn --argjson n "$shown" '[range($n) | "claude-experimental-long-model-name-\(.)"] | join(", ")')
   local next=", claude-experimental-long-model-name-$shown" # the name after the last one shown: it must not fit too
-  [ "${#line}" -le 240 ] && [[ $line == "27 models the belt runs or offers $ADVICE: "* ]] && [ "$shown" -gt 0 ] && [ $((${#line} + ${#next})) -gt 240 ] \
+  [ "${#line}" -le 240 ] && [[ $line == "27 models the belt runs or offers $ADVICE: "* ]] && [ "$shown" -gt 0 ] && [ "$list" = "$want" ] && [ $((${#line} + ${#next})) -gt 240 ] \
     && [[ $line == *[0-9]" and $((27 - shown)) more (conveyor.sh prices missing lists them)" ]]
 }
 check '27 long names give the advice, whole names that fit in 240 characters, and how many more' many

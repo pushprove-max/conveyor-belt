@@ -71,6 +71,12 @@ t_redproofforemanwaiter() {
   [ "$(head -n 1 <<<"$got")" = "exit 0" ] && [[ $(tail -n 1 <<<"$got") == "Each case main fails at "*"passes with it: \`waiter-fresh.test.sh: freshown\`."* ]] \
     || fail "a fix that made waiter-fresh.test.sh pass its case freshown (ok.txt held 'fixed') did not pass the check: $got"
 }
+# Bug it catches: waiter-idle.test.sh printed a pass as `ok [kept]` but a failure as `FAIL [kept]`, so the proof read
+# the fixed run as no result for `kept` and blocked the fix. It now prints `ok <case>`, as its FAIL line names the case.
+t_redproofforemanidle() {
+  redforeman waiter-idle.test.sh kept kept; local got; got=$(redcheck fixed)
+  [ "$(head -n 1 <<<"$got")" = "exit 0" ] && [[ $(tail -n 1 <<<"$got") == *"passes with it: \`waiter-idle.test.sh: kept\`."* ]] || fail "a fix that made waiter-idle.test.sh pass its case kept did not pass the check: $got"
+}
 # Bug it catches (#1525): the reading of a Foreman file's pass must not turn a case that still fails with the change into a pass.
 t_redproofforemanstill() {
   redforeman foreman-title.test.sh startup title-startup

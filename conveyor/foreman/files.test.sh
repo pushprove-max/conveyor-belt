@@ -105,6 +105,12 @@ filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\%5C\$(gh issue c
 filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\\\x5c\$(gh issue create -t y --body-file b.md)\""
 # Bug caught: a %27 on each side was decoded to single quotes, so the `$(` between them was read as quoted text.
 filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=%27\$(gh issue create -t y --body-file b.md)%27"
+# Bug caught: a %22 on each side was decoded to double quotes, so the `;` between them was read as quoted text.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=%22; gh issue create -t y --body-file b.md; x=%22"
+# Bug caught: a \x24 or a ` was decoded to a $ or a backtick, so text that bash sends as it is was read as a
+# command substitution that files, and the edit was refused.
+allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\x24(gh issue create -t y --body-file b.md)\""
+allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\u0060gh issue create -t y --body-file b.md\\u0060\""
 local c="gh api repos/o/n/issues -f title=x -f body='The \`Depends\` line let #2057 build; it costs \$5.'"
 out=$(hook "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \

@@ -44,12 +44,20 @@ n=$(cat "$FD"/pending/*.wake 2>/dev/null | grep -c "^$gone")
   || fail "the held waiter did not end with one wake in pending (exit $rc, $n): $(cat "$FD"/pending/*.wake 2>/dev/null)"
 [ -z "$(cat "$FD/watchers.pid" 2>/dev/null)" ] || fail "the held waiter's watchers were left running"
 rm -f "$FD"/pending/*.wake
-# The Stop hook's waiter delivers the wake itself: it exits 2 with it on stderr, once.
-ln -s "$CO" "$V/$A" || fail "the install of $A was not made again"
+# The Stop hook's waiter delivers the wake itself: it exits 2 with it on stderr, once. This install is a folder of its
+# own, its conveyor/foreman a folder of links to this checkout's files, so the waiter's own folder (FHERE, read with
+# pwd -P) is in the install: once it is removed, idle-fresh.sh, which the delivery runs, is gone with it. Bug caught: a
+# link to the checkout kept FHERE in the checkout, so no test showed the wake delivered with idle-fresh.sh gone.
+mkdir -p "$V/$A/conveyor/foreman" || fail "the install of $A was not made again"
+for e in "$CO"/* "$CO"/.[!.]* "$CO"/conveyor/* "$CO"/conveyor/foreman/*; do
+  case ${e#"$CO"/} in conveyor | conveyor/foreman | .git) continue ;; esac
+  ln -s "$e" "$V/$A/${e#"$CO"/}" || fail "the install of $A was not made again: $e"
+done
 p=$(polls)
 echo '{}' | bash "$V/$A/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/err" & wp=$!
 till "[ \"\$(polls)\" -gt $p ]" || fail "the waiter's watcher did not poll: $(cat "$T/err")"
-rm "$V/$A"
+rm -r "${V:?}/$A"
+[ ! -e "$V/$A/conveyor/foreman/idle-fresh.sh" ] || fail "idle-fresh.sh is still there once the install of $A was removed"
 till '! kill -0 "$wp" 2>/dev/null' || fail "the waiter ran on after its install was removed"
 wait "$wp"; rc=$?; wp=''
 [ "$rc" = 2 ] && [ "$(grep -c "^$gone" "$T/err")" = 1 ] && [ -z "$(find "$FD/pending" -name '*.wake')" ] \
