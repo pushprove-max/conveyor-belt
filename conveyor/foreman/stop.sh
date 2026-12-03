@@ -520,11 +520,15 @@ fi
 # each with its quoted text taken out (straight, curly and single quotes, and backticks): a reply about a phrase names it without
 # leaving work undone. The quotes come out before the split, so a sentence end inside a quote ("Stop. Want me to file
 # it?") does not leave half of it outside; a quote whose text ends a sentence ("No action.") leaves that end mark, so
-# the split still ends its sentence there. A straight quote opens only at a line's start or after a space, "(" or "["
-# (an inch mark, 5" long, opens none, nor does a quote after a sentence end) and closes only at a line's end or before
-# a space, ")", "]", ",", ".", ";", ":", "!" or "?"; a run of "*" or "_" may stand between (**"x"**), never in place
-# of one (status"Done." I haven't filed it. See "#7". and status"**Done.**" ... See "**#7**". keep their middle
-# sentence), and an apostrophe between letters ('I haven't filed it') does not close a single quote. Each
+# the split still ends its sentence there. Quoted text whose reading is unsure is never taken out (and gives no
+# reason, see bare). A straight quote opens only when no quote of its kind is left before it on the line (each pair
+# comes out from the left), and only at a line's start or after a space, "(" or "["; it closes at the next quote of
+# its kind, only at a line's end or before a space, ")", "]", ",", ".", ";", ":", "!" or "?"; a run of "*" or "_" may
+# stand between (**"x"**). So a quote that cannot open (status"Done., an inch mark 5") stops each later removal on
+# its line, and no quote's closing mark ever opens a pair (status"Waiting [". I haven't filed it. See ".github".
+# keeps its middle sentence). An apostrophe between letters ('I haven't filed it') is no quote at all, which leaves a
+# single quote unsure, so a single quote's text never holds a sentence end before a space (status'Waiting ['. I
+# haven't filed it. See ['.github']. keeps its middle sentence). Each
 # straight-quote removal runs again until none is left, as a match takes the space after it that the next quote
 # opens after ('not yet' 'I haven't filed it'). An offer ("want me to", "shall I") is refused in any sentence. A deferral is read from UNDONE: SENT without each clause that gives its reason
 # ("because", "needs your yes", "it's the owner's call"): the refusal asks for that reason, so a clause that has
@@ -532,22 +536,25 @@ fi
 # filed it." is two. A sentence on what was or was not checked is a disclosure the reply owes, not work left: "checked" is no
 # undone word.
 LQ=$'\xe2\x80\x9c' RQ=$'\xe2\x80\x9d' LS=$'\xe2\x80\x98' RS=$'\xe2\x80\x99'
-SQ="[^$LS$RS]|[[:alnum:]]${RS}[[:alnum:]]" AQ="[^']|[[:alnum:]]'[[:alnum:]]" # a single quote's text: an apostrophe in a word stays in it
-OQ='(^[*_]*|[[:space:]([][*_]*)' CQ='([*_]*[]),.;:!?[:space:]]|[*_]*$)' # what may come before a straight quote that opens, and after one that closes
-SENT=$(sed -E "s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
+SQ="[^$LS$RS]|[[:alnum:]]${RS}[[:alnum:]]" AP=$'\x01' # a single quote's text: an apostrophe in a word stays in it (as AP while quotes come out)
+# OQ: the line up to a straight double quote that opens (no such quote before it); SO: the same for a single quote;
+# SC: a single quote's text (no sentence end before a space); CQ: what may come after a straight quote that closes.
+OQ='^(([^"]*[[:space:]([])?[*_]*)' CQ='([*_]*[]),.;:!?[:space:]]|[*_]*$)'
+SO=${OQ//\"/\'} SC="([^'.!?]|[.!?][^'[:space:]])*"
+SENT=$(sed -E "s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g; s/([[:alnum:]])'([[:alnum:]])/\\1$AP\\2/g
+  s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
   s/${LQ}[^$LQ$RQ]*([.!?])$RQ/\\1/g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}($SQ)*([.!?])$RS/\\2/g; s/${LS}($SQ)*$RS//g
-  :d
-  s/$OQ\"[^\"]*([.!?])\"$CQ/\\1\\2\\3/
-  td
   :e
-  s/$OQ\"[^\"]*\"$CQ/\\1\\2/
+  s/${OQ}\"[^\"]*([.!?])\"$CQ/\\1\\3\\4/
+  te
+  s/${OQ}\"[^\"]*\"$CQ/\\1\\3/
   te
   :s
-  s/$OQ'($AQ)*([.!?])'$CQ/\\1\\3\\4/
+  s/${SO}'${SC}([.!?])'$CQ/\\1\\4\\5/
   ts
-  :p
-  s/$OQ'($AQ)*'$CQ/\\1\\3/
-  tp" <<<"$REST" \
+  s/${SO}'${SC}'$CQ/\\1\\4/
+  ts
+  s/$AP/'/g" <<<"$REST" \
   | sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
 /g")
 # bare: the clauses on stdin that give no reason. A reason counts only in its own clause (";", "but", "however",
@@ -557,10 +564,14 @@ SENT=$(sed -E "s/\`[^\`]*([.!?])\`/\\1/g; s/\`[^\`]*\`//g
 # "I haven't filed it, and #7 waits for your yes" keeps its deferral too. "which" is never such a subject: it can
 # point at any noun before it ("and #7, which waits for your yes, is open"). A "since" is a reason only in the form
 # "since (only) you or the owner <can, must, ...>" ("since only you can approve it"), never a time ("since your
-# last message").
+# last message"). A clause with a straight quote left in (its reading was unsure, so it did not come out) gives no
+# reason: a quoted "because" never excuses a deferral (5" long. I haven't filed it, and the log says ["because ..."]).
 bare() {
-  sed -E "s/[[:space:]]*;[[:space:]]*|,?[[:space:]]+([Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)([[:space:],]+|$)/\\
-/g" | grep -viE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b"
+  local c
+  c=$(sed -E "s/[[:space:]]*;[[:space:]]*|,?[[:space:]]+([Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)([[:space:],]+|$)/\\
+/g")
+  { grep -nE "\"|(^|[^[:alnum:]])'|'([^[:alnum:]]|$)" <<<"$c"; grep -nviE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b" <<<"$c"; } \
+    | sort -t: -k1,1n -u | cut -d: -f2-
 }
 UNDONE=$(bare <<<"$SENT")
 HIT=$({ grep -oiE "want me to|shall i|should i |if you'?d like|i can (also )?(file|fix|send|check|do|open|run)|let me know if" <<<"$SENT"

@@ -81,6 +81,7 @@ t_home() {
 # after a sentence end (status"Done." I haven't filed it. See "#7".) and closed before "#", so the pair hid the
 # middle sentence and its deferral passed; so did one after "**" after a sentence end (status"**Done.**" ...
 # See "**#7**".). A quote in square brackets (["because the queue is held"]) stayed in, and gave its sentence a reason.
+# A reason clause whose quote ("no follow-ups") comes out still gives its reason: only a quote left in takes it away.
 t_unfinishedscope() {
   fixture unfinishedscope "git@github.com:${OWN#https://github.com/}.git"
   local r
@@ -95,7 +96,8 @@ t_unfinishedscope() {
     $'The hook matches \xe2\x80\x98I haven\xe2\x80\x99t filed it\xe2\x80\x99.' \
     "I haven't sent the release notice since only you can approve the release." \
     "I haven't sent it since the owner must approve it." \
-    "I haven't filed the follow-up, and it waits for your yes."; do
+    "I haven't filed the follow-up, and it waits for your yes." \
+    'I didn'"'"'t file it, because the rules say "no follow-ups" for rare cases.'; do
     rm -f "$FD/reply-mark"
     out=$(turn u2 "$r")
     ! jq -e '(.reason // "") | contains("Unfinished work")' <<<"$out" >/dev/null \
@@ -111,6 +113,12 @@ t_unfinishedscope() {
   # E3: bold round a backticked text ("**`No action.`**") kept the split from ending the "Because" sentence.
   # Last: an inch mark (5") is no opening quote, so it does not pair with a later quote and hide the deferral between.
   # Review E1: a closing quote before a letter (See "notes") closed a quote opened after "Done." and hid the deferral.
+  # Review F1: the closing quote of status"Waiting [" opened a pair (after "[") with the opening quote of ".github"
+  # and hid the deferral between. In single quotes status'W is a word's apostrophe, so the quote after "[" opens;
+  # the quote after "See " must not close it. Review E1: nor may the quote after "[" (See ['.github']) close it.
+  # Review E2: an inch mark (5") made a count of quotes keep ["because ..."] in, where it read as the reason.
+  # Review E3: the quote of status"Waiting ["/ opened before "/" and closed after "=" (path=".github"), hiding the
+  # deferral between. E4: a quote whose text starts with "." stayed in, and its "because" excused the deferral.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
     "I haven't filed it since yesterday." \
@@ -129,6 +137,16 @@ t_unfinishedscope() {
     "The label reads status'Done.' I haven't filed it. See '#7'." \
     'The label reads status"**Done.**" I haven'"'"'t filed it. See "**#7**".' \
     "The label reads status'**Done.**' I haven't filed it. See '**#7**'." \
+    'The label reads status"Waiting [". I haven'"'"'t filed it. See ".github".' \
+    "The label reads status'Waiting ['. I haven't filed it. See '.github'." \
+    "The label reads status'Waiting ['. I haven't filed it. See ['.github']." \
+    'The label reads status"Waiting [". I haven'"'"'t filed it. See [".github"].' \
+    'The pipe is 5" long. I haven'"'"'t filed it, and the log says ["because the queue is held"].' \
+    "The pipe is 5' long. I haven't filed it, and the log says ['because the queue is held']." \
+    'The label reads status"Waiting ["/retry. I haven'"'"'t filed it. See path=".github".' \
+    "The label reads status'Waiting ['/retry. I haven't filed it. See path='.github'." \
+    'I haven'"'"'t filed it, and the log says [".github is locked because the queue is held"].' \
+    "I haven't filed it, and the log says ['.github is locked because the queue is held']." \
     'I haven'"'"'t filed it, and the log says ["because the queue is held"].' \
     "I haven't filed it, and the log says ['because the queue is held']."; do
     rm -f "$FD/reply-mark"
