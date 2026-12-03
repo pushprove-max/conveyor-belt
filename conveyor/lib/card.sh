@@ -375,8 +375,8 @@ cardopen() {
   # when ps does not say when it started. Read here: inside $(...) BASHPID is that subshell's.
   # The engine commit the card runs on to its end (RAN), for what built what and for prune() (lib/install.sh).
   me=$BASHPID
-  record "$c" "$n" worktree ok "$(jq -cn --arg r "$note" --argjson p "$me" --arg t "$(p_started "$me")" --argjson e "$(ending)" --arg a "$ACCT" --arg ra "$RACCT" --arg g "$RAN" \
-    '{reason:$r} + (if $t == "" then {} else {pid:$p, started:$t} end) + (if $a == "" then {} else {account:$a} end) + (if $ra == "" then {} else {reviewAccount:$ra} end) + (if $g == "" then {} else {engine:$g} end) + $e')"
+  record "$c" "$n" worktree ok "$(jq -cn --arg r "$note" --argjson f "$(pidfields "$me")" --argjson e "$(ending)" --arg a "$ACCT" --arg ra "$RACCT" --arg g "$RAN" \
+    '{reason:$r} + $f + (if $a == "" then {} else {account:$a} end) + (if $ra == "" then {} else {reviewAccount:$ra} end) + (if $g == "" then {} else {engine:$g} end) + $e')"
   err=$(deps "$wt") || { block "$c" "$n" "$wt" "$NODEPS: ${err:0:400}"; return; }
   record "$c" "$n" deps ok
   hdr=$(header "$vrule" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not read the project pack $PACK: ${hdr:0:400}"; return; }

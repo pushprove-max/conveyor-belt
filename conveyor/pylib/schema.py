@@ -512,6 +512,8 @@ class CardRecord(Shape):
     paths: AStrs = ABSENT
     pid: ANum = ABSENT
     started: AStr = ABSENT
+    # The card's process runs outside the machine's service (pidfields(), lib/records.sh).
+    offService: Literal[True] = ABSENT
     tail: AStr = ABSENT
     firstTry: ADict = ABSENT
     doneWhen: Annotated[DoneWhen, ALT] = ABSENT
@@ -662,6 +664,7 @@ def card_rules(r):
         or (g("done") == "main" and g("sha") == "" and g("product") is None),
         g("done") is None or step == "landed",
         g("outside") is None or step == "filed",
+        g("offService") is None or step == "worktree" or (step == "start" and of == "split"),
         g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),

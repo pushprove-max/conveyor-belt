@@ -695,6 +695,11 @@ lastread() {
 lastpct() { lastread | jq -r .pct; }
 # The fields a closing line (landed, closed, blocked) adds: {limit} when there is a reading, else {}.
 ending() { local p; p=$(lastpct); if [ -n "$p" ]; then echo "{\"limit\":$p}"; else echo '{}'; fi; }
+# The fields of a line that names a card's process <pid> (card()'s worktree line, splitpid()'s start line): {pid,
+# started}, or none when ps does not say when it started; and {offService: true} when it runs outside the machine's
+# service (no CONVEYOR_MACHINE_ID: a `land-branch` from a terminal), which restartnowafter() (lib/machine.sh) reads once
+# the process is gone.
+pidfields() { jq -cn --argjson p "$1" --arg t "$(p_started "$1")" --arg m "${CONVEYOR_MACHINE_ID:-}" '(if $t == "" then {} else {pid: $p, started: $t} end) + (if $m == "" then {offService: true} else {} end)'; } # <pid>
 # The field a closed line adds: called in card(), {waitSec}, the seconds the card waited on other cards, for main to
 # change and for the machine hold or the repair lane (card()'s waitsec and mainsec), as on its landed and blocked lines, for the drift watch (bench/drift.sh), which
 # would leave a closed card out of the mean wait without it; outside card(), {}.
