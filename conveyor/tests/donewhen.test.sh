@@ -235,7 +235,11 @@ t_dwneedsowner() {
     || fail "#14's block comment does not tell the owner to answer in the issue and free it on the Board, or names retry: $(cat "$STUB/comments" 2>&1)"
   # The owner has not answered: the Foreman gives the card back with --no-decision, which leaves the question's hold
   # (47ca20993, #2723: a retry not the owner's releases that hold only after the owner's answer, and not with --no-decision).
-  CONVEYOR_RETRYBY=foreman loop retry 14 --no-decision >/dev/null 2>&1 || fail "the Foreman's retry 14 --no-decision failed"
+  local out; out=$(CONVEYOR_RETRYBY=foreman loop retry 14 --no-decision 2>&1) || fail "the Foreman's retry 14 --no-decision failed: $out"
+  # Bug (review): a retry that exits 0 but leaves the card blocked, or frees #14, passed, as the one-session check below
+  # holds for a blocked card too. The card must be given back (no blocked record) with the hold in place.
+  [ -z "$(st 'select(.issue == 14 and .step == "blocked")')" ] && [ "$(jq -c '.held' "$ST/control.json")" = '[14]' ] && [[ $out == *"issue #14 is held, and stays held"* ]] \
+    || fail "the Foreman's retry 14 --no-decision left #14 blocked or freed its hold: held $(jq -c '.held' "$ST/control.json"), $(st 'select(.issue == 14) | .step' | tr '\n' ' '), output: $out"
   # With no --only (which waits for its issue), the run ends when it has nothing to pick.
   # loop: a turn's own pick, after the retry gave the card back, is what must leave the held issue alone
   loop run >/dev/null
