@@ -55,7 +55,8 @@ test('Onboarding & Setup: a first setup opens on Step 0 in the rail, its card pi
   assert.equal(act(bar(w), 'rules-view-setup').firstChild.textContent, 'Onboarding & Setup');
   const rail = Array.from(box(w).querySelectorAll('.onboard-rail .onboard-steps li'), (li) => li.textContent);
   assert.equal(rail[0], '0. Starting preset or project: Factory defaults', `Step 0 heads the rail: ${rail}`);
-  assert.deepEqual(rail.slice(1), STEPS.map((s, i) => `${i + 1}. ${s}`), 'then the seven category steps, numbered');
+  // Each step's button, then how many of its rules are set (F3 of the #2790 follow-up).
+  assert.deepEqual(rail.slice(1).map((t) => t.replace(/ \d+ of \d+ set$/, '')), STEPS.map((s, i) => `${i + 1}. ${s}`), 'then the seven category steps, numbered');
   assert.deepEqual(marks(w), rail.map(() => false), 'no step is marked done before one is set');
   assert.equal(current(w), rail[0], 'the setup opens on Step 0');
   assert.equal(act(box(w), 'onboard-back').disabled, true, 'no step before Step 0');

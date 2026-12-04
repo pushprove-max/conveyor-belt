@@ -198,15 +198,18 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
     assert.match(key(k).querySelector('.rules-what').textContent, what, `the ${k} row says what it does: ${key(k).textContent}`);
     assert.equal(key(k).querySelector('code'), null, `the ${k} row shows no rule key: ${key(k).innerHTML.slice(0, 200)}`);
   }
+  // A value control works once In preset is checked (F6 of the #2790 follow-up: a click no longer puts the rule in),
+  // which starts Cards at once at the project's 2.
+  tick(w, 'preset-in-cap', true); tick(w, 'preset-in-pushbatchwhen', true);
   act(ed(), 'Cards at once-up').click();
-  act(ed(), 'Cards at once-down').click();
+  act(ed(), 'Cards at once-up').click();
   act(ed(), 'Cards at once-down').click();
   const t = act(ed(), 'preset-set-pushbatchwhen-at');
   t.value = '02:30'; t.dispatchEvent(new w.Event('change'));
   act(ed(), 'preset-name').value = 'Night';
   act(ed(), 'preset-name').dispatchEvent(new w.Event('input'));
   const out = await sent(w, () => act(ed(), 'preset-save').click());
-  assert.deepEqual(JSON.parse(out[0].args[out[0].args.indexOf('--set') + 1]), { cap: 5, rules: { pushbatchwhen: '02:30' } }, 'cap stepped 6 to 7, then down to 5; the run at 02:30');
+  assert.deepEqual(JSON.parse(out[0].args[out[0].args.indexOf('--set') + 1]), { cap: 3, rules: { pushbatchwhen: '02:30' } }, 'cap stepped 2 to 4, then down to 3; the run at 02:30');
 });
 
 // Bug this guards (review): the editor's seat was a CLI list of every program, the one that cannot run that seat too,
@@ -222,6 +225,7 @@ test('Presets: the editor offers the seat the CLIs, models and efforts of the bu
   assert.deepEqual(opts('preset-seat-model-cli'), ['', 'claude', 'codex', 'opencode', 'antigravity'], 'the builder: every CLI installed for it');
   assert.deepEqual(opts('preset-seat-reviewer-cli'), ['', 'claude', 'codex', 'opencode'], 'the reviewer: the CLIs its own clis list, not the builder\'s');
   const choose = (a, v) => { act(ed(), a).value = v; act(ed(), a).dispatchEvent(new w.Event('change')); };
+  tick(w, 'preset-in-reviewer', true);  // F6 of the #2790 follow-up: the seat's menus are off until In preset
   choose('preset-seat-reviewer-cli', 'codex');
   assert.deepEqual(opts('preset-seat-reviewer-model'), ['', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6.1-terra', '*other'], "Codex's own models, then Other…");
   assert.deepEqual(opts('preset-seat-reviewer-effort'), ['', 'minimal', 'low', 'medium', 'high', 'xhigh'], 'the efforts Codex takes');
@@ -271,6 +275,7 @@ test('Presets: Duplicate to edit opens the editor, and Save sends the rules in t
   assert.deepEqual(['preset-set-testskip-On', 'preset-set-testskip-Off'].map((a) => act(ed, a).textContent), ['Off', 'On']);
   act(ed, 'preset-set-teststep-On').click();
   assert.equal(act(ed, 'preset-set-testskip-On').getAttribute('aria-label'), 'Run the Test step: Off');
+  tick(w, 'preset-in-testskip', true);  // Solo holds no testskip: F6 of the #2790 follow-up, a click no longer puts it in
   act(ed, 'preset-set-testskip-On').click();
   // F2 of the #1883 follow-up: "The file" was a raw JSON block (pre). Now the JSON is reachable only through Copy, and it
   // is the file at the press: a name typed since the last draw is in it.
@@ -676,6 +681,8 @@ test('Presets: a lane edit in a preset with no Lanes saves only the project\'s l
   pick(w, 'night-shift');
   act(pp(w), 'preset-edit-night-shift').click();
   const row = () => edOf(w).querySelector('.rules-row[data-rule="lanes"]');
+  // F6 of the #2790 follow-up: Lanes is put in by its box, which takes the three lanes shown, not Card 4.
+  tick(w, 'preset-in-lanes', true);
   act(row(), 'lanes-kind-test').click();
   act(row(), 'lane-1').click();
   assert.deepEqual((await saved(w)).lanes, [['test'], [], []], 'the save holds the three lanes shown, not Card 4 of the project');
@@ -725,6 +732,7 @@ test('Presets: New preset picks Namespace Devbox on a project with no devbox, an
   deliver(w, data18());
   act(pp(w), 'preset-new').click();
   assert.equal(edOf(w).querySelector('.rules-row[data-rule="suiteMachine"] [aria-pressed="true"]'), null, 'the draft holds no suite machine');
+  tick(w, 'preset-in-suiteMachine', true);  // F6 of the #2790 follow-up: the machine's choices are off until In preset
   act(edOf(w), 'preset-set-suiteMachine-devbox').click();
   const row = () => edOf(w).querySelector('.rules-row[data-rule="suiteMachine"]');
   assert.deepEqual([act(row(), 'suite-size').value, act(row(), 'suite-box').value], ['4x8', ''], 'a new box of the default size');

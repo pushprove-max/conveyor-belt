@@ -910,7 +910,9 @@ click **Set up** on it to go back to the setup. No other
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
 Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
 project. Its title is **Set up Conveyor for <owner/repo>**. A checklist on the left names each step, with a circle
-that becomes a tick when the step is done, and a bar of the rules set. The step you are on shows on the right. On a
+that becomes a tick when the step is done, how many of its rules are set, and a bar of the rules set. Click a step in
+the checklist to show it. This saves nothing, as **Back** does. While a step saves, you cannot click the checklist. On the last step, **Next** shows a step that has a
+rule not set, and **Finish** shows only when each step is done. The step you are on shows on the right. On a
 narrow window, the checklist is above the step. The first step is **Step 0: Starting preset or project**. Each other
 step is a group of the Rules tab, with the same name, the rules of that group and the same part headings:
 
@@ -1298,7 +1300,8 @@ shows in both tiles at once. Your price wins over the built-in price for every p
 the day. Fast mode then costs twice your price, until you give it a price of its own with **Edit :fast** and
 **Save :fast**.
 **Reset :fast** takes that price off: fast mode costs twice your price again, or the built-in price when the model
-has no price of yours. The button shows that price. A step priced from your price says "priced from your
+has no price of yours. The button shows that price. **Remove :fast price** also takes your fast mode price off. It
+shows on each fast mode price of yours, and beside **Reset :fast** when the fast mode has a built-in price. A step priced from your price says "priced from your
 override" on its cost line. A step whose tokens could not be read in full can get an estimate
 ([Estimates and gaps](units.md#estimates-and-gaps)). The Board counts it with the priced steps, and puts `~` before
 each cost that includes an estimate (`~$4.12`): the head tiles, Cost, Metrics,
@@ -1509,7 +1512,7 @@ the preset.
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies all of that preset to that project, as **Apply** does, with its own **Undo**.
 
-The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
+The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. Each group name shows how many of its rules are in the preset. Click a group name to close or open its rules. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. The control of a rule that is not in the preset is off: select **In preset** first. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
