@@ -33,6 +33,25 @@ LOCALE_NAME = re.compile(r"\b(?:LANG|LANGUAGE|LC_[A-Z]+)\b")
 # space left on device` for `>/dev/full`): it wrote, so it was past its pattern and options (stopped). A pattern
 # that only quotes one makes the gate refuse more, never less.
 OUT_FAIL = re.compile(r"write error|No space left on device|Broken pipe|File too large|Disk quota exceeded")
+# STOP_WHY: the whole text after `<search>: ` of an English error line of a search that stopped on its pattern or
+# options before it read any operand (grep's regex and getopt errors, rg's regex, flag and glob errors). Any other
+# text, a translated one (`Datei oder Verzeichnis nicht gefunden`) or a warning too, is not known to be a stop. Each
+# part a command's words can fill (an option, a matcher, a glob) holds no `: `, and each reason after it is written
+# out, so a file error on an operand whose name starts like a stop (`Unmatched [draft].txt: <translated reason>`) never
+# matches whole.
+STOP_WHY = re.compile(r"Unmatched (?:\[(?:, \[\^, \[:, \[\., or \[=)?|\( or \\\(|\) or \\\)|\\\{)"
+                      r"|Invalid (?:regular expression|collation character|character class name|back reference"
+                      r"|content of \\\{\\\}|range end|preceding regular expression)"
+                      r"|Trailing backslash|Premature end of regular expression|Regular expression too big"
+                      r"|invalid option -- '[^:\n]'|unrecognized option '[^'\n: ]*'|option requires an argument -- '[^:\n]'"
+                      r"|option '[^'\n: ]*' (?:requires an argument|doesn't allow an argument"
+                      r"|is ambiguous(?:; possibilities:(?: '[^'\n: ]*')+)?)"
+                      r"|invalid context length argument|invalid matcher [a-z]+|conflicting matchers specified"
+                      r"|invalid max count|regex parse error:|error parsing flag --[a-z0-9-]+: value is not a valid number: "
+                      r"[a-z ]+|error parsing glob '[^\n]*': (?:unclosed character class; missing '\]'"
+                      r"|unclosed alternate group; missing '\}'|unopened alternate group; missing '\{'"
+                      r"|nested alternate groups are not allowed|invalid range; '.' > '.'|dangling '\\\\'"
+                      r"|invalid use of \*\*; must be one path component)|unrecognized flag -[^\s:]+")
 
 
 def no_exit_2(words):
@@ -161,15 +180,19 @@ def silenced(head, words):
 
 def stopped(own, ops, pats):
     """Whether a search with operands ops and pattern files pats (as written), whose own error lines are own, stopped
-    before it read any operand: it has an error line, and each is a bad pattern or option (no whole FILE_FAIL line) or
-    a whole FILE_FAIL about one of pats that is no operand. One about an operand, a file under one, or any other file
+    before it read any operand: it has an error line, and each is an English bad pattern or option (STOP_WHY) or a
+    whole FILE_FAIL about one of pats that is no operand. One about an operand, a file under one, or any other file
     (a rule file of --exclude-from) shows it went on, or is not known, so it counts as no stop. So does any line with
-    an OUT_FAIL reason: the search failed to write what it found, so it read an operand."""
+    an OUT_FAIL reason: the search failed to write what it found, so it read an operand; and any other line (a
+    translated error on an operand, `grep: missing.txt: Datei oder Verzeichnis nicht gefunden`, from a language the
+    shell set before the call), as it is not known to be a stop."""
     for ln in own:
         if OUT_FAIL.search(ln):
             return False
         m = plan.FILE_FAIL.fullmatch(ln)
         if m and (not any(_may_name(w, m.group(1)) for w in pats) or any(_may_name(o, m.group(1), True) for o in ops)):
+            return False
+        if not m and not STOP_WHY.fullmatch(ln.partition(": ")[2]):
             return False
     return bool(own)
 

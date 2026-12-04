@@ -368,7 +368,26 @@ class MockupLeft(unittest.TestCase):
                          # Bug this would catch: a bare grep after a command of the same call that sets the language
                          # (export) was still taken to write its errors in English.
                          ("export LC_ALL=de_DE.UTF-8; grep -F needle big.html missing.txt",
-                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden")):
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         # Bug this would catch: any error line that is no English file error read as a bad pattern,
+                         # so a bare grep, its language set before the call (Foreman started with LC_ALL=de_DE.UTF-8),
+                         # had its German error on missing.txt read as a stop before big.html.
+                         ("grep -F needle big.html missing.txt",
+                          "Exit code 2\ngrep: missing.txt: Datei oder Verzeichnis nicht gefunden"),
+                         # Bugs caught by the next five: a stop reason that ends in free text (`Unmatched [.*`,
+                         # `invalid matcher .+`, `error parsing glob '.+`, `error parsing flag ...: .+`, `unrecognized
+                         # flag .+`) matched a whole error on an operand whose name starts like one, so the search
+                         # counted as stopped before big.html: a translated grep error, or an rg error of no FILE_FAIL.
+                         ("grep -F needle big.html 'Unmatched [draft].txt'",
+                          "Exit code 2\ngrep: Unmatched [draft].txt: Datei oder Verzeichnis nicht gefunden"),
+                         ("grep -F needle big.html 'invalid matcher x'",
+                          "Exit code 2\ngrep: invalid matcher x: Datei oder Verzeichnis nicht gefunden"),
+                         ("rg -n needle big.html \"error parsing glob 'x\"",
+                          "Exit code 2\nrg: error parsing glob 'x: Invalid argument (os error 22)"),
+                         ("rg -n needle big.html 'error parsing flag --x: y'",
+                          "Exit code 2\nrg: error parsing flag --x: y: Invalid argument (os error 22)"),
+                         ("rg -n needle big.html 'unrecognized flag -x'",
+                          "Exit code 2\nrg: unrecognized flag -x: Invalid argument (os error 22)")):
             self.transcript(("Bash", {"command": cmd}, (True, out)))
             self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)), cmd)
 
