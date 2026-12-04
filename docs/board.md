@@ -649,7 +649,8 @@ issue, lane, step and chips, and its title. It has four tabs. The arrow keys mov
   - A review asked for changes again, the changed tests failed again, or the card's process ended without a result:
     "Retry: a new session gets the open finding (or the failing tests) and starts from the kept work." Retry is the
     fix. You do not have to do anything first.
-  - A review that says main does not do what the issue asks, after the card made no change: "Retry: a new session
+  - A review that says main does not do what the issue asks, after the card made no change (also after its second
+    session, told the reviewer's findings): "Retry: a new session
     gets the reviewer's finding and builds the issue."
   - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
     of what customers or staff will see changed since the review, and the kept change no longer applies to main, the

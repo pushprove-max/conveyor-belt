@@ -684,7 +684,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # line, also quotes the session's last reply (lastreply()); with none it says so (that the build ended so twice, when it was resumed once for it), and the end of the session's error
 # output is the line's tail. A card reaches here only after its session ended well: session() fails on any other exit.
 nochange() { # <card> <issue> <worktree> <brief>
-  local c=$1 n=$2 wt=$3 said t res err kept why r k ins claim ev=''
+  local c=$1 n=$2 wt=$3 said t res err kept why r k ins claim ev='' who=${adfix:+$ADWHO} # ADWHO: alreadyfix.sh
   kept=$(nckept "$c"); why=$kept
   if r=$(lastreply "$wt.out") && [ -n "$r" ]; then why+="$NCREPLY$r"
   elif [ -e "$wt.out" ]; then
@@ -718,8 +718,8 @@ nochange() { # <card> <issue> <worktree> <brief>
       # The reviewer's findings, on the reason's first line: what the evidence of work outside the repository lacks.
       [ $k = fixed ] || t="the evidence does not show the issue's work done: $(grep -Ev "$NOTFINDING" "$wt.review" | tr '\n' ' ' | head -c 600)"
       [ $k != fixed ] || [ -n "${adfix:-}" ] || { alreadyfix "$wt"; return; }
-      ncblock "$c" "$n" "$wt" "the session made no change and $claim. The reviewer says that ${t% }." "$kept $said"; return ;;
-    *) ncblock "$c" "$n" "$wt" "the session made no change and $claim. The review of that claim ended without one clear verdict." "$kept $said"; return ;;
+      ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The reviewer says that ${t% }." "$kept $said"; return ;;
+    *) ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The review of that claim ended without one clear verdict." "$kept $said"; return ;;
   esac
   reading fresh >/dev/null 2>&1 # the after reading of the closed line, asked for outside the lock
   if [ $k = fixed ]; then err=$(locked closed "$c" "$n" "$wt" "$said")

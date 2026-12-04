@@ -46,6 +46,22 @@ t_donenogonone() {
     || fail "the rebuild's empty reply did not block naming its own errors, or was reviewed: $(st 'select(.step == "blocked") | .reason')"
 }
 
+# Issue 2805. The rebuild says ALREADY-DONE again and the reviewer refuses it again: the card blocks (#2727), and the
+# reason names that second session, so a repeat note (repeats.sh repeatsig()) does not count it with the blocks of a
+# first NO-GO the engine wrote before the rebuild existed. Bug it catches: the reason was the old one word for word,
+# so those old blocks and this one made a repeat note of a block the engine no longer writes.
+t_donenogorepeat() {
+  adfix ':'
+  jq -cn '{type: "result", is_error: false, result: "ALREADY-DONE: a.txt already holds the word one"}' > "$FXWT.out" && echo "$NOGO" > "$STUB/review.2"
+  fx_in 'cd "$R" && c=c7 n=7 br="" mode="" wt=$FXWT adfix=told go=end; nochange c7 7 "$wt" brief; echo "go=$go"'
+  local r old="the session made no change and said that main already fixes the issue. The reviewer says that main does not do what the issue asks."
+  r=$(st 'select(.step == "blocked") | .reason' | head -n 1)
+  [[ $r == "the second session, told the reviewer's findings, made no change and said that main already fixes the issue. The reviewer says that main does not do what the issue asks."* ]] \
+    && [ "$(wc -l < "$STUB/reviews")" = 2 ] || fail "a second NO-GO did not block naming the second session: $r"
+  [ "$( . "$SRC/lib/repeats.sh"; repeatsig "$r")" != "$( . "$SRC/lib/repeats.sh"; repeatsig "$old")" ] \
+    || fail "the block after the rebuild counts with the old first-NO-GO blocks: $r"
+}
+
 # E3: a bug card's rebuild is held to the bug check, as its first build is. Its test passes on main without the fix,
 # so the card never goes to review with it. Bug it catches: the rebuild's change went to review with no proof.
 t_donenogobug() {

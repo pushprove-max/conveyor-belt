@@ -68,8 +68,9 @@ const STEPS = [
   [/^(tests: )?(the changed tests (failed again|gave no result)|the project's checks failed again|the Done-when check failed again)/, RETRY_FIXES],
   [/^its process ended without a result/, RETRY_FIXES],
   // A review that says main does not do what the issue asks, where the session said ALREADY-DONE: a review block too,
-  // but that session made no change, so there is no kept work to start from.
-  [/^the session made no change and said that main already fixes the issue\. The reviewer says/, "Retry: a new session gets the reviewer's finding and builds the issue."],
+  // but that session made no change, so there is no kept work to start from. After the card's one rebuild the reason
+  // names that second session (nochange(), lib/followups.sh).
+  [/^the (session|second session, told the reviewer's findings,) made no change and said that main already fixes the issue\. The reviewer says/,"Retry: a new session gets the reviewer's finding and builds the issue."],
   // Retry does not wait for the conflict to clear: its new session brings the kept patch onto main as it is, unless the
   // issue's visible section changed since the review and the patch still does not apply (card.sh resumeplan(): then
   // the card is built from nothing; a patch that applies again is built on, then reviewed).
