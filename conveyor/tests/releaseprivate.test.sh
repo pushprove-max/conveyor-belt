@@ -1,31 +1,37 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the privacy check of `conveyor.sh release <version>` in a repository that is private on GitHub.
-# Its fixture is release.test.sh's cutsetup. The same check in a public repository, with or without privacy.mode, is
-# release.test.sh's t_cutprivacy and t_cutallow.
+# Engine cases: the privacy check of `conveyor.sh release <version>` in a repository that is private on GitHub, and
+# the same release in a public one. Its fixture is releaseboard.test.sh's runsetup (release.test.sh's cutsetup), with
+# covcmd's coverage map. More cases of the check in a public repository are release.test.sh's t_cutprivacy and
+# t_cutallow, and releasecov.test.sh's t_relcovprivacy for the coverage map.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 
-# Bug (#1956): in a private repository, the release still ran the privacy check over every tracked file and each
-# commit since the last tag, so a private repo whose tests hold a host term, an email address or a token-like string
-# could never be released: those files and commits are not published. The release notes are published (the GitHub
-# release's body), so a term in them still refuses the release, and the refusal names only the notes.
+# Bug (#1956): in a private repository, the release ran the privacy check over every tracked file and each commit
+# since the last tag. Bug (#2814): it still checked the release notes and the coverage map there, so a private
+# repository whose notes hold a host term could not be released, and its release went out without the map, though
+# nothing of a private repository is public. The check runs only when the repository is public on GitHub (privmode()):
+# with a hit in each of the notes, the tracked files, the commits and the map, the public release is refused for the
+# first three (a refused release makes no map: the map's own public case is t_relcovprivacy), and the private one goes
+# out with the notes and the map as they are.
 t_relprivate() {
-  local out tok AT=@; export XDG_CONFIG_HOME=$T/$CASE/config; cutsetup true "Zed wrote this"
+  local out t tok AT=@ cov; export XDG_CONFIG_HOME=$T/$CASE/config; runsetup true
+  cov="a case of other${AT}mail.io"; covcmd "echo '$cov' > cov.jsonl"
   tok=ghp_$(printf 'a%.0s' {1..36}) # put together here, so this file holds no token itself
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo 'case:Zed' > "$STUB/terms" && jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
-    && echo PRIVATE > "$STUB/visibility" && printf 'Zed\nask someone%sgmail.com\n%s\n' "$AT" "$tok" > "$R/new.txt" && git -C "$R" add -A \
-    && git -C "$R" commit -qm "test: Zed asks someone${AT}gmail.com" && printf '# 1.1.0\n\n## Fixes\n\n- A fix for Zed\n' > "$R/docs/releases/1.1.0.md" \
-    && git -C "$R" commit -qam 'docs: notes' && git -C "$R" push -q origin main || fail "the fixture could not be made"
-  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] && grep -q 'refused, nothing tagged or released: the privacy check finds something in the release notes, docs/releases/1.1.0.md, which the GitHub release publishes: -:5: private term (terms file line 1)' <<<"$out" \
-    && ! grep -qE 'privacy check finds something in (the tracked files|commits since)' <<<"$out" && [ -z "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] \
-    || fail "release 1.1.0 in a private repository and a term in its notes was not refused for the notes alone, or was tagged: $out"
-  printf '# 1.1.0\n\n## Fixes\n\n- A fix\n' > "$R/docs/releases/1.1.0.md" && git -C "$R" commit -qam 'docs: notes' && git -C "$R" push -q origin main \
-    || fail "the fixture could not be made"
-  out=$(loop release 1.1.0 2>&1) && [ -n "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] \
-    || fail "release 1.1.0 in a private repository was refused for a term, an email or a token in its tracked files and commits: $out"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$ST/release" && echo 'case:Zed' > "$STUB/terms" && jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && echo PUBLIC > "$STUB/visibility" && printf 'Zed\nask someone%sgmail.com\n%s\n' "$AT" "$tok" > "$R/new.txt" && git -C "$R" add -A \
+    && git -C "$R" commit -qm "test: Zed asks someone${AT}gmail.com" && git -C "$R" push -q origin main \
+    && printf '# 1.1.0\n\n## Fixes\n\n- A fix for Zed\n' > "$ST/release/1.1.0.md" || fail "the fixture could not be made"
+  out=$(loop release 1.1.0 2>&1); [ $? = 1 ] && grep -qF "the privacy check finds something in the release notes, $ST/release/1.1.0.md, which the GitHub release publishes" <<<"$out" \
+    && grep -q 'privacy check finds something in the tracked files.*new.txt' <<<"$out" && grep -q 'privacy check finds something in commits since v1.0.0' <<<"$out" \
+    && [ -z "$(git -C "$T/$CASE/origin" tag -l v1.1.0)" ] || fail "release 1.1.0 in a public repository was not refused for each of its notes, tracked files and commits, or was tagged: $out"
+  echo PRIVATE > "$STUB/visibility" && rm -f "$ST/privacy-visibility.json" || fail "the fixture could not be made" # the public read above is kept for an hour
+  out=$(loop release 1.1.0 2>&1) && t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') \
+    || fail "release 1.1.0 in a private repository was refused for a term, an email or a token in its notes, tracked files or commits: $out"
+  ! grep -q 'privacy check finds' <<<"$out" && [ "$(git -C "$T/$CASE/origin" show "$t:cov.jsonl" 2>&1)" = "$cov" ] && cmp -s <(git -C "$T/$CASE/origin" show "$t:docs/releases/1.1.0.md") "$ST/release/1.1.0.md" \
+    || fail "release 1.1.0 in a private repository ran the privacy check, left out its coverage map, or did not publish its notes: $(git -C "$T/$CASE/origin" show --stat "$t" 2>&1): $out"
 }

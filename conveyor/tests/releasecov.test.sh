@@ -16,12 +16,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/suitehost.sh"
 
-# covcmd <command lines>...: the pack's coverageMap a command that notes the folder it runs in ($STUB/cov-at), then
-# runs <command lines>, its map cov.jsonl. covsetup <command lines>...: runsetup with a passing suite, and covcmd.
-covcmd() {
-  tune '.coverageMap = {command: ". \"$STUB/cov-cmd\"", file: "cov.jsonl"}'
-  printf '%s\n' 'echo "$PWD" >> "$STUB/cov-at"' "$@" > "$STUB/cov-cmd"
-}
+# covsetup <command lines>...: runsetup with a passing suite, and covcmd (helpers/releaseboard.sh).
 covsetup() { runsetup true; covcmd "$@"; }
 # Bug: no release made the coverage map again, so it went stale as functions changed. release-prep's pass runs the
 # command in the worktree of the commit it tested; the release after it, which runs no suite on that pass, commits the
@@ -305,10 +300,11 @@ t_relcovhand() {
     || fail "the release did not leave the hand-made map as it was, or did not say so: $(cat "$R/cov.jsonl" 2>&1): $out"
 }
 # Bug: the release pushed the map with no privacy check: the checks of the tracked files run before the map is put in
-# the checkout. A map with a person's email is not committed, and the release goes out without it.
+# the checkout. In a public repository, a map with a person's email is not committed, and the release goes out
+# without it. (In a private one the map is committed: releaseprivate.test.sh's t_relprivate.)
 t_relcovprivacy() {
   local O out t AT=@
-  covsetup "echo 'a case of other${AT}mail.io' > cov.jsonl"
+  covsetup "echo 'a case of other${AT}mail.io' > cov.jsonl"; echo PUBLIC > "$STUB/visibility"
   out=$(loop release 1.1.0 2>&1) || fail "the release was refused: $out"
   t=$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}') || fail "origin has no tag v1.1.0: $out"
   grep -qF 'the privacy check finds something in the coverage map' <<<"$out" && ! git -C "$R" cat-file -e "$t:cov.jsonl" 2>/dev/null && [ ! -e "$R/cov.jsonl" ] \

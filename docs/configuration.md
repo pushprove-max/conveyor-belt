@@ -2026,9 +2026,9 @@ is still a hit. The repository's visibility on GitHub decides what a hit does: `
 internal repository. The pack's `privacy.mode` is not read. Conveyor keeps the visibility in the state folder's `privacy-visibility.json` and reads GitHub again at most once
 an hour. When GitHub does not answer, the kept visibility stays in use. In a public repository, or when Conveyor has
 no visibility kept and GitHub does not answer, a hit posts nothing, and the state folder's `privacy` folder keeps the
-text. In a private repository, a hit is only a warning and Conveyor posts the text. In a private repository,
-`conveyor.sh release` does
-not check the tracked files or the commits, but a hit in the release notes still stops it. `gh-write <gh arguments>` runs a `gh` write
+text. In a private repository, a hit is only a warning and Conveyor posts the text. `conveyor.sh release` runs the
+privacy check only when the repository is public on GitHub. In a private repository, it does not check the release
+notes, the tracked files, the commits or the coverage map. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
 line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
 says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code

@@ -55,8 +55,8 @@ relcov() {
 }
 # relcovput <commit> <terms file, or nothing>: the map relcov() kept of <commit>'s tree, put at its path in the
 # checkout and staged for the release commit; prints that path, or nothing when none is put. None is put, and the
-# release goes on without it, when the privacy check (with the release's terms file) finds something in the map or
-# cannot read it, as the release pushes it; or when the checkout holds a map at that path that <commit> does not hold
+# release goes on without it, when the privacy check (with the release's terms file; only when the repository is public
+# on GitHub, privmode()) finds something in the map or cannot read it, as the release pushes it; or when the checkout holds a map at that path that <commit> does not hold
 # (the Foreman's map, made by hand and not committed yet): it is left as it is. A put that fails half way is undone.
 # With no map kept of <commit>'s tree (its suite failed, its command wrote none, or the run was stopped while it ran, after the suite's
 # status was posted, which this release reuses), the output says so and the release commits none.
@@ -68,7 +68,7 @@ relcovput() {
   if [ -e "$f" ] && ! { git cat-file -e "$1:$f" 2>/dev/null && git diff --quiet "$1" -- "$f"; }; then
     echo "conveyor: release: the checkout holds a $f that ${1:0:12} does not; it is left as it is, and the release commits no coverage map" >&2; return 0
   fi
-  "$HERE/privacy/check.sh" ${2:+--terms "$2"} "$k" > /dev/null 2>&1 \
+  [ "$(privmode)" != public ] || "$HERE/privacy/check.sh" ${2:+--terms "$2"} "$k" > /dev/null 2>&1 \
     || { echo "conveyor: release: the privacy check finds something in the coverage map, or cannot read it ($HERE/privacy/check.sh $k); the release commits no coverage map" >&2; return 0; }
   cp "$k" "$f" && git add -- "$f" && echo "$f" || { relcovundo "$1"; return 1; }
 }

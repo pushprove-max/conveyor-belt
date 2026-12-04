@@ -2724,6 +2724,7 @@
 {"area": "helper-releaseboard", "test": "passenv.test.sh"}
 {"area": "helper-releaseboard", "test": "releasecov.test.sh"}
 {"area": "helper-releaseboard", "test": "releasemode.test.sh"}
+{"area": "helper-releaseboard", "test": "releaseprivate.test.sh"}
 {"area": "helper-releaseboard", "test": "releaseboard.test.sh"}
 {"area": "helper-releaseboard", "test": "releasestop.test.sh"}
 {"area": "helper-releaseboard", "test": "suitehost.test.sh"}
