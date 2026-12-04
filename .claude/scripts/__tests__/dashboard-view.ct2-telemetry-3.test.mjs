@@ -5,7 +5,7 @@
 // tab bar (dashboard-view.ct2-telemetry.test.mjs). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { panel, deliver, next, full, settle, cases } from './dashboard-view.helpers.mjs';
+import { panel, deliver, next, full, settle, cases, T0 } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -202,9 +202,14 @@ test('v2 Machine Tuning: Copy agent prompt and Preview prompt hold only the chec
     assert.ok(on.includes('CPU mitigations are on (mitigations)') && !off.includes('(mitigations)'), `${what} follows a new check: ${got}`);
     assert.ok(off.includes('CPU governor not set to performance (governor)') && !on.includes('(governor)'), `${what} lists an item cleared only as do-not-apply: ${got}`);
   }
-  // Bug: after a feed redraw kept the shown button, its note was a detached one and never said Copied.
-  next(w, full());
+  // Bug: after a feed redraw kept the shown button, its note was a detached one and never said Copied. The Health data
+  // must differ from what page() delivered (full(), dated T0): the feed skips the redraw of a panel whose part has not
+  // changed (drawnFrom in parts/app-feed.js), and the Copied check then passes with no feed redraw.
+  const button = copyButton(w), renders = Number(el(w).dataset.renders);
+  next(w, full(T0 + 60000));
   await settled();
+  assert.ok(Number(el(w).dataset.renders) > renders, `the feed drew the Health panel again (renders ${renders} -> ${el(w).dataset.renders})`);
+  assert.equal(copyButton(w), button, 'the feed redraw kept the shown Copy button');
   el(w).querySelector('.tuning .output-note').textContent = '';
   copyButton(w).click();
   await settled();
