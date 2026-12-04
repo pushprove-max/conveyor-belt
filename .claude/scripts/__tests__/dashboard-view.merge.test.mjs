@@ -45,8 +45,8 @@ test('Rules: Merge PR shows the pack\'s value while the record sets none, and is
 test('Control: Merge shows the open pull request with its cards and link, and merges on a second click', async () => {
   const w = boot({ tab: 'control' });
   deliver(w, data({ pr: PR }));
-  assert.match(part(w).textContent, /#12/);
-  assert.match(part(w).textContent, /3 cards/);
+  // The words of the mockup's Landing PR line: its label, PR #12 and its landed cards.
+  assert.match(part(w).textContent, /^Landing PRPR #12\(3 landed cards\)/);
   assert.equal(part(w).querySelector('a').getAttribute('href'), PR.url);
   assert.equal(act(pushP(w), 'merge-pr').dataset.guard, 'final');
   assert.deepEqual(await sent(w, () => act(pushP(w), 'merge-pr').click()), [], 'the first click only asks');

@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+// On the belt's rules on Control Tower v2 (panels/belt.js, parts/belt-inspect.js, parts/belt-reviews.js), with no
+// page: the Stages column a card is in, the columns, the Push column's box of each project, the words of a card's
+// split, of its slot beyond the cap and of what it does while it waits behind another card, its Done-when count, the judge's full breakdown of a review, what came of a finding's fix and the Card Inspector's tabs.
+// Each takes data and gives data: window.BELT_RULES holds them. dashboard-logic.ct2-belt.test.mjs tests them.
+(() => {
+  'use strict';
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const list = (v) => (Array.isArray(v) ? v : []);
+  // The six steps of a card's track, in order: the Stages board's columns. Push is the terminus: a landed card waits
+  // there for its push or for its issue to close.
+  const STAGES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'];
+  // A card's step (the snapshot's step) when its track names no step in work: the column it is in.
+  const BY_STEP = { brief: 'Build', build: 'Build', review: 'Review', fix: 'Fix', tests: 'Test', proof: 'Test', waiting: 'Land', landing: 'Land', push: 'Push', issue: 'Push' };
+  // The column of card c: its track's step in work, else its failed step, else its step's; a landed card is in Push.
+  function stageOf(c) {
+    if (!c || typeof c !== 'object') return 'Build';
+    const steps = c.track && typeof c.track === 'object' ? list(c.track.steps) : [];
+    const at = (state) => steps.find((s) => s && s.state === state && STAGES.includes(s.name));
+    const s = at('now') || at('failed');
+    if (s) return s.name;
+    if (c.landed === true) return 'Push';
+    return Object.hasOwn(BY_STEP, c.step) ? BY_STEP[c.step] : 'Build';
+  }
+  // The Stages board: one column a step, [{name, cards}], each column's cards in the order given.
+  const columns = (cards) => STAGES.map((name) => ({ name, cards: list(cards).filter((c) => c && typeof c === 'object' && stageOf(c) === name) }));
+  // The Push column's boxes, one a project in scope (pushes: the belt part's, dashboard_panels.sh), in its order:
+  // {repo, unpushed: [{ref, sha}] (the landed commits origin lacks; [] when all are pushed or none were read), suite:
+  // [label, tone] | null, pr (the Landing PR's number) | null, run: {name, done, all, failed} | null}. A pushed card
+  // whose issue is still open is no unpushed commit.
+  const SUITES = { running: ['Suite running', 'info'], passed: ['Suite green', 'ok'], flaky: ['Suite flaky', 'warn'] };
+  function pushBoxes(pushes) {
+    return list(pushes).filter((p) => p && typeof p.repo === 'string' && p.repo).map((p) => {
+      const unpushed = list(p.unpushed).filter((u) => u && typeof u === 'object').map((u) => ({
+        ref: num(u.issue) && u.issue > 0 ? `#${u.issue}` : (typeof u.name === 'string' && u.name) || String(u.card || ''),
+        sha: typeof u.sha === 'string' ? u.sha.slice(0, 7) : '' }));
+      const suite = typeof p.suite === 'string' && p.suite ? (SUITES[p.suite] || ['Suite red', 'bad']) : null;
+      const pr = p.landingPr && Number.isInteger(p.landingPr.number) ? p.landingPr.number : null;
+      const r = p.checkRun, run = r && num(r.done) && num(r.all) ? { name: typeof r.name === 'string' && r.name ? r.name : 'Check run', done: r.done, all: r.all, failed: num(r.failed) ? r.failed : 0 } : null;
+      return { repo: p.repo, unpushed, suite, pr, run };
+    });
+  }
+  // What the rule Split large issues made of the card's issue (split {result, slices, filed, cards}): with the rule On,
+  // the follow-ups it was split into (issues filed, or cards with no issue under Split parts); in shadow, how many
+  // slices the judge would have made. null for a kept issue.
+  function splitText(s) {
+    if (!s || typeof s !== 'object' || s.result !== 'split') return null;
+    const f = list(s.filed).filter(num).map((x) => `#${x}`);
+    const parts = f.length ? f : list(s.cards).filter((x) => typeof x === 'string' && x);
+    if (parts.length) return `Split into ${parts.join(', ')}`;
+    return num(s.slices) ? `Would have split into ${s.slices}` : null;
+  }
+  // Why card c took a slot beyond the cap (its beyond: a main-red fix the loop started with the cap reached, or a card
+  // Start now started), or null. Start now on a card with no issue names it by its card id, as `control now <card id>`
+  // took it.
+  function beyondText(c) {
+    if (!c || typeof c.beyond !== 'string' || !c.beyond) return null;
+    const byId = c.beyond === 'control now' && !(num(c.issue) && c.issue > 0) && typeof c.card === 'string' && c.card ? ` ${c.card}` : '';
+    return `beyond the cap: ${c.beyond}${byId}`;
+  }
+  // What card c does while it waits behind the card it let land first (its gaveWay: that card's issue, or its name with
+  // no issue; gaveWayFixing: it fixes its failed tests meanwhile), for the "Waiting behind" chip's hover; null when it
+  // waits behind no card.
+  function gaveWayTip(c) {
+    const named = c && typeof c.gaveWay === 'string' && c.gaveWay.trim() !== '';
+    if (!named && !(c && num(c.gaveWay))) return null;
+    return `It let ${named ? c.gaveWay.replace(/`/g, '') : `#${c.gaveWay}`} land first. While it waits, it ${c.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`;
+  }
+  // A card's last Done-when check (doneWhen {items, met}) as "met/items", or null with no check.
+  function doneCount(d) {
+    if (!d || typeof d !== 'object' || !num(d.items)) return null;
+    return `${num(d.met) ? d.met : 0}/${d.items}`;
+  }
+  // The judge's full breakdown of a review (its judge, as the snapshot gives it): the four counts, a zero too, each
+  // [label, count]. null for a review the judge did not read (ran not true) or with no judge recorded.
+  function breakdown(j) {
+    if (!j || typeof j !== 'object' || j.ran !== true) return null;
+    const n = (k) => (num(j[k]) && j[k] > 0 ? j[k] : 0);
+    return [['Accepted', n('accepted')], ['Declined', n('declined')], ['Outside', n('outside')], ['Self-heals', n('selfheals')]];
+  }
+  // What came of a finding's fix, one of FIXES: sort, how the judge sorted it; answer, the next review's answer on it
+  // ('holds' or another), or null; next, a next review exists; end, the fix loop ended on this review; running, the card
+  // can still get a review. 'unsaid': a next review came that did not answer it.
+  const FIXES = ['holds', 'came-back', 'not-fixed', 'outside', 'selfheals', 'waiting', 'declined', 'unsaid'];
+  function fixOutcome({ sort, answer, next, end, running }) {
+    if (sort === 'declined' || sort === 'outside' || sort === 'selfheals') return sort;
+    if (answer === 'holds') return 'holds';
+    if (typeof answer === 'string' && answer) return 'came-back';
+    if (next) return 'unsaid';
+    if (end) return 'not-fixed';
+    return running ? 'waiting' : 'not-fixed';
+  }
+  // The Card Inspector's tabs, each [key, label]: Reviews with the card's count of reviews, Done when with its check's
+  // count ("Done when (2/3)"), none with no check.
+  function tabs(c) {
+    const n = list(c && c.reviews).length, d = doneCount(c && c.doneWhen);
+    return [['steps', 'Steps & Timeline'], ['reviews', `Reviews (${n})`], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
+  }
+  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, splitText, beyondText, gaveWayTip, doneCount, breakdown, fixOutcome, tabs };
+})();

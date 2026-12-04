@@ -522,6 +522,46 @@ The alert strip under the top strip shows while the machine is paused, while the
 the picks, while the page reads its data with no live feed (**Polling**) or has a feed fault, after a restart of the
 feed, and when a new version waits for a reload.
 
+### On the Belt
+
+**On the Belt** is the first view of Live Floor. Its heading has the count of cards building of the **Cards at once**
+limit of the project that **Show** picks, the follow-up cards on the belt, and the toggle **List** and **Stages**. The
+view opens at **List**. The count and the toggle also show when no card is on the belt.
+
+- **List** shows a row for each card. After the card's times, chips show its notes: "Stalled once", "Waiting behind
+  #N", why it took a slot beyond the cap, for example "beyond the cap: main is red", and the split of its issue, for
+  example "Would have split into 2". Hover over "Waiting behind #N" or tap it to see what the card does while it
+  waits. Under its steps are its buttons and **Inspect**. With no card, the list says "The belt is empty".
+- **Stages** shows a column for each step: Build, Review, Fix, Test, Land and Push. A card is in the column of its
+  step in work. It shows its time in the step, its cost and tokens, its model and effort, and **now:**. Click a card
+  or its **Inspect** to open its Card Inspector. A column with no card says "Idle".
+- The **Push** column has a box for each project that **Show** picks. Its heading counts the landed commits that are
+  not pushed. A box shows "N unpushed" with each card and its commit, or "All pushed". It also shows the state of
+  the full test suite, the open Landing PR and the check run. Click the box, or its **Push & Checks**, to open that
+  view for the project of the box.
+
+Click **now:** on a row or a Stages card to open **Live Activity**. It shows the card's title, what the card does now and the raw
+command or action in a terminal box. **Open Card Inspector** opens the Card Inspector of the card.
+
+**Inspect** opens the **Card Inspector** of the card at the right of the page. Its head shows the card's project,
+issue, lane, step and chips, and its title. It has four tabs. The arrow keys move between the tabs.
+
+- **Steps & Timeline**: the steps of the card and every recorded step. A test step shows its wait and its run, for
+  example "wait 40 s · run 1 min". A lint step has a fold for each lint command. A failed test step has a fold for
+  each failing test file, with "Timed out" for a file its time limit stopped, and each case with its **Expected** and
+  **Got** values.
+- **Reviews (N)**: a block for each finished review. Its line **Judge breakdown** shows how many findings the judge
+  accepted, declined, put outside the change and sent to the self-heals or docs list, a zero too. Open the review's
+  line to see its findings. The **Fix** row of a finding says what came of its fix: the fix holds, it came back, it
+  is not fixed, it is outside the change, it went to the self-heals or docs list, it waits for the next review, or
+  none because the judge declined it. Open **Reviewed lines** to see the lines that the review read.
+- **Done when (met/items)**: the card's last Done-when check. Open it to see each item.
+- The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
+  Judge's reason for each seat, "Clamped:" when a limit changed the Judge's choice, and a note when the rule Auto-pick
+  models by card group is in Shadow, for a trial seat and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
+  sets them with one click. The card's buttons, such as **Stop, keep work**, are under the seats. Each acts on the
+  second click. When the card leaves the belt, the Card Inspector says so and shows no buttons.
+
 ## Needs you
 
 - **A card whose title is a finding.** When a card's title is a review finding, such as `[P1] lib/claim.sh:99 A claim
@@ -1595,8 +1635,9 @@ stale, with the path of its log. After the push: passed, or failed with the fail
 "started no push" and why; and "Main is still N commits ahead of the remote" when it is. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 
-**Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge pull request says. Beside it are the
-pull request's number, as a link to it on GitHub, and how many cards it holds. Click it, then click again: Conveyor
+**Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge pull request says. Its line
+**Landing PR** names the pull request, for example "PR #12" as a link to it on GitHub, and how many landed cards it
+holds, for example "(3 landed cards)". Click it, then click again: Conveyor
 merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
 it, or it was merged already, the pull request and its button go from Push and tests at once, and the line under them
 shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub refuses the merge (a failed check, a conflict), the

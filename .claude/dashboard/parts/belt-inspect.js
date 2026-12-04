@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: Apache-2.0
+// On the belt's views on Control Tower v2 (panels/belt.js, which asks for this part by name: DASH_APP.use): the Stages
+// board (a column a step, with the Push terminus), the Card Inspector (a drawer with four tabs) and the Live Activity
+// modal of a card's `now:` line. Each takes the one overlay slot of parts/ct-overlays.js (window.CT_OVERLAYS). The
+// Inspector draws what the belt row and the Board already draw, in place of the row's own lines: Steps & Timeline is
+// the card's step track and its timeline (ctx.track, ctx.trackDetail: the Lint command folds, the failing Test file
+// folds with Expected, Got and Timed out, and a test step's wait · run split), Reviews is a fold a review
+// (parts/belt-reviews.js) under the judge's full breakdown, Done when is the card's check, and Seats & Actions is its
+// seats (Judge's reason, Clamped:, Shadow, trial and guard, Pick for me and Apply) and its buttons
+// (DASH_APP.cardFoot, panels/board.js). The rules (columns, tabs, counts) are parts/belt-rules.js's.
+(() => {
+  'use strict';
+  const R = () => window.BELT_RULES;
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const keyOf = (c) => `${c.repo}:${c.card}`;
+  const refOf = (c) => (num(c.issue) && c.issue > 0 ? `#${c.issue}` : (typeof c.name === 'string' && c.name) || c.card);
+  // The Inspector: its drawer (el), the card it shows (key, card), its tab, the ctx of the panel that opened it and
+  // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
+  // drawn, so a snapshot that left it as it was draws nothing.
+  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, actsBox: null, actsKey: null, json: null, gone: false };
+  let live = null;  // the Live Activity modal
+
+  // ---- the Stages board ----
+  // The cards (cards: the belt's) in a column a step, and the Push terminus: a box a project in scope (pushes: the belt
+  // part's, R().pushBoxes). ui: what panels/belt.js gives, open(card, from) (its Inspector), lane(card) (the lane chip
+  // in its kind's colour), facts(card) (its time in the step and its cost and tokens), said(action) (a `now:` line's
+  // words) and live(card, from) (its Live Activity). The columns, cards and boxes stay the same nodes from one draw to
+  // the next (ctx.list, by key), so a focused control, and the control an overlay was opened from, stay in the page.
+  function stages(ctx, box, cards, pushes, ui) {
+    const h = ctx.h, cols = R().columns(cards), boxes = R().pushBoxes(pushes);
+    if (box.children.length !== cols.length) box.replaceChildren(...cols.map(({ name }) => {
+      const col = h('section', name === 'Push' ? 'stage-col stage-push' : 'stage-col'), head = h('div', 'stage-head');
+      col.dataset.stage = name;
+      head.append(h('span', null, name), h('span', 'stage-n'));
+      col.append(head, h('div', 'stage-cards'), h('p', 'stage-idle', name === 'Push' ? 'No project in scope.' : 'Idle'));
+      return col;
+    }));
+    cols.forEach(({ name, cards: cs }, i) => {
+      const col = box.children[i], [head, list, idle] = col.children, push = name === 'Push';
+      // The Push column counts the landed commits origin lacks, of every project in scope; another, its cards.
+      const n = push ? boxes.reduce((t, b) => t + b.unpushed.length, 0) : cs.length;
+      head.lastChild.textContent = String(n);
+      col.setAttribute('aria-label', push ? `Push: ${n} unpushed` : `${name}: ${n} ${n === 1 ? 'card' : 'cards'}`);
+      if (push) ctx.list(list, boxes, (b) => b.repo, (b) => pushBox(ctx, b.repo), (el, b) => drawPushBox(ctx, el, b));
+      else ctx.list(list, cs, keyOf, () => stageCard(ctx, ui), (el, c) => drawStageCard(ctx, el, c, ui));
+      idle.hidden = list.children.length > 0;
+    });
+  }
+  // One card of a column, made once: its Inspect and `now:` buttons stay the same nodes (drawStageCard fills the rest).
+  // A press anywhere on the card but a control opens its Inspector, as Inspect does.
+  function stageCard(ctx, ui) {
+    const h = ctx.h, el = h('div', 'pcard'), go = h('button', 'btn btn-quiet pcard-go', 'Inspect'), now = h('button', 'btn btn-quiet live-action');
+    Object.assign(go, { type: 'button' });
+    Object.assign(now, { type: 'button', title: 'Open Live Activity: the raw command or action' });
+    go.dataset.act = 'inspect';
+    now.dataset.act = 'live-activity';
+    go.addEventListener('click', () => ui.open(el.card, go));
+    now.addEventListener('click', () => ui.live(el.card, now));
+    el.addEventListener('click', (e) => { if (!e.target.closest('button, a')) ui.open(el.card, go); });
+    const acts = h('span', 'pcard-acts');
+    acts.append(go, now);
+    el.append(h('span', 'pcard-top'), h('span', 'pcard-chips'), h('span', 'pcard-title'), h('span', 'pcard-model'), h('span', 'pcard-facts'), acts);
+    return el;
+  }
+  // A card's project, reference, lane and chips, title, model and effort, time and cost, and its `now:` line; drawn
+  // again only when the card changed.
+  function drawStageCard(ctx, el, c, ui) {
+    el.card = c;
+    const json = JSON.stringify(c);
+    if (el.json === json && !ctx.whole) return;
+    el.json = json;
+    const h = ctx.h, [top, chips, title, model, facts, acts] = el.children, [go, now] = acts.children;
+    top.replaceChildren(ctx.tag(c.repo), h('span', 'pcard-ref', refOf(c)));
+    chips.replaceChildren(...(Number.isInteger(c.lane) && c.lane >= 1 ? [ui.lane(c)] : []), ...noteChips(ctx, c));
+    title.replaceChildren();
+    ctx.text.fill(title, typeof c.title === 'string' && c.title ? c.title : 'untitled', ctx.text.repoOf(c), new Set(), 'title');
+    const effort = typeof c.effort === 'string' && c.effort ? ` · ${c.effort}` : '';
+    model.textContent = c.model ? `${ctx.modelName(c.model)}${effort}` : 'no AI model in this step';
+    facts.replaceChildren(...ui.facts(c));
+    go.title = `Open the Card Inspector of ${refOf(c)}`;
+    const action = c.live && typeof c.live.action === 'string' ? c.live.action : '';
+    now.hidden = !action;
+    now.textContent = action ? `now: ${ui.said(action)}` : '';
+  }
+  // A box of the Push column, made once, for project repo: a press anywhere on it but its link opens Push & Checks.
+  function pushBox(ctx, repo) {
+    const h = ctx.h, el = h('div', 'pcard pcard-push'), link = pushLink(ctx, repo);
+    el.dataset.repo = repo;
+    el.addEventListener('click', (e) => { if (!e.target.closest('a')) link.click(); });
+    el.append(h('span', 'pcard-top'), h('span', 'pcard-refs'), h('span', 'pcard-chips'), h('div', 'pcard-run'), link);
+    return el;
+  }
+  // The project's unpushed commits (each card's reference and short sha) or "All pushed", its suite, its Landing PR and
+  // its check run's lanes done of all.
+  function drawPushBox(ctx, el, b) {
+    const json = JSON.stringify(b);
+    if (el.json === json && !ctx.whole) return;
+    el.json = json;
+    const h = ctx.h, [top, refs, chips, run] = el.children, n = b.unpushed.length;
+    top.replaceChildren(ctx.tag(b.repo), ctx.chip(n ? `${n} unpushed` : 'All pushed', n ? 'warn' : 'ok'));
+    refs.replaceChildren(...b.unpushed.flatMap((u, i) => [...(i ? [h('span', null, ', ')] : []), h('span', 'pcard-ref', u.ref), ...(u.sha ? [' ', h('code', null, u.sha)] : [])]));
+    refs.hidden = !n;
+    chips.replaceChildren(...(b.suite ? [ctx.chip(b.suite[0], b.suite[1])] : []), ...(b.pr !== null ? [ctx.chip(`PR #${b.pr}`, 'info')] : []));
+    run.hidden = !b.run;
+    if (!b.run) { run.replaceChildren(); return; }
+    const head = h('span', 'pcard-run-head'), meter = h('div', 'ct-meter'), fill = h('div', `ct-meter-fill${b.run.failed ? ' bad' : ''}`);
+    head.append(h('span', null, b.run.name), h('span', 'pcard-ref', `${b.run.done}/${b.run.all}`));
+    meter.setAttribute('role', 'img');
+    meter.setAttribute('aria-label', `${b.run.done} of ${b.run.all} lanes done${b.run.failed ? `, ${b.run.failed} failed` : ''}`);
+    fill.style.width = `${Math.round((b.run.done / Math.max(1, b.run.all)) * 100)}%`;
+    meter.append(fill);
+    run.replaceChildren(head, meter);
+  }
+  // A link to Live Floor's Push & Checks for project repo: the shell's address of that view, with the project it
+  // steers (?repo=) set to repo, opened in place (the page reads the address again at popstate: parts/ct-shell.js).
+  function pushLink(ctx, repo) {
+    const a = ctx.h('a', 'pcard-link', 'Push & Checks'), CT = window.CT_SHELL;
+    if (!CT) return a;
+    const u = new URL(CT.addressOf(window.location.href, 'live', 'push'));
+    u.searchParams.set('repo', repo);
+    a.href = u.toString();
+    a.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      window.history.pushState(null, '', a.href);
+      window.dispatchEvent(new window.PopStateEvent('popstate'));
+    });
+    return a;
+  }
+  // A card's chips the list row and a stage card show: stalls, the card it waits behind, its slot beyond the cap
+  // (beyondCap) and its split (splitNote).
+  function noteChips(ctx, c) {
+    const out = [], n = num(c.stalls) ? c.stalls : 0, beyond = R().beyondText(c), split = R().splitText(c.split);
+    if (n > 0) out.push(ctx.chip(`Stalled ${n === 1 ? 'once' : `${n} times`}`, 'warn'));
+    if ((typeof c.gaveWay === 'string' && c.gaveWay.trim()) || num(c.gaveWay)) out.push(gaveWay(ctx, c));
+    if (beyond) out.push(mark(ctx.chip(beyond, 'info'), 'beyond'));
+    if (split) out.push(mark(ctx.chip(split, 'info'), 'split'));
+    return out;
+  }
+  const mark = (el, note) => { el.dataset.note = note; return el; };
+  // "Waiting behind #N" (or the other card's name, a code span for text in backticks), and what the card does while it
+  // waits on hover and tap (R().gaveWayTip).
+  function gaveWay(ctx, c) {
+    const chip = mark(ctx.chip('Waiting behind ', 'warn'), 'gaveway'), words = chip.lastChild;
+    if (typeof c.gaveWay === 'string') ctx.text.fill(words, c.gaveWay, null, new Set(), 'declined');
+    else words.append(`#${c.gaveWay}`);
+    return ctx.tip(chip, R().gaveWayTip(c));
+  }
+
+  // ---- the Card Inspector ----
+  // The drawer, made once, in #overlay-bg (v2.html): its head names the card, then the card's summary, the four tabs
+  // and the tab's panel.
+  function drawer(ctx) {
+    if (S.el) return S.el;
+    const h = ctx.h, el = h('div', 'drawer wide card-inspect'), head = h('header', 'sheet-head'), body = h('div', 'sheet-body');
+    el.id = 'card-inspect';
+    el.hidden = true;
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-labelledby', 'card-inspect-title');
+    const title = h('h2', null, 'Card Inspector');
+    title.id = 'card-inspect-title';
+    const close = h('button', 'btn btn-quiet', 'Close');
+    close.type = 'button';
+    close.dataset.closeOverlay = '';
+    head.append(title, close);
+    const tabs = h('div', 'sub-tabs insp-tabs'), panel = h('div', 'insp-body');
+    tabs.setAttribute('role', 'tablist');
+    tabs.setAttribute('aria-label', 'Card Inspector');
+    panel.setAttribute('role', 'tabpanel');
+    panel.id = 'card-inspect-panel';
+    tabs.addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) pick(b.dataset.tab); });
+    tabs.addEventListener('keydown', onTabKey);
+    body.append(h('div', 'insp-card'), tabs, panel);
+    el.append(head, body, h('footer', 'sheet-foot'));
+    (document.getElementById('overlay-bg') || document.body).append(el);
+    S.el = el;
+    return el;
+  }
+  // The Inspector of card c, opened at tab (or the tab it showed for that card, else Steps & Timeline). from: the
+  // control pressed, where Esc gives the focus back; acts(box, c): draws the card's buttons in box (panels/belt.js).
+  function open(ctx, c, { tab = null, from = null, acts = null } = {}) {
+    const OV = window.CT_OVERLAYS;
+    if (!OV || !c || typeof c !== 'object') return;
+    const k = keyOf(c);
+    const el = drawer(ctx);
+    // Another card: its own tab and blocks, none kept from the card shown before.
+    if (S.key !== k) { S.tab = 'steps'; el.querySelector('.insp-body').dataset.tab = ''; }
+    if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
+    Object.assign(S, { key: k, card: c, ctx, acts, json: null, gone: false });
+    draw();
+    OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
+  }
+  const shown = () => Boolean(S.el && !S.el.hidden && window.CT_OVERLAYS && window.CT_OVERLAYS.shows(S.el));
+  // Each draw of the belt: the Inspector open on a card of it draws that card again when it changed; a card that left
+  // the belt keeps what was drawn and says so.
+  function refresh(ctx, cards) {
+    if (!shown()) return;
+    const c = (Array.isArray(cards) ? cards : []).find((x) => x && keyOf(x) === S.key);
+    if (!c) { if (!S.gone) { S.gone = true; draw(); } return; }
+    S.gone = false;
+    S.card = c;
+    S.ctx = ctx;
+    draw();
+  }
+  function pick(tab) {
+    if (tab === S.tab) return;
+    S.tab = tab;
+    S.json = null;
+    draw();
+    const b = S.el.querySelector(`.insp-tabs [data-tab="${tab}"]`);
+    if (b) b.focus();
+  }
+  // The arrow keys, Home and End move between the tabs, as a tab list's keys do.
+  function onTabKey(e) {
+    const all = Array.from(S.el.querySelectorAll('.insp-tabs [data-tab]')), at = all.indexOf(e.target);
+    if (at < 0) return;
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    pick(all[(to + all.length) % all.length].dataset.tab);
+  }
+  // The Inspector drawn for S.card, the keyboard's place in its panel kept: drawn only when the card or the tab changed.
+  function draw() {
+    const c = S.card, ctx = S.ctx, h = ctx.h, el = S.el, json = JSON.stringify([c, S.tab, S.gone]);
+    if (json === S.json) return;
+    S.json = json;
+    el.querySelector('#card-inspect-title').textContent = `Card Inspector: ${refOf(c)} (${c.repo})`;
+    el.querySelector('.insp-card').replaceChildren(...summary(ctx, c));
+    // The tabs stay the same buttons (a focused one keeps the focus); only their labels and which is selected change.
+    const tabs = el.querySelector('.insp-tabs'), want = R().tabs(c);
+    if (tabs.children.length !== want.length) tabs.replaceChildren(...want.map(([k]) => {
+      const b = h('button', 'sub-tab');
+      b.type = 'button';
+      b.dataset.tab = k;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-controls', 'card-inspect-panel');
+      return b;
+    }));
+    want.forEach(([k, label], i) => {
+      const b = tabs.children[i];
+      b.dataset.tab = k;
+      if (b.textContent !== label) b.textContent = label;
+      b.classList.toggle('active', k === S.tab);
+      b.tabIndex = k === S.tab ? 0 : -1;
+      b.setAttribute('aria-selected', String(k === S.tab));
+    });
+    const panel = el.querySelector('.insp-body');
+    // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
+    if (S.tab === 'reviews') drawReviews(ctx, c, panel);
+    else { const keep = place(panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); }
+    panel.dataset.tab = S.tab;
+    const foot = el.querySelector('.sheet-foot');
+    foot.replaceChildren(h('span', 'ct-mono ct-muted', `${c.card}${c.model ? ` · ${ctx.modelName(c.model)}${c.effort ? ` · ${c.effort}` : ''}` : ''}`));
+  }
+  // The focused control of panel, found again after a draw by its kind and place among its kind.
+  function place(panel) {
+    const at = document.activeElement, sel = 'a[href], button, summary, select, input';
+    if (!at || !panel.contains(at)) return () => {};
+    const sig = (x) => `${x.tagName}|${x.dataset.act || ''}|${x.className}`, i = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at)).indexOf(at);
+    return () => { const back = Array.from(panel.querySelectorAll(sel)).filter((x) => sig(x) === sig(at))[i]; if (back) back.focus({ preventScroll: true }); };
+  }
+  // The card's summary above the tabs: its project, reference, parent, lane, step and chips, then its title.
+  function summary(ctx, c) {
+    const h = ctx.h, top = h('div', 'insp-top'), stage = R().stageOf(c);
+    top.append(ctx.tag(c.repo), ctx.issueLink(c));
+    if (num(c.parent) && c.parent > 0) top.append(h('span', 'parent', `↳ #${c.parent}`));
+    if (Number.isInteger(c.lane) && c.lane >= 1) top.append(ctx.chip(`Card ${c.lane}`, 'quiet'));
+    top.append(ctx.chip(c.landed === true ? 'Landed' : stage, c.track && c.track.reason ? 'bad' : 'info'), ...noteChips(ctx, c));
+    const title = ctx.text.fill(h('p', 'insp-title'), typeof c.title === 'string' && c.title ? c.title : 'untitled', ctx.text.repoOf(c), new Set(), 'title');
+    const out = [top, title];
+    if (S.gone) out.push(h('p', 'board-from insp-gone', 'This card left the belt. What shows here is as it was then.'));
+    return out;
+  }
+  function tabBody(ctx, c) {
+    if (S.tab === 'donewhen' || S.tab === 'seats') return own(ctx, c, S.tab);
+    return steps(ctx, c);
+  }
+  // Steps & Timeline: the step track, then every recorded step open (its lint and test folds, wait · run).
+  function steps(ctx, c) {
+    const h = ctx.h, t = c.track && typeof c.track === 'object' ? c.track : null, ol = h('ol', 'track6');
+    const was = S.el.querySelector('.insp-body > details.track-detail');
+    const shownTrack = ctx.track(ol, t, c.testSkip);
+    const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip);
+    det.open = true;
+    const out = shownTrack ? [ol, det] : [det];
+    if (!t) out.unshift(h('p', 'board-from', 'No step of this card is on record yet.'));
+    return out;
+  }
+  // Reviews: a block a finished review, the latest last: the judge's full breakdown (all four counts, a zero too),
+  // then its fold (the review's line; opened, each finding with its Reviewer, Judge and Fix rows and Reviewed lines).
+  // A block stays the same node while its review is as it was (ctx.list, as the belt row's review lines): a new token
+  // count redraws no open fold; a kept fold learns the card's count of reviews and whether it runs (RV.sync).
+  function drawReviews(ctx, c, panel) {
+    const h = ctx.h, RV = window.DASH_APP.use('belt-reviews', {}), all = Array.isArray(c.reviews) ? c.reviews.filter((r) => r && typeof r === 'object') : [];
+    if (panel.dataset.tab !== 'reviews') panel.replaceChildren();
+    const items = all.map((r, i) => ({ r, key: `${i}:${JSON.stringify(r)}` }));
+    ctx.list(panel, items, (x) => x.key, ({ r }) => {
+      const box = h('section', 'insp-review'), b = R().breakdown(r.judge);
+      if (b) {
+        const line = h('p', 'insp-judge');
+        line.append(h('span', 'board-label', 'Judge breakdown:'), ...b.map(([label, n]) => ctx.chip(`${label} ${n}`, n ? 'info' : 'quiet')));
+        box.append(line);
+      }
+      box.append(RV.fold(ctx, c, r, all.length, !c.landed, RV.line(ctx, c, r)));
+      return box;
+    }, (box) => RV.sync(box.lastChild, all.length, !c.landed, c));
+    if (!all.length) panel.append(h('p', 'board-from', 'No review of this card has finished yet.'));
+  }
+  // Done when and Seats & Actions: the card's own lines from the Board (DASH_APP.cardFoot) cut between the two tabs:
+  // its Done-when check on Done when; its seats, stalls, split, slot and the note of a change on Seats & Actions,
+  // with the card's buttons (acts). A card that left the belt (S.gone) shows its lines with no button: none of them
+  // can act on it now.
+  function own(ctx, c, tab) {
+    const h = ctx.h, holder = h('div');
+    if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { S.json = null; if (shown()) draw(); }, !c.landed && !S.gone, ctx);
+    const foot = holder.querySelector(':scope > .board-foot'), dw = foot && foot.querySelector(':scope > .board-donewhen');
+    if (tab === 'donewhen') {
+      if (dw) return [dw];
+      const d = R().doneCount(c.doneWhen);
+      return [h('p', 'board-from', d ? `Done when: ${d.replace('/', ' of ')} met. Pick this card's project to open its items.` : 'No Done-when check of this card is on record yet.')];
+    }
+    if (dw) dw.remove();
+    const out = foot ? Array.from(foot.childNodes) : [];
+    if (!foot || !foot.querySelector('.board-seats')) out.push(h('p', 'board-from', "The seats show when the Board shows this card's project."));
+    if (S.gone) {
+      S.actsBox = null;
+      S.actsKey = null;
+      out.forEach((n) => { if (n.querySelectorAll) n.querySelectorAll('button').forEach((b) => b.remove()); });
+      return out;
+    }
+    // The buttons are drawn again only when which of them apply changed, so one armed by its first press stays armed
+    // through a snapshot that redraws the tab.
+    const k = JSON.stringify([c.repo, c.card, c.acts]);
+    if (!S.actsBox || S.actsKey !== k) {
+      S.actsBox = h('div', 'answer card-acts');
+      S.actsKey = k;
+      if (S.acts) S.acts(S.actsBox, c);
+    }
+    if (S.actsBox.querySelector('button')) out.push(S.actsBox);
+    return out;
+  }
+  // Each second: an open timeline's step in progress counts on.
+  function tick() {
+    if (shown()) S.el.querySelectorAll('.track-detail[open]').forEach((det) => { if (det.retime) det.retime(); });
+  }
+
+  // ---- Live Activity ----
+  // A card's `now:` line in full: its title, what it does now in words (said), the raw command or action in a
+  // terminal box, and a button to its Inspector (inspect(from)).
+  function activity(ctx, c, said, from, inspect) {
+    const OV = window.CT_OVERLAYS, h = ctx.h, raw = c && c.live && typeof c.live.action === 'string' ? c.live.action : '';
+    if (!OV || !raw) return;
+    if (!live) {
+      live = h('div', 'modal-card wide live-activity');
+      live.id = 'live-activity';
+      live.setAttribute('role', 'dialog');
+      live.setAttribute('aria-modal', 'true');
+      live.setAttribute('aria-labelledby', 'live-activity-title');
+      (document.getElementById('overlay-bg') || document.body).append(live);
+    }
+    const head = h('header', 'sheet-head'), title = h('h2', null, `Live Activity: ${refOf(c)} (${c.repo})`), close = h('button', 'btn btn-quiet', 'Close');
+    title.id = 'live-activity-title';
+    close.type = 'button';
+    close.dataset.closeOverlay = '';
+    head.append(title, close);
+    const sum = h('div', 'why-block live-summary');
+    sum.append(h('strong', 'why-label', 'Summary'), h('span', 'why-line', `now: ${said}`));
+    const body = h('div', 'sheet-body');
+    body.append(ctx.text.fill(h('p', 'insp-title'), typeof c.title === 'string' && c.title ? c.title : 'untitled', null, new Set(), 'title'), sum,
+      ctx.text.termBox(raw, { title: 'Raw command or action', card: c.card }));
+    const go = h('button', 'btn btn-primary', 'Open Card Inspector'), foot = h('footer', 'sheet-foot');
+    go.type = 'button';
+    go.dataset.act = 'open-inspector';
+    go.addEventListener('click', () => inspect(from));
+    foot.append(go);
+    live.replaceChildren(head, body, foot);
+    OV.dialog(live, 'modal', close, from);
+  }
+  window.DASH_APP.part('belt-inspect', () => ({ stages, noteChips, open, refresh, tick, activity }));
+})();

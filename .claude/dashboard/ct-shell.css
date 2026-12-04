@@ -256,6 +256,37 @@ html.b3-filling .action-dock { display: none; }
 .toast.warn { border-left: 3px solid var(--warn); }
 .toast.bad { border-left: 3px solid var(--bad); }
 
+/* ---- On the Belt: the List | Stages toggle, the Stages board, the Card Inspector and Live Activity (parts/belt-inspect.js) ---- */
+.seg { display: inline-flex; gap: 2px; padding: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.seg button { padding: 3px 9px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.belt-stages { display: grid; grid-template-columns: repeat(6, minmax(175px, 1fr)); gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.belt-stages[hidden], .rows.belt[hidden] { display: none; }
+.stage-col { display: flex; flex-direction: column; min-height: 220px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.stage-col.stage-push { border-color: var(--info); }
+.stage-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; background: var(--surface-2);
+  border-bottom: 1px solid var(--border); font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.stage-n { font-family: var(--mono); color: var(--muted); }
+.stage-cards { flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.stage-idle { margin: 0; padding: 12px 4px; text-align: center; color: var(--muted); font-size: 11.5px; }
+.pcard { display: flex; flex-direction: column; align-items: stretch; gap: 5px; width: 100%; padding: 8px 9px; text-align: left; color: var(--text);
+  background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: var(--radius-sm); font: inherit; }
+.pcard { cursor: pointer; }
+.pcard:hover { border-color: var(--info); }
+.pcard-top, .pcard-chips, .belt-notes, .insp-top, .insp-judge, .pcard-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pcard-ref, .pcard-model, .pcard-refs, .pcard-facts, .pcard-run-head { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.pcard-facts, .pcard-run-head { display: flex; justify-content: space-between; gap: 6px; }
+.pcard-run { display: flex; flex-direction: column; gap: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
+.pcard-acts .live-action { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.pcard-title { font-size: 12px; font-weight: 600; line-height: 1.35; }
+.pcard-link { font-size: 11.5px; }
+.insp-title { margin: 6px 0 0; font-size: 14.5px; font-weight: 700; line-height: 1.4; }
+.insp-tabs { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.insp-body { display: flex; flex-direction: column; gap: 12px; }
+.insp-review { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.insp-judge { margin: 0; font-size: 11.5px; }
+
 /* ---- a phone: the utilities are in Menu ---- */
 @media (max-width: 700px) {
   .topbar { gap: 6px; padding: 0 8px; }

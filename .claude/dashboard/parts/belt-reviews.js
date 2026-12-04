@@ -130,7 +130,11 @@
     said.append(...(parts.childElementCount ? [parts] : [text(sentence)]), ...(toggle ? [toggle] : []));
     li.append(row('Reviewer', said));
     li.append(row('Judge', typeof f.sort === 'string' ? judgeOf(ctx, f, { p, kind, url, known }) : text('No call: the judge did not sort the findings of this review.')));
-    li.append(row('Fix', fixed(det, f, { a, next, end, round, text, p, url })));
+    // The Fix row names what came of the fix (data-outcome: one of BELT_RULES.FIXES, parts/belt-rules.js).
+    const outcome = window.BELT_RULES.fixOutcome({ sort: f.sort, answer: a ? a.answer : null, next: Boolean(next), end, running: Boolean(det.dataset.running) });
+    const fix = row('Fix', fixed(det, f, { outcome, round, text, p, url, end }));
+    fix.dataset.outcome = outcome;
+    li.append(fix);
     return li;
   }
   // A finding's head: an E<n> chip once a later review named it (and its text does not), findingChips' chips, its claim
@@ -158,17 +162,27 @@
   }
   // What came of a finding: none for one the judge declined, the list or follow-up it went to, or whether its fix held
   // (the next review's answer), came back, waits for a review or got no fix round (why the loop ended on this review).
-  function fixed(det, f, { a, next, end, round, text, p, url }) {
+  function fixed(det, f, { outcome, round, text, p, url, end }) {
     const ctx = det.ctx, T = ctx.text;
     const pill = (label, tone, s) => { const el = text(s); el.prepend(ctx.chip(label, tone)); return el; };
-    if (f.sort === 'declined') return text('None: the judge declined it.');
-    if (f.sort === 'outside' || f.sort === 'selfheals') return T.judgeSorted(p.mark, null, det.filed || new Map(), url) || text('');
-    if (a && a.answer === 'holds') return pill('✓ Fix holds', 'ok', `Fix round ${round} fixed it. Review ${round + 1} says the fix holds.`);
-    if (a) return pill('⚠ Came back', 'warn', `Review ${round + 1} found it again.`);
-    if (next) return text(`Review ${round + 1} did not say whether the fix holds.`);
-    if (end) return pill('⚠ Not fixed', 'warn', `No fix round came after this review: ${end}.`);
-    if (det.dataset.running) return text('Waiting for the next review.');
-    return pill('⚠ Not fixed', 'warn', 'No fix round came after this review.');
+    if (outcome === 'declined') return text('None: the judge declined it.');
+    if (outcome === 'outside' || outcome === 'selfheals') return T.judgeSorted(p.mark, null, det.filed || new Map(), url) || text('');
+    if (outcome === 'holds') return pill('✓ Fix holds', 'ok', `Fix round ${round} fixed it. Review ${round + 1} says the fix holds.`);
+    if (outcome === 'came-back') return pill('⚠ Came back', 'warn', `Review ${round + 1} found it again.`);
+    if (outcome === 'unsaid') return text(`Review ${round + 1} did not say whether the fix holds.`);
+    if (outcome === 'waiting') return text('Waiting for the next review.');
+    return pill('⚠ Not fixed', 'warn', end ? `No fix round came after this review: ${end}.` : 'No fix round came after this review.');
   }
-  window.DASH_APP.part('belt-reviews', () => ({ fold, sync }));
+  // A finished review's line, as On the belt and the Card Inspector draw it: its round and verdict, its findings by
+  // level, the findings that came back after their fix rounds (ctx.survived), why the fix loop ended on it
+  // (ctx.loopEnd) and what the judge made of it (ctx.judged).
+  function line(ctx, c, r) {
+    const h = ctx.h, out = [ctx.reviewChip(r)], f = ctx.findings(r), s = ctx.survived(r), e = ctx.loopEnd(r), j = ctx.judged(r, c.card);
+    if (f) out.push(h('span', null, f));
+    if (s) out.push(h('span', 'survived', s));
+    if (e) out.push(h('span', 'loop-end', e));
+    if (j) out.push(j);
+    return out;
+  }
+  window.DASH_APP.part('belt-reviews', () => ({ fold, sync, line }));
 })();

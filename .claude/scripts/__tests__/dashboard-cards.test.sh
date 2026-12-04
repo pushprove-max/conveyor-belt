@@ -428,6 +428,11 @@ q '.panels.rules.data.packLandAs == "pr"' "the Rules part gives the pack's push.
 # them the Rules tab shows Button for a pack that merges when idle, and Merge never shows.
 q '.panels.rules.data.packPrMerge == "idle" and .panels.board.data.landingPr == {number: 12, url: "https://github.com/o/r/pull/12", cards: 2, merge: null}
   and .panels.board.data.others.widgetshop.landingPr == null' "the Rules part gives the pack's push.prMerge, and the Board part the open pull request"
+# Bug: the Stages board's Push column counted the belt's landed rows, a pushed card whose issue is still open too,
+# and left out a project with nothing to push. Its pushes: every record, with its unpushed commits, suite and Landing PR.
+q '.panels.belt.data.pushes | map([.repo, (.unpushed | map([.issue, .sha])), .suite, .landingPr, .checkRun])
+  == [["sample", [[7, "abc"]], "failed", {number: 12, url: "https://github.com/o/r/pull/12"}, null], ["widgetshop", [[2, "def"]], null, null, null]]' \
+  "the Belt part gives each project's unpushed commits, suite state and Landing PR for the Push column"
 # The push in progress and the last push (issue 1078): without them the Control tab cannot tell a slow push from a stuck one.
 q '.panels.board.data | .pushing.line == "3/9 passed" and .pushLast.ahead == 1 and .others.widgetshop.pushing == null and .others.widgetshop.pushLast == null' \
   "the Board part gives the push in progress and the last push"
@@ -1029,6 +1034,8 @@ answer "$(jq -c --argjson c "$CR" '.checkRun = $c' <<<"$P")" "$P_URL" 1794000000
 run
 q '.panels.board.data.checkRuns | length == 1 and (.[0] | .repo == "sample" and .name == "nightly" and .counts == {passed: 3, failed: 1, running: 2, queued: 4, reused: 0} and .done == 4 and .all == 10 and .leftSec == 225
   and ([.lanes[] | select(.state == "failed") | .name] == ["broken-0"]) and ([.lanes[] | select(.state == "running")] | length) == 2)' "the Board has the check run: its counts, its failed lane and its running lanes"
+# The Push column's check run line (Bug: it showed no check run): its name, done of all and failed count, null for a record with none.
+q '.panels.belt.data.pushes | map(.checkRun) == [{name: "nightly", done: 4, all: 10, failed: 1}, null]' "the Belt part gives each project's check run counts for the Push column"
 # A record the Board does not steer runs checks too: its run is on the Board, named by its repo.
 answer "$P" "$P_URL" 1794000000 "$(jq -c --argjson c "$CR" '.checkRun = $c' <<<"$C")" "$C_URL" 0
 run

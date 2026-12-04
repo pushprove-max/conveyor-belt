@@ -304,7 +304,7 @@
     const pr = S.d.landingPr && typeof S.d.landingPr === 'object' && Number.isInteger(S.d.landingPr.number) ? S.d.landingPr : null;
     if (!pr) return null;
     if (S.merged && S.merged.repo === S.d.repo && S.merged.number === pr.number) return null;
-    const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `#${pr.number}`);
+    const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `PR #${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
     // The key names the pull request, so a first click for one never arms Merge for the next.
@@ -315,9 +315,13 @@
         send('merge-pr', [String(number), '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone], (at) => { S.merged = { repo, number, at }; });
       });
     merge.dataset.pr = String(pr.number);
-    box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`), merge);
+    box.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), merge);
     const m = pr.merge && typeof pr.merge === 'object' ? pr.merge : null;
-    if (m && m.result === 'refused') box.append(h('span', 'board-from board-push-why', `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`));
+    // GitHub's reason can name a check in backticks: drawn as a code span (the shared fill).
+    if (m && m.result === 'refused') {
+      box.append(window.DASH_APP.text.fill(h('span', 'board-from board-push-why'), `GitHub refused the last merge: ${typeof m.reason === 'string' && m.reason ? m.reason : 'it gave no reason'}`,
+        null, new Set(), 'declined'));
+    }
     return box;
   }
 
