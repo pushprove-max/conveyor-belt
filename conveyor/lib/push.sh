@@ -903,16 +903,31 @@ pushended() {
 # Its Test step's mutation check's copy (<worktree>.mut, mutgate(), lib/mutate.sh) and the files beside it, which the
 # check removes as it ends: a card shut during the check (`conveyor.sh shut`) is killed before that. block() removes it
 # too where it keeps the worktree.
-mutclear() { git worktree remove --force "$1.mut" 2>/dev/null; rm -rf "$1.mut" "$1".mut.*; git worktree prune 2>/dev/null; } # <worktree>
+# It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark.
+mutclear() { git worktree remove --force "$1.mut" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1.shotbase" 2>/dev/null; rm -rf "$1.mut" "$1".mut.* "$1.shotbase" "$1.shotbase.by"; git worktree prune 2>/dev/null; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
+# The temporary checkouts of the Before screenshots (beforeshots()) whose capture no longer runs, at the loop's start
+# and at each look (revive(), lib/run.sh): a block killed during the capture (the service stopped) leaves one, and no
+# step of its card, already blocked, takes it away. Each names its capture's process (pid, start) in <checkout>.by,
+# written before the checkout is made and removed after it goes: one whose process runs is left.
+shotbasesweep() {
+  local f p t n=0
+  for f in "$CARDS"/*.shotbase "$CARDS"/*.shotbase.by; do
+    f=${f%.by}; [ -e "$f" ] || [ -e "$f.by" ] || continue
+    ! { read -r p t < "$f.by" && p_alive "$p" "$t"; } 2>/dev/null || continue
+    git -C "$MAIN" worktree remove --force "$f" 2>/dev/null; rm -rf "$f" "$f.by"; n=1
+  done
+  [ "$n" = 0 ] || git -C "$MAIN" worktree prune 2>/dev/null; return 0
+}
 # With keep (block(), when its evidence could not move to the kept folder), the evidence that a retry reads and that
 # tidy() would remove (.covered, .stabilised, .rerun, .keptat, .assumed) stays beside the worktree, as the reason says.
 tidy() { # <worktree> [keep]
   local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".out.tried "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".ownland "$1".mockup.html "$1".gitconfig "$1".turnwait; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
 # The project's own screenshots of a change that waits for the owner's yes, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names, which the project's own run
-# writes (Conveyor takes none). Each is copied to <kept>/shots named by its content (git hash-object), the first
-# SHOTS_MAX by path, none over SHOT_MAX bytes, with shots.json: {patch: the hash of the kept patch <kept>/<card>.patch,
-# shots: [{file, caption: its path in the folder}]}. The Board shows them only while the card's kept patch is that one.
+# writes (Conveyor takes none of these; beforeshots() takes the Before ones). Each is copied to <kept>/shots named by
+# its content (shotcopy()), the first SHOTS_MAX by path, none over SHOT_MAX bytes, with shots.json: {patch: the hash of
+# the kept patch <kept>/<card>.patch, shots: [{file, caption: its path in the folder}]}. The Board shows them only
+# while the card's kept patch is that one.
 # An image not newer, to the nanosecond, than every file the change touches outside the folder, and every tracked file
 # outside it, was made from an older patch of the card, before a later session changed it: it is left out. Tracked
 # files count too, as a session that puts a file back as it was in HEAD drops it from the change but not from what the
@@ -926,10 +941,30 @@ tidy() { # <worktree> [keep]
 # that folder's time. A folder outside the worktree (an absolute path, .., or a link
 # out) gives none, and no link in it is followed. With no image, nothing is written.
 SHOTS_MAX=8 SHOT_MAX=$((2 * 1024 * 1024))
+# The pack's review.screenshots (main's pack, as packget reads it), a folder or {dir, command, before}: sets SHOTDIR
+# to the folder and SHOTCMD to the command when before is true (empty otherwise). Fails with no folder, or one that
+# is an absolute path or holds a .. part.
+shotsetting() {
+  local v
+  SHOTDIR='' SHOTCMD=''
+  packget review.screenshots v 2>/dev/null && [ -n "$v" ] || return 1
+  if [[ $v == '{'* ]] && jq -e 'type == "object"' <<<"$v" >/dev/null 2>&1; then
+    { IFS= read -r -d '' SHOTDIR && IFS= read -r -d '' SHOTCMD; } < <(jq -j '(.dir // ""), "\u0000", (if .before == true then .command // "" else "" end), "\u0000"' <<<"$v") || return 1
+  else SHOTDIR=$v; fi
+  [ -n "$SHOTDIR" ] && [[ $SHOTDIR != /* && /$SHOTDIR/ != */../* ]]
+}
+# One image copied into <folder>, named by its content (git hash-object) and its extension in lower case (jpeg is
+# jpg): prints that name. Fails for an image over SHOT_MAX bytes.
+shotcopy() { # <image> <folder>
+  local sz h ext
+  read -r sz _ < <(p_stat "$1") && [ "$sz" -le "$SHOT_MAX" ] || return 1
+  ext=$(tr '[:upper:]' '[:lower:]' <<<"${1##*.}"); [ "$ext" != jpeg ] || ext=jpg
+  h=$(git hash-object -- "$1") && mkdir -p "$2" && cp "$1" "$2/$h.$ext" && printf '%s\n' "$h.$ext"
+}
 keepshots() { # <worktree> <kept folder> <card>
-  local dir wt s f fs=() ups=() newest=0 up=0 sz mt n=0 h ext list=() p i; local -A ds=()
+  local dir wt s f fs=() ups=() newest=0 up=0 mt n=0 h list=() p i; local -A ds=()
   rm -rf "$2/shots"
-  packget review.screenshots dir 2>/dev/null && [ -n "$dir" ] && [[ $dir != /* && /$dir/ != */../* ]] || return 0
+  shotsetting || return 0; dir=$SHOTDIR
   wt=$(cd "$1" && pwd -P) && s=$(cd "$1/$dir" 2>/dev/null && pwd -P) && [[ $s == "$wt"/* ]] || return 0
   mapfile -d '' -t fs < <(git -C "$1" diff --cached -z --name-only --no-renames -- . ":(exclude,literal)$dir"
     git -C "$1" ls-files -z -- . ":(exclude,literal)$dir")
@@ -942,13 +977,65 @@ keepshots() { # <worktree> <kept folder> <card>
   while read -r mt; do [ "$mt" -le "$newest" ] || newest=$mt; done < <(cd "$1" && for ((i = 0; i < ${#fs[@]}; i += 1000)); do p_mtimens "${fs[@]:i:1000}"; p_ctimens "${fs[@]:i:1000}"; done)
   while read -r mt; do [ "$mt" -le "$up" ] || up=$mt; done < <(cd "$1" && p_mtimens "${ups[@]}" && p_ctimens "${ups[@]}")
   while IFS= read -r -d '' f && [ "$n" -lt "$SHOTS_MAX" ]; do
-    read -r sz _ < <(p_stat "$f") && mt=$(p_mtimens "$f") && [ "$sz" -le "$SHOT_MAX" ] && [ "$mt" -gt "$newest" ] && [ "$mt" -ge "$up" ] || continue
-    ext=$(tr '[:upper:]' '[:lower:]' <<<"${f##*.}"); [ "$ext" != jpeg ] || ext=jpg
-    h=$(git hash-object -- "$f") && mkdir -p "$2/shots" && cp "$f" "$2/shots/$h.$ext" || continue
-    list+=("$h.$ext" "${f#"$s"/}"); n=$((n + 1))
-  done < <(find "$s" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \) -print0 | LC_ALL=C sort -z)
+    mt=$(p_mtimens "$f") && [ "$mt" -gt "$newest" ] && [ "$mt" -ge "$up" ] && h=$(shotcopy "$f" "$2/shots") || continue
+    list+=("$h" "${f#"$s"/}"); n=$((n + 1))
+  done < <(shotfind "$s")
   [ "$n" -gt 0 ] && p=$(git hash-object -- "$2/$3.patch") || return 0
   jq -cn --arg p "$p" '{patch: $p, shots: [$ARGS.positional | range(0; length; 2) as $i | {file: .[$i], caption: .[$i + 1][0:200]}]}' --args "${list[@]}" > "$2/shots/shots.json"
+}
+# The images in a folder, by path, each ended by a NUL: no link, and no folder under a link, is followed.
+shotfind() { find "$1" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.webp' \) -print0 | LC_ALL=C sort -z; } # <folder>
+# The Before screenshots of a card kept for the owner's yes (keepshots() kept its After ones), when the pack's
+# review.screenshots is {dir, command, before: true}: block() calls it after it releases the card's lock, as the
+# command can run for a long time. The command is main's pack's (shotsetting()), never the card's. It runs with bash,
+# under timeout (GNU's: p_path, lib/portable.sh) for SHOTS_CMD_TIMEOUT seconds (120 when not set), from the top of a
+# temporary checkout of the card's base commit (<worktree>.shotbase, its dependencies linked by deps()), with dir
+# removed first, so each image there is one the command made. Each one with the path in dir of a kept screenshot is
+# copied beside it as shotcopy() names it, that screenshot's beforeFile, and shots.json gets baseCommit, the base
+# commit. A capture that fails (the checkout, deps(), the command or its timeout) keeps the After screenshots alone,
+# and shots.json gets beforeError, why, in place of baseCommit. A shots.json copied from an earlier card (keptshots())
+# loses that card's Before screenshots first: they show that card's base. The checkout goes on every path; a block
+# killed during the capture leaves it, with its mark <checkout>.by (this shell's pid and start), to shotbasesweep().
+beforeshots() { # <worktree> <kept folder> <card>
+  local j=$2/shots/shots.json b w=$1.shotbase t=${SHOTS_CMD_TIMEOUT:-120} o x=0 err='' wt='' s='' f c h list=() old me
+  local -A got=()
+  shotsetting && [ -n "$SHOTCMD" ] && [ -r "$j" ] || return 0
+  [[ $t =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ $t =~ [1-9] ]] || t=120
+  b=$(cat "$2/$3.base" 2>/dev/null)
+  git -C "$MAIN" worktree remove --force "$w" 2>/dev/null; rm -rf "$w"
+  # The mark is whole before the checkout is made: shotbasesweep() never reads half of one, and so never takes a checkout in use.
+  # With no mark, no checkout is made: the sweep would take it.
+  me=$BASHPID
+  if ! { o=$(p_started "$me") && printf '%s %s\n' "$me" "$o" > "$w.by.new" && mv -f "$w.by.new" "$w.by"; } 2>/dev/null; then
+    rm -f "$w.by.new"; err="the Before screenshots were not taken: no mark of the capture could be written at $w.by"
+  elif [ -z "$b" ] || ! git -C "$MAIN" worktree add -q --detach "$w" "$b" >/dev/null 2>&1; then err="the Before screenshots were not taken: no checkout of the base commit ${b:-(none kept)} could be made"
+  elif ! o=$(deps "$w"); then err="the Before screenshots were not taken: the dependencies could not be linked: ${o:0:300}"
+  elif ! wt=$(cd "$w" && pwd -P) || { [ -e "$w/$SHOTDIR" ] && ! s=$(cd -P "$w/$SHOTDIR/.." && pwd -P); } || [[ -n $s && $s != "$wt" && $s != "$wt"/* ]]; then
+    # A link in the base commit's path to dir that leads out of the checkout: nothing outside it is removed.
+    err="the Before screenshots were not taken: review.screenshots.dir leads out of the checkout of the base commit"
+  else
+    rm -rf "${w:?}/$SHOTDIR"; s=''
+    o=$(cd "$w" && timeout -k 10 "$t" bash -c "$SHOTCMD" 2>&1 </dev/null) || x=$?
+    if [ "$x" = 124 ] || [ "$x" = 137 ]; then err="the Before screenshots were not taken: review.screenshots.command did not end within $t seconds"
+    elif [ "$x" != 0 ]; then err="the Before screenshots were not taken: review.screenshots.command failed (exit $x): $(tail -n 5 <<<"$o" | cut -c1-200)"
+    elif wt=$(cd "$w" && pwd -P) && s=$(cd "$w/$SHOTDIR" 2>/dev/null && pwd -P) && [[ $s == "$wt"/* ]]; then
+      while IFS= read -r -d '' f; do got[${f#"$s"/}]=$f; done < <(shotfind "$s")
+    fi
+  fi
+  # A caption is cut at 200 characters: one that long may not be the whole path, so it is paired with nothing.
+  while IFS= read -r -d '' c; do
+    [ "${#c}" -lt 200 ] && [ -n "${got[$c]-}" ] && h=$(shotcopy "${got[$c]}" "$2/shots") || h=''
+    list+=("$h")
+  done < <(jq -j '.shots[] | "\(.caption)\u0000"' "$j")
+  git -C "$MAIN" worktree remove --force "$w" 2>/dev/null; rm -rf "$w"; rm -f "$w.by"; git -C "$MAIN" worktree prune 2>/dev/null
+  # The earlier Before images no entry names now: an image that is also an After one stays, and a name not of
+  # shotcopy()'s form (a path) is no file of the folder.
+  while IFS= read -r old; do
+    [[ $old =~ ^[0-9a-f]{40,64}\.(png|jpg|gif|webp)$ ]] && [[ " ${list[*]} " != *" $old "* ]] && rm -f "$2/shots/$old" || :
+  done < <(jq -r '[.shots[].beforeFile // empty] - [.shots[].file] | .[]' "$j" 2>/dev/null)
+  jq -c --arg b "$b" --arg e "$err" 'del(.baseCommit, .beforeError) | .shots |= [to_entries[] | .key as $i | .value | del(.beforeFile)
+      | if ($ARGS.positional[$i] // "") != "" then .beforeFile = $ARGS.positional[$i] else . end]
+    | if $e == "" then .baseCommit = $b else .beforeError = $e[0:600] end' --args "${list[@]}" < "$j" > "$j.new" && mv -f "$j.new" "$j" || rm -f "$j.new"
 }
 # Whether two patch files (git diff --binary --no-renames), each made on a commit of main's, are the same change: they
 # change the same files, and each file the later patch gives is the earlier patch's, brought onto the later commit by a
@@ -1168,7 +1255,8 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
 # repair lane (card()'s waitsec and mainsec),
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
 # A card that stops for the owner's yes to a visible change keeps the project's own screenshots of it (keepshots()),
-# or, retried on the same kept patch, those of the card it resumes (keptshots()).
+# or, retried on the same kept patch, those of the card it resumes (keptshots()), and, after its lock goes (the
+# command can run for minutes), the Before screenshots of main that pair with them (beforeshots()).
 # BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh; cardhung(), lib/cardgit.sh), so none is run in it here:
 # its work stays in the worktree, which is left where it is, and no patch is kept.
 # A worktree left where it is (BLOCKLEAVE, or a change that could not be staged) keeps the reviewed patch beside it
@@ -1268,7 +1356,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     + (if $sc == "" then {} else {speedcheck: ($sc | tonumber)} end) + (if $bc == "" then {} else {class: $bc} end) + (if $bf == "" then {} else {filing: true} end) + (if $ws == null then {} else {waitSec: $ws} end) + (if $d == null then {} else {diff: $d} end) + (if $p == null then {} else {paths: $p} end) + $e
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
     + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')"
-  [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }
+  [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }; [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$patch" ] || [ ! -e "$k/shots/shots.json" ] || beforeshots "$3" "$k" "$1"
   # Its reason counted toward a repeat issue (repeatfile(), lib/repeats.sh), in the background: the block does not wait
   # on GitHub. Not with the records' lock (9) or the loop's run lock (8), which it would hold after this process ends.
   repeatfile "$1" "$2" "$reason" </dev/null >/dev/null 8>&- 9>&- &

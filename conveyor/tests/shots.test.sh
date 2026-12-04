@@ -115,6 +115,113 @@ t_shotsout() {
   shotswt; tune --arg d "$T/$CASE" '.review.screenshots = $d'; blockyes
   [ -s "$ST/kept/c7/c7.patch" ] && [ ! -e "$ST/kept/c7/shots" ] || fail "a folder outside the worktree gave screenshots: $(ls "$ST/kept/c7" 2>&1)"
 }
+
+# The Before screenshots (beforeshots(), lib/push.sh): review.screenshots as {dir, command, before}.
+# <command> as main's pack's command, with before true.
+beforecmd() { tune --arg c "$1" '.review.screenshots = {dir: "shots", command: $c, before: true}'; }
+# The temporary checkout of the base commit is gone, from the disk and from git's list of worktrees.
+nobase() {
+  [ ! -e "$FXWT.shotbase" ] && ! git -C "$R" worktree list --porcelain | grep -qF shotbase \
+    || fail "$1 left the checkout of the base commit: $(git -C "$R" worktree list 2>&1)"
+}
+# Bugs: a visible change waited for the owner's yes with no Before screenshot beside the After one; the command was
+# read from the card's own pack (its patch can change it) rather than main's; the Before image was not tied to the
+# commit it shows (baseCommit); the snapshot dropped that commit; the checkout of the base was left behind; the
+# command ran while block() still held the card's lock, so another block of the card waited for its whole run. The
+# card's pack writes "card"; main's takes the lock as that other block does (exit 9, no baseCommit, when it cannot),
+# then writes the commit it runs on and an image no kept screenshot has the path of.
+t_shotsbefore() {
+  shotswt; beforecmd "{ [ ! -e '$T/$CASE/cards/c7.block' ] || flock -n '$T/$CASE/cards/c7.block' true; } || exit 9
+    mkdir -p shots/pay && git rev-parse HEAD > shots/pay/button.png && echo extra > shots/extra.png"
+  jq '.review.screenshots = {dir: "shots", command: "mkdir -p shots/pay && echo card > shots/pay/button.png", before: true}' "$R/.conveyor/project.json" > "$FXWT/.conveyor/project.json" \
+    && git -C "$FXWT" add .conveyor/project.json && touch "$FXWT/shots/pay/button.png" || fail "the card's pack"
+  blockyes
+  local k=$ST/kept/c7 b h hb
+  b=$(cat "$k/c7.base") h=$(echo new | git hash-object --stdin)
+  hb=$(echo "$b" | git hash-object --stdin)
+  [ "$(jq -c '[.baseCommit, .shots]' "$k/shots/shots.json" 2>&1)" = "[\"$b\",[{\"file\":\"$h.png\",\"caption\":\"pay/button.png\",\"beforeFile\":\"$hb.png\"}]]" ] \
+    && [ "$(cat "$k/shots/$hb.png")" = "$b" ] && [ "$(ls "$k/shots" | wc -l)" = 3 ] \
+    || fail "block did not keep main's Before screenshot of the base commit beside the After one: $(cat "$k/shots/shots.json" 2>&1; ls "$k/shots" 2>&1)"
+  nobase "a capture that worked"
+  snap=$(loop snapshot) || fail "snapshot exited non-zero"
+  [ "$(jq -c '.needsYou.waiting[] | select(.card == "c7") | [.shots.baseCommit, (.shots.shots | map(.beforeFile))]' <<<"$snap")" = "[\"$b\",[\"$hb.png\"]]" ] \
+    || fail "the snapshot does not give the Before screenshots with their commit: $(jq -c '.needsYou.waiting' <<<"$snap")"
+}
+# Bug: an object review.screenshots without before ran its command, or kept no screenshots at all.
+t_shotsobject() {
+  shotswt; tune --arg c "touch '$T/$CASE/ran'" '.review.screenshots = {dir: "shots", command: $c}'; blockyes
+  [ "$(jq -c . "$ST/kept/c7/shots/shots.json" 2>&1)" = "$(jq -c --arg p "$(git hash-object "$ST/kept/c7/c7.patch")" --arg h "$(echo new | git hash-object --stdin)" -n '{patch: $p, shots: [{file: "\($h).png", caption: "pay/button.png"}]}')" ] \
+    && [ ! -e "$T/$CASE/ran" ] || fail "with no before: true, the After screenshots alone are not what was kept: $(cat "$ST/kept/c7/shots/shots.json" 2>&1; ls "$T/$CASE")"
+}
+# Bugs: a command that failed, or did not end, lost the After screenshots, gave no warning the Board can read, kept a
+# half-made image as the Before one, or left the checkout of the base commit; a command that did not end held the
+# block for its whole run. The time limit is cut to half a second so the case does not wait the default.
+beforefailed() { # <the start of the beforeError it must give>
+  local k=$ST/kept/c7 h
+  h=$(echo new | git hash-object --stdin)
+  [ "$(jq -c '[(.shots | map([.file, .beforeFile])), has("baseCommit")]' "$k/shots/shots.json" 2>&1)" = "[[[\"$h.png\",null]],false]" ] \
+    && [[ $(jq -r .beforeError "$k/shots/shots.json") == "$1"* ]] && [ ! -e "$k/shots/$(echo half | git hash-object --stdin).png" ] \
+    || fail "a capture that ended '$1' did not keep the After screenshots alone with why: $(cat "$k/shots/shots.json" 2>&1; ls "$k/shots" 2>&1)"
+  nobase "a capture that ended '$1'"
+}
+t_shotsbeforefail() {
+  shotswt; beforecmd 'mkdir -p shots/pay && echo half > shots/pay/button.png && echo broke >&2 && exit 3'; blockyes
+  beforefailed 'the Before screenshots were not taken: review.screenshots.command failed (exit 3): broke'
+}
+t_shotsbeforetimeout() {
+  shotswt; beforecmd 'mkdir -p shots/pay && echo half > shots/pay/button.png && sleep 30' # sleep: the command that must not end before the time limit stops it
+  local s=$SECONDS
+  fx_in 'SHOTS_CMD_TIMEOUT=0.5; block c7 7 "$FXWT" "${YES}guests see a Pay button" post'; [ "$RC" = 0 ] || fail "block: $(cat "$T/$CASE/run.out")"
+  [ $((SECONDS - s)) -lt 20 ] || fail "the block waited $((SECONDS - s)) s for a command with a time limit of half a second"
+  beforefailed 'the Before screenshots were not taken: review.screenshots.command did not end within 0.5 seconds'
+}
+# Bugs: a block killed during the capture (the service stopped) left the checkout of the base commit for good, as its
+# card was already blocked and no step of it ran again; the sweep that takes such a checkout away took one whose capture
+# still ran. The command kills the shell that runs the capture (its mark names it), mid-run; the loop's look then runs.
+t_shotsbeforekilled() {
+  shotswt; tune '.review.screenshots = "shots"'; blockyes
+  local k=$ST/kept/c7
+  beforecmd 'mkdir -p shots/pay && echo half > shots/pay/button.png && kill -KILL "$(cut -d " " -f1 "$PWD.by")"'
+  fx_in "( beforeshots '$FXWT' '$k' c7 ); [ -d '$FXWT.shotbase' ] || exit 7; revive ''"
+  [ "$RC" = 0 ] || fail "the kill did not leave the checkout (7), or the look failed: rc $RC: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$FXWT.shotbase.by" ] || fail "the look left the mark of a killed capture"
+  nobase "the loop's look after a killed capture"
+  fx_in "me=\$BASHPID; mkdir '$FXWT.shotbase' && printf '%s %s\n' \"\$me\" \"\$(p_started \"\$me\")\" > '$FXWT.shotbase.by' && revive '' && [ -d '$FXWT.shotbase' ]"
+  rm -rf "$FXWT.shotbase" "$FXWT.shotbase.by"
+  [ "$RC" = 0 ] || fail "the loop's look took the checkout of a capture that still runs: rc $RC: $(cat "$T/$CASE/run.out")"
+}
+# Bugs: a capture again on a newer base kept the earlier base's Before screenshot and commit; an image the base commit
+# tracks at the path of a kept screenshot, which the command did not make, was kept as its Before one. Main now
+# tracks shots/pay/button.png, and its command makes nothing.
+t_shotsbeforestale() {
+  shotswt; beforecmd 'mkdir -p shots/pay && git rev-parse HEAD > shots/pay/button.png'; blockyes
+  local k=$ST/kept/c7 old b
+  old=$(jq -r '.shots[0].beforeFile' "$k/shots/shots.json") && [ -e "$k/shots/$old" ] || fail "the first capture: $(cat "$k/shots/shots.json")"
+  mkdir -p "$R/shots/pay" && echo tracked > "$R/shots/pay/button.png" && git -C "$R" add -f shots/pay/button.png && git -C "$R" commit -qm 'main tracks a screenshot' \
+    && b=$(git -C "$R" rev-parse HEAD) && echo "$b" > "$k/c7.base" && beforecmd 'true' || fail "main's newer base"
+  fx_in "beforeshots '$FXWT' '$k' c7"
+  [ "$RC" = 0 ] && [ "$(jq -c '[.baseCommit, (.shots | map(.beforeFile))]' "$k/shots/shots.json" 2>&1)" = "[\"$b\",[null]]" ] && [ ! -e "$k/shots/$old" ] \
+    && [ ! -e "$k/shots/$(echo tracked | git hash-object --stdin).png" ] \
+    || fail "a capture on a newer base kept the earlier Before screenshot or a tracked one: $(cat "$k/shots/shots.json" "$T/$CASE/run.out" 2>&1; ls "$k/shots")"
+  nobase "a second capture"
+}
+# Bugs: a link the command made at the path of a kept screenshot was followed out of the checkout (the fixture's
+# secret.png); a dir under a folder that the base commit holds as a link out of the checkout (dir shots/pay, shots a
+# link) was removed before the command ran, with the folder it leads to.
+t_shotsbeforelink() {
+  shotswt; beforecmd "mkdir -p shots/pay && ln -s '$T/$CASE/secret.png' shots/pay/button.png"; blockyes
+  local k=$ST/kept/c7 b
+  [ "$(jq -c '[.baseCommit != null, (.shots | map(.beforeFile))]' "$k/shots/shots.json" 2>&1)" = '[true,[null]]' ] \
+    && [ ! -e "$k/shots/$(echo secret | git hash-object --stdin).png" ] || fail "a link was followed out of the checkout: $(cat "$k/shots/shots.json"; ls "$k/shots")"
+  mkdir -p "$T/$CASE/out/pay" && echo mine > "$T/$CASE/out/pay/keep.png" && ln -s "$T/$CASE/out" "$R/shots" && git -C "$R" add -f shots \
+    && git -C "$R" commit -qm 'main links its screenshot folder out' && b=$(git -C "$R" rev-parse HEAD) && echo "$b" > "$k/c7.base" \
+    && tune '.review.screenshots = {dir: "shots/pay", command: "true", before: true}' || fail "main's link"
+  fx_in "beforeshots '$FXWT' '$k' c7"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/out/pay/keep.png" 2>&1)" = mine ] \
+    && [ "$(jq -r .beforeError "$k/shots/shots.json")" = 'the Before screenshots were not taken: review.screenshots.dir leads out of the checkout of the base commit' ] \
+    || fail "a dir linked out of the checkout was removed, or gave no reason: $(ls "$T/$CASE/out"; cat "$k/shots/shots.json" "$T/$CASE/run.out")"
+  nobase "a refused capture"
+}
 # Bug: `conveyor.sh retry` of a card stopped for the yes, with no approval line since, stops again on the same kept
 # patch, applied in a new worktree with no screenshots (the project's run wrote them in the old one): the new card
 # kept none, and the Board showed the change from text alone. It keeps the earlier card's, tied to its own patch: the

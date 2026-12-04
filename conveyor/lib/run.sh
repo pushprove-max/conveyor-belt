@@ -192,7 +192,7 @@ speedretry() {
 GONE='its process was gone: the machine or the loop stopped'
 . "$HERE/lib/gonewt.sh" || return 1 # gonewt(): the worktree of a card whose process is gone, made ready for block() to keep
 revive() { # <the loop's own cards, one a line>
-  local c n p t step split x hd wt sp st back; back=$(restartnowcards); restartnowback "$back" # the cards of this project that machine-restart --now stopped; those a stopped look blocked, given back
+  local c n p t step split x hd wt sp st back; shotbasesweep; back=$(restartnowcards); restartnowback "$back" # shotbasesweep(), lib/push.sh: a Before capture's checkout its killed block left; the cards of this project that machine-restart --now stopped; those a stopped look blocked, given back
   while IFS=$'\t' read -r c n p t step split; do
     [ -n "$c" ] && ! grep -qxF "$c" <<<"$1" && ! p_alive "$p" "$t" || continue
     # A card a live `shut` is ending (its mark, shutopen()) is shut's: given back here, the issue the owner shut would

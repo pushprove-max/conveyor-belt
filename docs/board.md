@@ -553,7 +553,7 @@ is.
   waits for your yes shows the screenshots that your project's own run made of its change, above **Approve**. The
   Board shows only the screenshots made from the change that you approve. A screenshot made before a later change to
   the card does not show. The images stay on the machines of the Board and Conveyor. Conveyor does not take
-  screenshots, so a project without them shows none.
+  screenshots of the change, so a project without them shows none.
 - **Queue and Close.** Each entry under "Pipeline changes held for you" has a **Queue** button, which releases
   the issue (`conveyor.sh control release`), and a **Close** button.
 - **Dependencies that cannot land.** An issue that waits for another issue whose card was shut shows here. No card
