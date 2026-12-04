@@ -110,7 +110,7 @@ def snaphook(f, point):
     CONVEYOR_SNAP_HOOK, facts.py) not empty, the program it names is run with point as its one argument, and waited
     for; its output is not the snapshot's, and its exit is not read. With it empty or not given, nothing runs. Read from
     the facts, never from this process's environment: the daemon's build (stdb_rpc -m snapshot) has not the caller's.
-    The points: copied, rows, health and cardruns."""
+    The points: copied, rows, health, cardruns and, when the tests part is computed (not kept), tests."""
     h = f.o.get("snaphook")
     if h:
         with contextlib.suppress(OSError):

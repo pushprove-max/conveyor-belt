@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the kept Tests page parts of the snapshot (snapkeys(), snappart(), lib/snapshot.sh): a build whose
+# Engine cases: the kept Tests page parts of the snapshot (pylib/snapshot/testkeys.py keys(), parts.py keptpart()): a build whose
 # inputs did not change takes the kept tests and testMap parts, and a change to an input they read computes them again.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -185,21 +185,19 @@ t_snappartsmappid() {
 }
 # Bug: a key read after the part read its inputs keeps the part under a key newer than what it read, so a flaky entry
 # written while the part is computed is never shown. What must stay true: the kept part's key is read before the part
-# reads the flaky record; the other writer is flaky() (lib/flaky.sh, what `conveyor.sh flaky` and a card's test step
-# call). The build runs as the snapshot command runs it, its libraries sourced, with testspart() wrapped so that the
-# real writer adds an entry just after the part read the record and before snappart() keeps it: the weak point. A
-# function wrap, not a program on PATH: on macOS p_path() puts Homebrew's tools ahead of any the case puts there.
+# reads the flaky record; the other writer is flaky() (lib/flaky.sh, what `conveyor.sh flaky add` and a card's test
+# step call). The build is the real snapshot command; at its pause point tests (CONVEYOR_SNAP_HOOK,
+# procs.snaphook() of pylib/snapshot/procs.py), just after the part read the record and before keptpart() keeps it
+# (the weak point), the hook runs the real writer, `conveyor.sh flaky add`, and the build waits for it.
 t_snappartsrace() {
+  local hook=$T/$CASE/hook
   snapparts_setup
   # No input changed since A, so B would take A's kept part and never read: a kept file that is not there is a miss.
   rm -f -- "$ST/snapparts/tests"
-  # shellcheck source=/dev/null # the snapshot's libraries, by the list snapshot.sh names (SNAPLIBS)
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" \
-      && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 9; done && names || exit 9
-    eval "snapparts_read () $(declare -f testspart | tail -n +2)" || exit 9
-    testspart() { snapparts_read "$@"; local r=$?; flaky c9 '[{"case": "a.test.sh: one", "card": "c9", "issue": 9}]' nofile > /dev/null || exit 8; : > "$T/$CASE/wrote"; return "$r"; }
-    GITHUB=$ST/snapgh snapshot > "$T/$CASE/B.json" ) || fail "the build with the wrapped part failed (rc $?): $(head -c 300 "$T/$CASE/B.json")"
-  [ -e "$T/$CASE/wrote" ] || fail "the build did not compute the tests part, so no entry was written during it"
+  printf '#!/usr/bin/env bash\n[ "$1" = tests ] || exit 0\nCONVEYOR_MAIN=%q CONVEYOR_CARDS=%q CONVEYOR_NOW=%q bash %q flaky add %q c9 note > /dev/null && : > %q\n' \
+    "$R" "$T/$CASE/cards" "$CONVEYOR_NOW" "$SRC/conveyor.sh" 'a.test.sh: one' "$T/$CASE/wrote" > "$hook" && chmod +x "$hook" || fail "the hook could not be written"
+  CONVEYOR_SNAP_HOOK=$hook snapparts_build B
+  [ -e "$T/$CASE/wrote" ] || fail "the build did not compute the tests part, or the writer failed, so no entry was written during it"
   [ "$(snapparts_row B a.test.sh | jq '.flaky')" = 0 ] || fail "the build read the entry written after its read: $(snapparts_row B a.test.sh)"
   snapparts_build C
   [ "$(snapparts_row C a.test.sh | jq '.flaky')" = 1 ] || fail "the entry written during a build is not shown at the next: $(snapparts_row C a.test.sh)"

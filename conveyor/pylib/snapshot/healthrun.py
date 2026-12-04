@@ -6,15 +6,25 @@ before, lib/prompts.sh), then the plan of Record test times (timesadd(), timespl
 import os
 import re
 
-from . import health, healthin, hostcli, linesum, procs, stuck
+from . import health, healthin, hostcli, procs, stuck
 from .cards import landed, needs, ups
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, todate
+from .linesum import HEALTH, linesum
 from .timesplan import timesadd
 
 SECTION = re.compile(r"^##[ \t\r\n\f\v]+What customers or staff will see[ \t\r\n\f\v]*:?[ \t\r\n\f\v]*$", re.IGNORECASE)
 ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]|^Visible change approved:")
 
+
+def recs(f, k):
+    """(cards, retried): what health reads of each line of the copy k's card records and of its retried lines
+    (HEALTHLINE), from their running summaries (linesum.py: <state>.health.copy, retried.jsonl.health.copy), read once
+    a build; views.Refused names a line it cannot read."""
+    if k.health is None:
+        k.health = (linesum(f.state + ".health", k.cards, HEALTH, k.lineage, k.link),
+                    linesum(f.path("RETRIED") + ".health", k.retried, HEALTH))
+    return k.health
 
 def section(body):
     """SEE's section: the text of the issue's section of what customers or staff will see, None with none."""
@@ -276,7 +286,7 @@ def tunables(f):
 
 def health_(f, k, c, issues, host, files, pool):
     """health: the record. files: the cards folder's {live, proof, testout}; k the copy; host the hostcli.Host."""
-    r, old = linesum.health(f, k)
+    r, old = recs(f, k)
     wt = opens(r)
     gone = [x for x, p, t in wt if not procs.alive(p, t)]
     cyc = bf = None

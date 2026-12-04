@@ -180,7 +180,8 @@ snaplatecase() { latestart
     && chmod +x "$STUB/hook" "$STUB/hook2" || fail "the case's hooks were not written"
   out=$(CONVEYOR_SNAP_HOOK=$STUB/hook snapfresh 2>/dev/null) || fail "snapshot exited non-zero when a card landed as it was built"
   [ -e "$STUB/was-late" ] || fail "the late landing's hook never ran in the snapshot"
-  [ "$(tr '\n' ' ' < "$STUB/points")" = '1:copied 1:rows 1:health 1:cardruns ' ] || fail "the build did not run CONVEYOR_SNAP_HOOK once at each of its points, in order, with one argument: $(cat "$STUB/points")"
+  # tests: the tests part is computed (none is kept yet), so its point runs too.
+  [ "$(tr '\n' ' ' < "$STUB/points")" = '1:copied 1:rows 1:health 1:cardruns 1:tests ' ] || fail "the build did not run CONVEYOR_SNAP_HOOK once at each of its points, in order, with one argument: $(cat "$STUB/points")"
   grep -q '"card":"c5".*"landed"' "$S/cards.jsonl" || fail "the test's late landing was not written"
   [ "$(q '[(.belt | map(.card) | index("c5") != null), (.landed | map(.card)), (.health.unpushed | map(.card)), .health.newest[11:16]]')" = '[true,["c10","c9","c13"],["c10"],"00:05"]' ] \
     || fail "a card that landed while the snapshot was built is in part of it: $out"

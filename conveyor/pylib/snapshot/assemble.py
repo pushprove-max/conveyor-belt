@@ -28,7 +28,6 @@ from . import (
     healthrun,
     hostcli,
     issues,
-    linesum,
     livefiles,
     parts,
     procs,
@@ -36,9 +35,11 @@ from . import (
     records,
     release,
     rowsio,
+    runskept,
     snapmain,
     snaptail,
     suite,
+    testkeys,
     tests,
 )
 from . import control as readcontrol
@@ -173,8 +174,8 @@ def pickall(f, c, iss, k):
              "fu": f.text("labels.followup"), "prio": f.get("labels.priorities"), "area": f.text("labels.areaPrefix"),
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": f.text("labels.built"),
              "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
-        rec, old = linesum.health(f, k)
-        cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + rec
+        r, old = healthrun.recs(f, k)
+        cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + r
         o["off"] = parts.offlanded(f, [x["sha"] for x in cs if isinstance(x, dict) and x.get("issue") == 0
                                        and x.get("step") == "landed" and isinstance(x.get("sha"), str)])
         return upnext(iss, cs, old, o)
@@ -329,7 +330,10 @@ def inputs(f, err):
     onm, soff = parts.onmain(f, rows)
     ht = int(fromdate(h["time"]))
     day, since, prev, t0d, t0w, t0p = parts.days(ht)
-    defs, refs = testowners(f)
+    # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept
+    # under theirs: the tests part and the flaky list read them.
+    ks = testkeys.keys(f, k, c, since)
+    defs, refs = parts.keptpart(f, "owners", ks.owners, lambda: list(testowners(f)))
     np_, pnm = parts.noprice(f)
     pn, nf = parts.notes(f, pnm)
     if f.o.get("notes"):
@@ -341,7 +345,7 @@ def inputs(f, err):
         print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
         return None
     procs.snaphook(f, "cardruns")
-    cs, waits = linesum.runs(f, pc, ht, k.samples, every, yes)
+    cs, waits = runskept.cardruns(f, pc, ht, k.samples, every, yes)
     return ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
@@ -356,5 +360,5 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "psp": parts.splitset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
-            "shots": parts.yesshots(f, k.yes), "onm": onm}, k, pr, ajudged, tests.parts(f, k, c, since, defs, refs),
+            "shots": parts.yesshots(f, k.yes), "onm": onm}, k, pr, ajudged, tests.parts(f, ks, c, since, defs, refs),
             {**suite.parts(f, k, c, pool), **bench.parts(f, host)})

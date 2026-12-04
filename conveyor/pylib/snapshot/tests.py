@@ -6,6 +6,7 @@ Tests seat and the limits of a debug run). tests is None when the pack cannot be
 value. Its settings.survey, suitePlan and suiteNow are suite.py's, put in by snaptail.py."""
 import os
 
+from . import procs
 from .acts import Bad, values
 from .facts import PackError, readtext
 from .jqv import (
@@ -27,10 +28,9 @@ from .jqv import (
     test,
     todate,
 )
-from .linesum import testlines
 from .metrics import med as median
 from .metrics import r3
-from .parts import git
+from .parts import git, keptpart
 from .testfiles import testtracked
 from .testhist import (
     Owners,
@@ -176,7 +176,7 @@ def nums(xs):
 class Part:
     """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make())."""
 
-    def __init__(self, f, k, ctl, since, defs, refs):
+    def __init__(self, f, lines, ctl, since, defs, refs):
         for x in PACKED:
             f.get(x)
         self.f, self.since, self.o = f, since, Owners(defs, refs)
@@ -210,7 +210,7 @@ class Part:
         self.tj = [{"file": x.get("file"), "end": x.get("end"), "waits": x.get("waits")} for x in stream(globbed(acts, ".json"))
                    if x.get("action") == "judge" and x.get("state") == "done" and isinstance(x.get("file"), str) and isinstance(x.get("waits"), list)]
         self.cs, self.hv, self.px = cases(f, self.tf), hollow(f, self.tf), proxy(f, self.tf) or {}
-        self.cr = sort_by(testlines(f, k), lambda x: x.get("time"))
+        self.cr = sort_by(lines, lambda x: x.get("time"))
         self.ls = [x for x in self.cr if x.get("step") == "test"]
         self.lf = startlines(self.ls, st)
         self.ch = changed(f, self.cr, self.lf)
@@ -298,10 +298,11 @@ class Part:
         return out
 
 
-def testspart(f, k, ctl, since, defs, refs):
-    """testspart(): the tests part, None when the pack cannot be read or its jq stops on a value."""
+def testspart(f, lines, ctl, since, defs, refs):
+    """testspart(): the tests part, None when the pack cannot be read or its jq stops on a value; lines the test lines
+    (testkeys.lines())."""
     try:
-        p = Part(f, k, ctl, since, defs, refs)
+        p = Part(f, lines, ctl, since, defs, refs)
         out = None if p.tc is None else p.make()
         rp = f.text("test.report")
         rp = loads(rp) if rp != "" else None
@@ -323,9 +324,16 @@ def testspart(f, k, ctl, since, defs, refs):
     return out
 
 
-def parts(f, k, ctl, since, defs, refs):
-    """(tests, testMap, the test actions' records) of the state folder now."""
-    return testspart(f, k, ctl, since, defs, refs), mapboard(f), testacts(f.st)
+def parts(f, ks, ctl, since, defs, refs):
+    """(tests, testMap, the test actions' records) of the state folder now: tests and testMap kept in
+    <state>/snapparts under their keys ks (testkeys.keys(), read before this reads any input), else computed and
+    kept. The build's pause point tests (procs.snaphook()) is just after the tests part read its inputs, before it is
+    kept."""
+    def made():
+        t = testspart(f, ks.lines, ctl, since, defs, refs)
+        procs.snaphook(f, "tests")
+        return t
+    return keptpart(f, "tests", ks.tests, made), keptpart(f, "testmap", ks.map, lambda: mapboard(f)), testacts(f.st)
 
 
 def testactions(f, r, acts):

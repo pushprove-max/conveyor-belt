@@ -12,11 +12,21 @@ its offset or no longer begins with the bytes it read (`retry` rewrote it).
 The snapshot's summaries: health() (<state>/cards.jsonl.health.copy and retried.jsonl.health), testlines()
 (cards.jsonl.tests.copy and retried.jsonl.tests) and runs() (cards.jsonl.cardruns: the card runs, by issue).
 
+linesum() keeps a summary in the file format of linesum() of lib/records.sh: what a reader of the snapshot needs of
+each line of a records file (health's view of each card line, HEALTHLINE; the Tests part's, TESTLINE). Its sum is the
+crc of POSIX cksum of the bytes read, or the copy's lineage (records.Copy), so the copy is not read to check it; its
+key the reader's code; then one JSON line of each record line the reader keeps. It is made anew from the whole file
+when it is missing, has another key, a line of it does not read, or its bytes are no longer the file's first bytes.
+Each summary it keeps is kept apart from the shell readers' (`conveyor.sh health`, `history test`), in <kept>.copy:
+its key is this build's own (the sum of the reader's code), not the shell's filter text, and in one file each reader
+would make the other's summary anew from the whole file.
+
 Usage: python3 -S -m pylib.snapshot.linesum <record> <kept> <to> health|tests|jq [<jq filter>]
   what the form makes of each line of <record>, written to <to>, from the summary <kept>; exit 1 when a line does
   not read, 2 for a call of another shape."""
 import bisect
 import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -27,6 +37,7 @@ from .. import schema, views
 from ..cardruns import epoch, isnum
 from . import jqv, metrics, testhist
 from .jqv import enc, loads
+from .rowsio import crc
 
 
 class SummaryError(Exception):
@@ -264,6 +275,98 @@ def _put(path, data):
 def _count(ts, a, b):
     """How many of the sorted times ts are from a to b."""
     return bisect.bisect_left(ts, b + 0.5) - bisect.bisect_left(ts, a - 0.5)
+
+
+@functools.cache
+def codekey(name, path):
+    """The key of a reader of linesum(): its name and the sum of the code of its module (path) and of this one, so a
+    change to either makes every summary anew."""
+    h = hashlib.sha256()
+    for p in (path, __file__):
+        with open(p, "rb") as fh:
+            h.update(fh.read())
+    return f"py-{name}-{h.hexdigest()[:20]}"
+
+
+def healthvals(data):
+    """HEALTHLINE: what health reads of each card line of data (bytes), as values; views.Refused names a line it
+    cannot read."""
+    return views.health(views.records(data))
+
+
+def testvals(data):
+    """TESTLINE: what the Tests part reads of each line of data (bytes), as values."""
+    out = []
+    for y in data.decode("utf-8", "surrogateescape").split("\n"):
+        t = testhist.testline(y) if y else None
+        if t is not None:
+            out.append(t)
+    return out
+
+
+# Each reader of linesum(): its name in the key, what it makes of the bytes of whole lines, and its module's file.
+HEALTH = ("health", healthvals, views.__file__)
+TESTS = ("tests", testvals, testhist.__file__)
+
+
+def summed(text, key, size, cs, part):
+    """The bytes of the file the summary text has read (its offset) when it fits the file, else -1. cs is the copy's
+    lineage, or None with none: the summary's sum is then the crc of the file's first <offset> bytes."""
+    h = text.split("\n", 1)[0].split(" ", 2)
+    if len(h) != 3 or h[2] != key or not h[0].isdigit() or int(h[0]) > size:
+        return -1
+    o = int(h[0])
+    return o if h[1] == (cs if cs is not None else crc(part(0, o))) else -1
+
+
+def linesum(kept, lines, reader, lineage=None, link=None):
+    """What reader (HEALTH or TESTS) makes of each line of a records file, as a list of values, read from its summary
+    kept at <kept>.copy and brought up to the file's end. lines: the file's lines (no newline); with lineage
+    ((lineage, bytes), records.Copy.lineage) they are the copy's, whose bytes are read from link up to those bytes. An
+    empty file gives none and leaves its summary as it is. Each value is read back from its JSON line, so a build from
+    the summary and one from the whole file give the same values."""
+    name, fn, path = reader
+    kept += ".copy"
+    if lineage is not None and link is not None:
+        cs, size, data, src = lineage[0], lineage[1], None, link
+    elif lineage is not None:
+        raise ValueError("linesum: the copy's lineage is given with no link to the copy")
+    else:
+        data = "".join(x + "\n" for x in lines).encode("utf-8", "surrogateescape")
+        cs, size, src = None, len(data), ""
+    if size == 0:
+        return []
+
+    def part(a, b):
+        if data is not None:
+            return data[a:b]
+        with open(src, "rb") as fh:
+            fh.seek(a)
+            return fh.read(b - a)
+    key = codekey(name, path)
+    try:
+        with open(kept, encoding="utf-8", errors="surrogateescape") as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    n = summed(text, key, size, cs, part)
+    got = [x for x in text.split("\n")[1:] if x] if n >= 0 else []
+    try:
+        was = [views.parse(x, f"line {i} of {kept}") for i, x in enumerate(got, 2)]
+    except views.Refused:
+        n, got, was = -1, [], []
+    if n == size:
+        return was
+    got += [views.enc(v) for v in fn(part(max(n, 0), size))]
+    tmp = f"{kept}.{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as o:
+            o.write(f"{size} {cs if cs is not None else crc(part(0, size))} {key}\n" + "".join(x + "\n" for x in got))
+        os.replace(tmp, kept)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+    return was + [views.parse(x, f"line {i} of {kept}") for i, x in enumerate(got[len(was):], len(was) + 2)]
 
 
 def main(argv):

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the running summaries of the card records and the retried file that health and the Tests part read in place of every line (pylib/snapshot/linesum.py, which lib/records.sh linesum runs), and the cards priced at
-# the last snapshot (dashboard_limit.py cardlines). The card runs kept by issue (linesum.runs()) and the summaries' offsets are
-# tested in-process: pylib/tests/test_snapshot_linesum.py.
+# Engine cases: the running summaries of the card records and the retried file that health and the Tests part read in place of every line (lib/records.sh linesum, HEALTHLINE, TESTLINE;
+# the snapshot's, pylib/snapshot/linesum.py), and the cards priced at the last snapshot (dashboard_limit.py cardlines). The card runs kept by issue
+# (pylib/snapshot/runskept.py, linesum.runs()) and the summaries' offsets are tested in-process: pylib/tests/test_snapshot_kept.py, test_snapshot_linesum.py.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -54,8 +54,9 @@ t_snaplinessame() {
   } > "$ST/cards.jsonl"
   { snaplines_line c0 2 picked ok 00 '{"title": "two"}'; snaplines_line c0 2 blocked blocked 01 '{"reason": "brief: failed"}'; } > "$ST/retried.jsonl"
   a=$(loop snapshot --fresh) || fail "the first snapshot exited non-zero"
-  # The snapshot's summaries of its copy of the card records are kept apart from the shell readers' (<kept>.copy).
-  [ -s "$ST/cards.jsonl.health.copy" ] && [ -s "$ST/cards.jsonl.tests.copy" ] && [ -s "$ST/retried.jsonl.health" ] && [ -s "$ST/retried.jsonl.tests" ] && [ -s "$ST/cards.jsonl.priced" ] && [ -s "$ST/cards.jsonl.cardruns" ] \
+  # The snapshot's summaries of the card records and the retried lines are kept apart from the shell readers' (<kept>.copy:
+  # linesum(), pylib/snapshot/linesum.py).
+  [ -s "$ST/cards.jsonl.health.copy" ] && [ -s "$ST/cards.jsonl.tests.copy" ] && [ -s "$ST/retried.jsonl.health.copy" ] && [ -s "$ST/retried.jsonl.tests.copy" ] && [ -s "$ST/cards.jsonl.priced" ] && [ -s "$ST/cards.jsonl.cardruns" ] \
     || fail "the first snapshot kept no summary of the records: $(ls "$ST")"
   # 3 lines appended since: a new card and c3 reviewed. Bug: the second build's health and tests summaries left out
   # the lines added since the first, or held other lines than a build from scratch makes.
@@ -160,3 +161,6 @@ open(p, "wb").write(head.split()[0] + b" " + hashlib.sha256(body).hexdigest().en
   snaplines_price '{}' > /dev/null && snaplines_tamper && printf 'x' >> "$D/kept" && snaplines_price '{}' > /dev/null && [ "$(jq -c '.[0].usd != 99' "$D/priced")" = true ] \
     || fail "a summary whose body is not the one it names was used: $(jq -c 'map(.usd)' "$D/priced")"
 }
+
+# The per-card figures kept by issue (pylib/snapshot/runskept.py; linesum.runs()) are checked in-process, against
+# metrics.cardruns() from scratch: conveyor/pylib/tests/test_snapshot_kept.py Runs and test_snapshot_linesum.py.

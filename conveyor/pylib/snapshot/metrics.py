@@ -332,9 +332,16 @@ def cardruns(cs, now, smp, every, yes):
     return [c for c, _, _ in each], [w for _, w1, _ in each for w in w1] + [w for _, _, w2 in each for w in w2]
 
 
+def runs(cs, now, smp, every, yes):
+    """CARDRUNS a card at a time: [(the card with its metrics and its runs' sums, its stretches of the first kind,
+    those of the second)], in the order of cs (runskept.py): cardruns_each()."""
+    return cardruns_each(cs, now, smp, every, yes)
+
+
 def cardruns_each(cs, now, smp, every, yes):
     """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close). A
-    card's figures read only the cards of its issue (linesum.runs() makes them again by issue)."""
+    card's figures read only the cards of its issue (and those of its name), the samples of its issue's time before its
+    pick (Samples), now, every and yes (linesum.runs() and runskept.py make them again by issue)."""
     blocks = []
     for c in cs:
         if g(c, "x", "blockedAt") is not None:
