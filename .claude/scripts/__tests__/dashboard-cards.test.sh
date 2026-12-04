@@ -1009,6 +1009,9 @@ run
 # (dashboard-view.output-review.test.mjs draws that link).
 q '[.panels.belt.data.cards[] | select(.issue == 0) | [.card, .url, .repoUrl]] == [["c0-red", null, "'"${PU%/issues}"'"]]' "a belt row of a card with no GitHub issue carries its record's repository address"
 q '.panels.board.data | (.building | map([.issue, .step, .gaveWay])) == [[9, "fix", 92]] and (.review | map(select(.issue == 10) | .gaveWay)) == [92]' "a card that gave way is in Building or Review with the issue it gave way to"
+# Bug: an umbrella part in Review opens the building drawer (board-push.js beltState) with its Review card, whose
+# Started fact (board-drawers.js) is its pickedAt: the Review column dropped it, so the drawer had no start time.
+q '.panels.board.data.review | map(select(.issue == 10) | .pickedAt) == ["'"$PICKED"'"]' "a card in Review carries its pick-up time"
 q '.panels.board.data | (.building | map(.gaveWayFixing)) == [true] and (.review | map(select(.issue == 10) | .gaveWayFixing)) == [false]' "a card that gave way for the fix of its failed tests says so, and one that gave way for another reason does not"
 # Bug (#2004): the Board's Building and Review rows dropped whether the card is a review follow-up (the snapshot's
 # followup), so the Board could not count the follow-up cards on the belt; a row whose record has none has false.
