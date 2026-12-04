@@ -35,3 +35,30 @@ t_relprivate() {
   ! grep -q 'privacy check finds' <<<"$out" && [ "$(git -C "$T/$CASE/origin" show "$t:cov.jsonl" 2>&1)" = "$cov" ] && cmp -s <(git -C "$T/$CASE/origin" show "$t:docs/releases/1.1.0.md") "$ST/release/1.1.0.md" \
     || fail "release 1.1.0 in a private repository ran the privacy check, left out its coverage map, or did not publish its notes: $(git -C "$T/$CASE/origin" show --stat "$t" 2>&1): $out"
 }
+
+# Bug (#2814 follow-up): release read the visibility once, before the suite, and a read after it would take the kept
+# private row while it is under an hour old. A private repository that turned public while the suite ran had its saved
+# notes, which hold a host term, committed and pushed with no privacy check. The suite here turns the repository public
+# on GitHub and leaves the private row the release's first read kept, still new (an expired row is asked of gh anyway):
+# the release is refused, and nothing is tagged or pushed.
+t_relturnspublic() {
+  export XDG_CONFIG_HOME=$T/$CASE/config
+  cutsetup 'echo PUBLIC > "$STUB/visibility" && jq -e ".visibility == \"private\"" "$ST/privacy-visibility.json" > /dev/null' # the kept row: private, and new
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$ST/release" && echo 'case:Zed' > "$STUB/terms" && jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && echo PRIVATE > "$STUB/visibility" && printf '# 1.1.0\n\n## Fixes\n\n- A fix for Zed\n' > "$ST/release/1.1.0.md" || fail "the fixture could not be made"
+  cutrefused 1.1.0 'after the suite, GitHub says the repository is public, or could not say'
+  [ "$(cat "$STUB/visibility")" = PUBLIC ] || fail "the suite did not run, so the repository never turned public while it ran"
+}
+
+# Bug (#2814 follow-up): release asked GitHub for the visibility after its last read of the checkout, so an edit saved
+# to the tracked docs/releases/1.1.0.md while that slow request ran was written over by the saved notes, unread. The
+# gh stub saves such an edit when it is asked the visibility after the suite: the release is refused, the edit kept.
+t_releditbeforevisibility() {
+  local edit='an edit saved by hand'
+  cutsetup 'touch "$STUB/suite-done"'
+  mkdir -p "$ST/release" && printf '# 1.1.0\n\n## Fixes\n\n- A saved fix\n' > "$ST/release/1.1.0.md" && mv "$STUB/gh" "$STUB/gh-cut" \
+    && printf '%s\n' '#!/usr/bin/env bash' "[ \"\$1 \$2\" != 'repo view' ] || [ ! -e \"\$STUB/suite-done\" ] || echo '$edit' >> \"\$R/docs/releases/1.1.0.md\"" \
+      'exec "$STUB/gh-cut" "$@"' > "$STUB/gh" && chmod +x "$STUB/gh" || fail "the fixture could not be made" # stub: cutsetup's gh, which also saves an edit while the visibility is asked after the suite
+  cutrefused 1.1.0 'the checkout moved or changed while the suite ran'
+  [ "$(tail -n 1 "$R/docs/releases/1.1.0.md")" = "$edit" ] || fail "the edit saved while the visibility was asked is gone: $(cat "$R/docs/releases/1.1.0.md")"
+}

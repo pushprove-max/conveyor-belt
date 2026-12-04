@@ -510,3 +510,18 @@ t_privmode() {
   [ "$got" = public ] && jq -e '.visibility == "public"' "$f" >/dev/null || fail "an unknown visibility was taken: '$got' $(cat "$f")"
   unset -f pm row
 }
+
+# Bug it catches (#2814 follow-up): release's read before its push took a kept private row, new or (when gh failed)
+# old, so a repository that turned public during the suite had unchecked notes pushed. privmode fresh asks gh with a
+# new private row kept, and prints public when gh fails, the row kept as it was.
+t_privmodefresh() {
+  local f r now got
+  setup '[]'; f=$ST/privacy-visibility.json; now=$(jq -nr 'now | floor | todate')
+  r=$(la_eng privrepo) && [ -n "$r" ] || fail "privrepo named no repository: $r"
+  jq -cn --arg r "$r" --arg a "$now" '{repo: $r, visibility: "private", at: $a}' > "$f" && echo PUBLIC > "$STUB/visibility" || fail "the fixture could not be made"
+  got=$(la_eng privmode fresh 2>"$T/$CASE/err") && [ "$got" = public ] && [ "$(cat "$STUB/visibility-asked")" = "$r" ] \
+    || fail "privmode fresh with a new private row kept gave '$got', or gh was not asked: $(cat "$T/$CASE/err")"
+  jq -cn --arg r "$r" --arg a "$now" '{repo: $r, visibility: "private", at: $a}' > "$f" && touch "$STUB/visibility-fail" && rm -f "$STUB/visibility-asked" || fail "the fixture could not be made"
+  got=$(la_eng privmode fresh 2>"$T/$CASE/err") && [ "$got" = public ] && [ -s "$STUB/visibility-asked" ] && jq -e '.visibility == "private"' "$f" > /dev/null \
+    && grep -qF 'a kept one is not used here' "$T/$CASE/err" || fail "privmode fresh with gh failing gave '$got' from a kept private row, or did not say why: $(cat "$T/$CASE/err")"
+}

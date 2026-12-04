@@ -197,7 +197,9 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    - the privacy check finds something in the notes in the state folder, in the tracked files or in a commit since the last tag (for a commit that is
      already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). The
      repository's visibility on GitHub decides whether this check runs, and the pack's `privacy.mode` is not read. The
-     check runs only when the repository is public. When it is private, the check reads none of these,
+     check runs only when the repository is public. When it is private, the check reads none of these. When the
+     repository becomes public while the suite runs, the command stops. It also stops when GitHub cannot say after the
+     suite whether the repository is public. Run `release` again to run the check,
    - the whole test suite does not pass on the commit. When the newest `conveyor/release-suite` status on the commit
      is a pass (step 4), the suite does not run again. Otherwise the command runs it as step 4 does, with the passes
      of an earlier run on an ancestor kept for the files that do not run again. Before the suite, it runs the check of the

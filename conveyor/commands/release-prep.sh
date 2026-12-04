@@ -687,7 +687,7 @@ release() { # <version>
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
-  # The suite takes long: a checkout that moved meanwhile would tag commits no check above read.
+  [ "$pmode" = public ] || [ "$(privmode fresh)" != public ] || { echo "conveyor: release: refused, nothing tagged or released: after the suite, GitHub says the repository is public, or could not say, so the privacy check did not read its notes, tracked files and commits: run release $v again" >&2; return 1; } # The suite takes long. Unchecked text goes out only when GitHub itself says now that the repository is private (privmode fresh: no kept row, and public when gh fails); a checkout that moved meanwhile would tag commits no check above read. The checkout is read last, as nothing slow may come between it and the release commit.
   [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
     || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran (with notes saved, a $notes not in the commit is a change: move it out), or its status could not be read" >&2; return 1; }
   # Merge PR release: every check passed on the head of LANDING, so the pull request is merged now, main here brought
