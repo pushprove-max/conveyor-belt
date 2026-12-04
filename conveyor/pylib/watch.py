@@ -25,6 +25,9 @@ ends). Every line has `type` and `at` (when it was printed):
             a stream (each connection is a stream of its own) is always sent.
             A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
             of the snapshot last sent or dated, or kept when the feed started)}; its reader keeps the last snapshot it got. With no kept snapshot it is an error line.
+            Either way the killed build's files are removed and the timeout is recorded for the next read
+            (snapshot_timed_out); the lag line then has it too, as snapshotFailed {since, error}, and the next snapshot
+            goes as a whole snapshot line, never a same line.
   same      {why, took, snapshotAt, every}: a snapshot read whose content is the last snapshot line's: no snap, only the new
             snapshotAt (and took, as a snapshot line has it). Its reader keeps the last snapshot and its live fields,
             dated by this snapshotAt, so a current one does not show as old, nor as behind after a lag line.
@@ -62,6 +65,7 @@ Test seams: CONVEYOR_WATCH_BEAT, CONVEYOR_WATCH_GITHUB (GITHUB_EVERY), CONVEYOR_
 CONVEYOR_WATCH_REFRESH (REFRESH and IDLE_REFRESH both).
 """
 import datetime
+import fcntl
 import hashlib
 import importlib
 import json
@@ -137,11 +141,13 @@ sys.exit(rc if rc >= 0 else 128 - rc)
 '''
 
 
-def run_snapshot(env):
+def run_snapshot(env, state):
     """`conveyor.sh snapshot` in a session of its own, led by GUARD. Past SNAPSHOT_LIMIT its whole process group is
-    ended (end_group) and TimeoutExpired is raised: a child it started (a gh or git read) does not live on and hold its
-    pipes. When this process ends first, GUARD ends the group."""
+    ended (end_group), what it leaves in the state folder <state> is cleared and recorded (snapshot_timed_out), and
+    SnapshotTimeout (a TimeoutExpired) is raised: a child it started (a gh or git read) does not live on and hold its pipes. When this
+    process ends first, GUARD ends the group."""
     cmd = ['bash', SH, 'snapshot']
+    before = kept_key(state)
     r, w = os.pipe()  # both ends close on exec: only GUARD, through pass_fds, gets r
     try:
         p = subprocess.Popen([sys.executable, '-I', '-c', GUARD, str(r), str(KILL_GRACE)] + cmd, stdin=subprocess.DEVNULL,
@@ -155,11 +161,99 @@ def run_snapshot(env):
         out, err = p.communicate(timeout=SNAPSHOT_LIMIT)
     except subprocess.TimeoutExpired as e:
         end_group(p)
-        e.cmd = cmd  # the feed's error line names the snapshot, not GUARD's text
-        raise
+        t = SnapshotTimeout(cmd, e.timeout)  # the feed's error line names the snapshot, not GUARD's text
+        t.failed = snapshot_timed_out(state, p.pid, before)
+        raise t from None
     finally:
         os.close(w)
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+class SnapshotTimeout(subprocess.TimeoutExpired):
+    """run_snapshot's TimeoutExpired, with failed: the record snapshot_timed_out wrote ({since, error}), None with none."""
+    failed = None
+
+
+# A build's files beside the kept snapshot, named by the pid of the shell that builds (commands/snapshot.sh snapkeep:
+# snapshot.json.<pid>, the snapshot it writes, and snapshot.json.records.<pid>, its records' counts).
+SNAP_TEMP = re.compile(r'snapshot\.json\.(?:records\.)?([0-9]+)')
+
+
+def kept_key(state):
+    """What says the kept snapshot of <state> was replaced or dated again: its (inode, mtime, size), None with none."""
+    try:
+        st = os.stat(os.path.join(state, 'snapshot.json'))
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def clear_build_files(state, group):
+    """Removes each build file (SNAP_TEMP) in <state> whose process is gone or was of process group <group>; False
+    when <state> cannot be listed."""
+    try:
+        names = os.listdir(state)
+    except OSError:
+        return False
+    for name in names:
+        m = SNAP_TEMP.fullmatch(name)
+        if not m:
+            continue
+        try:
+            if os.getpgid(int(m.group(1))) != group:
+                continue
+        except ProcessLookupError:
+            pass
+        except (OSError, OverflowError):  # a pid it may not ask of, or not a pid: not this snapshot's
+            continue
+        try:
+            os.remove(os.path.join(state, name))
+        except FileNotFoundError:
+            pass
+    return True
+
+
+def snapshot_timed_out(state, group, before):
+    """After the snapshot of process group <group> was ended at SNAPSHOT_LIMIT: a build killed there removes nothing
+    and records nothing, so each build file (SNAP_TEMP) in <state> whose process is gone or was of that group is
+    removed (a live build of another caller keeps its own), and the failure is recorded as snapfailed (commands/
+    snapshot.sh) records one: snapshot.json.failed, the one line {since, error} that snapfailjson reads, since the kept
+    snapshot's time (its mtime, null with none), written whole (writeatomic). It is recorded as snapfailed records it,
+    under the kept snapshot's lock (snapshot.json.lock), and only while no other build holds that lock and the kept
+    snapshot is still the one of <before> (kept_key when the snapshot began): a call that waited for the lock, and
+    kept a snapshot since, has a snapshot that did not fail, and a build that holds the lock records its own outcome.
+    Returns the record ({since, error}), None when none was written. Bug (#2863): killed builds left 53 files on one
+    host, and a feed stayed behind for 90 minutes with nothing that said why."""
+    # Here: the feed's start does not pay for the snapshot's modules.
+    from .snapshot.facts import writeatomic
+
+    if not clear_build_files(state, group):
+        return None
+    kept, failed = os.path.join(state, 'snapshot.json'), os.path.join(state, 'snapshot.json.failed')
+    try:
+        lock = os.open(kept + '.lock', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    except OSError as e:
+        print(f'conveyor: {kept}.lock could not be opened; the timeout is not recorded: {e}', file=sys.stderr)
+        return None
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:  # another build holds it: that build keeps a snapshot or records why not
+            return None
+        if kept_key(state) != before:  # another call kept a snapshot (or dated it again) after this one began
+            return None
+        try:
+            st = os.stat(kept)
+            since = iso(st.st_mtime) if st.st_size > 0 else None
+        except OSError:
+            since = None
+        rec = {'since': since, 'error': f'timed out after {SNAPSHOT_LIMIT:g} s'}
+        if not writeatomic(failed, json.dumps(rec, separators=(',', ':')) + '\n'):
+            print(f'conveyor: {failed} could not be written', file=sys.stderr)
+            return None
+        return rec
+    finally:
+        os.close(lock)
 
 
 def end_group(p):
@@ -339,14 +433,22 @@ class Stream:
             try:
                 # Never --fresh: the reader's print sets health.loop from loop.json and its process (snapprint), so
                 # the loop's process ending, which changes no file, shows without a build of the whole snapshot.
-                run = run_snapshot(self.env)
+                run = run_snapshot(self.env, self.state)
                 snap = json.loads(run.stdout) if run.returncode == 0 else None
             except subprocess.TimeoutExpired as e:
                 # A rebuild past the limit: the reader's board stays the last snapshot it got, and the line says how
                 # far the kept one is behind (lag). With no kept snapshot there is none to be behind: an error line.
-                lag = self.kept_lag()
+                # The failure it recorded goes with the line (snapshotFailed), as a later build can remove that
+                # record before the reader reads again; the next snapshot then goes whole (no same line), and its
+                # snap, with no snapshotFailed, replaces the reader's.
+                lag, failed = self.kept_lag(), e.failed if isinstance(e, SnapshotTimeout) else None
                 if lag is not None:
-                    Out.send('snapshot', why=why, lag=lag)
+                    if failed is None:
+                        Out.send('snapshot', why=why, lag=lag)
+                    else:
+                        with self.emit:
+                            self.sent_hash = None
+                        Out.send('snapshot', why=why, lag=lag, snapshotFailed=failed)
                     continue
                 run, snap = None, None
                 err = str(e)

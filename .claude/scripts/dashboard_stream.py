@@ -123,6 +123,19 @@ def lag_of(ev):
     return lag if isinstance(lag, (int, float)) and not isinstance(lag, bool) and 0 <= lag < 1e12 else None
 
 
+def failed_of(ev):
+    """A lag line's snapshotFailed (watch.py: the timeout its host recorded when it killed the rebuild): {since, error}
+    as snapfailed writes it, with since a snapshotAt date or null and error a line of text under 300 characters. None
+    for a line with none; False for any other shape, which is refused."""
+    sf = ev.get('snapshotFailed')
+    if sf is None and 'snapshotFailed' not in ev:
+        return None
+    if not isinstance(sf, dict) or set(sf) != {'since', 'error'} or not isinstance(sf['error'], str) \
+            or not 0 < len(sf['error']) < 300 or '\n' in sf['error'] or (sf['since'] is not None and same_at({'snapshotAt': sf['since']}) is None):
+        return False
+    return {'since': sf['since'], 'error': sf['error']}
+
+
 def took_of(ev):
     """A snapshot or same line's took (watch.py): a number of seconds from 0 to under a day, else 0."""
     took = ev.get('took')
@@ -408,15 +421,27 @@ class Feed:
         except OSError:
             pass
 
-    def take_lag(self, rec, lag, now):
+    def take_lag(self, rec, ev, now):
         # The host's snapshot timed out while it rebuilds (watch.py): the stream is up and the board is its last
-        # snapshot, behind by the kept one's lag, counted on from now (keptAt). With no snapshot yet there is
-        # no board to be behind: the record waits as after a failed one. The caller holds self.lock.
+        # snapshot, behind by the kept one's lag, counted on from now (keptAt), with the timeout the host recorded as
+        # its snapshotFailed (failed_of), which the next snapshot line replaces. A snapshotFailed of another shape is
+        # refused, the line named. With no snapshot yet there is no board to be behind: the record waits as after a
+        # failed one. The caller holds self.lock.
+        sf = failed_of(ev)
+        if sf is False:
+            if rec['failed'] is None:
+                rec['failedAt'] = now
+            rec.update(up=True, downAt=None, error=None, unreachable=False,
+                       failed=f'{self.host}: a lag line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}')
+            return
+        lag = lag_of(ev)
         if rec['snap'] is None:
             if rec['failed'] is None:
                 rec['failedAt'] = now
             rec.update(up=True, downAt=None, error=None, unreachable=False, failed=f'{self.host}: the first snapshot is still being built')
         else:
+            if sf is not None:
+                rec['snap'] = dict(rec['snap'], snapshotFailed=sf)
             rec.update(up=True, downAt=None, error=None, unreachable=False, failed=None, failedAt=None, keptAt=now - lag)
 
     @staticmethod
@@ -473,7 +498,7 @@ class Feed:
             elif kind == 'clock':
                 self.take_clock(rec, ev, now)
             elif kind == 'snapshot' and lag_of(ev) is not None:
-                self.take_lag(rec, lag_of(ev), now)
+                self.take_lag(rec, ev, now)
                 changed = True
             elif kind == 'same':
                 self.take_same(rec, ev, now)

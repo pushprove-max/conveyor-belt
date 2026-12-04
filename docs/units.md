@@ -566,7 +566,9 @@ asks no host for the snapshots, nor for the test map when the feed has it (below
 `units: the live stream is down (<why>); the board is as <host> was at <time>`. That note is only for a feed or ssh
 that is down. When a project's snapshot takes too long to make again, the stream stays live, and while the snapshot is
 more than a minute behind a note says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)`, also
-when the feed of another project is down. With no
+when the feed of another project is down. The note goes away when the next snapshot comes. After a snapshot is stopped
+at its time limit, the Board's Health panel says `the snapshot could not be made since <time>: timed out after <n> s`
+until a new snapshot is made. With no
 fresh file the fetch reads the snapshot as above.
 
 Then three reads on this machine:

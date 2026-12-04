@@ -22,7 +22,10 @@
 # kept and printed. A call that waited for the lock prints the build another call began after this one asked (its
 # asked marker still there: a build that took its pid for gone removed it), and makes none of its own: the calls that
 # came while one build ran make one build between them, after it. One never prints a build that began before it
-# asked: that build can have read the records before the change its caller made (#1101).
+# asked: that build can have read the records before the change its caller made (#1101). A call with no --fresh (it
+# found no kept snapshot) that waited for the lock prints the snapshot the build it waited for kept, whenever that build
+# began, as any reader does: a build of its own after the wait ran past the feed's time limit (watch.py
+# SNAPSHOT_LIMIT) when one build takes most of it, and was killed (#2863).
 # A build with no `watch` feed (GITHUB unset) reads GitHub's answers, and the Claude usage readings the guard reads,
 # from SNAPGH, asked (github(), lib/issues.sh; guardread()) before the lock is taken: a slow GitHub then never holds
 # the lock, and with it every other writer (the stream's, which has its own GitHub folder), until it answers. One
@@ -526,7 +529,7 @@ names || exit 1
 asked=$KEPT.$$.asked
 : > "$asked" && snapask "$asked" || { rm -f "$asked"; exit 1; }
 ( flock -w 600 9 || { echo "conveyor: another snapshot build held $KEPT.lock for 600 s" >&2; exit 1; }
-  { [ -s "$KEPT" ] && [ -e "$asked" ] && [ "$KEPT" -nt "$asked" ]; } || snapkeep ) 9>>"$KEPT.lock"; rc=$?
+  { [ -s "$KEPT" ] && { [ -z "$fresh" ] || { [ -e "$asked" ] && [ "$KEPT" -nt "$asked" ]; }; }; } || snapkeep ) 9>>"$KEPT.lock"; rc=$?
 rm -f "$asked"
 [ "$rc" = 0 ] || exit "$rc"
 snapprint
