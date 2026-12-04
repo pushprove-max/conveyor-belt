@@ -147,13 +147,16 @@ t_fulandtcwait() {
 # A card that landed, then failed to file its follow-ups (a blocked line with filing), then pushed stays blocked in
 # health's blocked list, which the Foreman reads (health(), lib/views.sh, and pylib/snapshot/health.py); a blocked line
 # with no filing before a push (a loop restart blocked a card that had landed) does not. Bug it catches: the pushed line
-# hid the filing failure, so health read the card as landed.
+# hid the filing failure, so health read the card as landed. Bug it catches too: c0-4, a filing failure recorded before
+# blocked lines had filing (no filing, the filing failure's reason), was hidden by its pushed line.
 t_fulandhealth() {
   setup '[]'; mkdir -p "$ST"
-  local i; for i in 5 6; do fuline "$i" picked '{"title": "t"}'; fuline "$i" landed '{"sha": "abc", "product": false, "leftover": true, "filing": true}'
-    fuline "$i" blocked "{\"result\": \"blocked\", \"reason\": \"r$i\", \"kept\": \"kept/c0-$i\"$([ "$i" = 6 ] || echo ', "filing": true')}"; fuline "$i" pushed '{"sha": "abc"}'; done > "$ST/cards.jsonl"
-  [ "$(loop health | jq -c '[.blocked[] | [.card, .reason]]')" = '[["c0-5","r5"]]' ] \
-    || fail "health's blocked list of c0-5 (landed, blocked with filing, pushed) and c0-6 (the same with no filing) is not c0-5 alone: $(loop health | jq -c .blocked)"
+  local i old='the card landed, but the engine could not file its follow-ups. The findings are in the kept review: x'
+  for i in 4 5 6; do fuline "$i" picked '{"title": "t"}'; fuline "$i" landed '{"sha": "abc", "product": false, "leftover": true, "filing": true}'
+    fuline "$i" blocked "$(jq -cn --arg r "$([ "$i" = 4 ] && echo "$old" || echo "r$i")" --arg k "kept/c0-$i" --argjson f "$([ "$i" = 5 ] && echo true || echo null)" \
+      '{result: "blocked", reason: $r, kept: $k} + (if $f then {filing: true} else {} end)')"; fuline "$i" pushed '{"sha": "abc"}'; done > "$ST/cards.jsonl"
+  [ "$(loop health | jq -c '[.blocked[] | [.card, .reason]]')" = "$(jq -cn --arg o "$old" '[["c0-4", $o], ["c0-5", "r5"]]')" ] \
+    || fail "health's blocked list of c0-4 (landed, blocked with a filing failure's reason and no filing, pushed), c0-5 (blocked with filing) and c0-6 (no filing, another reason) is not c0-4 and c0-5: $(loop health | jq -c .blocked)"
 }
 
 # A power cut stops card c0-7 after its landed line with filing, before its filed line; c0-6, the same, still runs.

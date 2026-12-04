@@ -694,9 +694,9 @@ health() {
     # lines has no group here (as when the push lines were taken out before the grouping).
     | group_by(.card) as $bycard
     | [$bycard[] | map(select(.step != "push")) | select(length > 0)
-        # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count; a pushed line does not follow one with filing (landfile(), lib/cardland.sh).
+        # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count; a pushed line does not follow one of a failed filing (landfile(), lib/cardland.sh; rows.jq filingfail, the same rule).
         | {card: .[0].card, issue: .[0].issue, last: last, end: (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
-             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ((.filing == true) as $f | $e[$i + 1:] | all(.step == "blocked" or ($f and .step == "pushed")))))] | last),
+             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ((.filing == true or (.filing == null and (.reason | type) == "string" and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review")))) as $f | $e[$i + 1:] | all(.step == "blocked" or ($f and .step == "pushed")))))] | last),
            # Its output: the live record of the step it began, or, between two steps (its last line no start), that of
            # the run of its bug-card check on main code (proofs(): the run of main failing cases of a main-red fix card too);
            # in a step it began, the output of its test run, of the run again of its failed tests on main and of its mutation check (testouts()).

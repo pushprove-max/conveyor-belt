@@ -156,16 +156,20 @@ class Rows(unittest.TestCase):
         """Bug caught: with automatic push on, a card that landed, then failed to file its follow-ups (a blocked line
         with filing: landfile(), lib/cardland.sh), then pushed showed as landed on the Board and in `cards`, its blocked
         reason and kept review gone. rows.jq gives the same. A blocked line with no filing (a loop restart blocked a card
-        that had landed) before its push still shows the card landed."""
+        that had landed) before its push still shows the card landed. Bug caught too: a filing failure recorded before
+        blocked lines had filing (no filing field, the filing failure's reason and kept review) was still hidden by the
+        later pushed line."""
         base = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("landed", time="2026-11-01T06:01:00Z", sha="abc", filing=True)]
-        def blocked(**kw):
-            return line("blocked", time="2026-11-01T06:02:00Z", result="blocked", kept="kept/c1",
-                        reason="the card landed, but the engine could not file its follow-ups", **kw)
+        why = "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: x"
+        def blocked(reason=why, **kw):
+            return line("blocked", time="2026-11-01T06:02:00Z", result="blocked", kept="kept/c1", reason=reason, **kw)
         pushed = line("pushed", time="2026-11-01T06:03:00Z", sha="abc")
         jqargs = ["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
                                                                 for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")]
-        for lines, want in ((base + [blocked(filing=True), pushed], ["blocked", "the card landed, but the engine could not file its follow-ups", "kept/c1"]),
-                            (base + [blocked(), pushed], ["landed", "", ""])):
+        for lines, want in ((base + [blocked(filing=True), pushed], ["blocked", why, "kept/c1"]),
+                            (base + [blocked(), pushed], ["blocked", why, "kept/c1"]),
+                            (base + [blocked(reason="the loop stopped while the card ran"), pushed], ["landed", "", ""]),
+                            (base + [blocked(reason=""), pushed], ["landed", "", ""])):
             code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
             self.assertEqual((code, err), (0, ""))
             r = json.loads(out)[0]

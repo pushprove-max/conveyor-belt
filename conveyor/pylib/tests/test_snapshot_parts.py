@@ -391,11 +391,13 @@ class Health(unittest.TestCase):
     def test_push_after_failed_filing_stays_blocked(self):
         """Bug caught: a card that landed, then failed to file its follow-ups (a blocked line with filing: landfile(),
         lib/cardland.sh), then pushed was read as landed, so the Foreman's blocked list dropped it. A blocked line with
-        no filing before a push (a loop restart blocked a card that had landed) still does not count."""
-        rec = [ln(c, n, s, at, **kw) for c, n in (("cF", 5), ("cG", 6)) for s, at, kw in
-               (("landed", "01:00:00", {"sha": "s", "filing": True}), ("blocked", "01:01:00", {"reason": f"r{n}", "filing": True if n == 5 else None}),
+        no filing before a push (a loop restart blocked a card that had landed) still does not count. Bug caught too: a
+        filing failure recorded before blocked lines had filing (cH: no filing, the filing failure's reason) was dropped."""
+        why = {5: "r5", 6: "r6", 7: "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: x"}
+        rec = [ln(c, n, s, at, **kw) for c, n in (("cF", 5), ("cG", 6), ("cH", 7)) for s, at, kw in
+               (("landed", "01:00:00", {"sha": "s", "filing": True}), ("blocked", "01:01:00", {"reason": why[n], "filing": True if n == 5 else None}),
                 ("pushed", "01:02:00", {}))]
-        self.assertEqual([[b["card"], b["reason"]] for b in health.blocks(health.cards(rec), rec, [])], [["cF", "r5"]])
+        self.assertEqual([[b["card"], b["reason"]] for b in health.blocks(health.cards(rec), rec, [])], [["cF", "r5"], ["cH", why[7]]])
 
     def test_lineparts_empty(self):
         """No card lines: every list empty, split null (bug: a builder that reads the first line of none)."""

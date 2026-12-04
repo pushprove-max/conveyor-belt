@@ -25,6 +25,17 @@ CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
 ENDLINE = ("step", "result", "sha", "reason", "retriedWhy", "tail", "kept", "time", "retriedAt", "followups", "rollout",
            "diff", "paths", "batch", "limit", "waitsOn", "filing")
+# How each block of a failed filing's reason starts, and the sentence each has (landfile(), lib/cardland.sh; FILINGGONE).
+FILINGWHY, FILINGKEPT = "the card landed, but ", "The findings are in the kept review"
+
+
+def filingfail(x):
+    """rows.jq filingfail: a blocked line of a filing that failed after the card landed (landfile(), lib/cardland.sh;
+    revivefiling(), lib/gonewt.sh). Its filing, or, on a line written before blocked lines had filing, none and the
+    reason each such block gives."""
+    r = g(x, "reason")
+    return g(x, "step") == "blocked" and (g(x, "filing") is True or (g(x, "filing") is None and isinstance(r, str)
+                                                                      and r.startswith(FILINGWHY) and FILINGKEPT in r))
 STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
 OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS): ", re.MULTILINE)
@@ -438,8 +449,8 @@ def fold(s, x, consts):
     else:
         s["log"] = jadd(s.get("log"), [logline(x, i, pt, consts)])
     s["an"], s["at"] = jadd(i, 1), pt if step in CALLS else x.get("time")
-    # A pushed line does not follow a blocked line with filing (rows.jq endline): the card landed, then its filing failed.
-    if _is(*ENDS)(x) and not (step == "pushed" and g(s.get("le"), "step") == "blocked" and g(s.get("le"), "filing") is True):
+    # A pushed line does not follow a blocked line of a failed filing (rows.jq endline): the card landed, then its filing failed.
+    if _is(*ENDS)(x) and not (step == "pushed" and filingfail(s.get("le"))):
         s["le"] = {k: x.get(k) for k in ENDLINE}
     if _is("landed", "closed")(x):
         s["lc"] = {k: x.get(k) for k in ENDLINE}
