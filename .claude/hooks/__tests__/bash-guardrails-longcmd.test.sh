@@ -4,10 +4,16 @@
 # `foreman.sh ask <project> parts <n> --new` call holding every part's title and body. The guard's readers took one
 # bash step a character, and in a UTF-8 locale each step counted the whole text again: on 44 parts of 1 KB it ran past
 # its 30 s hook limit, and Claude Code blocked the call with no rule named, so nothing was filed.
+# noCache (test.files in .conveyor/project.json): the 5 s limit below hangs on the host's clock and load, so a kept pass
+# says nothing of this run's host.
 set -u
 HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/p/.conveyor"
+# The hook logs each call it judges: the log and HOME go to this test's temp folder, so no run adds test rows to the
+# operator's live hook log under $HOME (or runs that log's retention sweep).
+export HOME=$T/home CONVEYOR_HOOK_FIRE_LOG=$T/hook-fire-log.jsonl
+mkdir -p "$T/p/.conveyor" "$HOME"
 printf '%s\n' '{"test": {"command": "bash t/all.sh"}}' > "$T/p/.conveyor/project.json"
 FAIL=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input
@@ -48,5 +54,17 @@ L_CMD=$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$OUT")
 S_CMD=$(jq -r '.hookSpecificOutput.updatedInput.command // empty' <<<"$S_OUT")
 [ -n "$S_CMD" ] && [[ $L_CMD == *"$LONG"* ]] && [ "${L_CMD//"$LONG"/"$SHORT"}" = "$S_CMD" ] \
   || fail "the long command's rewrite is not the short one's with the command text changed: ${L_CMD:0:300} / ${S_CMD:0:300}"
+
+# Bug caught: the test's two hook calls wrote their rows to the operator's hook log under $HOME. Both rows are in the
+# test's own log, and nothing is under the test's HOME.
+ROWS=$(wc -l < "$CONVEYOR_HOOK_FIRE_LOG" 2>/dev/null || echo 0)
+[ "$ROWS" -eq 2 ] || fail "the test's hook log $CONVEYOR_HOOK_FIRE_LOG holds $ROWS rows, not the 2 of its hook calls"
+[ -z "$(find "$HOME" -type f)" ] || fail "the hook wrote under HOME: $(find "$HOME" -type f | head -3)"
+
+# Bug caught: the pack's test.files set no noCache for this file, so the test cache kept a pass of the 5 s limit
+# and skipped it on a later host. tc_nocache() is the reader the cache uses.
+NC=$(STATE=$T/state/cards.jsonl . "$ROOT/conveyor/lib/testcache.sh" && PACK=$ROOT/.conveyor/project.json tc_nocache)
+grep -qxF .claude/hooks/__tests__/bash-guardrails-longcmd.test.sh <<<"$NC" \
+  || fail "the pack's noCache files do not name .claude/hooks/__tests__/bash-guardrails-longcmd.test.sh: $NC"
 [ "$FAIL" = 0 ] && echo "ok   a 44-part ask parts command is judged in $MS ms, as the short one is"
 exit $FAIL
