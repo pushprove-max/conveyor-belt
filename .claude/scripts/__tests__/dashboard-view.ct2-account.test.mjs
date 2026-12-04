@@ -2,11 +2,13 @@
 // Control Tower v2's Account & Security dialog (parts/ct-account.js, v2.html #account) on its page, in jsdom: the
 // last-admin guard, the second click of Reset password and of a user's device Revoke, the views of a member and of
 // "this device", the authenticator setup kept over a read of the account, the No login on this device switch that
-// snaps back, the user name check and Log out. Its rules with no page: dashboard-logic.ct2-account.test.mjs. Shared
+// snaps back, the user name check and Log out; the setup link's Copy and Dismiss, field names, local times in the
+// Preferences' Time and Date, one line per trusted device, and the second click of each user action. Its rules with
+// no page: dashboard-logic.ct2-account.test.mjs. Shared
 // setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
-import { deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, STORE, T0 } from './dashboard-view.helpers.mjs';
 import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -20,9 +22,10 @@ const user = (name, role, more = {}) => ({ user: name, role, created: '2026-11-0
 // test changes them for the next read; w.reads lists the reads); each POST to me, users or logout is kept in w.sent
 // and answered by w.answer(url, body), {done: action} by default. A write to me or users names the user the page shows
 // (as, kept in w.as): it is kept with no as only when as is the user and created of the last GET me answered, so each
-// body check also fails on a write that names no user or another one.
-async function page(me, users = null) {
-  const w = v2({ tab: 'overview' });
+// body check also fails on a write that names no user or another one. o: more of boot()'s options (store: what an
+// earlier visit left in localStorage).
+async function page(me, users = null, o = {}) {
+  const w = v2({ tab: 'overview', ...o });
   deliver(w, full());
   Object.assign(w, { me, users, reads: [], sent: [], as: [], shown: {}, answer: (url, b) => json({ done: b.action }) });
   const base = w.fetch;
@@ -397,4 +400,205 @@ test('Log out ends the login on the server, then opens the login page', async ()
   await turn();
   assert.deepEqual(w.sent, [['logout', {}]]);
   assert.equal(w.navigations, 1, 'the page goes to /login');
+});
+
+// Bugs it catches: a refused change that leaves the switch drawn as asked (the page then says a login is asked here
+// when it is not), with no word of the refusal; a turn on that waits for a second click; and a switch with no name.
+test('No login on this device: turning it on takes one click, and a refused change puts the switch back with the refusal', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin')], noLoginHere: false });
+  await go(w, 'nologin');
+  const sw = $(w, '#acc-nologin');
+  assert.equal(w.document.querySelector(`label[for="acc-nologin"]`).textContent, 'No login on this device', 'the switch is named');
+  assert.equal(sw.checked, false);
+  w.answer = () => ({ ok: false, status: 403, headers: { get: () => 'text/plain' }, text: () => Promise.resolve('only an admin manages users') });
+  sw.checked = true; sw.dispatchEvent(new w.Event('change'));
+  await turn();
+  assert.deepEqual(w.sent, [['users', { action: 'no-login-here', on: true }]], 'one click sends it');
+  assert.equal($(w, '#acc-nologin').checked, false, 'a refused change is undone on the page');
+  assert.match($(w, '#toast-stack').textContent, /Not done: only an admin manages users/);
+});
+
+// Bug it catches: "this device" that turned No login on this device off stayed on the page, whose next read the
+// server refuses: the page goes to the login.
+test('this device: No login on this device turned off sends the page to the login', async () => {
+  const w = await page({ user: 'this device', role: 'admin', local: true }, { me: 'this device', users: [user('max', 'admin')], noLoginHere: true });
+  await go(w, 'nologin');
+  const base = w.fetch;
+  w.fetch = (url, opt) => (url === 'me' && !opt ? Promise.resolve({ ok: false, status: 401, text: () => Promise.resolve('log in') }) : base(url, opt));
+  for (let i = 0; i < 2; i += 1) { const sw = $(w, '#acc-nologin'); sw.checked = false; sw.dispatchEvent(new w.Event('change')); await turn(); }
+  assert.deepEqual(w.sent, [['users', { action: 'no-login-here', on: false }]]);
+  assert.equal(w.navigations, 1, 'sent to the login');
+});
+
+// Bugs it catches: a setup link (its only copy) with no Copy, one that copies another text, or one that does not say it
+// copied; the link in the add's notification, gone at the next message; a link lost at the next read of the users; and
+// a Dismiss that does not take it away, or that a later read brings back.
+test('Users: a setup link under its user has Copy, stays over a read, and Dismiss takes it away for good', async () => {
+  const list = { me: 'max', users: [user('max', 'admin')], noLoginHere: true };
+  const w = await page(ME, list);
+  await go(w, 'users');
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  w.answer = () => json({ link: '/setup#tok-ana', expires: 1001 });
+  w.users = { ...list, users: [user('ana', 'member', { password: false, setupExpires: 1001 }), user('max', 'admin')] };
+  $(w, '#acc-new-user').value = 'ana';
+  $(w, '#account-body .acc-add').dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await turn();
+  const box = () => card(w, 'ana').querySelector('.acc-link');
+  assert.equal(box().querySelector('.setup-link-url').textContent, 'https://dash.test/setup#tok-ana');
+  const told = $(w, '#toast-stack').textContent;
+  assert.match(told, /The setup link for ana is under Add user and under their name/, 'the add is confirmed');
+  assert.doesNotMatch(told, /setup#|tok-ana/, 'the notification does not carry the link');
+  const copy = named(box(), 'Copy');
+  copy.click();
+  await turn();
+  assert.deepEqual(copied, ['https://dash.test/setup#tok-ana'], 'Copy puts the link on the clipboard');
+  assert.equal(copy.textContent, 'Copied', 'Copy says it is done');
+  await w.CT_ACCOUNT.open();
+  await go(w, 'users');
+  assert.ok(box(), 'kept over a read');
+  named(box(), 'Dismiss').click();
+  assert.equal(box(), null, 'Dismiss takes it away');
+  await w.CT_ACCOUNT.open();
+  await go(w, 'users');
+  assert.equal(box(), null, 'and it does not come back');
+});
+
+// The links are kept by user name, and a name the server allows can be an Object.prototype name. Bugs: `__proto__`'s
+// link went to the prototype setter and its box read "[object Object]"; `constructor` got a box with no link given.
+test('Users: a user named __proto__ gets its own setup link, and constructor gets no box', async () => {
+  const ctor = user('constructor', 'member', { password: false, setupExpires: 5 });
+  const list = { me: 'max', users: [user('max', 'admin'), ctor], noLoginHere: true };
+  const w = await page(ME, list);
+  await go(w, 'users');
+  assert.equal(card(w, 'constructor').querySelector('.acc-link'), null, 'no link was given to constructor');
+  w.answer = () => json({ link: '/setup#tok-proto', expires: 1004 });
+  w.users = { ...list, users: [...list.users, user('__proto__', 'member', { password: false, setupExpires: 1004 })] };
+  $(w, '#acc-new-user').value = '__proto__';
+  $(w, '#account-body .acc-add').dispatchEvent(new w.Event('submit', { cancelable: true }));
+  await turn();
+  const box = card(w, '__proto__').querySelector('.acc-link');
+  assert.ok(box, 'the box is under __proto__');
+  assert.equal(box.querySelector('.setup-link-url').textContent, 'https://dash.test/setup#tok-proto');
+  assert.equal(card(w, 'constructor').querySelector('.acc-link'), null, 'still none for constructor');
+});
+
+// Bug it catches: a password or add-user field named only by its hint text, which a phone user loses on the first key.
+test('Account: each field of Your account and Add user has its name shown beside it', async () => {
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin')], noLoginHere: true });
+  const names = () => Array.from(w.document.querySelectorAll('#account-body input:not([role="switch"]), #account-body select'),
+    (f) => [f.id || f.tagName, f.closest('label.field-label')?.firstChild.textContent]);
+  assert.deepEqual(names(), [['acc-pw-cur', 'Current password'], ['acc-pw-new', 'New password (min 8 chars)'], ['acc-pw-cfm', 'Confirm new password']]);
+  await go(w, 'users');
+  assert.deepEqual(names(), [['acc-new-user', 'Username'], ['SELECT', 'Role']]);
+});
+
+// Times are local, as on the rest of the Board: no "UTC", the time of day in the Preferences' Time and the date, when
+// it is not today, in their Date. Bug it catches: a UTC stamp, or a time in the browser's style whatever the owner chose.
+const today = new Date(T0); today.setHours(9, 5, 0, 0);
+const older = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 40, 14, 49);
+const timed = { ...ME, created: older.toISOString(), lastLogin: today.toISOString() };
+const p2 = (n) => String(n).padStart(2, '0');
+const [mm, dd, yyyy] = [p2(older.getMonth() + 1), p2(older.getDate()), older.getFullYear()];
+const facts = (w) => Object.fromEntries(Array.from(w.document.querySelectorAll('#account-body .acc-facts dt'), (dt) => [dt.textContent, dt.nextElementSibling.textContent]));
+test('Your account: times in local time, with the date when not today, in the default 12-hour Time and mm/dd/yyyy Date', async () => {
+  const w = await page(timed, { me: 'max', users: [timed], noLoginHere: true });
+  assert.doesNotMatch(w.document.getElementById('account-body').textContent, /UTC|T\d\d:\d\d/);
+  assert.deepEqual([facts(w).Created, facts(w)['Last login']], [`${mm}/${dd}/${yyyy}, 2:49 PM`, '9:05 AM']);
+});
+
+test('Your account: times and dates follow the Preferences\' 24-hour Time and dd/mm/yyyy Date', async () => {
+  const w = await page(timed, { me: 'max', users: [timed], noLoginHere: true }, { store: { [STORE]: JSON.stringify({ time: '24-hour', date: 'dd/mm/yyyy' }) } });
+  assert.deepEqual([facts(w).Created, facts(w)['Last login']], [`${dd}/${mm}/${yyyy}, 14:49`, '09:05']);
+});
+
+// Bug it catches: trusted devices in one sentence with one Revoke for all of them, or no time of when each was used.
+test('Your account: one line per trusted device, with when it was trusted and last used, and its own Revoke', async () => {
+  const at = (h) => { const d = new Date(T0); d.setHours(h, 0, 0, 0); return d.toISOString(); };
+  const devs = [{ id: 'd1', label: 'Safari on iPhone', created: at(8), used: at(10) }, { id: 'd2', label: 'Chrome on Mac', created: at(9), used: null }];
+  const w = await page({ ...ME, devices: devs }, { me: 'max', users: [user('max', 'admin', { devices: devs })], noLoginHere: true });
+  const lines = Array.from(w.document.querySelectorAll('#account-body .acc-dev-row'));
+  assert.deepEqual(lines.map((l) => [l.querySelector('.acc-dev-name').textContent, l.querySelector('.acc-when').textContent, labels(l)]), [
+    ['Safari on iPhone', 'trusted 8:00 AM, last used 10:00 AM', ['Revoke']], ['Chrome on Mac', 'trusted 9:00 AM, last used not recorded', ['Revoke']]]);
+  named(lines[1], 'Revoke').click();
+  await turn();
+  assert.deepEqual(w.sent, [['me', { action: 'revoke', device: 'd2' }]], 'that device alone');
+  await go(w, 'users');
+  assert.ok(labels(card(w, 'max')).includes('Revoke devices (2)'), 'Revoke for all of them stays in Users');
+});
+
+// Bugs it catches: devices that read alike (two that login.js named "Chrome on Windows", or a label typed as a copy of
+// another device's shown name), so the one in use could not be told apart before a Revoke; and an unnamed device's
+// Revoke named "Revoke the device device (<id>)", not by its id alone.
+test('Every device reads apart by its id, the one in use is marked, no Revoke says "device device"', async () => {
+  const dev = (id, label, current) => ({ id, label, created: null, used: null, current });
+  const devs = [dev('a1b2c3', 'device', true), dev('d4e5f6', 'Chrome on Windows', false), dev('g7h8i9', 'Chrome on Windows', false),
+    dev('j1k2l3', 'Chrome on Windows (d4e5f6)', false)];
+  const w = await page({ ...ME, devices: devs }, { me: 'max', users: [user('max', 'admin', { devices: devs })], noLoginHere: true });
+  const own = Array.from(w.document.querySelectorAll('#account-body .acc-dev-row'), (l) => l.querySelector('button').getAttribute('aria-label'));
+  const shown = ['a1b2c3', 'Chrome on Windows (d4e5f6)', 'Chrome on Windows (g7h8i9)', 'Chrome on Windows (d4e5f6) (j1k2l3)'];
+  assert.deepEqual(own, shown.map((n) => `Revoke the device ${n}`), 'Your account');
+  assert.equal(new Set(own).size, devs.length, `no two devices read alike: ${own}`);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('#account-body .acc-dev-row'), (l) => !!l.textContent.includes('This device')), [true, false, false, false]);
+  await go(w, 'users');
+  const theirs = Array.from(card(w, 'max').querySelectorAll('.acc-dev button'), (b) => b.getAttribute('aria-label'));
+  assert.deepEqual(theirs, shown.map((n) => `Revoke the device ${n} of max`), 'the Users panel');
+});
+
+// Bug it catches (review of #2640): a device named with a word in backticks showing the backticks in the device lists,
+// in the Users panel's Revoke confirmation and in its success message, where the Board shows a code span; and a chip of
+// the dialog with no icon, where every chip of the Board carries one.
+test('A device name in backticks shows as code in both device lists and in Revoke\'s words, and each chip carries its icon', async () => {
+  const mine = { ...ME, devices: [{ id: 'a1b2c3', label: 'Work `laptop`', created: null, used: null, current: true }] };
+  const w = await page(mine, { me: 'max', users: [user('max', 'admin', { devices: mine.devices })], noLoginHere: true });
+  const asCode = (el, where) => {
+    assert.doesNotMatch(el.textContent, /`/, `${where}: no backtick in "${el.textContent}"`);
+    assert.deepEqual(Array.from(el.querySelectorAll('code'), (c) => c.textContent), ['laptop'], `${where}: the code span`);
+  };
+  const chips = () => Array.from(w.document.querySelectorAll('#account-body .chip'));
+  asCode($(w, '#account-body .acc-dev-name'), 'Your account');
+  assert.ok(chips().length && chips().every((c) => c.querySelector('svg')), 'Your account\'s chips carry their icons');
+  await go(w, 'users');
+  asCode(card(w, 'max').querySelector('.acc-dev > span'), 'Users');
+  assert.ok(chips().length && chips().every((c) => c.querySelector('svg')), 'Users\' chips carry their icons');
+  const revoke = card(w, 'max').querySelector('.acc-dev button');
+  revoke.click();
+  await turn();
+  asCode(revoke, 'the confirmation');
+  revoke.click();
+  await turn();
+  assert.deepEqual(w.sent, [['users', { action: 'revoke', user: 'max', device: 'a1b2c3' }]]);
+  const told = $(w, '#toast-stack').lastElementChild;
+  asCode(told, 'the success message');
+  assert.equal(told.textContent, 'The device Work laptop (a1b2c3) of max is revoked.');
+});
+
+// Bug (issue 407): a Users action that asked in a browser dialog, which looks like nothing else on the Board and blocks
+// the page, or acted on one click. Each acts on a second click whose words say what it ends; the first sends nothing.
+test('Users: Remove and the other user actions act on a second click that names the consequence', async () => {
+  const kim = user('kim', 'member', { mfa: true, devices: [{ id: 'd1', label: 'phone', created: null }] });
+  const w = await page(ME, { me: 'max', users: [user('max', 'admin'), kim], noLoginHere: true });
+  w.confirm = () => { throw new Error('no browser dialog'); };
+  await go(w, 'users');
+  const btn = (label) => card(w, 'kim').querySelector(`button[aria-label="${label}"]`);
+  // Each action: the words of its first click, and what its second click sends. Each is sent and checked in turn (a
+  // done action reads the users again and draws kim's row anew), so one that stops at its words fails here.
+  const acts = [
+    ['Make kim admin', 'Click again: make kim admin; their sessions end', { action: 'role', user: 'kim', role: 'admin' }],
+    ['Reset the password of kim', 'Click again: reset the password of kim; their sessions end', { action: 'reset', user: 'kim' }],
+    ['Turn off the authenticator codes of kim', 'Click again: turn off the authenticator codes of kim', { action: 'mfa-off', user: 'kim' }],
+    ['Revoke every device of kim', 'Click again: revoke every trusted device of kim', { action: 'revoke', user: 'kim', device: 'all' }],
+    ['Remove kim', 'Click again: remove kim; their sessions and devices end at once', { action: 'remove', user: 'kim' }],
+  ];
+  for (const [label, ask, body] of acts) {
+    const b = btn(label);
+    b.click();
+    await turn();
+    assert.deepEqual(w.sent, [], `${label}: the first click sends nothing`);
+    assert.equal(b.textContent, ask, label);
+    b.click();
+    await turn();
+    assert.deepEqual(w.sent, [['users', body]], `${label}: the second click sends it`);
+    w.sent.length = 0;
+  }
 });

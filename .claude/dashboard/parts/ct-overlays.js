@@ -138,13 +138,13 @@
     app.drawCustomize();
     toast(`${said}: ${to[0].toUpperCase()}${to.slice(1)}`);
   }
-  // A toast at the bottom right, under the ones before it; undo: its Undo button's action. It goes after TOAST_MS, or
-  // UNDO_MS with Undo.
+  // A toast at the bottom right, under the ones before it; text: a text, or a node text.fill drew; undo: its Undo
+  // button's action. It goes after TOAST_MS, or UNDO_MS with Undo.
   function toast(text, tone = 'ok', undo = null) {
     const stack = byId('toast-stack'), h = env.app.h;
     if (!stack) return null;
     const el = h('div', `toast ${tone}`);
-    el.append(h('span', null, text));
+    el.append(text instanceof window.Node ? text : h('span', null, text));
     if (typeof undo === 'function') {
       const b = h('button', 'btn btn-quiet', 'Undo');
       b.type = 'button';

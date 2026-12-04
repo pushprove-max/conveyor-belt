@@ -349,3 +349,31 @@ test('v2 Held & Queued: Show the change of an edited held issue is the side-by-s
   assert.deepEqual(Array.from(diff.querySelectorAll('.d-del, .d-add'), (x) => `${x.dataset.side} ${x.querySelector('.d-txt').textContent} [${x.querySelector('.d-txt code')?.textContent}]`),
     ['left Run make test. [make test]', 'right Run make check. [make check]']);
 });
+
+// An area's name on v2's Queue from a pack whose area prefix does not hold the separator (`labels.areaPrefix` "area",
+// labels "area:x"). Bug it catches (issue 289): the name kept the colon, so the lists named an area ":x".
+function bare() {
+  const d = full();
+  const issues = [{ repo: 'sample', issue: 76, title: 'Sample open issue', url: `${P}/76`, priority: 'P1', labels: ['P1', 'area:x'], created: '2026-11-01T00:00:00Z' }];
+  d.panels.rules.data.areaPrefix = 'area';
+  d.panels.rules.data.open.held[0].labels = ['P1', 'area:x'];
+  d.panels.rules.data.open.issues = issues;
+  d.panels.board.data.areaPrefix = 'area';
+  d.panels.board.data.open = { ...(d.panels.board.data.open || {}), issues };
+  return d;
+}
+const areaTexts = (sel) => Array.from(sel.options, (o) => o.textContent);
+
+test('Areas: with the prefix "area", Open issues and its area filter name the area without the colon', () => {
+  const w = v2({ query: '?tab=overview&view=issues' });
+  deliver(w, bare());
+  const list = panel(w, 'rules-issues');
+  assert.match(list.querySelector('.rules-issue[data-issue="76"] .board-from').textContent, /^x$/);
+  assert.deepEqual(areaTexts(act(list, 'iarea')), ['Any area', 'x']);
+});
+
+test('Areas: with the prefix "area", Held & Queued\'s area filter names the area without the colon', () => {
+  const w = v2({ query: '?tab=overview&view=board' });
+  deliver(w, bare());
+  assert.deepEqual(areaTexts(act(board(w), 'barea')), ['Any area', 'x']);
+});

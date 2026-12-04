@@ -5,7 +5,7 @@
 // page's CSP. The rules it draws from are checked with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { read, boot, deliver, next, full, tick, settle, cases, saved, STORE } from './dashboard-view.helpers.mjs';
+import { read, boot, deliver, next, full, tick, settle, cases, saved, STORE, iso, P, T0 } from './dashboard-view.helpers.mjs';
 import { V2, CT, v2, snap, live, $, key, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -231,6 +231,68 @@ test('v2 page: Scope is hidden with one project; with two, its popover filters a
   sort.checked = true;
   sort.dispatchEvent(new w.Event('change'));
   assert.equal(query(w).get('psort'), '1');
+});
+
+// Issue 2631: the page's address keeps only what the view in it shows. Two projects on the host, so Show offers a
+// choice of one, and one Self-heals entry, so the Self-heals page draws.
+function healsTwo() {
+  const d = two(), entry = { repo: 'sample', id: 'h00000000001', card: 'c3-1', issue: 63, url: `${P}/63`, from: 'review', seen: null,
+    sightings: null, area: 'area:board', time: iso(T0 - 86400000), effect: 'self-heals', why: 'a slower redraw', heal: 'wait', finding: '[P2] a.js:1 the badge is late' };
+  d.panels.declined.data.heals = [{ repo: 'sample', sorted: null, days: 30, areas: [], entries: [entry], dropped: [] }];
+  return d;
+}
+// Show (the strip's Scope popover) at repo; '' is All projects.
+const showAt = (w, repo) => { $(w, '#pill-scope').click(); $(w, `#scope-pop [data-act="scope"][data-project="${repo}"]`).click(); };
+
+// Bug it catches: Show at a project wrote ?project= and ?repo=, and Show at All projects took out ?project= only, so
+// the address kept a stale ?repo=<name> that named a project no longer in view.
+test('v2 page: Show at a project and back at All projects leaves neither ?project= nor ?repo= in the address', () => {
+  const w = v2({ tab: 'overview' });
+  deliver(w, healsTwo());
+  showAt(w, 'sample');
+  assert.equal(`${query(w).get('project')} ${query(w).get('repo')}`, 'sample sample', `Show at sample names it (${w.location.href})`);
+  showAt(w, '');
+  assert.deepEqual([query(w).has('project'), query(w).has('repo')], [false, false], `Show at All projects: ${w.location.href}`);
+});
+
+// Bug it catches: the Rules view (Onboarding & Setup: ?view=setup) stayed in the address after a switch to another
+// destination, which shows no such view. 3D View has no views of its own (CT.SUBS), so its address has no ?view=.
+test('v2 page: a switch from ?tab=rules&view=setup to 3D View takes ?view= out of the address', () => {
+  const w = v2({ query: '?tab=rules&view=setup' });
+  deliver(w, healsTwo());
+  assert.equal(query(w).get('view'), 'setup', `Rules keeps its view (${w.location.href})`);
+  assert.equal(CT.SUBS.belt3d, undefined, '3D View has no views');
+  nav(w, 'belt3d');
+  assert.equal(query(w).get('tab'), 'belt3d', w.location.href);
+  assert.equal(query(w).has('view'), false, `3D View keeps no Rules view: ${w.location.href}`);
+});
+
+// Bugs it catches: the link was index.html?tab=rules&view=rules, so opened in a new tab it named no project (at All
+// projects in that tab, Rules showed the project choice) and no group (Rules opened on its first group, Models, with
+// the expiry setting hidden); it was view=rules&rule=healsdays, not the Automation jump the issue asks for
+// (view=settings&group=automation), so ?view=settings was not read as the Rules view, nor ?group= as a group.
+test('v2 page: Rules › Self-heals links to the Automation group, which holds the Self-heals expiry setting, and keeps the project Show picked', () => {
+  const w = v2({ tab: 'selfheals' });
+  deliver(w, healsTwo());
+  const href = () => new URL(w.document.querySelector('.sh-rules').href);
+  const at = (u) => Object.fromEntries(['tab', 'view', 'group', 'rule', 'project', 'repo'].map((k) => [k, u.searchParams.get(k)]));
+  assert.deepEqual(at(href()), { tab: 'rules', view: 'settings', group: 'automation', rule: null, project: null, repo: null }, `All projects: ${href()}`);
+  showAt(w, 'sample');
+  const u = href();
+  assert.deepEqual(at(u), { tab: 'rules', view: 'settings', group: 'automation', rule: null, project: 'sample', repo: 'sample' }, `Show at sample: ${u}`);
+  assert.equal(u.hash, '#panel-rules', String(u));
+  // The link opened as a new page: its Rules panel shows the group that holds the expiry setting.
+  const fresh = v2({ query: u.search });
+  deliver(fresh, healsTwo());
+  const row = fresh.document.querySelector('.rules-row[data-rule="healsdays"]');
+  assert.ok(row && !row.hidden && !row.closest('.rules-set').hidden, `the page at ${u.search} shows the Self-heals expiry setting`);
+  assert.equal(fresh.document.getElementById('grid').dataset.rulesView, 'rules', `${u.search}: settings shows the Rules view`);
+  assert.equal(query(fresh).get('group'), null, `the group is read once: ${fresh.location.href}`);
+  // A key that is not a group's leaves the address and picks no group: Rules opens on its first group.
+  const odd = v2({ query: '?tab=rules&view=settings&group=nope&project=sample&repo=sample' });
+  deliver(odd, healsTwo());
+  assert.equal(query(odd).get('group'), null, `group=nope leaves the address: ${odd.location.href}`);
+  assert.equal(odd.document.querySelector('.rules-row[data-rule="healsdays"]').closest('.rules-set').hidden, true, 'group=nope does not open Automation');
 });
 
 // Bugs it catches: a steering pick that filtered the whole Board (?project=, the bar gone, Live Floor cut to one

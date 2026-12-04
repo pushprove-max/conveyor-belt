@@ -2,12 +2,13 @@
 // Telemetry on Control Tower v2 (v2.html) in jsdom: the Health Status, Performance and Machine Tuning views each show
 // their tab of the Health panel (panels/health.js, parts/health-tuning.js, parts/health-perf.js) with the view ribbon
 // as the tab bar, and the Telemetry badge counts Health's failing checks (parts/ct-shell.js). Metrics & Projections,
-// Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js). The rule of which tab a
+// Cost & Judge Replay and Projects & Foremen each show their panel open (panels/metrics.js, cost.js, machine.js), and
+// the machine line names the all-projects daily dollar limit and its pause. The rule of which tab a
 // view shows is tested with no page in dashboard-logic.ct2-shell.test.mjs. Shared setup: dashboard-view.helpers.mjs
 // and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick, cssRule } from './dashboard-view.helpers.mjs';
-import { v2, $, live, snap } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, full, panel, settle, later, cases, EMPTY, CARD_METRICS, iso, pending, tick, cssRule, tile } from './dashboard-view.helpers.mjs';
+import { v2, $, live, snap, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const settled = async () => { for (let i = 0; i < 4; i += 1) await settle(); };
@@ -379,4 +380,46 @@ test('v2 Telemetry: Projects & Foremen filters the Foremen to the project shown,
   const f = page('projects', d, '&project=sample');
   await settled();
   assert.deepEqual(Array.from(panel(f, 'machine').querySelectorAll('.foreman'), (x) => x.dataset.projects), ['sample'], 'filtered to one project, its Foreman only');
+});
+
+// ---- the all-projects daily dollar limit on Projects & Foremen's machine line and the Cost today tile ----
+const LIMIT = 'paused by all-projects daily limit';
+const machineHead = (w) => w.document.getElementById('machine-head');
+
+// Bug it catches: the machine line with no word of the limit while it is on, or "of $<limit>" while it is off.
+test('v2 Telemetry: the machine line, its folded phone line and the Cost today tile name the limit while it is on', () => {
+  const w = page('projects', dayLimited('running'));
+  assert.equal(flat(machineHead(w).querySelector('.machine-cost')), '$412.30 today, every project, of $800.00 all-projects limit');
+  assert.match(flat(machineHead(w).querySelector('.machine-fold')), /· \$412\.30 of \$800\.00 today/);
+  assert.equal(flat(tile(w, 'today').querySelector('.stat-sub')), 'of $800.00');
+  assert.notEqual(tile(w, 'today').dataset.tone, 'warn', 'running: not the warning colour');
+  assert.equal(machineHead(w).querySelector('.machine-raise'), null, 'running: no link to raise the limit');
+  const off = dayLimited('running');
+  off.panels.machine.data.dayUsd = 0;
+  const o = page('projects', off);
+  assert.equal(flat(machineHead(o).querySelector('.machine-cost')), '$412.30 today, every project');
+  assert.match(flat(machineHead(o).querySelector('.machine-fold')), /· \$412\.30 today/);
+  assert.equal(tile(o, 'today').querySelector('.stat-sub').hidden, true, 'off: no "of" on the tile');
+});
+
+// Bug it catches: a machine the limit paused shown as Running, with no way to the limit and no word of what waits,
+// or its projects' rows with no word of why they pick nothing.
+test('v2 Telemetry: paused by the all-projects daily limit: the chip, the link to All projects, the line, the tile and the projects\' chip', () => {
+  const w = page('projects', dayLimited(LIMIT));
+  const chip = 'Paused by the all-projects daily limit';
+  assert.equal(flat(machineHead(w).querySelector('.chip')), chip);
+  const raise = machineHead(w).querySelector('.machine-raise');
+  assert.equal(raise.textContent, 'Raise or turn off the limit');
+  // Bug it catches: All projects shows in the Rules Projects view only, so a link with no view opened a view without it.
+  assert.match(raise.getAttribute('href'), /tab=rules&view=projects#panel-machine-all$/);
+  assert.equal(flat(machineHead(w).querySelector('.machine-paused')), 'Paused: today\'s spend of every project, $412.30, reached 90% of the $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.');
+  assert.equal(tile(w, 'today').dataset.tone, 'warn', 'the tile\'s "of $800.00" in the warning colour');
+  const rows = panel(w, 'machine');
+  assert.equal(flat(rows.querySelector('.project[data-project="sample"] .project-head .chip')), chip);
+  assert.equal(flat(rows.querySelector('.project[data-project="widgetshop"] .project-head .chip')), 'Running', 'a project the limit did not pause keeps its own state');
+  assert.ok(Array.from(rows.querySelectorAll('.foreman .chip'), flat).includes(chip), 'its Foreman\'s row has the chip too');
+  raise.click();
+  assert.equal($(w, '#nav-rules').getAttribute('aria-current'), 'page', 'the link opens Rules');
+  assert.equal(w.document.activeElement, panel(w, 'machine-all'), 'and takes the focus to All projects');
+  assert.deepEqual([new URL(w.location.href).searchParams.get('view'), panel(w, 'machine-all').hasAttribute('data-view-off')], ['projects', false], 'in the Projects view, where it shows');
 });

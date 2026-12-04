@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination, part 1 (issue 2789) on its page, in jsdom: the six views of its ribbon, the
 // Rules view's seven groups in 16 cards, and Rules › Lanes (parts/rules-lanes.js lanesShort, lanesIndex), the view of
-// the Belt concurrency card alone, which the Lanes row in the Rules view links to. All projects is
-// dashboard-view.allprojects.test.mjs's; the lanes planner's own sends are dashboard-view.rules-lanes.test.mjs's.
+// the Belt concurrency card alone, which the Lanes row in the Rules view links to, and All projects (the all-projects
+// daily dollar limit: the host file's dayUsd, the machine part's dayUsd and state) first in the Projects view, with its
+// three rows and Save. The lanes planner's own sends are dashboard-view.rules-lanes.test.mjs's.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (v2.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, act, cases, full, ruled } from './dashboard-view.helpers.mjs';
-import { v2, $ } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, act, cases, full, ruled, settle, panel, order, css } from './dashboard-view.helpers.mjs';
+import { v2, $, dayLimited, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // The page at address query, with the snapshot d (full(): Cards at once 3, from the snapshot's cap, and no lanes).
@@ -145,4 +146,153 @@ test('v2 Rules: Back after the link to Rules › Lanes gives the Rules view agai
   // jsdom moves back and fires popstate in a later task: the event is the barrier.
   await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
   assert.deepEqual([view(w), active(w), planner(w).hidden, short(w).hidden], ['rules', 'rules', true, false]);
+});
+
+// ---- All projects: the all-projects daily dollar limit ----
+const LIMIT = 'paused by all-projects daily limit';
+const allP = (w) => panel(w, 'machine-all');
+
+// Bug it catches: the panel missing, not first of the Rules panels or hidden in the Projects view, or drawing another figure than the machine part's
+// (the spend of every project against the limit, the 90% mark, each project's own limit or Off); and Save sending
+// another shape than the server takes, or a value the command refuses.
+test('All projects is first in Rules › Projects with its three rows, and Save posts the limit chosen', async () => {
+  const w = show('?tab=rules&view=projects', dayLimited('running'));
+  assert.equal(order(w)[0], 'machine-all', `the Rules panels' order: ${order(w)}`);
+  assert.equal(panel(w, 'machine-all').hasAttribute('data-view-off'), false, 'shown in the Projects view');
+  const el = allP(w);
+  assert.equal(el.querySelector('.panel-title').textContent, 'All projects');
+  assert.equal(flat(el.querySelector('.allp-top .chip')), 'This machine');
+  const rows = Array.from(el.querySelectorAll('.allp > .rules-row'));
+  assert.deepEqual(rows.map((r) => r.querySelector('.board-label').textContent),
+    ['All-projects daily dollar limit', 'Each project\'s own limit', 'Where it is kept']);
+  const [limit, own, kept] = rows;
+  assert.deepEqual(Array.from(limit.querySelectorAll('.rules-tog'), (b) => [b.textContent, b.getAttribute('aria-pressed')]), [['Off', 'false'], ['On', 'true']]);
+  assert.equal(limit.querySelector('input').value, '800');
+  // Bug it catches: the Rules rows' flex line (.rules-ctl, later in app.css) put the controls, bar and spend line side
+  // by side. jsdom lays nothing out, so the computed display under app.css is what can be read.
+  const style = w.document.createElement('style'); style.textContent = css; w.document.head.append(style);
+  assert.equal(w.getComputedStyle(limit.querySelector('.allp-ctl')).display, 'grid', 'the limit row\'s parts one under another');
+  assert.equal(limit.querySelector('.allp-meter').classList.contains('over'), false, 'running: not the paused colour');
+  assert.equal(limit.querySelector('label').htmlFor, limit.querySelector('input').id, 'the label names its field');
+  assert.equal(limit.querySelector('.board-guard').style.left, '90%', 'the mark where no project starts a new card');
+  assert.match(limit.querySelector('.meter-fill').style.transform, /^scaleX\(0\.515/);
+  assert.ok(flat(limit).includes('Today $412.30 of $800.00 (52%). The pause comes at $720.00.'), flat(limit));
+  assert.deepEqual(Array.from(own.querySelectorAll('tbody tr'), (r) => Array.from(r.children, flat)),
+    [['sample', '$351.80', '$900.00', 'Edit project limit →'], ['widgetshop', '$60.50', 'Off', 'Edit project limit →']]);
+  assert.ok(flat(own).includes('Whichever limit is reached first pauses.'));
+  assert.ok(flat(kept).includes('Another machine keeps its own limit.'));
+  // Bug it catches: the $ above its field (.allp-money wrapped or set to flex-direction: column, .rules-field's flex
+  // later in app.css widened the field) or after it (row-reverse). jsdom lays nothing out: the $ and the field are the
+  // two items, in that order, of one flex row that does not wrap.
+  const money = limit.querySelector('.allp-money'), ms = w.getComputedStyle(money);
+  assert.deepEqual([/flex$/.test(ms.display), ms.flexDirection, ms.flexWrap, Array.from(money.children, (c) => c.tagName === 'INPUT' ? c.id : c.textContent), w.getComputedStyle(limit.querySelector('.allp-usd')).flexGrow],
+    [true, 'row', 'nowrap', ['$', 'allp-usd'], '0'], 'the $ on its field\'s line');
+  // Bug it catches: Save on, and primary, with nothing changed (the limit as saved, or Off as it is): it is off then,
+  // and on once a value differs; typed back to the limit saved, it is off again. Enter sends nothing unchanged either.
+  const ctl = (a) => el.querySelector(`[data-act="${a}"]`);
+  assert.equal(ctl('allp-save').disabled, true, 'Save with no change');
+  ctl('allp-usd').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  await settle();
+  assert.equal(w.posts.filter((p) => p.url === 'machine').length, 0, 'Enter with no change sent the limit');
+  const field = ctl('allp-usd');
+  field.value = '800 '; field.dispatchEvent(new w.Event('input'));
+  assert.equal(ctl('allp-save').disabled, true, 'the limit saved, typed again');
+  // Then a new value, then Off: each posts machine {action: daylimit, usd}.
+  field.value = '950'; field.dispatchEvent(new w.Event('input'));
+  assert.equal(ctl('allp-save').disabled, false, 'Save with a new value');
+  ctl('allp-save').click();
+  await settle();
+  ctl('allp-off').click();
+  assert.equal(ctl('allp-usd').disabled, true, 'Off: no value to type');
+  ctl('allp-save').click();
+  await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'machine'), [
+    { url: 'machine', body: { action: 'daylimit', usd: 950 } }, { url: 'machine', body: { action: 'daylimit', usd: 'off' } }]);
+  assert.equal(ctl('allp-save').disabled, true, 'Off as saved: nothing to save');
+  // Bug it catches: a value the command refuses (a fraction, 0, over 100000, words) sent to the host.
+  const sent = w.posts.length;
+  for (const v of ['12.5', '0', '100001', 'ten', '']) {
+    ctl('allp-on').click();
+    ctl('allp-usd').value = v; ctl('allp-usd').dispatchEvent(new w.Event('input'));
+    ctl('allp-save').click();
+    await settle();
+    assert.equal(w.posts.length, sent, `the value "${v}" was sent`);
+    assert.equal(flat(el.querySelector('.allp .board-note')), 'Not saved: the limit is a whole number of dollars from 1 to 100000.');
+  }
+});
+
+// Bug it catches: a Save the build machine answers after the owner typed another value threw that value away, and
+// showed the one saved in its field.
+test('All projects: a value typed while a Save is out stays in the field after the answer', async () => {
+  const w = show('?tab=rules&view=projects', dayLimited('running'));
+  const ctl = (a) => allP(w).querySelector(`[data-act="${a}"]`);
+  let answer;
+  w.replies = { machine: new Promise((r) => { answer = r; }) };
+  ctl('allp-usd').value = '950'; ctl('allp-usd').dispatchEvent(new w.Event('input'));
+  ctl('allp-save').click();
+  // Bug it catches: typing while the Save is out put Save on again (the field compared with the limit before it), so
+  // a second click or Enter sent the same limit again.
+  ctl('allp-usd').value = '950 '; ctl('allp-usd').dispatchEvent(new w.Event('input'));
+  assert.equal(ctl('allp-save').disabled, true, 'Save on while a Save is out');
+  ctl('allp-usd').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
+  ctl('allp-usd').value = '1000'; ctl('allp-usd').dispatchEvent(new w.Event('input'));
+  answer({ ok: true, status: 200, text: () => Promise.resolve('sent to main') });
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'machine').map((p) => p.body.usd), [950]);
+  assert.match(flat(allP(w).querySelector('.board-note')), /^Saved: the all-projects daily limit is \$950\.00/);
+  assert.equal(ctl('allp-usd').value, '1000', 'the value typed after Save');
+  assert.equal(ctl('allp-save').disabled, false, 'once answered, Save is on for the value typed since');
+});
+
+// Bug it catches: a spend refresh put focus back on the first Edit project limit (both rows share one act), so Enter
+// after it opened sample's limit when the owner was on widgetshop's.
+test('All projects: a spend refresh keeps focus on the Edit project limit of the same project', () => {
+  const w = show('?tab=rules&view=projects', dayLimited('running'));
+  const edit = (r) => allP(w).querySelector(`[data-act="allp-edit"][data-project="${r}"]`);
+  edit('widgetshop').focus();
+  const d = dayLimited('running');
+  d.panels.machine.data.projects[1].todayUsd = 75;  // widgetshop's spend moves: the table is drawn again
+  next(w, d);
+  assert.equal(flat(allP(w).querySelector('.allp-own tbody tr:nth-child(2) td:nth-child(2)')), '$75.00', 'drawn again');
+  assert.equal(w.document.activeElement, edit('widgetshop'), `focus on: ${w.document.activeElement && w.document.activeElement.getAttribute('aria-label')}`);
+});
+
+// Bug it catches: on Board v2's Rules › All projects, each project's row ended at Its own limit, with no way to edit
+// that limit: Edit project limit opens the project's Rules view at Spend & limits, where its own limit is, and Back
+// gives All projects again.
+test('v2 All projects: Edit project limit opens that project\'s Rules at Spend & limits, and Back gives All projects', async () => {
+  const d = dayLimited('running'), rp = d.panels.rules.data;
+  rp.control.rules.dayusd = 0;  // an engine with the dollar limits: the row the edit goes to
+  // Each project its own Rules part (app-tabs.js project()): widgetshop's limit at $200, sample's Off, so the row on
+  // screen tells which project's Rules opened; with no part of widgetshop the view falls back to sample's.
+  const ws = JSON.parse(JSON.stringify(rp));
+  Object.assign(ws, { repo: 'widgetshop' }); ws.control.rules.dayusd = 200;
+  Object.assign(rp, { repos: ['sample', 'widgetshop'], others: { widgetshop: ws } });
+  const w = show('?tab=rules&view=projects', d);
+  const q = (k) => new URL(w.location.href).searchParams.get(k);
+  const edits = Array.from(allP(w).querySelectorAll('.allp-own tbody tr [data-act="allp-edit"]'));
+  assert.deepEqual(edits.map((b) => b.getAttribute('aria-label')), ['Edit the own limit of sample', 'Edit the own limit of widgetshop'], 'one a project');
+  edits[1].click();
+  const rules = panel(w, 'rules'), spend = rules.querySelector('.rules-set[data-set="spend"]');
+  assert.deepEqual([q('tab'), q('view'), q('repo'), q('rule')], ['rules', 'rules', 'widgetshop', null], 'the Rules view of widgetshop, the rule read once');
+  assert.deepEqual([w.document.documentElement.dataset.ctSub, rules.hasAttribute('data-ct-off'), spend.hidden, spend.querySelector('[data-rule="dayusd"]').hidden], ['rules', false, false, false], 'at Spend & limits');
+  const on = Array.from(spend.querySelectorAll('[data-rule="dayusd"] [aria-pressed="true"]')).map(flat);
+  assert.ok(on.length === 1 && /200/.test(on[0]), `widgetshop's own limit, $200, chosen in its row, not sample's Off: ${JSON.stringify(on)}`);
+  // jsdom moves back and fires popstate in a later task: the event is the barrier.
+  await new Promise((go) => { w.addEventListener('popstate', go, { once: true }); w.history.back(); });
+  assert.deepEqual([q('view'), w.document.documentElement.dataset.ctSub], ['projects', 'projects'], 'Back: All projects');
+});
+
+// Bug it catches: the bar in the paused colour while the engine still picks: the pause counts only the steps priced
+// exactly, so a day over 90% with steps priced as an estimate need not have paused.
+test('All projects: the bar takes the paused colour from the machine\'s state, not from a figure with estimates in it', () => {
+  const d = dayLimited('running');
+  Object.assign(d.panels.machine.data, { todayUsd: 780, todayEstimate: 2 });
+  const w = show('?tab=rules&view=projects', d);
+  assert.equal(allP(w).querySelector('.allp-meter').classList.contains('over'), false, 'running at 97% with estimates');
+  const p = dayLimited(LIMIT);
+  Object.assign(p.panels.machine.data, { todayUsd: 780, todayEstimate: 2 });
+  p.updatedAt = new Date(Date.parse(d.updatedAt) + 10000).toISOString();
+  next(w, p);
+  assert.equal(allP(w).querySelector('.allp-meter').classList.contains('over'), true, 'the same figures, paused by the limit');
 });

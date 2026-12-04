@@ -32,6 +32,8 @@ export function live(o, data) {
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
+// An element's text on one line: each run of white space one space, none at either end.
+export const flat = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 // A key pressed on target (the page's body when none), with Ctrl, Shift or Meta when mods name them.
 export const key = (w, k, target = w.document.body, mods = {}) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...mods }));
 // Two projects on the host, so Scope shows and the one-project views steer; widgetshop is paused.
@@ -39,5 +41,15 @@ export function two() {
   const d = full();
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   d.panels.machine.data.projects.push(Object.assign({}, d.panels.machine.data.projects[0], { repo: 'widgetshop', state: 'paused', mode: 'pause', used: 0 }));
+  return d;
+}
+// The all-projects daily dollar limit on: the machine part with the limit at $800 and $412.30 spent today by two
+// projects, sample with its own limit of $900, widgetshop with none (its rules name no dayusd). state: the machine's;
+// sample's own state follows it.
+export function dayLimited(state) {
+  const d = full(), m = d.panels.machine.data, p = m.projects[0];
+  Object.assign(p, { state, todayUsd: 351.8, todayEstimate: 0, rules: { ...p.rules, dayusd: 900 } });
+  Object.assign(m, { state, dayUsd: 800, used: 3, todayUsd: 412.3, todayEstimate: 0, repos: ['sample', 'widgetshop'],
+    projects: [p, { ...p, repo: 'widgetshop', state: 'running', todayUsd: 60.5, rules: { P0: true } }] });
   return d;
 }

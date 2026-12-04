@@ -100,7 +100,8 @@
   // A device's name: its label, or "device" when it was given none (rules.unnamed); in a sentence its hex id follows,
   // which no other device of the user has.
   const devName = (d) => (unnamed(d) ? 'device' : String(d.label));
-  const devSaid = (d) => `${devName(d)} (${d.id})`;
+  // A device as a Revoke says it: its id alone when unnamed (never "the device device"), else "<label> (<id>)".
+  const devSaid = (d) => (unnamed(d) ? String(d.id) : `${d.label} (${d.id})`);
   const listOf = (a) => (Array.isArray(a) ? a : []);
 
   // ---- the server ----
@@ -418,8 +419,9 @@
       const one = h('span', 'acc-dev'), said = devSaid(d);
       one.append(say(h('span'), devName(d)), h('code', 'ct-mono ct-muted', d.id));
       if (d.current) one.append(app.chip('This device', 'info'));
-      one.append(twice('Revoke', `Revoke the device ${said} of ${u.user}`, 'final', `Click again: revoke the device ${said} of ${u.user}`,
-        () => act({ action: 'revoke', user: u.user, device: d.id }, () => `The device ${said} of ${u.user} is revoked.`)));
+      // Its confirmation and success message are drawn by text.fill: a name in backticks shows as code.
+      one.append(twice('Revoke', `Revoke the device ${said} of ${u.user}`, 'final', say(h('span'), `Click again: revoke the device ${said} of ${u.user}`),
+        () => act({ action: 'revoke', user: u.user, device: d.id }, () => say(h('span'), `The device ${said} of ${u.user} is revoked.`))));
       row.append(one);
     });
     box.append(h('span', 'ct-muted acc-when', 'Trusted devices:'), row);
