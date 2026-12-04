@@ -74,7 +74,9 @@ filing (PreToolUse, Bash) and filed (PostToolUse and PostToolUseFailure, Bash): 
   only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section
   (issue_no_exceptions), and after that an issue with no line `Benefit: <text>` or `Guards: <text>`
   (issue_no_benefit), and last an issue with no `## Done when` section that holds a `- <text>` bullet
-  (issue_no_donewhen).
+  (issue_no_donewhen). Last, while the session's transcript shows a plan file it opened that `planissues` has not
+  filed, a feature issue (no `## What happens now` section) filed with gh, `ask <project> testissue` or `ask <project>
+  card` is refused (pylib/foreman/filing_plan.py gate), and so is one whose transcript cannot be read.
   filing, before the command runs, marks the record the command files in and no other project's (filing-target.sh
   targets, pylib/foreman/filing_target.py: the record of its -R or --repo repository, else of the checkout the hook
   input's cwd is in; a command whose project cannot be read is refused, however many records the host file has)

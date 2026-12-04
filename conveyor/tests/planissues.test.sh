@@ -52,6 +52,9 @@ t_planfiles() {
     || fail "planissues plan.md did not hold each issue, or attached one to a parent: $(loop control | jq -c .held) $(cat "$STUB/subs" 2>&1)"
   grep -qF 'not filed, as the plan'\''s "## Not filed" section says (tell the owner): Export the list as CSV' "$T/$CASE/out" \
     || fail "planissues plan.md did not print the plan's Not filed item: $(cat "$T/$CASE/out")"
+  # The Foreman's filing hook takes a plan as filed only from this line in the run's output, by the plan's absolute
+  # path as this run read it (filing_plan.py): a path as the caller wrote it may be relative to another folder.
+  grep -qxF "Plan filed: $(cd "$T/$CASE" && pwd -P)/plan.md 4f5ce0fd3a66" "$T/$CASE/out" || fail "planissues plan.md did not print its Plan filed: line with the plan's absolute path once filed: $(cat "$T/$CASE/out")"
 }
 
 # Each refusal files nothing. Bugs caught: an @<k> of an issue not before the body (k its own index) went to GitHub

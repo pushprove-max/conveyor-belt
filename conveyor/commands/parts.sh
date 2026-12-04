@@ -110,7 +110,10 @@ match($0, /^[ \t]*([-*]|[0-9]+\.) /) {
 # `Plan: <plan file name> <first 12 hex of the plan's sha256>`. Before it files any issue, each item of the plan
 # (PLANITEMS) must be in a body: the item's text a part of the body's with each run of white space made one space, case
 # and punctuation as they are. An item whose text a bullet of `## Not filed` gives is not needed, and is printed after
-# the filing; a `## Not filed` bullet that names no item refuses the command. With an item in no body it files nothing,
+# the filing. Once all are filed it prints the line `Plan filed: <the plan's absolute path> <the same 12 hex>`: the
+# Foreman's filing hook reads it in the session's transcript to know the plan is filed, the path being where this
+# command, run in the project's main checkout, read the plan (pylib/foreman/filing_plan.py). A `## Not filed` bullet that names
+# no item refuses the command. With an item in no body it files nothing,
 # prints the first 50 of them with their plan line numbers and the count, and returns 1. A plan over 1 MiB, one that
 # cannot be read, one the fence reader refuses or one with no item, and over 40 issues, return 2, nothing filed.
 planissues() { # <plan file> <title> <body> [<title> <body>]...
@@ -140,7 +143,9 @@ planissues() { # <plan file> <title> <body> [<title> <body>]...
     [ $shown -ge 50 ] || { echo "conveyor: plan line $ln: ${t:0:300}" >&2; shown=$((shown + 1)); }
   done
   [ $miss = 0 ] || { echo "conveyor: planissues: $miss item(s) of the plan $f are in no body and not in its \"## Not filed\" section; nothing filed. Put each in the body of its issue, or ask the owner to put it in \"## Not filed\"" >&2; return 1; }
-  heldissues "$use" - "Plan: $nm $(p_sha256 < "$f" | cut -c1-12)" "$@" || return
+  m="Plan: $nm $(p_sha256 < "$f" | cut -c1-12)"
+  heldissues "$use" - "$m" "$@" || return
+  echo "Plan filed: $(p_realpath "$f") ${m##* }"
   for t in "${nf[@]}"; do echo "conveyor: not filed, as the plan's \"## Not filed\" section says (tell the owner): $t"; done
 }
 [ "$1" != planissues ] || { shift; names || exit 1; planissues "$@"; exit; }

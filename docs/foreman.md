@@ -449,7 +449,7 @@ When the Rules tab's **Foreman orders** (under **Skip GitHub issues for**) is On
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with
 no GitHub issue and says so, and `conveyor.sh control release <card id>` releases it after your yes. Off, the command
 files a fix issue and holds it, and it refuses a body with no `## Cause` section, as the filing check does for any fix
-issue. The filing check does not read the command. For the fix
+issue. The filing check reads the command only for a plan that the session opened (see "Filing a plan"). For the fix
 card of a red release suite, the Foreman runs `foreman.sh ask <project> card --release <version> <title> <body>`.
 **Release fix cards** decides the same way for it: On, the card has no GitHub issue, and Conveyor reads its
 `Release fix: <version>` line and starts the suite again once each fix card has landed and its change is in the commit
@@ -511,7 +511,29 @@ position. The command writes the issue's number in its place. A `Depends on:` li
 the command before it files an issue. Each body gets the checks of `foreman.sh ask <project> parts <parent> --new`, and
 ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
 some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
-refusal names `ask <project> planissues`.
+refusal names `ask <project> planissues`. Once all the issues are filed, the command also shows the line
+`Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: a relative plan
+path is read in the project's main checkout.
+
+When the Foreman's session has opened a plan file, the filing hook refuses each feature issue that the session files
+in another way (`gh issue create`, `foreman.sh ask <project> card` or `foreman.sh ask <project> testissue`). The
+refusal names the plan's path and `ask <project> planissues`. A fix issue, a body with a `## What happens now`
+section, still goes through. The hook reads the session's transcript:
+
+- The session opened a file when it read the file with the Read tool, or ran a Bash command that names the file's
+  path after `cat`, `sed`, `head`, `tail`, `less` or `awk`, or as the source of `cp`, anywhere in the command
+  (`LC_ALL=C sed ...` counts too). Only a Markdown file (`.md` or `.markdown`) counts.
+- The file is a plan when it has at least 2 lines that hold `Done when` as a heading or a bold label (`## Done when`,
+  `**Done when:**`), in any letter case. A path that is no longer there counts as a plan.
+- The plan is filed when a later `ask <project> planissues` run ended with exit 0 and showed the `Plan filed:` line
+  with the same file, and the plan's sha256 now starts with the 12 hex of that line. When the plan changed after that
+  run, the filings are refused again until the plan is filed again.
+- The run counts only when it is one plain command with the `foreman.sh` path that the Foreman's start gives: nothing
+  before or after it (no pipe, `;`, `&&` or redirection), and each body as text or `"$(cat <file>)"`. Output of any
+  other command does not file the plan.
+- The hook reads at most the last 20 MiB of the transcript. When it cannot read the transcript, it refuses the
+  feature issue and says so.
+- `/clear` starts a new transcript, and the hook then reads only what the new session opened.
 
 ### A blocked card that the Foreman takes
 

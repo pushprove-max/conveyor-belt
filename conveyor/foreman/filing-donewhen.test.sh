@@ -25,8 +25,10 @@ WHY='Not run: each issue you file needs one "## Done when" section'
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it in M. The record
 # asks (control) go to the tests' seam, which answers that new issues start in the queue.
 . "$SRC/tests/hookout-helper.sh"
+# The session's transcript is empty: it opened no plan, so the plan gate (filing_plan.py) lets each filing through.
+: > "$B/transcript.jsonl"
 hook() {
-  jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' \
+  jq -cn --arg c "$1" --arg t "$B/transcript.jsonl" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", transcript_path: $t, tool_input: {command: $c}}' \
     | hook_stdout "$M" env CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac" bash "$SRC/foreman.sh" filing
 }
 nodonewhen() { # <command>: the hook refuses it with the Done-when refusal

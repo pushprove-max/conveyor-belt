@@ -408,6 +408,8 @@ jq -e '.decision == "block"' <<<"$out" >/dev/null && [ "$(cat "$FD/reply-mark")"
 t_filing() {
 CASE=filing
 ready
+# The session's transcript (TR) is empty: it opened no plan, so the plan gate (filing_plan.py) lets each filing through.
+export TR=$T/transcript.jsonl; : > "$TR"
 # An issue the Foreman files is held from its first sight: before the command runs, the record it files in starts new
 # issues held (beta by -R, alpha as the checkout it runs in, the hook input's cwd); after it, each issue linked is held
 # in its own record, and the records start new issues in the queue again. The filing hook reads one plain command, so
@@ -417,7 +419,7 @@ fileask; printf 'Benefit: example\n## Done when\n- It shows.\n' > "$T/body.md" |
 b=$T/body.md # b: a body file the filing checks let through
 # Each Bash call's filing is its own (tool_use_id): beta's call is fb, alpha's has none, as the filed hooks below.
 for cmd in "fb|gh issue create -R example/beta --title example --body-file $b" "|gh issue create --title example --body-file $b"; do
-  out=$(jq -cn --arg c "${cmd#*|}" --arg t "${cmd%%|*}" --arg d "$M" '{hook_event_name: "PreToolUse", cwd: $d, tool_input: {command: $c}} + (if $t == "" then {} else {tool_use_id: $t} end)' | bash "$SRC/foreman.sh" filing)
+  out=$(jq -cn --arg c "${cmd#*|}" --arg t "${cmd%%|*}" --arg d "$M" '{transcript_path: $ENV.TR, hook_event_name: "PreToolUse",cwd: $d, tool_input: {command: $c}} + (if $t == "" then {} else {tool_use_id: $t} end)' | bash "$SRC/foreman.sh" filing)
   [ -z "$out" ] || fail "the filing command was refused (command: $cmd): $out"
 done
 cmd=${cmd#*|}
@@ -466,7 +468,7 @@ echo go > "$T/turn"; wait "$turn"; wait "$filed"
 # A quoted subcommand files an issue just the same: it is held before and after.
 cmd="gh issue 'create' --repo example/alpha --title example --body-file $b"
 : > "$T/calls"
-out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
+out=$(jq -cn --arg c "$cmd" '{transcript_path: $ENV.TR, hook_event_name: "PreToolUse",tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
 grep -q 'control start held' "$T/calls" || fail "a quoted filing command was not seen before it ran: $(cat "$T/calls")"
 : > "$T/calls"
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PostToolUse", tool_input: {command: $c}, tool_response: {stdout: "https://github.com/example/alpha/issues/31\n"}}' \
@@ -500,7 +502,7 @@ for cmd in "sub=create; gh issue \"\$sub\" --title example --body-file $b" 'gh i
   "python3 -c 'u.urlopen(\"https://api.github.com/repos/example/alpha/${bs}x69ssues\", b\"{}\")'" 'curl -d x https://api.github.com/repos/example/alpha/%69ssues' \
   "curl --netrc https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'"; do
   : > "$T/calls"; : > "$FH"
-  out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
+  out=$(jq -cn --arg c "$cmd" '{transcript_path: $ENV.TR, hook_event_name: "PreToolUse",tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
   # The Foreman's filing hook refuses a command it does not read (filing-cause.sh: filing_cause.py filing_read) before it runs, and it
   # sets no record. Either way it never runs unheld.
   { jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("reads only one plain filing command"))' <<<"$out" >/dev/null && [ ! -s "$T/calls" ]; } \
@@ -512,13 +514,13 @@ for cmd in 'gh issue view 7 --json "$f"' 'gh issue -R example/alpha view 7 --jso
   'curl --netrc https://api.github.com/repos/example/alpha/issues' \
   'gh api graphql -f query="{ viewer { login } }"' 'cat docs/graphql.md' 'printf "%s\n" example'; do
   : > "$T/calls"; : > "$FH"
-  out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
+  out=$(jq -cn --arg c "$cmd" '{transcript_path: $ENV.TR, hook_event_name: "PreToolUse",tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
   [ ! -s "$T/calls" ] || fail "reading an issue was taken for filing ($cmd): $(cat "$T/calls")"
 done
 cmd="gh issue 'create' --repo example/alpha --title example --body-file $b"
 # Records that cannot be read hold nothing, so the filing command is refused, not run.
 jq '.records = []' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && cp "$XDG_CONFIG_HOME/conveyor/host.json" "$T/h0" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json"
-out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
+out=$(jq -cn --arg c "$cmd" '{transcript_path: $ENV.TR, hook_event_name: "PreToolUse",tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "filing ran with no record to hold its issue in: $out"
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PostToolUse", tool_input: {command: $c}, tool_response: {stdout: "https://github.com/example/alpha/issues/32\n"}}' \
   | bash "$SRC/foreman.sh" filed)
@@ -527,7 +529,7 @@ mv "$T/h0" "$XDG_CONFIG_HOME/conveyor/host.json"
 # Issue 330: a filing command run in the background has its filed hook as it starts, so the records went back to the
 # queue before its issues were filed, and its output linked none: none was held. It is refused, with nothing set.
 : > "$T/calls"
-out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c, run_in_background: true}}' | bash "$SRC/foreman.sh" filing)
+out=$(jq -cn --arg c "$cmd" '{transcript_path: $ENV.TR, hook_event_name: "PreToolUse",tool_input: {command: $c, run_in_background: true}}' | bash "$SRC/foreman.sh" filing)
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null && [ ! -s "$T/calls" ] \
   || fail "a filing command run in the background was not refused, or set records: $out $(cat "$T/calls")"
 }

@@ -8,10 +8,11 @@
 # <filing | filed>` whole, which tests it again with the engine's own files.jq. Both hooks of a call run this same
 # copy, so a filing it lets through has its filed too. A filing hook for a command naming `testissue` goes on too: the
 # engine reads it by its allowlist and checks that the fix issue it files has a Cause section (filing-cause.sh:
-# pylib/foreman/filing_cause.py filing_read, issue_no_cause).
+# pylib/foreman/filing_cause.py filing_read, issue_no_cause). So does one naming `card`: the engine's plan gate reads an
+# `ask <project> card` (pylib/foreman/filing_plan.py).
 set -u
 case ${1:-} in filing | filed) ;; *) echo "usage: filing-hook.sh filing | filed" >&2; exit 2 ;; esac
 in=$(cat)
 jq -e -f "${BASH_SOURCE[0]%/*}/files.jq" <<<"$in" >/dev/null 2>&1 \
-  || { [ "$1" = filing ] && jq -e '.tool_input.command // "" | test("testissue")' <<<"$in" >/dev/null 2>&1; } || exit 0
+  || { [ "$1" = filing ] && jq -e '.tool_input.command // "" | test("testissue|\\bcard\\b")' <<<"$in" >/dev/null 2>&1; } || exit 0
 exec "${BASH_SOURCE[0]%/*}/../../shim.sh" conveyor/foreman/foreman.sh "$1" <<<"$in"

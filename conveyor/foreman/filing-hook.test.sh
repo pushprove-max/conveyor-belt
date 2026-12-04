@@ -179,7 +179,158 @@ out=$(unset CONVEYOR_LANE; run "$(line PostToolUse)" "$(input "$c" '{hook_event_
 [ "$(cat "$T/start")" = queue ] || fail "filed of a session no longer filing did not end its filing; command: $c; output: $out; calls: $(cat "$T/calls")"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved)
+# The plan gate (pylib/foreman/filing_plan.py): once the Foreman's session opened a plan file, a feature issue filed
+# any way but `ask <project> planissues` is refused. Bug caught: the hook refused only a body with a `Plan:` line, so a
+# Foreman that read a plan could file its issues one at a time with gh issue create or ask card, and skip the check that
+# each item of the plan is in a body. Each case runs the plugin's filing line as the Foreman's (CONVEYOR_FOREMAN=1).
+# plancase <name>: case_, the Foreman's session, the plan file $T/plans/plan.md (2 Done-when lines) and the bodies FEAT
+# (a feature issue) and FIX (a fix issue: `## What happens now`) in M, which body_read allows. LAUNCHER is the
+# foreman.sh path the Foreman's start gives, under the case's own XDG_DATA_HOME.
+plancase() {
+  CASE=$1; case_ "$1"; export CONVEYOR_FOREMAN=1 XDG_DATA_HOME=$T/data; unset CONVEYOR_LANE
+  LAUNCHER=$T/data/conveyor/foreman.sh
+  mkdir -p "$T/plans" && printf '# Plan\n## Done when\n- The list loads.\n**Done when:** the page shows.\n' > "$T/plans/plan.md" \
+    && printf '## Cause\nThe list is slow.\nBenefit: the list loads fast.\n## Done when\n- The list loads in one second.\n' > "$M/feat.md" \
+    && printf '## What happens now\nThe list is empty.\n## Cause\nThe file is never read.\nBenefit: the list shows.\n## Done when\n- The list shows.\n' > "$M/fix.md" \
+    || fail "the plan fixture was not made"
+  FEAT=$(cat "$M/feat.md") FIX=$(cat "$M/fix.md") TR=$T/t.jsonl
+  : > "$TR"
+}
+# tr_call <id> <tool> <input, as jq>: a tool call of the session, run in $T, added to the transcript TR.
+tr_call() { jq -cn --arg i "$1" --arg n "$2" --arg d "$T" "{type: \"assistant\", cwd: \$d, message: {content: [{type: \"tool_use\", id: \$i, name: \$n, input: $3}]}}" >> "$TR"; }
+# tr_bash <id> <command>: a Bash call of the session, run in $T, added to TR.
+tr_bash() { tr_call "$1" Bash "{command: $(jq -cn --arg c "$2" '$c')}"; }
+# tr_result <id> <is_error> <output>: the call's result, added to TR.
+tr_result() { jq -cn --arg i "$1" --argjson e "$2" --arg o "$3" '{type: "user", message: {content: [{type: "tool_result", tool_use_id: $i, is_error: $e, content: $o}]}}' >> "$TR"; }
+# gate <command>: the filing line's output for the command, with TR as the session's transcript.
+gate() { run "$(line PreToolUse)" "$(jq -cn --arg c "$1" --arg t "$TR" --arg d "$M" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", cwd: $d, transcript_path: $t, tool_input: {command: $c}}')"; }
+# denied <output> <jq test of the reason>: the hook output denies the call (a reason alone does not stop Claude Code
+# from running it) with a reason that passes the test.
+denied() { jq -e '.hookSpecificOutput | .permissionDecision == "deny" and (.permissionDecisionReason | '"$2"')' <<<"$1" >/dev/null; }
+# planned <command> <what> [<plan path>]: the gate denies the command, naming the plan's path ($T/plans/plan.md by
+# default) and ask <project> planissues.
+planned() {
+  local out p=${3:-$T/plans/plan.md}; out=$(gate "$1")
+  denied "$out" "contains($(jq -cn --arg p "$p" '$p')) and contains(\"ask <project> planissues\")" \
+    || fail "$2 was not denied by the plan gate naming the plan $p and ask <project> planissues; command: $1; transcript: $(cat "$TR"); output: $out"
+}
+# passes <command> <what>: the gate lets the command through.
+passes() { local out; out=$(gate "$1"); [ -z "$out" ] || fail "$2 was refused; command: $1; transcript: $(cat "$TR"); output: $out"; }
+GH_FEAT='gh issue create -R example/alpha --title Feature --body-file feat.md'
+GH_FIX='gh issue create -R example/alpha --title Fix --body-file fix.md'
+
+t_planread() {
+plancase planread
+tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+planned "$GH_FEAT" "gh issue create of a feature body after a Read of the plan"
+planned "foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body"
+planned "foreman.sh ask alpha testissue conveyor/x.test.sh Feature '$FEAT'" "ask testissue of a feature body"
+# A fix issue is not a plan's work: it goes through.
+passes "$GH_FIX" "gh issue create of a fix body"
+passes "foreman.sh ask alpha card Fix '$FIX'" "ask card of a fix body"
+}
+
+# Each Bash way of opening the plan, its path relative to the call's folder; a Markdown file with one Done-when line is
+# no plan, and a path that is no longer there is one. Bug caught too: an opener after a prefix (`LC_ALL=C sed`) was not
+# read as one, as only a command's first word counted, so that read let the next feature filing through.
+t_planbash() {
+plancase planbash
+local c
+for c in 'cat plans/plan.md' 'sed -n 1,5p plans/plan.md' 'head -n 3 plans/plan.md' 'tail plans/plan.md' 'less plans/plan.md' \
+  "awk '{print}' plans/plan.md" 'cp plans/plan.md /tmp/x.txt' 'git status && cat plans/plan.md | wc -l' \
+  "LC_ALL=C sed -n '1,80p' plans/plan.md"; do
+  : > "$TR"; tr_bash b1 "$c"
+  planned "$GH_FEAT" "a feature filing after the Bash call $c"
+done
+: > "$TR"; printf '## Done when\n- One line.\n' > "$T/plans/one.md"; tr_bash b1 'cat plans/one.md'
+passes "$GH_FEAT" "a feature filing after a cat of a file with one Done-when line (no plan)"
+: > "$TR"; tr_bash b1 'cat plans/gone.md'
+planned "$GH_FEAT" "a feature filing after a cat of a path that is no longer there" "$T/plans/gone.md"
+}
+
+# A later planissues run of the plan that ended with exit 0 files it, while the plan is as that run's Plan filed: line
+# says. Each run is recorded as the real one runs: the launcher's path, each body from a file, and the output
+# planissues prints (an issue link, then the Plan filed: line with the plan's absolute path).
+t_planfiled() {
+plancase planfiled
+local sha run abs; sha=$(p_sha256 < "$T/plans/plan.md" | cut -c1-12) abs=$(cd "$T/plans" && pwd -P)/plan.md
+run="bash $LAUNCHER ask alpha planissues $T/plans/plan.md One \"\$(cat feat.md)\""
+tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+# Bug caught: a run that failed (here it lost its connection after it printed the line) taken as filing the plan.
+tr_bash p1 "$run"
+tr_result p1 true "Exit code 255"$'\n'"https://github.com/example/alpha/issues/7"$'\n'"Plan filed: $abs $sha"
+planned "$GH_FEAT" "a feature filing after a planissues run that failed"
+tr_bash p2 "$run"
+tr_result p2 false "https://github.com/example/alpha/issues/7"$'\n'"Plan filed: $abs $sha"
+passes "$GH_FEAT" "gh issue create of a feature body after the plan was filed"
+passes "foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after the plan was filed"
+passes "foreman.sh ask alpha testissue conveyor/x.test.sh Feature '$FEAT'" "ask testissue of a feature body after the plan was filed"
+printf -- '- A new item.\n' >> "$T/plans/plan.md"
+planned "$GH_FEAT" "a feature filing after the plan changed since its planissues run"
+planned "foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body after the plan changed"
+# A planissues run before the plan was opened does not file it.
+: > "$TR"; sha=$(p_sha256 < "$T/plans/plan.md" | cut -c1-12)
+tr_bash p1 "$run"
+tr_result p1 false "https://github.com/example/alpha/issues/8"$'\n'"Plan filed: $abs $sha"
+tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+planned "$GH_FEAT" "a feature filing after a planissues run that came before the plan was opened"
+}
+
+# The ask runs in the project's main checkout, so the run's plan path is read there, not in the session's folder: a
+# plan in M read by its absolute path and filed as `planissues plan.md` from the session's folder T is filed. Bug
+# caught: the gate made the run's path absolute against T, so it named another file and kept refusing feature filings
+# after the real run ended with exit 0.
+t_planmain() {
+plancase planmain
+local sha; cp "$T/plans/plan.md" "$M/plan.md" && sha=$(p_sha256 < "$M/plan.md" | cut -c1-12) || fail "the plan in M was not made"
+tr_call r1 Read "{file_path: \"$M/plan.md\"}"
+tr_bash p1 "$LAUNCHER ask alpha planissues plan.md One \"\$(cat feat.md)\""
+tr_result p1 false "https://github.com/example/alpha/issues/7"$'\n'"Plan filed: $(cd "$M" && pwd -P)/plan.md $sha"
+passes "$GH_FEAT" "a feature filing after the plan in the project's main checkout was filed from another folder"
+}
+
+# Bug caught: a Bash call that only names `ask <project> planissues <plan>` and prints a Plan filed: line itself was
+# taken as the run that filed the plan, so the next feature filing went through with no check of the plan's items.
+# Each command here has a successful result with a matching Plan filed: line, and none is a plain planissues run of
+# the launcher, so each leaves the gate shut.
+t_planforged() {
+plancase planforged
+local c sha abs; sha=$(p_sha256 < "$T/plans/plan.md" | cut -c1-12) abs=$(cd "$T/plans" && pwd -P)/plan.md
+local p="ask alpha planissues $T/plans/plan.md"
+for c in "echo $LAUNCHER $p; printf 'Plan filed: %s\n' '$abs $sha'" \
+  "$LAUNCHER $p One \"\$(cat feat.md; echo 'Plan filed: $abs $sha' >&2)\"" \
+  "bash ./foreman.sh $p One \"\$(cat feat.md)\"" "$LAUNCHER $p One \"\$(cat feat.md)\" && echo 'Plan filed: $abs $sha'"; do
+  : > "$TR"; tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+  tr_bash p1 "$c"; tr_result p1 false "Plan filed: $abs $sha"
+  planned "$GH_FEAT" "a feature filing after the Bash call $c, which is no plain planissues run"
+done
+}
+
+# Fail closed: a transcript the hook cannot read refuses a feature filing, and the reason says so.
+t_planunread() {
+plancase planunread
+local out
+TR=$T/none.jsonl out=$(gate "$GH_FEAT")
+denied "$out" 'contains("could not read this session'\''s transcript") and contains("no such file")' \
+  || fail "a feature filing with a transcript that is not there was not denied as unread; output: $out"
+printf '{"type": "user"}\nnot json\n' > "$TR"
+out=$(gate "$GH_FEAT")
+denied "$out" 'contains("the line at byte 17 is no JSON object")' \
+  || fail "a feature filing with a transcript line that is no JSON was not denied naming the line; output: $out"
+passes "$GH_FIX" "gh issue create of a fix body with a transcript that cannot be read"
+}
+
+# The hook reads only the last 20 MiB of the transcript: a Read of the plan before that is not seen, and one after it is.
+t_plantail() {
+plancase plantail
+tr_call r1 Read "{file_path: \"$T/plans/plan.md\"}"
+printf '{"type": "x", "pad": "%s"}\n' "$(head -c 20971520 /dev/zero | tr '\0' a)" >> "$TR"
+passes "$GH_FEAT" "a feature filing with the plan's Read over 20 MiB before the transcript's end"
+tr_call r2 Read "{file_path: \"$T/plans/plan.md\"}"
+planned "$GH_FEAT" "a feature filing with the plan's Read in the transcript's last 20 MiB"
+}
+
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew filedmoved planread planbash planfiled planmain planforged planunread plantail)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

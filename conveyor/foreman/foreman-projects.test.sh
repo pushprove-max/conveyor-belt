@@ -206,14 +206,16 @@ at "$M" bash "$SRC/foreman.sh" claim a2 > /dev/null && at "$T/beta" bash "$SRC/f
 ASKC="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; [ \"\$CONVEYOR_CMD\" != control ] || echo '{\"start\":\"queue\"}'"
 # The body file each filing names, in the checkout it runs in (alpha's and beta's), which the filing checks let through.
 for d in "$M" "$T/beta"; do printf 'Benefit: example\n## Done when\n- It shows.\n' > "$d/body.md" || fail "the body file was not written in $d"; done
-jq -cn '{session_id: "a2", tool_input: {command: "gh issue create -R example/beta --title example --body-file body.md"}}' | (cd "$M" && CONVEYOR_FOREMAN_ASK=$ASKC bash "$SRC/foreman.sh" filing) > /dev/null
+# The session's transcript is empty: it opened no plan, so the plan gate (filing_plan.py) lets each filing through.
+TR=$T/transcript.jsonl; : > "$TR"
+jq -cn --arg t "$TR" '{session_id: "a2", transcript_path: $t, tool_input: {command: "gh issue create -R example/beta --title example --body-file body.md"}}' | (cd "$M" && CONVEYOR_FOREMAN_ASK=$ASKC bash "$SRC/foreman.sh" filing) > /dev/null
 grep -qx 'beta control start held' "$T/calls" || fail "filing in beta from alpha's Foreman left beta's new issues buildable: $(cat "$T/calls")"
 jq -cn '{session_id: "a2", tool_input: {command: "gh issue create -R example/beta --title example --body-file body.md"}, tool_response: {stdout: "https://github.com/example/beta/issues/60\n"}}' \
   | (cd "$M" && CONVEYOR_FOREMAN_ASK=$ASKC bash "$SRC/foreman.sh" filed) > /dev/null
 grep -qx 'beta control adopt 60' "$T/calls" && grep -qx 'beta control start queue filed' "$T/calls" || fail "the issue filed in beta was not held, or beta's gate not set back: $(cat "$T/calls")"
 # Two Foremen filing at once share the gate: alpha's filing sets both held, beta's finds them held and sets nothing,
 # and alpha's ending does not start new issues in the queue again while beta's command runs on; beta's ending does.
-: > "$T/calls"; ci='{tool_input: {command: "gh issue create -R example/beta --title example --body-file body.md"}, tool_response: {stdout: ""}}'
+: > "$T/calls"; ci='{transcript_path: "'"$TR"'", tool_input: {command: "gh issue create -R example/beta --title example --body-file body.md"}, tool_response: {stdout: ""}}'
 jq -cn "{session_id: \"a2\"} + $ci" | (cd "$M" && CONVEYOR_FOREMAN_ASK=$ASKC bash "$SRC/foreman.sh" filing) > /dev/null
 jq -cn "{session_id: \"b1\"} + $ci" | (cd "$T/beta" && CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; echo '{\"start\":\"held\"}'" bash "$SRC/foreman.sh" filing) > /dev/null
 jq -cn "{session_id: \"a2\"} + $ci" | (cd "$M" && CONVEYOR_FOREMAN_ASK=$ASKC bash "$SRC/foreman.sh" filed) > /dev/null
